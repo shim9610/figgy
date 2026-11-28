@@ -696,10 +696,15 @@ impl FiggyChart {
         }
         Ok(true)
     }
+}
 
+#[cfg(feature = "debug-api")]
+#[wasm_bindgen]
+impl FiggyChart {
     /// Load the bundled demo (sine + RC charge curves) — lets a frontend
     /// see a real chart without wiring data first. Repeated calls replace
-    /// the demo registrations and keep the same series declarations.
+    /// the demo registrations and keep the same series declarations. A
+    /// diagnostic: built with the `debug-api` feature only (#499).
     pub fn load_demo(&mut self) -> Result<(), JsValue> {
         // The demo's line series live on the general chart; a monotonic
         // chart shown instead takes its series through its own calls.

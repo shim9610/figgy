@@ -427,16 +427,16 @@ function makeKernel(name, options = {}) {
       calls.push(["prewarm_all"]);
       return this.prewarmAllImpl();
     },
-    request_stream_auto_fit() { return false; },
+    _request_stream_auto_fit() { return false; },
     stream_status() {
       return JSON.stringify({ status: "complete", revision: "1", job_id: "1",
         submitted_primitives: 0, total_primitives: 0, auto_fit_pending: false });
     },
-    set_stream_chunk_budget(size) { calls.push(["set_stream_chunk_budget", size]); },
-    streaming_gpu_ready() { return new Promise(() => {}); },
-    stream_selection_request_ranges() { return { status: "complete", free() {} }; },
-    suspend_stream_selection() { calls.push(["suspend_stream_selection"]); },
-    cancel_streaming_and_wait() {
+    _set_stream_chunk_budget(size) { calls.push(["set_stream_chunk_budget", size]); },
+    _streaming_gpu_ready() { return new Promise(() => {}); },
+    _stream_selection_request_ranges() { return { status: "complete", free() {} }; },
+    _suspend_stream_selection() { calls.push(["suspend_stream_selection"]); },
+    _cancel_streaming_and_wait() {
       calls.push(["cancel_streaming_and_wait"]);
       this.interrupt_render?.();
       return options.cancelImpl?.() ?? Promise.resolve();
@@ -459,7 +459,7 @@ async function completedReplayFixture({ readRange = null, typed = false, extraCo
   const kernel = makeKernel("auxiliary-replay");
   kernel.register_streaming_columns = () => {};
   kernel.register_streaming_column_sources = () => {};
-  kernel.request_auto_streaming_chart = () => ({ status: "complete" });
+  kernel._request_auto_streaming_chart = () => ({ status: "complete" });
   const environment = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
   const element = new environment.Element();
   connect(element);
@@ -473,12 +473,12 @@ async function completedReplayFixture({ readRange = null, typed = false, extraCo
   await element.render_chart({ columns, readRange, maxPrimitivesPerChunk: 4 }).done;
   let pending = true;
   const handle = { free: () => kernel.calls.push(["handle-free"]) };
-  kernel.begin_stream_export = (...args) => {
+  kernel._begin_stream_export = (...args) => {
     kernel.calls.push(["begin-export", ...args]);
     pending = true;
     return handle;
   };
-  kernel.stream_operation_request_ranges = (actual) => {
+  kernel._stream_operation_request_ranges = (actual) => {
     assert.equal(actual, handle);
     return pending ? {
       status: "ready", source_ids: ["x"], source_revisions: [2], source_lengths: [8],
@@ -486,17 +486,17 @@ async function completedReplayFixture({ readRange = null, typed = false, extraCo
       free: () => kernel.calls.push(["request-free"]),
     } : { status: "complete", free: () => kernel.calls.push(["request-free"]) };
   };
-  kernel.stream_operation_submit_ranges = (actual, ids, revisions, lengths, offsets, chunks) => {
+  kernel._stream_operation_submit_ranges = (actual, ids, revisions, lengths, offsets, chunks) => {
     assert.equal(actual, handle);
     kernel.calls.push(["submit-aux", ids, revisions, lengths, offsets, chunks]);
     pending = false;
     return { free: () => kernel.calls.push(["progress-free"]) };
   };
-  kernel.finish_stream_export = () => Promise.resolve(new Uint8Array([137, 80, 78, 71]));
-  kernel.set_stream_operation_chunk_budget = (_handle, count) => {
+  kernel._finish_stream_export = () => Promise.resolve(new Uint8Array([137, 80, 78, 71]));
+  kernel._set_stream_operation_chunk_budget = (_handle, count) => {
     kernel.calls.push(["aux-budget", count]);
   };
-  kernel.cancel_stream_operation_and_wait = () => {
+  kernel._cancel_stream_operation_and_wait = () => {
     kernel.calls.push(["cancel-aux"]);
     return Promise.resolve();
   };
@@ -509,16 +509,16 @@ async function rangeStreamFixture() {
   let offset = 0;
   kernel.register_streaming_column_sources = (_ids, revisions) => { revision = revisions[0]; };
   kernel.replace_streaming_column_sources = (_ids, revisions) => { revision = revisions[0]; offset = 0; };
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: "started", source_ids: ["x"], source_revisions: [revision],
   });
-  kernel.auto_stream_chart_request_ranges = () => ({
+  kernel._auto_stream_chart_request_ranges = () => ({
     status: offset === 4 ? "complete" : "ready",
     source_ids: ["x"], source_revisions: [revision], source_lengths: [4],
     offsets: [offset], lengths: [2], encodings: ["f32"],
     submitted_primitives: offset, total_primitives: 4,
   });
-  kernel.auto_stream_chart_submit_ranges = (ids, revisions, lengths, offsets, chunks) => {
+  kernel._auto_stream_chart_submit_ranges = (ids, revisions, lengths, offsets, chunks) => {
     assert.equal(offsets[0], offset);
     assert.equal(chunks[0].length, 2);
     kernel.calls.push(["stream-submit", revisions[0], chunks[0]]);
@@ -640,7 +640,7 @@ function selectionRequest(index, freed) {
 test("selection-only mutations do not replay a completed stream", async () => {
   const { kernel, element, state } = await completedReplayFixture({ typed: true });
   let replayRequests = 0;
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     replayRequests += 1;
     return { status: "complete" };
   };
@@ -664,9 +664,9 @@ test("selection replacement keeps old overlay until the newest bounded range res
   } });
   let desired = 3, committed = 1;
   kernel.set_picked_data = (json) => { desired = JSON.parse(json); };
-  kernel.stream_selection_request_ranges = () => desired === committed
+  kernel._stream_selection_request_ranges = () => desired === committed
     ? { status: "complete", free() {} } : selectionRequest(desired, freed);
-  kernel.stream_selection_submit_ranges = (request, ids, revisions, lengths, offsets, chunks) => {
+  kernel._stream_selection_submit_ranges = (request, ids, revisions, lengths, offsets, chunks) => {
     assert.equal(request.index, desired);
     assert.deepEqual([...chunks[0]], [desired]);
     committed = desired;
@@ -702,10 +702,10 @@ test("a superseded selection rejection cannot swallow a newer selection mutation
   } });
   let desired = 3, committed = 1;
   kernel.set_picked_data = (json) => { desired = JSON.parse(json); };
-  kernel.stream_selection_request_ranges = () => desired === committed
+  kernel._stream_selection_request_ranges = () => desired === committed
     ? { status: "complete", free() {} } : selectionRequest(desired, freed);
-  kernel.stream_selection_submit_ranges = (request) => { committed = request.index; };
-  kernel.discard_stream_selection_request = () => assert.fail("superseded ticket must not abandon current selection");
+  kernel._stream_selection_submit_ranges = (request) => { committed = request.index; };
+  kernel._discard_stream_selection_request = () => assert.fail("superseded ticket must not abandon current selection");
   runFacadeFrame(state);
   old.reject(new Error("old selection failed"));
   await flushTasks();
@@ -722,9 +722,9 @@ test("selection borrows typed-array ranges without copying", async () => {
   const { kernel, element, values, state } = await completedReplayFixture({ typed: true });
   const freed = [];
   let complete = false;
-  kernel.stream_selection_request_ranges = () => complete
+  kernel._stream_selection_request_ranges = () => complete
     ? { status: "complete", free() {} } : selectionRequest(4, freed);
-  kernel.stream_selection_submit_ranges = (_request, _ids, _revisions, _lengths, offsets, chunks) => {
+  kernel._stream_selection_submit_ranges = (_request, _ids, _revisions, _lengths, offsets, chunks) => {
     assert.deepEqual([...offsets], [4]);
     assert.equal(chunks[0].buffer, values.buffer);
     assert.deepEqual([...chunks[0]], [4]);
@@ -741,8 +741,8 @@ test("selection borrows typed-array ranges without copying", async () => {
 test("disconnect releases an unresolved selected-row request and ignores its late reply", async () => {
   const pending = deferred(), freed = [];
   const { kernel, element, state } = await completedReplayFixture({ readRange() { return pending.promise; } });
-  kernel.stream_selection_request_ranges = () => selectionRequest(3, freed);
-  kernel.stream_selection_submit_ranges = () => assert.fail("disconnected selection must not submit");
+  kernel._stream_selection_request_ranges = () => selectionRequest(3, freed);
+  kernel._stream_selection_submit_ranges = () => assert.fail("disconnected selection must not submit");
   runFacadeFrame(state);
   element.free();
   assert.deepEqual(freed, [3]);
@@ -754,8 +754,8 @@ test("disconnect releases an unresolved selected-row request and ignores its lat
 test("selection backpressure uses a bounded wake rather than spinning on an already-complete fence", async () => {
   const { kernel, element, state } = await completedReplayFixture({ typed: true });
   let requests = 0, fences = 0;
-  kernel.stream_selection_request_ranges = () => { requests++; return { status: "backpressure", free() {} }; };
-  kernel.streaming_gpu_ready = () => { fences++; return Promise.resolve(); };
+  kernel._stream_selection_request_ranges = () => { requests++; return { status: "backpressure", free() {} }; };
+  kernel._streaming_gpu_ready = () => { fences++; return Promise.resolve(); };
   runFacadeFrame(state);
   await flushTasks();
   for (let i = 0; i < 5; i++) runFacadeFrame(state);
@@ -773,9 +773,9 @@ test("selection provider failure abandons only its ticket and leaves data execut
   element.addEventListener("figgy-error", (event) => errors.push(event));
   const freed = [];
   let abandoned = 0, requests = 0;
-  kernel.stream_selection_request_ranges = () => { requests++; return selectionRequest(3, freed); };
-  kernel.discard_stream_selection_request = (request) => { assert.equal(request.index, 3); abandoned++; };
-  kernel.stream_selection_submit_ranges = () => assert.fail("failed input must not be submitted");
+  kernel._stream_selection_request_ranges = () => { requests++; return selectionRequest(3, freed); };
+  kernel._discard_stream_selection_request = (request) => { assert.equal(request.index, 3); abandoned++; };
+  kernel._stream_selection_submit_ranges = () => assert.fail("failed input must not be submitted");
   runFacadeFrame(state);
   await flushTasks();
   runFacadeFrame(state);
@@ -796,13 +796,13 @@ test("exclusive operations suspend a selected-row reservation and resume it in a
     return ++reads === 1 ? oldRead.promise : new Float32Array([3]);
   } });
   let reserved = false, committed = false;
-  kernel.stream_selection_request_ranges = () => {
+  kernel._stream_selection_request_ranges = () => {
     if (committed) return { status: "complete", free() {} };
     reserved = true;
     return selectionRequest(3, freed);
   };
-  kernel.suspend_stream_selection = () => { reserved = false; };
-  kernel.stream_selection_submit_ranges = () => { committed = true; reserved = false; };
+  kernel._suspend_stream_selection = () => { reserved = false; };
+  kernel._stream_selection_submit_ranges = () => { committed = true; reserved = false; };
   kernel.prewarmImpl = () => {
     assert.equal(reserved, false, "exclusive GPU work must not wait behind a held source ticket");
     return warm.promise;
@@ -834,12 +834,12 @@ test("stream auxiliary provider receives only bounded ranges and waits on GPU ba
   });
   const gpu = deferred();
   let initial = true;
-  const request = kernel.stream_operation_request_ranges;
-  kernel.stream_operation_request_ranges = (handle) => {
+  const request = kernel._stream_operation_request_ranges;
+  kernel._stream_operation_request_ranges = (handle) => {
     if (initial) { initial = false; return { status: "backpressure" }; }
     return request(handle);
   };
-  kernel.streaming_gpu_ready = () => gpu.promise;
+  kernel._streaming_gpu_ready = () => gpu.promise;
   const exported = element.export_png(2);
   await flushTasks();
   assert.equal(reads.length, 0);
@@ -855,7 +855,7 @@ test("free interrupts an unresolved stream export provider and drains before dis
   const read = deferred();
   const drained = deferred();
   const { kernel, element } = await completedReplayFixture({ readRange: () => read.promise });
-  kernel.cancel_stream_operation_and_wait = () => {
+  kernel._cancel_stream_operation_and_wait = () => {
     kernel.calls.push(["cancel-aux"]);
     return drained.promise;
   };
@@ -892,7 +892,7 @@ test("stream auxiliary cleanup errors do not replace the original provider failu
   });
   const cleanupEvents = [];
   element.addEventListener("figgy-error", (event) => cleanupEvents.push(event.detail));
-  kernel.cancel_stream_operation_and_wait = () => Promise.reject(cleanup);
+  kernel._cancel_stream_operation_and_wait = () => Promise.reject(cleanup);
   await assert.rejects(element.export_png(), (error) => error === primary);
   assert.equal(cleanupEvents.length, 1);
   assert.equal(cleanupEvents[0].error, cleanup);
@@ -938,7 +938,7 @@ test("synchronous provider throw still observes earlier pending range rejections
       throw primary;
     },
   });
-  kernel.stream_operation_request_ranges = () => ({
+  kernel._stream_operation_request_ranges = () => ({
     status: "ready", source_ids: ["x", "y"], source_revisions: [2, 2], source_lengths: [8, 8],
     offsets: [3, 3], lengths: [2, 2], encodings: ["f32", "f32"],
   });
@@ -1489,25 +1489,8 @@ test("new synchronous facade APIs forward values and preserve raw failures", asy
   );
 });
 
-test("automatic streaming facade forwards the exact host bindings", async () => {
+test("the streaming protocol is hidden and interrupt_render forwards (#499)", async () => {
   const kernel = makeKernel("auto-stream-forwarding");
-  const requestResult = { status: "started" };
-  const stepResult = { status: "submitted" };
-  const revisions = new Float64Array([7, 7]);
-  const sources = [new Float32Array([1, 2]), new Float32Array([3, 4])];
-  kernel.request_auto_streaming_chart = (chunkSize) => {
-    kernel.calls.push(["request_auto_streaming_chart", chunkSize]);
-    return requestResult;
-  };
-  kernel.auto_stream_chart_step = (ids, suppliedRevisions, suppliedSources) => {
-    kernel.calls.push([
-      "auto_stream_chart_step",
-      ids,
-      suppliedRevisions,
-      suppliedSources,
-    ]);
-    return stepResult;
-  };
   kernel.interrupt_render = () => {
     kernel.calls.push(["interrupt_render"]);
     return "stream_cancel_queued";
@@ -1520,17 +1503,15 @@ test("automatic streaming facade forwards the exact host bindings", async () => 
   await element.ready;
   await waitForIdle(element);
 
-  assert.equal(element.request_auto_streaming_chart(4096), requestResult);
-  assert.equal(
-    element.auto_stream_chart_step(["x", "y"], revisions, sources),
-    stepResult,
-  );
+  for (const name of [
+    "request_auto_streaming_chart", "auto_stream_chart_step", "request_resident_stream_handoff",
+    "auto_stream_chart_request_ranges", "auto_stream_chart_submit_ranges", "begin_streaming",
+    "stream_step", "cancel_streaming",
+  ]) {
+    assert.equal(element[name], undefined, `${name} is the element's protocol, not its API`);
+  }
   assert.equal(element.interrupt_render(), "stream_cancel_queued");
-  assert.deepEqual(kernel.calls.slice(-3), [
-    ["request_auto_streaming_chart", 4096],
-    ["auto_stream_chart_step", ["x", "y"], revisions, sources],
-    ["interrupt_render"],
-  ]);
+  assert.deepEqual(kernel.calls.slice(-1), [["interrupt_render"]]);
 });
 
 test("high-level streaming job owns pumping, progress, and completion", async () => {
@@ -1545,7 +1526,7 @@ test("high-level streaming job owns pumping, progress, and completion", async ()
   kernel.register_streaming_columns = (ids, revisions, sources) => {
     kernel.calls.push(["register_streaming_columns", ids, revisions, sources]);
   };
-  kernel.request_auto_streaming_chart = (chunkSize) => {
+  kernel._request_auto_streaming_chart = (chunkSize) => {
     kernel.calls.push(["request_auto_streaming_chart", chunkSize]);
     requestCount += 1;
     if (requestCount === 1) {
@@ -1559,7 +1540,7 @@ test("high-level streaming job owns pumping, progress, and completion", async ()
       ? { status: "active", source_ids: [], source_revisions: [] }
       : { status: "complete", source_ids: [], source_revisions: [] };
   };
-  kernel.auto_stream_chart_step = (ids, revisions, sources) => {
+  kernel._auto_stream_chart_step = (ids, revisions, sources) => {
     kernel.calls.push(["auto_stream_chart_step", ids, revisions, sources]);
     return steps.shift();
   };
@@ -1653,7 +1634,7 @@ test("range-provider streaming fetches only renderer-selected chunks and owns co
       encodings,
     ]);
   };
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     renderRequests += 1;
     return renderRequests === 1 ? {
       status: "started",
@@ -1665,7 +1646,7 @@ test("range-provider streaming fetches only renderer-selected chunks and owns co
       source_revisions: [],
     };
   };
-  kernel.auto_stream_chart_request_ranges = () => {
+  kernel._auto_stream_chart_request_ranges = () => {
     rangeStep += 1;
     if (rangeStep === 1) {
       return {
@@ -1705,7 +1686,7 @@ test("range-provider streaming fetches only renderer-selected chunks and owns co
       total_primitives: 0,
     };
   };
-  kernel.auto_stream_chart_submit_ranges = (
+  kernel._auto_stream_chart_submit_ranges = (
     ids, revisions, sourceLengths, offsets, sources,
   ) => {
     kernel.calls.push([
@@ -1796,7 +1777,7 @@ test(`completed range-provider stream replays exact source ranges after ${dprOnl
   let reads = 0;
   let submits = 0;
   kernel.register_streaming_column_sources = () => {};
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     renderRequests += 1;
     rangeReady = true;
     return {
@@ -1805,7 +1786,7 @@ test(`completed range-provider stream replays exact source ranges after ${dprOnl
       source_revisions: [1],
     };
   };
-  kernel.auto_stream_chart_request_ranges = () => {
+  kernel._auto_stream_chart_request_ranges = () => {
     if (!rangeReady) {
       return {
         status: "complete",
@@ -1826,7 +1807,7 @@ test(`completed range-provider stream replays exact source ranges after ${dprOnl
       total_primitives: 7,
     };
   };
-  kernel.auto_stream_chart_submit_ranges = () => {
+  kernel._auto_stream_chart_submit_ranges = () => {
     submits += 1;
     rangeReady = false;
     return { status: "submitted", submitted_primitives: 7, total_primitives: 7 };
@@ -1887,7 +1868,7 @@ test(`active range-provider ${dprOnly ? "DPR change" : "resize"} restarts the sa
   let reads = 0;
   const submitted = [];
   kernel.register_streaming_column_sources = () => {};
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     renderRequests += 1;
     ready = true;
     return {
@@ -1896,7 +1877,7 @@ test(`active range-provider ${dprOnly ? "DPR change" : "resize"} restarts the sa
       source_revisions: [1],
     };
   };
-  kernel.auto_stream_chart_request_ranges = () => {
+  kernel._auto_stream_chart_request_ranges = () => {
     if (!ready) {
       return {
         status: "complete",
@@ -1917,7 +1898,7 @@ test(`active range-provider ${dprOnly ? "DPR change" : "resize"} restarts the sa
       total_primitives: 7,
     };
   };
-  kernel.auto_stream_chart_submit_ranges = (_ids, _revisions, _lengths, _offsets, chunks) => {
+  kernel._auto_stream_chart_submit_ranges = (_ids, _revisions, _lengths, _offsets, chunks) => {
     submitted.push([...chunks[0]]);
     ready = false;
     return { status: "submitted", submitted_primitives: 7, total_primitives: 7 };
@@ -1975,7 +1956,7 @@ test("cancelled range-provider work discards late async data without submitting 
   let submits = 0;
   let renderRequests = 0;
   kernel.register_streaming_column_sources = () => {};
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     renderRequests += 1;
     return {
       status: "started",
@@ -1983,7 +1964,7 @@ test("cancelled range-provider work discards late async data without submitting 
       source_revisions: [1],
     };
   };
-  kernel.auto_stream_chart_request_ranges = () => {
+  kernel._auto_stream_chart_request_ranges = () => {
     if (cancelled) throw new Error("automatic streaming chart has no active execution");
     return {
       status: "ready",
@@ -1997,7 +1978,7 @@ test("cancelled range-provider work discards late async data without submitting 
       total_primitives: 7,
     };
   };
-  kernel.auto_stream_chart_submit_ranges = () => {
+  kernel._auto_stream_chart_submit_ranges = () => {
     submits += 1;
     return { status: "submitted", submitted_primitives: 2, total_primitives: 7 };
   };
@@ -2046,11 +2027,11 @@ test("range-provider type mismatch fails the job and never submits", async () =>
   let submits = 0;
   let renderRequests = 0;
   kernel.register_streaming_column_sources = () => {};
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     renderRequests += 1;
     return { status: "started", source_ids: ["x"], source_revisions: [1] };
   };
-  kernel.auto_stream_chart_request_ranges = () => ({
+  kernel._auto_stream_chart_request_ranges = () => ({
     status: "ready",
     source_ids: ["x"],
     source_revisions: [1],
@@ -2061,7 +2042,7 @@ test("range-provider type mismatch fails the job and never submits", async () =>
     submitted_primitives: 0,
     total_primitives: 3,
   });
-  kernel.auto_stream_chart_submit_ranges = () => { submits += 1; };
+  kernel._auto_stream_chart_submit_ranges = () => { submits += 1; };
   kernel.interrupt_render = () => "stream_cancel_queued";
   const { Element, state } = await loadFacade({
     createImpl: () => Promise.resolve(kernel),
@@ -2093,10 +2074,10 @@ test("range-provider type mismatch fails the job and never submits", async () =>
 test("typed-array render never invokes whole-column automatic promotion", async () => {
   const kernel = makeKernel("packed-view-executor");
   kernel.register_streaming_columns = () => {};
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: "started", source_ids: ["x", "y"], source_revisions: [1, 1],
   });
-  kernel.auto_stream_chart_request_ranges = () => ({
+  kernel._auto_stream_chart_request_ranges = () => ({
     status: "backpressure", submitted_primitives: 0, total_primitives: 2,
   });
   const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
@@ -2118,13 +2099,13 @@ test("high-level streaming cancellation settles without restarting", async () =>
   const kernel = makeKernel("owned-stream-cancel");
   const x = new Float32Array([0, 1]);
   kernel.register_streaming_columns = () => {};
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: "started",
     source_ids: ["x"],
     source_revisions: [3],
   });
   kernel.interrupt_render = () => "stream_cancel_queued";
-  kernel.auto_stream_chart_step = () => {
+  kernel._auto_stream_chart_step = () => {
     throw new Error("automatic streaming chart has no active execution");
   };
   const { Element, state } = await loadFacade({
@@ -2157,7 +2138,7 @@ test("cancel Promise waits for GPU drain and is idempotent without rAF", async (
   const drain = deferred();
   const kernel = makeKernel("cancel-drain", { cancelImpl: () => drain.promise });
   kernel.register_streaming_columns = () => {};
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: "started", revision: "5", source_ids: ["x"], source_revisions: [3],
   });
   const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
@@ -2193,17 +2174,17 @@ test("range configuration edits replace pending reads but decorations preserve t
   kernel.register_streaming_column_sources = () => {};
   kernel.set_title = () => {};
   kernel.set_config = () => { view += 1; };
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     requestCount += 1;
     if (captured === view) return { status: "active" };
     captured = view;
     return { status: "started", revision: String(view), source_ids: ["x"], source_revisions: [1] };
   };
-  kernel.auto_stream_chart_request_ranges = () => ({
+  kernel._auto_stream_chart_request_ranges = () => ({
     status: "ready", source_ids: ["x"], source_revisions: [1], source_lengths: [8],
     offsets: [0], lengths: [2], encodings: ["f32"], submitted_primitives: 0, total_primitives: 8,
   });
-  kernel.auto_stream_chart_submit_ranges = (_a, _b, _c, _d, chunks) => {
+  kernel._auto_stream_chart_submit_ranges = (_a, _b, _c, _d, chunks) => {
     submitted.push([...chunks[0]]);
     return { status: "all_submitted", submitted_primitives: 8, total_primitives: 8 };
   };
@@ -2247,8 +2228,8 @@ test("adaptive chunk sizing yields at the budget and runs in a hidden document",
   const budgets = [];
   const requests = [];
   kernel.register_streaming_columns = () => {};
-  kernel.set_stream_chunk_budget = (value) => { chunk = value; budgets.push(value); };
-  kernel.request_auto_streaming_chart = (maximum) => {
+  kernel._set_stream_chunk_budget = (value) => { chunk = value; budgets.push(value); };
+  kernel._request_auto_streaming_chart = (maximum) => {
     requests.push(maximum);
     if (!registered) {
       registered = true;
@@ -2259,7 +2240,7 @@ test("adaptive chunk sizing yields at the budget and runs in a hidden document",
     };
   };
   const { Element, state, document } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
-  kernel.auto_stream_chart_step = () => {
+  kernel._auto_stream_chart_step = () => {
     count += 1;
     submitted += chunk;
     state.now += 20;
@@ -2296,13 +2277,13 @@ test("stream auto-fit Promise waits for Config commit without blocking the pump"
   let pendingFit = false;
   let step = 0;
   kernel.register_streaming_columns = () => {};
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     requests += 1;
     if (requests <= 2) return { status: "started", revision: String(requests), source_ids: ["x"], source_revisions: [1] };
     return { status: "active" };
   };
-  kernel.request_stream_auto_fit = () => { pendingFit = true; return true; };
-  kernel.auto_stream_chart_step = () => {
+  kernel._request_stream_auto_fit = () => { pendingFit = true; return true; };
+  kernel._auto_stream_chart_step = () => {
     step += 1;
     if (step < 2) return { status: "all_submitted", submitted_primitives: 4, total_primitives: 4 };
     pendingFit = false;
@@ -2348,7 +2329,7 @@ test("same completed request keeps final counts and status queries have no comma
   let commandCount = 0;
   kernel.register_streaming_column_sources = () => {};
   kernel.stream_status = () => JSON.stringify(result);
-  kernel.request_auto_streaming_chart = () => { commandCount += 1; return result; };
+  kernel._request_auto_streaming_chart = () => { commandCount += 1; return result; };
   const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
   const element = new Element();
   connect(element);
@@ -2367,7 +2348,7 @@ test("same completed request keeps final counts and status queries have no comma
 test("completed-job drain failure clears the executor so a new request can run", async () => {
   const kernel = makeKernel("completed-drain-error", { cancelImpl: () => Promise.reject(new Error("drain failed")) });
   kernel.register_streaming_column_sources = () => {};
-  kernel.request_auto_streaming_chart = () => ({ status: "complete" });
+  kernel._request_auto_streaming_chart = () => ({ status: "complete" });
   const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
   const element = new Element();
   connect(element);
@@ -2386,7 +2367,7 @@ test("completed-job drain failure clears the executor so a new request can run",
 test("free detaches the kernel before cancelled progress can reenter render", async () => {
   const kernel = makeKernel("free-reentry");
   kernel.register_streaming_columns = () => {};
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: "started", source_ids: ["x"], source_revisions: [1],
   });
   const { Element, state } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
@@ -2420,7 +2401,7 @@ test("completed typed-array replay does not pump across a reentrant async borrow
   let requests = 0;
   let borrow;
   let element;
-  kernel.request_auto_streaming_chart = () => {
+  kernel._request_auto_streaming_chart = () => {
     assert.equal(element.busy, false, "every pump must recheck the WASM borrow gate");
     requests += 1;
     return requests === 2
@@ -2455,18 +2436,18 @@ test("background message tasks continue after the step quantum and wake on GPU c
   const completion = deferred();
   const kernel = makeKernel("background-quantum");
   kernel.register_streaming_columns = () => {};
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: "started", source_ids: ["x"], source_revisions: [1],
   });
   let steps = 0;
   let fences = 0;
   let complete = false;
-  kernel.auto_stream_chart_step = () => {
+  kernel._auto_stream_chart_step = () => {
     steps += 1;
     return { status: complete ? "complete" : steps <= 40 ? "submitted" : "all_submitted",
       submitted_primitives: Math.min(steps, 40), total_primitives: 40 };
   };
-  kernel.streaming_gpu_ready = () => { fences += 1; return completion.promise; };
+  kernel._streaming_gpu_ready = () => { fences += 1; return completion.promise; };
   const { Element, state, document } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
   document.hidden = true;
   const element = new Element();
@@ -2506,12 +2487,12 @@ test("GPU preparation submissions do not falsely stall before the first drawable
   kernel.register_streaming_columns = () => {};
   let requests = 0;
   let steps = 0;
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: ++requests === 1 ? "started" : "active",
     revision: "1", source_ids: ["x"], source_revisions: [1],
   });
   const { Element, state } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
-  kernel.auto_stream_chart_step = () => {
+  kernel._auto_stream_chart_step = () => {
     state.now += 8;
     return ++steps <= 6
       ? { status: "submitted", submitted_primitives: 0, total_primitives: 4 }
@@ -2540,11 +2521,11 @@ test("backpressure polling does not refresh the streaming stall watchdog", async
   const kernel = makeKernel("stalled-backpressure");
   kernel.register_streaming_columns = () => {};
   let requests = 0;
-  kernel.request_auto_streaming_chart = () => ({
+  kernel._request_auto_streaming_chart = () => ({
     status: ++requests === 1 ? "started" : "active",
     source_ids: ["x"], source_revisions: [1],
   });
-  kernel.auto_stream_chart_step = () => ({
+  kernel._auto_stream_chart_step = () => ({
     status: "backpressure", submitted_primitives: 0, total_primitives: 4,
   });
   const { Element, state } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });

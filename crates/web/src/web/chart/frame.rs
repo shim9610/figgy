@@ -2,16 +2,21 @@
 
 use super::*;
 
+#[cfg(feature = "debug-api")]
 #[wasm_bindgen]
 impl FiggyChart {
-    // ---- frame / resize / export ----
-
     /// Wait until previously submitted GPU work has finished. Does not
     /// draw. Used to separate an earlier compute submit from the next
-    /// render submit when measuring startup.
+    /// render submit when measuring startup. A diagnostic: built with the
+    /// `debug-api` feature only (#499).
     pub async fn wait_submitted_work(&self) -> Result<(), JsValue> {
         self.renderer.wait_submitted_work().await.map_err(js_err)
     }
+}
+
+#[wasm_bindgen]
+impl FiggyChart {
+    // ---- frame / resize / export ----
 
     /// Compile the drawable-series fit-bound engine without drawing, and
     /// the stacked category-bar reduction when the chart draws a stacked

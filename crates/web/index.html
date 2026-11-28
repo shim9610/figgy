@@ -107,7 +107,7 @@
       status.textContent = demoLabel;
       };
       const updateSeries = () => {
-      chart.set_series(JSON.stringify([{
+      chart.set_series([{
         series_id: "subpixel_histogram", label: null,
         x_column: "histogram_edges", y_column: "histogram_counts",
         render_type: { Histogram: { bar: {
@@ -116,7 +116,7 @@
           border_width: border.checked ? 1 : 0, baseline: 0, gap_px: 1, width_ratio: 1,
           orientation: "Vertical",
         } } },
-      }]));
+      }]);
       };
       updateData();
       updateSeries();

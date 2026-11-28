@@ -860,7 +860,7 @@ fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<
     serde_json::to_string(&value)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "debug-api"))]
 const DEMO_COLUMN_IDS: [&str; 4] = ["demo_x", "demo_sin", "demo_t", "demo_rc"];
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -947,14 +947,14 @@ fn set_chart_title_label(config: &mut renderer::Config, text: &str) {
     renderer::layout::fit_chart_title_margin(config, &measure);
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "debug-api"), test))]
 struct PreparedDemoDeclarations {
     config: renderer::Config,
     series: Vec<renderer::SeriesConfig>,
     color_seq: usize,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "debug-api"), test))]
 fn prepare_demo_declarations(
     current_config: &renderer::Config,
     current_series: &[renderer::SeriesConfig],
@@ -3968,16 +3968,18 @@ mod web {
     use renderer::gpu_memory::GpuResourceKind;
     use renderer::{InitEvent, InitPhase};
 
+    #[cfg(feature = "debug-api")]
+    use crate::borrowed_column::BorrowedCastF32Column;
     use crate::borrowed_column::{
-        BorrowedCastF32Column, BorrowedF32Column, BorrowedF64Column, BorrowedU32Column,
-        JsStreamColumn,
+        BorrowedF32Column, BorrowedF64Column, BorrowedU32Column, JsStreamColumn,
     };
     use crate::{
-        ColumnRegistryAction, DEMO_COLUMN_IDS, FrameDecision, PreparedDemoDeclarations,
-        ShownDocument, annotation_preview_json, consume_successful_frame, frame_decision,
-        prepare_demo_declarations, render_warning_json, set_chart_title_label,
+        ColumnRegistryAction, FrameDecision, ShownDocument, annotation_preview_json,
+        consume_successful_frame, frame_decision, render_warning_json, set_chart_title_label,
         validate_column_batch, validate_column_data_len, validate_column_registry_action,
     };
+    #[cfg(feature = "debug-api")]
+    use crate::{DEMO_COLUMN_IDS, PreparedDemoDeclarations, prepare_demo_declarations};
 
     mod chart;
     pub use chart::{

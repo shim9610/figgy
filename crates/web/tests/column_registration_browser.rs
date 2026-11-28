@@ -307,7 +307,7 @@ async fn contour_level_limit_is_atomic_across_the_wasm_json_boundary() {
             message.contains("contour level count 1025") && message.contains("maximum 1024"),
             "unexpected {kind} rejection: {message}"
         );
-        assert_eq!(field("code"), "ContourLevelCount", "{kind}");
+        assert_eq!(field("code"), "contour_level_count", "{kind}");
         assert_eq!(
             chart.get_config().expect("config after rejection"),
             accepted_config

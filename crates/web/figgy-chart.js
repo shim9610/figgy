@@ -386,7 +386,7 @@ export class FiggyChartElement extends HTMLElement {
   #wakeOnGpuCompletion(execution) {
     if (execution.gpuWakePending || this.busy || execution.settled) return;
     execution.gpuWakePending = true;
-    execution.kernel.streaming_gpu_ready().then(() => {
+    execution.kernel._streaming_gpu_ready().then(() => {
       execution.gpuWakePending = false;
       if (this.#streamExecution === execution && !execution.settled) this.#queueStreamTask();
     }, (error) => {
@@ -452,7 +452,7 @@ export class FiggyChartElement extends HTMLElement {
     try {
       if (selection?.error && !this.#selectionDirty) throw selection.error;
       if (this.#selectionDirty || (selection && !selection.request && !selection.waitingGpu)) {
-        const request = kernel.stream_selection_request_ranges();
+        const request = kernel._stream_selection_request_ranges();
         const status = request.status;
         this.#selectionDirty = false;
         if (status === "complete" || status === "failed") {
@@ -464,7 +464,7 @@ export class FiggyChartElement extends HTMLElement {
           request.free?.();
           this.#releaseSelectionRequest();
           selection = this.#streamSelection = { kernel, replay, request: null, waitingGpu: true };
-          kernel.streaming_gpu_ready().then(() => {
+          kernel._streaming_gpu_ready().then(() => {
             if (this.#streamSelection !== selection) return;
             // A held source request can occupy the shared slot without GPU
             // work; an already-resolved fence must not create a task spin.
@@ -542,7 +542,7 @@ export class FiggyChartElement extends HTMLElement {
       if (!selection) return;
       if (selection.error) throw selection.error;
       if (selection.chunks) {
-        kernel.stream_selection_submit_ranges(selection.request, selection.ids, selection.revisions,
+        kernel._stream_selection_submit_ranges(selection.request, selection.ids, selection.revisions,
           selection.sourceLengths, selection.offsets, selection.chunks);
         this.#releaseSelectionRequest();
         this.#selectionDirty = true;
@@ -553,7 +553,7 @@ export class FiggyChartElement extends HTMLElement {
       }
     } catch (error) {
       if (selection?.request) {
-        try { kernel.discard_stream_selection_request(selection.request); }
+        try { kernel._discard_stream_selection_request(selection.request); }
         catch (cleanupError) {
           dispatchFiggyEvent(this, "figgy-error", { error: cleanupError, operation: "selection_cleanup" });
         }
@@ -781,7 +781,7 @@ export class FiggyChartElement extends HTMLElement {
     if (execution.draining || this.busy || !this.#kernel) return;
     execution.draining = true;
     const kernel = this.#kernel;
-    this.#runKernelOperation("stream-cancel", (current) => current.cancel_streaming_and_wait())
+    this.#runKernelOperation("stream-cancel", (current) => current._cancel_streaming_and_wait())
       .then(() => {
         if (execution.cleanupOnly) {
           if (this.#streamExecution === execution) this.#streamExecution = null;
@@ -951,13 +951,13 @@ export class FiggyChartElement extends HTMLElement {
 
   #applyStreamChunkBudget(execution) {
     if (execution.appliedChunkPrimitives !== execution.chunkPrimitives) {
-      execution.kernel.set_stream_chunk_budget(execution.chunkPrimitives);
+      execution.kernel._set_stream_chunk_budget(execution.chunkPrimitives);
       execution.appliedChunkPrimitives = execution.chunkPrimitives;
     }
   }
 
   #restartRangeStreamingExecution(execution) {
-    const request = execution.kernel.request_auto_streaming_chart(
+    const request = execution.kernel._request_auto_streaming_chart(
       execution.maxPrimitivesPerChunk,
     );
     execution.restartForResize = false;
@@ -1009,7 +1009,7 @@ export class FiggyChartElement extends HTMLElement {
       execution.rangeResolved = null;
       const args = [resolved.ids, resolved.revisions, resolved.sourceLengths,
         resolved.offsets, resolved.chunks];
-      const progress = execution.kernel.auto_stream_chart_submit_ranges(...args);
+      const progress = execution.kernel._auto_stream_chart_submit_ranges(...args);
       execution.state.status = progress.status === "all_submitted"
         ? "waiting_gpu"
         : "running";
@@ -1022,7 +1022,7 @@ export class FiggyChartElement extends HTMLElement {
       return false;
     }
 
-    const request = execution.kernel.auto_stream_chart_request_ranges();
+    const request = execution.kernel._auto_stream_chart_request_ranges();
     this.#updateStreamProgress(execution, request);
     if (request.status === "complete") {
       this.#completeRangeStreamingExecution(execution);
@@ -1138,7 +1138,7 @@ export class FiggyChartElement extends HTMLElement {
         return false;
       }
 
-      const request = this.#kernel.request_auto_streaming_chart(
+      const request = this.#kernel._request_auto_streaming_chart(
         execution.maxPrimitivesPerChunk,
       );
       this.#bindStreamingSources(execution, request);
@@ -1154,7 +1154,7 @@ export class FiggyChartElement extends HTMLElement {
 
       this.#applyStreamChunkBudget(execution);
 
-      const progress = this.#kernel.auto_stream_chart_step(
+      const progress = this.#kernel._auto_stream_chart_step(
         execution.ids,
         execution.revisions,
         execution.sources,
@@ -1354,7 +1354,7 @@ export class FiggyChartElement extends HTMLElement {
       throw figgyError("busy", "figgy chart is busy");
     }
     if (this.#streamSelection && kernel === this.#kernel) {
-      kernel.suspend_stream_selection();
+      kernel._suspend_stream_selection();
       this.#releaseSelectionRequest();
       this.#selectionDirty = true;
     }
@@ -1532,19 +1532,19 @@ export class FiggyChartElement extends HTMLElement {
       let finished = false;
       let failed = false;
       try {
-        handle = await kernel.begin_stream_export(scale, replay.maxPrimitivesPerChunk);
+        handle = await kernel._begin_stream_export(scale, replay.maxPrimitivesPerChunk);
         if (!this.#isCurrentOperation(token)) {
           throw abortError("chart disconnected during stream operation");
         }
         let chunkPrimitives = Math.min(replay.maxPrimitivesPerChunk, 4096);
-        kernel.set_stream_operation_chunk_budget(handle, chunkPrimitives);
+        kernel._set_stream_operation_chunk_budget(handle, chunkPrimitives);
         let quantumStart = performance.now();
         let steps = 0;
         while (true) {
           if (!this.#isCurrentOperation(token)) {
             throw abortError("chart disconnected during stream operation");
           }
-          const request = kernel.stream_operation_request_ranges(handle);
+          const request = kernel._stream_operation_request_ranges(handle);
           let ids, revisions, sourceLengths, offsets, lengths, encodings, status, submittedBefore;
           try {
             status = request.status;
@@ -1562,7 +1562,7 @@ export class FiggyChartElement extends HTMLElement {
           }
           if (status === "complete") break;
           if (status === "backpressure" || status === "all_submitted") {
-            await this.#waitStreamOperation(token, kernel.streaming_gpu_ready(), timeoutMs);
+            await this.#waitStreamOperation(token, kernel._streaming_gpu_ready(), timeoutMs);
           } else if (status === "ready") {
             if ([revisions, sourceLengths, offsets, lengths, encodings]
                 .some((values) => values.length !== ids.length)) {
@@ -1597,7 +1597,7 @@ export class FiggyChartElement extends HTMLElement {
               validateStreamRangeArray(chunks[index], encodings[index], lengths[index], ids[index]);
             }
             const submitStarted = performance.now();
-            const progress = kernel.stream_operation_submit_ranges(
+            const progress = kernel._stream_operation_submit_ranges(
               handle, ids, revisions, sourceLengths, offsets, chunks,
             );
             let submitted;
@@ -1609,7 +1609,7 @@ export class FiggyChartElement extends HTMLElement {
               chunkPrimitives = Math.max(1, Math.min(
                 replay.maxPrimitivesPerChunk, chunkPrimitives * 2, estimate,
               ));
-              kernel.set_stream_operation_chunk_budget(handle, chunkPrimitives);
+              kernel._set_stream_operation_chunk_budget(handle, chunkPrimitives);
             }
           } else {
             throw figgyError("internal", `renderer returned unexpected operation state: ${status}`);
@@ -1620,7 +1620,7 @@ export class FiggyChartElement extends HTMLElement {
             steps = 0;
           }
         }
-        const result = await kernel.finish_stream_export(handle);
+        const result = await kernel._finish_stream_export(handle);
         finished = true;
         return result;
       } catch (error) {
@@ -1631,7 +1631,7 @@ export class FiggyChartElement extends HTMLElement {
         if (handle) {
           let cleanupError = null;
           try {
-            if (!finished) await kernel.cancel_stream_operation_and_wait(handle);
+            if (!finished) await kernel._cancel_stream_operation_and_wait(handle);
           } catch (error) {
             cleanupError = error;
           }
@@ -2023,7 +2023,7 @@ export class FiggyChartElement extends HTMLElement {
     for (const [id, source] of rangeSources) {
       this.#streamSources.set(id, { ...source });
     }
-    const request = kernel.request_auto_streaming_chart(maxPrimitivesPerChunk);
+    const request = kernel._request_auto_streaming_chart(maxPrimitivesPerChunk);
     if (request.status === "active" && this.#streamExecution) {
       return this.#streamExecution.handle;
     }
@@ -2248,7 +2248,7 @@ export class FiggyChartElement extends HTMLElement {
       }
     }
 
-    const request = kernel.request_auto_streaming_chart(maxPrimitivesPerChunk);
+    const request = kernel._request_auto_streaming_chart(maxPrimitivesPerChunk);
     if (request.status === "active" && this.#streamExecution) {
       return this.#streamExecution.handle;
     }
@@ -2395,12 +2395,6 @@ export class FiggyChartElement extends HTMLElement {
     );
     return JSON.parse(status);
   }
-  request_auto_streaming_chart(maxPrimitivesPerChunk) {
-    return this.#kernelForCall().request_auto_streaming_chart(maxPrimitivesPerChunk);
-  }
-  auto_stream_chart_step(ids, revisions, sources) {
-    return this.#kernelForCall().auto_stream_chart_step(ids, revisions, sources);
-  }
   register_streaming_column_sources(ids, revisions, lengths, encodings) {
     const result = this.#kernelForCall().register_streaming_column_sources(
       ids, revisions, lengths, encodings,
@@ -2424,28 +2418,7 @@ export class FiggyChartElement extends HTMLElement {
     this.#notifyStreamingMutation();
     return result;
   }
-  request_resident_stream_handoff(ids, revisions, lengths, encodings,
-    maxPrimitivesPerChunk) {
-    return this.#kernelForCall().request_resident_stream_handoff(
-      ids, revisions, lengths, encodings, maxPrimitivesPerChunk,
-    );
-  }
-  auto_stream_chart_request_ranges() {
-    return this.#kernelForCall().auto_stream_chart_request_ranges();
-  }
-  auto_stream_chart_submit_ranges(ids, revisions, sourceLengths, offsets, sources) {
-    return this.#kernelForCall().auto_stream_chart_submit_ranges(
-      ids, revisions, sourceLengths, offsets, sources,
-    );
-  }
   interrupt_render() { return this.#kernelForCall().interrupt_render(); }
-  begin_streaming(maxPrimitivesPerChunk) {
-    return this.#kernelForCall().begin_streaming(maxPrimitivesPerChunk);
-  }
-  stream_step(ids, revisions, sources) {
-    return this.#kernelForCall().stream_step(ids, revisions, sources);
-  }
-  cancel_streaming() { return this.#kernelForCall().cancel_streaming(); }
   streaming_usage() { return this.#kernelForCall().streaming_usage(); }
   register_column_f32(id, data) { return this.#kernelForCall().register_column_f32(id, data); }
   register_column_f64(id, data) { return this.#kernelForCall().register_column_f64(id, data); }
@@ -2595,7 +2568,7 @@ export class FiggyChartElement extends HTMLElement {
   readiness() { return this.#kernelForCall().readiness(); }
   async auto_fit_all(padding) {
     const kernel = this.#kernelForCall();
-    if (kernel.request_stream_auto_fit(padding)) {
+    if (kernel._request_stream_auto_fit(padding)) {
       let execution = this.#streamExecution;
       let job;
       if (execution) {
@@ -2693,7 +2666,7 @@ export class FiggyChartElement extends HTMLElement {
   }
   subplot_area(index) { return JSON.parse(this.#kernelForCall().subplot_area(index)); }
   set_subplot_background(index, color) {
-    return this.#mutateChart("set_subplot_background", index, JSON.stringify(color ?? null));
+    return this.#mutateChart("set_subplot_background", index, objectArg(color ?? null, "color"));
   }
   set_subplot_text_scale(index, mode) {
     return this.#mutateChart("set_subplot_text_scale", index, mode);
@@ -2720,7 +2693,7 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("apply_custom_theme_to", theme, list);
   }
   set_background(color) {
-    return this.#mutateChart("set_background", JSON.stringify(color ?? null));
+    return this.#mutateChart("set_background", objectArg(color ?? null, "color"));
   }
   insets() { return JSON.parse(this.#kernelForCall().insets()); }
   apply_axis_preset(preset) { return this.#mutateChart("apply_axis_preset", preset); }
