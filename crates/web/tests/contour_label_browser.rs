@@ -397,14 +397,19 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
         .set_series(&rejected)
         .expect_err("invalid spacing must reject");
     // `spacing_px` is checked while the JSON is parsed, so the refusal is a
-    // JSON parse error: it throws a string and carries no rule `code` (#215).
+    // JSON parse error: an `Error` with `code` `"json"` (#215, #499).
+    let message = js_sys::Reflect::get(&error, &JsValue::from_str("message"))
+        .ok()
+        .and_then(|message| message.as_string())
+        .unwrap_or_default();
+    let code = js_sys::Reflect::get(&error, &JsValue::from_str("code"))
+        .ok()
+        .and_then(|code| code.as_string());
     assert!(
-        error
-            .as_string()
-            .unwrap_or_default()
-            .contains("spacing_px must be finite"),
+        message.contains("spacing_px must be finite"),
         "unexpected spacing error: {error:?}"
     );
+    assert_eq!(code.as_deref(), Some("json"), "{error:?}");
     assert_eq!(
         chart.get_series().expect("series after rejection"),
         accepted_snapshot
