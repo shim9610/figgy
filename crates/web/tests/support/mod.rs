@@ -5,7 +5,7 @@
 
 use figgy::FiggyChart;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
-use renderer::gpu::{create_instance, request_adapter_async, request_device_async};
+use renderer::gpu::{create_instance, request_adapter, request_device};
 use renderer::{Config, DataRenderType, Renderer, RendererDevice, SeriesConfig};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -130,10 +130,10 @@ pub fn column(data: Vec<f64>) -> Vec<f64> {
 
 pub async fn renderer() -> Renderer {
     let instance = create_instance();
-    let adapter = request_adapter_async(&instance)
+    let adapter = request_adapter(&instance)
         .await
         .expect("Chrome/Dawn must expose a WebGPU adapter");
-    let (device, queue) = request_device_async(&adapter)
+    let (device, queue) = request_device(&adapter)
         .await
         .expect("Chrome/Dawn must create a WebGPU device");
     Renderer::try_new(

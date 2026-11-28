@@ -140,7 +140,11 @@ fn fixture_with_display(
         .unwrap();
     let display = Chart::new(chart.config().scaled(display_scale));
     let view = stream
-        .create_chart_view(&display, display.config().chart_area.0)
+        .create_chart_view(
+            &display,
+            display.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     stream
         .request_auto_streaming_chart_with_display_scale(
@@ -281,10 +285,15 @@ fn resident_screen(
 ) -> Vec<u8> {
     let display = Chart::new(chart.config().scaled(scale));
     let area = display.config().chart_area.0;
-    let mut view = r.create_chart_view(&display, area).unwrap();
+    let mut view = r
+        .create_chart_view(&display, area, crate::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|config| r.create_style_for_series_scaled(config, scale).unwrap())
+        .map(|config| {
+            r.create_style_for_series(config, crate::StyleOptions::new().with_display_scale(scale))
+                .unwrap()
+        })
         .collect();
     let series: Vec<_> = series
         .iter()

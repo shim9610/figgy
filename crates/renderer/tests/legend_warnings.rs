@@ -115,7 +115,12 @@ fn frame(r: &mut Renderer, id: ChartId, view: &mut ChartView) {
 fn new_view(r: &Renderer, id: ChartId) -> ChartView {
     let (config, panel, scale) = r.chart_display_config(id).unwrap();
     let chart = Chart::new(config.into_owned());
-    r.create_chart_view_at(&chart, panel, scale).unwrap()
+    r.create_chart_view(
+        &chart,
+        panel,
+        renderer::ViewOptions::new().with_display_scale(scale),
+    )
+    .unwrap()
 }
 
 fn legend_warnings(view: &ChartView) -> Vec<&RenderWarning> {
@@ -184,7 +189,11 @@ fn a_view_of_a_held_chart_reports_no_legend_warning() {
     assert_eq!(config.legend_warnings(&series).len(), 1);
     let chart = Chart::new(config);
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     assert!(legend_warnings(&view).is_empty());
 }

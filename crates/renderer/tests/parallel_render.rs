@@ -421,7 +421,8 @@ fn a_registered_parallel_subplot_beside_a_cartesian_root_draws_and_picks() {
         ..renderer::Subplot::default()
     });
     assert!(root.parallel().is_none(), "the root stays rectangular");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(root, vec![series("rows", &columns, RED, None)])
         .expect("validated against the parallel subplot");
@@ -456,7 +457,8 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
     let config = bare_config();
     let columns = upload(&mut r, "rows", &ROWS);
     let series = vec![series("rows", &columns, RED, None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let mut pick = |at: (f64, f64)| {
         row_of(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
@@ -1151,7 +1153,8 @@ fn a_million_rows_over_eight_axes_draw_and_pick() {
         f64::from(da.y + da.height) - 0.5 * f64::from(da.height),
     );
     assert_colour_at(&img, at, RED, "the first axis at 50");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config, vec![series]).unwrap();
     let started = std::time::Instant::now();
     let picked =
@@ -1207,7 +1210,8 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
     let coloured = || vec![series("rows", &columns, RED, Some("rows_class"))];
 
     let (root, cell) = document(None, Some(bar.clone()));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(root, coloured())
         .expect("the subplot's colourbar colours its rows");

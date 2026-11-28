@@ -828,7 +828,9 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         64 * 1024 * 1024,
     )
     .expect("renderer init");
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     let column_bytes = (vertices as u64) * 8;
     if column_bytes
         > limits
@@ -1106,7 +1108,9 @@ fn wide_chart(bar: Option<ColorBarOptions>) -> Chart {
 /// A renderer with the GPU picker enabled.
 fn try_picking_renderer() -> Option<Renderer> {
     let mut renderer = try_renderer()?;
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     Some(renderer)
 }
 
@@ -1723,7 +1727,11 @@ fn an_annotation_draws_over_the_mesh() {
         assert!(white, "the note's white box over the mesh at {scale}x");
     }
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     assert!(view.annotation_map().find(0).is_some());
 }

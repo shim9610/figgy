@@ -242,7 +242,7 @@ impl FiggyChart {
 
     pub(super) async fn prepare_gpu_picking(&mut self) -> Result<(), JsValue> {
         self.renderer
-            .enable_gpu_picking_async()
+            .enable_gpu_picking(renderer::PickingOptions::new())
             .await
             .map_err(js_err)?;
         match self.monotonic {
@@ -274,7 +274,7 @@ impl FiggyChart {
             return Ok(());
         }
         self.renderer
-            .compile_pick_pipelines_at(self.chart_id, at, max_distance_px)
+            .compile_window_pick_pipelines(self.chart_id, at, max_distance_px)
             .await
             .map_err(js_err)
     }
@@ -292,7 +292,7 @@ impl FiggyChart {
             return Ok(());
         }
         self.renderer
-            .compile_data_pick_pipelines_at(self.chart_id, at, max_distance_px)
+            .compile_window_data_pick_pipelines(self.chart_id, at, max_distance_px)
             .await
             .map_err(js_err)
     }
@@ -343,7 +343,7 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .pick_chart_data_at(self.chart_id, at, max_distance_px)
+                .pick_window_data(self.chart_id, at, max_distance_px)
                 .map_err(js_err),
         }
     }
@@ -453,7 +453,7 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .pick_chart_at(self.chart_id, [x, y], max_distance_px)
+                .pick_window_point(self.chart_id, [x, y], max_distance_px)
                 .map_err(js_err)?,
         };
         // The hit, with every series' nearest datum (#381).

@@ -170,7 +170,7 @@ fn revenue(r: &mut Renderer, out: &Path) -> Result {
 // 4–5. The same named-value contract, with two very different material choices.
 fn radial_concepts(out: &Path) -> Result {
     // The radial renderer takes a device of its own making.
-    let mut r = RadialRenderer::headless_blocking()?;
+    let mut r = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let slice = |label: &str, value: f64| RadialSlice::new(label, value, Color::BLACK);
     let theme = ThemeFamily::WarmPaper.radial();
     let mut chart = RadialChart {

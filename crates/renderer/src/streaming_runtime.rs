@@ -1327,7 +1327,7 @@ impl Renderer {
         let updated = if snapshot.config == config {
             Ok(())
         } else {
-            self.refresh_axis(&mut snapshot.view, &chart, panel)
+            self.refresh_axis(&mut snapshot.view, &chart, panel, crate::AxisRefresh::new())
                 .and_then(|()| self.update_transform(&snapshot.view, &chart))
         };
         if let Err(error) = updated {
@@ -2498,7 +2498,11 @@ impl Renderer {
         }
 
         let snapshot_chart = Chart::stored(config.clone());
-        let owned_view = self.create_chart_view(&snapshot_chart, config.chart_area.0)?;
+        let owned_view = self.create_chart_view(
+            &snapshot_chart,
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )?;
         let job = self
             .begin_chart_stream_surface_with_sources(
                 chart,
@@ -2804,7 +2808,11 @@ impl Renderer {
         source_versions.sort_unstable_by(|left, right| left.id.cmp(&right.id));
 
         let snapshot_chart = Chart::stored(render_config.clone());
-        let owned_view = self.create_chart_view(&snapshot_chart, render_config.chart_area.0)?;
+        let owned_view = self.create_chart_view(
+            &snapshot_chart,
+            render_config.chart_area.0,
+            crate::ViewOptions::new(),
+        )?;
         let job = self
             .begin_chart_stream_surface_with_sources(
                 chart,

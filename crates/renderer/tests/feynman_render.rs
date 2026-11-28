@@ -508,7 +508,8 @@ fn pick(
     scale: f32,
     at: (u32, u32),
 ) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1899,7 +1900,8 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
     // The label picks at its drawn centre and drags from there.
     let rect = rects[2];
     let list = [series("qed", diagram.clone())];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), list.to_vec())
         .unwrap();

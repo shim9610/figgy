@@ -94,7 +94,8 @@ fn bars(band: usize) -> SeriesConfig {
 
 /// A headless renderer holding the wind rose's columns, and its series.
 fn wind_rose_renderer() -> (Renderer, Vec<SeriesConfig>) {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let directions: Vec<f64> = (0..WIND_ROSE.len()).map(|i| i as f64).collect();
     renderer.add_column("directions", &directions).unwrap();
     for band in 0..4 {
@@ -364,7 +365,8 @@ fn a_streamed_source_is_refused() {
 // of the categories and is printed here.
 #[test]
 fn a_two_thousand_category_rose_is_fitted() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let n = 2000usize;
     renderer
         .add_column("directions", &(0..n).map(|i| i as f64).collect::<Vec<_>>())

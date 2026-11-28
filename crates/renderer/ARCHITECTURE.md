@@ -440,7 +440,7 @@ let stamp = renderer.chart_render_stamp(chart_id)?;
 // `draw_registered` redraws the text and axis raster itself when the
 // stored chart, its selection or its display placement changed (#265).
 if annotations && !raster {
-    renderer.refresh_annotations(&mut view, &display_chart, rect, selected_annotation)?;
+    renderer.refresh_annotations(&mut view, &display_chart, rect, renderer::AnnotationRefresh::new().with_selected(selected_annotation))?;
 }
 match monotonic {
     Some(chart) => renderer.draw_monotonic(clear, &mut [MonotonicChartDrawItem { chart, view: &mut view }])?,
@@ -1006,7 +1006,7 @@ let stamp = renderer.chart_render_stamp(chart_id)?;
 // 저장된 차트, 그 선택 상태, 표시 위치가 바뀌었으면 `draw_registered`가
 // 텍스트·축 래스터를 직접 다시 그린다(#265).
 if annotations && !raster {
-    renderer.refresh_annotations(&mut view, &display_chart, rect, selected_annotation)?;
+    renderer.refresh_annotations(&mut view, &display_chart, rect, renderer::AnnotationRefresh::new().with_selected(selected_annotation))?;
 }
 match monotonic {
     Some(chart) => renderer.draw_monotonic(clear, &mut [MonotonicChartDrawItem { chart, view: &mut view }])?,

@@ -33,7 +33,8 @@ fn drew_something(renderer: &mut Renderer, chart: &Chart, series: &[SeriesConfig
 
 #[test]
 fn a_replaced_column_may_grow_shrink_and_mismatch() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     upload(&mut renderer, 100);
     let series = vec![
         SeriesConfig::line("wave", "x", "y")

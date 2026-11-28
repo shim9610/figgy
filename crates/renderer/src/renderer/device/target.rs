@@ -424,7 +424,7 @@ impl Renderer {
     /// nothing: a renderer never goes back. To start on the full set
     /// without creating the basic modules at all, build the renderer with it
     /// ([`RendererDevice::with_shader_set`],
-    /// [`Self::for_window_with_shader_set_async_observed`]).
+    /// [`Self::for_window`] with [`WindowOptions::with_shader_set`]).
     pub fn require_shader_set(&mut self, set: ShaderSet) {
         self.admit_full_shaders(set == ShaderSet::Full);
     }

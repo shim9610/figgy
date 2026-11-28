@@ -95,7 +95,8 @@ fn x_px(chart: &Chart, x: f64) -> f32 {
 // colours at 1x and 2x, beside their legend swatches.
 #[test]
 fn uncoloured_series_draw_the_default_cycle_at_1x_and_2x() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (chart, series) = chart_and_series(&mut r);
     for (k, item) in series.iter().enumerate() {
         assert_eq!(line_color(item), ColorCycle::DEFAULT.color(k), "series {k}");
@@ -131,9 +132,10 @@ fn uncoloured_series_draw_the_default_cycle_at_1x_and_2x() {
 // draws, and step_selection moves along the series.
 #[test]
 fn cycled_series_pick_highlight_and_step() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (mut chart, series) = chart_and_series(&mut r);
-    let _ = r.enable_gpu_picking();
+    let _ = r.enable_gpu_picking_blocking(renderer::PickingOptions::new());
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
@@ -205,7 +207,8 @@ fn cycled_series_pick_highlight_and_step() {
 // shape in its series colour.
 #[test]
 fn vector_exports_carry_the_cycle_colours() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (chart, series) = chart_and_series(&mut r);
     let options = ExportOptions::document(1.0);
     let svg = r
@@ -228,7 +231,8 @@ fn vector_exports_carry_the_cycle_colours() {
 #[cfg(feature = "serde")]
 #[test]
 fn a_saved_document_keeps_its_colours() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (mut chart, series) = chart_and_series(&mut r);
     let json = serde_json::to_string(&series).unwrap();
     let back: Vec<SeriesConfig> = serde_json::from_str(&json).unwrap();
@@ -265,7 +269,8 @@ fn a_saved_document_keeps_its_colours() {
 // ColorBrewer Dark2 draws its series in Dark2's colours.
 #[test]
 fn a_theme_takes_a_palette_preset() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (mut chart, mut series) = chart_and_series(&mut r);
     let theme = ThemeFamily::Gallery
         .theme(ChartKind::Line)

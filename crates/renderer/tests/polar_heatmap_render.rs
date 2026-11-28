@@ -623,7 +623,8 @@ fn the_pick_answers_the_annular_cell_and_the_selection_steps() {
     let mut chart = chart((0.0, RINGS as f64), colorbar(0.0, 31.0));
     polar_mut(&mut chart).inner_radius_fraction = 0.2;
     polar_mut(&mut chart).sector = Some([0.0, 270.0]);
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let series = vec![field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
     let id = r
         .register_chart(chart.config().clone(), series.clone())
@@ -1057,7 +1058,8 @@ fn a_ring_contour_picks_and_highlights_its_level() {
     let mut r = renderer();
     let ids = ring_field(&mut r);
     let mut chart = chart((0.0, 4.0), colorbar(0.0, 4.0));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let series = vec![field(
         &ids,
         GridLayout::Centers,
@@ -1199,7 +1201,11 @@ fn annotations_on_a_polar_heatmap() {
         .unwrap();
     save("polar-heatmap-annotations", &img);
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert_eq!(map.find(0), None);
@@ -1304,7 +1310,8 @@ fn sixty_five_thousand_angle_cells_draw_and_pick_the_last() {
         bar.color_for_z(((n - 1) % 7) as f64),
         "the last angle cell",
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let started = std::time::Instant::now();
     assert_eq!(cell_of(pick(&mut r, id, last)), Some((n - 1, 32)));

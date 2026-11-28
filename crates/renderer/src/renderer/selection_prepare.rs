@@ -674,9 +674,15 @@ mod tests {
             chart.set_x_range(0.0, 1.0);
             chart.set_y_range(0.0, 1.0);
             let mut view = renderer
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
-            let style = renderer.create_style_for_series(&declaration).unwrap();
+            let style = renderer
+                .create_style_for_series(&declaration, crate::StyleOptions::new())
+                .unwrap();
             let series = [Series {
                 config: &declaration,
                 style: &style,

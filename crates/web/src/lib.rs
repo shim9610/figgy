@@ -4130,7 +4130,11 @@ mod web {
         async fn real_load_demo_late_abort_preserves_every_authority_then_retries() {
             set_load_demo_abort_before_renderer_commit(false);
             let mut chart = chart_with_stable_extent().await;
-            chart.renderer.enable_gpu_picking_async().await.unwrap();
+            chart
+                .renderer
+                .enable_gpu_picking(renderer::PickingOptions::new())
+                .await
+                .unwrap();
             chart
                 .renderer
                 .prepare_gpu_picking_for_chart(chart.chart_id)

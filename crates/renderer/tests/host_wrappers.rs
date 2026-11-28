@@ -31,7 +31,8 @@ fn bare(width: u32, height: u32) -> Config {
 
 fn renderer_on(gpu: RendererDevice) -> Renderer {
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 4 * 1024 * 1024).unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 
@@ -57,7 +58,9 @@ fn registered(r: &mut Renderer) -> ChartId {
         )
         .unwrap();
     let chart = Chart::new(bare(400, 300));
-    let mut view = r.create_chart_view(&chart, STORED).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, STORED, renderer::ViewOptions::new())
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,
@@ -153,10 +156,16 @@ fn an_egui_style_loop_with_end_gpu_frame_keeps_retired_bytes_bounded() {
     harness::upload(&mut r, "ex", vec![1.0, 2.0, 3.0]);
     harness::upload(&mut r, "ey", vec![1.0, 2.0, 3.0]);
     let series_cfg = harness::markers("m", "ex", "ey", harness::RED);
-    let style = r.create_style_for_series(&series_cfg).unwrap();
+    let style = r
+        .create_style_for_series(&series_cfg, renderer::StyleOptions::new())
+        .unwrap();
     let mut chart = Chart::new(bare(400, 300));
     let mut view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let series = [Series {
         config: &series_cfg,
@@ -216,10 +225,16 @@ impl FrameFixture {
         harness::upload(&mut r, "ex", vec![1.0, 2.0, 3.0]);
         harness::upload(&mut r, "ey", vec![1.0, 2.0, 3.0]);
         let series_cfg = harness::markers("m", "ex", "ey", harness::RED);
-        let style = r.create_style_for_series(&series_cfg).unwrap();
+        let style = r
+            .create_style_for_series(&series_cfg, renderer::StyleOptions::new())
+            .unwrap();
         let chart = Chart::new(bare(400, 300));
         let view = r
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                renderer::ViewOptions::new(),
+            )
             .unwrap();
         Self {
             r,

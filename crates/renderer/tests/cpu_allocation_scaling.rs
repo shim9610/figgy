@@ -332,7 +332,11 @@ fn a_warm_prepare_costs_a_constant_per_panel_and_nothing_for_no_panels() {
     let mut views: Vec<_> = (0..4)
         .map(|_| {
             renderer
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    renderer::ViewOptions::new(),
+                )
                 .unwrap()
         })
         .collect();
@@ -418,7 +422,11 @@ fn prepare_cost_is_independent_of_series_length() {
 
     let chart = Chart::new(panel_config(320, 240));
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
 
     let mut counts = Vec::new();
@@ -445,7 +453,9 @@ fn prepare_cost_is_independent_of_series_length() {
                 stem: None,
             }),
         };
-        let style = renderer.create_style_for_series(&series_config).unwrap();
+        let style = renderer
+            .create_style_for_series(&series_config, renderer::StyleOptions::new())
+            .unwrap();
         let series = [renderer::Series {
             config: &series_config,
             style: &style,
@@ -535,7 +545,11 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
         chart.set_x_range(0.0, 360.0);
         chart.set_y_range(0.0, rows as f64);
         let mut view = renderer
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                renderer::ViewOptions::new(),
+            )
             .unwrap();
         let series_config = renderer::SeriesConfig {
             series_id: format!("field-{rows}"),
@@ -559,7 +573,9 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
                 surface: None,
             }),
         };
-        let style = renderer.create_style_for_series(&series_config).unwrap();
+        let style = renderer
+            .create_style_for_series(&series_config, renderer::StyleOptions::new())
+            .unwrap();
         let series = [renderer::Series {
             config: &series_config,
             style: &style,
@@ -820,7 +836,9 @@ fn categorical_renderer(n: usize) -> Renderer {
     renderer
         .add_column("start", &column(&|k| 0.5 * (k % 3) as f32))
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     renderer
 }
 
@@ -828,7 +846,13 @@ fn categorical_renderer(n: usize) -> Renderer {
 fn draw_registered(renderer: &mut Renderer, id: renderer::ChartId) {
     let (config, panel, scale) = renderer.chart_display_config(id).unwrap();
     let chart = Chart::new(config.into_owned());
-    let mut view = renderer.create_chart_view_at(&chart, panel, scale).unwrap();
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            panel,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     renderer
         .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
             chart_id: id,
@@ -1048,10 +1072,16 @@ fn labelled_candles(n: usize) -> (Renderer, renderer::ChartId, renderer::ChartVi
     let id = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let chart = Chart::new(config);
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     (renderer, id, view, chart)
 }

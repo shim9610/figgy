@@ -1250,7 +1250,8 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
         }
     }
     // A pick at the last vertex names it.
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1352,7 +1353,8 @@ fn twenty_radar_series_draw_pick_and_highlight() {
             );
         }
     }
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();

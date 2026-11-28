@@ -55,10 +55,10 @@ fn all_shader_compilation_times_and_entry_coverage() {
         assert_eq!(renderer.shader_set(), ShaderSet::Basic);
         renderer.admit_full_shaders(set == ShaderSet::Full);
         assert_eq!(renderer.shader_set(), set);
-        crate::test_gpu::block_on(renderer.prewarm_all()).unwrap();
+        crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
         // No shader or pipeline creation at all, even a compiler-cache hit.
         let before = capture::counts();
-        crate::test_gpu::block_on(renderer.prewarm_all()).unwrap();
+        crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
         assert_eq!(before, capture::counts());
         // The exact pick modules compile on the first pick that needs each;
         // measure every module (with every path) here.

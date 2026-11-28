@@ -587,7 +587,8 @@ fn the_pick_answers_the_cell_and_the_selection_steps_the_grid() {
     let ids = upload(&mut r, "img", &MatrixOrientation::ColumnsAreX, 1.0);
     let chart = chart();
     let series = vec![flat("img", &ids)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let mut pick = |at: (f64, f64)| {
         cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
@@ -953,7 +954,8 @@ fn a_two_thousand_square_image_draws_and_picks() {
         ),
         "the middle of block (7, 7)",
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), vec![series])
         .unwrap();

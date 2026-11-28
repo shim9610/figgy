@@ -150,7 +150,9 @@ fn draws_and_exports_never_change_the_config() {
         let _ = export(&mut r, &chart, &series, options);
         assert_eq!(chart.config(), &stored, "{options:?}");
     }
-    let mut view = r.create_chart_view(&chart, stored.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, stored.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     let _ = r
         .prepare(&mut [ChartDrawItem {
             view: &mut view,
@@ -254,7 +256,9 @@ fn a_registered_chart_is_fitted_when_registered_and_edited_never_when_drawn() {
 
     // Draws and exports draw it as stored.
     let stamp = r.chart_render_stamp(id).unwrap();
-    let mut view = r.create_chart_view(&fixed, laid.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&fixed, laid.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     let _ = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
             chart_id: id,

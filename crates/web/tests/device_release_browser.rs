@@ -256,10 +256,8 @@ async fn a_radial_chart_freed_with_work_in_flight_destroys_its_device() {
 async fn a_host_supplied_device_is_never_destroyed() {
     count_destroys();
     let instance = renderer::gpu::create_instance();
-    let adapter = renderer::gpu::request_adapter_async(&instance)
-        .await
-        .unwrap();
-    let (device, queue) = renderer::gpu::request_device_async(&adapter).await.unwrap();
+    let adapter = renderer::gpu::request_adapter(&instance).await.unwrap();
+    let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
     let gpu = RendererDevice::new(device.clone(), queue.clone()).unwrap();
     let renderer = RadialRenderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm)
         .await

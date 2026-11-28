@@ -16,7 +16,8 @@ use renderer::{
 /// -1..1, `b` 100..200, `u` 20..30, `z` 5..10, `flat` all 3, `zero` all 0
 /// and `nan` all NaN; and `pair`, 0 and 1.
 fn fit_renderer() -> Renderer {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let column = |from: f64, step: f64| -> Vec<f64> {
         (0..=10).map(|i| from + step * f64::from(i)).collect()
     };
@@ -973,7 +974,8 @@ const WIND_ROSE: [[f64; 4]; 16] = [
 /// `LabelFormat::Percent`.
 fn wind_rose() -> (Renderer, Config, Vec<SeriesConfig>) {
     use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let directions: Vec<f64> = (0..WIND_ROSE.len()).map(|i| i as f64).collect();
     renderer.add_column("directions", &directions).unwrap();
     let series: Vec<SeriesConfig> = (0..4)

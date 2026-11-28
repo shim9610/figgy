@@ -110,7 +110,8 @@ fn renderer() -> Renderer {
     r.add_column("cat", &col(vec![0.0, 1.0, 2.0, 3.0])).unwrap();
     r.add_column("radar", &col(RADAR.to_vec())).unwrap();
     r.add_column("radar.b", &col(RADAR_B.to_vec())).unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 

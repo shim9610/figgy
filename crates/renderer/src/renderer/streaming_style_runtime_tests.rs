@@ -356,10 +356,10 @@ fn compare_isolated_stream_chunks(
         .unwrap();
     let chart = Chart::new(config.clone());
     let mut resident_view = resident
-        .create_chart_view(&chart, config.chart_area.0)
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
         .unwrap();
     let stream_view = streamed
-        .create_chart_view(&chart, config.chart_area.0)
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
         .unwrap();
     let data_area = config.data_area().unwrap().0;
     let original_y = &fixture.iter().find(|(id, _)| *id == "y").unwrap().1;
@@ -585,10 +585,10 @@ fn compare_stream_phase_pairs(
         .unwrap();
     let chart = Chart::new(config.clone());
     let mut resident_view = resident
-        .create_chart_view(&chart, config.chart_area.0)
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
         .unwrap();
     let stream_view = streamed
-        .create_chart_view(&chart, config.chart_area.0)
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
         .unwrap();
     let resident_id = resident
         .register_chart(config.clone(), declarations.to_vec())
@@ -831,7 +831,11 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
             .register_chart(config.clone(), series.clone())
             .unwrap();
         let mut view = resident
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let frame = resident
             .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -1010,7 +1014,11 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
             .register_chart(config.clone(), series.clone())
             .unwrap();
         let mut view = streamed
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         streamed
             .request_auto_streaming_chart_with_config(
@@ -1163,7 +1171,11 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                 }
                 let config = test_config(style);
                 let mut view = r
-                    .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+                    .create_chart_view(
+                        &Chart::new(config.clone()),
+                        config.chart_area.0,
+                        crate::ViewOptions::new(),
+                    )
                     .unwrap();
                 let declarations: Vec<_> = ["front", "back"]
                     .into_iter()
@@ -1360,7 +1372,11 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
             let mut config = test_config(style);
             config.colorbar = Some(crate::default::default_colorbar_options());
             let mut view = r
-                .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+                .create_chart_view(
+                    &Chart::new(config.clone()),
+                    config.chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let empty = r.register_chart(config.clone(), Vec::new()).unwrap();
             let blank = draw_registered(&mut r, empty, &mut view, samples);
@@ -1496,7 +1512,11 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
             let mut config = r.chart_states.values().next().unwrap().config.clone();
             config.draw_style = style;
             let view = r
-                .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+                .create_chart_view(
+                    &Chart::new(config.clone()),
+                    config.chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let mut series = declaration("arc-gated", "x", "a");
             series.render_type = DataRenderType::Xy(crate::data_config::XySeries {

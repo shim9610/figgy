@@ -98,7 +98,7 @@ async fn headless_device(options: HeadlessOptions) -> Result<(wgpu::Device, wgpu
         })
         .await
         .map_err(|_| FiggyError::AdapterUnavailable)?;
-    crate::gpu::request_device_async(&adapter)
+    crate::gpu::request_device(&adapter)
         .await
         .map_err(|error| FiggyError::DeviceCreationFailed {
             reason: format!("{error}"),
@@ -125,17 +125,11 @@ impl Renderer {
         .await
     }
 
-    /// [`Self::headless`] with [`HeadlessOptions::default`], without an
-    /// executor (native): wgpu completes the adapter and device requests
-    /// when they are made. Blocking and asynchronous calls both work on it.
+    /// [`Self::headless`] without an executor (native): wgpu completes the
+    /// adapter and device requests when they are made. Blocking and
+    /// asynchronous calls both work on it.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn headless_blocking() -> Result<Self> {
-        Self::headless_blocking_with(HeadlessOptions::default())
-    }
-
-    /// [`Self::headless_blocking`] with the host's `options`.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn headless_blocking_with(options: HeadlessOptions) -> Result<Self> {
+    pub fn headless_blocking(options: HeadlessOptions) -> Result<Self> {
         let (device, queue) = crate::gpu_readback::ready_now(headless_device(options)).ok_or(
             FiggyError::internal("a native wgpu adapter and device request completes at once"),
         )??;
@@ -161,11 +155,12 @@ impl crate::radial::RadialRenderer {
         Self::try_new(gpu, HEADLESS_FORMAT)
     }
 
-    /// [`Self::headless`] with [`HeadlessOptions::default`], without an
-    /// executor (native).
+    /// [`Self::headless`] without an executor (native).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn headless_blocking() -> std::result::Result<Self, crate::radial::RadialError> {
-        let gpu = crate::gpu_readback::ready_now(headless_device(HeadlessOptions::default()))
+    pub fn headless_blocking(
+        options: HeadlessOptions,
+    ) -> std::result::Result<Self, crate::radial::RadialError> {
+        let gpu = crate::gpu_readback::ready_now(headless_device(options))
             .ok_or(FiggyError::internal(
                 "a native wgpu adapter and device request completes at once",
             ))

@@ -182,7 +182,13 @@ impl Renderer {
         }
         let (config, rect, scale) = self.chart_display_config(id).unwrap();
         let chart = Chart::new(config.into_owned());
-        let mut view = self.create_chart_view_at(&chart, rect, scale).unwrap();
+        let mut view = self
+            .create_chart_view(
+                &chart,
+                rect,
+                crate::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
         self.prepare_registered(&mut [RegisteredChartDrawItem {
             chart_id: id,
             view: &mut view,

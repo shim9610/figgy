@@ -13,6 +13,7 @@ mod prepared_layers;
 mod resident;
 mod submit;
 mod views;
+pub use views::{AnnotationRefresh, AxisRefresh, ViewOptions};
 
 pub use chart_view::*;
 pub(super) use ink_mask::*;

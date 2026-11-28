@@ -37,7 +37,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 
@@ -119,7 +120,13 @@ fn register(r: &mut Renderer, config: &Config, series: &[SeriesConfig], scale: f
 fn draw(r: &mut Renderer, id: ChartId) {
     let (config, panel, scale) = r.chart_display_config(id).unwrap();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, panel, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            panel,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,

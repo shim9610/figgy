@@ -321,7 +321,8 @@ fn pick(
     scale: f32,
     at: (f32, f32),
 ) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1102,7 +1103,8 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         assert!(is_red(pixel(&img, x, y)), "violin {k} paints");
     }
     let x = da.x as f32 + da.width as f32 * (N as f32 - 0.5) / N as f32;
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1181,7 +1183,8 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
             .unwrap();
         let draw = started.elapsed();
         assert!(img.rgba.chunks(4).filter(|p| is_orange(p)).count() > 1000);
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
@@ -1377,7 +1380,8 @@ fn pick_full(
     series: &[SeriesConfig],
     at: (f32, f32),
 ) -> renderer::DataPickResult {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();

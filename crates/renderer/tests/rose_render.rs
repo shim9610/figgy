@@ -432,7 +432,8 @@ fn the_pick_answers_the_wedge_and_the_selection_steps_the_categories() {
     let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
     let series = [bars("one", RED), bars("two", BLUE)];
     let chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -852,7 +853,8 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
         is_blue(pixel(&img, p)),
         "the last category's top segment at {p:?}"
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();

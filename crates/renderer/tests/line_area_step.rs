@@ -1424,7 +1424,8 @@ fn pool_values(r: &Renderer, column: &str, indices: &[usize]) -> Vec<f64> {
 fn offset_lines_report_unshifted_values() {
     use renderer::data_config::LineOffsets;
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let xs = vec![1.0, 3.0, 5.0, 7.0, 9.0];
     let ys = vec![2.0, 3.5, 2.5, 4.0, 3.0];
     r.add_column("x", &col_f64(xs.clone())).unwrap();
@@ -1511,7 +1512,8 @@ fn forty_offset_members_draw_and_pick() {
     const MEMBERS: usize = 40;
     const STEP: f64 = 2.0;
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let xs = vec![1.0, 3.0, 5.0, 7.0, 9.0];
     let ys = vec![2.0, 3.5, 2.5, 4.0, 3.0];
     r.add_column("x", &col_f64(xs.clone())).unwrap();

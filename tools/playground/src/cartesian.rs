@@ -469,7 +469,7 @@ impl CartesianHost {
         let chart: &Chart = self.display_chart.as_ref()?;
         let mut view = match self.view.take() {
             Some(v) => v,
-            None => match r.create_chart_view_at(chart, d.panel, d.scale) {
+            None => match r.create_chart_view(chart, d.panel, renderer::ViewOptions::new().with_display_scale(d.scale)) {
                 Ok(v) => v,
                 Err(e) => {
                     self.error = Some(format!("view: {e}"));
@@ -479,7 +479,7 @@ impl CartesianHost {
         };
         if view.annotation_selected() != self.selected_annotation
             && let Err(e) =
-                r.refresh_annotations(&mut view, chart, d.panel, self.selected_annotation)
+                r.refresh_annotations(&mut view, chart, d.panel, renderer::AnnotationRefresh::new().with_selected(self.selected_annotation))
         {
             self.error = Some(format!("annotations: {e}"));
         }
@@ -3300,7 +3300,7 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
     // the registered prepare, which records the ink masks the pick reads,
     // on a viewport away from the window's origin; a point under the
     // pointer then picks, for a general and a monotonic chart.
-    r.enable_gpu_picking().map_err(|e| e.to_string())?;
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new()).map_err(|e| e.to_string())?;
     for kind in [SceneKind::Scatter, SceneKind::Monotonic] {
         let mut host = CartesianHost::new(r, kind).map_err(e)?;
         host.viewport_px = Rect {

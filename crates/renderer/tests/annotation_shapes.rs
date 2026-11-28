@@ -261,7 +261,11 @@ fn a_shape_is_clipped_to_the_plot() {
         (p.x + p.width + 3.0, at(&chart, 1.0, 0.0, 0.3).1)
     )));
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert!(map.find(0).is_some(), "the straddling rectangle is drawn");
@@ -314,7 +318,9 @@ fn shapes_hit_drag_resize_and_move_their_vertices() {
     let r = renderer();
     let chart = chart(shapes());
     let area = chart.config().chart_area.0;
-    let view = r.create_chart_view(&chart, area).unwrap();
+    let view = r
+        .create_chart_view(&chart, area, renderer::ViewOptions::new())
+        .unwrap();
     let map = view.annotation_map();
     let at1 = |rx: f32, ry: f32| {
         let (x, y) = at(&chart, 1.0, rx, ry);
@@ -342,7 +348,9 @@ fn shapes_hit_drag_resize_and_move_their_vertices() {
     );
     let mut moved = chart.config().clone();
     moved.annotations = layer;
-    let view2 = r.create_chart_view(&Chart::new(moved), area).unwrap();
+    let view2 = r
+        .create_chart_view(&Chart::new(moved), area, renderer::ViewOptions::new())
+        .unwrap();
     let after = view2
         .annotation_map()
         .bounds(view2.annotation_map().find(2).unwrap())
@@ -369,7 +377,9 @@ fn shapes_hit_drag_resize_and_move_their_vertices() {
     );
     let mut resized = chart.config().clone();
     resized.annotations = layer;
-    let view3 = r.create_chart_view(&Chart::new(resized), area).unwrap();
+    let view3 = r
+        .create_chart_view(&Chart::new(resized), area, renderer::ViewOptions::new())
+        .unwrap();
     let rect_after = view3
         .annotation_map()
         .bounds(view3.annotation_map().find(0).unwrap())
@@ -468,7 +478,11 @@ fn data_anchored_shapes_are_skipped_on_a_polar_chart() {
     save("shapes-polar", &img);
     assert!(is_green(pixel(&img, at(&chart, 1.0, 0.5, 0.5))));
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert_eq!(map.find(0), None);

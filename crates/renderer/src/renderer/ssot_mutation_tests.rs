@@ -55,7 +55,11 @@ impl Host {
         let (mut r, id) = fixture(config, true, false);
         r.set_chart_series(id, series.to_vec()).unwrap();
         let view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let mut host = Self {
             r,
@@ -74,11 +78,21 @@ impl Host {
         let chart = Chart::new(config.clone());
         if stamp.needs_raster_since(self.stamp.as_ref()) {
             self.r
-                .refresh_axis(&mut self.view, &chart, config.chart_area.0)
+                .refresh_axis(
+                    &mut self.view,
+                    &chart,
+                    config.chart_area.0,
+                    crate::AxisRefresh::new(),
+                )
                 .unwrap();
         } else if stamp.needs_annotation_raster_since(self.stamp.as_ref()) {
             self.r
-                .refresh_annotations(&mut self.view, &chart, config.chart_area.0, None)
+                .refresh_annotations(
+                    &mut self.view,
+                    &chart,
+                    config.chart_area.0,
+                    crate::AnnotationRefresh::new().with_selected(None),
+                )
                 .unwrap();
         }
         self.stamp = Some(stamp);
@@ -111,7 +125,11 @@ fn stream_prefix(oracle: &mut Renderer, config: &Config) -> Option<Vec<u8>> {
         .register_chart(config.clone(), vec![declaration("s", "x", "a")])
         .ok()?;
     let view = oracle
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     if oracle
         .request_auto_streaming_chart(id, &view, options())

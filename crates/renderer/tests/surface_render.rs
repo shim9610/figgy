@@ -152,7 +152,8 @@ fn the_id_pick_answers_the_sample_under_the_cursor() {
     upload_grid(&mut r, 21, 17, ridge);
     let config = chart_3d();
     let series = vec![surface_series(21, Shading::Interpolated, None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
@@ -313,7 +314,8 @@ fn contours_draw_and_pick_on_the_floor() {
         "no stroke at the centre: {c:?}"
     );
 
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let on = config.project_3d([0.5 + radius, 0.4, 0.0]).unwrap();
     let request = renderer::GpuPickRequest::new(
@@ -462,10 +464,15 @@ fn a_translucent_surface_shows_its_floor_contours() {
 fn paint_screen(r: &mut Renderer, config: &Config, series: &[SeriesConfig]) -> RasterImage {
     let chart = Chart::new(config.clone());
     let rect = config.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|cfg| r.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            r.create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = series
         .iter()
@@ -1028,7 +1035,8 @@ fn the_id_pick_answers_markers_and_segment_ends() {
             }),
         ),
     ];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
@@ -1286,7 +1294,8 @@ fn a_million_row_trajectory_draws_and_picks() {
         "the last row draws: {:?} at {p:?}",
         pixel(&img, (p[0], p[1]))
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let request = renderer::GpuPickRequest::new(
         [p[0] as f32, p[1] as f32],
@@ -1615,7 +1624,8 @@ fn the_id_pick_answers_the_arrow_under_the_cursor() {
             renderer::data_config::VectorPivot::Tail,
         ),
     ];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
@@ -2053,7 +2063,8 @@ fn a_million_arrows_draw_pick_and_step() {
         "the first row draws"
     );
 
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let info = r.series_draw_info(id, "arrows").unwrap();
     assert_eq!(
@@ -2371,7 +2382,8 @@ fn the_id_pick_answers_the_triangle_under_the_cursor() {
     upload_mesh(&mut r, MESH_N, ridge);
     let config = chart_3d();
     let series = vec![mesh_surface_series(None, true, None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
@@ -2516,7 +2528,8 @@ fn mesh_contours_draw_and_pick_on_the_floor() {
         "no stroke at the centre: {c:?}"
     );
 
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let on = config.project_3d([0.5 + radius, 0.4, 0.0]).unwrap();
     match test_gpu::block_on(

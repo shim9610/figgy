@@ -230,7 +230,8 @@ impl Renderer {
         };
         self.publish_auto_stream_completion(job)
             .map_err(StreamRequestError::into_figgy)?;
-        self.enable_gpu_picking_async().await?;
+        self.enable_gpu_picking(crate::PickingOptions::new())
+            .await?;
         let snapshot = self
             .auto_stream_snapshot(job)
             .ok_or(FiggyError::StaleStateToken {
@@ -500,7 +501,8 @@ impl Renderer {
         }
         self.publish_auto_stream_completion(job)
             .map_err(StreamRequestError::into_figgy)?;
-        self.enable_gpu_picking_async().await?;
+        self.enable_gpu_picking(crate::PickingOptions::new())
+            .await?;
         let snapshot = self
             .auto_stream_snapshot(job)
             .ok_or_else(|| StreamRequestError::from(StreamError::Stale).into_figgy())?;

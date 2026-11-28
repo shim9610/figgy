@@ -54,9 +54,9 @@ Liberation Sans 네 가지 글꼴을 내장하므로 웹에서도 이 폰트의 
 |---|---|---|
 | `Renderer::for_window_blocking` | `Renderer::for_window_async` | surface·adapter·device 초기화 |
 | `Renderer::prewarm_all_blocking` / `PipelinePreparation::compile_blocking` / `ensure_errorbar_extent_engine_blocking` | `prewarm_all` / `compile` / `ensure_errorbar_extent_engine` | 파이프라인 준비. 웹에서는 브라우저의 비동기 컴파일을 기다리고 단계마다 실행을 넘긴다. 네이티브에서는 중간에 기다리지 않는다 |
-| `gpu::request_adapter_blocking` | `gpu::request_adapter_async` | 어댑터 요청 |
-| `gpu::request_adapter_for_surface_blocking` | `gpu::request_adapter_for_surface_async` | surface와 맞는 어댑터 요청 |
-| `gpu::request_device_blocking` / `request_device_with_blocking` | `gpu::request_device_async` | 장치와 큐 요청 |
+| `gpu::request_adapter_blocking` | `gpu::request_adapter` | 어댑터 요청 |
+| `gpu::request_adapter_for_surface_blocking` | `gpu::request_adapter_for_surface` | surface와 맞는 어댑터 요청 |
+| `gpu::request_device_blocking` / `request_device_with_blocking` | `gpu::request_device` | 장치와 큐 요청 |
 | `Renderer::export_rgba_blocking` / `export_png_blocking` / `export_svg_blocking` / `export_pdf_blocking` | `Renderer::export_rgba` / `export_png` / `export_svg` / `export_pdf` | GPU→CPU readback. `ExportOptions`의 `scope`로 패널 하나 또는 모든 레이어를 합성한 문서를 고른다 |
 | — | `Renderer::wait_idle`(동기, 모든 플랫폼) | 네이티브에서는 장치 작업이 끝날 때까지 대기하고, 웹에서는 아무 작업도 하지 않는다 |
 | `Renderer::wait_submitted_work_blocking` | `Renderer::wait_submitted_work` / `WindowedRenderer::first_frame_ready` | 첫 `queue.submit()` 이후 GPU 작업 완료 대기 |
@@ -191,7 +191,7 @@ match frame_decision(
         // 축·주석 이미지는 draw_registered가 직접 다시 그린다. 저장된 차트, 선택 요소
         // (set_chart_selection), 표시 위치가 바뀌었을 때만 그린다.
         if annotation_dirty && !refresh_raster {
-            renderer.refresh_annotations(&mut view, &display_chart, rect, selected_annotation)?;
+            renderer.refresh_annotations(&mut view, &display_chart, rect, renderer::AnnotationRefresh::new().with_selected(selected_annotation))?;
         }
         renderer.draw_registered(
             clear,

@@ -46,7 +46,13 @@ pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
     }
     let (config, rect, scale) = r.chart_display_config(id).unwrap();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,
@@ -58,7 +64,9 @@ pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
 pub fn show_monotonic_for_pick(r: &mut Renderer, id: ::renderer::MonotonicChartId) {
     let config = r.monotonic_config(id).unwrap().clone();
     let chart = Chart::new(config.clone());
-    let mut view = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     r.prepare_monotonic(&mut [::renderer::MonotonicChartDrawItem {
         chart: id,
         view: &mut view,
@@ -80,7 +88,13 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
     }
     let (config, rect, scale) = r.chart_display_config(id).unwrap();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     let prepared = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
             chart_id: id,
@@ -247,7 +261,7 @@ pub fn renderer_rgba() -> Renderer {
 }
 
 pub fn headless_renderer() -> Renderer {
-    Renderer::headless_blocking().expect("headless renderer")
+    Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer")
 }
 
 pub fn radial_renderer() -> RadialRenderer {

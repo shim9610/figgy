@@ -104,7 +104,9 @@ pub fn renderer() -> Renderer {
         8 * 1024 * 1024,
     )
     .expect("renderer init");
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     renderer
 }
 
@@ -3370,7 +3372,9 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
         256 * 1024 * 1024,
     )
     .expect("renderer init");
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     let n = 1_000_001usize;
     let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
     let ys: Vec<f64> = (0..n)

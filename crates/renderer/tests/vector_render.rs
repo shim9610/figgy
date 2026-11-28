@@ -944,7 +944,9 @@ fn point_vectors_pick_on_the_drawn_arrow() {
     let id = renderer
         .register_chart(chart.config().clone(), vec![points("arrows", pixels(1.0))])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     harness::show_for_pick(
         &mut renderer,
         id,
@@ -1025,7 +1027,9 @@ fn grid_vectors_pick_the_arrow_drawn_for_each_cell() {
                 vec![grid(u, v, orientation, &GridLayout::Edges, pixels(1.0))],
             )
             .unwrap();
-        renderer.enable_gpu_picking().unwrap();
+        renderer
+            .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let pick = |renderer: &mut Renderer, request| {
             test_gpu::block_on(renderer.pick_chart_data(id, request).unwrap().resolve()).unwrap()
         };

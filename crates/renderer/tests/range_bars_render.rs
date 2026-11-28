@@ -269,7 +269,8 @@ fn registered_pick(
     at: (f32, f32),
     reach: f32,
 ) -> Option<(String, usize)> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1041,7 +1042,8 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
         let green = bbox(&img, (first.0, h / 2, first.2, h), is_green).expect("the subplot's");
         assert_eq!(bbox(&img, (0, 0, w, h / 2), is_green), None);
         assert_eq!(bbox(&img, (0, 0, w, h), is_yellow), None);
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
@@ -1191,7 +1193,8 @@ fn three_thousand_rows_draw_pick_and_highlight() {
     for k in [0, 63, 64, 511, 512, N / 2, N - 1] {
         assert!(red_near(k), "bar {k} paints");
     }
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1356,7 +1359,8 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
 
         // Each label picks where it is drawn, inside or beside.
         let centre = |b: Region| ((b.0 + b.2) as f32 / 2.0, (b.1 + b.3) as f32 / 2.0);
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
@@ -1771,7 +1775,8 @@ fn range_links_route_between_their_bars_and_keep_every_interaction() {
         assert!(head.is_some(), "{scale}x: link 1 reaches row 1's start");
 
         // A link pixel picks its link; the highlight is drawn over it.
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
@@ -1942,7 +1947,8 @@ fn range_links_draw_on_overlays_and_subplots() {
             bbox(&img, (0, h / 2, w, h), is_orange).is_some(),
             "{scale}x: the subplot's links"
         );
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
@@ -2006,7 +2012,8 @@ fn dragged_link_exits_move_the_trunk_and_snap_back() {
         .block_on()
         .unwrap()
     };
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -2124,7 +2131,8 @@ fn link_picks_report_the_predecessors_drawn_length_and_the_drag_stops_there() {
         l.inset = 10.0;
     }
     let series = [links, bars];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();

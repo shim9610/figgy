@@ -60,7 +60,11 @@ fn a_drag_shows_its_guide_until_release_and_no_export_draws_it() {
     let config = titled_config();
     let id = r.register_chart(config.clone(), Vec::new()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let map = HitMap::for_active_layer(&config);
     let title = map.find("chart_title").expect("the title is registered");

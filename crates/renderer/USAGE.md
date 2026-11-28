@@ -201,8 +201,8 @@ let mut cfg = SeriesConfig {
 // to the registered columns (5% padding). For one axis or another padding,
 // use `chart.auto_fit_x(&renderer, "x", 0.02)` and its family.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
-let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
-let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
+let style = renderer.create_style_for_series(&cfg, renderer::StyleOptions::new()).unwrap();   // budget-checked ChartStyle
+let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, renderer::ViewOptions::new()).unwrap();
 
 // frame loop:
 let series = [Series { config: &cfg, style: &style }];
@@ -976,7 +976,7 @@ stay explicit: create, upload, set the document, save.
 ```rust
 use renderer::{Chart, ExportOptions, ExportSource, Renderer, SeriesConfig};
 
-let mut renderer = Renderer::headless_blocking()?;        // instance, adapter, device, pipelines
+let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;        // instance, adapter, device, pipelines
 renderer.add_column("x", &xs)?;                          // a Vec<f64> or a slice, no wrapper
 renderer.add_column("y", &ys)?;
 let series = [SeriesConfig::line("sine", "x", "y").label("sin x")];
@@ -986,7 +986,7 @@ let source = ExportSource::Chart { chart: &chart, series: &series };
 renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // or .svg / .pdf
 ```
 
-- `Renderer::headless_blocking()` (native) and `Renderer::headless(options).await`
+- `Renderer::headless_blocking(renderer::HeadlessOptions::new())` (native) and `Renderer::headless(options).await`
   (also in the browser) honour `WGPU_BACKEND`; `HeadlessOptions` sets the
   initial column pool (16 MiB by default) and the power preference
   (`headless_blocking_with`).
@@ -1012,7 +1012,7 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   write: they draw the config as stored. An edit through `config_mut()` is
   not fitted; call `fit_layout()` after it. A drag or a placed data area
   sets `Fixed`, which no later edit refits.
-- `RadialRenderer::headless_blocking()` makes a radial renderer the same way,
+- `RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())` makes a radial renderer the same way,
   `RadialChart::with_title(text)` gives the chart a title in its own font and
   label colour, and `RasterImage::save_png(path)` writes an `export_rgba`
   image as a PNG file, for a host that inspects the pixels before saving.
@@ -1522,8 +1522,8 @@ let mut cfg = SeriesConfig {
 // 새 차트의 범위는 0..1 자리표시자다. 시리즈가 쓰는 모든 축을 등록된 컬럼에 맞춘다(여백 5%).
 // 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(&renderer, "x", 0.02)` 계열을 쓴다.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
-let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
-let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
+let style = renderer.create_style_for_series(&cfg, renderer::StyleOptions::new()).unwrap();   // budget-checked ChartStyle
+let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, renderer::ViewOptions::new()).unwrap();
 
 // frame loop:
 let series = [Series { config: &cfg, style: &style }];
@@ -2115,7 +2115,7 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 ```rust
 use renderer::{Chart, ExportOptions, ExportSource, Renderer, SeriesConfig};
 
-let mut renderer = Renderer::headless_blocking()?;        // 인스턴스, 어댑터, 장치, 파이프라인
+let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;        // 인스턴스, 어댑터, 장치, 파이프라인
 renderer.add_column("x", &xs)?;                          // Vec<f64>나 슬라이스를 감싸지 않고 넘긴다
 renderer.add_column("y", &ys)?;
 let series = [SeriesConfig::line("sine", "x", "y").label("sin x")];
@@ -2125,7 +2125,7 @@ let source = ExportSource::Chart { chart: &chart, series: &series };
 renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .svg, .pdf도 된다
 ```
 
-- `Renderer::headless_blocking()`(네이티브)과 `Renderer::headless(options).await`(브라우저 포함)은
+- `Renderer::headless_blocking(renderer::HeadlessOptions::new())`(네이티브)과 `Renderer::headless(options).await`(브라우저 포함)은
   `WGPU_BACKEND`를 따른다. `HeadlessOptions`로 처음 컬럼 풀 크기(기본 16 MiB)와 전력 선호를
   정한다(`headless_blocking_with`).
 - `ExportFormat`은 `Png`, `Svg`, `Pdf`다. `ExportFormat::from_path`는 확장자를 대소문자 구분 없이
@@ -2140,7 +2140,7 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .
 - `Chart::sized(width, height)`는 기본 모양에 그 크기의 차트 영역을 준 차트다.
   `with_legend_from(&series)`는 라벨이 있는 시리즈마다 그 시리즈의 기호로 범례 항목을 하나씩 더하고,
   `fit_layout()`은 축 띠와 여백을 라벨과 제목에 맞춘다(`layout::auto_layout`).
-- `RadialRenderer::headless_blocking()`은 원형 차트 렌더러를 같은 방식으로 만든다.
+- `RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())`은 원형 차트 렌더러를 같은 방식으로 만든다.
   `RadialChart::with_title(text)`는 차트 자체의 글꼴과 라벨 색으로 제목을 주고,
   `RasterImage::save_png(path)`는 `export_rgba`로 받은 이미지를 PNG 파일로 쓴다. 저장하기 전에
   픽셀을 검사하려는 호스트가 쓴다.

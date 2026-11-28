@@ -292,7 +292,11 @@ fn streamed_mapped_scatter_and_errorbar_keep_global_override_ids() {
             .register_chart(chart.config().clone(), vec![stream_series])
             .unwrap();
         let mut view = r
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let frame = r
             .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -418,6 +422,7 @@ fn mapped_style_upload_reserves_meta_budget_and_preserves_retry_ticket() {
         .create_chart_view(
             &Chart::new(config),
             r.chart_config(chart).unwrap().chart_area.0,
+            crate::ViewOptions::new(),
         )
         .unwrap();
     let target = draw_target(&r, 1);
@@ -502,6 +507,7 @@ fn short_mapped_style_index_fails_before_stream_draw_job() {
         .create_chart_view(
             &Chart::new(config),
             r.chart_config(chart).unwrap().chart_area.0,
+            crate::ViewOptions::new(),
         )
         .unwrap();
     let target = draw_target(&r, 1);
@@ -547,6 +553,7 @@ fn mapped_base_style_storage_is_preflighted_and_charged_once() {
         .create_chart_view(
             &Chart::new(config),
             r.chart_config(chart).unwrap().chart_area.0,
+            crate::ViewOptions::new(),
         )
         .unwrap();
     let target = draw_target(&r, 1);
@@ -673,7 +680,11 @@ fn six_distinct_errorbar_columns_obey_request_column_limit_before_job_start() {
         .register_chart(config.clone(), vec![series])
         .unwrap();
     let view = renderer
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let target = draw_target(&renderer, 1);
     let before = renderer.gpu_memory_usage();
@@ -741,7 +752,11 @@ fn a_streamed_histogram_is_refused_before_anything_is_allocated() {
             .register_chart(config.clone(), vec![series])
             .unwrap();
         let view = renderer
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let target = draw_target(&renderer, 1);
         renderer.wait_idle().unwrap();
@@ -837,7 +852,11 @@ fn automatic_stream_builds_chart_local_packed_rows_without_promoting_global_colu
     let _ = r.set_auto_resident_working_set_limit(Some(500_000_000));
     let config = r.chart_config(chart_id).unwrap().clone();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     r.request_auto_streaming_chart(
         chart_id,
@@ -903,7 +922,11 @@ fn automatic_stream_builds_chart_local_packed_rows_without_promoting_global_colu
     narrowed.left_y.max = 0.375;
     r.set_chart_config(chart_id, narrowed.clone()).unwrap();
     let mut narrowed_view = r
-        .create_chart_view(&Chart::new(narrowed.clone()), narrowed.chart_area.0)
+        .create_chart_view(
+            &Chart::new(narrowed.clone()),
+            narrowed.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert!(matches!(
         r.request_auto_streaming_chart(
@@ -1084,7 +1107,11 @@ fn packed_view_redraw_matches_exact_stream_pixels_after_zoom() {
     narrow.left_y.max = 0.75;
     cached.set_chart_config(cached_id, narrow.clone()).unwrap();
     let mut narrow_view = cached
-        .create_chart_view(&Chart::new(narrow.clone()), narrow.chart_area.0)
+        .create_chart_view(
+            &Chart::new(narrow.clone()),
+            narrow.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     cached
         .request_auto_streaming_chart(cached_id, &narrow_view, options)
@@ -1127,7 +1154,11 @@ fn run_auto_stream_for_view_test(
     bindings: &[crate::StreamSourceBinding<'_>],
 ) {
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     r.request_auto_streaming_chart(chart_id, &view, options)
         .unwrap();
@@ -1285,7 +1316,11 @@ fn packed_view_combined_errorbar_redraw_matches_exact_stream_pixels() {
     narrow.left_y.max = 0.75;
     cached.set_chart_config(cached_id, narrow.clone()).unwrap();
     let mut narrow_view = cached
-        .create_chart_view(&Chart::new(narrow.clone()), narrow.chart_area.0)
+        .create_chart_view(
+            &Chart::new(narrow.clone()),
+            narrow.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     cached
         .request_auto_streaming_chart(cached_id, &narrow_view, options)
@@ -1677,9 +1712,15 @@ fn mixed_prepared_frame_preserves_resident_chart_and_exact_stream_output() {
             let b = r
                 .register_chart(chart_b.config().clone(), vec![resident_b])
                 .unwrap();
-            let mut view_a = r.create_chart_view(&chart_a, panel_a).unwrap();
-            let mut view_a_prefix = r.create_chart_view(&chart_a, panel_a).unwrap();
-            let mut view_b = r.create_chart_view(&chart_b, panel_b).unwrap();
+            let mut view_a = r
+                .create_chart_view(&chart_a, panel_a, crate::ViewOptions::new())
+                .unwrap();
+            let mut view_a_prefix = r
+                .create_chart_view(&chart_a, panel_a, crate::ViewOptions::new())
+                .unwrap();
+            let mut view_b = r
+                .create_chart_view(&chart_b, panel_b, crate::ViewOptions::new())
+                .unwrap();
             let reference = r
                 .prepare_registered(&mut [
                     RegisteredChartDrawItem {
@@ -2118,7 +2159,11 @@ fn ordered_stream_draw_matches_resident_pixels_across_chunk_boundaries() {
                 .register_chart(chart.config().clone(), declarations)
                 .unwrap();
             let mut view = r
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let frame = r
                 .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -2457,7 +2502,11 @@ fn owned_surface_budget_failure_preserves_old_display_and_cancel_retires_targets
     let chart = Chart::new(config);
     r.set_chart_config(a, chart.config().clone()).unwrap();
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let job = r
         .begin_chart_stream_surface(a, &view, (320, 240), wgpu::Color::WHITE, 2)
@@ -2514,7 +2563,11 @@ fn stream_draw_rejects_wrong_target_and_changed_view_before_upload() {
     let chart = Chart::new(config);
     r.set_chart_config(a, chart.config().clone()).unwrap();
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let target = draw_target(&r, 1);
     let wrong_target = draw_target(&r, 1);
@@ -2590,7 +2643,11 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
     let chart = Chart::new(config.clone());
     r.set_chart_config(a, config.clone()).unwrap();
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let target = draw_target(&r, 1);
     clear_draw_target(&r, &target);
@@ -2625,7 +2682,11 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
     // A new one on the broken chart is refused by rule 8.
     let broken_chart = Chart::new(broken);
     let broken_view = r
-        .create_chart_view(&broken_chart, broken_chart.config().chart_area.0)
+        .create_chart_view(
+            &broken_chart,
+            broken_chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     match r.begin_chart_stream_draw(a, &broken_view, &target, 1) {
         Err(StreamRequestError::State(FiggyError::InvalidSeriesConfig { kind, .. })) => {
@@ -2656,7 +2717,11 @@ fn post_recording_reservation_failure_reissues_same_cursor_range() {
     let (mut renderer, chart, _) = renderer(2);
     let config = renderer.chart_config(chart).unwrap().clone();
     let view = renderer
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let target = draw_target(&renderer, 1);
     clear_draw_target(&renderer, &target);
@@ -2880,7 +2945,9 @@ fn decoration_refresh_recomposes_display_without_resetting_stream_cursor() {
     r.set_chart_config(a, config.clone()).unwrap();
     let mut chart = Chart::new(config);
     let panel = chart.config().chart_area.0;
-    let mut view = r.create_chart_view(&chart, panel).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, panel, crate::ViewOptions::new())
+        .unwrap();
     let job = r
         .begin_chart_stream_surface(a, &view, (320, 240), wgpu::Color::WHITE, 2)
         .unwrap();
@@ -2924,7 +2991,8 @@ fn decoration_refresh_recomposes_display_without_resetting_stream_cursor() {
         config.bottom_x.label_style.color = Color::new(0.1, 0.7, 0.3, 1.0);
     });
     r.set_chart_config(a, chart.config().clone()).unwrap();
-    r.refresh_axis(&mut view, &chart, panel).unwrap();
+    r.refresh_axis(&mut view, &chart, panel, crate::AxisRefresh::new())
+        .unwrap();
 
     assert!(
         r.refresh_chart_stream_display(job, &view).unwrap(),
@@ -3705,7 +3773,9 @@ fn public_column_source_step_owns_cursor_and_never_requires_encoded_payloads() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let chart = Chart::new(config.clone());
-    let view = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let view = r
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
+        .unwrap();
     r.begin_streaming_chart(
         chart_id,
         &view,
@@ -3796,7 +3866,11 @@ fn automatic_stream_keeps_decoration_only_changes_and_supersedes_changed_inputs(
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -3881,7 +3955,11 @@ fn automatic_stream_size_change_starts_a_new_target_immediately() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -3925,7 +4003,11 @@ fn automatic_stream_uses_the_host_display_config_panel() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut display_config = config;
     display_config.chart_area = crate::layout::ChartArea(crate::layout::Rect {
@@ -3960,7 +4042,11 @@ fn automatic_stream_style_change_restarts_the_data_prefix() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -4001,7 +4087,11 @@ fn automatic_stream_becomes_terminal_only_after_receipts_and_final_display() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -4099,7 +4189,11 @@ fn automatic_range_request_is_stable_until_submit_advances_the_cpu_cursor() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     r.request_auto_streaming_chart(
         chart_id,
@@ -4200,7 +4294,11 @@ fn resident_range_handoff_keeps_old_authority_until_complete_then_commits_once()
         .unwrap();
     r.configure_streaming_runtime(limits(2)).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let x_epoch = r.pool.allocation_epoch("handoff-x").unwrap();
     let y_epoch = r.pool.allocation_epoch("handoff-y").unwrap();
@@ -4320,7 +4418,11 @@ fn resident_handoff_decoration_coalesces_without_replacing_pending_ranges() {
         )
         .unwrap();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -4386,7 +4488,11 @@ fn cancelling_resident_range_handoff_discards_only_the_candidate_stream() {
         .unwrap();
     r.configure_streaming_runtime(limits(2)).unwrap();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let x_epoch = r.pool.allocation_epoch("cancel-x").unwrap();
     let y_epoch = r.pool.allocation_epoch("cancel-y").unwrap();
@@ -4443,7 +4549,11 @@ fn newer_resident_range_handoff_replaces_only_the_automatic_candidate() {
         .unwrap();
     r.configure_streaming_runtime(limits(2)).unwrap();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (800, 600),
@@ -4521,7 +4631,11 @@ fn mixed_closure_handoff_keeps_both_old_authorities_until_one_stream_commit() {
         .unwrap();
     r.configure_streaming_runtime(limits(2)).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut x = source("mixed-x", 1);
     let mut y = source("mixed-y", 1);
@@ -4621,7 +4735,11 @@ fn changed_resident_revision_rejects_handoff_commit_without_removing_resident_da
         .unwrap();
     r.configure_streaming_runtime(limits(2)).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut x = source("stale-x", 1);
     let mut y = source("stale-y", 1);
@@ -4702,7 +4820,11 @@ fn automatic_stream_terminalizes_an_already_presented_display_after_receipts_com
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     r.request_auto_streaming_chart(
         chart_id,
@@ -4774,7 +4896,11 @@ fn initial_stream_fit_presents_partial_data_with_matching_axis_pixels() {
     };
     r.set_chart_config(chart_id, config.clone()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let x = (10..18).map(|n| n as f32).collect::<Vec<f32>>();
     let y = (-20..-12).map(|n| n as f32).collect::<Vec<f32>>();
@@ -4813,7 +4939,11 @@ fn initial_stream_fit_presents_partial_data_with_matching_axis_pixels() {
         .register_chart(fitted.clone(), vec![declaration("reference", "rx", "ry")])
         .unwrap();
     let mut reference_view = r
-        .create_chart_view(&Chart::new(fitted.clone()), fitted.chart_area.0)
+        .create_chart_view(
+            &Chart::new(fitted.clone()),
+            fitted.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let reference = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -4883,7 +5013,11 @@ fn automatic_stream_collects_bounds_in_upload_pass_and_replays_after_axis_growth
     r.request_stream_auto_fit(chart_id, 0.0).unwrap();
     let config = r.chart_config(chart_id).unwrap().clone();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -5024,7 +5158,11 @@ fn streaming_status_is_read_only_and_adaptive_budget_preserves_pending_range_and
     let (mut r, chart, _) = renderer(2);
     let config = r.chart_config(chart).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -5091,7 +5229,11 @@ fn streaming_cancel_retains_counts_and_drains_only_own_reservations() {
     let (mut r, a, b) = renderer(3);
     let config = r.chart_config(a).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -5136,7 +5278,11 @@ fn streaming_fit_requested_during_execution_is_part_of_request_identity() {
     let (mut r, chart, _) = renderer(2);
     let config = r.chart_config(chart).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -5162,7 +5308,11 @@ fn automatic_stream_does_not_publish_old_statistics_into_a_new_source_revision()
     r.request_stream_auto_fit(chart_id, 0.0).unwrap();
     let config = r.chart_config(chart_id).unwrap().clone();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -5252,7 +5402,11 @@ fn interrupt_is_queued_only_for_automatic_streams() {
     let (mut r, chart_id, _) = renderer(2);
     let config = r.chart_config(chart_id).unwrap().clone();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert_eq!(
         r.interrupt_render(chart_id).unwrap(),
@@ -5355,7 +5509,11 @@ fn progressive_fit_releases_resources_across_repeated_cancel_and_refit() {
     config.chart_area.0.height = 240;
     r.set_chart_config(chart_id, config.clone()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let ceiling = r.gpu_memory_usage().total_bytes() + 64 * 1024 * 1024;
     let _ = r.set_memory_budget(Some(ceiling));
@@ -5535,7 +5693,11 @@ fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
             .register_chart(config.clone(), vec![series.clone()])
             .unwrap();
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let x = Observed {
             column: (0..rows).map(|i| 10.0 + i as f32).collect(),
@@ -5577,8 +5739,13 @@ fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
             wait_stream_slots(&mut r, 0);
             if matches!(step, crate::AutoStreamingProgress::Complete { .. }) {
                 let fitted = r.chart_config(chart).unwrap().clone();
-                r.refresh_axis(&mut view, &Chart::new(fitted.clone()), fitted.chart_area.0)
-                    .unwrap();
+                r.refresh_axis(
+                    &mut view,
+                    &Chart::new(fitted.clone()),
+                    fitted.chart_area.0,
+                    crate::AxisRefresh::new(),
+                )
+                .unwrap();
             }
             let status = r.stream_status(chart).unwrap();
             assert!(
@@ -5651,7 +5818,11 @@ fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
         series.y_column = "resident-y".into();
         let reference = r.register_chart(fitted.clone(), vec![series]).unwrap();
         let mut reference_view = r
-            .create_chart_view(&Chart::new(fitted.clone()), fitted.chart_area.0)
+            .create_chart_view(
+                &Chart::new(fitted.clone()),
+                fitted.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let frame = r
             .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -5720,7 +5891,11 @@ fn initial_fit_rescales_earlier_points_with_logarithmic_and_inverted_axes() {
         r.set_chart_series(chart, vec![series]).unwrap();
         r.set_chart_config(chart, config.clone()).unwrap();
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let x = vec![1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
         let y = vec![1.0, 4.0, 2.0, 8.0, 16.0, 64.0, 32.0, 128.0];
@@ -5809,7 +5984,11 @@ fn explicit_chart_restore_supersedes_pending_stream_fit() {
         let series = r.chart_series(id).unwrap().to_vec();
         r.request_stream_auto_fit(id, 0.05).unwrap();
         let view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let options = crate::StreamingChartOptions {
             size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -5915,7 +6094,11 @@ fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
         for size in [(640, 480), (260, 500), (900, 300), (320, 240)] {
             let (config, panel, scale) = display_config_for_surface(&document, size);
             let mut view = r
-                .create_chart_view(&Chart::new(config.clone()), panel)
+                .create_chart_view(
+                    &Chart::new(config.clone()),
+                    panel,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let options = crate::StreamingChartOptions {
                 size,
@@ -5957,7 +6140,11 @@ fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
                 .set_chart_series(fresh_id, r.chart_series(id).unwrap().to_vec())
                 .unwrap();
             let mut fresh_view = fresh
-                .create_chart_view(&Chart::new(config.clone()), panel)
+                .create_chart_view(
+                    &Chart::new(config.clone()),
+                    panel,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             fresh
                 .request_auto_streaming_chart_with_display_scale(
@@ -6058,7 +6245,11 @@ fn completed_stream_grid_toggle_recomposes_without_source_replay() {
         config.grid.show_major_y = false;
         r.set_chart_config(id, config.clone()).unwrap();
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         r.request_auto_streaming_chart(id, &view, options).unwrap();
         r.prepare_registered(&mut [RegisteredChartDrawItem {
@@ -6146,7 +6337,11 @@ fn progressive_replay_styled_fit_finishes_exactly_and_cancel_retires_snapshots()
                 },
             ];
             let mut view = r
-                .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+                .create_chart_view(
+                    &Chart::new(config.clone()),
+                    config.chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let options = crate::StreamingChartOptions {
                 size: (320, 240),
@@ -6163,8 +6358,13 @@ fn progressive_replay_styled_fit_finishes_exactly_and_cancel_retires_snapshots()
                 wait_stream_slots(&mut r, 0);
                 if matches!(step, crate::AutoStreamingProgress::Complete { .. }) {
                     let c = r.chart_config(id).unwrap().clone();
-                    r.refresh_axis(&mut view, &Chart::new(c.clone()), c.chart_area.0)
-                        .unwrap();
+                    r.refresh_axis(
+                        &mut view,
+                        &Chart::new(c.clone()),
+                        c.chart_area.0,
+                        crate::AxisRefresh::new(),
+                    )
+                    .unwrap();
                 }
                 r.prepare_registered(&mut [RegisteredChartDrawItem {
                     chart_id: id,
@@ -6315,7 +6515,11 @@ fn stream_tickets_name_the_ranges_their_slots_reserved() {
     let config = crate::default::default_config();
     let chart = r.register_chart(config.clone(), series).unwrap();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let target = draw_target(&r, 1);
     let job = r.begin_chart_stream_draw(chart, &view, &target, 4).unwrap();
@@ -6489,7 +6693,11 @@ fn stream_staging_slots_only_grow_within_the_slot_limit() {
         let chart_id = r.register_chart(config.clone(), vec![scatter]).unwrap();
         r.configure_streaming_runtime(limits(slots)).unwrap();
         let view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         r.begin_streaming_chart(
             chart_id,
@@ -6690,7 +6898,11 @@ fn a_pending_stream_ticket_never_indexes_a_shorter_series_list() {
                 config.colorbar = Some(crate::default::default_colorbar_options());
                 let chart = r.register_chart(config.clone(), series.clone()).unwrap();
                 let view = r
-                    .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+                    .create_chart_view(
+                        &Chart::new(config.clone()),
+                        config.chart_area.0,
+                        crate::ViewOptions::new(),
+                    )
                     .unwrap();
                 let target = draw_target(&r, 1);
                 let job = r.begin_chart_stream_draw(chart, &view, &target, 8).unwrap();
@@ -6824,7 +7036,11 @@ fn a_removed_chart_refuses_its_pending_stream_ticket() {
             .register_chart(config.clone(), vec![last_stream_series("field")])
             .unwrap();
         let view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let target = draw_target(&r, 1);
         let job = r.begin_chart_stream_draw(chart, &view, &target, 8).unwrap();
@@ -6836,8 +7052,12 @@ fn a_removed_chart_refuses_its_pending_stream_ticket() {
         let other_views: Vec<_> = other_ids
             .iter()
             .map(|_| {
-                r.create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
-                    .unwrap()
+                r.create_chart_view(
+                    &Chart::new(config.clone()),
+                    config.chart_area.0,
+                    crate::ViewOptions::new(),
+                )
+                .unwrap()
             })
             .collect();
         let other_jobs: Vec<_> = other_ids

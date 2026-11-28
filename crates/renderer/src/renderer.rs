@@ -102,8 +102,8 @@ use crate::gpu_memory::{
     ResidentAdmissionStatus, TrackedBuffer, TrackedTexture,
 };
 use crate::init::{
-    InitEvent, finished, observe_result, observe_result_async, observe_value, observe_value_async,
-    started,
+    InitEvent, PickingOptions, PrewarmOptions, finished, observe_result, observe_result_async,
+    observe_value, observe_value_async, started,
 };
 use crate::layout::Rect;
 use crate::line::LineStylePreset;
@@ -498,7 +498,7 @@ pub struct Renderer {
     arc_pipelines: Option<data_render::line_arc::ArcScanPipelines>,
     /// The background compiles of this renderer's render pipelines in the
     /// browser (#299): a renderer built by
-    /// `for_window_with_shader_set_async_observed` has one; any other
+    /// `for_window` with `FirstFrame::Immediately` has one; any other
     /// renderer creates each
     /// pipeline when it first draws it, as before.
     #[cfg(target_arch = "wasm32")]
@@ -631,7 +631,7 @@ impl Renderer {
     // fn prepare(&self, _dev, _queue, _enc, res: &mut CallbackResources) -> Vec<CommandBuffer> {
     //     let s = res.get_mut::<FiggyState>().unwrap();
     //     if s.chart.consume_raster_dirty() {
-    //         s.renderer.refresh_axis(&mut s.view, &s.chart, rect).unwrap();
+    //         s.renderer.refresh_axis(&mut s.view, &s.chart, rect, crate::AxisRefresh::new()).unwrap();
     //     }
     //     let items = build_items(&s.view, &s.chart, &s.series);
     //     s.prepared = s.renderer.prepare(&items).ok(); // token into a state field

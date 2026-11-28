@@ -535,7 +535,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         let id = renderer
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        renderer.enable_gpu_picking().unwrap();
+        renderer
+            .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         // A pick hits the ink its on-screen prepare drew (#381).
         harness::show_for_pick(&mut renderer, id, &pick_request(&chart, (0.0, 0.0), 0.0));
         let config = chart.config();

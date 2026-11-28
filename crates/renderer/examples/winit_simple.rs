@@ -4,8 +4,8 @@
 //!
 //! 1. **Data**: two `Vec<f64>` from `renderer::demo`, uploaded as they are
 //!    (`ColumnSource` is implemented for `Vec<f64>`).
-//! 2. **One-line WindowedRenderer**: `Renderer::for_window_async(window, size,
-//!    pool_capacity)` — figgy owns instance / adapter / device / queue /
+//! 2. **One-line WindowedRenderer**: `Renderer::for_window_blocking(window,
+//!    size, WindowOptions::new())` — figgy owns instance / adapter / device / queue /
 //!    surface / swap chain. Zero wgpu setup code.
 //! 3. **Register columns**: `renderer.add_column(id, &values)`.
 //! 4. **Chart builder**: `default::default_config()` → `Chart::new(cfg)
@@ -14,7 +14,7 @@
 //!    via `config.left_y.scale = AxisScale::Logarithmic`.
 //! 5. **Series / ChartView / ChartStyle**: `SeriesConfig::line(...)` with
 //!    `.label/.color/.width`, the legend from the series
-//!    (`Chart::with_legend_from`), `renderer.create_chart_view(chart, rect)`,
+//!    (`Chart::with_legend_from`), `renderer.create_chart_view(chart, rect, ViewOptions::new())`,
 //!    `create_style_for_series(...)`.
 //! 6. **Draw**: a single `renderer.draw(clear, &mut items)` call — handles
 //!    surface frame acquire → encoder → render pass → paint → submit →
@@ -154,7 +154,7 @@ impl App {
         let mut renderer = Renderer::for_window_blocking(
             Arc::clone(&window),
             (size.width, size.height),
-            POOL_CAPACITY,
+            renderer::WindowOptions::new().with_column_pool_bytes(POOL_CAPACITY),
         )?;
 
         let rects = compute_panel_rects(size.width, size.height);
@@ -299,7 +299,9 @@ fn build_sine_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEnt
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -347,7 +349,9 @@ fn build_rc_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEntry
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -388,7 +392,9 @@ fn build_cross_section_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) ->
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -469,7 +475,9 @@ fn build_field_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEn
     ];
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -482,7 +490,11 @@ fn panel_entry(
 ) -> PanelEntry {
     let styles = series
         .iter()
-        .map(|cfg| renderer.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            renderer
+                .create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     PanelEntry {
         chart,
@@ -715,7 +727,11 @@ impl App {
             panel.styles = panel
                 .series
                 .iter()
-                .map(|cfg| renderer.create_style_for_series(cfg).unwrap())
+                .map(|cfg| {
+                    renderer
+                        .create_style_for_series(cfg, renderer::StyleOptions::new())
+                        .unwrap()
+                })
                 .collect();
             panel.chart.with_decoration_change(|cfg| {
                 // The legend is one document: entries are separated by '\n'

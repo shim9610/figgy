@@ -27,7 +27,8 @@ fn sine() -> (Vec<f64>, Vec<f64>) {
 // format's file holds what that format's export returns.
 #[test]
 fn a_headless_renderer_saves_each_format() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -132,7 +133,8 @@ fn the_radial_renderer_saves_by_format() {
 /// A headless renderer with five columns of eleven values: `t` 0..10, `a`
 /// -1..1, `b` 100..200, `u` 20..30 and `z` 5..10.
 fn fit_renderer() -> Renderer {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let column = |from: f64, step: f64| -> Vec<f64> {
         (0..=10).map(|i| from + step * f64::from(i)).collect()
     };
@@ -485,7 +487,8 @@ fn chart_conveniences_build_the_document() {
 // colour. A document without the key reads it as `None` and writes no key.
 #[test]
 fn the_chart_background_fills_the_chart_area() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -553,7 +556,8 @@ fn the_chart_background_is_an_additive_key() {
 #[test]
 fn a_themed_chart_exports_with_its_look() {
     use renderer::theme::{ChartKind, ThemeFamily};
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -1124,7 +1128,8 @@ fn chart_placement_overlay_swatch_and_png_save() {
     );
     assert!(config.validate().is_ok());
 
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -1154,7 +1159,8 @@ fn chart_placement_overlay_swatch_and_png_save() {
 // title `with_title` gives it.
 #[test]
 fn a_headless_radial_renderer_draws_a_titled_chart() {
-    let mut renderer = RadialRenderer::headless_blocking().expect("headless radial renderer");
+    let mut renderer = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())
+        .expect("headless radial renderer");
     let chart = RadialChart {
         labels: RadialLabels::None,
         slices: vec![
@@ -1230,7 +1236,8 @@ fn chart_part_builders_write_the_document() {
     assert!(!grid.show_minor_x && !grid.show_minor_y);
     assert!(config.validate().is_ok(), "{:?}", config.validate());
 
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -1370,7 +1377,8 @@ fn chart_unit_helpers_print_the_axes_in_shown_units() {
     );
 
     // Drawn at 1x and 2x.
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let x: Vec<f64> = (0..64).map(|i| f64::from(i) * 512.0).collect();
     let y: Vec<f64> = (0..64).map(|i| 250.0 + f64::from(i) * 1.5).collect();
     renderer.add_column("counts", &x).unwrap();

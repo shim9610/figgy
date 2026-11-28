@@ -47,7 +47,8 @@ fn write_all(upload: &mut renderer::ColumnUpload, values: &[f64], chunk: usize) 
 
 #[test]
 fn a_chunked_upload_installs_the_column_a_single_upload_would() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     // Past any size a fixed staging chunk would hold.
     let n = 300_000;
     let (x, y) = wave(n);
@@ -104,7 +105,8 @@ fn a_chunked_upload_installs_the_column_a_single_upload_would() {
 
 #[test]
 fn refused_chunks_change_nothing() {
-    let renderer = Renderer::headless_blocking().expect("headless renderer");
+    let renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let mut upload = renderer
         .begin_column_upload("v", 10, StreamEncoding::HiLoF32, None)
         .expect("begin");
@@ -140,8 +142,10 @@ fn refused_chunks_change_nothing() {
 
 #[test]
 fn incomplete_stale_and_foreign_uploads_are_refused_at_commit() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
-    let mut other = Renderer::headless_blocking().expect("second renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
+    let mut other =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("second renderer");
 
     // Incomplete: nothing is registered.
     let mut upload = renderer
@@ -195,7 +199,8 @@ fn incomplete_stale_and_foreign_uploads_are_refused_at_commit() {
 
 #[test]
 fn a_budget_that_cannot_hold_the_staging_buffer_refuses_the_upload() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let current = renderer.gpu_memory_usage().total_bytes();
     assert!(renderer.set_memory_budget(Some(current)).is_none());
     assert!(matches!(
@@ -208,7 +213,8 @@ fn a_budget_that_cannot_hold_the_staging_buffer_refuses_the_upload() {
 
 #[test]
 fn a_candidate_streaming_check_applies_the_registered_chart_rules() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = wave(16);
     renderer.upsert_column("x", &x).unwrap();
     renderer.upsert_column("y", &y).unwrap();
@@ -267,7 +273,8 @@ fn named<'a>(fields: &'a [Vec<f64>; 5]) -> [(&'a str, &'a dyn ColumnSource); 5] 
 /// A renderer holding a previous "document": columns `x` and `y` a chart
 /// reads, a column, a record and a ragged column to remove.
 fn previous_document() -> (Renderer, ChartId, Config) {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = wave(64);
     renderer.upsert_column("x", &x).unwrap();
     renderer.upsert_column("y", &y).unwrap();
@@ -817,7 +824,8 @@ fn without_a_state_the_kept_series_must_hold_against_the_new_columns() {
     use renderer::data_config::{
         FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
     };
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     renderer
         .upsert_column("hx", &vec![1.0f64, 2.0, 3.0])
         .unwrap();

@@ -502,7 +502,7 @@ fn prepare_after_series_edit(
     configs: &[SeriesConfig],
 ) -> Result<(Vec<ChartStyle>, PreparedFrame), FiggyError> {
     let styles = configs.iter()
-        .map(|config| renderer.create_style_for_series(config))
+        .map(|config| renderer.create_style_for_series(config, renderer::StyleOptions::new()))
         .collect::<Result<Vec<_>, _>>()?;
     let series: Vec<_> = configs.iter().zip(&styles)
         .map(|(config, style)| Series { config, style })
@@ -676,7 +676,7 @@ the host saves and loads bytes.
 
 | Call | Effect |
 | --- | --- |
-| `gpu::request_device_async` / `request_device_blocking` | Ask for `Features::PIPELINE_CACHE` whenever the adapter has it. `RendererDevice::request_async` and the window constructors open their device this way. |
+| `gpu::request_device` / `request_device_blocking` | Ask for `Features::PIPELINE_CACHE` whenever the adapter has it. `RendererDevice::request` and the window constructors open their device this way. |
 | `RendererDevice::new` / `blocking` | Start the bundle with an empty pipeline cache when the device has the feature, none otherwise. Every renderer built from the bundle creates its pipelines through it. |
 | `RendererDevice::with_pipeline_cache(Some(bytes))` | Load a cache an earlier run saved for the same adapter and driver. Bytes wgpu cannot use (another adapter, driver or wgpu version, truncated, not a cache) are discarded and the cache starts empty. No effect without the feature. |
 | `RendererDevice::without_pipeline_cache()` | Create the pipelines with no cache. |
@@ -786,7 +786,7 @@ device-loss record, the ledger and the budget. `WindowedRenderer::instance()`
 and `adapter()` give the handles another surface on that device is created
 and configured from. Dropping any of these renderers or bundles never destroys
 the device while another of them holds it. In the browser, the last holder of
-a device figgy requested itself (`RendererDevice::request_async`, a windowed or
+a device figgy requested itself (`RendererDevice::request`, a windowed or
 headless renderer) destroys it on drop, after the work submitted on it (#322);
 a device from `RendererDevice::new` stays the host's and is never destroyed.
 

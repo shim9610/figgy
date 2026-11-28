@@ -210,7 +210,11 @@ impl Bench {
             .expect("display");
         let (display, rect, scale) = r.monotonic_display_config(id).expect("display config");
         let view = r
-            .create_chart_view_at(&Chart::new(display.into_owned()), rect, scale)
+            .create_chart_view(
+                &Chart::new(display.into_owned()),
+                rect,
+                renderer::ViewOptions::new().with_display_scale(scale),
+            )
             .expect("view");
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("monotonic bench target"),

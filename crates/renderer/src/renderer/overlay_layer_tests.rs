@@ -102,7 +102,11 @@ fn fresh_frame(config: &Config, series: Vec<SeriesConfig>) -> Vec<u8> {
     let mut r = renderer();
     let id = r.register_chart(config.clone(), series).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     frame_with_view(&mut r, id, &mut view)
 }
@@ -111,8 +115,13 @@ fn fresh_frame(config: &Config, series: Vec<SeriesConfig>) -> Vec<u8> {
 /// (`None` clears the selection).
 fn refresh(r: &mut Renderer, id: ChartId, view: &mut ChartView, selected: Option<&str>) {
     let config = r.chart_config(id).unwrap().clone();
-    r.refresh_axis_with_selection(view, &Chart::new(config), PANEL, selected)
-        .unwrap();
+    r.refresh_axis(
+        view,
+        &Chart::new(config),
+        PANEL,
+        crate::AxisRefresh::new().with_selected(selected),
+    )
+    .unwrap();
 }
 
 // Editing one layer re-rasters that layer's panel only; the other panels'
@@ -136,7 +145,11 @@ fn a_layer_edit_refreshes_only_that_layers_raster_and_matches_a_fresh_render() {
     let mut r = renderer();
     let id = r.register_chart(config.clone(), three_series()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     check(
         view.layer_raster_generations() == vec![1, 1, 1],
@@ -280,7 +293,11 @@ fn a_linked_range_edit_moves_every_layer_in_one_registry_call() {
     let mut r = renderer();
     let id = r.register_chart(config.clone(), three_series()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let before = frame_with_view(&mut r, id, &mut view);
 
@@ -420,7 +437,11 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
     ));
     // Nonresident streaming rejects the layered document as a whole.
     let view = r
-        .create_chart_view(&Chart::new(streamed.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(streamed.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert!(matches!(
         r.inspect_streaming_capability(layered),
@@ -502,7 +523,7 @@ fn pick_inputs_follow_the_active_layer() {
 #[test]
 fn a_squeezed_layered_chart_plans_each_series_once() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     let config = two_overlay_config();
     let id = r.register_chart(config.clone(), three_series()).unwrap();
     let mut squeezed = config;
@@ -670,7 +691,11 @@ fn an_adaptive_log_axis_replans_on_every_zoom() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(chart.config().clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(chart.config().clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let majors =
         |axis: &crate::config::AxisOptions| crate::tick::major_ticks(axis).collect::<Vec<_>>();
@@ -775,7 +800,11 @@ fn render_warnings_are_merged_with_a_layer_tag() {
     config.overlays[1].y_axis.major_spacing = f64::NAN;
     let r = renderer();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let axes: Vec<WarningAxis> = view
         .render_warnings()
@@ -793,7 +822,9 @@ fn render_warnings_are_merged_with_a_layer_tag() {
     let id = r.register_chart(config.clone(), three_series()).unwrap();
     let mut without = config;
     without.overlays.pop();
-    let mut short = r.create_chart_view(&Chart::new(without), PANEL).unwrap();
+    let mut short = r
+        .create_chart_view(&Chart::new(without), PANEL, crate::ViewOptions::new())
+        .unwrap();
     assert_eq!(short.overlay_count(), 1);
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
@@ -812,17 +843,23 @@ fn an_overlay_x_axis_reports_its_warnings_while_it_is_drawn() {
     config.overlays[0].x_axis.major_spacing = f64::NAN;
     let r = renderer();
     let axes = |config: &Config| -> Vec<WarningAxis> {
-        r.create_chart_view(&Chart::new(config.clone()), PANEL)
-            .unwrap()
-            .render_warnings()
-            .iter()
-            .filter_map(|w| w.axis())
-            .collect()
+        r.create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
+        .unwrap()
+        .render_warnings()
+        .iter()
+        .filter_map(|w| w.axis())
+        .collect()
     };
     assert!(axes(&config).is_empty());
     config.overlays[0].link_x = false;
     assert_eq!(axes(&config), vec![WarningAxis::OverlayX(0)]);
-    let view = r.create_chart_view(&Chart::new(config), PANEL).unwrap();
+    let view = r
+        .create_chart_view(&Chart::new(config), PANEL, crate::ViewOptions::new())
+        .unwrap();
     assert_eq!(
         view.render_warnings()[0].to_string().split(' ').next(),
         Some("overlays[0].x_axis.major_spacing")
@@ -908,7 +945,7 @@ fn offset_renderer() -> Renderer {
             .collect();
         r.add_column(&format!("a{k}"), &column(shifted)).unwrap();
     }
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     r
 }
 
@@ -1048,7 +1085,9 @@ fn offset_members_are_panels_of_their_own() {
     assert_eq!(config.panel_of_series("m2"), 3);
     assert_eq!(panels[0].line_offsets, None);
     let r = renderer();
-    let view = r.create_chart_view(&Chart::new(config), PANEL).unwrap();
+    let view = r
+        .create_chart_view(&Chart::new(config), PANEL, crate::ViewOptions::new())
+        .unwrap();
     assert_eq!(view.overlay_count(), 3);
     assert_eq!(view.layer_raster_generations(), vec![1, 1, 1, 1]);
 }
@@ -1335,7 +1374,11 @@ fn streamed_series_reject_line_offsets() {
         .register_chart(offset_config(), offset_series(false))
         .unwrap();
     let view = r
-        .create_chart_view(&Chart::new(offset_config()), PANEL)
+        .create_chart_view(
+            &Chart::new(offset_config()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert!(matches!(
         r.inspect_streaming_capability(resident),
@@ -1519,7 +1562,7 @@ fn layer_pick_members_trail_the_layer_series() {
     // The public pick, with the base layer active: the members draw `a`
     // stacked a hair apart, so the last one is on top.
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     // A member that names no declaration is refused at registration.
     let ghost = r.register_chart(config_for(1, true), series_for(1));
     assert!(

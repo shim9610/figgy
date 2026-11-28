@@ -8,7 +8,7 @@ use renderer::{
         ErrorRef, ScatterShape,
     },
     default,
-    gpu::{create_instance, request_adapter_async, request_device_async},
+    gpu::{create_instance, request_adapter, request_device},
     layout::{ChartArea, Rect},
 };
 use wasm_bindgen::{JsCast, JsValue};
@@ -46,10 +46,10 @@ async fn validation_error(device: &wgpu::Device) -> Option<String> {
 #[wasm_bindgen_test(async)]
 async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
     let instance = create_instance();
-    let adapter = request_adapter_async(&instance)
+    let adapter = request_adapter(&instance)
         .await
         .expect("Chrome WebGPU adapter required");
-    let (device, queue) = request_device_async(&adapter)
+    let (device, queue) = request_device(&adapter)
         .await
         .expect("Chrome WebGPU device required");
     let mut renderer = Renderer::try_new(
@@ -121,7 +121,11 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
         .register_chart(config.clone(), vec![series])
         .expect("mapped chart registration failed");
     let mut view = renderer
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .expect("chart view creation failed");
     let raw = device.as_webgpu().expect("browser WebGPU backend required");
     gpu_method(raw, "pushErrorScope")

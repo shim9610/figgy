@@ -310,7 +310,7 @@ fn pick_at(
     series: &[SeriesConfig],
     at: (f32, f32),
 ) -> Option<renderer::PickedData> {
-    let _ = r.enable_gpu_picking();
+    let _ = r.enable_gpu_picking_blocking(renderer::PickingOptions::new());
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();

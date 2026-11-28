@@ -207,7 +207,8 @@ fn markers_on_each_piece_land_where_the_chrome_places_them() {
 #[test]
 fn weighted_pieces_draw_and_pick_where_the_chrome_places_them() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let xs = [1.0, 2.5, 4.0, 5.5, 7.0, 8.5];
     // Clear of the pieces' edges, where a marker is cut by its piece.
     let ys = [2.0, 5.0, 8.0, 93.0, 95.0, 97.0];
@@ -390,7 +391,8 @@ fn pick_at(
 #[test]
 fn a_pick_hits_what_each_piece_draws_and_nothing_in_a_gap() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "mx", vec![2.0, 8.0]);
     upload(&mut r, "my", vec![5.0, 95.0]);
     upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -547,7 +549,8 @@ fn a_panels_line_keeps_its_own_slope_in_each_piece() {
 #[test]
 fn a_panels_pick_hits_what_each_piece_draws() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "mx", vec![2.0, 8.0]);
     upload(&mut r, "my", vec![5.0, 95.0]);
     upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -599,10 +602,15 @@ fn a_panels_pick_hits_what_each_piece_draws() {
 fn screen(r: &mut Renderer, config: &renderer::Config, series: &[SeriesConfig]) -> RasterImage {
     let chart = Chart::new(config.clone());
     let rect = config.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|cfg| r.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            r.create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = series
         .iter()
@@ -1075,7 +1083,8 @@ fn sixteen_pieces_over_a_million_points_draw_and_pick() {
         64 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     // A deterministic spread over 0..100 on both axes.
     let spread = |seed: u64| -> Vec<f64> {
         (0..N as u64)
@@ -1457,7 +1466,8 @@ fn polar_coordinates_on_any_layer_select_the_full_shaders() {
 fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
     // The feature on no layer: basic through every entry.
     let mut r = layered_renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     assert_eq!(r.shader_set(), ShaderSet::Basic);
     let (plain, series) = layered_document_with("none", feature);
     export_document(&mut r, &plain, &series);
@@ -1506,7 +1516,8 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
         // The feature given to a registered chart, and a pick of it
         // afterwards.
         let mut r = layered_renderer();
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r.register_chart(plain.clone(), series.clone()).unwrap();
         test_gpu::block_on(
             r.shown(id, &request)
@@ -1667,7 +1678,8 @@ fn the_full_shaders_draw_the_basic_pixels(feature: Feature) {
 #[test]
 fn picks_answer_the_same_through_either_shader_set() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "mx", vec![2.0, 8.0]);
     upload(&mut r, "my", vec![5.0, 95.0]);
     upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -1719,7 +1731,8 @@ fn picks_answer_the_same_through_either_shader_set() {
 fn picks_answer_the_same_once_a_probability_or_polar_chart_was_picked() {
     for feature in [Feature::Probability, Feature::Polar] {
         let mut r = renderer();
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         upload(&mut r, "mx", vec![2.0, 8.0]);
         upload(&mut r, "my", vec![5.0, 95.0]);
         upload(&mut r, "lx", vec![1.0, 9.0]);

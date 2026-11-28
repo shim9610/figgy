@@ -51,10 +51,10 @@ impl Drop for Counting {
 #[wasm_bindgen_test(async)]
 async fn a_renderer_with_a_broken_chart_prewarms_the_full_modules() {
     use renderer::shader_assembly::ShaderSet;
-    let mut renderer = Renderer::for_window_async(
+    let mut renderer = Renderer::for_window(
         wgpu::SurfaceTarget::Canvas(chart_canvas().unchecked_into()),
         (384, 256),
-        64 * 1024,
+        renderer::WindowOptions::new().with_column_pool_bytes(64 * 1024),
     )
     .await
     .expect("actual browser renderer initialization");
@@ -74,13 +74,16 @@ async fn a_renderer_with_a_broken_chart_prewarms_the_full_modules() {
     let _counting = Counting;
     let start = now_ms();
     renderer
-        .prewarm_all()
+        .prewarm_all(renderer::PrewarmOptions::new())
         .await
         .expect("the full modules prewarm from their twins' descriptors");
     console_log!("SHADER_PREWARM_FULL total_ms={}", now_ms() - start);
     let calls = compile_count();
     assert!(calls > 50, "must exercise the real pipeline constructors");
-    renderer.prewarm_all().await.unwrap();
+    renderer
+        .prewarm_all(renderer::PrewarmOptions::new())
+        .await
+        .unwrap();
     assert_eq!(
         compile_count(),
         calls,

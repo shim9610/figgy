@@ -197,7 +197,8 @@ fn pick(
     at: (f64, f64),
     reach: f32,
 ) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     let request = renderer::GpuPickRequest::new(
         [at.0 as f32, at.1 as f32],
@@ -726,7 +727,8 @@ fn a_registered_ternary_subplot_beside_a_cartesian_root_draws_and_picks() {
     });
     assert!(parent.ternary().is_none(), "the root stays rectangular");
     let series = [ternary("p", Some(marker_style(8.0)), None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(parent.clone(), series.to_vec())
         .expect("validated against the ternary subplot");
@@ -1356,10 +1358,15 @@ fn a_region_with_marks_draws_on_the_export_and_screen_paths() {
     // The screen path: prepare + paint through the resident composite.
     let chart = Chart::new(config.clone());
     let rect = config.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|cfg| r.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            r.create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = series
         .iter()
@@ -1589,7 +1596,8 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
         point_radius_extra_px: 3.0,
         ..DataSelectionsConfig::default()
     });
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(parent.clone(), series.clone())
         .expect("the subplot's colourbar colours its scatter");

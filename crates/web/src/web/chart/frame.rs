@@ -172,7 +172,7 @@ impl FiggyChart {
         let mut observer = |event| observe_init_progress(Some(&on_event), event, &mut failed);
         let prewarmed = self
             .renderer
-            .prewarm_all_observed(&mut observer)
+            .prewarm_all(renderer::PrewarmOptions::new().with_observer(&mut observer))
             .await
             .map_err(js_err);
         if let Some(error) = failed {
@@ -187,7 +187,10 @@ impl FiggyChart {
     /// without a progress callback. The host must prevent other calls on this
     /// kernel until the Promise settles; wasm-bindgen does not queue them.
     pub async fn prewarm_all(&mut self) -> Result<(), JsValue> {
-        self.renderer.prewarm_all().await.map_err(js_err)?;
+        self.renderer
+            .prewarm_all(renderer::PrewarmOptions::new())
+            .await
+            .map_err(js_err)?;
         self.request_host_redraw();
         Ok(())
     }
@@ -254,12 +257,13 @@ impl FiggyChart {
             let (display_config, panel_rect, _) = self.display_config()?;
             let display_chart = Chart::new(display_config.into_owned());
             self.renderer
-                .refresh_annotations_with_guides(
+                .refresh_annotations(
                     &mut self.view,
                     &display_chart,
                     panel_rect,
-                    self.selected_annotation,
-                    self.annotation_guides,
+                    renderer::AnnotationRefresh::new()
+                        .with_selected(self.selected_annotation)
+                        .with_guides(self.annotation_guides),
                 )
                 .map_err(js_err)?;
         }

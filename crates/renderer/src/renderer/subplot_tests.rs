@@ -141,7 +141,11 @@ fn fresh_frame_with(config: &Config, series: Vec<SeriesConfig>) -> Vec<u8> {
     let mut r = renderer();
     let id = r.register_chart(config.clone(), series).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     frame_with_view(&mut r, id, &mut view)
 }
@@ -169,8 +173,13 @@ fn refresh(
             .unwrap_or_else(|| panic!("{element} has no selection box"))
             .rect()
     });
-    r.refresh_axis_with_selection(view, &chart, panel, element)
-        .unwrap();
+    r.refresh_axis(
+        view,
+        &chart,
+        panel,
+        crate::AxisRefresh::new().with_selected(element),
+    )
+    .unwrap();
     drawn
 }
 
@@ -204,7 +213,11 @@ fn a_subplot_edit_refreshes_only_its_panels_and_matches_a_fresh_render() {
     let mut r = renderer();
     let id = r.register_chart(config.clone(), series()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), UPPER)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            UPPER,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     check(
         view.layer_raster_generations() == vec![1, 1, 1, 1],
@@ -357,7 +370,9 @@ fn a_linked_view_state_edit_moves_the_group_in_one_call() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = renderer();
     let id = r.register_chart(document(), series()).unwrap();
-    let mut view = r.create_chart_view(&Chart::new(document()), UPPER).unwrap();
+    let mut view = r
+        .create_chart_view(&Chart::new(document()), UPPER, crate::ViewOptions::new())
+        .unwrap();
     let mut state = r.chart_view_state(id).unwrap();
     assert_eq!(state.subplots.len(), 2);
     assert_eq!(state.subplots[1].bottom_x, state.bottom_x);
@@ -422,7 +437,11 @@ fn annotations_stay_in_the_parent_of_a_subplot_document() {
 
     let r = renderer();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), UPPER)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            UPPER,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     let note = map.bounds(map.find(0).unwrap()).unwrap();
@@ -517,7 +536,11 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
         align: Default::default(),
     })];
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), UPPER)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            UPPER,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     let note = map.bounds(map.find(0).unwrap()).unwrap();
@@ -599,8 +622,13 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
     let mut view = view;
     let unselected = frame_with_view(&mut r, id, &mut view);
     let before = view.layer_stamps().annotations;
-    r.refresh_annotations(&mut view, &Chart::new(config.clone()), UPPER, Some(0))
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(config.clone()),
+        UPPER,
+        crate::AnnotationRefresh::new().with_selected(Some(0)),
+    )
+    .unwrap();
     assert_eq!(view.layer_stamps().annotations, before + 1);
     assert_eq!(view.annotation_selected(), Some(0));
     let selected = frame_with_view(&mut r, id, &mut view);
@@ -616,8 +644,13 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
     let hit = map.find(0).unwrap();
     map.drag_by(&mut config.annotations, hit, -12.0, 4.0)
         .expect("a draggable note");
-    r.refresh_annotations(&mut view, &Chart::new(config.clone()), UPPER, Some(0))
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(config.clone()),
+        UPPER,
+        crate::AnnotationRefresh::new().with_selected(Some(0)),
+    )
+    .unwrap();
     let moved = view
         .annotation_map()
         .bounds(view.annotation_map().find(0).unwrap())
@@ -717,7 +750,11 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
         }),
     ];
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), UPPER)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            UPPER,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert!(map.warnings().is_empty(), "{:?}", map.warnings());
@@ -824,8 +861,13 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
     let mut view = view;
     let unselected = frame_with_view(&mut r, id, &mut view);
     let before = view.layer_stamps().annotations;
-    r.refresh_annotations(&mut view, &Chart::new(config.clone()), UPPER, Some(0))
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(config.clone()),
+        UPPER,
+        crate::AnnotationRefresh::new().with_selected(Some(0)),
+    )
+    .unwrap();
     assert_eq!(view.layer_stamps().annotations, before + 1);
     assert_eq!(view.annotation_selected(), Some(0));
     let selected = frame_with_view(&mut r, id, &mut view);
@@ -838,8 +880,13 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
     // Dragging it across panels: from the lower-right subplot over the
     // lower-left one, then up into the parent's area.
     let refreshed = |r: &mut Renderer, view: &mut ChartView, config: &Config| {
-        r.refresh_annotations(view, &Chart::new(config.clone()), UPPER, Some(0))
-            .unwrap();
+        r.refresh_annotations(
+            view,
+            &Chart::new(config.clone()),
+            UPPER,
+            crate::AnnotationRefresh::new().with_selected(Some(0)),
+        )
+        .unwrap();
         let map = view.annotation_map();
         map.bounds(map.find(0).unwrap()).unwrap()
     };
@@ -924,7 +971,9 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
         let parsed: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, config);
         assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
-        let reread = r.create_chart_view(&Chart::new(parsed), UPPER).unwrap();
+        let reread = r
+            .create_chart_view(&Chart::new(parsed), UPPER, crate::ViewOptions::new())
+            .unwrap();
         let map = reread.annotation_map();
         assert_eq!(map.bounds(map.find(0).unwrap()), Some(back));
     }
@@ -1031,7 +1080,7 @@ fn a_subplot_document_is_displayed_and_picked_as_one_document() {
     let mut config = document();
     config.set_active_layer(LayerRef::Subplot(0));
     let id = r.register_chart(config.clone(), series()).unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     let (display, _, scale) = display_config_for_surface(&config, (320, 240));
     let area = display.subplot_config(0).unwrap().data_area().unwrap().0;
     // Point 3 of `s1`: x = 0.7 of -0.5..1, y = 50 of 0..60.
@@ -1064,7 +1113,11 @@ fn subplot_warnings_layers_and_streaming_rules() {
     config.subplots[0].config.overlays[0].y_axis.major_spacing = f64::NAN;
     let mut r = renderer();
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), UPPER)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            UPPER,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let axes: Vec<WarningAxis> = view
         .render_warnings()
@@ -1377,20 +1430,28 @@ fn subplot_members_draw_shifted_in_their_own_area() {
         .rgba
     );
     let view = r
-        .create_chart_view(&Chart::new(offset.clone()), UPPER)
+        .create_chart_view(
+            &Chart::new(offset.clone()),
+            UPPER,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     // Base, its two members, then subplot 0 with its overlay and two
     // members, then subplot 1.
     assert_eq!(view.overlay_count(), 7);
     let mut active = offset;
     active.set_active_layer(LayerRef::Subplot(0));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     let id = r.register_chart(active.clone(), host(false)).unwrap();
     // A registered chart's pick hits only drawn ink (#381): show it once,
     // as stored, so its on-screen prepare draws the ink masks.
     let (shown, rect, scale) = r.chart_display_config(id).unwrap();
     let mut shown_view = r
-        .create_chart_view_at(&Chart::new(shown.into_owned()), rect, scale)
+        .create_chart_view(
+            &Chart::new(shown.into_owned()),
+            rect,
+            crate::ViewOptions::new().with_display_scale(scale),
+        )
         .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
@@ -1546,14 +1607,23 @@ fn rendered_panels_match_the_panel_layers_through_every_edit() {
         .register_chart(first.clone(), declarations.clone())
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(first.clone()), first.chart_area.0)
+        .create_chart_view(
+            &Chart::new(first.clone()),
+            first.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     for (overlays, members) in [(0, 0), (3, 0), (1, 0), (1, 200), (3, 200), (1, 0), (0, 0)] {
         let config = shaped(overlays, members);
         r.set_chart_config(id, config.clone()).unwrap();
         let chart = Chart::new(r.chart_config(id).unwrap().clone());
-        r.refresh_axis_with_selection(&mut view, &chart, config.chart_area.0, Some("legend"))
-            .unwrap();
+        r.refresh_axis(
+            &mut view,
+            &chart,
+            config.chart_area.0,
+            crate::AxisRefresh::new().with_selected(Some("legend")),
+        )
+        .unwrap();
         let panels = expand_for_render(chart.config()).unwrap();
         assert_eq!(panels.len(), 1 + overlays + members);
         assert_eq!(view.overlay_count(), panels.len() - 1);
@@ -1612,7 +1682,10 @@ fn unregistered_frame(config: &Config) -> Vec<u8> {
     let declarations = series();
     let styles: Vec<_> = declarations
         .iter()
-        .map(|declaration| r.create_style_for_series(declaration).unwrap())
+        .map(|declaration| {
+            r.create_style_for_series(declaration, crate::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = declarations
         .iter()
@@ -1620,7 +1693,9 @@ fn unregistered_frame(config: &Config) -> Vec<u8> {
         .map(|(config, style)| Series { config, style })
         .collect();
     let chart = Chart::new(config.clone());
-    let mut view = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
+        .unwrap();
     let prepared = r
         .prepare(&mut [ChartDrawItem {
             view: &mut view,
@@ -1960,14 +2035,17 @@ fn a_tiny_inset_holding_an_inset_is_refused_by_name() {
     }
     let styles: Vec<_> = declarations
         .iter()
-        .map(|declaration| r.create_style_for_series(declaration).unwrap())
+        .map(|declaration| {
+            r.create_style_for_series(declaration, crate::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = declarations
         .iter()
         .zip(&styles)
         .map(|(config, style)| Series { config, style })
         .collect();
-    let view = r.create_chart_view(&chart, config.chart_area.0);
+    let view = r.create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new());
     if let Ok(mut view) = view {
         refused(
             r.prepare(&mut [ChartDrawItem {

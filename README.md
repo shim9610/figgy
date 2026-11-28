@@ -226,7 +226,7 @@ opening a window. `renderer` is the Rust import name of the `figgy-renderer` pac
 use renderer::{Chart, Color, ExportOptions, ExportSource, Renderer, SeriesConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut renderer = Renderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let x: Vec<f64> = (0..=100).map(|i| f64::from(i) / 10.0).collect();
     let f = 0.2;
     let y: Vec<f64> = x

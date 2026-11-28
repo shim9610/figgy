@@ -990,7 +990,8 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
 
         // The typed pick finds the overlay's and the subplot's bars where
         // they are drawn.
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
@@ -1112,7 +1113,8 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
     // The pick of a pixel in the top slot's red bar names category row 0.
     upright.config_mut().picked_data = None;
     inverted.config_mut().picked_data = None;
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(inverted.config().clone(), series.to_vec())
         .unwrap();
@@ -1305,7 +1307,8 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
     assert_eq!(bbox(&outlined, region(&chart, 0, 2.0), is_magenta), None);
     chart.config_mut().picked_data = None;
     // A pick inside the last bar names its row.
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1430,7 +1433,8 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         );
         test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
     };
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
 
     // Stacked: every member stacks on the earlier ones.
     let mut stacked = wide_chart(CategoryBarMode::Stacked, (0.0, 41.0));
@@ -1607,7 +1611,8 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
     let one: Vec<f64> = (0..N).map(|k| 1.0 + (k % 7) as f64).collect();
     let two: Vec<f64> = (0..N).map(|k| 0.5 * (k % 3) as f64).collect();
     let mut r = renderer(&one, &two);
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let direction = CategoryBarDirection::Vertical;
     let mut ranges = bars("one", BLUE, direction);
     ranges.render_type = DataRenderType::RangeBars(renderer::RangeBarSeries {

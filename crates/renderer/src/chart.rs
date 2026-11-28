@@ -905,7 +905,7 @@ impl Chart {
     /// Select the element `element_id` names (`Selectable::element_id`:
     /// `"axis_bottom"`, `"legend"`, `"overlay_0:legend"`, ...), or none.
     /// The next [`Renderer::prepare`](crate::Renderer::prepare) draws its
-    /// selection box, as [`Renderer::refresh_axis_with_selection`](crate::Renderer::refresh_axis_with_selection)
+    /// selection box, as [`Renderer::refresh_axis`](crate::Renderer::refresh_axis) with [`AxisRefresh::with_selected`](crate::AxisRefresh::with_selected)
     /// does. An id no element of the active layer has draws nothing.
     pub fn select(&mut self, element_id: Option<&str>) {
         if self.selected.as_deref() != element_id {

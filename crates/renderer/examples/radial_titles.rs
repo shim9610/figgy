@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     pie.format_labels();
-    let mut radial = RadialRenderer::headless_blocking()?;
+    let mut radial = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let options = ExportOptions::document(2.);
     radial.save_blocking(&pie, (800, 520), options, output.join("pie.png"))?;
     Ok(())

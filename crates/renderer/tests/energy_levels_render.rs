@@ -406,7 +406,8 @@ fn pick(
     scale: f32,
     at: (u32, u32),
 ) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1480,7 +1481,8 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
     assert_eq!((document.x, document.y), (0, 0));
     assert_eq!(document.x + document.width, frame.x + frame.width);
     let inset = chart.config().subplot_config(0).unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), list.clone())
         .unwrap();
@@ -3298,7 +3300,11 @@ fn add_note(chart: &mut Chart) -> usize {
 /// view at 1x, `None` when it is not drawn.
 fn note_bounds(r: &Renderer, chart: &Chart, index: usize) -> Option<renderer::layout::RectF> {
     let view = r
-        .create_chart_view(chart, chart.config().chart_area.0)
+        .create_chart_view(
+            chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     map.find(index).and_then(|id| map.bounds(id))
@@ -3315,7 +3321,11 @@ fn a_corner_note_draws_at_its_corner_and_selects_drags_and_hides() {
     let index = add_note(&mut chart);
     let list = [series("he", labelled_records())];
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     let id = map.find(index).expect("the note is drawn");
@@ -3394,7 +3404,11 @@ fn a_corner_note_draws_at_its_corner_and_selects_drags_and_hides() {
     let mut hidden = Chart::new(chart.config().clone());
     hidden.config_mut().annotations.items[index].visible = false;
     let view = r
-        .create_chart_view(&hidden, hidden.config().chart_area.0)
+        .create_chart_view(
+            &hidden,
+            hidden.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     assert_eq!(view.annotation_map().find(index), None);
     assert!(view.render_warnings().is_empty());
@@ -4012,7 +4026,8 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
             let id = r
                 .register_chart(chart.config().clone(), list.to_vec())
                 .unwrap();
-            r.enable_gpu_picking().unwrap();
+            r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+                .unwrap();
             let request = renderer::GpuPickRequest::new(
                 [px * scale, py * scale],
                 Rect {

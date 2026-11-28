@@ -807,7 +807,7 @@ impl Before {
 
 /// A pick at the middle of chart `id`'s data area, as its display shows it.
 fn pick_middle(r: &mut Renderer, id: MonotonicChartId) -> Result<(), FiggyError> {
-    r.enable_gpu_picking()?;
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())?;
     let config = r.monotonic_config(id)?.clone();
     let area = config.data_area().expect("area").0;
     let request = renderer::GpuPickRequest::new(
@@ -1759,7 +1759,8 @@ fn pixel_of(config: &renderer::Config, x: f64, y: f64) -> [f32; 2] {
 }
 
 fn pick(r: &mut Renderer, id: MonotonicChartId, at: [f32; 2]) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().expect("picker");
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("picker");
     let config = r.monotonic_config(id).expect("config").clone();
     harness::show_monotonic_for_pick(r, id);
     r.monotonic_chart(id)
@@ -1772,7 +1773,8 @@ fn pick(r: &mut Renderer, id: MonotonicChartId, at: [f32; 2]) -> Option<renderer
 
 /// [`pick`] on the full draw's general chart.
 fn pick_full(r: &mut Renderer, id: ChartId, at: [f32; 2]) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().expect("picker");
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("picker");
     let config = r.chart_config(id).expect("config").clone();
     let request = pick_request(&config, at);
     harness::show_for_pick(r, id, &request);
@@ -2845,7 +2847,7 @@ fn a_refused_sliding_append_changes_nothing() {
     assert_identical(&export(&mut r, id, 1.0).expect("after"), &image, "refused");
     let chart = renderer::Chart::new(config.clone());
     let mut view = r
-        .create_chart_view(&chart, config.chart_area.0)
+        .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
         .expect("view");
     r.prepare_monotonic(&mut [renderer::MonotonicChartDrawItem {
         chart: id,

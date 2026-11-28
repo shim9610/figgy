@@ -158,7 +158,11 @@ fn setup_columns_with_budget(
         })
         .unwrap();
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     renderer
         .request_auto_streaming_chart(
@@ -601,7 +605,7 @@ fn heatmap_runtime_typed_pick_matches_global_cells_without_z_replay() {
         let chart_id = resident
             .register_chart(f.chart.config().clone(), f.series.clone())
             .unwrap();
-        resident.enable_gpu_picking().unwrap();
+        resident.enable_gpu_picking_now().unwrap();
         let data = f.chart.config().data_area().unwrap().0;
         for fraction in [
             [0.13, 0.17],
@@ -700,7 +704,11 @@ fn ssot_colorbar_edits_refresh_existing_heatmap_without_decoration_replay() {
         f.chart = Chart::new(config);
         f.view = f
             .renderer
-            .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+            .create_chart_view(
+                &f.chart,
+                f.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         f.renderer
             .request_auto_streaming_chart(
@@ -786,7 +794,11 @@ fn bounded_source_cache_heatmap_edits_recompute_pixels_without_source_reads() {
         f.chart = Chart::new(c);
         f.view = f
             .renderer
-            .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+            .create_chart_view(
+                &f.chart,
+                f.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         f.renderer
             .request_auto_streaming_chart(
@@ -877,7 +889,11 @@ fn progressive_replay_heatmap_fit_publishes_tiles_before_completion() {
                 f.chart = Chart::new(f.renderer.chart_config(f.id).unwrap().clone());
                 f.view = f
                     .renderer
-                    .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+                    .create_chart_view(
+                        &f.chart,
+                        f.chart.config().chart_area.0,
+                        crate::ViewOptions::new(),
+                    )
                     .unwrap();
             }
             f.renderer
@@ -934,7 +950,11 @@ fn progressive_replay_heatmap_fit_publishes_tiles_before_completion() {
         fresh.chart = Chart::new(final_config);
         fresh.view = fresh
             .renderer
-            .create_chart_view(&fresh.chart, fresh.chart.config().chart_area.0)
+            .create_chart_view(
+                &fresh.chart,
+                fresh.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         fresh
             .renderer
@@ -1059,7 +1079,11 @@ fn setup_grid(
         })
         .unwrap();
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     if fit {
         renderer.request_stream_auto_fit(id, 0.05).unwrap();
