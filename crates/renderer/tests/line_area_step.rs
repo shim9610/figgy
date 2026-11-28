@@ -1388,7 +1388,7 @@ fn pool_values(r: &Renderer, column: &str, indices: &[usize]) -> Vec<f64> {
     for (slot, index) in indices.iter().enumerate() {
         encoder.copy_buffer_to_buffer(
             r.pool().buffer(),
-            handle.offset + *index as u64 * 8,
+            handle.offset() + *index as u64 * 8,
             &buffer,
             slot as u64 * 8,
             8,

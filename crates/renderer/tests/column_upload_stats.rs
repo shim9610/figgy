@@ -344,10 +344,10 @@ fn snapshot(pool: &ColumnPool, id: &str) -> PoolSnapshot {
             min_positive_bits: slot.min_positive.map(f64::to_bits),
         }),
         handle: pool.handle_for(id).map(|handle| HandleSnapshot {
-            generation: handle.generation,
-            offset: handle.offset,
-            byte_size: handle.byte_size,
-            len_values: handle.len_values,
+            generation: handle.generation(),
+            offset: handle.offset(),
+            byte_size: handle.byte_size(),
+            len_values: handle.len_values(),
         }),
     }
 }
@@ -360,19 +360,25 @@ fn read_pairs(
 ) -> Vec<(f32, f32)> {
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("column upload stats test readback"),
-        size: handle.byte_size,
+        size: handle.byte_size(),
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("column upload stats test encoder"),
     });
-    encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset, &readback, 0, handle.byte_size);
+    encoder.copy_buffer_to_buffer(
+        pool.buffer(),
+        handle.offset(),
+        &readback,
+        0,
+        handle.byte_size(),
+    );
     let (sender, receiver) = std::sync::mpsc::channel();
     encoder.map_buffer_on_submit(
         &readback,
         wgpu::MapMode::Read,
-        0..handle.byte_size,
+        0..handle.byte_size(),
         move |result| {
             let _ = sender.send(result);
         },
@@ -389,10 +395,10 @@ fn read_pairs(
         .expect("readback callback")
         .expect("readback map");
     let mapped = readback
-        .slice(..handle.byte_size)
+        .slice(..handle.byte_size())
         .get_mapped_range()
         .expect("readback is mapped");
-    let pairs = decode_pairs(&mapped[..handle.len_values * COLUMN_VALUE_BYTES]);
+    let pairs = decode_pairs(&mapped[..handle.len_values() * COLUMN_VALUE_BYTES]);
     drop(mapped);
     readback.unmap();
     pairs

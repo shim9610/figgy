@@ -357,19 +357,25 @@ mod tests {
     ) -> Vec<u8> {
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("web borrowed column test readback"),
-            size: handle.byte_size,
+            size: handle.byte_size(),
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("web borrowed column test encoder"),
         });
-        encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset, &readback, 0, handle.byte_size);
+        encoder.copy_buffer_to_buffer(
+            pool.buffer(),
+            handle.offset(),
+            &readback,
+            0,
+            handle.byte_size(),
+        );
         let (sender, receiver) = std::sync::mpsc::channel();
         encoder.map_buffer_on_submit(
             &readback,
             wgpu::MapMode::Read,
-            0..handle.byte_size,
+            0..handle.byte_size(),
             move |result| {
                 let _ = sender.send(result);
             },
@@ -386,10 +392,10 @@ mod tests {
             .expect("borrowed column readback callback")
             .expect("borrowed column readback map");
         let mapped = readback
-            .slice(..handle.byte_size)
+            .slice(..handle.byte_size())
             .get_mapped_range()
             .expect("borrowed column readback is mapped");
-        let bytes = mapped[..handle.len_values * COLUMN_VALUE_BYTES].to_vec();
+        let bytes = mapped[..handle.len_values() * COLUMN_VALUE_BYTES].to_vec();
         drop(mapped);
         readback.unmap();
         bytes

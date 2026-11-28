@@ -1650,7 +1650,7 @@ A record (`ColumnPool::upsert_record`), a ragged column
 (`ColumnPool::upsert_ragged`) and a triangle index column
 (`ColumnPool::upsert_triangles`, #210) are ordinary pool columns, so a shader
 reads them as every column: through the pool bound as `array<f32>` storage,
-at a lane base of `handle.offset / 4`, value `i` being the `(hi, lo)` pair at
+at a lane base of `handle.offset() / 4`, value `i` being the `(hi, lo)` pair at
 lanes `base + 2i` and `base + 2i + 1`. A ragged column's offsets and a
 triangle column's indices are the exception: they are indices, stored as
 `u32` lanes (below).

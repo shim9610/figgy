@@ -172,10 +172,10 @@ impl FiggyChart {
                     .pool()
                     .handle_for(column)
                     .ok_or_else(|| web_error("stale", "selected column no longer exists"))?;
-                if *index >= handle.len_values {
+                if *index >= handle.len_values() {
                     return Err(web_error("stale", "selected index is outside the column"));
                 }
-                Ok(handle.offset + *index as u64 * 8)
+                Ok(handle.offset() + *index as u64 * 8)
             })
             .collect::<Result<Vec<_>, JsValue>>()?;
         let buffer = self

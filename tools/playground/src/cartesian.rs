@@ -2062,10 +2062,10 @@ fn read_samples(r: &Renderer, samples: &[(String, usize)]) -> Result<Vec<f64>, S
             .pool()
             .handle_for(column)
             .ok_or_else(|| format!("column {column} is not resident"))?;
-        if *index >= handle.len_values {
+        if *index >= handle.len_values() {
             return Err(format!("index {index} is outside {column}"));
         }
-        offsets.push(handle.offset + *index as u64 * 8);
+        offsets.push(handle.offset() + *index as u64 * 8);
     }
     let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("playground picked values"),

@@ -468,15 +468,39 @@ impl<'a> TriangleRef<'a> {
 
 /// Lightweight handle handed out to the chart layer. `generation` lets
 /// callers detect a stale handle after any invalidating pool mutation.
+///
+/// Only the pool issues handles: the fields are private, so a handle names
+/// an allocation the pool made (#497). Read them with the getters.
 #[derive(Debug, Clone, Copy)]
 pub struct ColumnHandle {
-    pub generation: u32,
-    pub offset: u64,
-    pub byte_size: u64,
-    pub len_values: usize,
+    pub(crate) generation: u32,
+    pub(crate) offset: u64,
+    pub(crate) byte_size: u64,
+    pub(crate) len_values: usize,
 }
 
 impl ColumnHandle {
+    /// The pool generation the handle was issued at: it is stale once the
+    /// pool's generation moves past it.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// The column's byte offset in the pool buffer.
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// The column's size in bytes.
+    pub fn byte_size(&self) -> u64 {
+        self.byte_size
+    }
+
+    /// The number of values the column holds.
+    pub fn len_values(&self) -> usize {
+        self.len_values
+    }
+
     /// Pass directly into `pool.buffer().slice(byte_range)`.
     pub fn byte_range(&self) -> std::ops::Range<u64> {
         self.offset..(self.offset + self.byte_size)
