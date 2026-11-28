@@ -160,7 +160,7 @@ fn refresh(
     let mut config = r.chart_config(id).unwrap().clone();
     let panel = config.chart_area.0;
     let element = selected.map(|(layer, element)| {
-        config.active_layer = layer;
+        config.set_active_layer(layer);
         element
     });
     let chart = Chart::new(config);
@@ -1105,10 +1105,10 @@ fn subplot_warnings_layers_and_streaming_rules() {
         LayerRef::Base
     );
     let mut fewer = document();
-    fewer.active_layer = LayerRef::Subplot(1);
+    fewer = fewer.with_active_layer(LayerRef::Subplot(1));
     fewer.subplots.pop();
     r.set_chart_config(id, fewer).unwrap();
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
     let mut invalid = document();
     invalid.subplots[0].link_x = Some(CellRef::Subplot(1));
     assert!(matches!(

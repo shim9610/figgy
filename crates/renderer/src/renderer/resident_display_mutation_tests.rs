@@ -246,12 +246,12 @@ fn category_config() -> Config {
     c.bottom_x.cross_at = Some(0.0);
     c.left_y.min = -1.0;
     c.left_y.max = 2.0;
-    c.bar_groups = Some(crate::data_config::BarGroups {
+    c.set_bar_groups(Some(crate::data_config::BarGroups {
         mode: crate::data_config::CategoryBarMode::Stacked,
         direction: crate::data_config::CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 2.0,
-    });
+    }));
     c
 }
 
@@ -319,12 +319,12 @@ fn box_config() -> Config {
     c.bottom_x.cross_at = None;
     c.left_y.min = -0.2;
     c.left_y.max = 1.4;
-    c.bar_groups = Some(crate::data_config::BarGroups {
+    c.set_bar_groups(Some(crate::data_config::BarGroups {
         mode: crate::data_config::CategoryBarMode::Grouped,
         direction: crate::data_config::CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 2.0,
-    });
+    }));
     c
 }
 

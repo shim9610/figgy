@@ -1320,7 +1320,8 @@ impl CartesianHost {
             }
             // How the category bar series share a slot. The direction stays:
             // it decides which columns and axes the series read.
-            if let Some(groups) = config.bar_groups.as_mut() {
+            if config.bar_groups().is_some() {
+                let groups = config.bar_groups_mut();
                 choice(
                     ui,
                     "bar mode",

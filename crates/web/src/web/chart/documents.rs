@@ -180,7 +180,7 @@ impl FiggyChart {
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;
         let (config, series, uploads, _) = converted;
         let horizontal = config
-            .bar_groups
+            .bar_groups()
             .as_ref()
             .is_some_and(|g| g.direction == renderer::CategoryBarDirection::Horizontal);
         self.replace_document(FAMILY, config, series, &uploads, |pool, config, series| {

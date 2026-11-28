@@ -798,12 +798,12 @@ fn categorical_chart(
             .map(|k| Category::new(format!("category-{k}"), format!("Category {k}")))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction: CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 0.0,
-    });
+    }));
     let render_type = match kind {
         CategoricalKind::Bars => {
             renderer::DataRenderType::CategoryBars(renderer::CategoryBarSeries {

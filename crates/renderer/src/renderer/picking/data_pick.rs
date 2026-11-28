@@ -222,7 +222,7 @@ impl Renderer {
         );
         let routed = subplot_route(&state.config, &displayed, request.canvas_position_px);
         if let Some(layer) = routed {
-            displayed.active_layer = layer;
+            displayed.set_active_layer(layer);
         }
         let inputs = match routed {
             Some(layer) => layer_pick_inputs(&state.config, layer, &state.series)?,
@@ -848,7 +848,7 @@ fn with_typed_layer_inputs<R>(
         None => subplot_route(&state.config, &displayed, request.canvas_position_px),
     };
     if let Some(layer) = layer.or(routed) {
-        displayed.active_layer = layer;
+        displayed.set_active_layer(layer);
     }
     let active = layer
         .or(routed)

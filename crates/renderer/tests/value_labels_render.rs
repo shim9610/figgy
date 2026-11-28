@@ -159,12 +159,12 @@ fn bar_chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64
         CategoryBarDirection::Vertical => config.bottom_x.categories = cats,
         CategoryBarDirection::Horizontal => config.left_y.categories = cats,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -588,12 +588,12 @@ fn box_chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = cats,
         CategoryBarDirection::Horizontal => config.left_y.categories = cats,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction,
         group_width: 0.6,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -645,8 +645,8 @@ fn box_labels_sit_beside_the_median() {
     ] {
         // Narrow boxes: every label has room on its own side, in its slot.
         let mut chart = box_chart(direction);
-        if let Some(groups) = chart.config_mut().bar_groups.as_mut() {
-            groups.group_width = 0.2;
+        if chart.config().bar_groups().is_some() {
+            chart.config_mut().bar_groups_mut().group_width = 0.2;
         }
         let series = [boxes(direction, &["30", "45", "25"])];
         for scale in SCALES {
@@ -1701,14 +1701,14 @@ fn an_edge_box_label_flips_to_the_other_side() {
         CategoryBarDirection::Horizontal,
     ] {
         let mut roomy = box_chart(direction);
-        if let Some(groups) = roomy.config_mut().bar_groups.as_mut() {
-            groups.group_width = 0.2;
+        if roomy.config().bar_groups().is_some() {
+            roomy.config_mut().bar_groups_mut().group_width = 0.2;
         }
         // The last box (the rightmost, or the top one) nearly fills its
         // slot: its side is a few pixels short of the data area's edge.
         let mut edge = box_chart(direction);
-        if let Some(groups) = edge.config_mut().bar_groups.as_mut() {
-            groups.group_width = 0.95;
+        if edge.config().bar_groups().is_some() {
+            edge.config_mut().bar_groups_mut().group_width = 0.95;
         }
         let series = [boxes(direction, &["", "", "25"])];
         for scale in SCALES {

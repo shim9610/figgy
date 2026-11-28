@@ -131,7 +131,7 @@ fn fit_config(active: LayerRef) -> (Config, (u32, u32)) {
     let (mut c, size) = subplot_config();
     c.overlays.push(overlay(0.05, 1.5, "vec"));
     c.overlays[0].y_axis.out_margin = 18.0;
-    c.active_layer = active;
+    c.set_active_layer(active);
     (c, size)
 }
 

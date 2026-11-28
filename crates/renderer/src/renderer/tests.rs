@@ -3732,7 +3732,7 @@ fn chart_render_stamp_classifies_renderer_owned_dirty_state() {
 
     // Layer-only and selection-only edits draw without touching the raster.
     let mut layer_config = renderer.chart_config(chart).unwrap().clone();
-    layer_config.active_layer = crate::LayerRef::Annotations;
+    layer_config.set_active_layer(crate::LayerRef::Annotations);
     layer_config.annotations.visible = false;
     renderer.set_chart_config(chart, layer_config).unwrap();
     let layer = renderer.chart_render_stamp(chart).unwrap();
@@ -17137,12 +17137,12 @@ fn parallel_pick_config(n: usize) -> Config {
             .map(|k| crate::config::Category::new(format!("c{k}"), format!("C{k}")))
             .collect(),
     );
-    config.bar_groups = Some(crate::data_config::BarGroups {
+    config.set_bar_groups(Some(crate::data_config::BarGroups {
         mode: crate::data_config::CategoryBarMode::Grouped,
         direction: crate::data_config::CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 0.0,
-    });
+    }));
     config
 }
 
@@ -17642,12 +17642,12 @@ fn stacked_fit_chart(
         ]
         .into(),
     );
-    config.bar_groups = Some(crate::data_config::BarGroups {
+    config.set_bar_groups(Some(crate::data_config::BarGroups {
         mode,
         direction: crate::data_config::CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 0.0,
-    });
+    }));
     let bars = |id: &str, column: &str| SeriesConfig {
         series_id: id.into(),
         source_id: None,

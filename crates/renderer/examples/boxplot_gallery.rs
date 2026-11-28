@@ -343,10 +343,10 @@ fn violins(r: &mut Renderer, out: &Path) -> Result {
             .map(|label| Category::new(*label, *label))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.9,
         ..BarGroups::default()
-    });
+    }));
     // One series holds both conditions as the halves of its violins and
     // draws no box (no record): a box would summarise one condition only.
     let mut split = violin_series(
@@ -421,11 +421,11 @@ fn raincloud(r: &mut Renderer, out: &Path) -> Result {
             .map(|&(id, label, _)| Category::new(id, label))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         direction: CategoryBarDirection::Horizontal,
         group_width: 0.92,
         ..BarGroups::default()
-    });
+    }));
     config.legend.visible = false;
     let cloud = violin_series(
         "commute",

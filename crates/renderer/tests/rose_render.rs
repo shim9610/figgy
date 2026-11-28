@@ -116,12 +116,12 @@ fn chart(mode: CategoryBarMode, n: usize, value: (f64, f64)) -> Chart {
         clockwise: true,
         ..PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction: CategoryBarDirection::Vertical,
         group_width: GROUP_WIDTH,
         bar_gap: BAR_GAP,
-    });
+    }));
     let mut chart = Chart::new(config);
     chart.set_y_range(value.0, value.1);
     chart
@@ -760,7 +760,7 @@ fn a_horizontal_group_on_a_polar_chart_is_refused() {
     let series = [bars("one", RED), bars("two", BLUE)];
     let mut chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
     assert_eq!(chart.config().validate_category_bars(&series), Ok(()));
-    chart.config_mut().bar_groups.as_mut().unwrap().direction = CategoryBarDirection::Horizontal;
+    chart.config_mut().bar_groups_mut().direction = CategoryBarDirection::Horizontal;
     let reason = chart
         .config()
         .validate_category_bars(&series)
@@ -820,7 +820,7 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
             height: SIDE,
         });
         config.bottom_x.label_style.visible = false;
-        let groups = config.bar_groups.as_mut().unwrap();
+        let groups = config.bar_groups_mut();
         groups.group_width = 0.95;
         groups.bar_gap = 0.0;
     }

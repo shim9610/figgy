@@ -106,12 +106,12 @@ fn chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64, f6
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -1234,7 +1234,7 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
+        config.bar_groups_mut().bar_gap = 0.0;
     }
     let mut series = bars("one", RED, direction);
     if let DataRenderType::CategoryBars(CategoryBarSeries { labels, .. }) = &mut series.render_type
@@ -1395,7 +1395,7 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        let groups = config.bar_groups.as_mut().unwrap();
+        let groups = config.bar_groups_mut();
         groups.bar_gap = 0.0;
         groups.group_width = 0.95;
         chart
@@ -1985,7 +1985,7 @@ fn overlays_and_subplots_fit_their_own_stacks() {
         r.commit_auto_fit_all(resolved).unwrap();
     }
     let mut fitted = r.chart_config(id).unwrap().clone();
-    fitted.active_layer = parent.config().active_layer;
+    fitted.set_active_layer(parent.config().active_layer());
     expected(&fitted);
     // The fitted document draws at 1x and 2x.
     for scale in [1.0f32, 2.0] {

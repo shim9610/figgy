@@ -245,7 +245,7 @@ pub(in crate::renderer) fn prepare_chart_replacement_plan(
     // normalized and the subplot links synced, and an element selection
     // ended when the registration it was made in changes.
     let mut config = config;
-    config.set_active_layer(config.active_layer);
+    config.set_active_layer(config.active_layer());
     config.sync_subplot_links(Some(&target.config));
     let clear_selection =
         registration_changed(&target.config, &config) && target.selected.is_some();

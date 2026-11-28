@@ -206,7 +206,7 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
     assert!(chart.on_press(title.0, title.1).unwrap());
     assert!(chart.has_selection().unwrap());
     let before = (chart.get_config().unwrap(), chart.get_series().unwrap());
-    let layer = config(&chart).active_layer;
+    let layer = config(&chart).active_layer();
 
     chart.clear_selection().unwrap();
     assert!(!chart.has_selection().unwrap());
@@ -215,7 +215,7 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
     assert_eq!(chart.get_config().unwrap(), before.0);
     assert_eq!(chart.get_series().unwrap(), before.1);
     let after = config(&chart);
-    assert_eq!(after.active_layer, layer);
+    assert_eq!(after.active_layer(), layer);
     assert_eq!(after.picked_data, with_pick.picked_data);
 
     // An annotation selection goes too.

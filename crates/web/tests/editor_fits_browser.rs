@@ -461,12 +461,12 @@ async fn range_fits_keep_an_explicit_percent_radius_format() {
         zero_angle_degrees: 90.0,
         ..renderer::polar::PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         direction: CategoryBarDirection::Vertical,
         mode: CategoryBarMode::Stacked,
         group_width: 0.75,
         bar_gap: 0.0,
-    });
+    }));
     config.left_y.label_style.format = LabelFormat::Percent;
     let installed = serde_json::to_string(&config).unwrap();
     chart.set_config(&installed).unwrap();

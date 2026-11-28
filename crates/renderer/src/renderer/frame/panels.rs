@@ -179,7 +179,7 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
     }
     if !is_layered(config) {
         let mut panel = config.clone();
-        panel.active_layer = crate::LayerRef::Base;
+        panel.set_active_layer(crate::LayerRef::Base);
         return Ok(vec![panel]);
     }
     if config.validate_overlays().is_err() {
@@ -221,7 +221,7 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
             panel.overlays.clear();
             panel.subplots.clear();
             panel.line_offsets = None;
-            panel.active_layer = crate::LayerRef::Base;
+            panel.set_active_layer(crate::LayerRef::Base);
             Ok(vec![panel])
         }
         // A squeezed subplot holding an inset is refused by name (#419),

@@ -346,7 +346,7 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
     );
     assert_eq!(r.active_layer(id).unwrap(), LayerRef::Overlay(1));
     assert_eq!(
-        r.chart_config(id).unwrap().active_layer,
+        r.chart_config(id).unwrap().active_layer(),
         LayerRef::Overlay(1)
     );
     assert_eq!(r.chart_selection(id).unwrap(), None);
@@ -376,7 +376,7 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
         r.set_active_layer(id, LayerRef::Overlay(2)).unwrap(),
         LayerRef::Base
     );
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
 
     // Deleting the active overlay through a config replacement recovers to
     // Base, both in the answer and in the stored document.
@@ -385,17 +385,20 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
     without.overlays.clear();
     r.set_chart_config(id, without).unwrap();
     assert_eq!(r.active_layer(id).unwrap(), LayerRef::Base);
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
 
     // A config written with a dangling index is stored as Base too, through
     // every registry entry point.
     let mut dangling = config.clone();
-    dangling.active_layer = LayerRef::Overlay(5);
+    dangling = dangling.with_active_layer(LayerRef::Overlay(5));
     r.set_chart_state(id, dangling.clone(), three_series())
         .unwrap();
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
     let other = r.register_chart(dangling, three_series()).unwrap();
-    assert_eq!(r.chart_config(other).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(
+        r.chart_config(other).unwrap().active_layer(),
+        LayerRef::Base
+    );
 
     // Overlay series must be resident; the base series may still stream.
     r.register_streamed_columns(vec![source("sx", 1), source("sy", 1)])

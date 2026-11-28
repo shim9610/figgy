@@ -3410,10 +3410,10 @@ fn violins(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|d| Category::new(d.replace(' ', ""), *d))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.85,
         ..BarGroups::default()
-    });
+    }));
     // One series carries both conditions as the halves of its violins,
     // with no box (no record): a box would summarise one condition only.
     let mut control_series = violin_box(
@@ -3473,10 +3473,10 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|g| Category::new(g.to_lowercase(), *g))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.9,
         ..BarGroups::default()
-    });
+    }));
     let mut cloud = violin_box(
         "rc",
         "Rainfall",
@@ -4120,10 +4120,10 @@ fn waterfall(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|&(id, label, _, _)| Category::new(id, label))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.7,
         ..BarGroups::default()
-    });
+    }));
     let mut bars = range_series(
         "balance",
         "wf_pos",
@@ -4197,7 +4197,7 @@ fn candles(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut config = base_config("Daily prices", "Date", "Price");
     config.bottom_x.label_style.format =
         LabelFormat::Timestamp(renderer::format::TimestampLabelFormat::default());
-    config.bar_groups = Some(BarGroups::default());
+    config.set_bar_groups(Some(BarGroups::default()));
     let mut candles = range_series(
         "price",
         "cd_t",
@@ -4228,8 +4228,8 @@ fn candles(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         // The bars cover 0.7 of a day; the group takes the whole slot.
         *slot_width = Some(DAY);
     }
-    if let Some(groups) = config.bar_groups.as_mut() {
-        groups.group_width = 0.7;
+    if config.bar_groups().is_some() {
+        config.bar_groups_mut().group_width = 0.7;
     }
     let series = vec![candles];
     let mut chart = Chart::new(config);
@@ -4284,12 +4284,12 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     );
     config.bottom_x.label_style.format =
         LabelFormat::Timestamp(renderer::format::TimestampLabelFormat::default());
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         direction: CategoryBarDirection::Horizontal,
         group_width: 0.75,
         bar_gap: 2.0,
         ..BarGroups::default()
-    });
+    }));
     let planned = range_series(
         "planned",
         "gt_row",
@@ -4419,11 +4419,11 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         radial_label_angle_degrees: Some(90.0),
         ..PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Stacked,
         group_width: 0.9,
         ..BarGroups::default()
-    });
+    }));
     let config = with_legend(config, &series);
     let mut chart = Chart::new(config);
     chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.05)?;

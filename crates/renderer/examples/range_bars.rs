@@ -116,10 +116,10 @@ fn waterfall(r: &mut Renderer, out: &Path) -> Result {
             .map(|&(id, label, _, _)| Category::new(id, label))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.66,
         ..BarGroups::default()
-    });
+    }));
     // Bars by direction, totals flagged by a column, joined step to step;
     // the theme colours them and draws the connectors.
     let mut bars = SeriesConfig::range_bars("bridge", "wf-pos", "wf-start", "wf-end");
@@ -230,10 +230,10 @@ fn candlestick(r: &mut Renderer, out: &Path) -> Result {
     }
     let trend = SeriesConfig::line("sma", "cd-t", "cd-sma").label("20-day moving average");
     let config = chart.config_mut();
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.7,
         ..BarGroups::default()
-    });
+    }));
     config.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
         label: TimestampLabelMode::Pattern("%m/%d".into()),
         ..TimestampLabelFormat::default()
@@ -327,11 +327,11 @@ fn gantt(r: &mut Renderer, out: &Path) -> Result {
             .map(|&(id, label)| Category::new(id, label))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         direction: CategoryBarDirection::Horizontal,
         group_width: 0.62,
         ..BarGroups::default()
-    });
+    }));
     config.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
         label: TimestampLabelMode::Pattern("%m/%d".into()),
         ..TimestampLabelFormat::default()

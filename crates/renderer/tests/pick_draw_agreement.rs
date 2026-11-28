@@ -4203,11 +4203,11 @@ fn category_bars_pick_the_bar_they_paint() {
                     }
                 }
             }
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 mode,
                 direction,
                 ..BarGroups::default()
-            });
+            }));
             for scale in [1.0, 2.0] {
                 let what = format!("{mode:?} {direction:?} at {scale}x");
                 let with = renderer
@@ -4375,10 +4375,10 @@ fn box_plots_pick_the_box_they_paint() {
                     config.bottom_x.max = 10.0;
                 }
             }
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 direction,
                 ..BarGroups::default()
-            });
+            }));
             let series = [SeriesConfig {
                 series_id: "box".into(),
                 source_id: None,
@@ -4559,10 +4559,10 @@ fn range_bars_pick_the_bar_they_paint() {
                 config.bottom_x.max = 10.0;
             }
         }
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             direction,
             ..BarGroups::default()
-        });
+        }));
         let series = [SeriesConfig {
             series_id: "range".into(),
             source_id: None,
@@ -4753,10 +4753,10 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
                 config.bottom_x.max = 10.0;
             }
         }
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             direction,
             ..BarGroups::default()
-        });
+        }));
         let series = [SeriesConfig {
             series_id: "rain".into(),
             source_id: None,
@@ -5132,11 +5132,11 @@ fn value_labels_pick_where_they_paint() {
             ]
             .into(),
         );
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             mode,
             direction: CategoryBarDirection::Vertical,
             ..BarGroups::default()
-        });
+        }));
         chart.set_y_range(0.0, top);
         cases.push((
             format!("{mode:?} bars"),

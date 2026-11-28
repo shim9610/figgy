@@ -221,12 +221,12 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -1201,7 +1201,7 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
+        config.bar_groups_mut().bar_gap = 0.0;
     }
     let region = |chart: &Chart, k: usize, scale: f32| -> Region {
         let da = chart.config().data_area().expect("data area");
@@ -1414,7 +1414,7 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
+        config.bar_groups_mut().bar_gap = 0.0;
     }
     let region = |chart: &Chart, k: usize, scale: f32| -> Region {
         let da = chart.config().data_area().expect("data area");

@@ -1191,12 +1191,12 @@ fn category_bars_cross_a_value_axis_cut() {
                     ("val", "pos")
                 }
             };
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 mode: CategoryBarMode::Grouped,
                 direction,
                 group_width: 0.8,
                 bar_gap: 4.0,
-            });
+            }));
             let series = [SeriesConfig {
                 series_id: "bars".into(),
                 source_id: None,

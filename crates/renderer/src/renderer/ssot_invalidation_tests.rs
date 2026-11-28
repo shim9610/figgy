@@ -80,7 +80,9 @@ fn edits() -> Vec<Edit> {
     // the axis raster, data work and the data job must stay exactly as they were.
     cases.push(Edit {
         name: "active_layer",
-        apply: |c| c.active_layer = crate::LayerRef::Annotations,
+        apply: |c| {
+            c.set_active_layer(crate::LayerRef::Annotations);
+        },
         work: Work::Prefix,
         differs: true,
         raster: false,
@@ -474,7 +476,7 @@ fn edits() -> Vec<Edit> {
     // series, so the bodies, the chrome and the data area all stay.
     cases.push(Edit {
         name: "bar_groups (None -> Some)",
-        apply: |c| c.bar_groups = Some(crate::data_config::BarGroups::default()),
+        apply: |c| c.set_bar_groups(Some(crate::data_config::BarGroups::default())),
         work: Work::Prefix,
         differs: true,
         raster: false,
@@ -1244,7 +1246,9 @@ fn overlay_edits() -> Vec<Edit> {
     });
     cases.push(Edit {
         name: "active_layer (overlay)",
-        apply: |c| c.active_layer = crate::LayerRef::Overlay(0),
+        apply: |c| {
+            c.set_active_layer(crate::LayerRef::Overlay(0));
+        },
         work: Work::Prefix,
         differs: true,
         raster: false,
@@ -1412,7 +1416,9 @@ fn subplot_edits() -> Vec<Edit> {
     );
     subplot!(
         "active_layer (subplot)",
-        |c| c.active_layer = crate::LayerRef::Subplot(0),
+        |c| {
+            c.set_active_layer(crate::LayerRef::Subplot(0));
+        },
         Prefix,
         false,
         Unchanged

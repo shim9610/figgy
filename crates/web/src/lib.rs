@@ -2104,7 +2104,7 @@ mod tests {
             })
         };
         let mut config = renderer::default::default_config();
-        config.bar_groups = groups(CategoryBarDirection::Horizontal);
+        config.set_bar_groups(groups(CategoryBarDirection::Horizontal));
         assert_eq!(along(&config, "deps", 5.0, 3.0), 5.0);
         config.bottom_x.inverted = true;
         assert_eq!(along(&config, "deps", 5.0, 3.0), -5.0);
@@ -2112,13 +2112,13 @@ mod tests {
         config.bottom_x.inverted = false;
         config.left_y.inverted = true;
         assert_eq!(along(&config, "deps", 5.0, 3.0), 5.0);
-        config.bar_groups = groups(CategoryBarDirection::Vertical);
+        config.set_bar_groups(groups(CategoryBarDirection::Vertical));
         assert_eq!(along(&config, "deps", 5.0, 3.0), 3.0);
         config.left_y.inverted = false;
         assert_eq!(along(&config, "deps", 5.0, 3.0), -3.0);
         // A subplot's links read the subplot's own direction and axes.
         let mut sub = renderer::default::default_config();
-        sub.bar_groups = groups(CategoryBarDirection::Horizontal);
+        sub.set_bar_groups(groups(CategoryBarDirection::Horizontal));
         sub.bottom_x.inverted = true;
         config.subplots.push(renderer::Subplot {
             config: sub,
@@ -3483,7 +3483,7 @@ mod tests {
 
             // The active overlay is reported over its chart's frame; the
             // subplot keeps its own frame.
-            logical.active_layer = LayerRef::Overlay(0);
+            logical.set_active_layer(LayerRef::Overlay(0));
             let shown = ShownDocument {
                 logical: &logical,
                 placed: &placed,
@@ -3493,7 +3493,7 @@ mod tests {
             assert_eq!(shown.panel_at(sx, sy), Some((LayerRef::Subplot(0), 2)));
             assert_eq!(shown.panel_at_json(sx, sy)["active"], false);
             // The annotation layer, while shown, on the parent frame only.
-            logical.active_layer = LayerRef::Annotations;
+            logical.set_active_layer(LayerRef::Annotations);
             let shown = ShownDocument {
                 logical: &logical,
                 placed: &placed,
@@ -3511,7 +3511,7 @@ mod tests {
             };
             assert_eq!(shown.panel_at(px, py), Some((LayerRef::Base, 0)));
             // The active subplot's data area.
-            logical.active_layer = LayerRef::Subplot(0);
+            logical.set_active_layer(LayerRef::Subplot(0));
             let shown = ShownDocument {
                 logical: &logical,
                 placed: &placed,

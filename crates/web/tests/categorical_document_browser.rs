@@ -62,7 +62,7 @@ async fn a_categorical_document_opens_as_category_bars() {
     );
     assert_eq!(config.bottom_x.category_count(), Some(3));
     assert_eq!(
-        config.bar_groups.as_ref().map(|g| g.mode),
+        config.bar_groups().as_ref().map(|g| g.mode),
         Some(renderer::CategoryBarMode::Stacked)
     );
     // The value axis covers the largest stack, 30.

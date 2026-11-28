@@ -524,7 +524,9 @@ fn each_layer_keeps_its_own_bodies() {
         ),
         (
             "active layer",
-            Edit::Config(|c| c.active_layer = LayerRef::Overlay(1)),
+            Edit::Config(|c| {
+                c.set_active_layer(LayerRef::Overlay(1));
+            }),
             [false, false, false],
         ),
         (
@@ -810,10 +812,10 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
             ("selection box", [false, false])
         }
         8 => {
-            c.active_layer = match c.active_layer {
+            c.set_active_layer(match c.active_layer() {
                 LayerRef::Base => LayerRef::Overlay(0),
                 _ => LayerRef::Base,
-            };
+            });
             ("active layer", [false, false])
         }
         9 => {

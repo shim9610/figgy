@@ -488,7 +488,7 @@ pub struct Config {
     /// it has always been written as. Read and set one system through
     /// [`Config::polar`] / [`Config::set_polar`] and their siblings.
     #[cfg_attr(feature = "serde", serde(flatten))]
-    pub coordinates: crate::coordinates::Coordinates,
+    pub(crate) coordinates: crate::coordinates::Coordinates,
     /// Overlay layers over the shared data area, each scaling the series it
     /// lists by axes of its own (a Y axis on the right and, with `link_x`
     /// off, an X axis on the top) or by the parent's. Empty (key absent in
@@ -523,7 +523,7 @@ pub struct Config {
             skip_serializing_if = "LayerRef::is_base"
         )
     )]
-    pub active_layer: LayerRef,
+    pub(crate) active_layer: LayerRef,
     /// The dedicated annotation layer. Default (key absent in JSON) is a
     /// visible, empty layer.
     #[cfg_attr(
@@ -548,7 +548,7 @@ pub struct Config {
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub bar_groups: Option<crate::data_config::BarGroups>,
+    pub(crate) bar_groups: Option<crate::data_config::BarGroups>,
     /// Offset spectra: line series drawn shifted from each other by a step
     /// per member, in stacking order
     /// ([`LineOffsets`](crate::data_config::LineOffsets)). `None` (key
@@ -602,7 +602,7 @@ pub struct Config {
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub snap_to_guides: Option<bool>,
+    pub(crate) snap_to_guides: Option<bool>,
 }
 
 impl Config {
@@ -679,7 +679,8 @@ impl Config {
         self
     }
 
-    /// Sets [`Self::coordinates`], for chained construction.
+    /// Sets the coordinate system ([`Config::coordinates`]), for chained
+    /// construction.
     pub fn with_coordinates(mut self, coordinates: crate::coordinates::Coordinates) -> Self {
         self.coordinates = coordinates;
         self
@@ -697,7 +698,9 @@ impl Config {
         self
     }
 
-    /// Sets [`Self::active_layer`], for chained construction.
+    /// Stores the interaction layer as given, for chained construction. Read
+    /// it with [`Config::active_layer`], which applies the out-of-range
+    /// fallback; [`Config::set_active_layer`] stores the resolved layer.
     pub fn with_active_layer(mut self, active_layer: LayerRef) -> Self {
         self.active_layer = active_layer;
         self
@@ -709,7 +712,8 @@ impl Config {
         self
     }
 
-    /// Sets [`Self::bar_groups`], for chained construction.
+    /// Sets how category bar series share their axis
+    /// ([`Config::set_bar_groups`]), for chained construction.
     pub fn with_bar_groups(mut self, bar_groups: Option<crate::data_config::BarGroups>) -> Self {
         self.bar_groups = bar_groups;
         self
@@ -742,9 +746,10 @@ impl Config {
         self
     }
 
-    /// Sets [`Self::snap_to_guides`], for chained construction.
-    pub fn with_snap_to_guides(mut self, snap_to_guides: Option<bool>) -> Self {
-        self.snap_to_guides = snap_to_guides;
+    /// Sets whether decoration drags snap to guides, for chained
+    /// construction ([`Config::set_snaps_while_dragging`]).
+    pub fn with_snaps_while_dragging(mut self, on: bool) -> Self {
+        self.set_snaps_while_dragging(on);
         self
     }
 }
@@ -791,10 +796,50 @@ impl LayoutState {
 }
 
 impl Config {
-    /// Whether decoration drags snap to guides ([`Self::snap_to_guides`],
-    /// #440): on unless the option is `Some(false)`.
+    /// Whether decoration drags snap to guides (#440): on unless the
+    /// document stores `"snap_to_guides": false`.
     pub fn snaps_while_dragging(&self) -> bool {
         self.snap_to_guides.unwrap_or(true)
+    }
+
+    /// Turn decoration snapping on or off (#440). Off is stored as
+    /// `"snap_to_guides": false`; on is stored as the absent key, the
+    /// default.
+    pub fn set_snaps_while_dragging(&mut self, on: bool) {
+        self.snap_to_guides = (!on).then_some(false);
+    }
+
+    /// The coordinate system: rectangular, polar, ternary, a 3D box or
+    /// parallel axes. Read and set one system through [`Config::polar`] /
+    /// [`Config::set_polar`] and their siblings, or the whole value through
+    /// [`Config::set_coordinates`].
+    pub fn coordinates(&self) -> &crate::coordinates::Coordinates {
+        &self.coordinates
+    }
+
+    /// Replace the coordinate system.
+    pub fn set_coordinates(&mut self, coordinates: crate::coordinates::Coordinates) {
+        self.coordinates = coordinates;
+    }
+
+    /// The stored group layout of the category bar series, `None` when the
+    /// document leaves it to the default. Drawing reads
+    /// [`Config::effective_bar_groups`], which resolves `None`.
+    pub fn bar_groups(&self) -> Option<&crate::data_config::BarGroups> {
+        self.bar_groups.as_ref()
+    }
+
+    /// Store the group layout of the category bar series; `None` leaves it
+    /// to the documented default.
+    pub fn set_bar_groups(&mut self, bar_groups: Option<crate::data_config::BarGroups>) {
+        self.bar_groups = bar_groups;
+    }
+
+    /// The group layout to edit, the documented default stored first when
+    /// the document has none.
+    pub fn bar_groups_mut(&mut self) -> &mut crate::data_config::BarGroups {
+        self.bar_groups
+            .get_or_insert_with(crate::defaults::bar_groups)
     }
 
     /// The areas a decoration drag snaps to the centres of (#440): the

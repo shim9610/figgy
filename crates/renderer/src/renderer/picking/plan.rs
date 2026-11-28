@@ -80,11 +80,11 @@ pub(in crate::renderer) fn layer_pick_inputs<'a>(
     if !is_layered(config) {
         // The panel is the document with `layer` active, copied only when
         // that changes it.
-        let panel = if config.active_layer == layer {
+        let panel = if config.active_layer() == layer {
             std::borrow::Cow::Borrowed(config)
         } else {
             let mut panel = config.clone();
-            panel.active_layer = layer;
+            panel.set_active_layer(layer);
             std::borrow::Cow::Owned(panel)
         };
         return Ok(LayerPickInputs {

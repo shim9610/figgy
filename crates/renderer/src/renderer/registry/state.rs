@@ -66,7 +66,7 @@ pub(in crate::renderer) fn raster_config_equal(left: &Config, right: &Config) ->
         // The grid, axes and labels are rings and spokes, a triangle, a box
         // that follows the camera, parallel axes with their own ranges, or
         // a rectangle.
-        && coordinates == &right.coordinates
+        && coordinates == right.coordinates()
         // Every overlay field is chrome of its own panel (its axis, its
         // legend) or decides which panel draws a series.
         && overlays == &right.overlays
@@ -197,7 +197,7 @@ fn label_layout_equal(a: &Config, b: &Config) -> bool {
         && a.left_y.categories == b.left_y.categories
         && a.top_x.categories == b.top_x.categories
         && a.right_y.categories == b.right_y.categories
-        && a.bar_groups == b.bar_groups
+        && a.bar_groups() == b.bar_groups()
         && a.overlays == b.overlays
         && a.subplots.len() == b.subplots.len()
         && a.subplots

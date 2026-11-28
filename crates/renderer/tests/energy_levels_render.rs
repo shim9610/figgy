@@ -3981,7 +3981,7 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
     let measure = renderer::CpuTextMeasure::default();
     let frame = chart.config().subplots[0].config.chart_area.0;
     let map = HitMap::for_active_layer(chart.config());
-    assert_eq!(chart.config().active_layer, LayerRef::Base);
+    assert_eq!(chart.config().active_layer(), LayerRef::Base);
     let id = map.find("subplot_0:frame").expect("frame element");
     let element = map.get(id).unwrap();
     let grab = [frame.x as f32 + 4.0, frame.y as f32 + 4.0];

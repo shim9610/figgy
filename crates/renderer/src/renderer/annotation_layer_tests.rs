@@ -860,7 +860,7 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
             let json = serde_json::to_string(&edited).unwrap();
             assert!(json.contains(r#""active_layer":"Annotations""#), "{json}");
             let restored: Config = serde_json::from_str(&json).unwrap();
-            assert_eq!(restored.active_layer, LayerRef::Annotations);
+            assert_eq!(restored.active_layer(), LayerRef::Annotations);
             for (a, b) in restored
                 .annotations
                 .items
