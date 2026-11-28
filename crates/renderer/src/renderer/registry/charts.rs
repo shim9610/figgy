@@ -572,7 +572,7 @@ impl Renderer {
 
     /// Commit the automatic layout of the Feynman series `series_id` of
     /// chart `id` (#234): every vertex without a position gets the one it
-    /// is drawn at ([`crate::feynman::FeynmanSeries::place_vertices`]), so the
+    /// is drawn at ([`crate::FeynmanSeries::place_vertices`]), so the
     /// diagram stays where it is once drawn. The auto-fit pattern: the
     /// renderer writes the display parameter into the registered SSOT and
     /// the host reads it back through [`Self::chart_series`]. Returns
@@ -628,7 +628,7 @@ impl Renderer {
         &self,
         id: ChartId,
         series_id: &str,
-    ) -> Result<crate::annotation::PixelSpace> {
+    ) -> Result<model::annotation::PixelSpace> {
         let state = self
             .chart_states
             .get(&id)
@@ -641,18 +641,18 @@ impl Renderer {
     /// Drag a part of the Feynman series `series_id` of chart `id` by
     /// `(dx, dy)` document logical pixels (#234), in the series' panel
     /// space: a vertex moves through the axes
-    /// ([`crate::feynman::FeynmanSeries::drag_vertex`]; the first drag
+    /// ([`crate::FeynmanSeries::drag_vertex`]; the first drag
     /// commits the layout) and a propagator bends
-    /// ([`crate::feynman::FeynmanSeries::drag_bend`]). A label moves in
+    /// ([`crate::FeynmanSeries::drag_bend`]). A label moves in
     /// logical pixels through the value-label drag
-    /// ([`crate::feynman::FeynmanSeries::drag_label`]), which needs no
+    /// ([`crate::FeynmanSeries::drag_label`]), which needs no
     /// panel space, and is refused here. The registered series is replaced
     /// on a move; the host reads it back through [`Self::chart_series`].
     pub fn drag_feynman(
         &mut self,
         id: ChartId,
         series_id: &str,
-        drag: crate::feynman::FeynmanHit,
+        drag: crate::FeynmanHit,
         dx: f32,
         dy: f32,
     ) -> Result<crate::layout::NudgeResult> {
@@ -664,11 +664,11 @@ impl Renderer {
         &mut self,
         id: ChartId,
         series_id: &str,
-        drag: crate::feynman::FeynmanHit,
+        drag: crate::FeynmanHit,
         dx: f32,
         dy: f32,
     ) -> Result<crate::layout::NudgeResult> {
-        use crate::feynman::FeynmanHit;
+        use crate::FeynmanHit;
         if let FeynmanHit::Label(..) = drag {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series_id.into(),

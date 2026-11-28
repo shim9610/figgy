@@ -12,12 +12,12 @@
 use std::path::{Path, PathBuf};
 
 use crate::test_gpu::{self, BlockOn as _};
+use ::renderer::RadialRenderer;
 use ::renderer::config::{AxisScale, Category};
 use ::renderer::data_config::{
     CategoryBarDirection, CategoryBarStyle, DataScatterStyleConfig, ScatterShape, XySeries,
 };
 use ::renderer::layout::{Rect, RectF};
-use ::renderer::radial::RadialRenderer;
 use ::renderer::{
     Chart, ChartId, Color, Config, CpuTextMeasure, DataRenderType, GpuPickRequest, Material,
     PickedData, RasterImage, RegisteredChartDrawItem, Renderer, RendererDevice, SeriesConfig,

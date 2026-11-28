@@ -24,13 +24,13 @@ use harness::{
 };
 use test_gpu::shared_device;
 
+use renderer::PolarOptions;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, BoxPlotLabels, BoxPlotSeriesLabels, BoxPlotStyle, CategoryBarDirection,
     CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, CategoryBarStyle,
 };
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::PolarOptions;
 use renderer::raster::Canvas;
 use renderer::select::{SELECTION_PADDING, SELECTION_STROKE_WIDTH};
 use renderer::text_render::{FontPolicy, draw_plain_text, measure_plain_text};

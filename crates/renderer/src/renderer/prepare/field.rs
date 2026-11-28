@@ -285,7 +285,7 @@ impl PrepareContext<'_> {
         let epoch_table = &epoch_table[..entries];
 
         let mut flags = data_render::FIELD_FLAG_MESH;
-        if mesh.values.at == crate::tri_mesh::MeshValueLocation::Faces {
+        if mesh.values.at == crate::MeshValueLocation::Faces {
             flags |= data_render::FIELD_FLAG_FACE_VALUES;
         }
         let opacity = match &mesh.fill {

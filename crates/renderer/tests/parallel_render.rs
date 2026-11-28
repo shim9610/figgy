@@ -21,12 +21,12 @@ use harness::{
 
 use renderer::config::{AxisScale, Category, DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::layout::{ChartArea, Element, NudgeResult, Rect, Side};
-use renderer::parallel::{ParallelAxis, ParallelOptions};
 use renderer::{
     Chart, Color, ColorMap, Config, CpuTextMeasure, DataLineStyleConfig, DataRenderType,
     FiggyError, GpuPickRequest, HitMap, ParallelSeries, PickedData, RasterImage, Renderer,
     SeriesConfig,
 };
+use renderer::{ParallelAxis, ParallelOptions};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -953,7 +953,7 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
     // A chart has one coordinate system (#160): a polar chart is not a
     // parallel one, so a parallel series is refused there.
     let mut polar = bare_config();
-    polar.set_polar(Some(renderer::polar::PolarOptions::default()));
+    polar.set_polar(Some(renderer::PolarOptions::default()));
     assert_eq!(
         reason(&mut r, &polar, vec![series("rows", &columns, RED, None)]),
         renderer::RuleKind::ParallelSeriesNotParallel

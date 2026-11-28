@@ -6,7 +6,11 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{gpu, radial_renderer as renderer};
-use renderer::{Color, Material, RendererDevice, radial::*};
+use renderer::{
+    Color, Material, RadialChart, RadialError, RadialExportBackground, RadialFrame,
+    RadialInteraction, RadialKind, RadialLabelFormat, RadialLabels, RadialOutline, RadialRenderer,
+    RadialSlice, RadialSplit, RadialStyle, RadialTarget, RendererDevice,
+};
 use std::sync::Arc;
 // A test may register fonts or poll the shared GPU and execute another test's
 // completion callbacks. Serialize these shared resources, not production work.

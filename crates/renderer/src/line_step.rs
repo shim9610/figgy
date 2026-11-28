@@ -13,7 +13,7 @@
 //! both pickers agree.
 
 use crate::data_config::LineInterpolation;
-use crate::polar::{PolarInterpolation, PolarOptions};
+use crate::{PolarInterpolation, PolarOptions};
 
 /// `Style.primitive_flags` bit position of the two-bit step mode.
 pub(crate) const LINE_STEP_SHIFT: u32 = 2;

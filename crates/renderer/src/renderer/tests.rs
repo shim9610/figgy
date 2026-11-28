@@ -1025,7 +1025,7 @@ fn a_data_pick_compiles_only_the_kernels_its_chart_dispatches() {
             .map(|i| crate::config::Category::new(format!("c{i}"), format!("C{i}")))
             .collect(),
     );
-    radar_config.set_polar(Some(crate::polar::PolarOptions::default()));
+    radar_config.set_polar(Some(crate::PolarOptions::default()));
     let radar = renderer
         .register_chart(
             radar_config.clone(),
@@ -5669,7 +5669,7 @@ fn surface_prepare_renderer(planar: bool) -> Option<Renderer> {
     colorbar.axis.max = 1.0;
     config.colorbar = Some(colorbar);
     if !planar {
-        config.set_view_3d(Some(crate::view3d::View3d::default()));
+        config.set_view_3d(Some(crate::View3d::default()));
     }
     let line = DataLineStyleConfig::new()
         .with_line_style(LineStylePreset::Dash)
@@ -7343,7 +7343,7 @@ fn polar_rejects_streamlines() {
         .add_column("c", &col_f64(vec![1.0, 2.0, f64::NAN, 3.0, 4.0]))
         .unwrap();
     let mut polar = crate::default::default_config();
-    polar.set_polar(Some(crate::polar::PolarOptions::default()));
+    polar.set_polar(Some(crate::PolarOptions::default()));
     let chart = renderer.register_chart(polar, Vec::new()).unwrap();
     let before = renderer.visual_revision();
     assert!(matches!(
@@ -7471,7 +7471,7 @@ fn streamed_series_are_rejected_per_family() {
     };
     let base = basic_errorbar_chart().config().clone();
     let mut polar = base.clone();
-    polar.set_polar(Some(crate::polar::PolarOptions::default()));
+    polar.set_polar(Some(crate::PolarOptions::default()));
     // A radar is refused on its polar chart, before the polar rejection.
     let mut radar_chart = polar.clone();
     radar_chart.bottom_x.categories = Some(
@@ -7604,16 +7604,14 @@ fn streamed_series_are_rejected_per_family() {
         (
             "Feynman",
             base.clone(),
-            dataless(DataRenderType::Feynman(
-                crate::feynman::FeynmanSeries::default(),
-            )),
+            dataless(DataRenderType::Feynman(crate::FeynmanSeries::default())),
             streaming_runtime::STREAMED_FEYNMAN_REASON,
         ),
         (
             "energy levels",
             base.clone(),
             dataless(DataRenderType::EnergyLevels(
-                crate::energy_levels::EnergyLevelSeries::default(),
+                crate::EnergyLevelSeries::default(),
             )),
             streaming_runtime::STREAMED_ENERGY_LEVELS_REASON,
         ),
@@ -15571,11 +15569,11 @@ fn a_triangle_mesh_series_registers_after_the_model_rules() {
         )
         .unwrap();
     let mut series = state_test_scatter("mesh", None, "x", "y");
-    series.render_type = DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries {
+    series.render_type = DataRenderType::TriMesh(crate::TriMeshSeries {
         triangles: "tris".into(),
-        values: crate::tri_mesh::MeshValues {
+        values: crate::MeshValues {
             column: "cp".into(),
-            at: crate::tri_mesh::MeshValueLocation::Vertices,
+            at: crate::MeshValueLocation::Vertices,
         },
         fill: Some(crate::data_config::FieldFillConfig {
             mode: crate::data_config::FillMode::Continuous,

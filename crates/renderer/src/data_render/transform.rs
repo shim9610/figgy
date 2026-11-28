@@ -417,7 +417,7 @@ pub(crate) fn ternary_constants(
 
 /// `(polar_angle, polar_extent)` of [`ScatterTransform`] for `config`: all
 /// zero for a rectangular chart. The angle words are the chart's
-/// [`AngleMap`](crate::polar::AngleMap): a numeric angle axis reads its
+/// [`AngleMap`](crate::AngleMap): a numeric angle axis reads its
 /// values in the angle unit from the zero angle inside the sector, and a
 /// categorical one puts category `i` at `i / n` of the turn or the sector,
 /// its window `[0, n]`.

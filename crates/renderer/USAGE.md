@@ -840,7 +840,7 @@ number of samples. The samples stay with the host: every call lends them through
 the call.
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::layout::Side;
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
@@ -1115,7 +1115,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
   Every message says what to do next. `theme.apply(&mut config, &mut series,
   scope)` on a bare `Config` refuses as `apply_custom_theme_to` does,
   without the draw-style check, which the renderer answers
-  (`renderer::helpers::check_theme_draw_style`).
+  (`renderer::check_theme_draw_style`).
 - **What a theme writes.** The chrome (`ChromeTheme`): the chart and plot
   fills, the draw style, the axis frame (`AxisPreset`, and `ticks: false` for
   a frame without its ticks), axis, tick-label, title and legend colours,
@@ -1999,7 +1999,7 @@ cargo run --locked -p figgy-renderer --example subplots -- target/subplots
 `f32`, `i32`, `i16`, `u16`, `u8`), 호출이 끝난 뒤에는 소스를 붙잡아 두지 않는다.
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::layout::Side;
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
@@ -2225,7 +2225,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
 
   모든 메시지는 다음에 할 일을 알려 준다. `Config`에 바로 쓰는
   `theme.apply(&mut config, &mut series, scope)`는 `apply_custom_theme_to`처럼 거부하되 그리기
-  스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::helpers::check_theme_draw_style`).
+  스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::check_theme_draw_style`).
 - **테마가 쓰는 것.** 크롬(`ChromeTheme`)을 쓴다. 차트와 플롯 배경, 그리기 스타일, 축
   틀(`AxisPreset`, 눈금 없는 틀은 `ticks: false`), 축·눈금 라벨·제목·범례의 색과 글꼴과 크기,
   격자, 범례 상자와 안쪽 여백, 색상 막대(`ColorBarTheme`: 테두리, 두께, 길이, 간격, 눈금, 글자

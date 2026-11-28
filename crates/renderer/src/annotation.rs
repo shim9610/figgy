@@ -26,11 +26,11 @@ use crate::raster::Canvas;
 use crate::render_warning::{AnnotationSkip, RenderWarning};
 use crate::text_render::{FontPolicy, measure_rich_text};
 use crate::{CpuTextMeasure, HitId, HitMap, RendererDevice};
+pub use model::annotation::AnnotationGeometry;
 use model::annotation::geometry;
-pub use model::annotation::{
-    Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationGeometry,
-    AnnotationHandle, AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, MeasuredText, PixelSpace, emit_annotation,
+pub(crate) use model::annotation::{
+    Anchor, Annotation, AnnotationAxis, AnnotationElement, AnnotationKind, AnnotationSpace,
+    AxisMap, AxisSpace, MeasuredText, PixelSpace,
 };
 use model::drag::DragConfig;
 use model::internal::sink::{Sink, Slot};
@@ -1186,6 +1186,7 @@ impl RadialAnnotationCache {
 mod tests {
     use super::*;
     use crate::text::RichText;
+    use crate::{AnnotationLineStyle, BoxStyle};
     use model::Color;
 
     fn space() -> PixelSpace {

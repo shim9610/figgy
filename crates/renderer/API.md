@@ -345,7 +345,7 @@ natively `Renderer::fit_ranges`, `fit_config`, `fit_y_axes_config`,
 `fit_config_scoped` and `register_chart`'s first fit wait for them, and on
 every target `begin_auto_fit_all` resolves them with its ticket. A browser's
 synchronous fits cannot wait, and `Chart::auto_fit_layer_union` and
-`chart::category_bar_value_extent` have no device: these use the sum of
+`category_bar_value_extent` have no device: these use the sum of
 each series' largest positive and most negative value, which can be wider
 than the tallest stack. A bar is picked as
 `PickedData::HistogramBin` with the category row, and selected through

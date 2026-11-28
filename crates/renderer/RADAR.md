@@ -23,7 +23,7 @@ A `Radar` series reads two columns, each with one value per category:
 
 ```rust,no_run
 use renderer::config::Category;
-use renderer::polar::{GridShape, PolarOptions};
+use renderer::{GridShape, PolarOptions};
 use renderer::{
     Chart, Color, DataRenderType, LayerRef, RadarPolygonSeries, RadarSeriesStyle, Renderer,
     SeriesConfig,
@@ -189,7 +189,7 @@ warning.
 ## Opening a legacy document
 
 ```rust,no_run
-use renderer::radar::RadarChart;
+use renderer::RadarChart;
 use renderer::{Chart, LayerRef, Renderer, config::Config};
 # fn open(r: &mut Renderer, document: &RadarChart) -> Result<(), Box<dyn std::error::Error>> {
 document.validate()?;

@@ -27,7 +27,7 @@ impl ColumnPool {
     /// ([`ColumnStaging`], #311) as a failure-atomic insert or same-id
     /// replacement, exactly as [`Self::begin_upsert_column`] installs one a
     /// source writes in one call. Every value must have been written.
-    pub fn begin_upsert_staged_column<'a>(
+    pub(crate) fn begin_upsert_staged_column<'a>(
         &'a mut self,
         id: ColumnId,
         staging: ColumnStaging,

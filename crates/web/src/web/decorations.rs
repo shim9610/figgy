@@ -1304,7 +1304,7 @@ impl FiggyChart {
     pub fn apply_custom_theme_to(&mut self, theme: JsValue, scope: &str) -> Result<(), JsValue> {
         let theme = theme_from_js(&theme)?;
         self.write_theme(scope, |config, series, scope| {
-            renderer::helpers::check_theme_draw_style(&theme, config, series, scope)?;
+            renderer::check_theme_draw_style(&theme, config, series, scope)?;
             theme.apply(config, series, scope)
         })
     }

@@ -1,5 +1,8 @@
 //! Shared native/WebGPU check of interaction state in actual decoded PNGs.
-use renderer::{Color, RasterImage, RendererDevice, radial::*};
+use renderer::{
+    Color, RadialChart, RadialKind, RadialLabels, RadialRenderer, RadialSlice, RadialStyle,
+    RadialTarget, RasterImage, RendererDevice,
+};
 
 fn decoded(image: &RasterImage) -> Vec<u8> {
     let bytes = renderer::encode_png(image).unwrap();

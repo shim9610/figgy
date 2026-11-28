@@ -26,12 +26,10 @@ use gallery::Result;
 use gallery::looks;
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Chart, LayerRef, Renderer, SeriesConfig, TriangleSource,
+    Chart, LayerRef, MeshValueLocation, MeshValues, Renderer, SeriesConfig, TriangleSource, View3d,
     data_config::{ContourConfig, DataLineStyleConfig, DataRenderType, Shading},
     text::RichText,
     theme::ChartKind,
-    tri_mesh::{MeshValueLocation, MeshValues},
-    view3d::View3d,
 };
 use std::f64::consts::TAU;
 use std::path::Path;

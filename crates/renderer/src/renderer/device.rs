@@ -231,7 +231,7 @@ impl RendererDevice {
 
     /// The bundle's GPU byte ledger and memory budget, shared by every
     /// renderer built from this bundle. A standalone [`crate::ColumnPool`]
-    /// charges it through [`crate::GpuAllocCtx::new`].
+    /// charges it through `GpuAllocCtx::new`.
     pub fn ledger(&self) -> &Arc<GpuLedger> {
         &self.ledger
     }

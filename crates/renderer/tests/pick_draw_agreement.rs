@@ -757,7 +757,7 @@ fn overlap_tie_follows_the_painted_colour() {
 }
 
 /// A polar chart over 0..360 degrees and 0..1 radius without chrome.
-pub fn bare_polar_chart(polar: renderer::polar::PolarOptions) -> Chart {
+pub fn bare_polar_chart(polar: renderer::PolarOptions) -> Chart {
     let mut chart = bare_chart();
     let config = chart.config_mut();
     for axis in [&mut config.bottom_x, &mut config.left_y] {
@@ -778,7 +778,7 @@ pub fn bare_polar_chart(polar: renderer::polar::PolarOptions) -> Chart {
 /// inside the sector is drawn.
 #[test]
 fn polar_clip_cuts_markers_for_picking_as_it_cuts_them_for_drawing() {
-    use renderer::polar::PolarOptions;
+    use renderer::PolarOptions;
     let mut renderer = renderer();
     // On the outer ring at 45 degrees; on the sector's start edge; just
     // outside the sector's end edge; on the hole's edge.
@@ -2305,12 +2305,12 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
             .map(|(id, c)| (id.as_str(), c as &dyn renderer::ColumnSource)),
     );
     renderer.add_columns(&batch).expect("upload");
-    let mut chart = bare_polar_chart(renderer::polar::PolarOptions {
+    let mut chart = bare_polar_chart(renderer::PolarOptions {
         zero_angle_degrees: 90.0,
         clockwise: true,
         inner_radius_fraction: 0.1,
         sector: Some([10.0, 330.0]),
-        ..renderer::polar::PolarOptions::default()
+        ..renderer::PolarOptions::default()
     });
     let mut bar = renderer::default::default_colorbar_options();
     bar.colormap = renderer::ColorMap::Custom {
@@ -4017,7 +4017,7 @@ fn area_fills_pick_where_they_paint() {
             }
         }
 
-        let mut options = renderer::polar::PolarOptions::default();
+        let mut options = renderer::PolarOptions::default();
         options.inner_radius_fraction = 0.2;
         let polar = bare_polar_chart(options);
         let mut polar_series = filled_line(
@@ -4876,7 +4876,7 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
 
 /// A polar chart whose angle axis holds `n` categories (radar spokes) over
 /// a 0..1 radius, without chrome.
-fn bare_radar_chart(n: usize, polar: renderer::polar::PolarOptions) -> Chart {
+fn bare_radar_chart(n: usize, polar: renderer::PolarOptions) -> Chart {
     let mut chart = bare_polar_chart(polar);
     chart.config_mut().bottom_x.categories = Some(
         (0..n)
@@ -4910,8 +4910,8 @@ fn radar(id: &str, style: renderer::RadarSeriesStyle) -> SeriesConfig {
 /// first.
 #[test]
 fn radar_polygons_pick_their_outline_closing_segment_markers_and_fill() {
+    use renderer::PolarOptions;
     use renderer::RadarMarker;
-    use renderer::polar::PolarOptions;
     let mut renderer = renderer();
     renderer
         .add_columns(&[
@@ -5149,7 +5149,7 @@ fn value_labels_pick_where_they_paint() {
             .map(|i| Category::new(format!("c{i}"), format!("C{i}")))
             .collect(),
     );
-    config.set_polar(Some(renderer::polar::PolarOptions::default()));
+    config.set_polar(Some(renderer::PolarOptions::default()));
     chart.set_y_range(0.0, 1.0);
     cases.push((
         "radar".into(),

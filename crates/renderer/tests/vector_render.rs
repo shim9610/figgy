@@ -17,13 +17,13 @@ use harness::{
     is_selection, pixel, to8, try_renderer,
 };
 
+use renderer::GpuSeriesExtent;
 use renderer::config::{AxisOptions, AxisScale};
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, LineInterpolation,
     MatrixOrientation, MatrixRef, PointColorMap, Shading, StreamlineArrows, VectorColorMap,
     VectorComponents, VectorPivot, VectorScale, VectorStyle,
 };
-use renderer::gpu_extent::GpuSeriesExtent;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::{

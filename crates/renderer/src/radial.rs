@@ -1,4 +1,3 @@
-#![doc = include_str!("../RADIAL.md")]
 //! Resident categorical charts with analytic sector surfaces and procedural
 //! materials. No Cartesian columns, auto-fit jobs, or stream replay are involved.
 //! `prepare` returns an immutable frame; repeated identical snapshots reuse it.
@@ -182,7 +181,7 @@ pub struct RadialFrame {
     /// The slice each sector of the buffer draws, in buffer order.
     targets: Vec<RadialTarget>,
     scale: f32,
-    space: crate::annotation::PixelSpace,
+    space: model::annotation::PixelSpace,
 }
 /// An asynchronous radial pick, from [`RadialFrame::pick`] or
 /// [`RadialFrame::pick_at_rest`]: the request is submitted, and
@@ -224,6 +223,11 @@ struct RadialVectorFrame {
 
 /// Shares the host device/queue. Owns one pipeline and at most one cached frame.
 /// Separate from the numeric-data/Cartesian renderer.
+///
+/// The radial chart guide follows; the radial types it names are exported
+/// at the crate root.
+///
+#[doc = include_str!("../RADIAL.md")]
 pub struct RadialRenderer {
     gpu: RendererDevice,
     format: wgpu::TextureFormat,

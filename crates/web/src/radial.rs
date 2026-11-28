@@ -364,7 +364,7 @@ impl FiggyRadialChart {
     /// loss) is returned to the caller instead of reporting an unusable chart.
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.frame()?;
-        renderer::init::wait_browser_submitted_work(self.gpu.queue())
+        renderer::wait_browser_submitted_work(self.gpu.queue())
             .await
             .map_err(|error| web_error("gpu_wait", error))
     }

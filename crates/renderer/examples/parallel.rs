@@ -17,10 +17,9 @@ mod styled;
 use gallery::Result;
 use renderer::theme::ThemeFamily;
 use renderer::{
-    BarAlign, Renderer, SeriesConfig,
+    BarAlign, ParallelAxis, ParallelOptions, Renderer, SeriesConfig,
     config::{AxisScale, Category},
     layout::Side,
-    parallel::{ParallelAxis, ParallelOptions},
     theme::ChartKind,
 };
 use std::path::Path;

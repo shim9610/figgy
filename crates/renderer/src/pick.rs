@@ -131,7 +131,7 @@ pub enum PickedData {
         category_index: usize,
         /// On an energy-level series, the list the label belongs to (#203);
         /// `category_index` is then its row there. `None` otherwise.
-        part: Option<crate::energy_levels::LabelPart>,
+        part: Option<crate::LabelPart>,
         distance_px: f32,
     },
     /// One triangle of a triangle mesh series (#210): its row in the
@@ -167,7 +167,7 @@ pub enum PickedData {
     FeynmanLabel {
         source_id: Option<String>,
         series_id: String,
-        part: crate::feynman::FeynmanLabelPart,
+        part: crate::FeynmanLabelPart,
         index: usize,
         distance_px: f32,
     },

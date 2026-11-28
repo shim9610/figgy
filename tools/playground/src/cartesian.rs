@@ -398,11 +398,11 @@ impl CartesianHost {
             .zip(&views)
             .map(|(group, view)| renderer::MonotonicSlices::new(group.start, group.interval, view))
             .collect();
-        let refs: Vec<renderer::renderer::MonotonicGroupRef<'_>> = self
+        let refs: Vec<renderer::MonotonicGroupRef<'_>> = self
             .monotonic
             .iter()
             .zip(&slices)
-            .map(|(group, source)| renderer::renderer::MonotonicGroupRef::new(&group.group, source))
+            .map(|(group, source)| renderer::MonotonicGroupRef::new(&group.group, source))
             .collect();
         let vp = self.viewport_px;
         let area = self.config(r).chart_area.0;
@@ -431,7 +431,7 @@ impl CartesianHost {
         for (group, source) in self.monotonic.iter().zip(&slices) {
             if needs.iter().any(|need| need.group == group.group) {
                 let (min, max) = range_of(&group.group);
-                let range = renderer::renderer::MonotonicRange::X { min, max };
+                let range = renderer::MonotonicRange::X { min, max };
                 chart.set_monotonic(&group.group, source, range)?;
             }
         }

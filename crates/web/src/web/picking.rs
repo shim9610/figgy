@@ -739,7 +739,7 @@ impl FiggyChart {
         part: &str,
         index: usize,
     ) -> Result<bool, JsValue> {
-        use renderer::energy_levels::LabelPart;
+        use renderer::LabelPart;
         let part = match part {
             "level" => LabelPart::Level,
             "transition" => LabelPart::Transition,
@@ -1351,7 +1351,7 @@ impl FiggyChart {
     fn energy_records<'s>(
         &'s self,
         series: &'s renderer::SeriesConfig,
-    ) -> Result<&'s renderer::energy_levels::EnergyLevelSeries, JsValue> {
+    ) -> Result<&'s renderer::EnergyLevelSeries, JsValue> {
         let levels = series.render_type.energy_levels().ok_or_else(|| {
             web_error(
                 "wrong_kind",

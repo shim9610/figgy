@@ -28,9 +28,9 @@
 
 use std::time::Instant;
 
+use renderer::MonotonicRange;
 use renderer::layout::{ChartArea, Rect};
 use renderer::monotonic::MonotonicElement;
-use renderer::renderer::MonotonicRange;
 use renderer::{
     Chart, ExportOptions, ExportSource, MonotonicAppend, MonotonicChartDrawItem, MonotonicChartId,
     MonotonicSlices, Renderer, RendererDevice, SeriesConfig,

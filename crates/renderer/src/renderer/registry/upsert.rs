@@ -27,7 +27,7 @@ pub struct RendererColumnUpsert<'a> {
 /// [`Renderer::begin_column_upload`] and installed by
 /// [`Renderer::commit_column_upload`].
 ///
-/// It owns its mapped staging buffer ([`data_render::ColumnStaging`]) and
+/// It owns its mapped staging buffer (a `ColumnStaging`) and
 /// borrows nothing, so a host can keep it across calls. Chunks are written
 /// in index order with [`Self::write_range`]; a refused chunk changes
 /// nothing. Dropping the upload cancels it and releases the staging buffer.

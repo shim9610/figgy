@@ -24,11 +24,10 @@ use gallery::Result;
 use gallery::looks;
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Chart, LayerRef, Renderer, SeriesConfig,
+    Chart, LayerRef, Renderer, SeriesConfig, View3d,
     data_config::{ContourConfig, MatrixRef, Shading, VectorColorMap, VectorPivot, VectorScale},
     text::RichText,
     theme::ChartKind,
-    view3d::View3d,
 };
 use std::path::Path;
 use styled::{background, export, extent, save, scene_chart, themed};

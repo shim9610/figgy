@@ -18,15 +18,15 @@ use harness::{
     save_png as save, to8,
 };
 
+use renderer::ColumnSource;
+use renderer::View3d;
 use renderer::config::AxisScale;
-use renderer::data::ColumnSource;
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, DataSelectionsConfig, GpuPickRequest,
     PickedDataRef, RasterImage, Renderer, SeriesConfig,

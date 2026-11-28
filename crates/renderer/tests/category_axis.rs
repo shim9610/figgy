@@ -338,7 +338,7 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
     assert!(changed > 0, "the highlight drew nothing");
 
     // The annotation space maps data x `i` to category `i`.
-    let space = renderer::annotation::pixel_space_for_config(&cfg);
+    let space = renderer::pixel_space_for_config(&cfg);
     for i in 0..7 {
         let t = space.x.fraction(i as f64).unwrap() as f32;
         assert!(

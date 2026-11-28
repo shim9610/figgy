@@ -55,10 +55,10 @@ pub(in crate::renderer) struct ResidentDisplayKey {
     pub(in crate::renderer) data_area: Rect,
     pub(in crate::renderer) transform: data_render::ScatterTransform,
     pub(in crate::renderer) draw_style: crate::config::DrawStyle,
-    pub(in crate::renderer) polar: Option<crate::polar::PolarOptions>,
+    pub(in crate::renderer) polar: Option<crate::PolarOptions>,
     /// The parallel axes' ranges (`Config::parallel`): every row is placed
     /// by them (#141).
-    pub(in crate::renderer) parallel: Option<crate::parallel::ParallelOptions>,
+    pub(in crate::renderer) parallel: Option<crate::ParallelOptions>,
     pub(in crate::renderer) colorbar: Option<crate::config::ColorBarOptions>,
     /// How category bars share a slot (`Config::bar_groups`): group width,
     /// gap and stacking are drawn into the bodies.

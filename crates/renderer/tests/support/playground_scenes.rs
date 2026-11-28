@@ -20,6 +20,7 @@ mod grotrian_sets;
 #[path = "../../examples/support/nist_csv.rs"]
 mod nist_csv;
 
+use renderer::MonotonicGroupRef;
 use renderer::config::{Config, append_legend_entry, series_symbol_segments};
 use renderer::data_config::{
     BarOrientation, BoxSeries, CategoryBarSeries, ContourConfig, ContourLabelConfig,
@@ -34,14 +35,13 @@ use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::monotonic::MonotonicSlices;
-use renderer::polar::{PolarInterpolation, PolarOptions};
-use renderer::renderer::MonotonicGroupRef;
 use renderer::text::RichText;
 use renderer::{
     Anchor, Annotation, AnnotationAxis, AnnotationKind, AnnotationLineStyle, ArrowStyle, CellRef,
     Chart, Color, ColorMap, ColumnSource, ExportSource, FiggyError, LayerRef, OverlayLayer,
     Renderer, ShapeStyle, Subplot, default,
 };
+use renderer::{PolarInterpolation, PolarOptions};
 
 /// Logical size of every Cartesian document; the window fits it uniformly.
 pub const DOC_W: u32 = 1100;
@@ -3106,7 +3106,9 @@ fn radar(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// hosts them.
 pub mod radial {
     use renderer::Color;
-    use renderer::radial::*;
+    use renderer::{
+        RadialChart, RadialKind, RadialLabelFormat, RadialLabels, RadialSlice, RadialStyle,
+    };
 
     /// The document of radial scene `kind`.
     pub fn document(kind: super::SceneKind) -> RadialChart {
@@ -3514,7 +3516,7 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// a hardness column through the colourbar, and a dashed tie-line between
 /// two of them.
 fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
-    use renderer::ternary::TernaryOptions;
+    use renderer::TernaryOptions;
     let centres = [[70.0, 10.0, 20.0], [20.0, 65.0, 15.0], [30.0, 25.0, 45.0]];
     let n = 60;
     let mut columns = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
@@ -3646,7 +3648,7 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::data_config::{
         ContourConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
     };
-    use renderer::view3d::{SurfaceStyle, SurfaceWireframe, View3d};
+    use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     let (nx, ny) = (48, 40);
     let xs = linspace(-2.0, 2.0, nx);
     let ys = linspace(-2.0, 2.0, ny);
@@ -3839,8 +3841,8 @@ fn cylinder_colorbar() -> renderer::ColorBarOptions {
 /// The pressure series of the mesh scenes: the fill interpolated across the
 /// triangles, about twelve nice contour levels over the pressure range, and
 /// `surface` the look on a 3D chart.
-fn cylinder_series(surface: Option<renderer::view3d::SurfaceStyle>) -> SeriesConfig {
-    use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+fn cylinder_series(surface: Option<renderer::SurfaceStyle>) -> SeriesConfig {
+    use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
     let mut contour = ContourConfig {
         levels: vec![],
         line: line_style(Color::from_rgb8(30, 30, 30), 1.0),
@@ -3903,7 +3905,7 @@ fn tri_mesh(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// coefficient as the height and the colour of a matte, wireframed surface,
 /// its contours on the floor.
 fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
-    use renderer::view3d::{SurfaceStyle, SurfaceWireframe, View3d};
+    use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     cylinder_mesh(r)?;
     let mut pressure = cylinder_series(Some(SurfaceStyle {
         wireframe: Some(SurfaceWireframe {
@@ -3941,10 +3943,10 @@ fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// (rule 1); the arrows are `Data`-scaled so the longest is 0.8 of the
 /// lattice spacing (`fit_scale_3d`), and the z fit covers their tips.
 fn quiver_3d(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
+    use renderer::View3d;
     use renderer::data_config::{
         VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorStyle,
     };
-    use renderer::view3d::View3d;
     const N: usize = 6;
     let tau = std::f64::consts::TAU;
     let spacing = tau / N as f64;
@@ -4345,9 +4347,9 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// lattice of flat-topped hexagons (the renderer never bins, rule 1) and
 /// registers the counts as a hexagonal grid, coloured through the colourbar.
 fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
+    use renderer::PolarOptions;
     use renderer::config::Category;
     use renderer::data_config::{BarGroups, CategoryBarMode, CategoryBarStyle};
-    use renderer::polar::PolarOptions;
     const DIRECTIONS: [&str; 16] = [
         "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
         "NW", "NNW",
@@ -4663,7 +4665,7 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// colourbar.
 fn parallel(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::config::{Category, TickVisibility};
-    use renderer::parallel::{ParallelAxis, ParallelOptions};
+    use renderer::{ParallelAxis, ParallelOptions};
     // (centre, spread) per measurement, per species.
     let species: [[(f64, f64); 4]; 3] = [
         [(5.0, 0.35), (3.4, 0.38), (1.5, 0.17), (0.25, 0.1)],
@@ -4910,11 +4912,11 @@ fn grotrian_scene(
 fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use ParticleLine::{ChargedBoson, Fermion, Gluon, Photon, Scalar};
     use VertexRole::{Incoming, Internal, Outgoing};
-    use renderer::feynman::{
+    use renderer::{Anchor, Annotation, AnnotationKind};
+    use renderer::{
         FeynmanSeries, FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator,
         VertexRole,
     };
-    use renderer::{Anchor, Annotation, AnnotationKind};
     let ink = Color::from_rgb8(40, 44, 60);
     // Labels at the size of the text they sit beside in a paper: larger
     // than tick labels.
@@ -5082,7 +5084,7 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 
 fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, Category, CategoryGroup};
-    use renderer::energy_levels::{
+    use renderer::{
         EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, LevelView, Transition,
     };
     let ink = Color::from_rgb8(70, 76, 90);
@@ -5203,7 +5205,7 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     series.style.transition.color = Color::from_rgb8(214, 120, 20);
     // The wavelengths labelled to one decimal, the unit once in a note
     // (#258).
-    series.style.wavelength_labels = Some(renderer::energy_levels::WavelengthLabels {
+    series.style.wavelength_labels = Some(renderer::WavelengthLabels {
         format: renderer::format::PlainNumberFormat {
             decimals: Some(1),
             trim_zeros: false,
@@ -5405,7 +5407,7 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// 2° and 60 range gates of 2.5 km, the host's synthetic storm (a squall
 /// line and two cells), no echo left as NaN.
 fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
-    use renderer::polar::PolarOptions;
+    use renderer::PolarOptions;
     const AZIMUTHS: usize = 180;
     const GATES: usize = 60;
     let ids: Vec<String> = (0..AZIMUTHS).map(|a| format!("radar_z{a}")).collect();

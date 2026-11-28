@@ -303,7 +303,7 @@ upload, borrowed from the document:
 
 ```rust,ignore
 use renderer::legacy::RadarSeries;
-use renderer::radar::RadarChart;
+use renderer::RadarChart;
 use renderer::{Category, Chart, Color, config::Config, encode_png};
 
 let mut chart = RadarChart::default();

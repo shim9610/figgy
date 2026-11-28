@@ -344,7 +344,7 @@ pub(super) fn series_draw_info_from_pool(
         // the draw then drops every triangle that names a vertex past the
         // end, which this does not count (no index is read on the CPU).
         DataRenderType::TriMesh(mesh) => {
-            let faces = mesh.values.at == crate::tri_mesh::MeshValueLocation::Faces;
+            let faces = mesh.values.at == crate::MeshValueLocation::Faces;
             let stats = pool.triangle_stats(&mesh.triangles);
             let triangles = stats.map_or(0, |stats| u64::from(stats.triangles));
             let values = len(&mesh.values.column);

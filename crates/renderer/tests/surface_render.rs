@@ -20,12 +20,12 @@ use renderer::data_config::{
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
-use renderer::view3d::{SurfaceStyle, SurfaceWireframe, View3d};
 use renderer::{
     Chart, Color, ColorMap, Config, DataRenderType, DataSelectionsConfig, PickedDataRef,
     RasterImage, Renderer, RendererDevice, SeriesConfig, TriangleSource, VectorSeries,
 };
+use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
+use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
 use test_gpu::shared_device;
 
 const WIDTH: u32 = 520;

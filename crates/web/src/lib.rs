@@ -1010,17 +1010,14 @@ fn prepare_demo_declarations(
                 }) => contour.line.line_color,
                 // A heatmap's colour is the colourbar's colormap, not a swatch
                 // this demo could reuse; an image's colours are its data.
-                DataRenderType::TriMesh(renderer::tri_mesh::TriMeshSeries {
+                DataRenderType::TriMesh(renderer::TriMeshSeries {
                     contour: Some(contour),
                     ..
                 }) => contour.line.line_color,
                 DataRenderType::Field(renderer::data_config::FieldSeries {
                     contour: None, ..
                 })
-                | DataRenderType::TriMesh(renderer::tri_mesh::TriMeshSeries {
-                    contour: None,
-                    ..
-                })
+                | DataRenderType::TriMesh(renderer::TriMeshSeries { contour: None, .. })
                 | DataRenderType::RgbImage(_) => cycle.color(index),
                 DataRenderType::Vector(VectorSeries { style, .. }) => style.color,
                 DataRenderType::EnergyLevels(levels) => levels.style.level.color,
@@ -1360,7 +1357,7 @@ impl ShownDocument<'_> {
         let place = |item: &renderer::Annotation, config: &renderer::Config| {
             renderer::preview_annotation(
                 item,
-                renderer::annotation::pixel_space_for_config(config),
+                renderer::pixel_space_for_config(config),
                 1.0,
                 renderer::FontPolicy::for_style(&config.draw_style),
             )
@@ -1372,8 +1369,8 @@ impl ShownDocument<'_> {
     }
 
     /// The anchor space the canvas draws the annotation layer in.
-    fn annotation_space(&self) -> renderer::annotation::PixelSpace {
-        renderer::annotation::pixel_space_for_config(self.placed)
+    fn annotation_space(&self) -> renderer::PixelSpace {
+        renderer::pixel_space_for_config(self.placed)
     }
 }
 
@@ -1487,7 +1484,7 @@ fn config_layout_json(
 /// #334).
 #[cfg(any(target_arch = "wasm32", test))]
 fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) -> serde_json::Value {
-    use renderer::annotation::AnnotationGeometry as G;
+    use renderer::AnnotationGeometry as G;
     let point = |[x, y]: [f32; 2]| [x * scale, y * scale];
     let rect = |r: renderer::layout::RectF| {
         rect_f_json(renderer::layout::RectF {
@@ -1526,7 +1523,7 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
 #[cfg(any(target_arch = "wasm32", test))]
 fn radial_annotation_preview(
     item: &renderer::Annotation,
-    space: renderer::annotation::PixelSpace,
+    space: renderer::PixelSpace,
     scale: f32,
 ) -> Result<(serde_json::Value, serde_json::Value), renderer::AnnotationSkip> {
     let placed = renderer::preview_annotation(item, space, scale, renderer::FontPolicy::Standard)?;
@@ -1977,12 +1974,9 @@ mod tests {
             config.apply_axis_preset(preset);
             config
         };
-        let feynman =
-            renderer::SeriesConfig::feynman("d", renderer::feynman::FeynmanSeries::default());
-        let levels = renderer::SeriesConfig::energy_levels(
-            "e",
-            renderer::energy_levels::EnergyLevelSeries::default(),
-        );
+        let feynman = renderer::SeriesConfig::feynman("d", renderer::FeynmanSeries::default());
+        let levels =
+            renderer::SeriesConfig::energy_levels("e", renderer::EnergyLevelSeries::default());
         assert_eq!(config(&[feynman]), framed(renderer::AxisPreset::Hidden));
         assert_eq!(config(&[levels]), framed(renderer::AxisPreset::Grotrian));
         assert_eq!(config(&[]), unframed());
@@ -3780,9 +3774,9 @@ mod tests {
     /// scale, and an item the radial raster skips reports why.
     #[test]
     fn radial_annotation_preview_scales_the_logical_placement() {
-        use renderer::annotation::{AxisSpace, PixelSpace};
         use renderer::layout::RectF;
         use renderer::{Anchor, Annotation, AnnotationKind, AnnotationSkip};
+        use renderer::{AxisSpace, PixelSpace};
         let canvas = RectF {
             x: 0.0,
             y: 0.0,
@@ -4368,10 +4362,10 @@ mod web {
                     axis.max = 100.0;
                     axis.major_spacing = 20.0;
                 }
-                config.set_ternary(Some(renderer::ternary::TernaryOptions {}));
+                config.set_ternary(Some(renderer::TernaryOptions {}));
             }
             fn parallel(config: &mut renderer::Config) {
-                use renderer::parallel::{ParallelAxis, ParallelOptions};
+                use renderer::{ParallelAxis, ParallelOptions};
                 colorbar(config);
                 config.bottom_x.categories = Some(
                     (0..AXES)
@@ -4497,7 +4491,7 @@ mod web {
                     record: None,
                     ragged: vec![],
                     edit: |config| {
-                        config.set_view_3d(Some(renderer::view3d::View3d::default()));
+                        config.set_view_3d(Some(renderer::View3d::default()));
                     },
                     series: SeriesConfig {
                         z_column: Some("az".into()),

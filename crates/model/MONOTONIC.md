@@ -27,7 +27,7 @@ typed arrays: see
 ## Quick start
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
 // One series per channel; both read group "daq".

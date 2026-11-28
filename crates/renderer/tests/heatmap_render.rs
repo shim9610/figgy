@@ -20,7 +20,6 @@ mod test_gpu;
 use harness::{col as col_f64, is_selection, pixel, probe_dir, to8, try_renderer};
 
 use renderer::config::AxisScale;
-use renderer::data::{ColumnPairWriter, ColumnSource};
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
@@ -31,6 +30,7 @@ use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, DataSelectionsConfig, PickedDataRef,
     RasterImage, Renderer, SeriesConfig, encode_png,
 };
+use renderer::{ColumnPairWriter, ColumnSource};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;

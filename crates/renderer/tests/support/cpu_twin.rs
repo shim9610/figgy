@@ -3,7 +3,7 @@
 //! dash, styled-marker, arrow and polar projection functions, and the radial
 //! sector ray-march the radial pick module runs, so the parity tests can
 //! compare the two. Compiled into the renderer as
-//! `renderer::pick::cpu_twin` under the `cpu-twin` feature, which the
+//! `renderer::cpu_twin` under the `cpu-twin` feature, which the
 //! crate's own tests enable; it is not part of the public API.
 //!
 //! The twins live beside the product owners they mirror: the marker

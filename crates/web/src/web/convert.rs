@@ -121,12 +121,12 @@ impl JsErrorSource for renderer::RuleKind {
     }
 }
 
-impl JsErrorSource for renderer::radial::RadialError {
+impl JsErrorSource for renderer::RadialError {
     fn code(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            renderer::radial::RadialError::Invalid(kind) => rule_code(kind),
-            renderer::radial::RadialError::Budget { .. } => "budget_exceeded".into(),
-            renderer::radial::RadialError::Gpu(_) => "gpu_validation".into(),
+            renderer::RadialError::Invalid(kind) => rule_code(kind),
+            renderer::RadialError::Budget { .. } => "budget_exceeded".into(),
+            renderer::RadialError::Gpu(_) => "gpu_validation".into(),
             _ => "radial_error".into(),
         }
     }
@@ -174,7 +174,7 @@ single_code! {
     std::collections::TryReserveError => "allocation_failed",
     std::num::TryFromIntError => "out_of_range",
     renderer::GpuPickError => "gpu_pick",
-    renderer::gpu_extent::GpuExtentError => "gpu_extent",
+    renderer::GpuExtentError => "gpu_extent",
     wgpu::BufferAsyncError => "gpu_readback",
     wgpu::MapRangeError => "gpu_readback",
     futures_channel::oneshot::Canceled => "gpu_readback",

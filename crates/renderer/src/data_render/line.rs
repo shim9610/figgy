@@ -433,7 +433,7 @@ pub const PARALLEL_AXIS_LOG: u32 = 2;
 impl ParallelAxisGpu {
     /// The GPU range of a model axis (`ParallelAxis`), which validated its
     /// range as finite with a smaller minimum (positive when logarithmic).
-    pub fn from_axis(axis: &crate::parallel::ParallelAxis) -> Self {
+    pub fn from_axis(axis: &crate::ParallelAxis) -> Self {
         let log = axis.scale == crate::config::AxisScale::Logarithmic;
         let (min, max) = if log {
             (axis.min.log10(), axis.max.log10())

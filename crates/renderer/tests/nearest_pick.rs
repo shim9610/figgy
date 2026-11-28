@@ -16,11 +16,11 @@ mod test_gpu;
 use harness::{BLUE, RED, markers, upload};
 use test_gpu::shared_device;
 
+use renderer::MonotonicRange;
+use renderer::View3d;
 use renderer::config::AxisOptions;
 use renderer::layout::{ChartArea, Rect};
 use renderer::monotonic::MonotonicSlices;
-use renderer::renderer::MonotonicRange;
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Config, GpuPickError, GpuPickRequest, LayerRef, NearestPick, OverlayLayer, RasterImage,
     Renderer, RendererDevice, SeriesConfig,

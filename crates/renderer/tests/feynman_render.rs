@@ -9,11 +9,9 @@ mod harness;
 mod test_gpu;
 use harness::{export, renderer_rgba as renderer};
 
-use renderer::feynman::{
-    FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexMarker, VertexRole,
-};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Color, DataRenderType, RasterImage, Renderer, SeriesConfig};
+use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexMarker, VertexRole};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
@@ -614,9 +612,9 @@ fn around((x, y): (u32, u32), r: u32) -> (u32, u32, u32, u32) {
 fn every_label() -> FeynmanSeries {
     let mut diagram = labelled();
     diagram.vertices[2].label = Some(renderer::text::RichText::plain("v", Color::BLACK, 16.0, ""));
-    diagram.propagators[2].momentum = Some(renderer::feynman::MomentumArrow {
+    diagram.propagators[2].momentum = Some(renderer::MomentumArrow {
         label: renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""),
-        side: renderer::feynman::MomentumSide::Right,
+        side: renderer::MomentumSide::Right,
         reversed: false,
         label_offset: [0.0; 2],
     });
@@ -633,7 +631,7 @@ fn every_picked_part_is_drawn_in_the_picked_style() {
     // The label blocks in drawing order: the photon's, its momentum's,
     // then v1's, in logical pixels.
     let config = chart.config().clone();
-    let space = renderer::annotation::pixel_space_for_config(&config);
+    let space = renderer::pixel_space_for_config(&config);
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     let mut texts = Vec::new();
     diagram
@@ -942,7 +940,7 @@ fn a_pick_inside_a_break_gap_answers_nothing() {
     };
     let list = [series("d", diagram)];
     for scale in [1.0f32, 2.0] {
-        let space = renderer::annotation::pixel_space_for_config(&chart.config().scaled(scale));
+        let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
         use renderer::AnnotationSpace as _;
         let below = space
             .value_to_px(renderer::AnnotationAxis::Y, 0.5499)
@@ -1015,15 +1013,15 @@ fn vertex_and_momentum_labels_pick_with_their_part() {
     let chart = chart();
     let mut diagram = labelled();
     diagram.vertices[2].label = Some(renderer::text::RichText::plain("v", Color::BLACK, 16.0, ""));
-    diagram.propagators[2].momentum = Some(renderer::feynman::MomentumArrow {
+    diagram.propagators[2].momentum = Some(renderer::MomentumArrow {
         label: renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""),
-        side: renderer::feynman::MomentumSide::Right,
+        side: renderer::MomentumSide::Right,
         reversed: false,
         label_offset: [0.0; 2],
     });
     let list = [series("d", diagram.clone())];
     let config = chart.config();
-    let space = renderer::annotation::pixel_space_for_config(config);
+    let space = renderer::pixel_space_for_config(config);
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     // The emit's text blocks in drawing order: the propagator label (row
     // 2), the momentum label (row 2), then the vertex label (row 0).
@@ -1114,12 +1112,10 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
         .unwrap();
     // Each series is placed in its own panel's space.
     let document = chart.config();
-    let over_space =
-        renderer::annotation::pixel_space_for_config(&document.overlay_panel(0).unwrap());
-    let below_space =
-        renderer::annotation::pixel_space_for_config(&document.subplot_config(0).unwrap());
+    let over_space = renderer::pixel_space_for_config(&document.overlay_panel(0).unwrap());
+    let below_space = renderer::pixel_space_for_config(&document.subplot_config(0).unwrap());
     use renderer::AnnotationSpace as _;
-    let point = |space: &renderer::annotation::PixelSpace, p: [f64; 2]| {
+    let point = |space: &renderer::PixelSpace, p: [f64; 2]| {
         (
             space
                 .value_to_px(renderer::AnnotationAxis::X, p[0])
@@ -1247,7 +1243,7 @@ fn a_bent_scalar_is_one_dashed_curve_in_every_output() {
         // The arc as the emit draws it, in export pixels: a move, then
         // cubics of (control, control, end) each.
         let config = chart.config().scaled(scale);
-        let space = renderer::annotation::pixel_space_for_config(&config);
+        let space = renderer::pixel_space_for_config(&config);
         let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
         let mut arc = Vec::new();
         bent_scalar()
@@ -1471,7 +1467,7 @@ fn a_diagram_zoomed_a_million_times_draws_and_picks_at_1x_and_2x() {
 /// pixels.
 fn label_rects(chart: &Chart, diagram: &FeynmanSeries) -> Vec<renderer::layout::RectF> {
     let config = chart.config();
-    let space = renderer::annotation::pixel_space_for_config(config);
+    let space = renderer::pixel_space_for_config(config);
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     let mut texts = Vec::new();
     diagram

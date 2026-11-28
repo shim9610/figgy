@@ -23,11 +23,11 @@ use renderer::data_config::{
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, FiggyError, RasterImage, Renderer,
     RendererDevice, RuleKind, SeriesConfig, TriangleSource, encode_png,
 };
+use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -590,7 +590,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
     // On a 3D chart the mesh draws as a surface over its height column
     // (#210), which names a vertex the mesh has like the other columns.
     let mut three_d = chart(Some(bar.clone())).config().clone();
-    three_d.set_view_3d(Some(renderer::view3d::View3d::default()));
+    three_d.set_view_3d(Some(renderer::View3d::default()));
     let mut lifted = mesh_series(MeshValueLocation::Vertices, interpolated, None);
     lifted.z_column = Some("mv".into());
     renderer

@@ -27,13 +27,13 @@ use test_gpu::shared_device;
 
 use renderer::config::{Category, TickVisibility};
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::{GridShape, PolarInterpolation, PolarOptions};
 use renderer::{
     Anchor, Annotation, AnnotationKind, Chart, Color, Config, DataRenderType, DataSelectionsConfig,
     FiggyError, LayerRef, PickedDataRef, RadarLabels, RadarMarker, RadarPolygonSeries,
     RadarSeriesLabels, RadarSeriesStyle, RasterImage, Renderer, RendererDevice, SeriesConfig,
     Subplot,
 };
+use renderer::{GridShape, PolarInterpolation, PolarOptions};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 360;

@@ -42,14 +42,13 @@ use harness::{SCALES, fresh_gpu as gpu};
 use renderer::axis_render::{AxisLayerKind, try_raster_chart_layer_to_rgba_with_selection_at};
 use renderer::config::{AxisOptions, DrawStyle, SketchOptions, TickVisibility};
 use renderer::layout::Rect;
-use renderer::radial::{
-    RadialChart, RadialKind, RadialRenderer, RadialSlice, RadialSplit, written_vector_parts,
-};
+use renderer::radial::written_vector_parts;
 use renderer::{
     Anchor, Annotation, AnnotationKind, Chart, Color, Config, DecorationId, FiggyError,
     RasterImage, Renderer, RendererDevice, SeriesConfig, WrittenPart, encode_png, place_document,
     written_document_parts,
 };
+use renderer::{RadialChart, RadialKind, RadialRenderer, RadialSlice, RadialSplit};
 use scenes::SceneKind;
 use svg_parts::{ReadPart, assert_parts_match};
 
@@ -515,7 +514,7 @@ fn reach(scale: f32) -> u32 {
 /// One energy level in the box plot scene's `Mid` column at 40, drawn
 /// 7 px wide: the only stroke of that width in its file.
 fn mid_level() -> SeriesConfig {
-    use renderer::energy_levels::{EnergyLevel, EnergyLevelSeries, LevelRole};
+    use renderer::{EnergyLevel, EnergyLevelSeries, LevelRole};
     let mut levels = EnergyLevelSeries {
         levels: vec![EnergyLevel {
             id: "mid".into(),
@@ -1122,7 +1121,7 @@ fn the_radial_vector_parts_refuse_a_chart_that_does_not_validate() {
         let mut written = 0usize;
         let result = written_vector_parts(&chart, (800, 520), 1.0, &mut |_| written += 1);
         assert!(
-            matches!(result, Err(renderer::radial::RadialError::Invalid(_))),
+            matches!(result, Err(renderer::RadialError::Invalid(_))),
             "split.slice_index {slice_index}: {result:?}"
         );
         assert_eq!(written, 0, "split.slice_index {slice_index}");
@@ -1225,7 +1224,7 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
                         .map(|_| ()),
                 ] {
                     assert!(
-                        matches!(result, Err(renderer::radial::RadialError::Invalid(_))),
+                        matches!(result, Err(renderer::RadialError::Invalid(_))),
                         "{name} {size:?} at {scale}x: {result:?}"
                     );
                 }

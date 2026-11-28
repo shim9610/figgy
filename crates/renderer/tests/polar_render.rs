@@ -21,7 +21,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 #[cfg(feature = "cpu-twin")]
 use renderer::pick::cpu_twin::{PointColumnLookup, PointPickOptions, pick_nearest_point};
-use renderer::polar::{AngleUnit, PolarInterpolation, PolarOptions};
+use renderer::{AngleUnit, PolarInterpolation, PolarOptions};
 use renderer::{
     Chart, Color, Config, DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, FiggyError,
     HistogramSeries, OverlayLayer, RasterImage, Renderer, RendererDevice, ScatterShape,

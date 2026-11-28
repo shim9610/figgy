@@ -776,10 +776,10 @@ impl FiggyChart {
         &self,
         series: &SeriesConfig,
         category_index: &usize,
-        part: &Option<renderer::energy_levels::LabelPart>,
+        part: &Option<renderer::LabelPart>,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue> {
-        use renderer::energy_levels::LabelPart;
+        use renderer::LabelPart;
         let levels = self.energy_records(&series)?;
         let part =
             part.ok_or_else(|| web_error("internal", "an energy-level label names its part"))?;
@@ -922,7 +922,7 @@ impl FiggyChart {
     fn feynman_label_details(
         &self,
         series: &SeriesConfig,
-        part: &renderer::feynman::FeynmanLabelPart,
+        part: &renderer::FeynmanLabelPart,
         index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue> {
@@ -965,7 +965,7 @@ impl FiggyChart {
                 (member, first + 2),
             ])
             .await?;
-        let faces = mesh.values.at == renderer::tri_mesh::MeshValueLocation::Faces;
+        let faces = mesh.values.at == renderer::MeshValueLocation::Faces;
         // On a 3D chart the triangle's heights too (#210), read last.
         let height = self
             .chart_config()?

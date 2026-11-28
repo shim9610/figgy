@@ -31,12 +31,12 @@ use renderer::data_config::{
 use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::polar::{GridShape, PolarOptions};
 use renderer::{
     Anchor, Annotation, AnnotationKind, AnnotationSkip, BoxStyle, Chart, Color, ColorBarOptions,
     ColorMap, ColumnSource, DataRenderType, DataSelectionsConfig, PickedData, PickedDataRef,
     RasterImage, RenderWarning, Renderer, SeriesConfig, Subplot,
 };
+use renderer::{GridShape, PolarOptions};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 480;

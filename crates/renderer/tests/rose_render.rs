@@ -27,10 +27,10 @@ use harness::{
 };
 use test_gpu::shared_device;
 
+use renderer::PolarOptions;
 use renderer::config::TickVisibility;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode};
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::PolarOptions;
 use renderer::{
     CategoryBarSeries, Chart, Color, ColumnSource, DataRenderType, DataSelectionsConfig,
     PickedDataRef, RasterImage, Renderer, RendererDevice, SeriesConfig, Subplot,

@@ -225,7 +225,7 @@ impl RadialFrame {
     /// The anchor space of this frame for the annotation layer, in logical
     /// pixels: the canvas and the plot area, without value axes (ratio
     /// anchors only).
-    pub fn annotation_space(&self) -> crate::annotation::PixelSpace {
+    pub fn annotation_space(&self) -> model::annotation::PixelSpace {
         self.space
     }
     /// Request the slice drawn under `position` (chart-local logical

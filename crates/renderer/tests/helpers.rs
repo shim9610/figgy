@@ -5,11 +5,11 @@
 #[path = "support/gpu.rs"]
 mod test_gpu;
 
-use renderer::radial::{RadialChart, RadialLabels, RadialRenderer, RadialSlice};
 use renderer::{
     Chart, Color, ExportFormat, ExportOptions, ExportSource, Renderer, RendererDevice, SaveError,
     SeriesConfig,
 };
+use renderer::{RadialChart, RadialLabels, RadialRenderer, RadialSlice};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let directory = std::env::temp_dir().join(format!("figgy-helpers-{}", std::process::id()));

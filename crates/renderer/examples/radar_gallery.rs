@@ -23,10 +23,10 @@ mod gallery;
 use gallery::Result;
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Category, Chart, Color, LayerRef, Renderer, SeriesConfig,
+    Category, Chart, Color, LayerRef, RadarChart, RadarLabels, RadarMarker, RadarSeriesStyle,
+    Renderer, SeriesConfig,
     config::Config,
     legacy::*,
-    radar::*,
     theme::{ChartKind, Theme},
 };
 use std::path::Path;

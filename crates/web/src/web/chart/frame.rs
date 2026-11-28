@@ -40,7 +40,7 @@ impl FiggyChart {
     /// JS: `await chart.first_frame_ready();`
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
-        renderer::init::wait_browser_submitted_work(self.renderer.queue())
+        renderer::wait_browser_submitted_work(self.renderer.queue())
             .await
             .map_err(|error| web_error("gpu_wait", error))?;
         Ok(())

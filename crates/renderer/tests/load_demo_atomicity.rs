@@ -8,7 +8,7 @@ use test_gpu::shared_device;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
-use renderer::data::COLUMN_VALUE_BYTES;
+use renderer::COLUMN_VALUE_BYTES;
 use renderer::data_render::column_pool::ALIGN;
 use renderer::line::LineStylePreset;
 use renderer::{

@@ -19,12 +19,12 @@ use harness::{
     save_png as save, to8,
 };
 
-use renderer::data::ColumnSource;
+use renderer::ColumnSource;
+use renderer::View3d;
 use renderer::data_config::{
     FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Color, DataRenderType, DataSelectionsConfig, FiggyError, GpuPickRequest, PickedDataRef,
     RasterImage, Renderer, RgbImageSeries, SeriesConfig,
@@ -800,7 +800,7 @@ fn registration_names_what_an_image_cannot_read() {
         renderer::RuleKind::View3dImage
     );
     let mut polar = chart.config().clone();
-    polar.set_polar(Some(renderer::polar::PolarOptions::default()));
+    polar.set_polar(Some(renderer::PolarOptions::default()));
     assert_eq!(
         reason(&mut r, &polar, flat("img", &ids)),
         renderer::RuleKind::PolarImage

@@ -2479,7 +2479,7 @@ impl LinkExitFitTicket {
 /// bars' value axis in the panel that draws them, in document logical
 /// pixels.
 struct LinkExitSpace {
-    axis: crate::annotation::AxisSpace,
+    axis: model::annotation::AxisSpace,
     plot: crate::layout::RectF,
     horizontal: bool,
 }
@@ -2948,10 +2948,7 @@ fn radial_label_cell_layer(cell: usize) -> crate::LayerRef {
 }
 
 /// The polar options of cell `cell`, to write.
-fn radial_label_cell_polar(
-    config: &mut Config,
-    cell: usize,
-) -> Option<&mut crate::polar::PolarOptions> {
+fn radial_label_cell_polar(config: &mut Config, cell: usize) -> Option<&mut crate::PolarOptions> {
     match cell {
         0 => config.polar_mut(),
         _ => config.subplots.get_mut(cell - 1)?.config.polar_mut(),

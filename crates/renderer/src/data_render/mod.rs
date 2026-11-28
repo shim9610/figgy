@@ -57,11 +57,11 @@ mod stream_point_style_tests;
 pub mod vector;
 pub use column_pool::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, ColumnSlot,
-    ColumnStaging, ColumnStagingError, DefragPolicy, FreeRegion, GpuAllocCtx, GrowthPolicy,
-    MAX_RECORD_FIELDS, RaggedId, RaggedRef, RaggedSlot, RaggedSource, RaggedStats, RecordId,
-    RecordRef, RecordSchema, RecordSlot, RecordSource, RecordStats, TriangleId, TriangleRef,
-    TriangleSlot, TriangleSource, TriangleStats,
+    DefragPolicy, FreeRegion, GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedRef, RaggedSlot,
+    RaggedSource, RaggedStats, RecordRef, RecordSchema, RecordSlot, RecordSource, RecordStats,
+    TriangleRef, TriangleSlot, TriangleSource, TriangleStats,
 };
+pub(crate) use column_pool::{ColumnStaging, ColumnStagingError, RaggedId, RecordId, TriangleId};
 
 // Instance, adapter, surface, and device setup.
 

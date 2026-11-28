@@ -35,11 +35,9 @@ mod nist_csv;
 use gallery::*;
 use grotrian_sets::{configuration, derived_break, subscript, term_symbol};
 use renderer::config::Category;
-use renderer::energy_levels::{
-    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Transition,
-};
 use renderer::text::RichText;
 use renderer::{Chart, Color, Renderer, SeriesConfig, default};
+use renderer::{EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Transition};
 use std::path::{Path, PathBuf};
 
 /// One CSV record: the fields of one line, NIST's `="…"` quoting removed.
@@ -364,7 +362,7 @@ pub fn render(r: &mut Renderer, out: &Path, levels: &Path, lines: &Path) -> Resu
     series.style.transition.color = Color::from_rgb8(214, 120, 20);
     // Each line labelled with its wavelength to one decimal; the unit is
     // shown once, in a note in the plot's corner (#258).
-    series.style.wavelength_labels = Some(renderer::energy_levels::WavelengthLabels {
+    series.style.wavelength_labels = Some(renderer::WavelengthLabels {
         format: renderer::format::PlainNumberFormat {
             decimals: Some(1),
             trim_zeros: false,

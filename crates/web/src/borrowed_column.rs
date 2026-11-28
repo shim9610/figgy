@@ -326,11 +326,11 @@ impl HiLoColumnSource for JsF64StreamSource {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use renderer::data::split_f64_to_f32_pair;
+    use renderer::split_f64_to_f32_pair;
     use std::sync::OnceLock;
     use std::time::Duration;
 
-    use renderer::data::COLUMN_VALUE_BYTES;
+    use renderer::COLUMN_VALUE_BYTES;
     use renderer::data_render::column_pool::ALIGN;
     use renderer::gpu::{create_instance, request_adapter_blocking, request_device_blocking};
     use renderer::{AllocError, ColumnHandle, ColumnPool};
@@ -413,14 +413,17 @@ mod tests {
     fn uploaded(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        add: impl FnOnce(&mut ColumnPool, renderer::GpuAllocCtx<'_>) -> ColumnHandle,
+        add: impl FnOnce(&mut ColumnPool, renderer::data_render::GpuAllocCtx<'_>) -> ColumnHandle,
     ) -> Uploaded {
         let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-        let mut pool =
-            ColumnPool::new(renderer::GpuAllocCtx::new(device, queue, &ledger), ALIGN).unwrap();
+        let mut pool = ColumnPool::new(
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
+            ALIGN,
+        )
+        .unwrap();
         let handle = add(
             &mut pool,
-            renderer::GpuAllocCtx::new(device, queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
         );
         let slot = pool.slot("column").unwrap();
         let (min, max, min_positive) = (slot.min, slot.max, slot.min_positive);
@@ -556,9 +559,12 @@ mod tests {
             eprintln!("no GPU adapter; skipping borrowed upload assertions");
             return;
         };
-        let mut pool =
-            ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
-        let ctx = || renderer::GpuAllocCtx::new(&device, &queue, &ledger);
+        let mut pool = ColumnPool::new(
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
+            ALIGN,
+        )
+        .unwrap();
+        let ctx = || renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger);
         assert_eq!(
             pool.add_column("f32-scalar".into(), &empty_f32, ctx())
                 .unwrap_err(),
@@ -659,18 +665,21 @@ mod tests {
             return;
         };
         let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-        let mut pool =
-            ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
+        let mut pool = ColumnPool::new(
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
+            ALIGN,
+        )
+        .unwrap();
         pool.upsert_triangles(
             "mesh",
             &renderer::TriangleSource { indices: &source },
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
         let triangles = pool.triangles("mesh").unwrap();
         assert_eq!(
             triangles.stats(),
-            renderer::TriangleStats {
+            renderer::data_render::TriangleStats {
                 triangles: 3,
                 min_index: 0,
                 max_index: u32::MAX,

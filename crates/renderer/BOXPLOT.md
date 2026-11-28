@@ -93,7 +93,7 @@ A ragged column can hold as many values as `u32` offsets can index.
 `Vec<f64>` writes each value as an `f32`, which is exact only up to 2^24,
 so a host with more outliers than that in one ragged column writes its
 offsets through a `ColumnSource` that writes the `(hi, lo)` pair of
-`renderer::data::split_f64_to_f32_pair`. The uploads of
+`renderer::split_f64_to_f32_pair`. The uploads of
 `Config::from_boxplot` and the WASM `register_ragged` already do.
 
 ## Box groups and layout

@@ -161,7 +161,7 @@ pub(in crate::data_render::column_pool) struct ColumnInputMeta {
 /// so a range that overlaps a written one or leaves a gap is refused, and a
 /// refused range changes nothing. The staging buffer is charged to the
 /// device ledger while the upload is open; dropping the staging releases it.
-pub struct ColumnStaging {
+pub(crate) struct ColumnStaging {
     pub(super) staging: TrackedBuffer,
     pub(super) len_values: usize,
     pub(super) byte_size: u64,
@@ -177,7 +177,7 @@ pub struct ColumnStaging {
 
 /// Why a range write to a [`ColumnStaging`] was refused (#311).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColumnStagingError {
+pub(crate) enum ColumnStagingError {
     /// The range starts before the first value not yet written.
     Overlap,
     /// The range starts after the first value not yet written.

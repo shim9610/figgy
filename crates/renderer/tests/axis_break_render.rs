@@ -1363,7 +1363,7 @@ impl Feature {
         self.on_axis(&mut config.left_y);
         if self == Feature::Polar {
             config.overlays.clear();
-            config.set_polar(Some(renderer::polar::PolarOptions::default()));
+            config.set_polar(Some(renderer::PolarOptions::default()));
         }
     }
 }

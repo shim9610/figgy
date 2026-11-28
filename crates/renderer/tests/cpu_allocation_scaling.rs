@@ -523,7 +523,7 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
     renderer.end_gpu_frame();
 
     let mut config = panel_config(320, 240);
-    config.set_polar(Some(renderer::polar::PolarOptions::default()));
+    config.set_polar(Some(renderer::PolarOptions::default()));
     let mut bar = renderer::default::default_colorbar_options();
     bar.axis.min = 0.0;
     bar.axis.max = 6.0;

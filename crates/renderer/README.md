@@ -131,7 +131,7 @@ it returns the same encoded values for the same source revision; see the
 | --- | --- |
 | `helpers` (default) | Host conveniences: `Default` on the document types, the `default` builders and series constructors, `theme`, `Renderer::headless`/`headless_blocking` and `save_blocking`. The library itself builds without it. |
 | `serde` | Serialization of re-exported model types; no application file format |
-| `cpu-twin` | Test support: CPU twins of the shader coverage (`renderer::pick::cpu_twin`). Not for applications. |
+| `cpu-twin` | Test support: CPU twins of the shader coverage (`renderer::cpu_twin`). Not for applications. |
 
 Direct GPU sharing requires **wgpu 30**. CI covers native Linux/Vulkan,
 Windows/DX12 and macOS/Metal, plus WASM compilation. Software Vulkan/WARP and

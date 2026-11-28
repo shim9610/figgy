@@ -26,7 +26,7 @@ pub(super) struct Layout {
     pub targets: Vec<RadialTarget>,
     /// Anchor space for the annotation layer: the plot area with no value
     /// axes, so only ratio anchors can be placed on a radial chart.
-    pub space: crate::annotation::PixelSpace,
+    pub space: model::annotation::PixelSpace,
 }
 /// The radial layout's text measure: a text measured at the frame's scale
 /// and expressed in logical pixels, as the label raster draws it.
@@ -1412,11 +1412,11 @@ pub(super) fn layout(
         annotations: Vec::new(),
         decorations: HitMap::for_state(),
         targets: Vec::new(),
-        space: crate::annotation::PixelSpace {
+        space: model::annotation::PixelSpace {
             panel: f.canvas,
             plot: f.area,
-            x: crate::annotation::AxisSpace::NONE,
-            y: crate::annotation::AxisSpace::NONE,
+            x: model::annotation::AxisSpace::NONE,
+            y: model::annotation::AxisSpace::NONE,
         },
     };
     let element = |id: DecorationId| RadialDecoration {

@@ -136,10 +136,9 @@ pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
 use monitor::{buffer_ceiling, create_buffer_checked, pool_gpu_error};
 pub(crate) use transactions::StreamedColumnUpload;
-pub use transactions::{
-    ColumnBatchInsert, ColumnRemoval, ColumnStaging, ColumnStagingError, ColumnUpsert,
-};
+pub use transactions::{ColumnBatchInsert, ColumnRemoval, ColumnUpsert};
 pub(crate) use transactions::{ColumnSourcesBatch, ResidentBatchCapacityError};
+pub(crate) use transactions::{ColumnStaging, ColumnStagingError};
 
 /// Alignment (in bytes) for every offset and size in the pool.
 pub const ALIGN: u64 = 256;
@@ -187,15 +186,15 @@ const MEMBER_SEPARATOR: char = '\u{1f}';
 
 /// The id of a record source in the pool. Records, ragged columns and
 /// columns share one id space.
-pub type RecordId = ColumnId;
+pub(crate) type RecordId = ColumnId;
 
 /// The id of a ragged column in the pool. Records, ragged columns and
 /// columns share one id space.
-pub type RaggedId = ColumnId;
+pub(crate) type RaggedId = ColumnId;
 
 /// The id of a triangle index column in the pool (#210). It shares the one id
 /// space of columns, records and ragged columns.
-pub type TriangleId = ColumnId;
+pub(crate) type TriangleId = ColumnId;
 
 /// A record schema: the field names in slot order, each with whether the
 /// field is required. Static per consumer; a record's fields are checked by
