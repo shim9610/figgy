@@ -30,7 +30,7 @@ class NumericChecksTests(unittest.TestCase):
         for args in calls:
             self.assertIn("--locked", args)
             self.assertIn("--test-threads=1", args)
-        self.assertIn("serde,cpu-twin", calls[0])
+        self.assertIn("serde,test-internals", calls[0])
 
     def test_a_red_test_raises_at_once(self):
         calls = []

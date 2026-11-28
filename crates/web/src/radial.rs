@@ -9,8 +9,9 @@
 //! and their family names are errors naming those methods.
 use crate::web::convert::{js_err, web_error};
 use renderer::{
-    AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RendererDevice,
-    radial::*,
+    AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RadialChart,
+    RadialError, RadialExportBackground, RadialFrame, RadialPickTicket, RadialRenderer,
+    RadialTarget, RendererDevice,
 };
 use serde_json::json;
 use std::sync::Arc;

@@ -803,7 +803,7 @@ fn a_million_triangles_draw_to_the_last() {
 /// round `2^24 + 1` onto `2^24` and collapse the triangle. The three
 /// vertex columns take about 400 MB of pool, so the test is run manually:
 ///
-/// `cargo test -p figgy-renderer --features serde,cpu-twin --test tri_mesh_render -- --ignored`
+/// `cargo test -p figgy-renderer --features serde,test-internals --test tri_mesh_render -- --ignored`
 #[test]
 #[ignore = "large scale: about 400 MB of pool, run manually"]
 fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {

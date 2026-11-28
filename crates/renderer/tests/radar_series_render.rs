@@ -487,7 +487,7 @@ fn a_rich_category_label_replaces_the_plain_one_on_the_angle_axis() {
     }
     // The hit map answers on the rich label's drawn box, which is taller
     // than any plain label's: it is measured as rich text at 24 px.
-    let measure = renderer::text_render::CpuTextMeasure::for_style(&rich.config().draw_style);
+    let measure = renderer::CpuTextMeasure::for_style(&rich.config().draw_style);
     let tallest = |chart: &Chart| {
         let mut tallest: Option<renderer::layout::RectF> = None;
         assert!(renderer::chrome::emit_part_of(
@@ -1132,13 +1132,13 @@ fn radar_value_labels_meet_no_other_label() {
                     .text
                     .iter()
                     .map(|t| {
-                        let m = renderer::text_render::measure_plain_text(
+                        let m = renderer::measure_plain_text(
                             t,
                             &face.label_font,
                             face.font_size,
                             false,
                             false,
-                            renderer::text_render::FontPolicy::Standard,
+                            renderer::FontPolicy::Standard,
                         );
                         m.width.hypot(m.ascent + m.descent)
                     })

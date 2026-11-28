@@ -340,7 +340,7 @@ impl RadialFrame {
     }
     /// The CPU twin's pick on this frame's sectors, for the GPU pick's
     /// agreement test only.
-    #[cfg(feature = "cpu-twin")]
+    #[cfg(feature = "test-internals")]
     #[doc(hidden)]
     pub fn cpu_twin_pick(&self, position: [f32; 2], rest: bool) -> Option<RadialTarget> {
         crate::pick::cpu_twin::radial_pick(

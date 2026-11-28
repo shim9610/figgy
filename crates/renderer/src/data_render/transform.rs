@@ -78,6 +78,7 @@ pub struct ScatterTransform {
 }
 
 /// The probability codes of a chart with no probability axis.
+#[cfg(any(test, feature = "test-internals"))]
 pub const NO_PROBABILITY: [f32; 4] = [0.0; 4];
 
 /// The shader's code for `scale` (`Transform.scale_prob`): 0 for a linear

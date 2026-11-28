@@ -471,7 +471,7 @@ fn partner_mirrors(config: &Config) -> bool {
 /// a negative value is refused when it is drawn. Stacked bars span
 /// `[Σ min(0, min_i), Σ max(0, max_i)]` over the group's value columns,
 /// `min_i` and `max_i` being each column's own statistics
-/// ([`ColumnSlot::min`] and [`ColumnSlot::max`]): positive values stack up
+/// (`ColumnSlot::min` and `ColumnSlot::max`): positive values stack up
 /// from zero and negative ones down, so no category's stack reaches past
 /// the sum of the series' extremes. That is an upper bound, exact when
 /// every series has its extremes in one category and wider when they sit in
@@ -482,8 +482,6 @@ fn partner_mirrors(config: &Config) -> bool {
 /// and Y-only forms on native, and `Renderer::begin_auto_fit_all` on every
 /// target. A layer without category bars gives the empty extent.
 ///
-/// [`ColumnSlot::min`]: crate::data_render::ColumnSlot::min
-/// [`ColumnSlot::max`]: crate::data_render::ColumnSlot::max
 pub fn category_bar_value_extent(
     pool: &ColumnPool,
     config: &Config,

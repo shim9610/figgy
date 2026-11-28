@@ -4,14 +4,14 @@
 //! [`PickedPoint`] and [`PickedData`] are what `Renderer::pick_chart` and
 //! `pick_chart_data` resolve to. The CPU picker (`pick_nearest_point` and the
 //! twins of the shader functions it mirrors) is test support only: it
-//! compiles under the `cpu-twin` feature, which the crate's own tests enable
+//! compiles under the `test-internals` feature, which the crate's own tests enable
 //! through a dev-dependency on the crate itself, as `pick::cpu_twin`, from
 //! `tests/support/cpu_twin.rs`. A packaged crate builds its tests without
 //! the feature, so every test that needs the twins is gated on it.
 
 /// The CPU picker and the shader twins, test support compiled only under
-/// the `cpu-twin` feature: public so the crate's integration tests reach it.
-#[cfg(feature = "cpu-twin")]
+/// the `test-internals` feature: public so the crate's integration tests reach it.
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 #[path = "../tests/support/cpu_twin.rs"]
 pub mod cpu_twin;

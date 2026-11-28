@@ -26,6 +26,7 @@ pub const TERNARY_REGION_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
 );
 /// The full assembly of [`TERNARY_REGION_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const TERNARY_REGION_SHADER: crate::shader_assembly::Assembled =
     TERNARY_REGION_SHADER_BY_SET.full;
 

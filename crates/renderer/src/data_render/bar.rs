@@ -43,6 +43,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
 );
 /// The full assembly of [`BAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const BAR_SHADER: crate::shader_assembly::Assembled = BAR_SHADER_BY_SET.full;
 
 /// Vertices per bar instance: five axis-aligned quads (fill + four border

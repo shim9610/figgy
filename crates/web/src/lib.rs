@@ -1739,7 +1739,7 @@ mod tests {
     // band at least as tall as its block, so its first line is not clipped.
     #[test]
     fn set_chart_title_label_grows_the_band_to_hold_a_multi_line_title() {
-        use renderer::text_render::{FontPolicy, measure_rich_text};
+        use renderer::{FontPolicy, measure_rich_text};
 
         let default_band = renderer::default::default_config().chart_title.top_margin;
         let mut config = renderer::default::default_config();
@@ -1760,7 +1760,7 @@ mod tests {
     #[test]
     fn set_chart_title_label_reads_dollar_spans_as_tex() {
         use renderer::text::rich_segments_from_text;
-        use renderer::text_render::{FontPolicy, measure_rich_text};
+        use renderer::{FontPolicy, measure_rich_text};
 
         let mut config = renderer::default::default_config();
         let tex = r"$\displaystyle \sum_{i=1}^{n} \frac{x_i^2}{\sigma^2}$";
@@ -3945,8 +3945,8 @@ mod web {
         VectorSeries, WindowedRenderer,
     };
 
-    use renderer::data_render::{AllocError, GrowthPolicy};
-    use renderer::gpu_memory::GpuResourceKind;
+    use renderer::GpuResourceKind;
+    use renderer::{AllocError, GrowthPolicy};
     use renderer::{InitEvent, InitPhase};
 
     #[cfg(feature = "debug-api")]

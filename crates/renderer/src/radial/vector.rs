@@ -260,8 +260,8 @@ impl RadialRenderer {
 /// and `scale`, in writing order, recorded through
 /// [`crate::sink::Parts`] from the same label emit: the frame image, then
 /// the title, labels, leader lines, split connectors and the annotation
-/// overlay. Test support (`cpu-twin`).
-#[cfg(feature = "cpu-twin")]
+/// overlay. Test support (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub fn written_vector_parts(
     chart: &RadialChart,

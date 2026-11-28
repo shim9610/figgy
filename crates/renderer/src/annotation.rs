@@ -663,7 +663,7 @@ pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<Annotation
         let selection = selection.with_snap_guides(request.guides);
         sink.ensure(Slot::Above);
         if let Some(c) = sink.overlay.as_mut() {
-            crate::axis_render::draw_selection_box(c, &selection, origin, scale);
+            crate::decoration_render::draw_selection_box(c, &selection, origin, scale);
         }
     }
     if let Some(error) = sink.text_error {

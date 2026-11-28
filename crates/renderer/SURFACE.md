@@ -271,5 +271,5 @@ There is no limit on the triangle or arrow count; the cost grows with it.
 ## Tests
 
 ```sh
-cargo test --locked -p figgy-renderer --features serde,cpu-twin --test surface_render
+cargo test --locked -p figgy-renderer --features serde,test-internals --test surface_render
 ```

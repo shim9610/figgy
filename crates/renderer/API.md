@@ -818,15 +818,21 @@ available. No project file persistence or application event loop is required.
 
 ## Compatibility policy
 
-The public Rust surface includes struct literals and exhaustive enums. Removing
-or changing fields, adding required fields or enum variants, changing trait
-requirements, and adding `non_exhaustive` to existing types can break consumers.
-Incompatible changes require a new 0.x minor version and migration notes; patch
-updates must preserve the supported contract. Public low-level modules such as
-`gpu` (device and surface setup) and `axis_render` follow the same policy. The
-modules hidden from the documentation (`data_render`, `gpu_contour`, `raster`,
-`shader_assembly`) are the renderer's internals, public for its own tests, and
-carry no compatibility promise. Moving to a new
+The enums and result structs that grow are `#[non_exhaustive]` (#497), so a
+new variant or field is not a breaking change; a `match` on one of them
+outside the crate has a wildcard arm, and a result struct is read, not built
+with a literal. Removing or changing fields or variants and changing trait
+requirements can break consumers. Incompatible changes require a new 0.x
+minor version and migration notes; patch updates must preserve the supported
+contract. The low-level `gpu` module (device and surface setup) follows the
+same policy. `axis_render` carries no compatibility promise: it holds the
+chrome layer kinds and the snap guide colour, and its CPU raster entry points
+are test support. The `test-internals` feature, which makes the renderer's
+machinery public for its own tests (`data_render`, `gpu_contour`, `raster`,
+`shader_assembly`, the chart chrome placement, the canvas text draws, the
+axis raster entry points, the CPU twins, the vector export's written parts
+and the GPU ledger's constructor and tracked buffers), is unstable and
+carries no compatibility promise. Moving to a new
 wgpu major changes public wgpu types such as the `RendererDevice` handles, so it
 ships in a new 0.x minor.
 

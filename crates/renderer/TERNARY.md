@@ -193,5 +193,5 @@ draws Fe/Ni/Cr alloy compositions coloured by hardness through a colourbar, with
 a dashed tie-line and a filled, outlined phase field with a hole.
 
 ```sh
-cargo test --locked -p figgy-renderer --features serde,cpu-twin --test ternary_render
+cargo test --locked -p figgy-renderer --features serde,test-internals --test ternary_render
 ```

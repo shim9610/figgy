@@ -27,7 +27,7 @@ pub(crate) const AREA_FILL_TO_SERIES: u32 = 1 << 4;
 pub(crate) const LINE_ARC_SHIFT: u32 = 4;
 /// The most pieces one segment is drawn as: the polar arc limit. Read by
 /// the CPU twin of the line shader (test support).
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) const MAX_LINE_PIECES: usize = crate::polar::MAX_POLAR_ARC_PIECES as usize;
 
 /// The shader's step mode code: 0 linear, 1 step-pre, 2 step-post, 3 step-mid.
@@ -94,7 +94,7 @@ pub(crate) fn strip_vertex_count(per_piece: u32, mode: u32) -> u32 {
 
 /// One axis-aligned piece of a stepped segment, in data units (the CPU
 /// twin of the line shader, test support).
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StepPiece {
     pub a: [f32; 2],
@@ -107,7 +107,7 @@ pub(crate) struct StepPiece {
 /// `b.x`. Step-mid: run, riser at the data-space midpoint of the x values,
 /// run. A polar arc: equal subdivisions of `a → b` in data space. Twin of the
 /// shaders' `step_piece` (test support).
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) fn line_pieces(
     a: [f32; 2],
     b: [f32; 2],
@@ -161,7 +161,7 @@ pub(crate) fn line_pieces(
 }
 
 /// Test helper: the pieces of a rectangular chart's step mode.
-#[cfg(all(test, feature = "cpu-twin"))]
+#[cfg(all(test, feature = "test-internals"))]
 pub(crate) fn step_pieces(
     a: [f32; 2],
     b: [f32; 2],
@@ -172,7 +172,7 @@ pub(crate) fn step_pieces(
     (out, count)
 }
 
-#[cfg(all(test, feature = "cpu-twin"))]
+#[cfg(all(test, feature = "test-internals"))]
 mod tests {
     use super::*;
 

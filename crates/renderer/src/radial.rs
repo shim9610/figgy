@@ -36,7 +36,7 @@ mod vector;
 
 use frame::*;
 use prepare::*;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub use vector::*;
 
 #[derive(Debug)]
@@ -176,7 +176,7 @@ pub struct RadialFrame {
     sectors: TrackedBuffer,
     _annotations: Arc<TrackedTexture>,
     /// The CPU sectors, kept only for the CPU twin's agreement test.
-    #[cfg(feature = "cpu-twin")]
+    #[cfg(feature = "test-internals")]
     geometry: Vec<Sector>,
     /// The slice each sector of the buffer draws, in buffer order.
     targets: Vec<RadialTarget>,

@@ -1531,7 +1531,12 @@ pub(super) fn layout(
             // The guides of the drag in progress go with the selection box
             // (#440); an export lays out without them (`Labels::Into`).
             let selection = selection.with_snap_guides(guides.unwrap_or_default());
-            crate::axis_render::draw_selection_box(&mut canvas, &selection, [0.0, 0.0], scale);
+            crate::decoration_render::draw_selection_box(
+                &mut canvas,
+                &selection,
+                [0.0, 0.0],
+                scale,
+            );
         }
         out.annotations = canvas.into_rgba();
     }

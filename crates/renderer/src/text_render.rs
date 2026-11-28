@@ -1,4 +1,4 @@
-//! Pure text rendering onto the CPU raster [`Canvas`].
+//! Pure text rendering onto the CPU raster `Canvas`.
 //!
 //! No window or event-loop dependency — the caller passes in a canvas and we
 //! draw into it. Liberation Sans (SIL OFL 1.1) is bundled in four styles, so
@@ -1940,6 +1940,7 @@ mod dashed_rule_tests {
 /// [`TextAlign::line_offset`]: crate::text::TextAlign::line_offset
 ///
 /// A glyph above `MAX_GLYPH_PX` is an error; the glyphs before it are drawn.
+#[cfg(any(test, feature = "test-internals"))]
 pub fn draw_rich_text(
     canvas: &mut Canvas,
     rt: &RichText,

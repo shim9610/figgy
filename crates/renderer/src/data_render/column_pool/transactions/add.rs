@@ -8,7 +8,7 @@ impl ColumnPool {
     /// Everything fallible — id checks, sizing, registry storage, the region,
     /// staging, the upload submission — happens here; the columns become
     /// visible to the rest of the renderer only on
-    /// [`ColumnBatchInsert::commit`]. Dropping the guard un-inserts them and
+    /// `ColumnBatchInsert::commit`. Dropping the guard un-inserts them and
     /// returns the region, so a caller that still has fallible work of its own
     /// (rebuilding a picker, publishing chart revisions) can do it against the
     /// provisional pool and abandon the whole batch on failure.

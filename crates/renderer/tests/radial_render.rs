@@ -131,10 +131,8 @@ fn radial_snapshot_reuse_and_each_visible_edit_updates_pixels() {
         .unwrap()
         .rgba;
     drain(&r);
-    renderer::text_render::register_font_bytes(
-        include_bytes!("../fonts/ComicNeue-Regular.ttf").to_vec(),
-    )
-    .unwrap();
+    renderer::register_font_bytes(include_bytes!("../fonts/ComicNeue-Regular.ttf").to_vec())
+        .unwrap();
     let fonts_updated = r.prepare(&c, (480, 320), 1.0).unwrap();
     assert!(
         !Arc::ptr_eq(&original, &fonts_updated),
@@ -586,7 +584,7 @@ fn radial_pick_at_rest_finds_the_unlifted_footprint() {
 /// same slice wherever neither is on an edge between two answers: over
 /// tilt, depth, bevel, gaps, rounded corners, explode, the donut hole, the
 /// detail circle and the hover lift, lifted and at rest.
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[test]
 fn radial_gpu_pick_agrees_with_the_cpu_twin() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -669,7 +667,7 @@ fn radial_gpu_pick_agrees_with_the_cpu_twin() {
 /// changed pixel lies on the selected slice where it rests or where it is
 /// lifted (the CPU twin of the pick, within a pixel of antialiasing), and
 /// the GPU pick of the selected frame finds the slice there, at 1x and 2x.
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[test]
 fn radial_step_selection_moves_the_highlight_to_each_slice() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());

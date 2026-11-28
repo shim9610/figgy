@@ -1485,10 +1485,10 @@ fn constellation_stars_and_lines_pick_within_their_drawn_envelope() {
     );
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 struct F32Columns(Vec<(String, Vec<f32>)>);
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl renderer::pick::cpu_twin::PointColumnLookup for F32Columns {
     fn get_f32_column(&self, id: &renderer::ColumnId) -> Option<&[f32]> {
         self.0
@@ -1498,7 +1498,7 @@ impl renderer::pick::cpu_twin::PointColumnLookup for F32Columns {
     }
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 fn arrows(
     id: &str,
     scale: renderer::data_config::VectorScale,
@@ -2802,7 +2802,7 @@ fn contour_strokes_pick_where_they_paint() {
 
 /// A data value's export pixel along one axis, in f64, linear or
 /// logarithmic: the reference both the CPU and the GPU must hit.
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length: f64) -> f64 {
     let t = match axis.scale {
         renderer::config::AxisScale::Linear => (value - axis.min) / (axis.max - axis.min),
@@ -2822,7 +2822,7 @@ fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length:
 /// of the f64 reference, on linear and logarithmic axes at every magnitude.
 /// Past 2^24 the GPU once lost the logarithm (a log flag blended with
 /// `mix`) while the CPU kept it.
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[test]
 fn cpu_and_gpu_place_points_alike_at_every_magnitude() {
     use renderer::config::AxisScale;

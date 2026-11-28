@@ -35,9 +35,10 @@ pub use series::*;
 mod window;
 pub use window::*;
 mod composite;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) use composite::DataPieces;
 pub(crate) use composite::DataSteps;
+#[cfg(feature = "test-internals")]
 pub use composite::draw_chart_panel_columnar;
 mod frame;
 pub(crate) use frame::series_panel_index;

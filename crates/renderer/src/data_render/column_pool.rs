@@ -126,17 +126,23 @@ mod expand;
 mod monitor;
 mod transactions;
 
-pub use alloc::{ColumnDefragment, DefragPolicy, FreeRegion, GrowthPolicy};
+#[cfg(feature = "test-internals")]
+pub use alloc::ColumnDefragment;
+pub use alloc::{DefragPolicy, FreeRegion, GrowthPolicy};
 use alloc::{RegionUndo, align_up, alloc_region, alloc_region_from, batch_region_bytes};
 use alloc::{coalesce_regions, column_raw_bytes, column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
-pub(crate) use expand::{COLUMN_EXPAND_SHADER, ColumnExpand};
+#[cfg(any(test, feature = "test-internals"))]
+pub(crate) use expand::COLUMN_EXPAND_SHADER;
+pub(crate) use expand::ColumnExpand;
 use expand::{ExpandLimits, StagedLanes};
 pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
 use monitor::{buffer_ceiling, create_buffer_checked, pool_gpu_error};
+#[cfg(feature = "test-internals")]
+pub use transactions::ColumnBatchInsert;
 pub(crate) use transactions::StreamedColumnUpload;
-pub use transactions::{ColumnBatchInsert, ColumnRemoval, ColumnUpsert};
+pub use transactions::{ColumnRemoval, ColumnUpsert};
 pub(crate) use transactions::{ColumnSourcesBatch, ResidentBatchCapacityError};
 pub(crate) use transactions::{ColumnStaging, ColumnStagingError};
 

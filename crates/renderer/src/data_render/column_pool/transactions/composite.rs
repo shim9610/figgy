@@ -138,7 +138,7 @@ impl ColumnPool {
     /// length, and a record holds at most [`MAX_RECORD_FIELDS`] fields. The
     /// fields upload as one batch transaction ([`Self::begin_add_columns`]):
     /// one region, one staging buffer, one copy; the write observer measures
-    /// the [`RecordStats`] on the way. A replacement uploads the new fields
+    /// the `RecordStats` on the way. A replacement uploads the new fields
     /// while the old ones are still live, so it needs room for both — the
     /// batch's own ladder (first fit, then compaction and growth as the
     /// policies allow) provides it — and frees the old fields when it
@@ -260,7 +260,7 @@ impl ColumnPool {
     /// Insert or replace the ragged column `id` (failure-atomic).
     ///
     /// The values and the offsets upload as one batch transaction; the write
-    /// observer measures the [`RaggedStats`] and checks the offsets in the
+    /// observer measures the `RaggedStats` and checks the offsets in the
     /// same pass: they start at 0, are finite integers, never decrease and
     /// end at `values.len()`. An offsets column that fails a check is
     /// rejected and the batch is abandoned before anything is published. A
@@ -415,7 +415,7 @@ impl ColumnPool {
     ///
     /// The indices upload as one member column stored as `u32` lanes
     /// (SHADER_COMMON.md §5.14); the write observer checks them in the same
-    /// pass and measures the [`TriangleStats`]. The source must write every
+    /// pass and measures the `TriangleStats`. The source must write every
     /// index once, in row order, each a finite integer in `0..=u32::MAX`,
     /// and hold a non-zero multiple of 3 indices; anything else is rejected
     /// before anything is published. A replacement needs room for the new

@@ -131,7 +131,7 @@ it returns the same encoded values for the same source revision; see the
 | --- | --- |
 | `helpers` (default) | Host conveniences: `Default` on the document types, the `default` builders and series constructors, `theme`, `Renderer::headless`/`headless_blocking` and `save_blocking`. The library itself builds without it. |
 | `serde` | Serialization of re-exported model types; no application file format |
-| `cpu-twin` | Test support: CPU twins of the shader coverage (`renderer::cpu_twin`). Not for applications. |
+| `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 
 Direct GPU sharing requires **wgpu 30**. CI covers native Linux/Vulkan,
 Windows/DX12 and macOS/Metal, plus WASM compilation. Software Vulkan/WARP and
@@ -161,8 +161,8 @@ runnable examples, tests and test fixtures. Gallery PNG/GIF assets and the egui
 examples (a separate crate) stay in the Git repository and are not installed
 with the crate. Architecture illustrations link to a fixed public source revision.
 
-Native package tests run with `cargo test --features serde,cpu-twin`; without
-`cpu-twin` the tests that compare with the CPU twins drop out. They include GPU
+Native package tests run with `cargo test --features serde,test-internals`; without
+`test-internals` the tests that compare with the CPU twins drop out. They include GPU
 pixel, cache and memory regressions and require a working adapter and device;
 initialization errors fail the tests. Software Vulkan can be used on machines
 without a GPU. No window is required. Large stress/probe tests marked `#[ignore]`

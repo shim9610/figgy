@@ -18,7 +18,7 @@ To change shared shader code:
    struct's member names, offsets and size with naga's layout, and
    `wgsl_constants_equal_their_rust_constants` every shared `u32` constant.
 3. A CPU twin (the picker twins in `tests/support/cpu_twin.rs`, compiled as
-   `renderer::pick::cpu_twin` only under the `cpu-twin` feature, and the model
+   `renderer::pick::cpu_twin` only under the `test-internals` feature, and the model
    functions named below) is test support: it follows the shader where the behaviour
    tests (`pick_draw_agreement`, `gpu_pick` tests) require it.
 4. Run `cargo test -p figgy-renderer --test shader_consistency` and the

@@ -14,11 +14,14 @@ mod compile_schedule;
 mod data;
 /// The GPU drawing internals: pipelines, uniforms, the column pool's
 /// machinery and the per-primitive draws the renderer issues. Public for the
-/// renderer's own tests and hosts that study it; nothing here is a stable
-/// API (#160). Device and surface setup is [`gpu`]; the column pool types a
-/// host names are re-exported at the crate root.
+/// renderer's own tests only (`test-internals`, #497); nothing here is a
+/// stable API (#160). Device and surface setup is [`gpu`]; the column pool
+/// types a host names are re-exported at the crate root.
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod data_render;
+#[cfg(not(feature = "test-internals"))]
+mod data_render;
 mod decoration_render;
 /// Sample data for the examples and the browser demo. Not part of the API
 /// (#160).
@@ -43,12 +46,22 @@ pub mod gpu {
         request_device_with_blocking,
     };
 }
-/// Contour label placement constants, for the renderer's own tests.
+/// Contour label placement constants, for the renderer's own tests
+/// (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod gpu_contour;
+#[cfg(not(feature = "test-internals"))]
+mod gpu_contour;
 mod gpu_data_pick;
 mod gpu_extent;
+/// The GPU byte ledger's constructor and the tracked buffers, for the
+/// renderer's own tests (`test-internals`).
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 pub mod gpu_memory;
+#[cfg(not(feature = "test-internals"))]
+mod gpu_memory;
 mod gpu_pick;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_poller;
@@ -56,29 +69,35 @@ mod gpu_readback;
 mod init;
 pub(crate) mod line_step;
 /// The CPU twins of the shader coverage (`pick::cpu_twin`), for the
-/// renderer's own tests (`cpu-twin` only).
-#[cfg(feature = "cpu-twin")]
+/// renderer's own tests (`test-internals` only).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod pick;
-#[cfg(not(feature = "cpu-twin"))]
+#[cfg(not(feature = "test-internals"))]
 mod pick;
 /// The radial renderer's vector parts, for the renderer's own tests
-/// (`cpu-twin` only).
-#[cfg(feature = "cpu-twin")]
+/// (`test-internals` only).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod radial;
-#[cfg(not(feature = "cpu-twin"))]
+#[cfg(not(feature = "test-internals"))]
 mod radial;
 /// The CPU canvas the decoration raster draws on, for the renderer's own
-/// tests.
+/// tests (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod raster;
+#[cfg(not(feature = "test-internals"))]
+mod raster;
 mod render_warning;
 mod renderer;
 /// Compile-time WGSL module assembly (`wgsl_module!`) and the table of
-/// assembled modules, for the renderer's own tests.
+/// assembled modules, for the renderer's own tests (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod shader_assembly;
+#[cfg(not(feature = "test-internals"))]
+mod shader_assembly;
 pub use shader_assembly::ShaderSet;
 // Hand-drawn geometry helpers + the `DecoStroker` strategy — consumed by the
 // deco layer (`axis_render`) when `Config::draw_style` selects a stylized
@@ -87,10 +106,16 @@ mod sketch;
 mod streaming;
 mod streaming_source;
 mod streaming_upload;
+/// The canvas text draws, for the renderer's own tests (`test-internals`).
+/// The host's text calls are at the crate root.
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 pub mod text_render;
+#[cfg(not(feature = "test-internals"))]
+mod text_render;
 mod vector_export;
-/// Test support: the parts the vector export writes (`cpu-twin` only).
-#[cfg(feature = "cpu-twin")]
+/// Test support: the parts the vector export writes (`test-internals` only).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub use vector_export::{WrittenPart, written_document_parts};
 
@@ -105,9 +130,12 @@ pub use ::model::bounded_sources::{BoxColumn, BoxField};
 pub use ::model::default;
 /// The chart chrome's placement, from the model (#160): where every grid
 /// line, axis, tick and tick label goes. The renderer's machinery, public
-/// for its own tests.
+/// for its own tests (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub use ::model::internal::chrome;
+#[cfg(not(feature = "test-internals"))]
+pub(crate) use ::model::internal::chrome;
 /// The decoration sink the raster and vector writers draw through, from the
 /// model: the renderer's machinery, public for its own tests.
 #[doc(hidden)]
@@ -179,7 +207,7 @@ pub use gpu_extent::{
     GpuSeriesExtentTicket, GpuSeriesFitMode,
 };
 pub use gpu_memory::{
-    GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
+    GpuLedger, GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
     ResidentAdmissionStatus,
 };
 pub use gpu_pick::{
@@ -225,7 +253,10 @@ pub use streaming_source::{
     StreamingUsage, ViewResidencyStatus,
 };
 pub use text::{MeasureText, TextAlign};
-pub use text_render::{CpuTextMeasure, FontPolicy};
+pub use text_render::{
+    CpuTextMeasure, FontPolicy, TextMetrics, font_family_available, measure_plain_text,
+    measure_rich_text, register_font_bytes,
+};
 
 /// The surface material shared by bars, boxes and sectors.
 pub use model::Material;

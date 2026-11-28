@@ -38,7 +38,9 @@ pub(crate) use wgsl_module;
 pub struct Assembled {
     /// The fragments' contents joined with one newline.
     pub source: &'static str,
-    /// The fragment files, in assembly order.
+    /// The fragment files, in assembly order. Read by the renderer's
+    /// tests, which check each module's fragment list.
+    #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub fragments: &'static [&'static str],
 }
 
@@ -63,7 +65,7 @@ pub(crate) use assembled;
 /// that places data is therefore assembled twice, from one fragment list
 /// (`assembled_by_set!`): [`Self::Full`] with the fragments that hold
 /// that code and [`Self::Basic`] with their basic twins
-/// ([`SET_FRAGMENTS`]), which have the same signatures and none of it. A
+/// (`SET_FRAGMENTS`), which have the same signatures and none of it. A
 /// renderer compiles the basic modules until it is first handed a chart with
 /// an axis break, a probability axis or polar coordinates, and the full
 /// modules from then on (`Renderer::admit_full_shaders`); such a chart is
@@ -84,6 +86,7 @@ pub enum ShaderSet {
 /// signatures without it. The first four go where a module's list says
 /// `variant`, in this order; the last where it says `field_polar`, in the
 /// modules that splice `field_grid.wgsl`.
+#[cfg(any(test, feature = "test-internals"))]
 pub const SET_FRAGMENTS: &[(&str, &str)] = &[
     // The cut remap of a broken axis (#200).
     (
@@ -192,6 +195,7 @@ pub(crate) use assembled_by_set_step;
 
 /// Every assembled module, by name: the source each pipeline compiles and
 /// its fragments.
+#[cfg(any(test, feature = "test-internals"))]
 pub const MODULES: &[(&str, Assembled)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER),
     ("line", crate::data_render::LINE_SHADER),
@@ -250,6 +254,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
 /// Every module assembled by variant ([`AssembledBySet`], #299), by
 /// name: the modules that splice `projection.wgsl`. [`MODULES`] lists the
 /// full assembly of each under the same name where it has one.
+#[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
 pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER_BY_SET),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
@@ -314,6 +319,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
 
 /// The source of the module called `name` in [`MODULES_BY_SET`] assembled
 /// for `set`, or `None` when no module there has that name.
+#[cfg(any(test, feature = "test-internals"))]
 pub fn module_by_set(name: &str, set: ShaderSet) -> Option<&'static str> {
     MODULES_BY_SET
         .iter()
@@ -336,6 +342,7 @@ pub(crate) fn contract_source(source: &str) -> &str {
 
 /// The source of the assembled module called `name` in [`MODULES`], or
 /// `None` when no module has that name.
+#[cfg(any(test, feature = "test-internals"))]
 pub fn module(name: &str) -> Option<&'static str> {
     MODULES
         .iter()

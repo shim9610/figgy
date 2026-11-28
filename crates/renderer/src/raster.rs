@@ -378,6 +378,7 @@ impl Canvas {
     }
 
     /// The current transform's translation, or `None` when it rotates/scales.
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn translation(&self) -> Option<(f32, f32)> {
         let t = self.ts;
         if t.sx == 1.0 && t.sy == 1.0 && t.kx == 0.0 && t.ky == 0.0 {

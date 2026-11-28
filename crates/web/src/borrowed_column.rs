@@ -415,7 +415,7 @@ mod tests {
         queue: &wgpu::Queue,
         add: impl FnOnce(&mut ColumnPool, renderer::data_render::GpuAllocCtx<'_>) -> ColumnHandle,
     ) -> Uploaded {
-        let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
+        let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
         let mut pool = ColumnPool::new(
             renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
             ALIGN,
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn empty_sources_are_refused_at_registration() {
-        let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
+        let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
         let empty_f32 = BorrowedF32Column::new(&[]);
         let empty_f64 = BorrowedF64Column::new(&[]);
         let Some((device, queue)) = shared_device() else {
@@ -664,7 +664,7 @@ mod tests {
             eprintln!("no GPU adapter; skipping borrowed upload assertions");
             return;
         };
-        let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
+        let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
         let mut pool = ColumnPool::new(
             renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
             ALIGN,

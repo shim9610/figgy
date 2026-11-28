@@ -49,6 +49,11 @@ web-sys = { version = "0.3", features = [
 ] }
 console_error_panic_hook = "0.1"
 
+[dev-dependencies]
+# The wrapper's unit tests build a standalone column pool and ledger, which
+# the renderer exposes only to tests (`test-internals`, #497).
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.0-beta.3", features = ["serde", "test-internals"] }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 # The browser tests call the `debug-api` diagnostics.
