@@ -254,6 +254,7 @@ impl Renderer {
                 revisions: ChartRevisions::initial(chart_revision),
                 fit_extents: HashMap::new(),
                 display: None,
+                inked: false,
                 #[cfg(target_arch = "wasm32")]
                 pick_warmup: None,
                 link_exit_fit: None,

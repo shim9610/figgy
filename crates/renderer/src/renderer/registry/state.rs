@@ -282,6 +282,10 @@ pub(in crate::renderer) struct ChartRenderState {
     /// [`Renderer::prepare_registered`], when it set one with
     /// [`ChartMut::set_display`]; `None` draws the document as stored.
     pub(in crate::renderer) display: Option<ChartDisplay>,
+    /// Whether an on-screen prepare has drawn this chart's ink masks, which
+    /// the inked picks read (#381); a pick before it is refused with
+    /// [`FiggyError::NotPrepared`] (#498).
+    pub(in crate::renderer) inked: bool,
     /// The pick warm-up a browser renderer last scheduled for this chart
     /// (#363, #381, [`Renderer::warm_first_pick`]).
     #[cfg(target_arch = "wasm32")]

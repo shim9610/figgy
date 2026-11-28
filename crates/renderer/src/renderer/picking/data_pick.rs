@@ -341,6 +341,14 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> Result<crate::GpuDataPickTicket> {
         self.health.check()?;
+        if self
+            .chart_states
+            .get(&id)
+            .is_some_and(|state| typed_pick_reads_ink(&state.config, &state.series))
+        {
+            self.require_inked(id)?;
+        }
+        self.ensure_gpu_picking().map_err(FiggyError::from)?;
         // A chart with an axis break, a probability axis or polar
         // coordinates is picked with the full shaders only (#299).
         self.admit_chart_shaders(id);
@@ -915,6 +923,22 @@ enum TypedPick {
 /// dispatches (#327): its route's kernels, and the value label kernel when
 /// the series is one `value_label_pick_group` places labels over and
 /// `labelled` says it draws them.
+/// Whether a typed pick of a chart reads its ink masks (#498): a line or a
+/// scatter (a point series that draws no field, bar, box or mesh) answers
+/// through the point pick only, which the ink decides, so before the
+/// chart's first on-screen prepare it would hit nothing. A chart of body,
+/// field and mesh series answers its typed hits without the ink.
+fn typed_pick_reads_ink(config: &Config, series: &[SeriesConfig]) -> bool {
+    series.iter().any(|cfg| {
+        let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
+        (primitives.line || primitives.scatter)
+            && matches!(DataPickRoute::of(primitives), DataPickRoute::Field)
+            && !primitives.field
+            && !primitives.contour
+            && cfg.render_type.radar().is_none()
+    })
+}
+
 fn series_data_pick_kernels(
     panel: &Config,
     cfg: &SeriesConfig,

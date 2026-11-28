@@ -495,6 +495,13 @@ impl Renderer {
         preparation.label_sources = &label_sources;
         let mut frame = preparation.prepare(&draws)?;
         frame.registered_charts = stamps;
+        // The prepare drew each chart's ink masks: an inked pick may read
+        // them now (#498).
+        for id in &charts {
+            if let Some(state) = self.chart_states.get_mut(id) {
+                state.inked = true;
+            }
+        }
         self.frame_residency = drawn;
         Ok(frame)
     }

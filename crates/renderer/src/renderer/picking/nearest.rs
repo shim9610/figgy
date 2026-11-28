@@ -65,6 +65,7 @@ impl Renderer {
         crate::gpu_pick::GpuPickError,
     > {
         self.pick_health()?;
+        self.ensure_gpu_picking()?;
         self.admit_chart_shaders(id);
         let state = self
             .chart_states

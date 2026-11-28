@@ -3,6 +3,48 @@
 use super::*;
 
 impl Renderer {
+    /// Enables picking on the first pick that needs it (#498): a host never
+    /// sees `PickerDisabled` for an enable it skipped. A picker whose
+    /// creation failed keeps its error, as before.
+    pub(super) fn ensure_gpu_picking(
+        &mut self,
+    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+        if matches!(
+            self.picker.ready_bundle(),
+            Err(crate::gpu_pick::GpuPickError::PickerDisabled)
+        ) {
+            self.enable_gpu_picking_unreported()?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::ensure_gpu_picking`] through the browser's async compile
+    /// API, for the browser's pick compiles.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) async fn ensure_gpu_picking_async(
+        &mut self,
+    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+        if matches!(
+            self.picker.ready_bundle(),
+            Err(crate::gpu_pick::GpuPickError::PickerDisabled)
+        ) {
+            let mut noop = |_| {};
+            self.enable_gpu_picking_observed_async_unreported(&mut noop)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Refuses an inked pick of chart `id` before its first on-screen
+    /// prepare with [`FiggyError::NotPrepared`] (#498). An unknown chart
+    /// passes: the pick reports it.
+    pub(super) fn require_inked(&self, id: ChartId) -> Result<()> {
+        match self.chart_states.get(&id) {
+            Some(state) if !state.inked => Err(FiggyError::NotPrepared { id }),
+            _ => Ok(()),
+        }
+    }
+
     /// A lost device or an unreported GPU error, as a pick error.
     pub(super) fn pick_health(&self) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         self.health
@@ -165,6 +207,7 @@ impl Renderer {
         id: ChartId,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         self.pick_health()?;
+        self.ensure_gpu_picking()?;
         self.admit_chart_shaders(id);
         let state = self
             .chart_states
@@ -209,6 +252,7 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         let _ = request;
+        self.ensure_gpu_picking_async().await?;
         let view3d = self
             .chart_states
             .get(&id)
@@ -288,6 +332,7 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         self.pick_health()?;
+        self.ensure_gpu_picking_async().await?;
         let needed = self
             .data_pick_kernels_for(id, request)
             .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
@@ -567,7 +612,9 @@ impl Renderer {
         id: ChartId,
         request: GpuPickRequest,
     ) -> crate::Result<crate::gpu_pick::GpuPickTicket> {
-        let result = self.pick_chart_inked(id, request);
-        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
+        let result = self
+            .require_inked(id)
+            .and_then(|()| self.pick_chart_inked(id, request).map_err(FiggyError::from));
+        self.reported(result)
     }
 }
