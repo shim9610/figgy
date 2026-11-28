@@ -442,8 +442,12 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    export clone while preserving data selection, offsets and `data_area`.
    Cartesian exports never draw decoration selection boxes. The caller stores
    PNG bytes.
-6. Release obsolete frame references. Custom render-pass hosts call
-   `end_gpu_frame` / `end_frame` after submitting or discarding their commands.
+6. Release obsolete frame references. Custom render-pass hosts prepare inside
+   `Renderer::begin_frame()` and drop the `FrameGuard` after submitting or
+   discarding their commands (or call `end_gpu_frame` / `end_frame`). A
+   Cartesian `prepare*` outside a frame retires what earlier frames left, so a
+   missed boundary keeps about one frame of retired resources instead of
+   leaking them (USAGE "Frames").
    Cartesian window drawing and panel export handle their own submission boundary;
    submit pending external commands before invoking those helpers. Native hosts
    poll the device to process completion callbacks. Retained frames retain resources.
@@ -713,6 +717,21 @@ The host may share them across renderers. Their originating device must match;
 wgpu exposes no general parent-device identity check for a queue. Window helpers
 also retain the instance, adapter and surface needed for their own lifetime.
 
+`Renderer::begin_frame()` returns a `FrameGuard<'_>` that derefs to the
+renderer and ends the frame (`end_gpu_frame`) when dropped. Inside it,
+`prepare*` retires nothing; outside one, each `prepare`, `prepare_registered`
+and `prepare_monotonic` first retires the batch earlier calls left. A guard
+opened through an open frame's guard ends nothing. `end_gpu_frame` is
+idempotent.
+
+`Renderer::frame_held_prepares()` reports how many prepares inside the open
+frame found retired resources still waiting for a boundary, and 0 outside a
+frame. A frame retires nothing until it ends, so a host that keeps a guard
+open across frames sees the count grow with every redraw, and its retired
+bytes with it. One frame that prepares each panel on its own reaches at most
+its panel count. Opening a frame, dropping its guard and `end_gpu_frame`
+reset it. It is a report, not a limit: no prepare is refused at any count.
+
 Cartesian `PreparedFrame` validity depends on captured renderer resources and
 revisions. If painting returns `StalePreparedFrame`, rebuild the inputs and
 prepare again. A radial chart frame (`Arc<RadialFrame>`) owns an immutable GPU snapshot:
@@ -728,7 +747,8 @@ included, so each of them reports the same total. Live and retired bytes both
 count.
 Dropping the final tracked owner retires its resources; a submission boundary
 captures them, and GPU completion releases their handles and byte credits.
-`end_gpu_frame()` alone does not make those bytes available for reuse.
+`end_gpu_frame()` (or dropping a `FrameGuard`, or a `prepare*` outside a
+frame) alone does not make those bytes available for reuse.
 
 `set_memory_budget` sets the device bundle's budget: one allocation policy,
 shared by every renderer built from the bundle, used by checked allocation and

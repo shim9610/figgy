@@ -129,7 +129,15 @@ impl Renderer {
     /// changes that invalidate the captured GPU work: target-pipeline rebuild,
     /// pool layout change, replacement of any captured column allocation, or
     /// another transform/axis write to a captured `ChartView`.
+    ///
+    /// Frames (#494): outside a frame opened by [`Self::begin_frame`], the
+    /// call first retires the batch earlier calls left, before it retires
+    /// anything itself, so a host that never ends a frame keeps about one
+    /// frame of retired resources. Inside a frame it retires nothing. A host
+    /// without a guard that records one token and prepares another before
+    /// submitting keeps the recorded token alive until the submit.
     pub fn prepare(&mut self, items: &mut [ChartDrawItem<'_>]) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let result = self.prepare_items_unreported(items);
         self.reported(result)
     }
@@ -274,6 +282,7 @@ impl Renderer {
         &mut self,
         items: &mut [RegisteredChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let result = self.prepare_registered_items_unreported(items);
         self.reported(result)
     }

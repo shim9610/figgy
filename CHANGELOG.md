@@ -54,6 +54,31 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 `color` and the transition arrows' `color_by_wavelength` and
 `label_knockout`) are additive.
 
+- **Frame boundary: a frame guard, and a missed boundary no longer leaks**
+  ([#494](https://github.com/shim9610/figgy/issues/494)).
+  - `Renderer::begin_frame()` returns a `FrameGuard` that derefs to the
+    renderer for `prepare*` and `paint_prepared` and ends the frame when
+    dropped, as `end_gpu_frame` does. Inside it, `prepare*` retires nothing.
+  - A `prepare`, `prepare_registered` or `prepare_monotonic` outside a frame
+    first retires the batch earlier calls left. A host that never ends a
+    frame keeps about one frame of retired resources: over 200 paced frames
+    that each redraw a raster, the retired bytes stay at about one raster
+    (1.7 MB on lavapipe), where they grew by every frame (over 300 MB).
+  - `end_gpu_frame` stays as the explicit boundary, idempotent and no
+    longer needed to avoid the leak.
+  - `Renderer::frame_held_prepares()` reports how many prepares inside the
+    open frame found retired resources still waiting, so a guard kept open
+    across frames shows as a growing count. Every boundary resets it; it
+    refuses nothing.
+  - The egui examples built on `Renderer` prepare each panel inside a frame
+    guard instead of calling `end_gpu_frame` at the first prepare of an egui
+    frame.
+  - Migration: nothing is required. A host that already calls
+    `end_gpu_frame` after its submit keeps working. A host that records one
+    panel's token and prepares the next panel before submitting, without a
+    guard, keeps each token alive until the submit or opens a guard for the
+    whole frame.
+
 - **Host wrapper fixes from the pre-release sweep**
   ([#469](https://github.com/shim9610/figgy/issues/469), items 4–7 and
   9–13).
@@ -75,8 +100,8 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     `apply_custom_theme_to` keep a `Fixed` layout, as every other chart
     edit does; a `Fitted` layout is still fitted.
   - Every egui example built on `Renderer` (`egui_embed`, `ssot_lab`,
-    `streaming_capacity_demo`, `constellation_lab`) calls `end_gpu_frame`
-    once per frame, so the bytes a redraw retires are released;
+    `streaming_capacity_demo`, `constellation_lab`) ends each frame (now
+    with a frame guard, #494), so the bytes a redraw retires are released;
     `radial_editor` already ended its frames with
     `RadialRenderer::end_frame`.
   - `winit_simple` handles each acquire failure and recovers its renderer

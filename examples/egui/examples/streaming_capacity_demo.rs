@@ -495,12 +495,17 @@ impl DemoState {
     }
 
     fn prepare_frame(&mut self) {
-        self.prepared = match self
-            .renderer
-            .prepare_registered(&mut [RegisteredChartDrawItem {
-                chart_id: self.chart_id,
-                view: &mut self.view,
-            }]) {
+        // One frame per callback (USAGE "Frames"): egui records no figgy
+        // command until the callback has prepared, and it submits each frame
+        // before the next one prepares, so nothing recorded refers to what
+        // this frame retires when the guard ends it.
+        let mut frame = self.renderer.begin_frame();
+        let prepared = frame.prepare_registered(&mut [RegisteredChartDrawItem {
+            chart_id: self.chart_id,
+            view: &mut self.view,
+        }]);
+        drop(frame);
+        self.prepared = match prepared {
             Ok(prepared) => Some(prepared),
             Err(error) => {
                 self.snapshot.error = Some(error.to_string());
@@ -533,11 +538,6 @@ impl CallbackTrait for DemoCallback {
         let Some(state) = resources.get_mut::<DemoState>() else {
             return Vec::new();
         };
-        // One callback per frame: report the previous frame's GPU boundary
-        // here, before this frame records anything. egui submitted that
-        // frame before it started this one (USAGE "end_gpu_frame"); without
-        // it the resources a redraw retires are never released.
-        state.renderer.end_gpu_frame();
         let surface_size = (screen.size_in_pixels[0], screen.size_in_pixels[1]);
         if let Err(error) = state.resize(self.panel_rect, surface_size) {
             state.fail(error);

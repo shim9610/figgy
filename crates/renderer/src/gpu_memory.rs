@@ -522,6 +522,16 @@ impl GpuLedger {
         }
     }
 
+    /// Whether a retirement waits for a submission boundary: a queued
+    /// resource or byte-only credit not yet taken by [`Self::take_retirement`].
+    pub(crate) fn has_pending_retirement(&self) -> bool {
+        !self.pending_resources.is_empty()
+            || self
+                .retired
+                .iter()
+                .any(|row| row.pending.load(Ordering::Relaxed) > 0)
+    }
+
     pub(crate) fn take_retirement(&self) -> RetirementBatch {
         // Bound work by the observed item count rather than draining forever
         // while other threads release owners. This is not an atomic epoch

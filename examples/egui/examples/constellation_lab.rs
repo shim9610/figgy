@@ -175,12 +175,6 @@ impl CallbackTrait for LabCallback {
         let Some(state) = callback_resources.get_mut::<FiggyState>() else {
             return Vec::new();
         };
-        // One callback per frame: report the previous frame's GPU boundary
-        // here, before this frame records anything. egui submitted that
-        // frame before it started this one (USAGE "end_gpu_frame"); without
-        // it the resources a redraw retires are never released.
-        state.renderer.end_gpu_frame();
-
         // Slider → SSoT. Only on change, so the chart does not churn.
         // `Renderer::prepare` below redraws what the change made stale and
         // rewrites the transform uniform every frame.
@@ -232,7 +226,12 @@ impl CallbackTrait for LabCallback {
                 chart: &state.chart,
                 series: &series,
             }];
-            state.renderer.prepare(&mut items)
+            // One frame per callback (USAGE "Frames"): egui records no
+            // figgy command until the callback has prepared, and it submits
+            // each frame before the next one prepares, so nothing recorded
+            // refers to what this frame retires when the guard ends it.
+            let mut frame = state.renderer.begin_frame();
+            frame.prepare(&mut items)
         };
         state.prepared = match prepared {
             Ok(token) => Some(token),
