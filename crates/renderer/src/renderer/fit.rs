@@ -1462,6 +1462,18 @@ impl Renderer {
                         y_extent.union(&own_y);
                     }
                 }
+                // An energy-level series fits its value axis to the
+                // energies it draws, read from the SSOT (#203, #500).
+                for item in &state.series {
+                    let Some(own_y) =
+                        crate::chart::energy_level_fit_extent(&state.config, item, &state.series)
+                    else {
+                        continue;
+                    };
+                    if state.config.series_fit_roles(layer, &item.series_id).1 {
+                        y_extent.union(&own_y);
+                    }
+                }
                 // A triangle mesh fits from its vertex columns' statistics
                 // (#210): every registered vertex, referenced or not.
                 for item in &state.series {
@@ -1563,7 +1575,8 @@ impl Renderer {
     /// statistics bound), a linked axis fits its whole link group, a
     /// parallel chart fits each of its axes, a ternary chart and a
     /// categorical axis are left as they are, a Feynman diagram fits its
-    /// vertices and an energy-level series moves no axis. Error bar ends,
+    /// vertices and an energy-level series fits its value axis to the
+    /// energies of the levels it draws. Error bar ends,
     /// heatmap cell half-widths and arrow tips are not in the column
     /// statistics; [`Self::begin_auto_fit_all`] measures a registered
     /// chart's drawn extents instead. For another padding, or one layer,
