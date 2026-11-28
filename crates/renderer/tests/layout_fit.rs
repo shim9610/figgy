@@ -95,19 +95,14 @@ fn title_clears_labels(config: &Config) -> bool {
 /// margins whatever format the helpers choose for a new chart (#370 made
 /// that `Auto`, which writes `-0.6`).
 fn audit_chart_fixed(r: &mut Renderer) -> (Chart, [SeriesConfig; 1]) {
-    let config = Config {
-        layout_state: LayoutState::Fixed,
-        ..Chart::sized(800, 600).config().clone()
-    };
+    let config = (Chart::sized(800, 600).config().clone()).with_layout_state(LayoutState::Fixed);
     let documented = renderer::default::default_config();
-    let config = Config {
-        top_x: documented.top_x,
-        bottom_x: documented.bottom_x,
-        left_y: documented.left_y,
-        right_y: documented.right_y,
-        chart_title: documented.chart_title,
-        ..config
-    };
+    let config = config
+        .with_top_x(documented.top_x)
+        .with_bottom_x(documented.bottom_x)
+        .with_left_y(documented.left_y)
+        .with_right_y(documented.right_y)
+        .with_chart_title(documented.chart_title);
     let (chart, series) = audit_chart_in(r, Chart::new(config));
     (chart.with_label_format(LabelFormat::Decimal), series)
 }

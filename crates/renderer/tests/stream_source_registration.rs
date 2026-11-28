@@ -62,16 +62,17 @@ fn series(id: &str, x: &str, y: &str) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: renderer::Color::new(0.1, 0.2, 0.8, 1.0),
-                point_shape: renderer::ScatterShape::CircleFilled,
-                point_size: 3.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(renderer::Color::new(0.1, 0.2, 0.8, 1.0))
+                    .with_point_shape(renderer::ScatterShape::CircleFilled)
+                    .with_point_size(3.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,

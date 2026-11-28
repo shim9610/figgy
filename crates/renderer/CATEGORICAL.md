@@ -99,11 +99,9 @@ use renderer::{CategoricalChart, CategoryBarTarget, CategoryBarOverride,
 let target = CategoryBarTarget::new("a", "before");
 let mut edit = CategoryBarOverride::new(target.clone());
 edit.color = Some(Color::from_rgb8(30, 175, 165));
-edit.style = Some(CategoryBarStyle {
-    material: Material::SatinMetal,
-    outline: true,
-    ..chart.style.clone()
-});
+edit.style = Some(chart.style.clone()
+    .with_material(Material::SatinMetal)
+    .with_outline(true));
 edit.labels = Some(CategoryBarLabels::Inside);
 edit.label_format = Some(CategoryBarLabelFormat::ValuePercent);
 // A target can have only one override, so remove the existing one and add the new one.
@@ -300,11 +298,9 @@ use renderer::{CategoricalChart, CategoryBarTarget, CategoryBarOverride,
 let target = CategoryBarTarget::new("a", "before");
 let mut edit = CategoryBarOverride::new(target.clone());
 edit.color = Some(Color::from_rgb8(30, 175, 165));
-edit.style = Some(CategoryBarStyle {
-    material: Material::SatinMetal,
-    outline: true,
-    ..chart.style.clone()
-});
+edit.style = Some(chart.style.clone()
+    .with_material(Material::SatinMetal)
+    .with_outline(true));
 edit.labels = Some(CategoryBarLabels::Inside);
 edit.label_format = Some(CategoryBarLabelFormat::ValuePercent);
 // target당 개별 설정은 하나만 둘 수 있으므로 기존 설정을 지우고 새 설정을 넣는다.

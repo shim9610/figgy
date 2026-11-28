@@ -290,6 +290,7 @@ impl LabelClearanceMode {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct AxisOptions {
     pub scale: AxisScale,
     pub min: f64,
@@ -457,6 +458,173 @@ pub struct AxisOptions {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub category_bands: Option<CategoryBands>,
+}
+
+impl AxisOptions {
+    /// A new chart's x axis (`bottom_x`, `top_x`): the axis line, inside
+    /// ticks, labels and title on, the tick labels in the
+    /// [`LabelFormat::Auto`](crate::format::LabelFormat::Auto) format and a
+    /// `0..1` placeholder range. Built without the `helpers` feature; the
+    /// same value as `default::default_axis_options_x()`.
+    pub fn new_x() -> Self {
+        crate::defaults::host_axis_options_x()
+    }
+
+    /// A new chart's y axis (`left_y`, `right_y`), as [`AxisOptions::new_x`]
+    /// is for x; the same value as `default::default_axis_options_y()`.
+    pub fn new_y() -> Self {
+        crate::defaults::host_axis_options_y()
+    }
+
+    /// Sets [`Self::scale`], for chained construction.
+    pub fn with_scale(mut self, scale: AxisScale) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Sets [`Self::min`], for chained construction.
+    pub fn with_min(mut self, min: f64) -> Self {
+        self.min = min;
+        self
+    }
+
+    /// Sets [`Self::max`], for chained construction.
+    pub fn with_max(mut self, max: f64) -> Self {
+        self.max = max;
+        self
+    }
+
+    /// Sets [`Self::major_spacing`], for chained construction.
+    pub fn with_major_spacing(mut self, major_spacing: f64) -> Self {
+        self.major_spacing = major_spacing;
+        self
+    }
+
+    /// Sets [`Self::minor_count`], for chained construction.
+    pub fn with_minor_count(mut self, minor_count: usize) -> Self {
+        self.minor_count = minor_count;
+        self
+    }
+
+    /// Sets [`Self::inverted`], for chained construction.
+    pub fn with_inverted(mut self, inverted: bool) -> Self {
+        self.inverted = inverted;
+        self
+    }
+
+    /// Sets [`Self::label_style`], for chained construction.
+    pub fn with_label_style(mut self, label_style: LabelStyle) -> Self {
+        self.label_style = label_style;
+        self
+    }
+
+    /// Sets [`Self::tick`], for chained construction.
+    pub fn with_tick(mut self, tick: TickVisibility) -> Self {
+        self.tick = tick;
+        self
+    }
+
+    /// Sets [`Self::title_option`], for chained construction.
+    pub fn with_title_option(mut self, title_option: AxisTitleOptions) -> Self {
+        self.title_option = title_option;
+        self
+    }
+
+    /// Sets [`Self::out_margin`], for chained construction.
+    pub fn with_out_margin(mut self, out_margin: f32) -> Self {
+        self.out_margin = out_margin;
+        self
+    }
+
+    /// Sets [`Self::line_offset`], for chained construction.
+    pub fn with_line_offset(mut self, line_offset: f32) -> Self {
+        self.line_offset = line_offset;
+        self
+    }
+
+    /// Sets [`Self::line_visible`], for chained construction.
+    pub fn with_line_visible(mut self, line_visible: bool) -> Self {
+        self.line_visible = line_visible;
+        self
+    }
+
+    /// Sets [`Self::line_color`], for chained construction.
+    pub fn with_line_color(mut self, line_color: Color) -> Self {
+        self.line_color = line_color;
+        self
+    }
+
+    /// Sets [`Self::line_width`], for chained construction.
+    pub fn with_line_width(mut self, line_width: f32) -> Self {
+        self.line_width = line_width;
+        self
+    }
+
+    /// Sets [`Self::line_style`], for chained construction.
+    pub fn with_line_style(mut self, line_style: LineStylePreset) -> Self {
+        self.line_style = line_style;
+        self
+    }
+
+    /// Sets [`Self::major_tick_length`], for chained construction.
+    pub fn with_major_tick_length(mut self, major_tick_length: f32) -> Self {
+        self.major_tick_length = major_tick_length;
+        self
+    }
+
+    /// Sets [`Self::minor_tick_length`], for chained construction.
+    pub fn with_minor_tick_length(mut self, minor_tick_length: f32) -> Self {
+        self.minor_tick_length = minor_tick_length;
+        self
+    }
+
+    /// Sets [`Self::categories`], for chained construction.
+    pub fn with_categories(mut self, categories: Option<std::sync::Arc<[Category]>>) -> Self {
+        self.categories = categories;
+        self
+    }
+
+    /// Sets [`Self::category_window`], for chained construction.
+    pub fn with_category_window(mut self, category_window: Option<[f64; 2]>) -> Self {
+        self.category_window = category_window;
+        self
+    }
+
+    /// Sets [`Self::category_groups`], for chained construction.
+    pub fn with_category_groups(mut self, category_groups: Option<CategoryGroups>) -> Self {
+        self.category_groups = category_groups;
+        self
+    }
+
+    /// Sets [`Self::cross_at`], for chained construction.
+    pub fn with_cross_at(mut self, cross_at: Option<f64>) -> Self {
+        self.cross_at = cross_at;
+        self
+    }
+
+    /// Sets [`Self::log_ticks`], for chained construction.
+    pub fn with_log_ticks(mut self, log_ticks: LogTickPolicy) -> Self {
+        self.log_ticks = log_ticks;
+        self
+    }
+
+    /// Sets [`Self::breaks`], for chained construction.
+    pub fn with_breaks(mut self, breaks: Option<AxisBreaks>) -> Self {
+        self.breaks = breaks;
+        self
+    }
+
+    /// Sets [`Self::unit`], for chained construction.
+    pub fn with_unit(mut self, unit: Option<AxisUnit>) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Sets [`Self::category_bands`], for chained construction.
+    pub fn with_category_bands(mut self, category_bands: Option<CategoryBands>) -> Self {
+        self.category_bands = category_bands;
+        self
+    }
 }
 
 /// The bands of [`AxisOptions::category_bands`]: a fill across the plot

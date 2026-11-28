@@ -183,10 +183,7 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
         y_column: "sl-y".into(),
         z_column: None,
         render_type: DataRenderType::Streamlines(StreamlineSeries {
-            line: renderer::DataLineStyleConfig {
-                line_width: 2.0,
-                ..renderer::DataLineStyleConfig::default()
-            },
+            line: renderer::DataLineStyleConfig::default().with_line_width(2.0),
             arrows: Some(renderer::StreamlineArrows::default()),
             color_map: None,
         }),
@@ -287,17 +284,18 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
         )
         .expect("browser pick y-column upload failed");
 
-    let scatter = || DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        // The 65,537 points span 100 px. Keep the radius below neighbour
-        // spacing so only the exact centre point joins the zero-distance tie.
-        point_size: 0.0002,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
+    let scatter = || {
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::BLACK)
+            .with_point_shape(ScatterShape::CircleFilled)
+            // The 65,537 points span 100 px. Keep the radius below neighbour
+            // spacing so only the exact centre point joins the zero-distance tie.
+            .with_point_size(0.0002)
+            .with_point_style_table(None)
+            .with_point_style_index_column(None)
+            .with_point_style_overrides(None)
+            .with_point_color_map(None)
+            .with_point_size_map(None)
     };
     let series = vec![
         SeriesConfig {

@@ -102,14 +102,13 @@ fn matrix(columns: &[&str]) -> MatrixRef {
 fn contour_config(levels: Vec<f64>, per_level_color: Option<Vec<Color>>) -> ContourConfig {
     ContourConfig {
         levels,
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: LINE_A,
-            line_width: 3.0,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(LINE_A)
+            .with_line_width(3.0)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(renderer::data_config::LineInterpolation::Linear),
         per_level_color,
         labels: None,
     }
@@ -2260,14 +2259,13 @@ fn the_demo_field_panel_uploads_once_and_draws_fill_contours_and_labels() {
             }),
             contour: Some(ContourConfig {
                 levels: levels.clone(),
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: Color::new(0.08, 0.08, 0.08, 1.0),
-                    line_width: 1.5,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(Color::new(0.08, 0.08, 0.08, 1.0))
+                    .with_line_width(1.5)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: None,
                 labels: Some(ContourLabelConfig {
                     visible: true,

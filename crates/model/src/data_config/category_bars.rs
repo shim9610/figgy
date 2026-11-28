@@ -65,6 +65,7 @@ pub enum CategoryBarLabelFormat {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::category_bar_style")
 )]
+#[non_exhaustive]
 pub struct CategoryBarStyle {
     /// A bar is a flat body: [`Material::supported_on_flat_body`] decides.
     pub material: Material,
@@ -79,6 +80,69 @@ pub struct CategoryBarStyle {
     /// The brightness a picked bar gains. A highlight keeps the bar's data
     /// end; it never grows or lifts the bar.
     pub emphasis_brightness: f32,
+}
+
+impl CategoryBarStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `CategoryBarStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::category_bar_style()
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::corner_radius`], for chained construction.
+    pub fn with_corner_radius(mut self, corner_radius: f32) -> Self {
+        self.corner_radius = corner_radius;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: bool) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: f32) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Color) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::texture_scale`], for chained construction.
+    pub fn with_texture_scale(mut self, texture_scale: f32) -> Self {
+        self.texture_scale = texture_scale;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::emphasis_brightness`], for chained construction.
+    pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
+        self.emphasis_brightness = emphasis_brightness;
+        self
+    }
 }
 
 pub(super) fn finite_in(v: f32, lo: f32, hi: f32) -> bool {

@@ -733,14 +733,13 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
             }),
             contour: Some(ContourConfig {
                 levels: vec![5.0],
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: Color::BLACK,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: None,
                 labels: None,
             }),

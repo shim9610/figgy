@@ -67,14 +67,13 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     bar.axis.max = 2.0;
     let mut contour = ContourConfig {
         levels: vec![],
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: Color::from_rgb8(30, 30, 30),
-            line_width: 1.0,
-            fill: None,
-            fill_color: None,
-            interpolation: LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(Color::from_rgb8(30, 30, 30))
+            .with_line_width(1.0)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(LineInterpolation::Linear),
         per_level_color: None,
         labels: None, // contour labels are refused on a mesh
     };

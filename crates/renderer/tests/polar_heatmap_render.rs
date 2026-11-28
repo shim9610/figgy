@@ -175,14 +175,13 @@ fn field(
 fn contour(levels: Vec<f64>, width: f32, labels: Option<ContourLabelConfig>) -> ContourConfig {
     ContourConfig {
         levels,
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: LINE,
-            line_width: width,
-            fill: None,
-            fill_color: None,
-            interpolation: LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(LINE)
+            .with_line_width(width)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(LineInterpolation::Linear),
         per_level_color: None,
         labels,
     }

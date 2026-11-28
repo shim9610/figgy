@@ -1254,10 +1254,10 @@ fn chart_part_builders_write_the_document() {
     // that keeps its layout fitted fits the bar's band to the title too
     // (#357), as `fit_layout` would.
     let fixed = || {
-        Chart::new(renderer::Config {
-            layout_state: renderer::LayoutState::Fixed,
-            ..Chart::sized(200, 120).config().clone()
-        })
+        Chart::new(
+            (Chart::sized(200, 120).config().clone())
+                .with_layout_state(renderer::LayoutState::Fixed),
+        )
     };
     let mut barred = fixed();
     barred.config_mut().colorbar = Some(renderer::default::default_colorbar_options());
@@ -1287,10 +1287,9 @@ fn chart_part_builders_write_the_document() {
     // A `Fixed` document, so the subplot is compared as given: a document
     // that keeps its layout fitted fits the cell's bands with its own
     // (#357).
-    let document = Chart::new(renderer::Config {
-        layout_state: renderer::LayoutState::Fixed,
-        ..Chart::sized(960, 320).config().clone()
-    })
+    let document = Chart::new(
+        (Chart::sized(960, 320).config().clone()).with_layout_state(renderer::LayoutState::Fixed),
+    )
     .with_overlay(overlay, &["current"])
     .with_subplot(Subplot::new(cell.clone(), &["b"]).with_link_x(CellRef::Parent));
     let config = document.config();

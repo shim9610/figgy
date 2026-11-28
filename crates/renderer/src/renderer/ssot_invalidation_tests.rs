@@ -2106,9 +2106,10 @@ fn matrix(resident: bool, cache: bool) {
 #[test]
 fn config_fields_are_classified() {
     use crate::config::{
-        AxisOptions, AxisTitleOptions, ChartTitleOptions, ColorBarOptions, GridOptions, LabelStyle,
+        AxisTitleOptions, ChartTitleOptions, ColorBarOptions, GridOptions, LabelStyle,
     };
-    let Config {
+    let with_colorbar = baseline_with_colorbar();
+    let model::internal::fields::ConfigFields {
         chart_area: _,  // chart_area.x/y/width/height: Packed
         top_x,          // axis!(top_x) + top_x range/scale/inverted: Prefix
         bottom_x: _,    // axis!(bottom_x) + range/scale/inverted: Packed/Replay
@@ -2134,8 +2135,8 @@ fn config_fields_are_classified() {
         background: _,      // edit!(background): Prefix, raster
         layout_state: _,    // layout_state_* tests: no raster, no pixels
         snap_to_guides: _,  // interaction option (#440): no raster, no pixels
-    } = baseline_with_colorbar();
-    let AxisOptions {
+    } = model::internal::fields::config(&with_colorbar);
+    let model::internal::fields::AxisOptionsFields {
         scale: _,
         min: _,
         max: _,
@@ -2161,7 +2162,7 @@ fn config_fields_are_classified() {
         breaks: _, // breaks (None -> Some) + break_edits(): ranges/style/gap Packed, mark/frames Prefix
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
-    } = top_x;
+    } = model::internal::fields::axis_options(top_x);
     let LabelStyle {
         visible: _,
         color: _,
@@ -2229,7 +2230,9 @@ fn config_fields_are_classified() {
         border_color: _,
         border_width: _,
         axis: _,
-    } = colorbar.expect("the colourbar baseline has a colourbar");
+    } = colorbar
+        .as_ref()
+        .expect("the colourbar baseline has a colourbar");
     // The annotation layer: `visible` skips the composite only (no raster,
     // no annotation raster); `items` redo the annotation rasters only
     // (`annotation_edits`, the annotation revision), never the axis raster.
@@ -2244,7 +2247,7 @@ fn config_fields_are_classified() {
         link_y: _, // overlays[0].link_y
         series: _, // overlays[0].series
         legend: _, // overlays[0].legend (None -> Some)
-    } = overlays.into_iter().next().unwrap_or_default();
+    } = overlays.first().cloned().unwrap_or_default();
     let _ = baseline_with_overlay();
     // A subplot's chart is a `Config` classified by the same catalogue (its
     // geometry and its chrome, `subplot_edits`); its series list and links
@@ -2259,7 +2262,7 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
-    } = subplots.into_iter().next().unwrap_or_default();
+    } = subplots.first().cloned().unwrap_or_default();
     let _ = baseline_with_subplot();
 }
 
@@ -2282,16 +2285,15 @@ fn histogram_orientation_round_trip_refreshes_first_frame_without_reupload() {
     config.legend.visible = false;
     let mut series = declaration("hist", "x", "a");
     series.render_type = DataRenderType::Histogram(HistogramSeries {
-        bar: DataBarStyleConfig {
-            fill_color: Color::new(0.1, 0.5, 0.8, 1.0),
-            border_color: Color::BLACK,
-            border_width: 1.0,
-            baseline: 0.0,
-            gap_px: 2.0,
-            width_ratio: 0.75,
-            orientation: BarOrientation::Vertical,
-            bar_style_overrides: None,
-        },
+        bar: DataBarStyleConfig::new()
+            .with_fill_color(Color::new(0.1, 0.5, 0.8, 1.0))
+            .with_border_color(Color::BLACK)
+            .with_border_width(1.0)
+            .with_baseline(0.0)
+            .with_gap_px(2.0)
+            .with_width_ratio(0.75)
+            .with_orientation(BarOrientation::Vertical)
+            .with_bar_style_overrides(None),
     });
     let (mut r, id) = fixture(&config, true, false);
     r.set_chart_series(id, vec![series.clone()]).unwrap();
@@ -2543,16 +2545,17 @@ fn stem_family() -> EditFamily {
     config.legend.visible = false;
     let mut series = declaration("s", "x", "a");
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(0.1, 0.3, 0.8, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 5.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.1, 0.3, 0.8, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(5.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: None,
         errors: None,
         stem: None,
@@ -2745,10 +2748,7 @@ fn tri_mesh_family() -> EditFamily {
             ("contours", |s| {
                 edited_mesh(s).contour = Some(ContourConfig {
                     levels: vec![0.25, 0.5, 0.75],
-                    line: DataLineStyleConfig {
-                        line_width: 2.0,
-                        ..DataLineStyleConfig::default()
-                    },
+                    line: DataLineStyleConfig::new().with_line_width(2.0),
                     per_level_color: None,
                     labels: None,
                 })
@@ -2790,10 +2790,7 @@ fn streamline_family() -> EditFamily {
     config.legend.visible = false;
     let mut series = declaration("s", "x", "a");
     series.render_type = DataRenderType::Streamlines(StreamlineSeries {
-        line: DataLineStyleConfig {
-            line_width: 1.5,
-            ..DataLineStyleConfig::default()
-        },
+        line: DataLineStyleConfig::new().with_line_width(1.5),
         arrows: None,
         color_map: None,
     });
@@ -3038,17 +3035,16 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
             v: "v".into(),
             w: Some("w".into()),
         },
-        style: VectorStyle {
-            color: Color::new(0.8, 0.1, 0.1, 1.0),
-            width_px: 2.0,
-            scale: VectorScale::Data { factor: 0.15 },
-            pivot: VectorPivot::Tail,
-            head_length_px: 8.0,
-            head_width_px: 7.0,
-            min_length_px: 0.0,
-            color_map: None,
-            auto_scale: false,
-        },
+        style: VectorStyle::new()
+            .with_color(Color::new(0.8, 0.1, 0.1, 1.0))
+            .with_width_px(2.0)
+            .with_scale(VectorScale::Data { factor: 0.15 })
+            .with_pivot(VectorPivot::Tail)
+            .with_head_length_px(8.0)
+            .with_head_width_px(7.0)
+            .with_min_length_px(0.0)
+            .with_color_map(None)
+            .with_auto_scale(false),
     });
     let add_columns = |r: &mut Renderer| {
         let column = |v: [f32; 8]| crate::Column { data: v.to_vec() };
@@ -3250,16 +3246,17 @@ fn ssot_selection_edits_replace_only_the_overlay() {
             .unwrap()
             .into_owned();
         series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::BLACK,
-                point_size: 4.0,
-                point_shape: ScatterShape::CircleFilled,
-                point_style_index_column: None,
-                point_style_table: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_size(4.0)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_style_index_column(None)
+                    .with_point_style_table(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: Some(line),
             errors: None,
             stem: None,

@@ -142,14 +142,13 @@ fn heatmap(
                 fill: Some(fill),
                 contour: Some(ContourConfig {
                     levels,
-                    line: DataLineStyleConfig {
-                        line_style: LineStylePreset::Solid,
-                        line_color: Color::new(0.0, 0.0, 0.0, 0.0),
-                        line_width: 0.0,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: renderer::data_config::LineInterpolation::Linear,
-                    },
+                    line: DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
+                        .with_line_width(0.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                     per_level_color: None,
                     labels: None,
                 }),

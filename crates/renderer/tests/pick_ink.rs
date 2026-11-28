@@ -81,14 +81,15 @@ fn thin_line(id: &str, x: &str, y: &str) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: BLUE,
-                line_width: 1.0,
-                fill: None,
-                fill_color: None,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(BLUE)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),

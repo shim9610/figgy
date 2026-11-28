@@ -68,11 +68,11 @@ fn line() -> SeriesConfig {
         y_column: "y".into(),
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_color: Color::BLACK,
-                line_width: 4.0,
-                ..Default::default()
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(4.0),
+            ),
             errors: None,
             stem: None,
         }),

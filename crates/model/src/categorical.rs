@@ -66,6 +66,7 @@ impl BarSeries {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::categorical_chart")
 )]
+#[non_exhaustive]
 pub struct CategoricalChart {
     /// Editable decoration positions and selection, in logical pixels.
     #[cfg_attr(
@@ -135,6 +136,183 @@ pub struct CategoricalChart {
     pub text_sizes: Option<crate::DocumentTextSizes>,
     pub text_color: Color,
     pub background: Color,
+}
+
+impl CategoricalChart {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `CategoricalChart::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::categorical_chart()
+    }
+
+    /// Sets [`Self::decorations`], for chained construction.
+    pub fn with_decorations(mut self, decorations: crate::DecorationLayout) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    /// Sets [`Self::title`], for chained construction.
+    pub fn with_title(mut self, title: String) -> Self {
+        self.title = title;
+        self
+    }
+
+    /// Sets [`Self::chart_title`], for chained construction.
+    pub fn with_chart_title(mut self, chart_title: Option<crate::BoundedTitleOptions>) -> Self {
+        self.chart_title = chart_title;
+        self
+    }
+
+    /// Sets [`Self::active_layer`], for chained construction.
+    pub fn with_active_layer(mut self, active_layer: crate::LayerRef) -> Self {
+        self.active_layer = active_layer;
+        self
+    }
+
+    /// Sets [`Self::annotations`], for chained construction.
+    pub fn with_annotations(mut self, annotations: crate::AnnotationLayer) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Sets [`Self::categories`], for chained construction.
+    pub fn with_categories(mut self, categories: Vec<Category>) -> Self {
+        self.categories = categories;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<BarSeries>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::mode`], for chained construction.
+    pub fn with_mode(mut self, mode: CategoryBarMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets [`Self::direction`], for chained construction.
+    pub fn with_direction(mut self, direction: CategoryBarDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: CategoryBarStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::overrides`], for chained construction.
+    pub fn with_overrides(mut self, overrides: Vec<CategoryBarOverride>) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    /// Sets [`Self::hovered`], for chained construction.
+    pub fn with_hovered(mut self, hovered: Option<CategoryBarTarget>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+
+    /// Sets [`Self::selected`], for chained construction.
+    pub fn with_selected(mut self, selected: Option<CategoryBarTarget>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: CategoryBarLabels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::label_format`], for chained construction.
+    pub fn with_label_format(mut self, label_format: CategoryBarLabelFormat) -> Self {
+        self.label_format = label_format;
+        self
+    }
+
+    /// Sets [`Self::label_decimals`], for chained construction.
+    pub fn with_label_decimals(mut self, label_decimals: usize) -> Self {
+        self.label_decimals = label_decimals;
+        self
+    }
+
+    /// Sets [`Self::value_suffix`], for chained construction.
+    pub fn with_value_suffix(mut self, value_suffix: String) -> Self {
+        self.value_suffix = value_suffix;
+        self
+    }
+
+    /// Sets [`Self::value_title`], for chained construction.
+    pub fn with_value_title(mut self, value_title: String) -> Self {
+        self.value_title = value_title;
+        self
+    }
+
+    /// Sets [`Self::category_title`], for chained construction.
+    pub fn with_category_title(mut self, category_title: String) -> Self {
+        self.category_title = category_title;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: bool) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: bool) -> Self {
+        self.legend = legend;
+        self
+    }
+
+    /// Sets [`Self::group_width`], for chained construction.
+    pub fn with_group_width(mut self, group_width: f32) -> Self {
+        self.group_width = group_width;
+        self
+    }
+
+    /// Sets [`Self::bar_gap`], for chained construction.
+    pub fn with_bar_gap(mut self, bar_gap: f32) -> Self {
+        self.bar_gap = bar_gap;
+        self
+    }
+
+    /// Sets [`Self::font_family`], for chained construction.
+    pub fn with_font_family(mut self, font_family: String) -> Self {
+        self.font_family = font_family;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::text_sizes`], for chained construction.
+    pub fn with_text_sizes(mut self, text_sizes: Option<crate::DocumentTextSizes>) -> Self {
+        self.text_sizes = text_sizes;
+        self
+    }
+
+    /// Sets [`Self::text_color`], for chained construction.
+    pub fn with_text_color(mut self, text_color: Color) -> Self {
+        self.text_color = text_color;
+        self
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Color) -> Self {
+        self.background = background;
+        self
+    }
 }
 
 fn text(s: &str, max: usize) -> bool {

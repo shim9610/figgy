@@ -29,16 +29,15 @@ fn histogram(id: &str, edges: &str, values: &str, orientation: BarOrientation) -
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: Color::BLACK,
-                border_color: Color::BLACK,
-                border_width: 0.0,
-                baseline: 0.0,
-                gap_px: 0.0,
-                width_ratio: 1.0,
-                orientation,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(Color::BLACK)
+                .with_border_color(Color::BLACK)
+                .with_border_width(0.0)
+                .with_baseline(0.0)
+                .with_gap_px(0.0)
+                .with_width_ratio(1.0)
+                .with_orientation(orientation)
+                .with_bar_style_overrides(None),
         }),
     }
 }
@@ -162,17 +161,16 @@ async fn point_vector_selection_steps_along_its_anchors() {
                 v: "vv".into(),
                 w: None,
             },
-            style: VectorStyle {
-                color: Color::BLACK,
-                width_px: 2.0,
-                scale: VectorScale::Data { factor: 1.0 },
-                pivot: VectorPivot::Tail,
-                head_length_px: 8.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: VectorStyle::new()
+                .with_color(Color::BLACK)
+                .with_width_px(2.0)
+                .with_scale(VectorScale::Data { factor: 1.0 })
+                .with_pivot(VectorPivot::Tail)
+                .with_head_length_px(8.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     }];
     chart
@@ -211,10 +209,7 @@ fn trace(id: &str) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: None,
-            line: Some(renderer::DataLineStyleConfig {
-                line_width: 2.0,
-                ..Default::default()
-            }),
+            line: Some(renderer::DataLineStyleConfig::new().with_line_width(2.0)),
             errors: None,
             stem: None,
         }),

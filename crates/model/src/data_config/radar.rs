@@ -37,6 +37,7 @@ pub enum RadarLabels {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::radar_series_style")
 )]
+#[non_exhaustive]
 pub struct RadarSeriesStyle {
     /// Outline width in logical pixels, `0..=12`; zero draws no outline.
     pub line_width_px: Option<f32>,
@@ -52,6 +53,45 @@ pub struct RadarSeriesStyle {
     /// unset, `0..=1`.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub fill_opacity: Option<f32>,
+}
+
+impl RadarSeriesStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadarSeriesStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::radar_series_style()
+    }
+
+    /// Sets [`Self::line_width_px`], for chained construction.
+    pub fn with_line_width_px(mut self, line_width_px: Option<f32>) -> Self {
+        self.line_width_px = line_width_px;
+        self
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<Color>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::marker`], for chained construction.
+    pub fn with_marker(mut self, marker: Option<RadarMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// Sets [`Self::marker_size_px`], for chained construction.
+    pub fn with_marker_size_px(mut self, marker_size_px: Option<f32>) -> Self {
+        self.marker_size_px = marker_size_px;
+        self
+    }
+
+    /// Sets [`Self::fill_opacity`], for chained construction.
+    pub fn with_fill_opacity(mut self, fill_opacity: Option<f32>) -> Self {
+        self.fill_opacity = fill_opacity;
+        self
+    }
 }
 
 impl RadarSeriesStyle {

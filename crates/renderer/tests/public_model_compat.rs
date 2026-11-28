@@ -19,48 +19,42 @@ fn renderer_serde_feature_covers_reexported_chart_models() {
         serde_json::from_str(&serde_json::to_string(&radial).unwrap()).unwrap();
     assert_eq!(radial, restored);
 
-    let categorical = renderer::CategoricalChart {
-        categories: vec![renderer::Category::new("a", "A")],
-        series: vec![renderer::BarSeries::new(
+    let categorical = renderer::CategoricalChart::new()
+        .with_categories(vec![renderer::Category::new("a", "A")])
+        .with_series(vec![renderer::BarSeries::new(
             "s",
             "S",
             vec![Some(3.)],
             renderer::Color::BLACK,
-        )],
-        ..Default::default()
-    };
+        )]);
     let restored: renderer::CategoricalChart =
         serde_json::from_str(&serde_json::to_string(&categorical).unwrap()).unwrap();
     assert_eq!(categorical, restored);
 
-    let boxplot = renderer::BoxPlotChart {
-        categories: vec![renderer::Category::new("a", "A")],
-        series: vec![renderer::BoxPlotSeries::new(
+    let boxplot = renderer::BoxPlotChart::new()
+        .with_categories(vec![renderer::Category::new("a", "A")])
+        .with_series(vec![renderer::BoxPlotSeries::new(
             "s",
             "S",
             vec![Some(renderer::BoxSummary::new(0., 1., 2., 3., 4.))],
             renderer::Color::BLACK,
-        )],
-        ..Default::default()
-    };
+        )]);
     let restored: renderer::BoxPlotChart =
         serde_json::from_str(&serde_json::to_string(&boxplot).unwrap()).unwrap();
     assert_eq!(boxplot, restored);
 
-    let radar = renderer::RadarChart {
-        categories: vec![
+    let radar = renderer::RadarChart::new()
+        .with_categories(vec![
             renderer::Category::new("a", "A"),
             renderer::Category::new("b", "B"),
             renderer::Category::new("c", "C"),
-        ],
-        series: vec![renderer::RadarSeries::new(
+        ])
+        .with_series(vec![renderer::RadarSeries::new(
             "s",
             "S",
             vec![1., 2., 3.],
             renderer::Color::BLACK,
-        )],
-        ..Default::default()
-    };
+        )]);
     let restored: renderer::RadarChart =
         serde_json::from_str(&serde_json::to_string(&radar).unwrap()).unwrap();
     assert_eq!(radar, restored);

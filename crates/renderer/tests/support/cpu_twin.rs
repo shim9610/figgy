@@ -1620,14 +1620,15 @@ mod tests {
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
-                line: Some(DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: Color::BLACK,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: crate::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::BLACK)
+                        .with_line_width(1.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
@@ -1653,16 +1654,17 @@ mod tests {
             y_column: y.into(),
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::BLACK,
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::BLACK)
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(point_size)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: None,
                 stem: None,
@@ -1685,31 +1687,31 @@ mod tests {
             y_column: y.into(),
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::BLACK,
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::BLACK)
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(point_size)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: Some(crate::data_config::ErrorBars {
                     x: None,
                     y: Some(ErrorRef::Symmetric {
                         column: err_y.into(),
                     }),
-                    style: DataErrorBarStyleConfig {
-                        error_bar_color: Color::BLACK,
-                        error_bar_width: 1.0,
-                        error_bar_cap_size: 6.0,
-                        cap_width: 1.0,
-                        error_bar_style_table: None,
-                        error_bar_style_index_column: None,
-                        error_bar_style_overrides: None,
-                    },
+                    style: DataErrorBarStyleConfig::new()
+                        .with_error_bar_color(Color::BLACK)
+                        .with_error_bar_width(1.0)
+                        .with_error_bar_cap_size(6.0)
+                        .with_cap_width(1.0)
+                        .with_error_bar_style_table(None)
+                        .with_error_bar_style_index_column(None)
+                        .with_error_bar_style_overrides(None),
                 }),
                 stem: None,
             }),
@@ -1888,14 +1890,8 @@ mod tests {
         };
         scatter.point_style_index_column = Some("style".into());
         scatter.point_style_table = Some(vec![
-            DataScatterPointStyleConfig {
-                point_size: Some(0.0),
-                ..Default::default()
-            },
-            DataScatterPointStyleConfig {
-                point_size: Some(10.0),
-                ..Default::default()
-            },
+            DataScatterPointStyleConfig::new().with_point_size(Some(0.0)),
+            DataScatterPointStyleConfig::new().with_point_size(Some(10.0)),
         ]);
 
         // Point 0's table size is zero: a filled marker of radius zero is a
@@ -1924,17 +1920,16 @@ mod tests {
                     v: v.into(),
                     w: None,
                 },
-                style: crate::data_config::VectorStyle {
-                    color: Color::BLACK,
-                    width_px: 4.0,
-                    scale: crate::data_config::VectorScale::Pixels { px_per_unit: 1.0 },
-                    pivot: crate::data_config::VectorPivot::Tail,
-                    head_length_px: 10.0,
-                    head_width_px: 10.0,
-                    min_length_px: 0.0,
-                    color_map: None,
-                    auto_scale: false,
-                },
+                style: crate::data_config::VectorStyle::new()
+                    .with_color(Color::BLACK)
+                    .with_width_px(4.0)
+                    .with_scale(crate::data_config::VectorScale::Pixels { px_per_unit: 1.0 })
+                    .with_pivot(crate::data_config::VectorPivot::Tail)
+                    .with_head_length_px(10.0)
+                    .with_head_width_px(10.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(None)
+                    .with_auto_scale(false),
             }),
         }
     }

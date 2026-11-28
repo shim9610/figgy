@@ -33,7 +33,7 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
     guides: crate::layout::SnapGuides,
 ) -> Result<crate::annotation::AnnotationRaster> {
     let config = chart.config();
-    let Config {
+    let model::internal::fields::ConfigFields {
         // The layer's raster covers the document area, which reads the
         // chart area and the subplots' areas (#414).
         chart_area: _,
@@ -68,7 +68,7 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
         layout_state: _,
         // An interaction option (#440): no raster, no view state.
         snap_to_guides: _,
-    } = config;
+    } = model::internal::fields::config(config);
     // The layer covers the whole document (#414): its overlay is the
     // document's top layer, over every panel, subplots and insets included.
     let area = config.document_area();

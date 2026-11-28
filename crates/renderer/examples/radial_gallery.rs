@@ -102,10 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The gallery's raised look; each case varies the theme before applying
     // it.
     let ceramic = ThemeFamily::Gallery.radial();
-    let matte = RadialTheme {
-        material: Material::Matte,
-        ..ceramic.clone()
-    };
+    let matte = ceramic.clone().with_material(Material::Matte);
     let mut cases = Vec::new();
     for (name, material) in [
         ("matte", Material::Matte),

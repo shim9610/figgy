@@ -103,25 +103,22 @@ fn fixture_with_display(
         y_column: "y".into(),
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::new(0.0, 0.2, 0.7, 0.4),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 0.0,
-                point_style_index_column: Some("index".into()),
-                point_style_table: Some(vec![DataScatterPointStyleConfig {
-                    point_size: Some(9.0),
-                    ..Default::default()
-                }]),
-                point_style_overrides: Some(vec![DataScatterPointStyleOverride {
-                    index: 10,
-                    style: DataScatterPointStyleConfig {
-                        point_size: Some(17.0),
-                        ..Default::default()
-                    },
-                }]),
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::new(0.0, 0.2, 0.7, 0.4))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(0.0)
+                    .with_point_style_index_column(Some("index".into()))
+                    .with_point_style_table(Some(vec![
+                        DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
+                    ]))
+                    .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                        index: 10,
+                        style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
+                    }]))
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,

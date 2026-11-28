@@ -49,16 +49,15 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
         z_column: None,
         render_type: DataRenderType::Ternary(TernarySeries {
             c_column: "cr".into(), // c: the bottom-right corner
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::from_rgb8(40, 90, 200),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 6.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(40, 90, 200))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(6.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None)),
             line: None,
             region: None, // Some(TernaryRegionStyle { .. }) fills the polygons the samples outline
         }),

@@ -141,6 +141,7 @@ pub(crate) fn theme_error(error: renderer::theme::ThemeError) -> JsValue {
             [("series_id", JsValue::from_str(series_id))],
         ),
         ThemeError::SubplotIndex(index) => subplot_index_error(*index),
+        _ => coded_error(&error.to_string(), "theme_error", []),
     }
 }
 

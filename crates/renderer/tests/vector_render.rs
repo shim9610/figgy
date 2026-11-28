@@ -56,17 +56,16 @@ fn bare_chart() -> Chart {
 }
 
 fn style(scale: VectorScale) -> VectorStyle {
-    VectorStyle {
-        color: RED,
-        width_px: 4.0,
-        scale,
-        pivot: VectorPivot::Tail,
-        head_length_px: 10.0,
-        head_width_px: 10.0,
-        min_length_px: 0.0,
-        color_map: None,
-        auto_scale: false,
-    }
+    VectorStyle::new()
+        .with_color(RED)
+        .with_width_px(4.0)
+        .with_scale(scale)
+        .with_pivot(VectorPivot::Tail)
+        .with_head_length_px(10.0)
+        .with_head_width_px(10.0)
+        .with_min_length_px(0.0)
+        .with_color_map(None)
+        .with_auto_scale(false)
 }
 
 fn pixels(px_per_unit: f64) -> VectorStyle {
@@ -873,14 +872,13 @@ fn grid_arrows_draw_over_a_heatmap_and_contour_on_the_same_grid() {
             }),
             contour: Some(ContourConfig {
                 levels: vec![5.0],
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: BLUE,
-                    line_width: 3.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(BLUE)
+                    .with_line_width(3.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
                 per_level_color: None,
                 labels: None,
             }),
@@ -1483,14 +1481,13 @@ fn removing_a_component_column_removes_the_series() {
 
 fn streamline_style(arrows: Option<StreamlineArrows>, color: Option<&str>) -> DataRenderType {
     DataRenderType::Streamlines(StreamlineSeries {
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: RED,
-            line_width: 4.0,
-            fill: None,
-            fill_color: None,
-            interpolation: LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(RED)
+            .with_line_width(4.0)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(LineInterpolation::Linear),
         arrows,
         color_map: color.map(|column| PointColorMap {
             column: column.into(),

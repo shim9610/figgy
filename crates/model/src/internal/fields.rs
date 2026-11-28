@@ -1,0 +1,1062 @@
+//! Exhaustive borrowed views of sealed document structs, for the
+//! renderer's classifications that must name every field (the SSOT
+//! invalidation tables, the GPU style packing). A struct marked
+//! `#[non_exhaustive]` cannot be destructured exhaustively outside this
+//! crate; its view can, so a new field still fails to compile until the
+//! renderer classifies it. Not a host API (#496).
+use crate::color::Color;
+use crate::config::*;
+use crate::data::ColumnId;
+use crate::data_config::*;
+use crate::layer::{AnnotationLayer, LayerRef, OverlayLayer, Subplot};
+use crate::layout::ChartArea;
+use crate::line::LineStylePreset;
+use crate::material::Material;
+
+/// Every field of [`crate::config::Config`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct ConfigFields<'a> {
+    pub chart_area: &'a ChartArea,
+    pub top_x: &'a AxisOptions,
+    pub bottom_x: &'a AxisOptions,
+    pub left_y: &'a AxisOptions,
+    pub right_y: &'a AxisOptions,
+    pub chart_title: &'a ChartTitleOptions,
+    pub grid: &'a GridOptions,
+    pub legend: &'a Legend,
+    pub picked_data: &'a Option<DataSelectionsConfig>,
+    pub colorbar: &'a Option<ColorBarOptions>,
+    pub draw_style: &'a DrawStyle,
+    pub coordinates: &'a crate::coordinates::Coordinates,
+    pub overlays: &'a Vec<OverlayLayer>,
+    pub subplots: &'a Vec<Subplot>,
+    pub active_layer: &'a LayerRef,
+    pub annotations: &'a AnnotationLayer,
+    pub bar_groups: &'a Option<crate::data_config::BarGroups>,
+    pub line_offsets: &'a Option<crate::data_config::LineOffsets>,
+    pub plot_background: &'a Option<crate::color::Color>,
+    pub background: &'a Option<crate::color::Color>,
+    pub layout_state: &'a LayoutState,
+    pub snap_to_guides: &'a Option<bool>,
+}
+
+/// Borrow every field of `value`.
+pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
+    let crate::config::Config {
+        chart_area,
+        top_x,
+        bottom_x,
+        left_y,
+        right_y,
+        chart_title,
+        grid,
+        legend,
+        picked_data,
+        colorbar,
+        draw_style,
+        coordinates,
+        overlays,
+        subplots,
+        active_layer,
+        annotations,
+        bar_groups,
+        line_offsets,
+        plot_background,
+        background,
+        layout_state,
+        snap_to_guides,
+    } = value;
+    ConfigFields {
+        chart_area,
+        top_x,
+        bottom_x,
+        left_y,
+        right_y,
+        chart_title,
+        grid,
+        legend,
+        picked_data,
+        colorbar,
+        draw_style,
+        coordinates,
+        overlays,
+        subplots,
+        active_layer,
+        annotations,
+        bar_groups,
+        line_offsets,
+        plot_background,
+        background,
+        layout_state,
+        snap_to_guides,
+    }
+}
+
+/// Every field of [`crate::config::Config`], mutably borrowed.
+#[derive(Debug)]
+pub struct ConfigFieldsMut<'a> {
+    pub chart_area: &'a mut ChartArea,
+    pub top_x: &'a mut AxisOptions,
+    pub bottom_x: &'a mut AxisOptions,
+    pub left_y: &'a mut AxisOptions,
+    pub right_y: &'a mut AxisOptions,
+    pub chart_title: &'a mut ChartTitleOptions,
+    pub grid: &'a mut GridOptions,
+    pub legend: &'a mut Legend,
+    pub picked_data: &'a mut Option<DataSelectionsConfig>,
+    pub colorbar: &'a mut Option<ColorBarOptions>,
+    pub draw_style: &'a mut DrawStyle,
+    pub coordinates: &'a mut crate::coordinates::Coordinates,
+    pub overlays: &'a mut Vec<OverlayLayer>,
+    pub subplots: &'a mut Vec<Subplot>,
+    pub active_layer: &'a mut LayerRef,
+    pub annotations: &'a mut AnnotationLayer,
+    pub bar_groups: &'a mut Option<crate::data_config::BarGroups>,
+    pub line_offsets: &'a mut Option<crate::data_config::LineOffsets>,
+    pub plot_background: &'a mut Option<crate::color::Color>,
+    pub background: &'a mut Option<crate::color::Color>,
+    pub layout_state: &'a mut LayoutState,
+    pub snap_to_guides: &'a mut Option<bool>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
+    let crate::config::Config {
+        chart_area,
+        top_x,
+        bottom_x,
+        left_y,
+        right_y,
+        chart_title,
+        grid,
+        legend,
+        picked_data,
+        colorbar,
+        draw_style,
+        coordinates,
+        overlays,
+        subplots,
+        active_layer,
+        annotations,
+        bar_groups,
+        line_offsets,
+        plot_background,
+        background,
+        layout_state,
+        snap_to_guides,
+    } = value;
+    ConfigFieldsMut {
+        chart_area,
+        top_x,
+        bottom_x,
+        left_y,
+        right_y,
+        chart_title,
+        grid,
+        legend,
+        picked_data,
+        colorbar,
+        draw_style,
+        coordinates,
+        overlays,
+        subplots,
+        active_layer,
+        annotations,
+        bar_groups,
+        line_offsets,
+        plot_background,
+        background,
+        layout_state,
+        snap_to_guides,
+    }
+}
+
+/// Every field of [`crate::config::AxisOptions`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct AxisOptionsFields<'a> {
+    pub scale: &'a AxisScale,
+    pub min: &'a f64,
+    pub max: &'a f64,
+    pub major_spacing: &'a f64,
+    pub minor_count: &'a usize,
+    pub inverted: &'a bool,
+    pub label_style: &'a LabelStyle,
+    pub tick: &'a TickVisibility,
+    pub title_option: &'a AxisTitleOptions,
+    pub out_margin: &'a f32,
+    pub line_offset: &'a f32,
+    pub line_visible: &'a bool,
+    pub line_color: &'a Color,
+    pub line_width: &'a f32,
+    pub line_style: &'a LineStylePreset,
+    pub major_tick_length: &'a f32,
+    pub minor_tick_length: &'a f32,
+    pub categories: &'a Option<std::sync::Arc<[Category]>>,
+    pub category_window: &'a Option<[f64; 2]>,
+    pub category_groups: &'a Option<CategoryGroups>,
+    pub cross_at: &'a Option<f64>,
+    pub log_ticks: &'a LogTickPolicy,
+    pub breaks: &'a Option<AxisBreaks>,
+    pub unit: &'a Option<AxisUnit>,
+    pub category_bands: &'a Option<CategoryBands>,
+}
+
+/// Borrow every field of `value`.
+pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_> {
+    let crate::config::AxisOptions {
+        scale,
+        min,
+        max,
+        major_spacing,
+        minor_count,
+        inverted,
+        label_style,
+        tick,
+        title_option,
+        out_margin,
+        line_offset,
+        line_visible,
+        line_color,
+        line_width,
+        line_style,
+        major_tick_length,
+        minor_tick_length,
+        categories,
+        category_window,
+        category_groups,
+        cross_at,
+        log_ticks,
+        breaks,
+        unit,
+        category_bands,
+    } = value;
+    AxisOptionsFields {
+        scale,
+        min,
+        max,
+        major_spacing,
+        minor_count,
+        inverted,
+        label_style,
+        tick,
+        title_option,
+        out_margin,
+        line_offset,
+        line_visible,
+        line_color,
+        line_width,
+        line_style,
+        major_tick_length,
+        minor_tick_length,
+        categories,
+        category_window,
+        category_groups,
+        cross_at,
+        log_ticks,
+        breaks,
+        unit,
+        category_bands,
+    }
+}
+
+/// Every field of [`crate::config::AxisOptions`], mutably borrowed.
+#[derive(Debug)]
+pub struct AxisOptionsFieldsMut<'a> {
+    pub scale: &'a mut AxisScale,
+    pub min: &'a mut f64,
+    pub max: &'a mut f64,
+    pub major_spacing: &'a mut f64,
+    pub minor_count: &'a mut usize,
+    pub inverted: &'a mut bool,
+    pub label_style: &'a mut LabelStyle,
+    pub tick: &'a mut TickVisibility,
+    pub title_option: &'a mut AxisTitleOptions,
+    pub out_margin: &'a mut f32,
+    pub line_offset: &'a mut f32,
+    pub line_visible: &'a mut bool,
+    pub line_color: &'a mut Color,
+    pub line_width: &'a mut f32,
+    pub line_style: &'a mut LineStylePreset,
+    pub major_tick_length: &'a mut f32,
+    pub minor_tick_length: &'a mut f32,
+    pub categories: &'a mut Option<std::sync::Arc<[Category]>>,
+    pub category_window: &'a mut Option<[f64; 2]>,
+    pub category_groups: &'a mut Option<CategoryGroups>,
+    pub cross_at: &'a mut Option<f64>,
+    pub log_ticks: &'a mut LogTickPolicy,
+    pub breaks: &'a mut Option<AxisBreaks>,
+    pub unit: &'a mut Option<AxisUnit>,
+    pub category_bands: &'a mut Option<CategoryBands>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFieldsMut<'_> {
+    let crate::config::AxisOptions {
+        scale,
+        min,
+        max,
+        major_spacing,
+        minor_count,
+        inverted,
+        label_style,
+        tick,
+        title_option,
+        out_margin,
+        line_offset,
+        line_visible,
+        line_color,
+        line_width,
+        line_style,
+        major_tick_length,
+        minor_tick_length,
+        categories,
+        category_window,
+        category_groups,
+        cross_at,
+        log_ticks,
+        breaks,
+        unit,
+        category_bands,
+    } = value;
+    AxisOptionsFieldsMut {
+        scale,
+        min,
+        max,
+        major_spacing,
+        minor_count,
+        inverted,
+        label_style,
+        tick,
+        title_option,
+        out_margin,
+        line_offset,
+        line_visible,
+        line_color,
+        line_width,
+        line_style,
+        major_tick_length,
+        minor_tick_length,
+        categories,
+        category_window,
+        category_groups,
+        cross_at,
+        log_ticks,
+        breaks,
+        unit,
+        category_bands,
+    }
+}
+
+/// Every field of [`crate::data_config::DataBarStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataBarStyleConfigFields<'a> {
+    pub fill_color: &'a Color,
+    pub border_color: &'a Color,
+    pub border_width: &'a f32,
+    pub baseline: &'a f64,
+    pub gap_px: &'a f32,
+    pub width_ratio: &'a f32,
+    pub orientation: &'a BarOrientation,
+    pub bar_style_overrides: &'a Option<Vec<DataBarStyleOverride>>,
+}
+
+/// Borrow every field of `value`.
+pub fn data_bar_style_config(
+    value: &crate::data_config::DataBarStyleConfig,
+) -> DataBarStyleConfigFields<'_> {
+    let crate::data_config::DataBarStyleConfig {
+        fill_color,
+        border_color,
+        border_width,
+        baseline,
+        gap_px,
+        width_ratio,
+        orientation,
+        bar_style_overrides,
+    } = value;
+    DataBarStyleConfigFields {
+        fill_color,
+        border_color,
+        border_width,
+        baseline,
+        gap_px,
+        width_ratio,
+        orientation,
+        bar_style_overrides,
+    }
+}
+
+/// Every field of [`crate::data_config::DataBarStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataBarStyleConfigFieldsMut<'a> {
+    pub fill_color: &'a mut Color,
+    pub border_color: &'a mut Color,
+    pub border_width: &'a mut f32,
+    pub baseline: &'a mut f64,
+    pub gap_px: &'a mut f32,
+    pub width_ratio: &'a mut f32,
+    pub orientation: &'a mut BarOrientation,
+    pub bar_style_overrides: &'a mut Option<Vec<DataBarStyleOverride>>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_bar_style_config_mut(
+    value: &mut crate::data_config::DataBarStyleConfig,
+) -> DataBarStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataBarStyleConfig {
+        fill_color,
+        border_color,
+        border_width,
+        baseline,
+        gap_px,
+        width_ratio,
+        orientation,
+        bar_style_overrides,
+    } = value;
+    DataBarStyleConfigFieldsMut {
+        fill_color,
+        border_color,
+        border_width,
+        baseline,
+        gap_px,
+        width_ratio,
+        orientation,
+        bar_style_overrides,
+    }
+}
+
+/// Every field of [`crate::data_config::DataBarBinStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataBarBinStyleConfigFields<'a> {
+    pub fill_color: &'a Option<Color>,
+    pub border_color: &'a Option<Color>,
+    pub border_width: &'a Option<f32>,
+    pub gap_px: &'a Option<f32>,
+    pub width_ratio: &'a Option<f32>,
+}
+
+/// Borrow every field of `value`.
+pub fn data_bar_bin_style_config(
+    value: &crate::data_config::DataBarBinStyleConfig,
+) -> DataBarBinStyleConfigFields<'_> {
+    let crate::data_config::DataBarBinStyleConfig {
+        fill_color,
+        border_color,
+        border_width,
+        gap_px,
+        width_ratio,
+    } = value;
+    DataBarBinStyleConfigFields {
+        fill_color,
+        border_color,
+        border_width,
+        gap_px,
+        width_ratio,
+    }
+}
+
+/// Every field of [`crate::data_config::DataBarBinStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataBarBinStyleConfigFieldsMut<'a> {
+    pub fill_color: &'a mut Option<Color>,
+    pub border_color: &'a mut Option<Color>,
+    pub border_width: &'a mut Option<f32>,
+    pub gap_px: &'a mut Option<f32>,
+    pub width_ratio: &'a mut Option<f32>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_bar_bin_style_config_mut(
+    value: &mut crate::data_config::DataBarBinStyleConfig,
+) -> DataBarBinStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataBarBinStyleConfig {
+        fill_color,
+        border_color,
+        border_width,
+        gap_px,
+        width_ratio,
+    } = value;
+    DataBarBinStyleConfigFieldsMut {
+        fill_color,
+        border_color,
+        border_width,
+        gap_px,
+        width_ratio,
+    }
+}
+
+/// Every field of [`crate::data_config::VectorStyle`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct VectorStyleFields<'a> {
+    pub color: &'a Color,
+    pub width_px: &'a f32,
+    pub scale: &'a VectorScale,
+    pub pivot: &'a VectorPivot,
+    pub head_length_px: &'a f32,
+    pub head_width_px: &'a f32,
+    pub min_length_px: &'a f32,
+    pub color_map: &'a Option<VectorColorMap>,
+    pub auto_scale: &'a bool,
+}
+
+/// Borrow every field of `value`.
+pub fn vector_style(value: &crate::data_config::VectorStyle) -> VectorStyleFields<'_> {
+    let crate::data_config::VectorStyle {
+        color,
+        width_px,
+        scale,
+        pivot,
+        head_length_px,
+        head_width_px,
+        min_length_px,
+        color_map,
+        auto_scale,
+    } = value;
+    VectorStyleFields {
+        color,
+        width_px,
+        scale,
+        pivot,
+        head_length_px,
+        head_width_px,
+        min_length_px,
+        color_map,
+        auto_scale,
+    }
+}
+
+/// Every field of [`crate::data_config::VectorStyle`], mutably borrowed.
+#[derive(Debug)]
+pub struct VectorStyleFieldsMut<'a> {
+    pub color: &'a mut Color,
+    pub width_px: &'a mut f32,
+    pub scale: &'a mut VectorScale,
+    pub pivot: &'a mut VectorPivot,
+    pub head_length_px: &'a mut f32,
+    pub head_width_px: &'a mut f32,
+    pub min_length_px: &'a mut f32,
+    pub color_map: &'a mut Option<VectorColorMap>,
+    pub auto_scale: &'a mut bool,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn vector_style_mut(value: &mut crate::data_config::VectorStyle) -> VectorStyleFieldsMut<'_> {
+    let crate::data_config::VectorStyle {
+        color,
+        width_px,
+        scale,
+        pivot,
+        head_length_px,
+        head_width_px,
+        min_length_px,
+        color_map,
+        auto_scale,
+    } = value;
+    VectorStyleFieldsMut {
+        color,
+        width_px,
+        scale,
+        pivot,
+        head_length_px,
+        head_width_px,
+        min_length_px,
+        color_map,
+        auto_scale,
+    }
+}
+
+/// Every field of [`crate::data_config::DataErrorBarStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataErrorBarStyleConfigFields<'a> {
+    pub error_bar_color: &'a Color,
+    pub error_bar_width: &'a f32,
+    pub error_bar_cap_size: &'a f32,
+    pub cap_width: &'a f32,
+    pub error_bar_style_table: &'a Option<Vec<DataErrorBarPointStyleConfig>>,
+    pub error_bar_style_index_column: &'a Option<ColumnId>,
+    pub error_bar_style_overrides: &'a Option<Vec<DataErrorBarPointStyleOverride>>,
+}
+
+/// Borrow every field of `value`.
+pub fn data_error_bar_style_config(
+    value: &crate::data_config::DataErrorBarStyleConfig,
+) -> DataErrorBarStyleConfigFields<'_> {
+    let crate::data_config::DataErrorBarStyleConfig {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+        error_bar_style_table,
+        error_bar_style_index_column,
+        error_bar_style_overrides,
+    } = value;
+    DataErrorBarStyleConfigFields {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+        error_bar_style_table,
+        error_bar_style_index_column,
+        error_bar_style_overrides,
+    }
+}
+
+/// Every field of [`crate::data_config::DataErrorBarStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataErrorBarStyleConfigFieldsMut<'a> {
+    pub error_bar_color: &'a mut Color,
+    pub error_bar_width: &'a mut f32,
+    pub error_bar_cap_size: &'a mut f32,
+    pub cap_width: &'a mut f32,
+    pub error_bar_style_table: &'a mut Option<Vec<DataErrorBarPointStyleConfig>>,
+    pub error_bar_style_index_column: &'a mut Option<ColumnId>,
+    pub error_bar_style_overrides: &'a mut Option<Vec<DataErrorBarPointStyleOverride>>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_error_bar_style_config_mut(
+    value: &mut crate::data_config::DataErrorBarStyleConfig,
+) -> DataErrorBarStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataErrorBarStyleConfig {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+        error_bar_style_table,
+        error_bar_style_index_column,
+        error_bar_style_overrides,
+    } = value;
+    DataErrorBarStyleConfigFieldsMut {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+        error_bar_style_table,
+        error_bar_style_index_column,
+        error_bar_style_overrides,
+    }
+}
+
+/// Every field of [`crate::data_config::DataLineStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataLineStyleConfigFields<'a> {
+    pub line_style: &'a LineStylePreset,
+    pub line_color: &'a Color,
+    pub line_width: &'a f32,
+    pub fill: &'a Option<LineFill>,
+    pub fill_color: &'a Option<Color>,
+    pub interpolation: &'a LineInterpolation,
+}
+
+/// Borrow every field of `value`.
+pub fn data_line_style_config(
+    value: &crate::data_config::DataLineStyleConfig,
+) -> DataLineStyleConfigFields<'_> {
+    let crate::data_config::DataLineStyleConfig {
+        line_style,
+        line_color,
+        line_width,
+        fill,
+        fill_color,
+        interpolation,
+    } = value;
+    DataLineStyleConfigFields {
+        line_style,
+        line_color,
+        line_width,
+        fill,
+        fill_color,
+        interpolation,
+    }
+}
+
+/// Every field of [`crate::data_config::DataLineStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataLineStyleConfigFieldsMut<'a> {
+    pub line_style: &'a mut LineStylePreset,
+    pub line_color: &'a mut Color,
+    pub line_width: &'a mut f32,
+    pub fill: &'a mut Option<LineFill>,
+    pub fill_color: &'a mut Option<Color>,
+    pub interpolation: &'a mut LineInterpolation,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_line_style_config_mut(
+    value: &mut crate::data_config::DataLineStyleConfig,
+) -> DataLineStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataLineStyleConfig {
+        line_style,
+        line_color,
+        line_width,
+        fill,
+        fill_color,
+        interpolation,
+    } = value;
+    DataLineStyleConfigFieldsMut {
+        line_style,
+        line_color,
+        line_width,
+        fill,
+        fill_color,
+        interpolation,
+    }
+}
+
+/// Every field of [`crate::data_config::DataScatterStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataScatterStyleConfigFields<'a> {
+    pub point_color: &'a Color,
+    pub point_shape: &'a ScatterShape,
+    pub point_size: &'a f32,
+    pub point_style_table: &'a Option<Vec<DataScatterPointStyleConfig>>,
+    pub point_style_index_column: &'a Option<ColumnId>,
+    pub point_style_overrides: &'a Option<Vec<DataScatterPointStyleOverride>>,
+    pub point_color_map: &'a Option<PointColorMap>,
+    pub point_size_map: &'a Option<PointSizeMap>,
+}
+
+/// Borrow every field of `value`.
+pub fn data_scatter_style_config(
+    value: &crate::data_config::DataScatterStyleConfig,
+) -> DataScatterStyleConfigFields<'_> {
+    let crate::data_config::DataScatterStyleConfig {
+        point_color,
+        point_shape,
+        point_size,
+        point_style_table,
+        point_style_index_column,
+        point_style_overrides,
+        point_color_map,
+        point_size_map,
+    } = value;
+    DataScatterStyleConfigFields {
+        point_color,
+        point_shape,
+        point_size,
+        point_style_table,
+        point_style_index_column,
+        point_style_overrides,
+        point_color_map,
+        point_size_map,
+    }
+}
+
+/// Every field of [`crate::data_config::DataScatterStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataScatterStyleConfigFieldsMut<'a> {
+    pub point_color: &'a mut Color,
+    pub point_shape: &'a mut ScatterShape,
+    pub point_size: &'a mut f32,
+    pub point_style_table: &'a mut Option<Vec<DataScatterPointStyleConfig>>,
+    pub point_style_index_column: &'a mut Option<ColumnId>,
+    pub point_style_overrides: &'a mut Option<Vec<DataScatterPointStyleOverride>>,
+    pub point_color_map: &'a mut Option<PointColorMap>,
+    pub point_size_map: &'a mut Option<PointSizeMap>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_scatter_style_config_mut(
+    value: &mut crate::data_config::DataScatterStyleConfig,
+) -> DataScatterStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataScatterStyleConfig {
+        point_color,
+        point_shape,
+        point_size,
+        point_style_table,
+        point_style_index_column,
+        point_style_overrides,
+        point_color_map,
+        point_size_map,
+    } = value;
+    DataScatterStyleConfigFieldsMut {
+        point_color,
+        point_shape,
+        point_size,
+        point_style_table,
+        point_style_index_column,
+        point_style_overrides,
+        point_color_map,
+        point_size_map,
+    }
+}
+
+/// Every field of [`crate::data_config::DataScatterPointStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataScatterPointStyleConfigFields<'a> {
+    pub point_color: &'a Option<Color>,
+    pub point_shape: &'a Option<ScatterShape>,
+    pub point_size: &'a Option<f32>,
+}
+
+/// Borrow every field of `value`.
+pub fn data_scatter_point_style_config(
+    value: &crate::data_config::DataScatterPointStyleConfig,
+) -> DataScatterPointStyleConfigFields<'_> {
+    let crate::data_config::DataScatterPointStyleConfig {
+        point_color,
+        point_shape,
+        point_size,
+    } = value;
+    DataScatterPointStyleConfigFields {
+        point_color,
+        point_shape,
+        point_size,
+    }
+}
+
+/// Every field of [`crate::data_config::DataScatterPointStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataScatterPointStyleConfigFieldsMut<'a> {
+    pub point_color: &'a mut Option<Color>,
+    pub point_shape: &'a mut Option<ScatterShape>,
+    pub point_size: &'a mut Option<f32>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_scatter_point_style_config_mut(
+    value: &mut crate::data_config::DataScatterPointStyleConfig,
+) -> DataScatterPointStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataScatterPointStyleConfig {
+        point_color,
+        point_shape,
+        point_size,
+    } = value;
+    DataScatterPointStyleConfigFieldsMut {
+        point_color,
+        point_shape,
+        point_size,
+    }
+}
+
+/// Every field of [`crate::data_config::DataErrorBarPointStyleConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct DataErrorBarPointStyleConfigFields<'a> {
+    pub error_bar_color: &'a Option<Color>,
+    pub error_bar_width: &'a Option<f32>,
+    pub error_bar_cap_size: &'a Option<f32>,
+    pub cap_width: &'a Option<f32>,
+}
+
+/// Borrow every field of `value`.
+pub fn data_error_bar_point_style_config(
+    value: &crate::data_config::DataErrorBarPointStyleConfig,
+) -> DataErrorBarPointStyleConfigFields<'_> {
+    let crate::data_config::DataErrorBarPointStyleConfig {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+    } = value;
+    DataErrorBarPointStyleConfigFields {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+    }
+}
+
+/// Every field of [`crate::data_config::DataErrorBarPointStyleConfig`], mutably borrowed.
+#[derive(Debug)]
+pub struct DataErrorBarPointStyleConfigFieldsMut<'a> {
+    pub error_bar_color: &'a mut Option<Color>,
+    pub error_bar_width: &'a mut Option<f32>,
+    pub error_bar_cap_size: &'a mut Option<f32>,
+    pub cap_width: &'a mut Option<f32>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn data_error_bar_point_style_config_mut(
+    value: &mut crate::data_config::DataErrorBarPointStyleConfig,
+) -> DataErrorBarPointStyleConfigFieldsMut<'_> {
+    let crate::data_config::DataErrorBarPointStyleConfig {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+    } = value;
+    DataErrorBarPointStyleConfigFieldsMut {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+    }
+}
+
+/// Every field of [`crate::data_config::BoxPlotStyle`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct BoxPlotStyleFields<'a> {
+    pub material: &'a Material,
+    pub corner_radius: &'a f32,
+    pub outline: &'a bool,
+    pub outline_width: &'a f32,
+    pub outline_color: &'a Color,
+    pub median_width: &'a f32,
+    pub median_color: &'a Color,
+    pub whisker_width: &'a f32,
+    pub whisker_color: &'a Color,
+    pub caps: &'a bool,
+    pub cap_ratio: &'a f32,
+    pub notched: &'a bool,
+    pub notch_depth: &'a f32,
+    pub show_mean: &'a bool,
+    pub mean_size: &'a f32,
+    pub mean_color: &'a Color,
+    pub show_outliers: &'a bool,
+    pub outlier_size: &'a f32,
+    pub outlier_color: &'a Color,
+    pub outlier_shape: &'a BoxOutlierShape,
+    pub outlier_filled: &'a bool,
+    pub texture_strength: &'a f32,
+    pub texture_scale: &'a f32,
+    pub gloss: &'a f32,
+    pub emphasis_brightness: &'a f32,
+}
+
+/// Borrow every field of `value`.
+pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleFields<'_> {
+    let crate::data_config::BoxPlotStyle {
+        material,
+        corner_radius,
+        outline,
+        outline_width,
+        outline_color,
+        median_width,
+        median_color,
+        whisker_width,
+        whisker_color,
+        caps,
+        cap_ratio,
+        notched,
+        notch_depth,
+        show_mean,
+        mean_size,
+        mean_color,
+        show_outliers,
+        outlier_size,
+        outlier_color,
+        outlier_shape,
+        outlier_filled,
+        texture_strength,
+        texture_scale,
+        gloss,
+        emphasis_brightness,
+    } = value;
+    BoxPlotStyleFields {
+        material,
+        corner_radius,
+        outline,
+        outline_width,
+        outline_color,
+        median_width,
+        median_color,
+        whisker_width,
+        whisker_color,
+        caps,
+        cap_ratio,
+        notched,
+        notch_depth,
+        show_mean,
+        mean_size,
+        mean_color,
+        show_outliers,
+        outlier_size,
+        outlier_color,
+        outlier_shape,
+        outlier_filled,
+        texture_strength,
+        texture_scale,
+        gloss,
+        emphasis_brightness,
+    }
+}
+
+/// Every field of [`crate::data_config::BoxPlotStyle`], mutably borrowed.
+#[derive(Debug)]
+pub struct BoxPlotStyleFieldsMut<'a> {
+    pub material: &'a mut Material,
+    pub corner_radius: &'a mut f32,
+    pub outline: &'a mut bool,
+    pub outline_width: &'a mut f32,
+    pub outline_color: &'a mut Color,
+    pub median_width: &'a mut f32,
+    pub median_color: &'a mut Color,
+    pub whisker_width: &'a mut f32,
+    pub whisker_color: &'a mut Color,
+    pub caps: &'a mut bool,
+    pub cap_ratio: &'a mut f32,
+    pub notched: &'a mut bool,
+    pub notch_depth: &'a mut f32,
+    pub show_mean: &'a mut bool,
+    pub mean_size: &'a mut f32,
+    pub mean_color: &'a mut Color,
+    pub show_outliers: &'a mut bool,
+    pub outlier_size: &'a mut f32,
+    pub outlier_color: &'a mut Color,
+    pub outlier_shape: &'a mut BoxOutlierShape,
+    pub outlier_filled: &'a mut bool,
+    pub texture_strength: &'a mut f32,
+    pub texture_scale: &'a mut f32,
+    pub gloss: &'a mut f32,
+    pub emphasis_brightness: &'a mut f32,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn box_plot_style_mut(
+    value: &mut crate::data_config::BoxPlotStyle,
+) -> BoxPlotStyleFieldsMut<'_> {
+    let crate::data_config::BoxPlotStyle {
+        material,
+        corner_radius,
+        outline,
+        outline_width,
+        outline_color,
+        median_width,
+        median_color,
+        whisker_width,
+        whisker_color,
+        caps,
+        cap_ratio,
+        notched,
+        notch_depth,
+        show_mean,
+        mean_size,
+        mean_color,
+        show_outliers,
+        outlier_size,
+        outlier_color,
+        outlier_shape,
+        outlier_filled,
+        texture_strength,
+        texture_scale,
+        gloss,
+        emphasis_brightness,
+    } = value;
+    BoxPlotStyleFieldsMut {
+        material,
+        corner_radius,
+        outline,
+        outline_width,
+        outline_color,
+        median_width,
+        median_color,
+        whisker_width,
+        whisker_color,
+        caps,
+        cap_ratio,
+        notched,
+        notch_depth,
+        show_mean,
+        mean_size,
+        mean_color,
+        show_outliers,
+        outlier_size,
+        outlier_color,
+        outlier_shape,
+        outlier_filled,
+        texture_strength,
+        texture_scale,
+        gloss,
+        emphasis_brightness,
+    }
+}

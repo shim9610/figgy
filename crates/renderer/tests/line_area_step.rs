@@ -67,14 +67,13 @@ fn line(
     fill_color: Option<Color>,
     interpolation: LineInterpolation,
 ) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: RED,
-        line_width: 2.0,
-        fill,
-        fill_color,
-        interpolation,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(RED)
+        .with_line_width(2.0)
+        .with_fill(fill)
+        .with_fill_color(fill_color)
+        .with_interpolation(interpolation)
 }
 
 fn series(id: &str, x: &str, y: &str, line: DataLineStyleConfig) -> SeriesConfig {
@@ -285,10 +284,7 @@ fn fill_between_two_series_follows_the_referenced_series() {
             "lower",
             "fb_x",
             "fb_lo",
-            DataLineStyleConfig {
-                line_color: BLUE,
-                ..line(None, None, LineInterpolation::Linear)
-            },
+            (line(None, None, LineInterpolation::Linear)).with_line_color(BLUE),
         ),
         filled(
             "upper",
@@ -433,10 +429,7 @@ fn fill_breaks_where_the_line_breaks() {
                 "lo",
                 "gap_x",
                 "gap_lo",
-                DataLineStyleConfig {
-                    line_color: BLUE,
-                    ..line(None, None, LineInterpolation::Linear)
-                },
+                (line(None, None, LineInterpolation::Linear)).with_line_color(BLUE),
             ),
             filled("gap", "gap_x", "gap_y", fill.clone(), GREEN),
         ];
@@ -1089,10 +1082,7 @@ fn dashed_step_lines_keep_their_pattern_along_the_stepped_path() {
                 "step",
                 "ds_x",
                 "ds_y",
-                DataLineStyleConfig {
-                    line_style: style,
-                    ..line(None, None, mode)
-                },
+                (line(None, None, mode)).with_line_style(style),
             )];
             r.export_rgba(
                 renderer::ExportSource::chart(&chart, &series),

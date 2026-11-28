@@ -110,26 +110,26 @@ fn parity_with_samples(
     let mut chart = Chart::new(config);
     chart.set_x_range(base, base + 1.0);
     chart.set_y_range(if hilo { 0.1 } else { 0.0 }, 1.0);
-    let line = DataLineStyleConfig {
-        line_width: 2.5,
-        line_color: Color::new(0.2, 0.6, 0.8, 0.45),
-        line_style,
-        fill: None,
-        fill_color: None,
-        interpolation: crate::data_config::LineInterpolation::Linear,
-    };
+    let line = DataLineStyleConfig::new()
+        .with_line_width(2.5)
+        .with_line_color(Color::new(0.2, 0.6, 0.8, 0.45))
+        .with_line_style(line_style)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(crate::data_config::LineInterpolation::Linear);
     let render_type = if matches!(chart.config().draw_style, DrawStyle::Constellation(_)) {
         DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(crate::data_config::DataScatterStyleConfig {
-                point_size: 4.0,
-                point_color: Color::new(0.8, 0.3, 0.2, 0.65),
-                point_shape: crate::data_config::ScatterShape::CircleFilled,
-                point_style_index_column: None,
-                point_style_table: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                crate::data_config::DataScatterStyleConfig::new()
+                    .with_point_size(4.0)
+                    .with_point_color(Color::new(0.8, 0.3, 0.2, 0.65))
+                    .with_point_shape(crate::data_config::ScatterShape::CircleFilled)
+                    .with_point_style_index_column(None)
+                    .with_point_style_table(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: Some(line),
             errors: None,
             stem: None,

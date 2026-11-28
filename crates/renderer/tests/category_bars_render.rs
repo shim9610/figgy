@@ -22,8 +22,7 @@ use test_gpu::shared_device;
 
 use renderer::config::Category;
 use renderer::data_config::{
-    BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarOverride, CategoryBarStyle,
-    CategoryBarTarget,
+    BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarOverride, CategoryBarTarget,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
@@ -444,11 +443,11 @@ fn overrides_and_materials_restyle_only_their_bars() {
         vec![CategoryBarOverride {
             target: CategoryBarTarget::new("a", "two"),
             color: None,
-            style: Some(CategoryBarStyle {
-                material: Material::Paper,
-                corner_radius: 8.0,
-                ..flat_style()
-            }),
+            style: Some(
+                flat_style()
+                    .with_material(Material::Paper)
+                    .with_corner_radius(8.0),
+            ),
             labels: None,
             label_format: None,
         }],
@@ -491,10 +490,7 @@ fn the_selection_outline_traces_an_overridden_bar() {
             vec![CategoryBarOverride {
                 target: CategoryBarTarget::new("b", "two"),
                 color: Some(GREEN),
-                style: Some(CategoryBarStyle {
-                    corner_radius: 10.0,
-                    ..flat_style()
-                }),
+                style: Some(flat_style().with_corner_radius(10.0)),
                 labels: None,
                 label_format: None,
             }],

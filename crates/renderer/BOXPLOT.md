@@ -169,11 +169,9 @@ the `Option` to inherit again.
 let target = BoxPlotTarget::new("control", "response");
 let mut individual = BoxPlotOverride::new(target.clone());
 individual.color = Some(Color::from_rgb8(42, 168, 162));
-individual.style = Some(BoxPlotStyle {
-    material: Material::Matte,
-    outline: false,
-    ..style.clone()
-});
+individual.style = Some(style.clone()
+    .with_material(Material::Matte)
+    .with_outline(false));
 // Replace an existing override with the same target instead of adding a duplicate.
 overrides.retain(|o| o.target != target);
 overrides.push(individual);
@@ -230,11 +228,9 @@ let violin = Violin {
 let points = BoxPoints {
     positions: "sample.category".into(),
     values: "sample.value".into(),
-    style: BoxPointsStyle {
-        offset: -0.5,
-        jitter: 0.35,
-        ..BoxPointsStyle::default()
-    },
+    style: BoxPointsStyle::new()
+        .with_offset(-0.5)
+        .with_jitter(0.35),
 };
 # let _ = (violin, points);
 ```

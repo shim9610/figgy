@@ -139,14 +139,13 @@ async fn real_prewarm_reuses_pipelines_and_draws_contour_labels() {
             fill: None,
             contour: Some(ContourConfig {
                 levels: vec![0.8, 1.6, 2.4],
-                line: DataLineStyleConfig {
-                    line_style: renderer::line::LineStylePreset::Solid,
-                    line_color: Color::new(0., 0.2, 0.8, 1.),
-                    line_width: 2.,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(renderer::line::LineStylePreset::Solid)
+                    .with_line_color(Color::new(0., 0.2, 0.8, 1.))
+                    .with_line_width(2.)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: None,
                 labels: Some(ContourLabelConfig {
                     visible: true,

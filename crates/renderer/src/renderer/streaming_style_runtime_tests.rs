@@ -77,58 +77,49 @@ fn styles() -> [DrawStyle; 3] {
 }
 
 fn scatter(color: Color) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: color,
-        point_shape: ScatterShape::DiamondFilled,
-        point_size: 9.0,
-        point_style_index_column: Some("index".into()),
-        point_style_table: Some(vec![DataScatterPointStyleConfig {
-            point_color: Some(Color::new(0.0, 1.0, 0.0, 1.0)),
-            point_size: Some(23.0),
-            point_shape: Some(ScatterShape::SquareFilled),
-        }]),
-        point_style_overrides: Some(vec![
+    DataScatterStyleConfig::new()
+        .with_point_color(color)
+        .with_point_shape(ScatterShape::DiamondFilled)
+        .with_point_size(9.0)
+        .with_point_style_index_column(Some("index".into()))
+        .with_point_style_table(Some(vec![
+            DataScatterPointStyleConfig::new()
+                .with_point_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+                .with_point_size(Some(23.0))
+                .with_point_shape(Some(ScatterShape::SquareFilled)),
+        ]))
+        .with_point_style_overrides(Some(vec![
             DataScatterPointStyleOverride {
                 index: 7,
-                style: DataScatterPointStyleConfig {
-                    point_size: Some(0.0),
-                    ..Default::default()
-                },
+                style: DataScatterPointStyleConfig::new().with_point_size(Some(0.0)),
             },
             DataScatterPointStyleOverride {
                 index: 15,
-                style: DataScatterPointStyleConfig {
-                    point_size: Some(31.0),
-                    ..Default::default()
-                },
+                style: DataScatterPointStyleConfig::new().with_point_size(Some(31.0)),
             },
-        ]),
-        point_color_map: None,
-        point_size_map: None,
-    }
+        ]))
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn error_style(color: Color) -> DataErrorBarStyleConfig {
-    DataErrorBarStyleConfig {
-        error_bar_color: color,
-        error_bar_width: 2.5,
-        error_bar_cap_size: 8.0,
-        cap_width: 2.0,
-        error_bar_style_index_column: Some("index".into()),
-        error_bar_style_table: Some(vec![DataErrorBarPointStyleConfig {
-            error_bar_color: Some(Color::new(1.0, 0.0, 1.0, 1.0)),
-            error_bar_width: Some(9.0),
-            error_bar_cap_size: Some(23.0),
-            cap_width: Some(7.0),
-        }]),
-        error_bar_style_overrides: Some(vec![DataErrorBarPointStyleOverride {
+    DataErrorBarStyleConfig::new()
+        .with_error_bar_color(color)
+        .with_error_bar_width(2.5)
+        .with_error_bar_cap_size(8.0)
+        .with_cap_width(2.0)
+        .with_error_bar_style_index_column(Some("index".into()))
+        .with_error_bar_style_table(Some(vec![
+            DataErrorBarPointStyleConfig::new()
+                .with_error_bar_color(Some(Color::new(1.0, 0.0, 1.0, 1.0)))
+                .with_error_bar_width(Some(9.0))
+                .with_error_bar_cap_size(Some(23.0))
+                .with_cap_width(Some(7.0)),
+        ]))
+        .with_error_bar_style_overrides(Some(vec![DataErrorBarPointStyleOverride {
             index: 12,
-            style: DataErrorBarPointStyleConfig {
-                error_bar_width: Some(0.0),
-                ..Default::default()
-            },
-        }]),
-    }
+            style: DataErrorBarPointStyleConfig::new().with_error_bar_width(Some(0.0)),
+        }]))
 }
 
 fn remap_resident(series: &mut SeriesConfig, remove_maps: bool) {
@@ -1192,14 +1183,17 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                         series.render_type = if mode == 2 {
                             DataRenderType::Xy(crate::data_config::XySeries {
                                 scatter: Some(scatter(color)),
-                                line: Some(DataLineStyleConfig {
-                                    line_color: color,
-                                    line_width: 2.5,
-                                    line_style: LineStylePreset::Solid,
-                                    fill: None,
-                                    fill_color: None,
-                                    interpolation: crate::data_config::LineInterpolation::Linear,
-                                }),
+                                line: Some(
+                                    DataLineStyleConfig::new()
+                                        .with_line_color(color)
+                                        .with_line_width(2.5)
+                                        .with_line_style(LineStylePreset::Solid)
+                                        .with_fill(None)
+                                        .with_fill_color(None)
+                                        .with_interpolation(
+                                            crate::data_config::LineInterpolation::Linear,
+                                        ),
+                                ),
                                 errors: None,
                                 stem: None,
                             })
@@ -1388,14 +1382,13 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
                 };
                 let contour = ContourConfig {
                     levels: vec![0.5],
-                    line: DataLineStyleConfig {
-                        line_color: Color::BLACK,
-                        line_width: 2.0,
-                        line_style: LineStylePreset::Solid,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: crate::data_config::LineInterpolation::Linear,
-                    },
+                    line: DataLineStyleConfig::new()
+                        .with_line_color(Color::BLACK)
+                        .with_line_width(2.0)
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
                     per_level_color: None,
                     labels: None,
                 };
@@ -1519,14 +1512,15 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
                     point.point_style_overrides = None;
                     point
                 }),
-                line: Some(DataLineStyleConfig {
-                    line_color: Color::BLACK,
-                    line_width: 2.0,
-                    line_style: dash,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: crate::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    DataLineStyleConfig::new()
+                        .with_line_color(Color::BLACK)
+                        .with_line_width(2.0)
+                        .with_line_style(dash)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             });

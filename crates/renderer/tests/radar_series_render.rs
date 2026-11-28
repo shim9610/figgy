@@ -107,12 +107,10 @@ fn up_clockwise() -> PolarOptions {
 
 /// An opaque outline, an opaque fill and no marker.
 fn outline_and_fill() -> RadarSeriesStyle {
-    RadarSeriesStyle {
-        line_width_px: Some(3.0),
-        fill: Some(GREEN),
-        marker: Some(RadarMarker::None),
-        ..Default::default()
-    }
+    RadarSeriesStyle::new()
+        .with_line_width_px(Some(3.0))
+        .with_fill(Some(GREEN))
+        .with_marker(Some(RadarMarker::None))
 }
 
 fn radar(id: &str, values: &str, color: Color, style: RadarSeriesStyle) -> SeriesConfig {
@@ -235,12 +233,10 @@ fn the_first_category_follows_the_zero_angle_and_the_direction() {
         "one",
         "one",
         RED,
-        RadarSeriesStyle {
-            fill: Some(CLEAR),
-            marker: Some(RadarMarker::Circle),
-            marker_size_px: Some(10.0),
-            ..outline_and_fill()
-        },
+        outline_and_fill()
+            .with_fill(Some(CLEAR))
+            .with_marker(Some(RadarMarker::Circle))
+            .with_marker_size_px(Some(10.0)),
     )];
     for polar in [
         up_clockwise(),
@@ -340,13 +336,11 @@ fn several_series_draw_in_order_with_their_own_look() {
             "two",
             "two",
             BLUE,
-            RadarSeriesStyle {
-                line_width_px: Some(2.0),
-                fill: Some(CLEAR),
-                marker: Some(RadarMarker::Square),
-                marker_size_px: Some(10.0),
-                ..Default::default()
-            },
+            RadarSeriesStyle::new()
+                .with_line_width_px(Some(2.0))
+                .with_fill(Some(CLEAR))
+                .with_marker(Some(RadarMarker::Square))
+                .with_marker_size_px(Some(10.0)),
         ),
     ];
     for scale in [1.0, 2.0] {
@@ -536,12 +530,10 @@ fn a_picked_vertex_takes_the_picked_ring() {
         "one",
         "one",
         RED,
-        RadarSeriesStyle {
-            fill: Some(CLEAR),
-            marker: Some(RadarMarker::Circle),
-            marker_size_px: Some(8.0),
-            ..outline_and_fill()
-        },
+        outline_and_fill()
+            .with_fill(Some(CLEAR))
+            .with_marker(Some(RadarMarker::Circle))
+            .with_marker_size_px(Some(8.0)),
     )];
     let plain = export(&mut r, &chart, &series, 1.0);
     chart.config_mut().picked_data = Some(DataSelectionsConfig {
@@ -802,11 +794,9 @@ fn every_radar_edit_redraws_like_a_fresh_renderer() {
             "one",
             "one",
             RED,
-            RadarSeriesStyle {
-                marker: Some(RadarMarker::Circle),
-                marker_size_px: Some(8.0),
-                ..outline_and_fill()
-            },
+            outline_and_fill()
+                .with_marker(Some(RadarMarker::Circle))
+                .with_marker_size_px(Some(8.0)),
         ),
         radar("two", "two", BLUE, RadarSeriesStyle::default()),
     ];
@@ -1025,23 +1015,23 @@ fn labelled_radar_documents() -> Vec<renderer::RadarChart> {
     let release = |id: &str, values: Vec<f64>, color: Color| {
         renderer::radar::RadarSeries::new(id, id, values, color)
     };
-    let two = renderer::RadarChart {
-        categories: ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
-            .into_iter()
-            .map(|s| renderer::Category::new(s.to_lowercase(), s))
-            .collect(),
-        series: vec![
+    let two = renderer::RadarChart::new()
+        .with_categories(
+            ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
+                .into_iter()
+                .map(|s| renderer::Category::new(s.to_lowercase(), s))
+                .collect(),
+        )
+        .with_series(vec![
             release("v1", vec![6., 8., 4., 5., 7., 6.5], BLUE),
             release("v2", vec![8., 7., 6., 8., 9., 7.], RED),
-        ],
-        font_size: 18.,
-        labels: RadarLabels::Values,
-        value_suffix: " pt".into(),
-        label_decimals: 0,
-        value_range: Some([0.0, 10.0]),
-        ring_spacing: Some(2.0),
-        ..Default::default()
-    };
+        ])
+        .with_font_size(18.)
+        .with_labels(RadarLabels::Values)
+        .with_value_suffix(" pt".into())
+        .with_label_decimals(0)
+        .with_value_range(Some([0.0, 10.0]))
+        .with_ring_spacing(Some(2.0));
     let mut three = two.clone();
     three
         .series
@@ -1240,12 +1230,10 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
         "many",
         "many",
         RED,
-        RadarSeriesStyle {
-            fill: Some(CLEAR),
-            marker: Some(RadarMarker::Circle),
-            marker_size_px: Some(6.0),
-            ..outline_and_fill()
-        },
+        outline_and_fill()
+            .with_fill(Some(CLEAR))
+            .with_marker(Some(RadarMarker::Circle))
+            .with_marker_size_px(Some(6.0)),
     );
     if let DataRenderType::Radar(RadarPolygonSeries { labels, .. }) = &mut series.render_type {
         labels.text = (0..N).map(|i| format!("{i}")).collect();
@@ -1331,13 +1319,11 @@ fn twenty_radar_series_draw_pick_and_highlight() {
     .expect("renderer init");
     r.add_column("cat", &col(vec![0.0, 1.0, 2.0, 3.0, 4.0]))
         .unwrap();
-    let style = RadarSeriesStyle {
-        line_width_px: Some(2.0),
-        fill: Some(CLEAR),
-        marker: Some(RadarMarker::Circle),
-        marker_size_px: Some(4.0),
-        ..Default::default()
-    };
+    let style = RadarSeriesStyle::new()
+        .with_line_width_px(Some(2.0))
+        .with_fill(Some(CLEAR))
+        .with_marker(Some(RadarMarker::Circle))
+        .with_marker_size_px(Some(4.0));
     let mut series = Vec::new();
     for k in 0..M {
         let id = format!("s{k}");

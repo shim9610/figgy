@@ -420,10 +420,7 @@ fn timeline(r: &mut Renderer, out: &Path) -> Result {
     }));
 
     let mut chart = Chart::sized(1200, 640).with_title("Release plan");
-    *chart.config_mut() = renderer::Config {
-        chart_area: chart.config().chart_area.clone(),
-        ..config
-    };
+    *chart.config_mut() = config.with_chart_area(chart.config().chart_area.clone());
     chart.set_x_range(T0 - 2.0 * DAY, T0 + 74.0 * DAY);
     chart = chart.with_title("Release plan");
     let mut bars = SeriesConfig::timeline_bars("tasks", "tl-row", "tl-start", "tl-end")

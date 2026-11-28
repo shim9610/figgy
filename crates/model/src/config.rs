@@ -442,6 +442,7 @@ impl ColorBarOptions {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Config {
     pub chart_area: ChartArea,
     pub top_x: AxisOptions,
@@ -602,6 +603,150 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub snap_to_guides: Option<bool>,
+}
+
+impl Config {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `Config::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::host_config()
+    }
+
+    /// Sets [`Self::chart_area`], for chained construction.
+    pub fn with_chart_area(mut self, chart_area: ChartArea) -> Self {
+        self.chart_area = chart_area;
+        self
+    }
+
+    /// Sets [`Self::top_x`], for chained construction.
+    pub fn with_top_x(mut self, top_x: AxisOptions) -> Self {
+        self.top_x = top_x;
+        self
+    }
+
+    /// Sets [`Self::bottom_x`], for chained construction.
+    pub fn with_bottom_x(mut self, bottom_x: AxisOptions) -> Self {
+        self.bottom_x = bottom_x;
+        self
+    }
+
+    /// Sets [`Self::left_y`], for chained construction.
+    pub fn with_left_y(mut self, left_y: AxisOptions) -> Self {
+        self.left_y = left_y;
+        self
+    }
+
+    /// Sets [`Self::right_y`], for chained construction.
+    pub fn with_right_y(mut self, right_y: AxisOptions) -> Self {
+        self.right_y = right_y;
+        self
+    }
+
+    /// Sets [`Self::chart_title`], for chained construction.
+    pub fn with_chart_title(mut self, chart_title: ChartTitleOptions) -> Self {
+        self.chart_title = chart_title;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: GridOptions) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: Legend) -> Self {
+        self.legend = legend;
+        self
+    }
+
+    /// Sets [`Self::picked_data`], for chained construction.
+    pub fn with_picked_data(mut self, picked_data: Option<DataSelectionsConfig>) -> Self {
+        self.picked_data = picked_data;
+        self
+    }
+
+    /// Sets [`Self::colorbar`], for chained construction.
+    pub fn with_colorbar(mut self, colorbar: Option<ColorBarOptions>) -> Self {
+        self.colorbar = colorbar;
+        self
+    }
+
+    /// Sets [`Self::draw_style`], for chained construction.
+    pub fn with_draw_style(mut self, draw_style: DrawStyle) -> Self {
+        self.draw_style = draw_style;
+        self
+    }
+
+    /// Sets [`Self::coordinates`], for chained construction.
+    pub fn with_coordinates(mut self, coordinates: crate::coordinates::Coordinates) -> Self {
+        self.coordinates = coordinates;
+        self
+    }
+
+    /// Sets [`Self::overlays`], for chained construction.
+    pub fn with_overlays(mut self, overlays: Vec<OverlayLayer>) -> Self {
+        self.overlays = overlays;
+        self
+    }
+
+    /// Sets [`Self::subplots`], for chained construction.
+    pub fn with_subplots(mut self, subplots: Vec<Subplot>) -> Self {
+        self.subplots = subplots;
+        self
+    }
+
+    /// Sets [`Self::active_layer`], for chained construction.
+    pub fn with_active_layer(mut self, active_layer: LayerRef) -> Self {
+        self.active_layer = active_layer;
+        self
+    }
+
+    /// Sets [`Self::annotations`], for chained construction.
+    pub fn with_annotations(mut self, annotations: AnnotationLayer) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Sets [`Self::bar_groups`], for chained construction.
+    pub fn with_bar_groups(mut self, bar_groups: Option<crate::data_config::BarGroups>) -> Self {
+        self.bar_groups = bar_groups;
+        self
+    }
+
+    /// Sets [`Self::line_offsets`], for chained construction.
+    pub fn with_line_offsets(
+        mut self,
+        line_offsets: Option<crate::data_config::LineOffsets>,
+    ) -> Self {
+        self.line_offsets = line_offsets;
+        self
+    }
+
+    /// Sets [`Self::plot_background`], for chained construction.
+    pub fn with_plot_background(mut self, plot_background: Option<crate::color::Color>) -> Self {
+        self.plot_background = plot_background;
+        self
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Option<crate::color::Color>) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Sets [`Self::layout_state`], for chained construction.
+    pub fn with_layout_state(mut self, layout_state: LayoutState) -> Self {
+        self.layout_state = layout_state;
+        self
+    }
+
+    /// Sets [`Self::snap_to_guides`], for chained construction.
+    pub fn with_snap_to_guides(mut self, snap_to_guides: Option<bool>) -> Self {
+        self.snap_to_guides = snap_to_guides;
+        self
+    }
 }
 
 /// Who owns a chart's layout: the margins, axis bands, title band and

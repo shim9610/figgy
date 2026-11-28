@@ -155,14 +155,13 @@ fn automatic_series(levels: Vec<f64>) -> SeriesConfig {
             fill: None,
             contour: Some(ContourConfig {
                 levels,
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: transparent,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(transparent)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: Some(vec![transparent; count]),
                 labels: Some(ContourLabelConfig {
                     visible: true,

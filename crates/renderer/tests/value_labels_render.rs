@@ -193,12 +193,10 @@ fn bars(
         z_column: None,
         render_type: DataRenderType::CategoryBars(CategoryBarSeries {
             color,
-            style: CategoryBarStyle {
-                material: Material::Flat,
-                corner_radius: 0.0,
-                outline: false,
-                ..CategoryBarStyle::default()
-            },
+            style: CategoryBarStyle::new()
+                .with_material(Material::Flat)
+                .with_corner_radius(0.0)
+                .with_outline(false),
             labels: CategoryBarSeriesLabels {
                 placement,
                 text: text.iter().map(|t| t.to_string()).collect(),
@@ -605,11 +603,9 @@ fn box_chart(direction: CategoryBarDirection) -> Chart {
 }
 
 fn boxes(direction: CategoryBarDirection, text: &[&str]) -> SeriesConfig {
-    let style = BoxPlotStyle {
-        material: Material::Flat,
-        outline: false,
-        ..BoxPlotStyle::default()
-    };
+    let style = BoxPlotStyle::new()
+        .with_material(Material::Flat)
+        .with_outline(false);
     let _ = direction;
     SeriesConfig {
         series_id: "box".into(),
@@ -797,17 +793,15 @@ fn radar_series(id: &str, column: &str, values: &[f64], placement: RadarLabels) 
         z_column: None,
         render_type: DataRenderType::Radar(RadarPolygonSeries {
             color: RED,
-            style: RadarSeriesStyle {
-                line_width_px: Some(2.0),
-                fill: Some(Color {
+            style: RadarSeriesStyle::new()
+                .with_line_width_px(Some(2.0))
+                .with_fill(Some(Color {
                     r: 0.0,
                     g: 0.0,
                     b: 0.0,
                     a: 0.0,
-                }),
-                marker: Some(RadarMarker::None),
-                ..Default::default()
-            },
+                }))
+                .with_marker(Some(RadarMarker::None)),
             labels: RadarSeriesLabels {
                 placement,
                 text: values.iter().map(|v| format!("{v}")).collect(),

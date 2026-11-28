@@ -189,14 +189,13 @@ let mut cfg = SeriesConfig {
     series_id: "sin".into(), label: None,
     source_id: None,
     x_column: "x".into(), y_column: "y".into(), z_column: None,
-    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: Color::from_rgb8(20, 110, 230),
-            line_width: 2.0,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        }), errors: None, stem: None }),
+    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 110, 230))
+        .with_line_width(2.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
 };
 // A chart starts at a 0..1 placeholder range: fit every axis the series use
 // to the registered columns (5% padding). For one axis or another padding,
@@ -1464,14 +1463,13 @@ let mut cfg = SeriesConfig {
     series_id: "sin".into(), label: None,
     source_id: None,
     x_column: "x".into(), y_column: "y".into(), z_column: None,
-    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: Color::from_rgb8(20, 110, 230),
-            line_width: 2.0,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        }), errors: None, stem: None }),
+    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 110, 230))
+        .with_line_width(2.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
 };
 // 새 차트의 범위는 0..1 자리표시자다. 시리즈가 쓰는 모든 축을 등록된 컬럼에 맞춘다(여백 5%).
 // 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(renderer.pool(), "x", 0.02)` 계열을 쓴다.

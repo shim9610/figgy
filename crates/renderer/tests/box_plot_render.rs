@@ -131,26 +131,24 @@ fn renderer() -> Renderer {
 }
 
 fn flat_style() -> BoxPlotStyle {
-    BoxPlotStyle {
-        material: Material::Flat,
-        corner_radius: 0.0,
-        outline: false,
-        median_width: 2.0,
-        median_color: GREEN,
-        whisker_width: 2.0,
-        whisker_color: YELLOW,
-        caps: true,
-        cap_ratio: 0.5,
-        notched: false,
-        show_mean: true,
-        mean_size: 8.0,
-        mean_color: CYAN,
-        show_outliers: true,
-        outlier_size: 8.0,
-        outlier_color: ORANGE,
-        outlier_filled: true,
-        ..BoxPlotStyle::default()
-    }
+    BoxPlotStyle::new()
+        .with_material(Material::Flat)
+        .with_corner_radius(0.0)
+        .with_outline(false)
+        .with_median_width(2.0)
+        .with_median_color(GREEN)
+        .with_whisker_width(2.0)
+        .with_whisker_color(YELLOW)
+        .with_caps(true)
+        .with_cap_ratio(0.5)
+        .with_notched(false)
+        .with_show_mean(true)
+        .with_mean_size(8.0)
+        .with_mean_color(CYAN)
+        .with_show_outliers(true)
+        .with_outlier_size(8.0)
+        .with_outlier_color(ORANGE)
+        .with_outlier_filled(true)
 }
 
 fn boxes(id: &str, color: Color) -> SeriesConfig {
@@ -534,11 +532,7 @@ fn overrides_and_materials_restyle_only_their_box() {
     // A style override: its median is magenta and its body Matte.
     let mut styled = plain.clone();
     let mut o = BoxPlotOverride::new(BoxPlotTarget::new("a", "two"));
-    o.style = Some(BoxPlotStyle {
-        median_color: MAGENTA,
-        caps: false,
-        ..flat_style()
-    });
+    o.style = Some(flat_style().with_median_color(MAGENTA).with_caps(false));
     overrides(&mut styled[1]).push(o);
     let before = r
         .export_rgba(
@@ -618,12 +612,12 @@ fn the_selection_outline_traces_an_overridden_box() {
         }
         let mut o = BoxPlotOverride::new(BoxPlotTarget::new("b", "two"));
         o.color = Some(GREEN);
-        o.style = Some(BoxPlotStyle {
-            corner_radius: 3.0,
-            median_width: 0.0,
-            show_mean: false,
-            ..flat_style()
-        });
+        o.style = Some(
+            flat_style()
+                .with_corner_radius(3.0)
+                .with_median_width(0.0)
+                .with_show_mean(false),
+        );
         overrides(&mut series[1]).push(o);
         for scale in [1.0f32, 2.0] {
             let case = format!("{direction:?} {scale}x");
@@ -1320,11 +1314,7 @@ fn overrides_on_a_hundred_boxes_all_apply() {
     upload_record(&mut r, "s.record", &stats);
     let mut series = boxes("s", RED);
     style(&mut series).show_mean = false;
-    let restyled = BoxPlotStyle {
-        median_color: YELLOW,
-        show_mean: false,
-        ..flat_style()
-    };
+    let restyled = flat_style().with_median_color(YELLOW).with_show_mean(false);
     *overrides(&mut series) = (0..N)
         .map(|k| BoxPlotOverride {
             color: Some(BLUE),

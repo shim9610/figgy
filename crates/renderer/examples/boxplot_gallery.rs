@@ -253,10 +253,7 @@ fn half(id: &str, peak: f64, fill: Option<Color>) -> ViolinHalf {
         curve: format!("{id}.curve"),
         density: format!("{id}.density"),
         density_scale: 1.0,
-        style: ViolinStyle {
-            fill,
-            ..ViolinStyle::default()
-        },
+        style: ViolinStyle::new().with_fill(fill),
     };
     half.fit_density_scale(peak);
     half
@@ -448,11 +445,7 @@ fn raincloud(r: &mut Renderer, out: &Path) -> Result {
         parts.points = Some(BoxPoints {
             positions: "commute.cat".into(),
             values: "commute.value".into(),
-            style: BoxPointsStyle {
-                jitter: 0.4,
-                offset: -0.45,
-                ..BoxPointsStyle::default()
-            },
+            style: BoxPointsStyle::new().with_jitter(0.4).with_offset(-0.45),
         });
     });
     chart.set_x_range(0., 80.);
@@ -476,13 +469,15 @@ fn main() -> Result {
 
 fn render(r: &mut Renderer, dir: &Path) -> Result {
     let document = ThemeFamily::Gallery.theme(ChartKind::Distribution);
-    let mut c = BoxPlotChart {
-        title: "Classic matte".into(),
-        categories: ["Control", "Low", "High"]
-            .into_iter()
-            .map(|s| Category::new(s, s))
-            .collect(),
-        series: vec![BoxPlotSeries::new(
+    let mut c = BoxPlotChart::new()
+        .with_title("Classic matte".into())
+        .with_categories(
+            ["Control", "Low", "High"]
+                .into_iter()
+                .map(|s| Category::new(s, s))
+                .collect(),
+        )
+        .with_series(vec![BoxPlotSeries::new(
             "response",
             "Response",
             vec![
@@ -491,14 +486,12 @@ fn render(r: &mut Renderer, dir: &Path) -> Result {
                 summary(8., 24., 36., 49., 67., 82.),
             ],
             Color::BLACK,
-        )],
-        value_range: Some([0., 100.]),
-        value_title: "Response".into(),
-        legend: false,
+        )])
+        .with_value_range(Some([0., 100.]))
+        .with_value_title("Response".into())
+        .with_legend(false)
         // The median above every box, in every case below.
-        labels: BoxPlotLabels::Median,
-        ..Default::default()
-    };
+        .with_labels(BoxPlotLabels::Median);
     // One series: the theme colours each category.
     save(r, &c, &document, dir, "01-classic-matte")?;
     c.title = "Satin finish".into();

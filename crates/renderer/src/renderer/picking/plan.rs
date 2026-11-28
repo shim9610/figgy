@@ -487,7 +487,7 @@ pub(super) fn pick_errorbar(
     if y.is_none() && x.is_none() {
         return None;
     }
-    let DataErrorBarStyleConfig {
+    let model::internal::fields::DataErrorBarStyleConfigFields {
         error_bar_color,
         error_bar_width,
         error_bar_cap_size,
@@ -495,7 +495,7 @@ pub(super) fn pick_errorbar(
         error_bar_style_table,
         error_bar_style_index_column,
         error_bar_style_overrides,
-    } = style;
+    } = model::internal::fields::data_error_bar_style_config(style);
     // The precise draw maps per-point styles exactly when the renderer builds
     // an error-bar style map (`create_errorbar_style_map_for`).
     let mapped = config.draw_style.is_precise()

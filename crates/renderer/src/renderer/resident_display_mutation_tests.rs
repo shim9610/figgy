@@ -277,14 +277,12 @@ fn category_series() -> Vec<SeriesConfig> {
         "bars",
         "cva",
         Color::new(0.2, 0.4, 0.8, 1.0),
-        CategoryBarStyle {
-            material: crate::Material::Matte,
-            corner_radius: 4.0,
-            outline: true,
-            outline_width: 1.5,
-            texture_strength: 0.6,
-            ..CategoryBarStyle::default()
-        },
+        CategoryBarStyle::new()
+            .with_material(crate::Material::Matte)
+            .with_corner_radius(4.0)
+            .with_outline(true)
+            .with_outline_width(1.5)
+            .with_texture_strength(0.6),
     );
     let mut second = bars(
         "more",
@@ -299,11 +297,11 @@ fn category_series() -> Vec<SeriesConfig> {
     *overrides = Some(vec![CategoryBarOverride {
         target: CategoryBarTarget::new("c", "more"),
         color: Some(Color::new(0.1, 0.7, 0.3, 1.0)),
-        style: Some(CategoryBarStyle {
-            corner_radius: 6.0,
-            outline: true,
-            ..CategoryBarStyle::default()
-        }),
+        style: Some(
+            CategoryBarStyle::new()
+                .with_corner_radius(6.0)
+                .with_outline(true),
+        ),
         labels: None,
         label_format: None,
     }]);
@@ -354,14 +352,12 @@ fn box_series() -> Vec<SeriesConfig> {
         "boxes",
         "rec_a",
         Color::new(0.2, 0.4, 0.8, 1.0),
-        BoxPlotStyle {
-            material: crate::Material::Matte,
-            notched: true,
-            show_mean: true,
-            corner_radius: 2.0,
-            texture_strength: 0.6,
-            ..BoxPlotStyle::default()
-        },
+        BoxPlotStyle::new()
+            .with_material(crate::Material::Matte)
+            .with_notched(true)
+            .with_show_mean(true)
+            .with_corner_radius(2.0)
+            .with_texture_strength(0.6),
     );
     let DataRenderType::BoxPlot(BoxSeries {
         outliers, labels, ..
@@ -375,10 +371,7 @@ fn box_series() -> Vec<SeriesConfig> {
         "more",
         "rec_b",
         Color::new(0.9, 0.5, 0.1, 1.0),
-        BoxPlotStyle {
-            material: crate::Material::Flat,
-            ..BoxPlotStyle::default()
-        },
+        BoxPlotStyle::new().with_material(crate::Material::Flat),
     );
     let DataRenderType::BoxPlot(BoxSeries { overrides, .. }) = &mut second.render_type else {
         unreachable!()
@@ -386,11 +379,11 @@ fn box_series() -> Vec<SeriesConfig> {
     *overrides = Some(vec![BoxPlotOverride {
         target: BoxPlotTarget::new("c", "more"),
         color: Some(Color::new(0.1, 0.7, 0.3, 1.0)),
-        style: Some(BoxPlotStyle {
-            corner_radius: 3.0,
-            show_outliers: false,
-            ..BoxPlotStyle::default()
-        }),
+        style: Some(
+            BoxPlotStyle::new()
+                .with_corner_radius(3.0)
+                .with_show_outliers(false),
+        ),
         labels: None,
     }]);
     vec![first, second]
@@ -430,13 +423,12 @@ fn radar_series() -> Vec<SeriesConfig> {
         "rva",
         DataRenderType::Radar(RadarPolygonSeries {
             color: Color::new(0.8, 0.2, 0.1, 1.0),
-            style: RadarSeriesStyle {
-                line_width_px: Some(2.0),
-                fill: None,
-                marker: Some(RadarMarker::Square),
-                marker_size_px: Some(6.0),
-                fill_opacity: Some(0.4),
-            },
+            style: RadarSeriesStyle::new()
+                .with_line_width_px(Some(2.0))
+                .with_fill(None)
+                .with_marker(Some(RadarMarker::Square))
+                .with_marker_size_px(Some(6.0))
+                .with_fill_opacity(Some(0.4)),
             labels: RadarSeriesLabels {
                 placement: RadarLabels::Values,
                 decimals: 1,
@@ -452,11 +444,9 @@ fn radar_series() -> Vec<SeriesConfig> {
         "rvb",
         DataRenderType::Radar(RadarPolygonSeries {
             color: Color::new(0.1, 0.3, 0.9, 1.0),
-            style: RadarSeriesStyle {
-                fill: Some(Color::new(0.0, 0.0, 0.0, 0.0)),
-                marker: Some(RadarMarker::Circle),
-                ..RadarSeriesStyle::default()
-            },
+            style: RadarSeriesStyle::new()
+                .with_fill(Some(Color::new(0.0, 0.0, 0.0, 0.0)))
+                .with_marker(Some(RadarMarker::Circle)),
             labels: RadarSeriesLabels::default(),
         }),
     );
@@ -560,27 +550,25 @@ fn polar_field_series() -> Vec<SeriesConfig> {
 }
 
 fn line_style(color: Color) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Dash,
-        line_color: color,
-        line_width: 2.0,
-        fill: None,
-        fill_color: None,
-        interpolation: crate::data_config::LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Dash)
+        .with_line_color(color)
+        .with_line_width(2.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(crate::data_config::LineInterpolation::Linear)
 }
 
 fn scatter_style() -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: Color::new(0.1, 0.3, 0.9, 0.8),
-        point_shape: crate::ScatterShape::Circle,
-        point_size: 5.0,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(Color::new(0.1, 0.3, 0.9, 0.8))
+        .with_point_shape(crate::ScatterShape::Circle)
+        .with_point_size(5.0)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn matrix() -> MatrixRef {
@@ -661,15 +649,14 @@ fn chart_series() -> Vec<SeriesConfig> {
                         lower: "e".into(),
                         upper: "m".into(),
                     }),
-                    style: DataErrorBarStyleConfig {
-                        error_bar_color: Color::new(0.3, 0.3, 0.3, 1.0),
-                        error_bar_width: 1.0,
-                        error_bar_cap_size: 3.0,
-                        cap_width: 1.0,
-                        error_bar_style_table: None,
-                        error_bar_style_index_column: None,
-                        error_bar_style_overrides: None,
-                    },
+                    style: DataErrorBarStyleConfig::new()
+                        .with_error_bar_color(Color::new(0.3, 0.3, 0.3, 1.0))
+                        .with_error_bar_width(1.0)
+                        .with_error_bar_cap_size(3.0)
+                        .with_cap_width(1.0)
+                        .with_error_bar_style_table(None)
+                        .with_error_bar_style_index_column(None)
+                        .with_error_bar_style_overrides(None),
                 }),
                 stem: None,
             }),
@@ -679,16 +666,15 @@ fn chart_series() -> Vec<SeriesConfig> {
             "he",
             "hc",
             DataRenderType::Histogram(HistogramSeries {
-                bar: DataBarStyleConfig {
-                    fill_color: Color::new(0.5, 0.5, 0.9, 0.4),
-                    border_color: Color::BLACK,
-                    border_width: 1.0,
-                    baseline: 0.0,
-                    gap_px: 1.0,
-                    width_ratio: 0.8,
-                    orientation: BarOrientation::Vertical,
-                    bar_style_overrides: None,
-                },
+                bar: DataBarStyleConfig::new()
+                    .with_fill_color(Color::new(0.5, 0.5, 0.9, 0.4))
+                    .with_border_color(Color::BLACK)
+                    .with_border_width(1.0)
+                    .with_baseline(0.0)
+                    .with_gap_px(1.0)
+                    .with_width_ratio(0.8)
+                    .with_orientation(BarOrientation::Vertical)
+                    .with_bar_style_overrides(None),
             }),
         ),
         declared(
@@ -716,17 +702,16 @@ fn chart_series() -> Vec<SeriesConfig> {
                     v: "v".into(),
                     w: None,
                 },
-                style: VectorStyle {
-                    color: Color::new(0.6, 0.1, 0.6, 1.0),
-                    width_px: 1.5,
-                    scale: VectorScale::Data { factor: 1.0 },
-                    pivot: VectorPivot::Tail,
-                    head_length_px: 4.0,
-                    head_width_px: 4.0,
-                    min_length_px: 0.0,
-                    color_map: Some(VectorColorMap::Column("m".into())),
-                    auto_scale: false,
-                },
+                style: VectorStyle::new()
+                    .with_color(Color::new(0.6, 0.1, 0.6, 1.0))
+                    .with_width_px(1.5)
+                    .with_scale(VectorScale::Data { factor: 1.0 })
+                    .with_pivot(VectorPivot::Tail)
+                    .with_head_length_px(4.0)
+                    .with_head_width_px(4.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(Some(VectorColorMap::Column("m".into())))
+                    .with_auto_scale(false),
             }),
         ),
     ]

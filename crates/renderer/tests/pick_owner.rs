@@ -79,14 +79,15 @@ fn line(id: &str, x: &str, y: &str, width: f32) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: BLUE,
-                line_width: width,
-                fill: None,
-                fill_color: None,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(BLUE)
+                    .with_line_width(width)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -102,16 +103,15 @@ fn bars(id: &str, edges: &str, heights: &str) -> SeriesConfig {
         y_column: heights.into(),
         z_column: None,
         render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: RED,
-                border_color: RED,
-                border_width: 0.0,
-                baseline: 0.0,
-                gap_px: 0.0,
-                width_ratio: 1.0,
-                orientation: BarOrientation::Vertical,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(RED)
+                .with_border_color(RED)
+                .with_border_width(0.0)
+                .with_baseline(0.0)
+                .with_gap_px(0.0)
+                .with_width_ratio(1.0)
+                .with_orientation(BarOrientation::Vertical)
+                .with_bar_style_overrides(None),
         }),
     }
 }

@@ -58,14 +58,15 @@ fn declaration(id: &str, x: &str, y: &str) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_width: 2.0,
-                line_color: Color::new(1.0, 0.0, 0.0, 1.0),
-                fill: None,
-                fill_color: None,
-                interpolation: crate::data_config::LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_width(2.0)
+                    .with_line_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -88,29 +89,29 @@ fn streaming_accepts_mapped_errorbars_but_rejects_contour() {
     let config = crate::default::default_config();
     let mut series = declaration("s", "x", "y");
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(0.0, 0.0, 0.0, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 5.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(5.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: None,
         errors: Some(crate::data_config::ErrorBars {
             x: Some(ErrorRef::Symmetric { column: "e".into() }),
             y: None,
-            style: DataErrorBarStyleConfig {
-                error_bar_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                error_bar_width: 2.0,
-                error_bar_cap_size: 4.0,
-                cap_width: 2.0,
-                error_bar_style_table: None,
-                error_bar_style_index_column: Some("style".into()),
-                error_bar_style_overrides: None,
-            },
+            style: DataErrorBarStyleConfig::new()
+                .with_error_bar_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_error_bar_width(2.0)
+                .with_error_bar_cap_size(4.0)
+                .with_cap_width(2.0)
+                .with_error_bar_style_table(None)
+                .with_error_bar_style_index_column(Some("style".into()))
+                .with_error_bar_style_overrides(None),
         }),
         stem: None,
     });
@@ -124,14 +125,13 @@ fn streaming_accepts_mapped_errorbars_but_rejects_contour() {
         fill: None,
         contour: Some(crate::data_config::ContourConfig {
             levels: vec![1.0],
-            line: DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_width: 1.0,
-                line_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                fill: None,
-                fill_color: None,
-                interpolation: crate::data_config::LineInterpolation::Linear,
-            },
+            line: DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_width(1.0)
+                .with_line_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(crate::data_config::LineInterpolation::Linear),
             per_level_color: None,
             labels: None,
         }),
@@ -195,73 +195,55 @@ fn streamed_mapped_scatter_and_errorbar_keep_global_override_ids() {
             )
             .unwrap();
         }
-        let scatter = DataScatterStyleConfig {
-            point_color: Color::new(0.1, 0.1, 0.1, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 16.0,
-            point_style_table: Some(vec![
-                DataScatterPointStyleConfig {
-                    point_color: Some(Color::new(1.0, 0.0, 0.0, 0.8)),
-                    ..Default::default()
-                },
-                DataScatterPointStyleConfig {
-                    point_color: Some(Color::new(0.0, 0.0, 1.0, 0.8)),
-                    ..Default::default()
-                },
-            ]),
-            point_style_index_column: Some("scatter_index".into()),
-            point_style_overrides: Some(vec![
+        let scatter = DataScatterStyleConfig::new()
+            .with_point_color(Color::new(0.1, 0.1, 0.1, 1.0))
+            .with_point_shape(ScatterShape::CircleFilled)
+            .with_point_size(16.0)
+            .with_point_style_table(Some(vec![
+                DataScatterPointStyleConfig::new()
+                    .with_point_color(Some(Color::new(1.0, 0.0, 0.0, 0.8))),
+                DataScatterPointStyleConfig::new()
+                    .with_point_color(Some(Color::new(0.0, 0.0, 1.0, 0.8))),
+            ]))
+            .with_point_style_index_column(Some("scatter_index".into()))
+            .with_point_style_overrides(Some(vec![
                 crate::data_config::DataScatterPointStyleOverride {
                     index: 3,
-                    style: DataScatterPointStyleConfig {
-                        point_color: Some(Color::new(0.0, 1.0, 0.0, 1.0)),
-                        ..Default::default()
-                    },
+                    style: DataScatterPointStyleConfig::new()
+                        .with_point_color(Some(Color::new(0.0, 1.0, 0.0, 1.0))),
                 },
                 crate::data_config::DataScatterPointStyleOverride {
                     index: 6,
-                    style: DataScatterPointStyleConfig {
-                        point_color: Some(Color::new(1.0, 0.0, 1.0, 1.0)),
-                        ..Default::default()
-                    },
+                    style: DataScatterPointStyleConfig::new()
+                        .with_point_color(Some(Color::new(1.0, 0.0, 1.0, 1.0))),
                 },
-            ]),
-            point_color_map: None,
-            point_size_map: None,
-        };
-        let err_style = DataErrorBarStyleConfig {
-            error_bar_color: Color::new(0.1, 0.1, 0.1, 0.7),
-            error_bar_width: 5.0,
-            error_bar_cap_size: 13.0,
-            cap_width: 3.0,
-            error_bar_style_table: Some(vec![
-                DataErrorBarPointStyleConfig {
-                    error_bar_color: Some(Color::new(0.9, 0.3, 0.0, 0.7)),
-                    ..Default::default()
-                },
-                DataErrorBarPointStyleConfig {
-                    error_bar_color: Some(Color::new(0.0, 0.5, 0.9, 0.7)),
-                    ..Default::default()
-                },
-            ]),
-            error_bar_style_index_column: Some("error_index".into()),
-            error_bar_style_overrides: Some(vec![
+            ]))
+            .with_point_color_map(None)
+            .with_point_size_map(None);
+        let err_style = DataErrorBarStyleConfig::new()
+            .with_error_bar_color(Color::new(0.1, 0.1, 0.1, 0.7))
+            .with_error_bar_width(5.0)
+            .with_error_bar_cap_size(13.0)
+            .with_cap_width(3.0)
+            .with_error_bar_style_table(Some(vec![
+                DataErrorBarPointStyleConfig::new()
+                    .with_error_bar_color(Some(Color::new(0.9, 0.3, 0.0, 0.7))),
+                DataErrorBarPointStyleConfig::new()
+                    .with_error_bar_color(Some(Color::new(0.0, 0.5, 0.9, 0.7))),
+            ]))
+            .with_error_bar_style_index_column(Some("error_index".into()))
+            .with_error_bar_style_overrides(Some(vec![
                 crate::data_config::DataErrorBarPointStyleOverride {
                     index: 3,
-                    style: DataErrorBarPointStyleConfig {
-                        error_bar_color: Some(Color::new(0.0, 1.0, 0.2, 1.0)),
-                        ..Default::default()
-                    },
+                    style: DataErrorBarPointStyleConfig::new()
+                        .with_error_bar_color(Some(Color::new(0.0, 1.0, 0.2, 1.0))),
                 },
                 crate::data_config::DataErrorBarPointStyleOverride {
                     index: 6,
-                    style: DataErrorBarPointStyleConfig {
-                        error_bar_color: Some(Color::new(1.0, 0.0, 0.9, 1.0)),
-                        ..Default::default()
-                    },
+                    style: DataErrorBarPointStyleConfig::new()
+                        .with_error_bar_color(Some(Color::new(1.0, 0.0, 0.9, 1.0))),
                 },
-            ]),
-        };
+            ]));
         let mut stream_series = declaration("mapped", "x", "y");
         stream_series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
             scatter: Some(scatter),
@@ -421,16 +403,17 @@ fn mapped_style_upload_reserves_meta_budget_and_preserves_retry_ticket() {
     r.register_streamed_columns(vec![source("idx", 1)]).unwrap();
     let mut series = declaration("mapped-budget", "x", "a");
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(1.0, 0.0, 0.0, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 8.0,
-            point_style_table: Some(vec![DataScatterPointStyleConfig::default()]),
-            point_style_index_column: Some("idx".into()),
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(8.0)
+                .with_point_style_table(Some(vec![DataScatterPointStyleConfig::default()]))
+                .with_point_style_index_column(Some("idx".into()))
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: None,
         errors: None,
         stem: None,
@@ -504,16 +487,17 @@ fn short_mapped_style_index_fails_before_stream_draw_job() {
     r.register_streamed_columns(vec![short]).unwrap();
     let mut series = declaration("short-style", "x", "a");
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(1.0, 0.0, 0.0, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 8.0,
-            point_style_table: Some(vec![DataScatterPointStyleConfig::default()]),
-            point_style_index_column: Some("idx".into()),
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(8.0)
+                .with_point_style_table(Some(vec![DataScatterPointStyleConfig::default()]))
+                .with_point_style_index_column(Some("idx".into()))
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: None,
         errors: None,
         stem: None,
@@ -543,19 +527,22 @@ fn mapped_base_style_storage_is_preflighted_and_charged_once() {
     let (mut r, a, b) = renderer(2);
     let mut series = declaration("mapped-base", "x", "a");
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(1.0, 0.0, 0.0, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 8.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: Some(vec![crate::data_config::DataScatterPointStyleOverride {
-                index: 3,
-                style: DataScatterPointStyleConfig::default(),
-            }]),
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(8.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(Some(vec![
+                    crate::data_config::DataScatterPointStyleOverride {
+                        index: 3,
+                        style: DataScatterPointStyleConfig::default(),
+                    },
+                ]))
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: None,
         errors: None,
         stem: None,
@@ -647,24 +634,26 @@ fn six_distinct_errorbar_columns_obey_request_column_limit_before_job_start() {
         .unwrap();
     let mut series = declaration("s", "x", "y");
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(0.0, 0.0, 0.0, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 5.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
-        line: Some(DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_width: 2.0,
-            line_color: Color::new(0.0, 0.0, 0.0, 1.0),
-            fill: None,
-            fill_color: None,
-            interpolation: crate::data_config::LineInterpolation::Linear,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(5.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
+        line: Some(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_width(2.0)
+                .with_line_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(crate::data_config::LineInterpolation::Linear),
+        ),
         errors: Some(crate::data_config::ErrorBars {
             x: Some(ErrorRef::Asymmetric {
                 lower: "ex_lo".into(),
@@ -674,15 +663,14 @@ fn six_distinct_errorbar_columns_obey_request_column_limit_before_job_start() {
                 lower: "ey_lo".into(),
                 upper: "ey_hi".into(),
             }),
-            style: DataErrorBarStyleConfig {
-                error_bar_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                error_bar_width: 2.0,
-                error_bar_cap_size: 4.0,
-                cap_width: 2.0,
-                error_bar_style_table: None,
-                error_bar_style_index_column: None,
-                error_bar_style_overrides: None,
-            },
+            style: DataErrorBarStyleConfig::new()
+                .with_error_bar_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_error_bar_width(2.0)
+                .with_error_bar_cap_size(4.0)
+                .with_cap_width(2.0)
+                .with_error_bar_style_table(None)
+                .with_error_bar_style_index_column(None)
+                .with_error_bar_style_overrides(None),
         }),
         stem: None,
     });
@@ -744,16 +732,15 @@ fn a_streamed_histogram_is_refused_before_anything_is_allocated() {
             .unwrap();
         let mut series = declaration("h", x_id, y_id);
         series.render_type = DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: Color::new(0.0, 0.8, 0.0, 1.0),
-                border_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                border_width: 1.0,
-                baseline: 0.0,
-                gap_px: 0.0,
-                width_ratio: 1.0,
-                orientation: orientation.clone(),
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(Color::new(0.0, 0.8, 0.0, 1.0))
+                .with_border_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_border_width(1.0)
+                .with_baseline(0.0)
+                .with_gap_px(0.0)
+                .with_width_ratio(1.0)
+                .with_orientation(orientation.clone())
+                .with_bar_style_overrides(None),
         });
         let config = crate::default::default_config();
         let chart = renderer
@@ -1258,36 +1245,37 @@ fn packed_view_combined_errorbar_redraw_matches_exact_stream_pixels() {
         r.register_streamed_columns(vec![source("e", 1)]).unwrap();
         let mut series = declaration("s", "x", "a");
         series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::new(1.0, 0.0, 0.0, 1.0),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 5.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_width: 2.0,
-                line_color: Color::new(1.0, 0.0, 0.0, 1.0),
-                fill: None,
-                fill_color: None,
-                interpolation: crate::data_config::LineInterpolation::Linear,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(5.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_width(2.0)
+                    .with_line_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
+            ),
             errors: Some(crate::data_config::ErrorBars {
                 x: Some(ErrorRef::Symmetric { column: "e".into() }),
                 y: None,
-                style: DataErrorBarStyleConfig {
-                    error_bar_color: Color::new(0.0, 0.0, 1.0, 1.0),
-                    error_bar_width: 2.0,
-                    error_bar_cap_size: 4.0,
-                    cap_width: 2.0,
-                    error_bar_style_table: None,
-                    error_bar_style_index_column: None,
-                    error_bar_style_overrides: None,
-                },
+                style: DataErrorBarStyleConfig::new()
+                    .with_error_bar_color(Color::new(0.0, 0.0, 1.0, 1.0))
+                    .with_error_bar_width(2.0)
+                    .with_error_bar_cap_size(4.0)
+                    .with_cap_width(2.0)
+                    .with_error_bar_style_table(None)
+                    .with_error_bar_style_index_column(None)
+                    .with_error_bar_style_overrides(None),
             }),
             stem: None,
         });
@@ -1671,14 +1659,15 @@ fn mixed_prepared_frame_preserves_resident_chart_and_exact_stream_output() {
             let mut stream_series = declaration("a", "x", "y");
             stream_series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
-                line: Some(DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_width: 4.0,
-                    line_color: Color::new(1.0, 0.0, 0.0, 0.6),
-                    fill: None,
-                    fill_color: None,
-                    interpolation: crate::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_width(4.0)
+                        .with_line_color(Color::new(1.0, 0.0, 0.0, 0.6))
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             });
@@ -1690,16 +1679,17 @@ fn mixed_prepared_frame_preserves_resident_chart_and_exact_stream_output() {
             prefix_a.y_column = "py".into();
             let mut resident_b = declaration("b", "rx", "ry");
             resident_b.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::new(0.0, 0.3, 1.0, 0.8),
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size: 7.0,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::new(0.0, 0.3, 1.0, 0.8))
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(7.0)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: None,
                 stem: None,
@@ -1984,37 +1974,34 @@ fn ordered_stream_draw_matches_resident_pixels_across_chunk_boundaries() {
                 ("blue", Color::new(0.0, 0.0, 1.0, 0.6)),
             ] {
                 let mut s = declaration(id, "x", "y");
-                let line = DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_width: 5.0,
-                    line_color: color,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: crate::data_config::LineInterpolation::Linear,
-                };
-                let scatter = DataScatterStyleConfig {
-                    point_color: if id == "red" {
+                let line = DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_width(5.0)
+                    .with_line_color(color)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear);
+                let scatter = DataScatterStyleConfig::new()
+                    .with_point_color(if id == "red" {
                         Color::new(0.0, 0.8, 0.0, 0.5)
                     } else {
                         Color::new(1.0, 0.7, 0.0, 0.5)
-                    },
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size: 9.0,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                };
-                let err_style = DataErrorBarStyleConfig {
-                    error_bar_color: Color::new(0.1, 0.1, 0.1, 0.6),
-                    error_bar_width: 3.0,
-                    error_bar_cap_size: 9.0,
-                    cap_width: 3.0,
-                    error_bar_style_table: None,
-                    error_bar_style_index_column: None,
-                    error_bar_style_overrides: None,
-                };
+                    })
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(9.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None);
+                let err_style = DataErrorBarStyleConfig::new()
+                    .with_error_bar_color(Color::new(0.1, 0.1, 0.1, 0.6))
+                    .with_error_bar_width(3.0)
+                    .with_error_bar_cap_size(9.0)
+                    .with_cap_width(3.0)
+                    .with_error_bar_style_table(None)
+                    .with_error_bar_style_index_column(None)
+                    .with_error_bar_style_overrides(None);
                 let err_x_sym = ErrorRef::Symmetric {
                     column: "ex_lo".into(),
                 };
@@ -5824,16 +5811,17 @@ fn initial_fit_rescales_earlier_points_with_logarithmic_and_inverted_axes() {
         }
         let mut series = declaration("points", "x", "a");
         series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::new(1.0, 0.0, 0.0, 1.0),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 12.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(12.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -5983,16 +5971,17 @@ fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
                 .unwrap()
                 .into_owned();
             series[0].render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_shape: ScatterShape::TriangleFilled,
-                    point_size: 7.0,
-                    point_color: Color::new(0.0, 0.0, 1.0, 1.0),
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_shape(ScatterShape::TriangleFilled)
+                        .with_point_size(7.0)
+                        .with_point_color(Color::new(0.0, 0.0, 1.0, 1.0))
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: Some(line),
                 errors: None,
                 stem: None,
@@ -6232,16 +6221,15 @@ fn progressive_replay_styled_fit_finishes_exactly_and_cancel_retires_snapshots()
             config.chart_area.0.height = 240;
             config.draw_style = style.clone();
             let mut series = declaration("s", "x", "a");
-            let scatter = DataScatterStyleConfig {
-                point_color: Color::new(0.8, 0.1, 0.1, 0.5),
-                point_size: 10.0,
-                point_shape: ScatterShape::CircleFilled,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            };
+            let scatter = DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.8, 0.1, 0.1, 0.5))
+                .with_point_size(10.0)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None);
             if matches!(style, DrawStyle::Constellation(_)) {
                 let line = super::extract_line(&series.render_type)
                     .unwrap()
@@ -6380,16 +6368,17 @@ fn seven_column_declaration(id: &str) -> SeriesConfig {
         unreachable!()
     };
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::new(0.0, 0.0, 0.0, 1.0),
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 5.0,
-            point_style_table: Some(vec![Default::default(), Default::default()]),
-            point_style_index_column: Some("ps".into()),
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(5.0)
+                .with_point_style_table(Some(vec![Default::default(), Default::default()]))
+                .with_point_style_index_column(Some("ps".into()))
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: Some(line),
         errors: Some(crate::data_config::ErrorBars {
             x: Some(ErrorRef::Asymmetric {
@@ -6400,15 +6389,14 @@ fn seven_column_declaration(id: &str) -> SeriesConfig {
                 lower: "ey_lo".into(),
                 upper: "ey_hi".into(),
             }),
-            style: DataErrorBarStyleConfig {
-                error_bar_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                error_bar_width: 2.0,
-                error_bar_cap_size: 4.0,
-                cap_width: 2.0,
-                error_bar_style_table: Some(vec![Default::default(), Default::default()]),
-                error_bar_style_index_column: Some("es".into()),
-                error_bar_style_overrides: None,
-            },
+            style: DataErrorBarStyleConfig::new()
+                .with_error_bar_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                .with_error_bar_width(2.0)
+                .with_error_bar_cap_size(4.0)
+                .with_cap_width(2.0)
+                .with_error_bar_style_table(Some(vec![Default::default(), Default::default()]))
+                .with_error_bar_style_index_column(Some("es".into()))
+                .with_error_bar_style_overrides(None),
         }),
         stem: None,
     });
@@ -6605,16 +6593,17 @@ fn stream_staging_slots_only_grow_within_the_slot_limit() {
         r.register_streamed_columns(columns).unwrap();
         let mut scatter = declaration("s", "x", "a");
         scatter.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 4.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(4.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -6753,16 +6742,17 @@ fn last_stream_series(kind: &str) -> SeriesConfig {
     match kind {
         "scatter" => {
             series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::new(0.0, 0.0, 0.0, 1.0),
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size: 5.0,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(5.0)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: None,
                 stem: None,

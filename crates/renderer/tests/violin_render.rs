@@ -137,26 +137,20 @@ fn half(curve: &str, fill: Color) -> ViolinHalf {
         curve: curve.into(),
         density: format!("{curve}.density"),
         density_scale: 1.0,
-        style: ViolinStyle {
-            fill: Some(fill),
-            outline: false,
-            ..ViolinStyle::default()
-        },
+        style: ViolinStyle::new().with_fill(Some(fill)).with_outline(false),
     }
 }
 
 fn flat_style() -> BoxPlotStyle {
-    BoxPlotStyle {
-        material: Material::Flat,
-        outline: false,
-        median_width: 2.0,
-        median_color: GREEN,
-        whisker_width: 2.0,
-        whisker_color: YELLOW,
-        caps: false,
-        show_outliers: false,
-        ..BoxPlotStyle::default()
-    }
+    BoxPlotStyle::new()
+        .with_material(Material::Flat)
+        .with_outline(false)
+        .with_median_width(2.0)
+        .with_median_color(GREEN)
+        .with_whisker_width(2.0)
+        .with_whisker_color(YELLOW)
+        .with_caps(false)
+        .with_show_outliers(false)
 }
 
 /// A box plot series over the positions and the record with `violin` (and
@@ -188,14 +182,13 @@ fn with_points(mut series: SeriesConfig, offset: f32, jitter: f32) -> SeriesConf
     *points = Some(BoxPoints {
         positions: "pt.cat".into(),
         values: "pt.value".into(),
-        style: BoxPointsStyle {
-            color: ORANGE,
-            size: 4.0,
-            shape: BoxOutlierShape::Circle,
-            filled: true,
-            jitter,
-            offset,
-        },
+        style: BoxPointsStyle::new()
+            .with_color(ORANGE)
+            .with_size(4.0)
+            .with_shape(BoxOutlierShape::Circle)
+            .with_filled(true)
+            .with_jitter(jitter)
+            .with_offset(offset),
     });
     series
 }
@@ -1172,12 +1165,10 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         *points = Some(BoxPoints {
             positions: "big.cat".into(),
             values: "big.value".into(),
-            style: BoxPointsStyle {
-                color: ORANGE,
-                size: 2.0,
-                jitter: 0.9,
-                ..BoxPointsStyle::default()
-            },
+            style: BoxPointsStyle::new()
+                .with_color(ORANGE)
+                .with_size(2.0)
+                .with_jitter(0.9),
         });
         let series = [series];
         let started = std::time::Instant::now();

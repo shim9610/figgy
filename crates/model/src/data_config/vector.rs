@@ -194,6 +194,7 @@ pub enum VectorColorMap {
 /// `point_size`.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct VectorStyle {
     /// The arrow colour when `color_map` is `None`.
     pub color: Color,
@@ -237,6 +238,69 @@ pub struct VectorStyle {
         serde(default, skip_serializing_if = "VectorStyle::is_false")
     )]
     pub auto_scale: bool,
+}
+
+impl VectorStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `VectorStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::vector_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width_px`], for chained construction.
+    pub fn with_width_px(mut self, width_px: f32) -> Self {
+        self.width_px = width_px;
+        self
+    }
+
+    /// Sets [`Self::scale`], for chained construction.
+    pub fn with_scale(mut self, scale: VectorScale) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Sets [`Self::pivot`], for chained construction.
+    pub fn with_pivot(mut self, pivot: VectorPivot) -> Self {
+        self.pivot = pivot;
+        self
+    }
+
+    /// Sets [`Self::head_length_px`], for chained construction.
+    pub fn with_head_length_px(mut self, head_length_px: f32) -> Self {
+        self.head_length_px = head_length_px;
+        self
+    }
+
+    /// Sets [`Self::head_width_px`], for chained construction.
+    pub fn with_head_width_px(mut self, head_width_px: f32) -> Self {
+        self.head_width_px = head_width_px;
+        self
+    }
+
+    /// Sets [`Self::min_length_px`], for chained construction.
+    pub fn with_min_length_px(mut self, min_length_px: f32) -> Self {
+        self.min_length_px = min_length_px;
+        self
+    }
+
+    /// Sets [`Self::color_map`], for chained construction.
+    pub fn with_color_map(mut self, color_map: Option<VectorColorMap>) -> Self {
+        self.color_map = color_map;
+        self
+    }
+
+    /// Sets [`Self::auto_scale`], for chained construction.
+    pub fn with_auto_scale(mut self, auto_scale: bool) -> Self {
+        self.auto_scale = auto_scale;
+        self
+    }
 }
 
 impl VectorStyle {

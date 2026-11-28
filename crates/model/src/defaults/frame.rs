@@ -408,3 +408,47 @@ pub(crate) fn sketch_options() -> SketchOptions {
         seed: 0,
     }
 }
+
+/// The tick label format a new chart's axes and colourbar take (#357):
+/// [`crate::format::LabelFormat::Auto`]. A document that omits the format
+/// reads `Decimal` instead ([`axis_options_x`]).
+pub(crate) fn host_label_format() -> crate::format::LabelFormat {
+    crate::format::LabelFormat::Auto(crate::format::AutoNumberFormat::DEFAULT)
+}
+
+/// A new chart's x axis ([`AxisOptions::new_x`], `default_axis_options_x`).
+pub(crate) fn host_axis_options_x() -> AxisOptions {
+    let mut axis = axis_options_x();
+    axis.label_style.format = host_label_format();
+    axis
+}
+
+/// A new chart's y axis ([`AxisOptions::new_y`], `default_axis_options_y`).
+pub(crate) fn host_axis_options_y() -> AxisOptions {
+    let mut axis = axis_options_y();
+    axis.label_style.format = host_label_format();
+    axis
+}
+
+/// `config` with a new chart's tick label format on its four axes and its
+/// colourbar.
+pub(crate) fn config_with_host_label_format(mut config: Config) -> Config {
+    for axis in [
+        &mut config.top_x,
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.label_style.format = host_label_format();
+    }
+    if let Some(bar) = config.colorbar.as_mut() {
+        bar.axis.label_style.format = host_label_format();
+    }
+    config
+}
+
+/// A new chart ([`Config::new`], `default_config`): the document default
+/// with a new chart's tick label format.
+pub(crate) fn host_config() -> Config {
+    config_with_host_label_format(config())
+}

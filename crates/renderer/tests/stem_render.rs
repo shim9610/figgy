@@ -46,16 +46,15 @@ fn bare_chart(width: u32, height: u32) -> Chart {
 }
 
 fn blue_points(size: f32) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: BLUE,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: size,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(BLUE)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(size)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn red_stem(baseline: f64, direction: CategoryBarDirection, width: f32) -> Stem {
@@ -645,11 +644,11 @@ fn a_line_offset_member_shifts_its_stems_and_baseline() {
     let member = |id: &str, x: &str, y: &str| {
         let mut series = stem_series(id, x, y, red_stem(0.0, CategoryBarDirection::Vertical, 3.0));
         if let DataRenderType::Xy(xy) = &mut series.render_type {
-            xy.line = Some(renderer::DataLineStyleConfig {
-                line_color: BLUE,
-                line_width: 1.0,
-                ..renderer::DataLineStyleConfig::default()
-            });
+            xy.line = Some(
+                renderer::DataLineStyleConfig::default()
+                    .with_line_color(BLUE)
+                    .with_line_width(1.0),
+            );
         }
         series
     };

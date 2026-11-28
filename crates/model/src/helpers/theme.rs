@@ -64,6 +64,7 @@ pub use kind::ChartKind;
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct Theme {
     /// The kind of chart the theme is made for; [`Theme::apply`] refuses
     /// a chart of another kind.
@@ -72,10 +73,36 @@ pub struct Theme {
     pub series: SeriesTheme,
 }
 
+impl Theme {
+    /// The documented default look, as `Theme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::kind`], for chained construction.
+    pub fn with_kind(mut self, kind: ChartKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Sets [`Self::chrome`], for chained construction.
+    pub fn with_chrome(mut self, chrome: ChromeTheme) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: SeriesTheme) -> Self {
+        self.series = series;
+        self
+    }
+}
+
 /// The look of everything around the data.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct ChromeTheme {
     /// [`Config::background`]: the chart area's fill, or none.
     pub background: Option<Color>,
@@ -117,11 +144,157 @@ pub struct ChromeTheme {
     pub highlight: HighlightTheme,
 }
 
+impl ChromeTheme {
+    /// The documented default look, as `ChromeTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Option<Color>) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Sets [`Self::plot_background`], for chained construction.
+    pub fn with_plot_background(mut self, plot_background: Option<Color>) -> Self {
+        self.plot_background = plot_background;
+        self
+    }
+
+    /// Sets [`Self::draw_style`], for chained construction.
+    pub fn with_draw_style(mut self, draw_style: DrawStyle) -> Self {
+        self.draw_style = draw_style;
+        self
+    }
+
+    /// Sets [`Self::axis_preset`], for chained construction.
+    pub fn with_axis_preset(mut self, axis_preset: AxisPreset) -> Self {
+        self.axis_preset = axis_preset;
+        self
+    }
+
+    /// Sets [`Self::ticks`], for chained construction.
+    pub fn with_ticks(mut self, ticks: bool) -> Self {
+        self.ticks = ticks;
+        self
+    }
+
+    /// Sets [`Self::ink`], for chained construction.
+    pub fn with_ink(mut self, ink: Color) -> Self {
+        self.ink = ink;
+        self
+    }
+
+    /// Sets [`Self::frame_ink`], for chained construction.
+    pub fn with_frame_ink(mut self, frame_ink: Color) -> Self {
+        self.frame_ink = frame_ink;
+        self
+    }
+
+    /// Sets [`Self::label_ink`], for chained construction.
+    pub fn with_label_ink(mut self, label_ink: Color) -> Self {
+        self.label_ink = label_ink;
+        self
+    }
+
+    /// Sets [`Self::legend_ink`], for chained construction.
+    pub fn with_legend_ink(mut self, legend_ink: Option<Color>) -> Self {
+        self.legend_ink = legend_ink;
+        self
+    }
+
+    /// Sets [`Self::axis_width`], for chained construction.
+    pub fn with_axis_width(mut self, axis_width: f32) -> Self {
+        self.axis_width = axis_width;
+        self
+    }
+
+    /// Sets [`Self::major_tick_length`], for chained construction.
+    pub fn with_major_tick_length(mut self, major_tick_length: f32) -> Self {
+        self.major_tick_length = major_tick_length;
+        self
+    }
+
+    /// Sets [`Self::minor_tick_length`], for chained construction.
+    pub fn with_minor_tick_length(mut self, minor_tick_length: f32) -> Self {
+        self.minor_tick_length = minor_tick_length;
+        self
+    }
+
+    /// Sets [`Self::font`], for chained construction.
+    pub fn with_font(mut self, font: String) -> Self {
+        self.font = font;
+        self
+    }
+
+    /// Sets [`Self::title_size`], for chained construction.
+    pub fn with_title_size(mut self, title_size: f32) -> Self {
+        self.title_size = title_size;
+        self
+    }
+
+    /// Sets [`Self::axis_title_size`], for chained construction.
+    pub fn with_axis_title_size(mut self, axis_title_size: f32) -> Self {
+        self.axis_title_size = axis_title_size;
+        self
+    }
+
+    /// Sets [`Self::tick_label_size`], for chained construction.
+    pub fn with_tick_label_size(mut self, tick_label_size: f32) -> Self {
+        self.tick_label_size = tick_label_size;
+        self
+    }
+
+    /// Sets [`Self::legend_size`], for chained construction.
+    pub fn with_legend_size(mut self, legend_size: f32) -> Self {
+        self.legend_size = legend_size;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: GridTheme) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Sets [`Self::legend_fill`], for chained construction.
+    pub fn with_legend_fill(mut self, legend_fill: Color) -> Self {
+        self.legend_fill = legend_fill;
+        self
+    }
+
+    /// Sets [`Self::legend_border`], for chained construction.
+    pub fn with_legend_border(mut self, legend_border: Color) -> Self {
+        self.legend_border = legend_border;
+        self
+    }
+
+    /// Sets [`Self::legend_padding`], for chained construction.
+    pub fn with_legend_padding(mut self, legend_padding: f32) -> Self {
+        self.legend_padding = legend_padding;
+        self
+    }
+
+    /// Sets [`Self::colorbar`], for chained construction.
+    pub fn with_colorbar(mut self, colorbar: ColorbarTheme) -> Self {
+        self.colorbar = colorbar;
+        self
+    }
+
+    /// Sets [`Self::highlight`], for chained construction.
+    pub fn with_highlight(mut self, highlight: HighlightTheme) -> Self {
+        self.highlight = highlight;
+        self
+    }
+}
+
 /// The colourbar's look; its map is the field part's
 /// ([`FieldTheme::colormap`]). Its side, alignment, range and offsets stay.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct ColorbarTheme {
     pub border: Color,
     pub border_width: f32,
@@ -138,10 +311,66 @@ pub struct ColorbarTheme {
     pub title_size: f32,
 }
 
+impl ColorbarTheme {
+    /// The documented default look, as `ColorbarTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::border`], for chained construction.
+    pub fn with_border(mut self, border: Color) -> Self {
+        self.border = border;
+        self
+    }
+
+    /// Sets [`Self::border_width`], for chained construction.
+    pub fn with_border_width(mut self, border_width: f32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Sets [`Self::thickness`], for chained construction.
+    pub fn with_thickness(mut self, thickness: f32) -> Self {
+        self.thickness = thickness;
+        self
+    }
+
+    /// Sets [`Self::length`], for chained construction.
+    pub fn with_length(mut self, length: f32) -> Self {
+        self.length = length;
+        self
+    }
+
+    /// Sets [`Self::gap`], for chained construction.
+    pub fn with_gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// Sets [`Self::ticks`], for chained construction.
+    pub fn with_ticks(mut self, ticks: TickVisibility) -> Self {
+        self.ticks = ticks;
+        self
+    }
+
+    /// Sets [`Self::label_size`], for chained construction.
+    pub fn with_label_size(mut self, label_size: f32) -> Self {
+        self.label_size = label_size;
+        self
+    }
+
+    /// Sets [`Self::title_size`], for chained construction.
+    pub fn with_title_size(mut self, title_size: f32) -> Self {
+        self.title_size = title_size;
+        self
+    }
+}
+
 /// One kind of grid line: whether it is drawn and how.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct GridLine {
     pub show: bool,
     pub color: Color,
@@ -149,10 +378,42 @@ pub struct GridLine {
     pub style: LineStylePreset,
 }
 
+impl GridLine {
+    /// The documented default look, as `GridLine::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::show`], for chained construction.
+    pub fn with_show(mut self, show: bool) -> Self {
+        self.show = show;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: LineStylePreset) -> Self {
+        self.style = style;
+        self
+    }
+}
+
 /// The four kinds of grid line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct GridTheme {
     pub major_x: GridLine,
     pub major_y: GridLine,
@@ -160,11 +421,43 @@ pub struct GridTheme {
     pub minor_y: GridLine,
 }
 
+impl GridTheme {
+    /// The documented default look, as `GridTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::major_x`], for chained construction.
+    pub fn with_major_x(mut self, major_x: GridLine) -> Self {
+        self.major_x = major_x;
+        self
+    }
+
+    /// Sets [`Self::major_y`], for chained construction.
+    pub fn with_major_y(mut self, major_y: GridLine) -> Self {
+        self.major_y = major_y;
+        self
+    }
+
+    /// Sets [`Self::minor_x`], for chained construction.
+    pub fn with_minor_x(mut self, minor_x: GridLine) -> Self {
+        self.minor_x = minor_x;
+        self
+    }
+
+    /// Sets [`Self::minor_y`], for chained construction.
+    pub fn with_minor_y(mut self, minor_y: GridLine) -> Self {
+        self.minor_y = minor_y;
+        self
+    }
+}
+
 /// The selection highlight's look ([`DataSelectionsConfig`]); the selected
 /// refs and their visibility stay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct HighlightTheme {
     pub color: Color,
     pub outline_width_px: f32,
@@ -172,10 +465,42 @@ pub struct HighlightTheme {
     pub contour_width_extra_px: f32,
 }
 
+impl HighlightTheme {
+    /// The documented default look, as `HighlightTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::outline_width_px`], for chained construction.
+    pub fn with_outline_width_px(mut self, outline_width_px: f32) -> Self {
+        self.outline_width_px = outline_width_px;
+        self
+    }
+
+    /// Sets [`Self::point_radius_extra_px`], for chained construction.
+    pub fn with_point_radius_extra_px(mut self, point_radius_extra_px: f32) -> Self {
+        self.point_radius_extra_px = point_radius_extra_px;
+        self
+    }
+
+    /// Sets [`Self::contour_width_extra_px`], for chained construction.
+    pub fn with_contour_width_extra_px(mut self, contour_width_extra_px: f32) -> Self {
+        self.contour_width_extra_px = contour_width_extra_px;
+        self
+    }
+}
+
 /// One part per series family.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct SeriesTheme {
     /// Series `i` takes `palette[i % palette.len()]`, on every part a
     /// palette colours ([`ColorCycle::apply_to_series`] names them). Empty
@@ -195,11 +520,97 @@ pub struct SeriesTheme {
     pub feynman: FeynmanTheme,
 }
 
+impl SeriesTheme {
+    /// The documented default look, as `SeriesTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::palette`], for chained construction.
+    pub fn with_palette(mut self, palette: Vec<Color>) -> Self {
+        self.palette = palette;
+        self
+    }
+
+    /// Sets [`Self::lines`], for chained construction.
+    pub fn with_lines(mut self, lines: LineTheme) -> Self {
+        self.lines = lines;
+        self
+    }
+
+    /// Sets [`Self::bars`], for chained construction.
+    pub fn with_bars(mut self, bars: BarTheme) -> Self {
+        self.bars = bars;
+        self
+    }
+
+    /// Sets [`Self::boxes`], for chained construction.
+    pub fn with_boxes(mut self, boxes: BoxTheme) -> Self {
+        self.boxes = boxes;
+        self
+    }
+
+    /// Sets [`Self::fields`], for chained construction.
+    pub fn with_fields(mut self, fields: FieldTheme) -> Self {
+        self.fields = fields;
+        self
+    }
+
+    /// Sets [`Self::vectors`], for chained construction.
+    pub fn with_vectors(mut self, vectors: VectorTheme) -> Self {
+        self.vectors = vectors;
+        self
+    }
+
+    /// Sets [`Self::radar`], for chained construction.
+    pub fn with_radar(mut self, radar: RadarTheme) -> Self {
+        self.radar = radar;
+        self
+    }
+
+    /// Sets [`Self::range_bars`], for chained construction.
+    pub fn with_range_bars(mut self, range_bars: RangeBarTheme) -> Self {
+        self.range_bars = range_bars;
+        self
+    }
+
+    /// Sets [`Self::ternary`], for chained construction.
+    pub fn with_ternary(mut self, ternary: TernaryTheme) -> Self {
+        self.ternary = ternary;
+        self
+    }
+
+    /// Sets [`Self::parallel`], for chained construction.
+    pub fn with_parallel(mut self, parallel: ParallelTheme) -> Self {
+        self.parallel = parallel;
+        self
+    }
+
+    /// Sets [`Self::surfaces`], for chained construction.
+    pub fn with_surfaces(mut self, surfaces: SurfaceTheme) -> Self {
+        self.surfaces = surfaces;
+        self
+    }
+
+    /// Sets [`Self::energy_levels`], for chained construction.
+    pub fn with_energy_levels(mut self, energy_levels: EnergyLevelTheme) -> Self {
+        self.energy_levels = energy_levels;
+        self
+    }
+
+    /// Sets [`Self::feynman`], for chained construction.
+    pub fn with_feynman(mut self, feynman: FeynmanTheme) -> Self {
+        self.feynman = feynman;
+        self
+    }
+}
+
 /// Lines, markers, stems and error bars of x-y and ternary series, and the
 /// polylines of streamline and parallel series.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct LineTheme {
     pub line_width: f32,
     /// The opacity of a filled line's fill, in the line's colour; `None`
@@ -220,10 +631,72 @@ pub struct LineTheme {
     pub error_cap_size: f32,
 }
 
+impl LineTheme {
+    /// The documented default look, as `LineTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::line_width`], for chained construction.
+    pub fn with_line_width(mut self, line_width: f32) -> Self {
+        self.line_width = line_width;
+        self
+    }
+
+    /// Sets [`Self::fill_opacity`], for chained construction.
+    pub fn with_fill_opacity(mut self, fill_opacity: Option<f32>) -> Self {
+        self.fill_opacity = fill_opacity;
+        self
+    }
+
+    /// Sets [`Self::marker_size`], for chained construction.
+    pub fn with_marker_size(mut self, marker_size: f32) -> Self {
+        self.marker_size = marker_size;
+        self
+    }
+
+    /// Sets [`Self::marker_opacity`], for chained construction.
+    pub fn with_marker_opacity(mut self, marker_opacity: Option<f32>) -> Self {
+        self.marker_opacity = marker_opacity;
+        self
+    }
+
+    /// Sets [`Self::stem_width`], for chained construction.
+    pub fn with_stem_width(mut self, stem_width: f32) -> Self {
+        self.stem_width = stem_width;
+        self
+    }
+
+    /// Sets [`Self::stem_opacity`], for chained construction.
+    pub fn with_stem_opacity(mut self, stem_opacity: Option<f32>) -> Self {
+        self.stem_opacity = stem_opacity;
+        self
+    }
+
+    /// Sets [`Self::error_bar_width`], for chained construction.
+    pub fn with_error_bar_width(mut self, error_bar_width: f32) -> Self {
+        self.error_bar_width = error_bar_width;
+        self
+    }
+
+    /// Sets [`Self::error_cap_width`], for chained construction.
+    pub fn with_error_cap_width(mut self, error_cap_width: f32) -> Self {
+        self.error_cap_width = error_cap_width;
+        self
+    }
+
+    /// Sets [`Self::error_cap_size`], for chained construction.
+    pub fn with_error_cap_size(mut self, error_cap_size: f32) -> Self {
+        self.error_cap_size = error_cap_size;
+        self
+    }
+}
+
 /// Histogram bars, category bars and the bars of range series.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct BarTheme {
     /// A histogram bar's border.
     pub border_color: Color,
@@ -247,10 +720,84 @@ pub struct BarTheme {
     pub color_by_category: bool,
 }
 
+impl BarTheme {
+    /// The documented default look, as `BarTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Color) -> Self {
+        self.border_color = border_color;
+        self
+    }
+
+    /// Sets [`Self::border_width`], for chained construction.
+    pub fn with_border_width(mut self, border_width: f32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Sets [`Self::gap`], for chained construction.
+    pub fn with_gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::corner_radius`], for chained construction.
+    pub fn with_corner_radius(mut self, corner_radius: f32) -> Self {
+        self.corner_radius = corner_radius;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: bool) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: f32) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Color) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::color_by_category`], for chained construction.
+    pub fn with_color_by_category(mut self, color_by_category: bool) -> Self {
+        self.color_by_category = color_by_category;
+        self
+    }
+}
+
 /// Box plots, violins and the raw points beside them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct BoxTheme {
     pub material: Material,
     pub gloss: f32,
@@ -282,13 +829,124 @@ pub struct BoxTheme {
     pub color_by_category: bool,
 }
 
+impl BoxTheme {
+    /// The documented default look, as `BoxTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::ink`], for chained construction.
+    pub fn with_ink(mut self, ink: Color) -> Self {
+        self.ink = ink;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: bool) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: f32) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::median_width`], for chained construction.
+    pub fn with_median_width(mut self, median_width: f32) -> Self {
+        self.median_width = median_width;
+        self
+    }
+
+    /// Sets [`Self::whisker_width`], for chained construction.
+    pub fn with_whisker_width(mut self, whisker_width: f32) -> Self {
+        self.whisker_width = whisker_width;
+        self
+    }
+
+    /// Sets [`Self::caps`], for chained construction.
+    pub fn with_caps(mut self, caps: bool) -> Self {
+        self.caps = caps;
+        self
+    }
+
+    /// Sets [`Self::violin_outline`], for chained construction.
+    pub fn with_violin_outline(mut self, violin_outline: bool) -> Self {
+        self.violin_outline = violin_outline;
+        self
+    }
+
+    /// Sets [`Self::mean_color`], for chained construction.
+    pub fn with_mean_color(mut self, mean_color: Color) -> Self {
+        self.mean_color = mean_color;
+        self
+    }
+
+    /// Sets [`Self::outlier_color`], for chained construction.
+    pub fn with_outlier_color(mut self, outlier_color: Color) -> Self {
+        self.outlier_color = outlier_color;
+        self
+    }
+
+    /// Sets [`Self::point_size`], for chained construction.
+    pub fn with_point_size(mut self, point_size: f32) -> Self {
+        self.point_size = point_size;
+        self
+    }
+
+    /// Sets [`Self::point_opacity`], for chained construction.
+    pub fn with_point_opacity(mut self, point_opacity: Option<f32>) -> Self {
+        self.point_opacity = point_opacity;
+        self
+    }
+
+    /// Sets [`Self::color_by_category`], for chained construction.
+    pub fn with_color_by_category(mut self, color_by_category: bool) -> Self {
+        self.color_by_category = color_by_category;
+        self
+    }
+}
+
 /// A text's colour and size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct TextLook {
     pub color: Color,
     pub size: f32,
+}
+
+impl TextLook {
+    /// The documented default look, as `TextLook::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::size`], for chained construction.
+    pub fn with_size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
 }
 
 /// Heatmaps, contours, hexbins and meshes: the colourbar's map, the colour
@@ -298,6 +956,7 @@ pub struct TextLook {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct FieldTheme {
     pub colormap: ColorMap,
     pub nan_color: Color,
@@ -333,24 +992,161 @@ pub struct FieldTheme {
     pub unfilled_contour_label_color: Option<Color>,
 }
 
+impl FieldTheme {
+    /// The documented default look, as `FieldTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::colormap`], for chained construction.
+    pub fn with_colormap(mut self, colormap: ColorMap) -> Self {
+        self.colormap = colormap;
+        self
+    }
+
+    /// Sets [`Self::nan_color`], for chained construction.
+    pub fn with_nan_color(mut self, nan_color: Color) -> Self {
+        self.nan_color = nan_color;
+        self
+    }
+
+    /// Sets [`Self::fill_opacity`], for chained construction.
+    pub fn with_fill_opacity(mut self, fill_opacity: Option<f32>) -> Self {
+        self.fill_opacity = fill_opacity;
+        self
+    }
+
+    /// Sets [`Self::contour_color`], for chained construction.
+    pub fn with_contour_color(mut self, contour_color: Option<Color>) -> Self {
+        self.contour_color = contour_color;
+        self
+    }
+
+    /// Sets [`Self::contour_width`], for chained construction.
+    pub fn with_contour_width(mut self, contour_width: f32) -> Self {
+        self.contour_width = contour_width;
+        self
+    }
+
+    /// Sets [`Self::contour_shade`], for chained construction.
+    pub fn with_contour_shade(mut self, contour_shade: Option<f32>) -> Self {
+        self.contour_shade = contour_shade;
+        self
+    }
+
+    /// Sets [`Self::contour_label_color`], for chained construction.
+    pub fn with_contour_label_color(mut self, contour_label_color: Color) -> Self {
+        self.contour_label_color = contour_label_color;
+        self
+    }
+
+    /// Sets [`Self::contour_label_size`], for chained construction.
+    pub fn with_contour_label_size(mut self, contour_label_size: f32) -> Self {
+        self.contour_label_size = contour_label_size;
+        self
+    }
+
+    /// Sets [`Self::contour_label_padding`], for chained construction.
+    pub fn with_contour_label_padding(mut self, contour_label_padding: f32) -> Self {
+        self.contour_label_padding = contour_label_padding;
+        self
+    }
+
+    /// Sets [`Self::contour_label_background`], for chained construction.
+    pub fn with_contour_label_background(
+        mut self,
+        contour_label_background: Option<Color>,
+    ) -> Self {
+        self.contour_label_background = contour_label_background;
+        self
+    }
+
+    /// Sets [`Self::unfilled_contour_color`], for chained construction.
+    pub fn with_unfilled_contour_color(mut self, unfilled_contour_color: Option<Color>) -> Self {
+        self.unfilled_contour_color = unfilled_contour_color;
+        self
+    }
+
+    /// Sets [`Self::unfilled_contour_label_color`], for chained construction.
+    pub fn with_unfilled_contour_label_color(
+        mut self,
+        unfilled_contour_label_color: Option<Color>,
+    ) -> Self {
+        self.unfilled_contour_label_color = unfilled_contour_label_color;
+        self
+    }
+}
+
 /// Vector arrows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct VectorTheme {
     pub width_px: f32,
     pub head_length_px: f32,
     pub head_width_px: f32,
 }
 
+impl VectorTheme {
+    /// The documented default look, as `VectorTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::width_px`], for chained construction.
+    pub fn with_width_px(mut self, width_px: f32) -> Self {
+        self.width_px = width_px;
+        self
+    }
+
+    /// Sets [`Self::head_length_px`], for chained construction.
+    pub fn with_head_length_px(mut self, head_length_px: f32) -> Self {
+        self.head_length_px = head_length_px;
+        self
+    }
+
+    /// Sets [`Self::head_width_px`], for chained construction.
+    pub fn with_head_width_px(mut self, head_width_px: f32) -> Self {
+        self.head_width_px = head_width_px;
+        self
+    }
+}
+
 /// Radar outlines; `None` keeps each series' own value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct RadarTheme {
     pub line_width_px: Option<f32>,
     pub marker_size_px: Option<f32>,
     pub fill_opacity: Option<f32>,
+}
+
+impl RadarTheme {
+    /// The documented default look, as `RadarTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::line_width_px`], for chained construction.
+    pub fn with_line_width_px(mut self, line_width_px: Option<f32>) -> Self {
+        self.line_width_px = line_width_px;
+        self
+    }
+
+    /// Sets [`Self::marker_size_px`], for chained construction.
+    pub fn with_marker_size_px(mut self, marker_size_px: Option<f32>) -> Self {
+        self.marker_size_px = marker_size_px;
+        self
+    }
+
+    /// Sets [`Self::fill_opacity`], for chained construction.
+    pub fn with_fill_opacity(mut self, fill_opacity: Option<f32>) -> Self {
+        self.fill_opacity = fill_opacity;
+        self
+    }
 }
 
 /// Range bars: the bars take [`BarTheme`]'s material and corners; these
@@ -362,6 +1158,7 @@ pub struct RadarTheme {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct RangeBarTheme {
     /// The rising bars of a series coloured by direction; `None` keeps the
     /// series' own.
@@ -383,10 +1180,66 @@ pub struct RangeBarTheme {
     pub remaining_opacity: Option<f32>,
 }
 
+impl RangeBarTheme {
+    /// The documented default look, as `RangeBarTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::up`], for chained construction.
+    pub fn with_up(mut self, up: Option<Color>) -> Self {
+        self.up = up;
+        self
+    }
+
+    /// Sets [`Self::down`], for chained construction.
+    pub fn with_down(mut self, down: Option<Color>) -> Self {
+        self.down = down;
+        self
+    }
+
+    /// Sets [`Self::total`], for chained construction.
+    pub fn with_total(mut self, total: Option<Color>) -> Self {
+        self.total = total;
+        self
+    }
+
+    /// Sets [`Self::states`], for chained construction.
+    pub fn with_states(mut self, states: Vec<Color>) -> Self {
+        self.states = states;
+        self
+    }
+
+    /// Sets [`Self::whisker_width`], for chained construction.
+    pub fn with_whisker_width(mut self, whisker_width: f32) -> Self {
+        self.whisker_width = whisker_width;
+        self
+    }
+
+    /// Sets [`Self::connector_color`], for chained construction.
+    pub fn with_connector_color(mut self, connector_color: Color) -> Self {
+        self.connector_color = connector_color;
+        self
+    }
+
+    /// Sets [`Self::connector_width`], for chained construction.
+    pub fn with_connector_width(mut self, connector_width: f32) -> Self {
+        self.connector_width = connector_width;
+        self
+    }
+
+    /// Sets [`Self::remaining_opacity`], for chained construction.
+    pub fn with_remaining_opacity(mut self, remaining_opacity: Option<f32>) -> Self {
+        self.remaining_opacity = remaining_opacity;
+        self
+    }
+}
+
 /// Ternary region fills and their outlines.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct TernaryTheme {
     /// The fill colours of the series that fill a region: series `i` takes
     /// `regions[i % regions.len()]`. Empty keeps every region colour.
@@ -398,11 +1251,37 @@ pub struct TernaryTheme {
     pub region_outline: Option<(Color, f32)>,
 }
 
+impl TernaryTheme {
+    /// The documented default look, as `TernaryTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::regions`], for chained construction.
+    pub fn with_regions(mut self, regions: Vec<Color>) -> Self {
+        self.regions = regions;
+        self
+    }
+
+    /// Sets [`Self::region_opacity`], for chained construction.
+    pub fn with_region_opacity(mut self, region_opacity: f32) -> Self {
+        self.region_opacity = region_opacity;
+        self
+    }
+
+    /// Sets [`Self::region_outline`], for chained construction.
+    pub fn with_region_outline(mut self, region_outline: Option<(Color, f32)>) -> Self {
+        self.region_outline = region_outline;
+        self
+    }
+}
+
 /// Parallel coordinates: the axes take the chrome's frame and tick labels,
 /// the rows the line part.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct ParallelTheme {
     /// The size of the axis names, the labels of the category axis.
     pub name_size: f32,
@@ -416,10 +1295,36 @@ pub struct ParallelTheme {
     pub line_opacity: Option<f32>,
 }
 
+impl ParallelTheme {
+    /// The documented default look, as `ParallelTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::name_size`], for chained construction.
+    pub fn with_name_size(mut self, name_size: f32) -> Self {
+        self.name_size = name_size;
+        self
+    }
+
+    /// Sets [`Self::label_backdrop`], for chained construction.
+    pub fn with_label_backdrop(mut self, label_backdrop: Option<Color>) -> Self {
+        self.label_backdrop = label_backdrop;
+        self
+    }
+
+    /// Sets [`Self::line_opacity`], for chained construction.
+    pub fn with_line_opacity(mut self, line_opacity: Option<f32>) -> Self {
+        self.line_opacity = line_opacity;
+        self
+    }
+}
+
 /// 3D surfaces and their lighting response.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct SurfaceTheme {
     pub material: Material,
     pub gloss: f32,
@@ -433,10 +1338,48 @@ pub struct SurfaceTheme {
     pub wireframe_width: f32,
 }
 
+impl SurfaceTheme {
+    /// The documented default look, as `SurfaceTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::wireframe`], for chained construction.
+    pub fn with_wireframe(mut self, wireframe: bool) -> Self {
+        self.wireframe = wireframe;
+        self
+    }
+
+    /// Sets [`Self::wireframe_color`], for chained construction.
+    pub fn with_wireframe_color(mut self, wireframe_color: Color) -> Self {
+        self.wireframe_color = wireframe_color;
+        self
+    }
+
+    /// Sets [`Self::wireframe_width`], for chained construction.
+    pub fn with_wireframe_width(mut self, wireframe_width: f32) -> Self {
+        self.wireframe_width = wireframe_width;
+        self
+    }
+}
+
 /// Energy-level (Grotrian) diagrams. The levels take the cycle colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct EnergyLevelTheme {
     /// The frame a chart of these series takes.
     pub axis_preset: AxisPreset,
@@ -475,11 +1418,115 @@ pub struct EnergyLevelTheme {
     pub continuum_fill: Option<Color>,
 }
 
+impl EnergyLevelTheme {
+    /// The documented default look, as `EnergyLevelTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::axis_preset`], for chained construction.
+    pub fn with_axis_preset(mut self, axis_preset: AxisPreset) -> Self {
+        self.axis_preset = axis_preset;
+        self
+    }
+
+    /// Sets [`Self::level_width`], for chained construction.
+    pub fn with_level_width(mut self, level_width: f32) -> Self {
+        self.level_width = level_width;
+        self
+    }
+
+    /// Sets [`Self::limit_color`], for chained construction.
+    pub fn with_limit_color(mut self, limit_color: Color) -> Self {
+        self.limit_color = limit_color;
+        self
+    }
+
+    /// Sets [`Self::limit_width`], for chained construction.
+    pub fn with_limit_width(mut self, limit_width: f32) -> Self {
+        self.limit_width = limit_width;
+        self
+    }
+
+    /// Sets [`Self::transition_color`], for chained construction.
+    pub fn with_transition_color(mut self, transition_color: Color) -> Self {
+        self.transition_color = transition_color;
+        self
+    }
+
+    /// Sets [`Self::transition_width`], for chained construction.
+    pub fn with_transition_width(mut self, transition_width: f32) -> Self {
+        self.transition_width = transition_width;
+        self
+    }
+
+    /// Sets [`Self::head_length`], for chained construction.
+    pub fn with_head_length(mut self, head_length: Option<f32>) -> Self {
+        self.head_length = head_length;
+        self
+    }
+
+    /// Sets [`Self::head_width`], for chained construction.
+    pub fn with_head_width(mut self, head_width: Option<f32>) -> Self {
+        self.head_width = head_width;
+        self
+    }
+
+    /// Sets [`Self::band_fill`], for chained construction.
+    pub fn with_band_fill(mut self, band_fill: Color) -> Self {
+        self.band_fill = band_fill;
+        self
+    }
+
+    /// Sets [`Self::level_labels`], for chained construction.
+    pub fn with_level_labels(mut self, level_labels: Option<TextLook>) -> Self {
+        self.level_labels = level_labels;
+        self
+    }
+
+    /// Sets [`Self::transition_labels`], for chained construction.
+    pub fn with_transition_labels(mut self, transition_labels: Option<TextLook>) -> Self {
+        self.transition_labels = transition_labels;
+        self
+    }
+
+    /// Sets [`Self::limit_labels`], for chained construction.
+    pub fn with_limit_labels(mut self, limit_labels: Option<TextLook>) -> Self {
+        self.limit_labels = limit_labels;
+        self
+    }
+
+    /// Sets [`Self::band_labels`], for chained construction.
+    pub fn with_band_labels(mut self, band_labels: Option<TextLook>) -> Self {
+        self.band_labels = band_labels;
+        self
+    }
+
+    /// Sets [`Self::group_headers`], for chained construction.
+    pub fn with_group_headers(mut self, group_headers: Option<TextLook>) -> Self {
+        self.group_headers = group_headers;
+        self
+    }
+
+    /// Sets [`Self::column_labels`], for chained construction.
+    pub fn with_column_labels(mut self, column_labels: Option<TextLook>) -> Self {
+        self.column_labels = column_labels;
+        self
+    }
+
+    /// Sets [`Self::continuum_fill`], for chained construction.
+    pub fn with_continuum_fill(mut self, continuum_fill: Option<Color>) -> Self {
+        self.continuum_fill = continuum_fill;
+        self
+    }
+}
+
 /// Feynman diagrams. The lines take the cycle colour unless their particle
 /// has a colour of its own here.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct FeynmanTheme {
     /// The frame a chart of these series takes.
     pub axis_preset: AxisPreset,
@@ -512,6 +1559,97 @@ pub struct FeynmanTheme {
     pub line_labels: Option<TextLook>,
 }
 
+impl FeynmanTheme {
+    /// The documented default look, as `FeynmanTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::axis_preset`], for chained construction.
+    pub fn with_axis_preset(mut self, axis_preset: AxisPreset) -> Self {
+        self.axis_preset = axis_preset;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::wave`], for chained construction.
+    pub fn with_wave(mut self, wave: Wiggle) -> Self {
+        self.wave = wave;
+        self
+    }
+
+    /// Sets [`Self::coil`], for chained construction.
+    pub fn with_coil(mut self, coil: Wiggle) -> Self {
+        self.coil = coil;
+        self
+    }
+
+    /// Sets [`Self::head_length`], for chained construction.
+    pub fn with_head_length(mut self, head_length: f32) -> Self {
+        self.head_length = head_length;
+        self
+    }
+
+    /// Sets [`Self::head_width`], for chained construction.
+    pub fn with_head_width(mut self, head_width: f32) -> Self {
+        self.head_width = head_width;
+        self
+    }
+
+    /// Sets [`Self::dot_radius`], for chained construction.
+    pub fn with_dot_radius(mut self, dot_radius: f32) -> Self {
+        self.dot_radius = dot_radius;
+        self
+    }
+
+    /// Sets [`Self::label_scale`], for chained construction.
+    pub fn with_label_scale(mut self, label_scale: f32) -> Self {
+        self.label_scale = label_scale;
+        self
+    }
+
+    /// Sets [`Self::photon`], for chained construction.
+    pub fn with_photon(mut self, photon: Option<Color>) -> Self {
+        self.photon = photon;
+        self
+    }
+
+    /// Sets [`Self::gluon`], for chained construction.
+    pub fn with_gluon(mut self, gluon: Option<Color>) -> Self {
+        self.gluon = gluon;
+        self
+    }
+
+    /// Sets [`Self::boson`], for chained construction.
+    pub fn with_boson(mut self, boson: Option<Color>) -> Self {
+        self.boson = boson;
+        self
+    }
+
+    /// Sets [`Self::scalar`], for chained construction.
+    pub fn with_scalar(mut self, scalar: Option<Color>) -> Self {
+        self.scalar = scalar;
+        self
+    }
+
+    /// Sets [`Self::vertex_labels`], for chained construction.
+    pub fn with_vertex_labels(mut self, vertex_labels: Option<TextLook>) -> Self {
+        self.vertex_labels = vertex_labels;
+        self
+    }
+
+    /// Sets [`Self::line_labels`], for chained construction.
+    pub fn with_line_labels(mut self, line_labels: Option<TextLook>) -> Self {
+        self.line_labels = line_labels;
+        self
+    }
+}
+
 /// A radial (pie, donut, sunburst) chart's look (#291). The radial chart is
 /// a model of its own, so its themes are too: a family's radial member
 /// ([`ThemeFamily::radial`], applied by name with
@@ -523,6 +1661,7 @@ pub struct FeynmanTheme {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct RadialTheme {
     /// Slice `i` of the top level takes `palette[i % palette.len()]`;
     /// empty keeps every slice colour.
@@ -556,6 +1695,121 @@ pub struct RadialTheme {
     pub outer_corner: f32,
     /// The rim and separator lines, their width and colour.
     pub outline: RadialOutline,
+}
+
+impl RadialTheme {
+    /// The documented default look, as `RadialTheme::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::child_tint`], for chained construction.
+    pub fn with_child_tint(mut self, child_tint: Option<f32>) -> Self {
+        self.child_tint = child_tint;
+        self
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Color) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Sets [`Self::label_color`], for chained construction.
+    pub fn with_label_color(mut self, label_color: Color) -> Self {
+        self.label_color = label_color;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::title_size`], for chained construction.
+    pub fn with_title_size(mut self, title_size: f32) -> Self {
+        self.title_size = title_size;
+        self
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::roughness`], for chained construction.
+    pub fn with_roughness(mut self, roughness: f32) -> Self {
+        self.roughness = roughness;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::texture_scale`], for chained construction.
+    pub fn with_texture_scale(mut self, texture_scale: f32) -> Self {
+        self.texture_scale = texture_scale;
+        self
+    }
+
+    /// Sets [`Self::shadow`], for chained construction.
+    pub fn with_shadow(mut self, shadow: bool) -> Self {
+        self.shadow = shadow;
+        self
+    }
+
+    /// Sets [`Self::tilt_degrees`], for chained construction.
+    pub fn with_tilt_degrees(mut self, tilt_degrees: f32) -> Self {
+        self.tilt_degrees = tilt_degrees;
+        self
+    }
+
+    /// Sets [`Self::depth`], for chained construction.
+    pub fn with_depth(mut self, depth: f32) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    /// Sets [`Self::bevel`], for chained construction.
+    pub fn with_bevel(mut self, bevel: f32) -> Self {
+        self.bevel = bevel;
+        self
+    }
+
+    /// Sets [`Self::gap_degrees`], for chained construction.
+    pub fn with_gap_degrees(mut self, gap_degrees: f32) -> Self {
+        self.gap_degrees = gap_degrees;
+        self
+    }
+
+    /// Sets [`Self::inner_corner`], for chained construction.
+    pub fn with_inner_corner(mut self, inner_corner: f32) -> Self {
+        self.inner_corner = inner_corner;
+        self
+    }
+
+    /// Sets [`Self::outer_corner`], for chained construction.
+    pub fn with_outer_corner(mut self, outer_corner: f32) -> Self {
+        self.outer_corner = outer_corner;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: RadialOutline) -> Self {
+        self.outline = outline;
+        self
+    }
 }
 
 /// The defaults of a theme and its parts are the documented default look

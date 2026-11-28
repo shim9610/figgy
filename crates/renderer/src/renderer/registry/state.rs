@@ -25,7 +25,7 @@ pub(in crate::renderer) fn selection_config_revision(
 ///   annotation layer, rasterized by its own pass under its own revision
 ///   (`annotation_config_revision`).
 pub(in crate::renderer) fn raster_config_equal(left: &Config, right: &Config) -> bool {
-    let Config {
+    let model::internal::fields::ConfigFields {
         chart_area,
         top_x,
         bottom_x,
@@ -52,7 +52,7 @@ pub(in crate::renderer) fn raster_config_equal(left: &Config, right: &Config) ->
         layout_state: _,
         // An interaction option (#440): no raster, no view state.
         snap_to_guides: _,
-    } = left;
+    } = model::internal::fields::config(left);
     chart_area == &right.chart_area
         && top_x == &right.top_x
         && bottom_x == &right.bottom_x

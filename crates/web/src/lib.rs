@@ -1019,14 +1019,15 @@ fn prepare_demo_declarations(
             z_column: None,
             render_type: DataRenderType::Xy(renderer::data_config::XySeries {
                 scatter: None,
-                line: Some(DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: color,
-                    line_width: 2.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(color)
+                        .with_line_width(2.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
@@ -1601,39 +1602,36 @@ mod tests {
     use super::{config_layout_json, fitted_layout_json, layout_candidate, layout_surface};
 
     fn scatter_style() -> DataScatterStyleConfig {
-        DataScatterStyleConfig {
-            point_color: Color::BLACK,
-            point_shape: ScatterShape::Circle,
-            point_size: 4.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::BLACK)
+            .with_point_shape(ScatterShape::Circle)
+            .with_point_size(4.0)
+            .with_point_style_table(None)
+            .with_point_style_index_column(None)
+            .with_point_style_overrides(None)
+            .with_point_color_map(None)
+            .with_point_size_map(None)
     }
 
     fn errorbar_style() -> DataErrorBarStyleConfig {
-        DataErrorBarStyleConfig {
-            error_bar_color: Color::BLACK,
-            error_bar_width: 1.0,
-            error_bar_cap_size: 2.0,
-            cap_width: 1.0,
-            error_bar_style_table: None,
-            error_bar_style_index_column: None,
-            error_bar_style_overrides: None,
-        }
+        DataErrorBarStyleConfig::new()
+            .with_error_bar_color(Color::BLACK)
+            .with_error_bar_width(1.0)
+            .with_error_bar_cap_size(2.0)
+            .with_cap_width(1.0)
+            .with_error_bar_style_table(None)
+            .with_error_bar_style_index_column(None)
+            .with_error_bar_style_overrides(None)
     }
 
     fn line_style() -> DataLineStyleConfig {
-        DataLineStyleConfig {
-            line_style: renderer::line::LineStylePreset::Solid,
-            line_color: Color::BLACK,
-            line_width: 1.0,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        }
+        DataLineStyleConfig::new()
+            .with_line_style(renderer::line::LineStylePreset::Solid)
+            .with_line_color(Color::BLACK)
+            .with_line_width(1.0)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(renderer::data_config::LineInterpolation::Linear)
     }
 
     fn series_config(series_id: &str, render_type: DataRenderType) -> SeriesConfig {
@@ -1933,10 +1931,8 @@ mod tests {
             serde_json::from_str(&json).unwrap()
         };
         // The default config as a new chart's: its layout kept fitted (#357).
-        let unframed = || renderer::Config {
-            layout_state: renderer::LayoutState::Fitted,
-            ..renderer::default::default_config()
-        };
+        let unframed =
+            || renderer::default::default_config().with_layout_state(renderer::LayoutState::Fitted);
         let framed = |preset| {
             let mut config = unframed();
             config.apply_axis_preset(preset);
@@ -4254,26 +4250,28 @@ mod web {
                 y_index,
             };
             let keys = |names: &[&str]| names.iter().map(|k| k.to_string()).collect::<Vec<_>>();
-            let scatter = |color_map, size_map| renderer::DataScatterStyleConfig {
-                point_color: Color::BLACK,
-                point_shape: renderer::ScatterShape::CircleFilled,
-                point_size: 4.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: color_map,
-                point_size_map: size_map,
+            let scatter = |color_map, size_map| {
+                renderer::DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_shape(renderer::ScatterShape::CircleFilled)
+                    .with_point_size(4.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(color_map)
+                    .with_point_size_map(size_map)
             };
-            let vector_style = |color_map| VectorStyle {
-                color: Color::BLACK,
-                width_px: 2.0,
-                scale: VectorScale::Data { factor: 1.0 },
-                pivot: VectorPivot::Tail,
-                head_length_px: 8.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map,
-                auto_scale: false,
+            let vector_style = |color_map| {
+                VectorStyle::new()
+                    .with_color(Color::BLACK)
+                    .with_width_px(2.0)
+                    .with_scale(VectorScale::Data { factor: 1.0 })
+                    .with_pivot(VectorPivot::Tail)
+                    .with_head_length_px(8.0)
+                    .with_head_width_px(8.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(color_map)
+                    .with_auto_scale(false)
             };
             let matrix = |ids: &[&str], grid_layout| MatrixRef {
                 columns: ids.iter().map(|id| id.to_string()).collect(),
@@ -4508,16 +4506,15 @@ mod web {
                         "edges",
                         "heights",
                         DataRenderType::Histogram(HistogramSeries {
-                            bar: DataBarStyleConfig {
-                                fill_color: Color::BLACK,
-                                border_color: Color::BLACK,
-                                border_width: 0.0,
-                                baseline: 0.0,
-                                gap_px: 0.0,
-                                width_ratio: 1.0,
-                                orientation: BarOrientation::Vertical,
-                                bar_style_overrides: None,
-                            },
+                            bar: DataBarStyleConfig::new()
+                                .with_fill_color(Color::BLACK)
+                                .with_border_color(Color::BLACK)
+                                .with_border_width(0.0)
+                                .with_baseline(0.0)
+                                .with_gap_px(0.0)
+                                .with_width_ratio(1.0)
+                                .with_orientation(BarOrientation::Vertical)
+                                .with_bar_style_overrides(None),
                         }),
                     ),
                     pick: bin("hist", 1),
@@ -4691,12 +4688,11 @@ mod web {
                                 curve: "vcurve".into(),
                                 density: "vdensity".into(),
                                 density_scale: 0.5,
-                                style: ViolinStyle {
-                                    fill: None,
-                                    outline: true,
-                                    outline_width: 1.0,
-                                    outline_color: Color::BLACK,
-                                },
+                                style: ViolinStyle::new()
+                                    .with_fill(None)
+                                    .with_outline(true)
+                                    .with_outline_width(1.0)
+                                    .with_outline_color(Color::BLACK),
                             }),
                             box_width: 0.2,
                         })),

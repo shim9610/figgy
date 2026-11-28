@@ -445,14 +445,15 @@ fn prepare_cost_is_independent_of_series_length() {
             z_column: None,
             render_type: renderer::DataRenderType::Xy(renderer::XySeries {
                 scatter: None,
-                line: Some(renderer::DataLineStyleConfig {
-                    line_style: renderer::line::LineStylePreset::Solid,
-                    line_color: renderer::Color::new(0.1, 0.2, 0.3, 1.0),
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    renderer::DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(renderer::Color::new(0.1, 0.2, 0.3, 1.0))
+                        .with_line_width(1.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
