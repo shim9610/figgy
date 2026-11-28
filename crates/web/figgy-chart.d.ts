@@ -1,0 +1,338 @@
+// TypeScript declaration of the `<figgy-chart>` custom element
+// (`figgy-chart.js`, #499). The element takes and returns objects: every
+// document, series list, annotation and option argument is a plain value,
+// and every result is one. Only the document text forms (`getConfigJson`,
+// `setConfigJson`, `getSeriesJson`, `setSeriesJson`) take and return JSON
+// text. Pointer positions and deltas are physical canvas pixels.
+//
+// The data types are those of `figgy-types.d.ts`; `element.kernel` is the
+// raw `FiggyChart` of the generated `pkg/figgy.d.ts`.
+
+import type {
+  FiggyAnchor,
+  FiggyAnnotation,
+  FiggyAnnotationPreview,
+  FiggyAnnotationWarning,
+  FiggyAppendOptions,
+  FiggyAxisOptions,
+  FiggyColor,
+  FiggyColumnStage,
+  FiggyColumnUpload,
+  FiggyConfig,
+  FiggyConversionReport,
+  FiggyDataAreaRect,
+  FiggyDataPick,
+  FiggyDataSelectionsConfig,
+  FiggyDecorationBounds,
+  FiggyDocumentLayout,
+  FiggyDocumentOptions,
+  FiggyDrawStyleParamSpec,
+  FiggyDrawnAnnotation,
+  FiggyFitScope,
+  FiggyGpuMemoryStatus,
+  FiggyLayerRef,
+  FiggyMonotonicNeed,
+  FiggyMonotonicRange,
+  FiggyMonotonicSamples,
+  FiggyMonotonicSource,
+  FiggyMonotonicUpdate,
+  FiggyPanelHit,
+  FiggyPipelineFailure,
+  FiggyPipelineStatus,
+  FiggyPointPick,
+  FiggyRect,
+  FiggyRenderWarning,
+  FiggyRichSegment,
+  FiggyRichText,
+  FiggySelectionDetails,
+  FiggySeriesConfig,
+  FiggySeriesDrawInfo,
+  FiggyStreamingLimits,
+  FiggyTheme,
+  FiggyThemeScope,
+} from "./figgy-types";
+
+/** A palette preset (`applyColorCycle`, `themeWithPalette`). */
+export type FiggyColorCycle =
+  | "Classic"
+  | "Vivid"
+  | "Balanced"
+  | "ColorblindSafe"
+  | "Monochrome"
+  | "Tableau10"
+  | "Set2"
+  | "Dark2"
+  | "Plotly"
+  | "HighContrast";
+
+/** An axis frame preset (`applyAxisPreset`). */
+export type FiggyAxisPreset =
+  | "BoxedInward"
+  | "BoxedOutward"
+  | "OpenOutward"
+  | "OpenInward"
+  | "Minimal"
+  | "Hidden"
+  | "Grotrian";
+
+/** A chunked column upload (`beginColumnUpload`). */
+export interface FiggyColumnUploadHandle {
+  push(offset: number, chunk: Float32Array | Float64Array): void;
+  commit(): void;
+  cancel(): void;
+  written(): number;
+  length(): number;
+  isOpen(): boolean;
+  free(): void;
+}
+
+/** Several columns and the next document in one commit (`beginColumnsTransaction`). */
+export interface FiggyColumnTransaction {
+  stage(column: FiggyColumnStage): void;
+  push(id: string, offset: number, chunk: Float32Array | Float64Array): void;
+  setState(config: FiggyConfig, series?: FiggySeriesConfig[]): void;
+  commit(): void;
+  cancel(): void;
+  isOpen(): boolean;
+  written(id: string): number;
+  length(id: string): number;
+  stagedCount(): number;
+  hasState(): boolean;
+  free(): void;
+}
+
+/** A streamed render (`renderChart`). */
+export interface FiggyRenderJob {
+  readonly status: string;
+  readonly executionId: number;
+  readonly submittedPrimitives: number;
+  readonly totalPrimitives: number;
+  readonly revision: string | null;
+  readonly autoFitPending: boolean;
+  readonly done: Promise<{ status: string; submittedPrimitives?: number; totalPrimitives?: number }>;
+  cancel(): Promise<unknown>;
+}
+
+/** The events the element dispatches; `detail` carries the payload. */
+export interface FiggyChartEventMap extends HTMLElementEventMap {
+  "figgy-ready": CustomEvent<Record<string, unknown>>;
+  "figgy-error": CustomEvent<{ error: unknown; stage?: string } & Record<string, unknown>>;
+  "figgy-init-progress": CustomEvent<{ scope: string; stage: string; phase: "started" | "finished" }>;
+  "figgy-resize": CustomEvent<{ width: number; height: number; monotonic?: boolean } & Record<string, unknown>>;
+  "figgy-plot-resize": CustomEvent<{ plotArea: FiggyRect; monotonic: true }>;
+  "figgy-select": CustomEvent<Record<string, unknown>>;
+  "figgy-drag": CustomEvent<Record<string, unknown>>;
+  "figgy-release": CustomEvent<{ selected: boolean }>;
+  "figgy-stream-progress": CustomEvent<Record<string, unknown>>;
+}
+
+/** `<figgy-chart>`: the browser chart element. */
+export declare class FiggyChartElement extends HTMLElement {
+  /** Resolves once the chart drew its first frame. */
+  readonly ready: Promise<void>;
+  readonly canvas: HTMLCanvasElement;
+  /** The raw kernel (`FiggyChart` of `pkg/figgy.d.ts`), for hosts that own its browser duties. */
+  readonly kernel: import("./pkg/figgy.js").FiggyChart | null;
+  /** An operation holds the chart; calls that mutate it throw `code` `"busy"`. */
+  readonly busy: boolean;
+  shaders: "basic" | "full";
+
+  addEventListener<K extends keyof FiggyChartEventMap>(
+    type: K,
+    listener: (this: FiggyChartElement, event: FiggyChartEventMap[K]) => unknown,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+
+  // Lifecycle, frames and exports.
+  resize(): void;
+  frame(): void;
+  free(): void;
+  exportPng(scale?: number): Promise<Uint8Array>;
+  exportSvg(scale?: number): Promise<string>;
+  exportPdf(scale?: number): Promise<Uint8Array>;
+  exportPngMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
+  exportSvgMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<string>;
+  exportPdfMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
+  firstFrameReady(): Promise<void>;
+  seriesReady(): Promise<void>;
+  pipelinesReady(): Promise<void>;
+  pipelineStatus(): FiggyPipelineStatus | null;
+  pipelineFailures(): FiggyPipelineFailure[];
+  ensureExtentEngine(): Promise<void>;
+  prewarmGpuPicking(): Promise<void>;
+  prewarmAllWithProgress(onEvent: (event: unknown) => void): Promise<void>;
+  prewarmAll(): Promise<void>;
+  readiness(): import("./pkg/figgy.js").FiggyReadiness;
+  registerFont(bytes: Uint8Array): void;
+  gpuMemoryStatus(): FiggyGpuMemoryStatus;
+  releaseUnusedGpuMemory(): Promise<FiggyGpuMemoryStatus>;
+  setPoolAutoGrowth(enabled: boolean): void;
+
+  // Streaming (#311): sources stay with the host.
+  configureStreaming(limits: FiggyStreamingLimits): void;
+  configureAutoResidency(memoryBudgetBytes: number, workingSetLimitBytes: number): void;
+  registerStreamingColumns(ids: string[], revisions: ArrayLike<number>, sources: unknown[]): void;
+  replaceStreamingColumns(ids: string[], revisions: ArrayLike<number>, sources: unknown[]): void;
+  demoteAutoResidentColumns(ids: string[], revisions: ArrayLike<number>, sources: unknown[]): void;
+  registerStreamingColumnSources(ids: string[], revisions: ArrayLike<number>, lengths: ArrayLike<number>, encodings: string[]): void;
+  replaceStreamingColumnSources(ids: string[], revisions: ArrayLike<number>, lengths: ArrayLike<number>, encodings: string[]): void;
+  renderChart(options?: Record<string, unknown>): FiggyRenderJob;
+  renderStreamingChart(options?: Record<string, unknown>): FiggyRenderJob;
+  streamStatus(): Record<string, unknown>;
+  inspectColumnAdmission(metadata: { length: number }[]): Record<string, unknown>;
+  inspectStreamingCapabilities(config: FiggyConfig, series: FiggySeriesConfig[]): { supported: boolean; reason?: string } & Record<string, unknown>;
+  streamingCapabilities(): Record<string, unknown>;
+  interruptRender(): unknown;
+  streamingUsage(): unknown;
+
+  // Columns.
+  registerColumnF32(id: string, data: Float32Array): void;
+  registerColumnF64(id: string, data: Float64Array): void;
+  registerColumnsF32(ids: string[], data: Float32Array, valuesPerColumn: number): void;
+  registerColumnsF64(ids: string[], data: Float64Array, valuesPerColumn: number): void;
+  updateRegisterColumnF32(id: string, data: Float32Array): void;
+  updateRegisterColumnF64(id: string, data: Float64Array): void;
+  removeColumn(id: string): void;
+  columnRevision(id: string): number | undefined;
+  beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
+  beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;
+  registerRecord(id: string, fields: Record<string, ArrayLike<number>>): void;
+  registerRagged(id: string, values: Float64Array, offsets: Float64Array): void;
+  registerTriangles(id: string, indices: Uint32Array): void;
+  removeTriangles(id: string): boolean;
+
+  // The document.
+  getConfig(): FiggyConfig;
+  setConfig(config: FiggyConfig): void;
+  getSeries(): FiggySeriesConfig[];
+  setSeries(series: FiggySeriesConfig[]): void;
+  getConfigJson(): string;
+  setConfigJson(text: string): void;
+  getSeriesJson(): string;
+  setSeriesJson(text: string): void;
+  setSeriesLabel(seriesId: string, label: string): boolean;
+  removeSeries(seriesId: string): void;
+  resetLegendFromSeriesLabels(): void;
+  setTitle(text: string): void;
+  setXTitle(text: string): void;
+  setYTitle(text: string): void;
+  setColorbarTitle(text: string): void;
+  setColorbarAxis(axis: FiggyAxisOptions): void;
+  setBackground(color: FiggyColor | null): void;
+  setClearColor(color: FiggyColor): void;
+  applyAxisPreset(preset: FiggyAxisPreset): void;
+  applyColorCycle(cycle: FiggyColorCycle): void;
+  applyTheme(name: string): void;
+  applyThemeTo(name: string, scope?: FiggyThemeScope): void;
+  applyCustomTheme(theme: FiggyTheme): void;
+  applyCustomThemeTo(theme: FiggyTheme, scope?: FiggyThemeScope): void;
+  themeNames(): string[];
+  theme(name: string): FiggyTheme;
+  subplotTheme(index: number, name: string): FiggyTheme;
+  themeWithPalette(name: string, cycle: FiggyColorCycle): FiggyTheme;
+  setSubplotArea(index: number, area: FiggyRect): void;
+  subplotArea(index: number): FiggyRect;
+  setSubplotBackground(index: number, color: FiggyColor | null): void;
+  setSubplotTextScale(index: number, mode: "Auto" | "Fixed"): void;
+  subplotTextScale(index: number): "Auto" | "Fixed";
+  subplotTextFactor(index: number): number;
+  insets(): number[];
+  setCategoricalDocument(document: object, options?: FiggyDocumentOptions): FiggyConversionReport;
+  setBoxplotDocument(document: object, options?: FiggyDocumentOptions): FiggyConversionReport;
+  setRadarDocument(document: object, options?: FiggyDocumentOptions): FiggyConversionReport;
+
+  // Fits.
+  autoFitX(column: string, padding: number): void;
+  autoFitY(column: string, padding: number): void;
+  autoFitOverlayY(layer: number, column: string, padding: number): void;
+  autoFitOverlayX(layer: number, column: string, padding: number): void;
+  autoFitColorbar(padding: number): void;
+  autoFitAll(padding: number): Promise<void>;
+  autoFitSubplot(index: number, axis: "x" | "y", columns: string[], padding: number): void;
+  fitRanges(): void;
+  fitConfig(config: FiggyConfig, padding: number): FiggyConfig;
+  fitYAxesConfig(config: FiggyConfig, padding: number): FiggyConfig;
+  fitConfigScoped(config: FiggyConfig, scope: FiggyFitScope, padding: number): FiggyConfig;
+  fitPointSizeDomain(seriesId: string): void;
+  fitVectorScale(seriesId: string, target: number): void;
+  fitLayout(sources?: FiggyMonotonicSource[]): void;
+  setContourNiceLevels(seriesId: string, targetCount: number, useColormapColors: boolean): number;
+  seriesDrawInfo(seriesId: string): FiggySeriesDrawInfo;
+  zoomView(factor: number): boolean;
+
+  // Monotonic-x line series (#271).
+  setMonotonicDocument(config: FiggyConfig, series: FiggySeriesConfig[]): void;
+  clearMonotonicDocument(): void;
+  setMonotonic(source: FiggyMonotonicSource, range: FiggyMonotonicRange): FiggyMonotonicUpdate;
+  appendMonotonic(samples: FiggyMonotonicSamples, options?: FiggyAppendOptions): FiggyMonotonicUpdate;
+  resizeMonotonic(sources: FiggyMonotonicSource[], plotArea?: FiggyRect): void;
+  needsSource(): FiggyMonotonicNeed[];
+  monotonicGroups(): string[];
+
+  // Interaction, picks and selection.
+  setActiveLayer(layer: FiggyLayerRef): FiggyLayerRef;
+  activeLayer(): FiggyLayerRef;
+  hitTest(x: number, y: number): string | null;
+  onPress(x: number, y: number): boolean;
+  onMove(dx: number, dy: number): void;
+  onRelease(): void;
+  hasSelection(): boolean;
+  clearSelection(): void;
+  stepSelection(dx: number, dy: number): boolean;
+  setSnapModifier(held: boolean): void;
+  pickPoint(x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
+  pickData(x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
+  nextViewPointIndex(sourceId: string | null, seriesId: string, current: number, forward: boolean): number | null;
+  setPickedData(picked: FiggyDataSelectionsConfig | null): void;
+  selectionDetails(): Promise<FiggySelectionDetails | null>;
+  pressValueLabel(labelId: string): boolean;
+  placeFeynmanVertices(seriesId: string): boolean;
+  pressFeynman(seriesId: string, kind: string, index: number, part?: string): boolean;
+  pressRangeLink(seriesId: string, index: number, extentPx?: number): boolean;
+  setLinkExitOffset(seriesId: string, index: number, offset: number | null): boolean;
+  pressEnergyLabel(seriesId: string, part: string, index: number): boolean;
+
+  // Editor queries (#312).
+  annotationPreview(item: FiggyAnnotation): FiggyAnnotationPreview;
+  convertAnnotationAnchor(item: FiggyAnnotation, kind: "Data" | "Ratio"): FiggyAnnotation;
+  inspectDocumentLayout(config?: FiggyConfig, surfaceWidth?: number, surfaceHeight?: number): FiggyDocumentLayout;
+  panelAt(x: number, y: number): FiggyPanelHit | null;
+  dataAreaRect(): FiggyDataAreaRect;
+  legendEntry(seriesId: string): FiggyRichSegment[];
+  renderWarnings(): FiggyRenderWarning[];
+  decorationBounds(target: string): FiggyDecorationBounds;
+
+  // The annotation layer, by id (#499).
+  annotations(): FiggyDrawnAnnotation[];
+  annotationIds(): string[];
+  addAnnotation(item: FiggyAnnotation): string;
+  addCornerNote(text: FiggyRichText, corner: string): string;
+  setAnnotation(id: string, item: FiggyAnnotation): void;
+  removeAnnotation(id: string): void;
+  dragAnnotation(id: string, dx: number, dy: number, handle?: string): boolean;
+  hitAnnotation(x: number, y: number): string | null;
+  annotationHandle(id: string, x: number, y: number): string | null;
+  annotationVertex(id: string, x: number, y: number): string | null;
+  selectAnnotation(id: string | null): void;
+  selectedAnnotation(): string | null;
+  setAnnotationsVisible(visible: boolean): void;
+  annotationWarnings(): FiggyAnnotationWarning[];
+  pointerToAnchor(x: number, y: number, kind: "Data" | "Ratio"): FiggyAnchor | null;
+}
+
+/** The raw kernel class, re-exported. */
+export { FiggyChart as RawFiggyChart } from "./pkg/figgy.js";
+export declare function colorCycleCss(cycle: FiggyColorCycle): string[];
+export declare function drawStyleModes(): string[];
+export declare function drawStyleParamSpecs(mode: string): FiggyDrawStyleParamSpec[];
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "figgy-chart": FiggyChartElement;
+  }
+}
