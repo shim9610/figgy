@@ -1,5 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
+mod support;
+
 use figgy::FiggyChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
@@ -23,7 +25,7 @@ fn canvas() -> web_sys::HtmlCanvasElement {
 /// The chart's plot area as the document stores it.
 fn plot_area(chart: &FiggyChart) -> renderer::layout::Rect {
     let config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("get config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get config")).expect("config json");
     config.data_area().expect("data area").0
 }
 
@@ -51,7 +53,9 @@ async fn browser_turn() {
 #[wasm_bindgen_test(async)]
 async fn raw_status_budget_completion_and_cancel_are_observable_without_source_copies() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.configure_streaming(1, 2, 2, 1024.0, 4096.0).unwrap();
+    chart
+        .configure_streaming(support::limits(1, 2, 2, 1024.0, 4096.0))
+        .unwrap();
     let values = js_sys::Float32Array::from(&[0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0][..]);
     let ids = vec!["x".to_owned(), "y".to_owned()];
     let revisions = vec![1.0, 1.0];
@@ -64,7 +68,7 @@ async fn raw_status_budget_completion_and_cancel_are_observable_without_source_c
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&values))
         .unwrap();
-    chart.add_line_series("s", "x", "y", 1.0, "line").unwrap();
+    support::add_line(&mut chart, "s", "x", "y", 1.0, "line").unwrap();
     chart.frame().unwrap();
     let capability: serde_json::Value =
         serde_json::from_str(&chart.streaming_capabilities()).unwrap();
@@ -138,14 +142,16 @@ async fn raw_status_budget_completion_and_cancel_are_observable_without_source_c
 #[wasm_bindgen_test(async)]
 async fn raw_cancel_drains_submitted_work_and_unsubmitted_range_reservations() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.configure_streaming(1, 2, 2, 1024.0, 4096.0).unwrap();
+    chart
+        .configure_streaming(support::limits(1, 2, 2, 1024.0, 4096.0))
+        .unwrap();
     let values = js_sys::Float32Array::from(&[0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0][..]);
     let ids = vec!["x".to_owned(), "y".to_owned()];
     let revisions = vec![1.0, 1.0];
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&values))
         .unwrap();
-    chart.add_line_series("s", "x", "y", 1.0, "line").unwrap();
+    support::add_line(&mut chart, "s", "x", "y", 1.0, "line").unwrap();
     chart.request_auto_streaming_chart(2.0).unwrap();
     chart
         .auto_stream_chart_step(ids, revisions, sources(&values))
@@ -175,11 +181,13 @@ async fn raw_handoff_decoration_request_preserves_job_and_pending_range() {
     // stream. The chart takes its title band before streaming, so the
     // later retitle is the decoration-only edit this test is about.
     chart.set_title("Before source I/O").unwrap();
-    chart.configure_streaming(1, 2, 2, 1024.0, 4096.0).unwrap();
+    chart
+        .configure_streaming(support::limits(1, 2, 2, 1024.0, 4096.0))
+        .unwrap();
     let values = [0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0];
     chart.register_column_f32("x", &values).unwrap();
     chart.register_column_f32("y", &values).unwrap();
-    chart.add_line_series("s", "x", "y", 1.0, "line").unwrap();
+    support::add_line(&mut chart, "s", "x", "y", 1.0, "line").unwrap();
     let ids = vec!["x".to_owned(), "y".to_owned()];
     let revisions = vec![9.0, 9.0];
     let encodings = vec!["f32".to_owned(), "f32".to_owned()];
@@ -216,14 +224,16 @@ async fn raw_handoff_decoration_request_preserves_job_and_pending_range() {
 #[wasm_bindgen_test(async)]
 async fn raw_gpu_ready_promise_does_not_retain_a_chart_borrow() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.configure_streaming(1, 1, 2, 1024.0, 4096.0).unwrap();
+    chart
+        .configure_streaming(support::limits(1, 1, 2, 1024.0, 4096.0))
+        .unwrap();
     let values = js_sys::Float32Array::from(&[0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0][..]);
     let ids = vec!["x".to_owned(), "y".to_owned()];
     let revisions = vec![1.0, 1.0];
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&values))
         .unwrap();
-    chart.add_line_series("s", "x", "y", 1.0, "line").unwrap();
+    support::add_line(&mut chart, "s", "x", "y", 1.0, "line").unwrap();
     chart.request_auto_streaming_chart(2.0).unwrap();
     chart
         .auto_stream_chart_step(ids, revisions, sources(&values))

@@ -11,7 +11,7 @@
 //!
 //! Lifecycle model: **one instance, register/unregister**. Columns and series
 //! are managed by id. Column registration and explicit registration updates
-//! are separate operations; `set_series` only selects registered columns for
+//! are separate operations; `setSeries` only selects registered columns for
 //! drawing. `remove_*` unregisters (and drops dependents), and pool
 //! defragmentation runs automatically after removals.
 //!
@@ -31,6 +31,9 @@
 #[cfg(any(target_arch = "wasm32", test))]
 mod borrowed_column;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod typescript_samples;
+
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FrameDecision {
@@ -39,9 +42,26 @@ enum FrameDecision {
     Draw { refresh_raster: bool },
 }
 
+/// The options of `richTextFromTex` (#499): `{ fontSize, font?, color? }`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TexOptions {
+    font_size: f32,
+    #[serde(default)]
+    font: String,
+    #[serde(default = "opaque_black")]
+    color: renderer::Color,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn opaque_black() -> renderer::Color {
+    renderer::Color::new(0.0, 0.0, 0.0, 1.0)
+}
+
 /// The JSON of [`renderer::text::RichText::from_tex`]: the rich text the
-/// `rich_text_from_tex` binding returns, ready for any `RichText` field of
-/// `set_config` or `set_series`. The error names the TeX byte range.
+/// `richTextFromTex` binding returns, ready for any `RichText` field of
+/// `setConfig` or `setSeries`. The error names the TeX byte range.
 #[cfg(any(target_arch = "wasm32", test))]
 fn rich_text_json_from_tex(
     tex: &str,
@@ -58,7 +78,7 @@ fn rich_text_json_from_tex(
 
 /// The JSON of [`renderer::layout::auto_layout`] (#44) on the config JSON
 /// `json`, measured with the renderer's text measure for the config's draw
-/// style: what the `autoLayout` binding returns, for `set_config`. Reads
+/// style: what the `autoLayout` binding returns, for `setConfig`. Reads
 /// only the JSON and the measure. The error is the JSON parse or write
 /// error.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -70,17 +90,17 @@ fn auto_layout_json(json: &str) -> Result<String, String> {
 }
 
 /// The JSON of [`renderer::default::default_config`]: the config every
-/// document starts from, what the `default_config` binding returns.
+/// document starts from, what the `defaultConfig` binding returns.
 #[cfg(any(target_arch = "wasm32", test))]
 fn default_config_json() -> Result<String, String> {
     serde_json::to_string(&renderer::default::default_config()).map_err(|e| e.to_string())
 }
 
 /// The JSON of [`renderer::default::config_for_series`] for the series
-/// list JSON `series_json`, what the `default_config_for_series` binding
+/// list JSON `series_json`, what the `defaultConfigForSeries` binding
 /// returns: the config alone, in the frame of the series' family. The
 /// series' palette colours are not returned; a browser chart colours its
-/// series as it adds them (`add_*_series`) or with `apply_color_cycle`.
+/// series as it adds them (`add_*_series`) or with `applyColorCycle`.
 /// The error is the JSON parse error.
 #[cfg(any(target_arch = "wasm32", test))]
 fn default_config_for_series_json(series_json: &str) -> Result<String, String> {
@@ -91,7 +111,7 @@ fn default_config_for_series_json(series_json: &str) -> Result<String, String> {
 }
 
 /// The normalized form of the config JSON `json`, what the
-/// `normalize_config` binding returns: the config read and written back, so
+/// `normalizeConfig` binding returns: the config read and written back, so
 /// every optional field it omits takes its documented default and every
 /// field holding its default is written the way the renderer writes it
 /// (omitted where the field is skipped at its default). Numbers keep every
@@ -132,7 +152,7 @@ fn range_link_drag_along(config: &renderer::Config, series_id: &str, dx: f32, dy
     if axis.inverted { -along } else { along }
 }
 
-/// A scoped fit's scope as `FiggyChart.fit_config_scoped` reads it (#334):
+/// A scoped fit's scope as `FiggyChart.fitConfigScoped` reads it (#334):
 /// [`renderer::FitScope`] with the kept axes it borrows.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, PartialEq)]
@@ -159,7 +179,7 @@ impl FitScopeJson {
 /// "z"], "linked": "group" | "target", "keep": [{ "layer": <LayerRef>,
 /// "axis": "x" | "y" | "z" }] }`. `linked` (default `"group"`) and `keep`
 /// (default none) may be left out; a `LayerRef` is written as in
-/// `set_active_layer` (`"Base"`, `{"Overlay": 0}`, `{"Subplot": 1}`,
+/// `setActiveLayer` (`"Base"`, `{"Overlay": 0}`, `{"Subplot": 1}`,
 /// `{"SubplotOverlay": [1, 0]}`). An unknown field, axis name or `linked`
 /// value is refused. The error names what is wrong.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -293,7 +313,7 @@ fn snake_code(name: &str) -> String {
 /// The snake_case code of a rule refusal (#499): the variant name
 /// [`renderer::RuleKind::code`] gives (`AxisBoundsOrder`) as the code the
 /// web API reports (`axis_bounds_order`), on a thrown `Error` and in a
-/// `validate_config` report alike.
+/// `validateConfig` report alike.
 #[cfg(any(target_arch = "wasm32", test))]
 fn rule_code(kind: &renderer::RuleKind) -> String {
     snake_code(kind.code())
@@ -316,7 +336,7 @@ fn parse_error_json(path: &str, error: &serde_json::Error) -> serde_json::Value 
     })
 }
 
-/// What the `validate_config` binding returns for the config JSON `config`
+/// What the `validateConfig` binding returns for the config JSON `config`
 /// and, when given, the series list JSON `series`:
 /// `{"valid": bool, "errors": [..]}`. The config is held to
 /// `Config::validate_chart` and the series list, against it, to
@@ -668,7 +688,7 @@ fn picked_point_json_string(picked: &renderer::PickedPoint) -> serde_json::Resul
     }))
 }
 
-/// A registered chart's pick as `pick_point` reports it (#381): the point
+/// A registered chart's pick as `pickPoint` reports it (#381): the point
 /// fields of the hit, and `nearest`, every pickable series' datum nearest to
 /// the cursor with its layer (in the form `active_layer` answers) and screen
 /// distance. A miss (`picked` is `None`) has the same keys with the point
@@ -696,9 +716,9 @@ fn picked_point_with_nearest_json_string(
     }))
 }
 
-/// A value label hit as `pick_point` reports it: the point fields with the
+/// A value label hit as `pickPoint` reports it: the point fields with the
 /// label's category as `point_index`, and the label's id, which
-/// `press_value_label` takes.
+/// `pressValueLabel` takes.
 #[cfg(any(target_arch = "wasm32", test))]
 fn picked_label_json_string(
     source_id: Option<&str>,
@@ -1290,7 +1310,7 @@ impl ShownDocument<'_> {
             .unwrap_or(0)
     }
 
-    /// `panel_at` as JSON: `{ layer, panel, subplot, active, in_data_area,
+    /// `panelAt` as JSON: `{ layer, panel, subplot, active, in_data_area,
     /// document }`, `null` off every frame. `in_data_area` is the exact
     /// data area of the panel's chart, edges included on the top and left.
     fn panel_at_json(&self, x: f32, y: f32) -> serde_json::Value {
@@ -1339,7 +1359,7 @@ impl ShownDocument<'_> {
         }))
     }
 
-    /// Where `item` (in document units, as `add_annotation` takes it) would
+    /// Where `item` (in document units, as `addAnnotation` takes it) would
     /// be drawn on the annotation layer: placed by the raster's own
     /// placement (`renderer::preview_annotation`) once on the canvas, the
     /// item scaled like the display, and once in the document. `Err` is the
@@ -1374,7 +1394,7 @@ impl ShownDocument<'_> {
     }
 }
 
-/// Why a layout query (`inspect_document_layout`, `inspect_config_layout`)
+/// Why a layout query (`inspectDocumentLayout`, `inspectConfigLayout`)
 /// was refused: the error's `code` and its message (#312, #334).
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, PartialEq)]
@@ -1384,7 +1404,7 @@ struct LayoutQueryError {
 }
 
 /// A candidate `Config` JSON for a layout query, read and checked the way
-/// `set_config` lays it out: code `config_json` for JSON that is not a
+/// `setConfig` lays it out: code `config_json` for JSON that is not a
 /// `Config`, `layout` for overlays, subplots or line offset members that
 /// cannot be laid out.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1459,9 +1479,9 @@ fn fitted_layout_json(logical: &renderer::Config, surface: (u32, u32)) -> serde_
     .layout_json(surface)
 }
 
-/// `inspect_config_layout` without a chart (#334): the candidate `json`
+/// `inspectConfigLayout` without a chart (#334): the candidate `json`
 /// laid out on a `width` x `height` physical surface, as
-/// `FiggyChart.inspect_document_layout` reports it on a canvas of that
+/// `FiggyChart.inspectDocumentLayout` reports it on a canvas of that
 /// size: a canvas places its document by its surface size alone.
 #[cfg(any(target_arch = "wasm32", test))]
 fn config_layout_json(
@@ -3438,7 +3458,7 @@ mod tests {
     }
 
     /// Every panel reports its frame and exact data area in both spaces,
-    /// at 1x and 2x, in the renderer's panel order; `panel_at` finds the
+    /// at 1x and 2x, in the renderer's panel order; `panelAt` finds the
     /// panel on top and follows the active layer (#312).
     #[test]
     fn document_layout_and_panel_at_follow_the_placed_document() {
@@ -3933,16 +3953,14 @@ mod web {
     use web_sys::HtmlCanvasElement;
 
     use renderer::layout::{ChartArea, NudgeResult, Rect};
-    use renderer::line::LineStylePreset;
     use renderer::text::{RichText, rich_segments_from_label};
     use renderer::{
         Chart, ChartId, ChartRenderStamp, ChartView, Color, ColumnSource, CpuTextMeasure,
-        DataLineStyleConfig, DataRenderType, DefragPolicy, FitExtent, HiLoColumnSource, HitId,
-        HitMap, LayerHit, ParallelSeries, RegisteredChartDrawItem, Renderer,
-        ResizeHandle as ModelResizeHandle, RgbImageSeries, SeriesConfig, StreamColumn,
-        StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding,
-        StreamStatistics, StreamingChartOptions, StreamingLimits, StreamlineSeries, TernarySeries,
-        VectorSeries, WindowedRenderer,
+        DataRenderType, DefragPolicy, FitExtent, HiLoColumnSource, HitId, HitMap, LayerHit,
+        ParallelSeries, RegisteredChartDrawItem, Renderer, ResizeHandle as ModelResizeHandle,
+        RgbImageSeries, SeriesConfig, StreamColumn, StreamEncoding, StreamRangeSourceBinding,
+        StreamReplay, StreamSourceBinding, StreamStatistics, StreamingChartOptions,
+        StreamingLimits, StreamlineSeries, TernarySeries, VectorSeries, WindowedRenderer,
     };
 
     use renderer::GpuResourceKind;
@@ -3974,15 +3992,16 @@ mod web {
     pub(crate) mod convert;
     pub use convert::{ColorCycle, color_cycle_css};
     use convert::{
-        check_subplot, coded_error, column_registration_error, document_error, js_err, js_names,
-        js_safe_u64, theme_error, theme_from_js, theme_to_js, web_error, with_stage_fields,
+        check_subplot, coded_error, column_registration_error, document_error, from_js, js_err,
+        js_names, js_safe_u64, json_text, parse_text, theme_error, theme_from_js, theme_to_js,
+        to_js, value_text, web_error, with_stage_fields,
     };
     mod decorations;
     pub(crate) use decorations::vertex_handle_index;
     pub use decorations::{AxisPreset, inspect_config_layout};
     pub(crate) use decorations::{
-        annotation_index_of, annotation_kind_name, annotation_preview_value,
-        annotation_warnings_json,
+        annotation_at, annotation_kind_name, annotation_preview_value, annotation_warnings_json,
+        claim_annotation_id,
     };
     mod export;
     mod monotonic;
@@ -4011,6 +4030,45 @@ mod web {
         use super::*;
 
         wasm_bindgen_test_configure!(run_in_browser);
+
+        /// The JSON text `text` as the object a call takes (#499).
+        fn js_text(text: &str) -> JsValue {
+            js_sys::JSON::parse(text).unwrap()
+        }
+
+        /// A value a call returned as JSON text.
+        fn text_of(value: &JsValue) -> String {
+            js_sys::JSON::stringify(value).unwrap().as_string().unwrap()
+        }
+
+        /// A line series of `width` over two registered columns, labelled
+        /// `label` when it is not empty, through `setSeries`: what the
+        /// removed `add_line_series` registered (#499).
+        fn add_line(
+            chart: &mut FiggyChart,
+            id: &str,
+            x: &str,
+            y: &str,
+            width: f32,
+            label: &str,
+        ) -> Result<(), JsValue> {
+            let mut series = chart.chart_series()?.to_vec();
+            let color = renderer::ColorCycle::Balanced.colors()[series.len() % 10];
+            let line = SeriesConfig::line(id, x, y)
+                .width(width.max(0.5))
+                .color(color);
+            match series.iter().position(|s| s.series_id == id) {
+                Some(index) => series[index] = line,
+                None => series.push(line),
+            }
+            chart.set_series_value(series)?;
+            if !label.is_empty() {
+                chart.set_series_label(id, label)?;
+            }
+            Ok(())
+        }
+
+        use renderer::DataLineStyleConfig;
 
         #[derive(Debug, PartialEq)]
         struct PoolAuthority {
@@ -4118,9 +4176,7 @@ mod web {
             chart
                 .register_column_f64("stable-y", &[2.0, 3.0, 4.0])
                 .unwrap();
-            chart
-                .add_line_series("stable", "stable-x", "stable-y", 2.0, "stable")
-                .unwrap();
+            add_line(&mut chart, "stable", "stable-x", "stable-y", 2.0, "stable").unwrap();
             chart.ensure_extent_engine().await.unwrap();
             chart.auto_fit_all(0.0).await.unwrap();
             chart
@@ -4238,7 +4294,7 @@ mod web {
 
         /// One chart a selection is read from: its columns, its box record and
         /// ragged columns, the config edit and series that draw them, the pick and
-        /// the keys `selection_details` answers with.
+        /// the keys `selectionDetails` answers with.
         struct SelectionScene {
             name: &'static str,
             columns: Vec<(String, Vec<f64>)>,
@@ -4897,10 +4953,12 @@ mod web {
             let mut config = chart.chart_config().unwrap().clone();
             (scene.edit)(&mut config);
             chart
-                .set_config(&serde_json::to_string(&config).unwrap())
+                .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                 .unwrap_or_else(|e| panic!("{}: config: {e:?}", scene.name));
             chart
-                .set_series(&serde_json::to_string(&[scene.series.clone()]).unwrap())
+                .set_series(js_text(
+                    &serde_json::to_string(&[scene.series.clone()]).unwrap(),
+                ))
                 .unwrap_or_else(|e| panic!("{}: series: {e:?}", scene.name));
             chart
         }
@@ -4947,7 +5005,7 @@ mod web {
         }
 
         /// SELECTION_READBACK_LEN and BOX_RECORD_SCHEMA_FITS (#152): every
-        /// branch of `selection_details` indexes the readback of the samples
+        /// branch of `selectionDetails` indexes the readback of the samples
         /// it built, from a box record with all nine fields or the five
         /// required ones to a violin without boxes (no sample at all),
         /// twenty parallel axes and every range bar role. Each answers JSON
@@ -4963,13 +5021,13 @@ mod web {
                     ..Default::default()
                 });
                 chart
-                    .set_config(&serde_json::to_string(&config).unwrap())
+                    .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                     .unwrap_or_else(|e| panic!("{}: pick: {e:?}", scene.name));
                 let json = chart
                     .selection_details()
                     .await
                     .unwrap_or_else(|e| panic!("{}: details: {e:?}", scene.name));
-                let details: serde_json::Value = serde_json::from_str(&json).unwrap();
+                let details: serde_json::Value = serde_json::from_str(&text_of(&json)).unwrap();
                 for key in &scene.keys {
                     assert!(
                         details.get(key).is_some(),
@@ -5095,8 +5153,8 @@ mod web {
         /// Every call that changes the series or their labels either commits
         /// or is rejected whole, and the chart's series and legend live only
         /// in the renderer (#152, #160): line upserts, label edits,
-        /// series removal, `set_series` with 0, 1 and 200 series, the three
-        /// document loads, `load_demo` twice, and the removal of each column
+        /// series removal, `setSeries` with 0, 1 and 200 series, the three
+        /// document loads, `loadDemo` twice, and the removal of each column
         /// a series of every kind reads (a line's, a colour or size map's,
         /// a ternary component, a box plot's positions and violin density,
         /// a range bar's extra columns, a matrix grid column, a vector
@@ -5106,14 +5164,10 @@ mod web {
             let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
             chart.register_column_f64("lx", &[0.0, 1.0, 2.0]).unwrap();
             chart.register_column_f64("ly", &[2.0, 3.0, 4.0]).unwrap();
-            chart.add_line_series("a", "lx", "ly", 2.0, "A").unwrap();
-            chart.add_line_series("a", "lx", "ly", 3.0, "").unwrap();
-            chart.add_line_series("b", "lx", "ly", 2.0, "B").unwrap();
-            assert!(
-                chart
-                    .add_line_series("c", "lx", "missing", 2.0, "C")
-                    .is_err()
-            );
+            add_line(&mut chart, "a", "lx", "ly", 2.0, "A").unwrap();
+            add_line(&mut chart, "a", "lx", "ly", 3.0, "").unwrap();
+            add_line(&mut chart, "b", "lx", "ly", 2.0, "B").unwrap();
+            assert!(add_line(&mut chart, "c", "lx", "missing", 2.0, "C").is_err());
             assert!(chart.set_series_label("a", "Alpha").unwrap());
             assert!(chart.set_series_label("a", "").unwrap());
             assert!(!chart.set_series_label("nope", "x").unwrap());
@@ -5141,24 +5195,24 @@ mod web {
             };
             for count in [0usize, 1, 200] {
                 chart
-                    .set_series(&lines(&mut (0..count).map(|i| format!("s{i}"))))
+                    .set_series(js_text(&lines(&mut (0..count).map(|i| format!("s{i}")))))
                     .unwrap();
             }
             // Survivors keep their labels, new ids join.
             chart
-                .set_series(&lines(
+                .set_series(js_text(&lines(
                     &mut (0..100)
                         .map(|i| format!("s{i}"))
                         .chain((0..10).map(|i| format!("t{i}"))),
-                ))
+                )))
                 .unwrap();
-            assert!(chart.set_series("not json").is_err());
+            assert!(chart.set_series_json("not json").is_err());
             let mut unknown: Vec<SeriesConfig> =
-                serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+                serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
             unknown[0].y_column = "missing".into();
             assert!(
                 chart
-                    .set_series(&serde_json::to_string(&unknown).unwrap())
+                    .set_series(js_text(&serde_json::to_string(&unknown).unwrap()))
                     .is_err()
             );
             for _ in 0..2 {
@@ -5166,15 +5220,19 @@ mod web {
             }
 
             chart
-                .set_categorical_document(CATEGORICAL_DOCUMENT, None)
+                .set_categorical_document(js_text(CATEGORICAL_DOCUMENT), None)
                 .unwrap();
-            assert!(chart.set_categorical_document("{", None).is_err());
+            assert!(chart.set_categorical_document(js_text("42"), None).is_err());
             remove_every_column(&mut chart, "categorical document");
-            chart.set_boxplot_document(BOXPLOT_DOCUMENT, None).unwrap();
-            assert!(chart.set_boxplot_document("{", None).is_err());
+            chart
+                .set_boxplot_document(js_text(BOXPLOT_DOCUMENT), None)
+                .unwrap();
+            assert!(chart.set_boxplot_document(js_text("42"), None).is_err());
             remove_every_column(&mut chart, "box plot document");
-            chart.set_radar_document(RADAR_DOCUMENT, None).unwrap();
-            assert!(chart.set_radar_document("{", None).is_err());
+            chart
+                .set_radar_document(js_text(RADAR_DOCUMENT), None)
+                .unwrap();
+            assert!(chart.set_radar_document(js_text("42"), None).is_err());
             remove_every_column(&mut chart, "radar document");
             assert!(!chart.remove_column("missing").unwrap());
 
@@ -5191,7 +5249,7 @@ mod web {
                         scene.name
                     );
                     chart.register_column_f64(id, data).unwrap();
-                    chart.set_series(&series_json).unwrap();
+                    chart.set_series_json(&series_json).unwrap();
                 }
                 let composites = scene
                     .record
@@ -5213,7 +5271,7 @@ pub use web::*;
 #[cfg(target_arch = "wasm32")]
 mod radial;
 /// The radial chart's browser host (`FiggyBoundedChart` in JavaScript), for
-/// Rust callers, its static calls such as `supported_families` (#315) and the
+/// Rust callers, its static calls such as `supportedFamilies` (#315) and the
 /// browser tests (#313).
 #[cfg(target_arch = "wasm32")]
 pub use radial::FiggyRadialChart;

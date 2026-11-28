@@ -10,6 +10,16 @@ use crate::text::RichText;
 
 mod axis_options;
 mod picked_data;
+#[cfg(feature = "serde")]
+pub(crate) mod version;
+
+pub use version_const::DOCUMENT_VERSION;
+mod version_const {
+    /// The version of the document JSON this release writes and the
+    /// newest it reads (#499): the top-level `version` of a [`Config`](super::Config)
+    /// and of a [`SeriesConfig`](crate::data_config::SeriesConfig).
+    pub const DOCUMENT_VERSION: u32 = 1;
+}
 
 pub use axis_options::*;
 pub use picked_data::*;
@@ -439,8 +449,16 @@ impl ColorBarOptions {
     }
 }
 
+/// A chart document. Its JSON carries a top-level `version`
+/// ([`DOCUMENT_VERSION`], #499): written on every save, and read as the
+/// current version when absent, as in every document written before it. A
+/// subplot's nested config is written without one.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(remote = "Self")
+)]
 #[non_exhaustive]
 pub struct Config {
     pub chart_area: ChartArea,

@@ -1,0 +1,77 @@
+// The element's declarations used as a host uses them (#499), with the
+// real outputs of `samples.ts` as arguments: `tsc --strict` must accept
+// every call and refuse the forms the API removed.
+import type { FiggyChartElement } from "../../figgy-chart";
+import type { FiggyConfig, FiggyDataPick, FiggySeriesConfig } from "../../figgy-types";
+import {
+  annotation_0,
+  default_config,
+  released_model_0_11_0_series_line,
+  rich_text_from_tex,
+  series_line,
+} from "./samples";
+
+declare const chart: FiggyChartElement;
+
+export async function host(): Promise<void> {
+  const element: FiggyChartElement | null = document.querySelector("figgy-chart");
+  await element?.ready;
+  chart.setConfig(default_config);
+  const config: FiggyConfig = chart.getConfig();
+  config.chart_title.text = rich_text_from_tex;
+  chart.setConfig(config);
+  const series: FiggySeriesConfig[] = [series_line, ...released_model_0_11_0_series_line];
+  chart.setSeries(series);
+  chart.setConfigJson(chart.getConfigJson());
+  chart.setSeriesJson(chart.getSeriesJson());
+
+  const id: string = chart.addAnnotation(annotation_0);
+  chart.setAnnotation(id, annotation_0);
+  chart.dragAnnotation(id, 4, 2);
+  chart.selectAnnotation(id);
+  chart.removeAnnotation(id);
+
+  chart.setClearColor({ r: 1, g: 1, b: 1, a: 1 });
+  chart.setBackground(null);
+  chart.setSubplotArea(0, { x: 10, y: 10, width: 200, height: 120 });
+  chart.applyAxisPreset("OpenOutward");
+  chart.applyColorCycle("Tableau10");
+  chart.applyThemeTo("midnight", ["base", 0]);
+  chart.configureStreaming({
+    maxActiveCharts: 1,
+    maxInFlightChunks: 2,
+    maxColumnsPerChunk: 4,
+    maxChunkInputBytes: 1 << 20,
+    maxInFlightGpuBytes: 1 << 24,
+  });
+  const upload = chart.beginColumnUpload({ id: "x", length: 4, encoding: "f64", maxChunkBytes: 1024 });
+  upload.push(0, new Float64Array(4));
+  upload.commit();
+  const source = { group: "daq", start: 0, interval: 1e-3, data: [new Float64Array(4)] };
+  const update = chart.setMonotonic(source, "autoscale");
+  chart.appendMonotonic({ group: "daq", data: [new Float64Array(2)] }, { sliding: true });
+  const range: [number, number] = update.x_range;
+
+  const hit: FiggyDataPick | null = await chart.pickData(10, 10, 6);
+  if (hit?.kind === "histogram_bin") chart.pressRangeLink(hit.series_id, hit.bin_index, hit.extent_px);
+  const point = await chart.pickPoint(10, 10, 8);
+  if (point?.label_id) chart.pressValueLabel(point.label_id);
+  chart.onPress(1, 2);
+  chart.onMove(3, 4);
+  chart.onRelease();
+  for (const warning of chart.renderWarnings()) console.warn(warning.message, range);
+  chart.addEventListener("figgy-plot-resize", (event) => chart.resizeMonotonic([source], event.detail.plotArea));
+
+  // @ts-expect-error JSON text is not a config: the text form is setConfigJson.
+  chart.setConfig("{}");
+  // @ts-expect-error The line series shortcut is gone: setSeries takes any series.
+  chart.addLineSeries("a", "x", "y", 2, "");
+  // @ts-expect-error Annotations are addressed by id, not by index.
+  chart.setAnnotation(0, annotation_0);
+  // @ts-expect-error The clear colour is one colour object.
+  chart.setClearColor(1, 1, 1, 1);
+  // @ts-expect-error The subplot area is one rect object.
+  chart.setSubplotArea(0, 10, 10, 200, 120);
+  // @ts-expect-error A preset is a name, not a number.
+  chart.applyAxisPreset(0);
+}

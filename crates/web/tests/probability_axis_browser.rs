@@ -73,7 +73,7 @@ async fn a_probability_axis_round_trips_draws_picks_and_exports() {
         ProbabilityScale::Weibull,
         ProbabilityScale::Logistic,
     ] {
-        let mut config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+        let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
         config.bottom_x.scale = AxisScale::Linear;
         config.bottom_x.min = 0.0;
         config.bottom_x.max = 10.0;
@@ -87,12 +87,12 @@ async fn a_probability_axis_round_trips_draws_picks_and_exports() {
         config.picked_data = None;
         let json = serde_json::to_string(&config).unwrap();
         assert!(json.contains(&format!("{{\"Probability\":\"{scale:?}\"}}")));
-        chart.set_config(&json).unwrap();
+        chart.set_config_json(&json).unwrap();
         chart
-            .set_series(&serde_json::to_string(&vec![markers()]).unwrap())
+            .set_series_json(&serde_json::to_string(&vec![markers()]).unwrap())
             .unwrap();
 
-        let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+        let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
         assert_eq!(config.left_y.scale, AxisScale::Probability(scale));
     }
 
@@ -102,18 +102,19 @@ async fn a_probability_axis_round_trips_draws_picks_and_exports() {
     // A pick answers the ink of the last drawn frame, and a probability axis
     // draws its series once their pipelines have compiled.
     chart.series_ready().await.unwrap();
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let (index, (x, p)) = (1, POINTS[1]);
     let (px, py) = at(&config, x, p);
     let picked = chart.pick_data(px, py, 4.0).await.unwrap();
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked.as_string().expect("a point is picked")).unwrap();
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["kind"], "point", "{picked}");
     assert_eq!(picked["series_id"], "plot");
     assert_eq!(picked["point_index"], index, "{picked}");
 
-    let anchor: serde_json::Value =
-        serde_json::from_str(&chart.pointer_to_anchor(px, py, "Data").unwrap()).unwrap();
+    let anchor: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart.pointer_to_anchor(px, py, "Data").unwrap(),
+    ))
+    .unwrap();
     let y = anchor["Data"]["y"].as_f64().expect("a data anchor");
     assert!(
         (y - p).abs() <= 1e-4 * p.min(1.0 - p),

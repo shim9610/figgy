@@ -40,11 +40,11 @@ fn assert_range(axis: &AxisOptions, min: f64, max: f64) {
 }
 
 fn config_of(chart: &FiggyChart) -> Config {
-    serde_json::from_str(&chart.get_config().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_config_json().unwrap()).unwrap()
 }
 
 fn series_of(chart: &FiggyChart) -> Vec<SeriesConfig> {
-    serde_json::from_str(&chart.get_series().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_series_json().unwrap()).unwrap()
 }
 
 /// A chart with columns of eleven values (`t` 0..10, `a` -1..1, `b`
@@ -72,7 +72,7 @@ async fn layered_chart() -> FiggyChart {
         SeriesConfig::line("b", "u", "b"),
     ];
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     let mut config = config_of(&chart);
     let area = config.chart_area.clone();
@@ -86,7 +86,7 @@ async fn layered_chart() -> FiggyChart {
         .clone();
     config.chart_area = area;
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     chart
 }
@@ -96,10 +96,13 @@ async fn layered_chart() -> FiggyChart {
 #[wasm_bindgen_test(async)]
 async fn fit_config_fits_a_candidate_without_installing_it() {
     let mut chart = layered_chart().await;
-    let installed = chart.get_config().unwrap();
-    let fitted: Config = serde_json::from_str(&chart.fit_config(&installed, 0.1).unwrap()).unwrap();
+    let installed = chart.get_config_json().unwrap();
+    let fitted: Config = serde_json::from_str(&support::text_of(
+        &chart.fit_config(support::js_text(&installed), 0.1).unwrap(),
+    ))
+    .unwrap();
     assert_eq!(
-        chart.get_config().unwrap(),
+        chart.get_config_json().unwrap(),
         installed,
         "the chart is untouched"
     );
@@ -108,8 +111,12 @@ async fn fit_config_fits_a_candidate_without_installing_it() {
     assert_range(&fitted.overlays[0].x_axis, 19.0, 31.0);
     assert_range(&fitted.overlays[0].y_axis, 90.0, 210.0);
 
-    let at_five: Config =
-        serde_json::from_str(&chart.fit_config(&installed, 0.05).unwrap()).unwrap();
+    let at_five: Config = serde_json::from_str(&support::text_of(
+        &chart
+            .fit_config(support::js_text(&installed), 0.05)
+            .unwrap(),
+    ))
+    .unwrap();
     chart.fit_ranges().unwrap();
     let after = config_of(&chart);
     assert_eq!(after.bottom_x, at_five.bottom_x, "one fit path");
@@ -118,7 +125,7 @@ async fn fit_config_fits_a_candidate_without_installing_it() {
 
     // The fitted candidate installs and draws at 1x and 2x.
     chart
-        .set_config(&serde_json::to_string(&fitted).unwrap())
+        .set_config_json(&serde_json::to_string(&fitted).unwrap())
         .unwrap();
     for scale in [1.0, 2.0] {
         let png = chart.export_png(scale).await.unwrap();
@@ -135,11 +142,15 @@ async fn fit_y_axes_config_keeps_every_x_axis() {
     candidate.bottom_x.max = 3.0;
     candidate.overlays[0].x_axis.min = -7.0;
     let json = serde_json::to_string(&candidate).unwrap();
-    let installed = chart.get_config().unwrap();
-    let fitted: Config =
-        serde_json::from_str(&chart.fit_y_axes_config(&json, 0.05).unwrap()).unwrap();
+    let installed = chart.get_config_json().unwrap();
+    let fitted: Config = serde_json::from_str(&support::text_of(
+        &chart
+            .fit_y_axes_config(support::js_text(&json), 0.05)
+            .unwrap(),
+    ))
+    .unwrap();
     assert_eq!(
-        chart.get_config().unwrap(),
+        chart.get_config_json().unwrap(),
         installed,
         "the chart is untouched"
     );
@@ -156,19 +167,23 @@ async fn fit_y_axes_config_keeps_every_x_axis() {
 #[wasm_bindgen_test(async)]
 async fn fit_config_scoped_moves_only_the_scope() {
     let chart = layered_chart().await;
-    let installed = chart.get_config().unwrap();
+    let installed = chart.get_config_json().unwrap();
     let mut candidate = config_of(&chart);
     candidate.left_y.min = 4.0;
     candidate.left_y.max = 5.0;
     let json = serde_json::to_string(&candidate).unwrap();
-    let fitted: Config = serde_json::from_str(
+    let fitted: Config = serde_json::from_str(&support::text_of(
         &chart
-            .fit_config_scoped(&json, r#"{"layer": "Base", "axes": ["x"]}"#, 0.05)
+            .fit_config_scoped(
+                support::js_text(&json),
+                support::js_text(r#"{"layer": "Base", "axes": ["x"]}"#),
+                0.05,
+            )
             .unwrap(),
-    )
+    ))
     .unwrap();
     assert_eq!(
-        chart.get_config().unwrap(),
+        chart.get_config_json().unwrap(),
         installed,
         "the chart is untouched"
     );
@@ -176,15 +191,17 @@ async fn fit_config_scoped_moves_only_the_scope() {
     assert_eq!(fitted.left_y, candidate.left_y);
     assert_eq!(fitted.overlays[0], candidate.overlays[0]);
 
-    let overlay: Config = serde_json::from_str(
+    let overlay: Config = serde_json::from_str(&support::text_of(
         &chart
             .fit_config_scoped(
-                &json,
-                r#"{"layer": {"Overlay": 0}, "axes": ["x", "y"], "linked": "target"}"#,
+                support::js_text(&json),
+                support::js_text(
+                    r#"{"layer": {"Overlay": 0}, "axes": ["x", "y"], "linked": "target"}"#,
+                ),
                 0.05,
             )
             .unwrap(),
-    )
+    ))
     .unwrap();
     assert_range(&overlay.overlays[0].x_axis, 19.5, 30.5);
     assert_range(&overlay.overlays[0].y_axis, 95.0, 205.0);
@@ -193,72 +210,98 @@ async fn fit_config_scoped_moves_only_the_scope() {
 
     let held = chart
         .fit_config_scoped(
-            &json,
-            r#"{"layer": {"Overlay": 0}, "axes": ["y"],
+            support::js_text(&json),
+            support::js_text(
+                r#"{"layer": {"Overlay": 0}, "axes": ["y"],
                 "keep": [{"layer": {"Overlay": 0}, "axis": "y"}]}"#,
+            ),
             0.05,
         )
         .unwrap();
-    let held: Config = serde_json::from_str(&held).unwrap();
+    let held: Config = serde_json::from_str(&support::text_of(&held)).unwrap();
     assert_eq!(held, candidate);
 
     let error = chart
-        .fit_config_scoped(&json, r#"{"layer": {"Overlay": 4}, "axes": ["x"]}"#, 0.05)
+        .fit_config_scoped(
+            support::js_text(&json),
+            support::js_text(r#"{"layer": {"Overlay": 4}, "axes": ["x"]}"#),
+            0.05,
+        )
         .unwrap_err();
     assert_eq!(code(&error), "fit_scope_layer");
     let error = chart
         .fit_config_scoped(
-            &json,
-            r#"{"layer": "Base", "axes": ["x"], "keep": [{"layer": {"Subplot": 0}, "axis": "x"}]}"#,
+            support::js_text(&json),
+            support::js_text(r#"{"layer": "Base", "axes": ["x"], "keep": [{"layer": {"Subplot": 0}, "axis": "x"}]}"#),
             0.05,
         )
         .unwrap_err();
     assert_eq!(code(&error), "fit_scope_layer");
     let error = chart
-        .fit_config_scoped(&json, r#"{"layer": "Base", "axes": ["x"]}"#, -1.0)
+        .fit_config_scoped(
+            support::js_text(&json),
+            support::js_text(r#"{"layer": "Base", "axes": ["x"]}"#),
+            -1.0,
+        )
         .unwrap_err();
     assert_eq!(code(&error), "fit_padding");
     assert!(
         chart
-            .fit_config_scoped(&json, r#"{"layer": "Base", "axes": ["w"]}"#, 0.05)
+            .fit_config_scoped(
+                support::js_text(&json),
+                support::js_text(r#"{"layer": "Base", "axes": ["w"]}"#),
+                0.05
+            )
             .is_err()
     );
     assert!(
         chart
             .fit_config_scoped(
-                &json,
-                r#"{"layer": "Base", "axes": ["x"], "more": 1}"#,
+                support::js_text(&json),
+                support::js_text(r#"{"layer": "Base", "axes": ["x"], "more": 1}"#),
                 0.05
             )
             .is_err()
     );
-    assert_eq!(chart.get_config().unwrap(), installed);
+    assert_eq!(chart.get_config_json().unwrap(), installed);
 }
 
 // A candidate the chart cannot fit is refused, and nothing changes.
 #[wasm_bindgen_test(async)]
 async fn candidate_fits_refuse_what_they_cannot_fit() {
     let chart = layered_chart().await;
-    let installed = chart.get_config().unwrap();
+    let installed = chart.get_config_json().unwrap();
     for padding in [-0.1, f64::NAN] {
-        let error = chart.fit_config(&installed, padding).unwrap_err();
+        let error = chart
+            .fit_config(support::js_text(&installed), padding)
+            .unwrap_err();
         assert_eq!(code(&error), "fit_padding");
-        let error = chart.fit_y_axes_config(&installed, padding).unwrap_err();
+        let error = chart
+            .fit_y_axes_config(support::js_text(&installed), padding)
+            .unwrap_err();
         assert_eq!(code(&error), "fit_padding");
     }
     let mut ghost = config_of(&chart);
     ghost.overlays[0].series.push("ghost".into());
     let ghost = serde_json::to_string(&ghost).unwrap();
     assert_eq!(
-        code(&chart.fit_config(&ghost, 0.05).unwrap_err()),
+        code(
+            &chart
+                .fit_config(support::js_text(&ghost), 0.05)
+                .unwrap_err()
+        ),
         "layer_series_unknown"
     );
     assert_eq!(
-        code(&chart.fit_y_axes_config(&ghost, 0.05).unwrap_err()),
+        code(
+            &chart
+                .fit_y_axes_config(support::js_text(&ghost), 0.05)
+                .unwrap_err()
+        ),
         "layer_series_unknown"
     );
-    assert!(chart.fit_config("{ not json", 0.05).is_err());
-    assert_eq!(chart.get_config().unwrap(), installed);
+    assert!(chart.fit_config(support::js_text("42"), 0.05).is_err());
+    assert_eq!(chart.get_config_json().unwrap(), installed);
 }
 
 fn size_domain(series: &SeriesConfig) -> (f64, f64) {
@@ -283,7 +326,7 @@ async fn fit_point_size_domain_takes_the_column_extent() {
     series.push(SeriesConfig::scatter("s", "t", "a").size_by("b", [0.0, 1.0], [2.0, 12.0]));
     series.push(SeriesConfig::scatter("f", "t", "a").size_by("flat", [0.0, 1.0], [2.0, 12.0]));
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     let before = series_of(&chart);
     chart.fit_point_size_domain("s").unwrap();
@@ -340,7 +383,7 @@ async fn fit_vector_scale_fits_points_and_grids() {
     );
     series.push(SeriesConfig::vectors("z", "t", "a", "zero", "zero"));
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     let before_png = chart.export_png(1.0).await.unwrap().to_vec();
     let before = series_of(&chart);
@@ -388,7 +431,7 @@ async fn selection_details_report_the_mapped_radius() {
     let series =
         [SeriesConfig::scatter("s", "x", "y").size_by("size", [100.0, 200.0], [2.0, 12.0])];
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     chart.fit_ranges().unwrap();
     let map = match &series[0].render_type {
@@ -409,10 +452,11 @@ async fn selection_details_report_the_mapped_radius() {
             ..Default::default()
         });
         chart
-            .set_config(&serde_json::to_string(&config).unwrap())
+            .set_config_json(&serde_json::to_string(&config).unwrap())
             .unwrap();
         let details: serde_json::Value =
-            serde_json::from_str(&chart.selection_details().await.unwrap()).unwrap();
+            serde_json::from_str(&support::text_of(&chart.selection_details().await.unwrap()))
+                .unwrap();
         assert_eq!(details["size_hidden"], hidden, "{index}");
         let value = [100.0, 150.0, f64::NAN, 400.0][index];
         match map.radius_px(value) {
@@ -469,14 +513,18 @@ async fn range_fits_keep_an_explicit_percent_radius_format() {
     }));
     config.left_y.label_style.format = LabelFormat::Percent;
     let installed = serde_json::to_string(&config).unwrap();
-    chart.set_config(&installed).unwrap();
+    chart.set_config_json(&installed).unwrap();
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
-    let installed = chart.get_config().unwrap();
+    let installed = chart.get_config_json().unwrap();
 
-    let candidate: Config =
-        serde_json::from_str(&chart.fit_config(&installed, 0.05).unwrap()).unwrap();
+    let candidate: Config = serde_json::from_str(&support::text_of(
+        &chart
+            .fit_config(support::js_text(&installed), 0.05)
+            .unwrap(),
+    ))
+    .unwrap();
     assert_eq!(candidate.left_y.label_style.format, LabelFormat::Percent);
     chart.fit_ranges().unwrap();
     let fitted = config_of(&chart);

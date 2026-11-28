@@ -29,7 +29,7 @@ pub struct FiggyChart {
     /// viewport property, not the exported document size.
     pub(super) surface_size: (u32, u32),
     /// True while the legend follows the wrapper's auto row layout.
-    /// Direct `set_config` legend edits turn this off so later series
+    /// Direct `setConfig` legend edits turn this off so later series
     /// changes preserve user-authored text instead of deleting rows.
     pub(super) legend_auto_managed: bool,
     /// Monotonic color assignment for newly registered series.
@@ -61,7 +61,7 @@ pub struct FiggyChart {
     /// Host gesture state, never the document.
     pub(super) drag_snap: renderer::layout::DragSnap,
     /// The host holds the snap modifier (Alt / Option): drags follow the
-    /// pointer without snapping (`set_snap_modifier`).
+    /// pointer without snapping (`setSnapModifier`).
     pub(super) snap_modifier: bool,
     /// The snap guides the annotation overlay should draw with the
     /// selected annotation's box (#440).
@@ -83,13 +83,13 @@ pub struct FiggyChart {
     pub(super) annotation_selection_dirty: bool,
     /// The pointer press that started the current drag or handle drag
     /// landed on the selected annotation (the annotation layer's route),
-    /// so `on_move` edits the annotation instead of a chart element.
+    /// so `onMove` edits the annotation instead of a chart element.
     pub(super) annotation_pointer: bool,
-    /// The current drag started on a value label (`press_value_label`), so
-    /// `on_move` moves the selected label instead of a chart element.
+    /// The current drag started on a value label (`pressValueLabel`), so
+    /// `onMove` moves the selected label instead of a chart element.
     pub(super) value_label_pointer: bool,
     /// The predecessor's drawn length in document pixels of the link a
-    /// `press_range_link` drag moves (#357, #381), in document pixels: the
+    /// `pressRangeLink` drag moves (#357, #381), in document pixels: the
     /// length its stored fraction is taken of, read from the link's pick
     /// (`extent_px`). A display parameter.
     pub(super) link_exit_limit: Option<f32>,
@@ -97,16 +97,16 @@ pub struct FiggyChart {
     /// (`ChartMut::hold_display`, #205) until the pointer's release.
     pub(super) display_held: bool,
     /// The current drag started on a part of a Feynman series
-    /// (`press_feynman`, #234): the series and what `on_move` moves.
+    /// (`pressFeynman`, #234): the series and what `onMove` moves.
     pub(super) feynman_pointer: Option<(String, renderer::FeynmanHit)>,
     /// The document a plot-area resize gesture proposes on a chart with
     /// monotonic series (#271), built up move by move and never applied:
     /// the resize takes the groups' sources, which the host passes.
     pub(super) plot_resize: Option<renderer::Config>,
     /// The plot rect the last such gesture proposed on release, until the
-    /// element reads it (`take_plot_resize_request`).
+    /// element reads it (`takePlotResizeRequest`).
     pub(super) plot_resize_request: Option<renderer::layout::Rect>,
     /// The monotonic chart the kernel shows instead of its general one
-    /// (`set_monotonic_document`, #271), reached only through its handle.
+    /// (`setMonotonicDocument`, #271), reached only through its handle.
     pub(super) monotonic: Option<renderer::MonotonicChartId>,
 }

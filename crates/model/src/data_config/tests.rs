@@ -345,7 +345,11 @@ mod serde_tests {
         assert!(scatter.get("point_style_overrides").is_none());
         assert!(scatter.get("point_color_map").is_none());
         assert!(scatter.get("point_size_map").is_none());
-        assert_eq!(json, base_series_json());
+        // The save adds the document version (#499); the old form, without
+        // it, is what was parsed.
+        let mut expected = base_series_json();
+        expected["version"] = serde_json::json!(crate::config::DOCUMENT_VERSION);
+        assert_eq!(json, expected);
     }
 
     fn value_maps_round_trip_and_default_the_size_scale() {
@@ -3488,7 +3492,11 @@ mod streamline_tests {
         let parsed: SeriesConfig = serde_json::from_str(minimal).unwrap();
         let flow = parsed.render_type.streamlines().unwrap();
         assert_eq!((&flow.arrows, &flow.color_map), (&None, &None));
-        assert_eq!(serde_json::to_string(&parsed).unwrap(), minimal);
+        // A save writes the document version (#499) ahead of the same body.
+        assert_eq!(
+            serde_json::to_string(&parsed).unwrap(),
+            minimal.replacen('{', "{\"version\":1,", 1)
+        );
     }
 }
 

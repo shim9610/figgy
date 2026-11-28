@@ -1,5 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
+mod support;
+
 use renderer::{
     Chart, Color, DataRenderType, RegisteredChartDrawItem, Renderer, RendererDevice, SeriesConfig,
     data_config::{
