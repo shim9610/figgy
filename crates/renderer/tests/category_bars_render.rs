@@ -1712,6 +1712,20 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
             .set_display(Some((WIDTH, HEIGHT)))
             .unwrap();
         let (display, panel, scale) = r.chart(id).unwrap().display_config();
+        // The point pick reads the ink an on-screen prepare draws (#498).
+        let display = display.into_owned();
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(display.clone()),
+                panel,
+                renderer::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
         let area = display.data_area().unwrap().0;
         // The middle of category 20's bar, at value 4 of 0..8: inside the
         // bar (0 to 7) and the range (1 to 7).

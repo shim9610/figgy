@@ -237,10 +237,9 @@ fn the_mask_lives_from_the_first_prepare_to_its_chart() {
     let series = [markers("dots", "bx", "by", BLUE)];
     let id = register(&mut r, &bare(), &series, 1.0);
     let at = placed(&r, id, base_axes, 2.0, 20.0);
-    let before = pick(&mut r, id, at, 2.0);
-    assert_eq!(before.hit, None, "no ink before the first prepare");
-    assert_eq!(before.nearest.len(), 1);
-    assert_eq!(before.nearest[0].point_index, 0);
+    // No ink before the first prepare: the pick is refused, not a miss
+    // (#498).
+    assert_not_prepared(&mut r, id, at);
 
     let empty = r.gpu_memory_usage().live_bytes();
     draw(&mut r, id);
@@ -266,10 +265,20 @@ fn the_mask_lives_from_the_first_prepare_to_its_chart() {
     // A new chart in the removed one's place has no ink until it is drawn.
     r.chart_mut(id).unwrap().remove().unwrap();
     let id = register(&mut r, &bare(), &series, 1.0);
-    assert_eq!(
-        pick(&mut r, id, at, 2.0).hit,
-        None,
-        "removed with its chart"
+    assert_not_prepared(&mut r, id, at);
+}
+
+/// A point pick of chart `id` at `at` is refused with `NotPrepared`.
+fn assert_not_prepared(r: &mut Renderer, id: ChartId, at: (f32, f32)) {
+    let (_, panel, scale) = r.chart(id).unwrap().display_config();
+    let result =
+        r.chart_mut(id)
+            .unwrap()
+            .pick(GpuPickRequest::new([at.0, at.1], panel, scale, 2.0));
+    assert!(
+        matches!(result, Err(renderer::FiggyError::NotPrepared { id: refused }) if refused == id),
+        "{:?}",
+        result.err()
     );
 }
 

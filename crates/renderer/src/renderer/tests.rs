@@ -1071,6 +1071,9 @@ fn a_data_pick_compiles_only_the_kernels_its_chart_dispatches() {
             renderer.data_pick_kernels_for(chart, request).unwrap(),
             DataPickKernelSet::EMPTY
         );
+        // The kernels are what this test reads, not the ink a prepare draws
+        // (#498): the chart counts as prepared on screen.
+        renderer.chart_states.get_mut(&chart).unwrap().inked = true;
         crate::test_gpu::block_on(renderer.pick_chart_data(chart, request).unwrap().resolve())
             .unwrap();
     }

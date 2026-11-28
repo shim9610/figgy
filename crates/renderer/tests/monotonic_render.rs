@@ -831,8 +831,16 @@ impl Before {
 
 /// A pick at the middle of chart `id`'s data area, as its display shows it.
 fn pick_middle(r: &mut Renderer, id: MonotonicChartId) -> Result<(), FiggyError> {
-    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())?;
     let config = r.monotonic_chart_ref(id)?.config().clone();
+    // The pick reads the ink an on-screen prepare draws (#498); a prepare
+    // needs no source either.
+    let chart = renderer::Chart::new(config.clone());
+    let mut view =
+        r.create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())?;
+    r.prepare_monotonic(&mut [renderer::MonotonicChartDrawItem {
+        chart: id,
+        view: &mut view,
+    }])?;
     let area = config.data_area().expect("area").0;
     let request = renderer::GpuPickRequest::new(
         [

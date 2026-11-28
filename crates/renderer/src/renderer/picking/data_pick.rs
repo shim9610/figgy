@@ -929,14 +929,16 @@ enum TypedPick {
 /// chart's first on-screen prepare it would hit nothing. A chart of body,
 /// field and mesh series answers its typed hits without the ink.
 fn typed_pick_reads_ink(config: &Config, series: &[SeriesConfig]) -> bool {
-    series.iter().any(|cfg| {
-        let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
-        (primitives.line || primitives.scatter)
-            && matches!(DataPickRoute::of(primitives), DataPickRoute::Field)
-            && !primitives.field
-            && !primitives.contour
-            && cfg.render_type.radar().is_none()
-    })
+    // A 3D chart is picked by its ID render, which reads no ink.
+    config.view_3d().is_none()
+        && series.iter().any(|cfg| {
+            let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
+            (primitives.line || primitives.scatter)
+                && matches!(DataPickRoute::of(primitives), DataPickRoute::Field)
+                && !primitives.field
+                && !primitives.contour
+                && cfg.render_type.radar().is_none()
+        })
 }
 
 fn series_data_pick_kernels(

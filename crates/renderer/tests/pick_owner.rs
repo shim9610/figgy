@@ -419,9 +419,9 @@ fn the_last_of_many_series_owns_the_ink() {
 }
 
 /// The pick footguns (#498): a renderer that never enabled picking picks on
-/// its first pick, and an inked pick before the chart's first on-screen
-/// prepare is refused with `NotPrepared` instead of hitting nothing, at 1x
-/// and 2x. After a prepare the same pick hits.
+/// its first pick, and a pick that reads the ink before the chart's first
+/// on-screen prepare is refused with `NotPrepared` instead of hitting
+/// nothing, at 1x and 2x. After a prepare the same pick hits.
 #[test]
 fn picking_enables_itself_and_refuses_a_pick_before_the_first_prepare() {
     for scale in [1.0, 2.0] {
@@ -434,8 +434,29 @@ fn picking_enables_itself_and_refuses_a_pick_before_the_first_prepare() {
         .expect("renderer init");
         bars_and_line(&mut r);
         let config = bare(480, 360);
-        let id = register(&mut r, &config, &[bars("bars", "edges", "heights")], scale);
-        let at = placed(&r, id, 3.0, 20.0);
+        // Bars alone answer their typed hit before any prepare: it reads
+        // no ink. This is also the renderer's first pick.
+        let only_bars = register(&mut r, &config, &[bars("bars", "edges", "heights")], scale);
+        let at = placed(&r, only_bars, 3.0, 20.0);
+        let early_request = request(&r, only_bars, at, 4.0);
+        let early = r
+            .chart_mut(only_bars)
+            .unwrap()
+            .pick_data(early_request)
+            .unwrap()
+            .resolve_full_blocking()
+            .unwrap();
+        assert_eq!(bin(&early), Some(("bars", 1)), "scale {scale}");
+        // With a line, both picks read the ink, so both are refused.
+        let id = register(
+            &mut r,
+            &config,
+            &[
+                bars("bars", "edges", "heights"),
+                line("line", "lx", "ly", 2.0),
+            ],
+            scale,
+        );
         let request = request(&r, id, at, 4.0);
         for result in [
             r.chart_mut(id).unwrap().pick_data(request).err(),
