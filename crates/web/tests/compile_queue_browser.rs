@@ -691,11 +691,11 @@ async fn a_drawn_charts_first_pick_compiles_each_pipeline_once() {
     let cold =
         number("globalThis.__queue.cold.filter(k => k.startsWith('figgy GPU pick ')).length");
     assert_eq!(cold, 0, "no pick pipeline was created cold: {}", report());
-    let picked: serde_json::Value = serde_json::from_str(&picked.as_string().unwrap()).unwrap();
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "line");
     // Far from the ink, a miss still names the line's nearest datum.
     let missed = chart.pick_point(2.0, 2.0, 1.0).await.unwrap();
-    let missed: serde_json::Value = serde_json::from_str(&missed.as_string().unwrap()).unwrap();
+    let missed: serde_json::Value = support::value(&missed);
     assert!(missed["series_id"].is_null(), "{missed}");
     assert_eq!(missed["nearest"][0]["series_id"], "line", "{missed}");
 }

@@ -354,6 +354,19 @@ pub(crate) fn json_text(value: &JsValue, what: &str) -> Result<String, JsValue> 
         .ok_or_else(|| web_error("json", format!("`{what}` does not serialize to JSON")))
 }
 
+/// [`json_text`] for a value that may itself be a string: a layer
+/// (`"Base"`, `"Annotations"`) is written as a string in the document, so
+/// it is read as a value, not refused as JSON text.
+pub(crate) fn value_text(value: &JsValue, what: &str) -> Result<String, JsValue> {
+    if value.is_string() {
+        return js_sys::JSON::stringify(value)
+            .ok()
+            .and_then(|text| text.as_string())
+            .ok_or_else(|| web_error("json", format!("`{what}` does not serialize to JSON")));
+    }
+    json_text(value, what)
+}
+
 /// `value`, a document value a host passed ([`json_text`]), read as `T`.
 /// A value that is not a `T` throws `code` `"json"` with serde's message.
 pub(crate) fn from_js<T: serde::de::DeserializeOwned>(

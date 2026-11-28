@@ -286,7 +286,7 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
     // Point 3 of `high` is drawn half a unit right and five up.
     let (x, y) = px(7.5, 9.0);
     let picked = chart.pick_point(x, y, 3.0).await.unwrap();
-    let picked: serde_json::Value = serde_json::from_str(&picked.as_string().unwrap()).unwrap();
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "high");
     assert_eq!(picked["point_index"], 3);
     select(

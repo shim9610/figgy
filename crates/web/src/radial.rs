@@ -704,7 +704,9 @@ impl FiggyRadialChart {
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyLayerRef")] layer: JsValue,
     ) -> Result<JsValue, JsValue> {
-        let layer: LayerRef = from_js(&layer, "layer")?;
+        let layer: LayerRef =
+            serde_json::from_str(&crate::web::convert::value_text(&layer, "layer")?)
+                .map_err(js_err)?;
         let mut next = self.chart.clone();
         let stored = next.set_active_layer(layer);
         if next != self.chart {

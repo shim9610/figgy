@@ -106,8 +106,7 @@ async fn a_probability_axis_round_trips_draws_picks_and_exports() {
     let (index, (x, p)) = (1, POINTS[1]);
     let (px, py) = at(&config, x, p);
     let picked = chart.pick_data(px, py, 4.0).await.unwrap();
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked.as_string().expect("a point is picked")).unwrap();
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["kind"], "point", "{picked}");
     assert_eq!(picked["series_id"], "plot");
     assert_eq!(picked["point_index"], index, "{picked}");

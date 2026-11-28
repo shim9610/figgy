@@ -96,9 +96,7 @@ fn series(chart: &FiggyChart) -> FeynmanSeries {
 
 async fn pick(chart: &mut FiggyChart, at: [f32; 2]) -> serde_json::Value {
     let hit = chart.pick_point(at[0], at[1], 4.0).await.unwrap();
-    hit.as_string()
-        .map(|json| serde_json::from_str(&json).unwrap())
-        .unwrap_or(serde_json::Value::Null)
+    support::value(&hit)
 }
 
 #[wasm_bindgen_test(async)]

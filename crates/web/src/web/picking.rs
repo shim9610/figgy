@@ -52,7 +52,8 @@ impl FiggyChart {
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyLayerRef")] layer: JsValue,
     ) -> Result<JsValue, JsValue> {
-        let layer: renderer::LayerRef = from_js(&layer, "layer")?;
+        let layer: renderer::LayerRef =
+            serde_json::from_str(&value_text(&layer, "layer")?).map_err(js_err)?;
         let stored = match self.monotonic {
             Some(id) => {
                 self.renderer

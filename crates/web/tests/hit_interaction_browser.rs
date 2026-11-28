@@ -1050,8 +1050,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
     let before = chart.get_config_json().unwrap();
 
     let missed = chart.pick_point(px, py, 2.0).await.expect("pick");
-    let missed: serde_json::Value =
-        serde_json::from_str(&missed.as_string().expect("a miss answers JSON")).unwrap();
+    let missed: serde_json::Value = support::value(&missed);
     assert!(missed["series_id"].is_null(), "{missed}");
     assert_eq!(missed["nearest"][0]["series_id"], "line", "{missed}");
     assert!(

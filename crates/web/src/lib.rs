@@ -4012,7 +4012,7 @@ mod web {
     use convert::{
         check_subplot, coded_error, column_registration_error, document_error, from_js, js_err,
         js_names, js_safe_u64, json_text, parse_text, theme_error, theme_from_js, theme_to_js,
-        to_js, web_error, with_stage_fields,
+        to_js, value_text, web_error, with_stage_fields,
     };
     mod decorations;
     pub(crate) use decorations::vertex_handle_index;

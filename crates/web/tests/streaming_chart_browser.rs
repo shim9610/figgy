@@ -513,8 +513,7 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
         )
         .await
         .expect("GPU packed-view pick");
-    let hit: serde_json::Value =
-        serde_json::from_str(&picked.as_string().expect("point hit")).expect("point hit JSON");
+    let hit: serde_json::Value = support::value(&picked);
     assert_eq!(
         hit["point_index"], 3,
         "GPU pick must return the original source row"
@@ -774,8 +773,7 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
         )
         .await
         .expect("multi-page GPU pick");
-    let hit: serde_json::Value =
-        serde_json::from_str(&picked.as_string().expect("point hit")).expect("point hit JSON");
+    let hit: serde_json::Value = support::value(&picked);
     assert_eq!(hit["point_index"], ROWS - 1);
     let previous = chart
         .next_view_point_index(None, "large-line".into(), f64::from(ROWS - 1), false)

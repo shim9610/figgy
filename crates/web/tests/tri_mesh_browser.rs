@@ -100,8 +100,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     for ((x, y), triangle, vertex) in [((1.5, 0.25), 0, 1), ((0.25, 1.5), 1, 3)] {
         let (px, py) = at(&config, x, y);
         let picked = chart.pick_data(px, py, 4.0).await.unwrap();
-        let picked: serde_json::Value =
-            serde_json::from_str(&picked.as_string().expect("a triangle is picked")).unwrap();
+        let picked: serde_json::Value = support::value(&picked);
         assert_eq!(picked["kind"], "mesh_triangle", "{picked}");
         assert_eq!(picked["series_id"], "mesh");
         assert_eq!(picked["source_id"], "solver");

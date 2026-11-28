@@ -2443,8 +2443,10 @@ export class FiggyChartElement extends HTMLElement {
   autoFitOverlayX(layer, column, padding) {
     return this.#mutateChart("autoFitOverlayX", layer, column, padding);
   }
+  // `layer`: "Base", "Annotations", { Overlay: n }, { Subplot: i } or
+  // { SubplotOverlay: [i, j] }: a layer value, which may be a string.
   setActiveLayer(layer) {
-    return this.#mutateChart("setActiveLayer", objectArg(layer, "layer"));
+    return this.#mutateChart("setActiveLayer", layer);
   }
   activeLayer() { return this.#kernelForCall().activeLayer(); }
   autoFitColorbar(padding) { return this.#mutateChart("autoFitColorbar", padding); }

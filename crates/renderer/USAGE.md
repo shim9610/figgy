@@ -1253,10 +1253,9 @@ document recolours it. So a document saved by an earlier release, with its
 black series, reads back and draws the same. A palette is applied only by
 an explicit call where the chart is built: the constructors' starting
 colour, `Config::apply_palette` (which `default::config_for_series` calls)
-on the list the host builds, and in the browser `add_line_series`, whose
-new series take the next colour of the chart's cycle (now `Balanced`; it
-was `Classic`, which starts in black), and `apply_color_cycle`, which
-applies a cycle through the same method.
+on the list the host builds, and in the browser `applyColorCycle`, which
+applies a cycle through the same method (a new chart's cycle is now
+`Balanced`; it was `Classic`, which starts in black).
 
 `Config::apply_palette` writes colours only: series `i` takes colour
 `i % len` in its line, markers, error bars, stems, fill or series colour,

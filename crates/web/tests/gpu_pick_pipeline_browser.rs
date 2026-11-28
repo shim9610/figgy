@@ -136,14 +136,9 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     // The first draw fits the margins to the tick labels; the line's
     // middle datum is the centre of the data area it drew in.
     let [x, y] = data_area_centre(&chart);
-    let picked = chart
-        .pick_point(x, y, 2.0)
-        .await
-        .expect("raw pick failed")
-        .as_string()
-        .expect("known line point was not picked");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("raw pick payload was not JSON");
+    let picked = chart.pick_point(x, y, 2.0).await.expect("raw pick failed");
+    assert!(!picked.is_undefined(), "known line point was not picked");
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "raw-series");
     assert_eq!(picked["point_index"], 1);
 
@@ -158,11 +153,12 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     let picked = chart
         .pick_point(x, y, 2.0)
         .await
-        .expect("pick after the release failed")
-        .as_string()
-        .expect("a pick after the release resolves to JSON");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("pick payload after the release was not JSON");
+        .expect("pick after the release failed");
+    assert!(
+        !picked.is_undefined(),
+        "a pick after the release resolves to a hit"
+    );
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "raw-series", "{picked}");
     assert_eq!(picked["point_index"], 1, "{picked}");
 }
@@ -239,14 +235,12 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
     // The first streamline runs along y = 1, the middle of the data area
     // the first draw fitted to the tick labels.
     let [x, y] = data_area_centre(&chart);
-    let picked = chart
-        .pick_point(x, y, 2.0)
-        .await
-        .expect("pick failed")
-        .as_string()
-        .expect("the streamline's middle vertex was not picked");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("pick payload was not JSON");
+    let picked = chart.pick_point(x, y, 2.0).await.expect("pick failed");
+    assert!(
+        !picked.is_undefined(),
+        "the streamline's middle vertex was not picked"
+    );
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "flow");
     assert_eq!(picked["point_index"], 1);
 }

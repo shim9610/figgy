@@ -135,8 +135,7 @@ async fn a_polar_heatmap_picks_selects_steps_and_exports() {
     for (i, j) in [(0usize, 0usize), (2, 1), (5, 2)] {
         let (x, y) = at(i as f64 * 60.0 + 30.0, j as f64 * 10.0 + 5.0);
         let picked = chart.pick_data(x, y, 0.0).await.unwrap();
-        let picked: serde_json::Value =
-            serde_json::from_str(&picked.as_string().expect("a cell is picked")).unwrap();
+        let picked: serde_json::Value = support::value(&picked);
         assert_eq!(picked["kind"], "matrix_cell", "{picked}");
         assert_eq!(picked["series_id"], "radar");
         assert_eq!(picked["x_index"], i);
