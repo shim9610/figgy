@@ -208,6 +208,18 @@ pub struct ReadinessStatus {
     pub renderer_dropped: bool,
 }
 
+/// What [`Renderer::service_gpu_completions`] found (#497): whether
+/// submitted GPU work was still in flight when it polled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GpuCompletions {
+    /// No submission was in flight: every completion callback has run.
+    Idle,
+    /// Submissions were still in flight; their callbacks run on a later
+    /// poll.
+    Pending,
+}
+
 /// Why a [`PipelineReadiness`] wait did not end ready (#315).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

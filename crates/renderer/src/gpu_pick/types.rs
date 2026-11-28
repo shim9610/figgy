@@ -71,7 +71,8 @@ pub enum GpuPickError {
     /// `valid` other than 0 or 1) is [`Self::InvalidGpuResult`].
     TraversalOverflow,
     MapChannelClosed,
-    MapFailed(wgpu::BufferAsyncError),
+    /// Mapping a pick readback failed; the reason is wgpu's.
+    MapFailed(String),
     InvalidGpuResult,
     InvalidSeriesIndex {
         index: usize,
@@ -117,7 +118,7 @@ impl From<ReadbackError> for GpuPickError {
         match error {
             ReadbackError::Poll(error) | ReadbackError::Health(error) => Self::from_figgy(error),
             ReadbackError::Canceled(_) => Self::MapChannelClosed,
-            ReadbackError::Map(error) => Self::MapFailed(error),
+            ReadbackError::Map(error) => Self::MapFailed(format!("{error:?}")),
             ReadbackError::Range(error) => Self::Gpu(error.to_string()),
         }
     }
@@ -177,7 +178,7 @@ impl fmt::Display for GpuPickError {
             ),
             Self::TraversalOverflow => write!(f, "legacy GPU pick traversal overflow"),
             Self::MapChannelClosed => write!(f, "GPU pick readback callback was dropped"),
-            Self::MapFailed(error) => write!(f, "GPU pick readback mapping failed: {error:?}"),
+            Self::MapFailed(reason) => write!(f, "GPU pick readback mapping failed: {reason}"),
             Self::InvalidGpuResult => write!(f, "GPU pick returned an invalid scalar record"),
             Self::InvalidSeriesIndex { index, len } => write!(
                 f,

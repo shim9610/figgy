@@ -284,8 +284,13 @@ impl Renderer {
     /// they need retired memory to become available without another submission.
     /// On WebGPU the browser delivers completion callbacks asynchronously.
     /// Polling errors are returned to the host rather than treated as completion.
-    pub fn service_gpu_completions(&self) -> Result<wgpu::PollStatus> {
-        gpu_poll(&self.health, &self.device, wgpu::PollType::Poll)
+    pub fn service_gpu_completions(&self) -> Result<GpuCompletions> {
+        let status = gpu_poll(&self.health, &self.device, wgpu::PollType::Poll)?;
+        Ok(if status.is_queue_empty() {
+            GpuCompletions::Idle
+        } else {
+            GpuCompletions::Pending
+        })
     }
 
     /// Handle onto the ledger, for resources this renderer creates but does
@@ -543,10 +548,6 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn axis_pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.pipelines.axis
-    }
-
     /// Wait until previously submitted GPU work has finished executing.
     ///
     /// This does not submit a frame. Hosts that have not drawn yet should call
@@ -596,10 +597,6 @@ impl Renderer {
             }
         }
         self.health.check()
-    }
-
-    pub fn sampler(&self) -> &wgpu::Sampler {
-        &self.sampler
     }
 }
 
