@@ -388,8 +388,10 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
         // No raster or transform handling: prepare redraws a stale raster and
         // updates the transform itself. The panel lends its view
         // mutably and its chart and series immutably (disjoint fields), so
-        // `state.renderer` stays free for this `&mut` call.
-        let prepared = state.renderer.prepare(&mut items).unwrap();
+        // `state.renderer` stays free for this `&mut` call. The guard ends
+        // this panel's frame when it drops (see "Frames" below).
+        let mut frame = state.renderer.begin_frame();
+        let prepared = frame.prepare(&mut items).unwrap();
         // store the token per panel — egui runs every callback's prepare before
         // any paint, so one shared token would be overwritten by later panels
         state.panels[self.panel_idx].prepared = Some(prepared);
@@ -404,12 +406,54 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 }
 ```
 
-After the host submits every command buffer for the frame, call
-`renderer.end_gpu_frame()` exactly once. With callback schedulers such as egui,
-the frame coordinator may make that call before the first prepare of the next
-frame, after the previous frame is known to have been submitted. It must not be
-called once per panel prepare: other panels may still hold recorded but
-unsubmitted resources.
+#### Frames
+
+A redraw retires the resources it replaced (the previous raster's textures
+and buffers). They are destroyed, and their bytes credited, once the GPU
+finishes the work submitted before the frame boundary that hands them to
+the queue. The boundaries are:
+
+- **A frame guard.** `renderer.begin_frame()` returns a `FrameGuard` that
+  derefs to the renderer for `prepare*` and `paint_prepared`. Opening it
+  retires what earlier frames left; inside it, `prepare*` retires nothing, so
+  commands already recorded from one panel's token stay valid while the next
+  panel prepares. Dropping the guard ends the frame (`end_gpu_frame`). Drop it
+  after the frame's command buffers are submitted, or discarded: a guard
+  dropped without a submit is harmless.
+
+  ```rust
+  let mut frame = renderer.begin_frame();
+  let prepared = frame.prepare(&mut items)?;
+  // record frame.paint_prepared(&mut pass, size, &prepared), then
+  queue.submit([encoder.finish()]);
+  drop(frame); // or let it go out of scope
+  ```
+
+- **Automatic retirement.** A `prepare`, `prepare_registered` or
+  `prepare_monotonic` outside a frame first retires the batch held over from
+  earlier calls, before it retires anything itself. A host that never ends a
+  frame therefore keeps at most about one frame of retired resources: over
+  200 paced frames that each redraw a 400×300 raster, the retired bytes stay
+  at about one raster (1.7 MB on lavapipe) once the GPU is idle, where they
+  grew by every frame before (`tests/host_wrappers.rs`). Until the GPU
+  finishes the previous frame, `gpu_memory_usage()` still counts the held-over
+  batch beside what this frame retired.
+- **`end_gpu_frame()`**, the explicit boundary the guard calls. It is
+  idempotent and no longer needed to avoid the leak.
+
+Without a guard, each prepare call is a frame of its own. A host that
+records one panel's token and then prepares the next panel before
+submitting keeps that token alive until the submit (a dropped token whose
+resources were replaced would be retired by the next prepare), or opens a
+guard for the whole frame. Memory safety never rests on this timing: wgpu
+keeps a resource alive while a submitted command buffer uses it. Getting it
+wrong shows as a validation error at the host's submit, not as a use after
+free.
+
+In debug builds, a frame kept open across more than 4096 prepares while
+retired resources wait trips a `debug_assert`: a guard that is never dropped
+would otherwise grow the retired queue without bound. It is not a limit on
+panels; release builds check nothing.
 
 Renderer-owned submit paths (`WindowedRenderer::draw*` and panel export) report
 that boundary themselves. A host that also records external passes must submit
@@ -437,10 +481,12 @@ the renderer exclusively during their frame (winit loop, wasm wrapper): it
 runs both phases back to back.
 
 Full version: [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs). Every
-egui example calls `end_gpu_frame` once per frame, at the first panel prepare
-of a new egui frame (`Context::cumulative_frame_nr`), for the frame egui has
-already submitted; [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)
-is a host that calls it once after its own `queue.submit`.
+egui example prepares each panel inside its own frame guard, dropped at the
+end of the callback: egui records no figgy command until every callback has
+prepared and submits each frame before the next one prepares, so nothing
+recorded refers to what the guard retires;
+[tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)
+is a host that ends its frame after its own `queue.submit`.
 
 ### GPU results: awaited, blocking or checked
 
@@ -1621,7 +1667,9 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
         // 래스터와 transform은 따로 처리하지 않는다. prepare가 오래된 래스터를 다시 그리고
         // transform도 직접 갱신한다. 패널은 뷰를 쓰기 가능하게, 차트와 시리즈는 읽기 전용으로
         // 빌려준다(서로 다른 필드). 그래서 이 `&mut` 호출에 `state.renderer`를 그대로 쓸 수 있다.
-        let prepared = state.renderer.prepare(&mut items).unwrap();
+        // 가드는 해제될 때 이 패널의 프레임을 끝낸다(아래 "프레임" 참고).
+        let mut frame = state.renderer.begin_frame();
+        let prepared = frame.prepare(&mut items).unwrap();
         // 토큰은 패널마다 따로 저장한다. egui는 모든 콜백의 prepare를 실행한 뒤 paint를
         // 실행하므로, 토큰 하나를 공유하면 뒤 패널의 prepare가 앞 패널의 토큰을 덮어쓴다
         state.panels[self.panel_idx].prepared = Some(prepared);
@@ -1636,7 +1684,17 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 }
 ```
 
-호스트는 한 프레임의 명령 버퍼를 모두 GPU 큐에 제출한 뒤 `renderer.end_gpu_frame()`을 한 번 호출한다. egui처럼 콜백 실행을 관리하는 호스트에서는 이전 프레임의 제출이 끝났음을 확인한 뒤 다음 프레임의 첫 prepare 직전에 호출해도 된다. 패널마다 호출하면 아직 제출하지 않은 다른 패널의 자원을 너무 일찍 회수 대상으로 넘길 수 있다.
+#### 프레임
+
+다시 그리면 교체된 자원(이전 래스터의 텍스처와 버퍼)이 회수 대상이 된다. 이 자원은 프레임 경계에서 큐에 넘겨지고, 그 경계 전에 제출한 GPU 작업이 끝나면 해제되며 바이트도 반환된다. 경계는 다음과 같다.
+
+- **프레임 가드.** `renderer.begin_frame()`은 `FrameGuard`를 반환하며, 가드는 `prepare*`와 `paint_prepared`에 쓸 수 있도록 렌더러로 역참조된다. 가드를 열면 이전 프레임이 남긴 자원을 회수한다. 가드 안의 `prepare*`는 아무것도 회수하지 않으므로, 한 패널의 토큰으로 이미 기록한 명령은 다음 패널을 준비하는 동안에도 유효하다. 가드를 해제하면 프레임이 끝난다(`end_gpu_frame`). 프레임의 명령 버퍼를 제출하거나 버린 뒤에 해제한다. 제출하지 않고 해제해도 문제는 없다.
+- **자동 회수.** 프레임 밖에서 호출한 `prepare`, `prepare_registered`, `prepare_monotonic`은 자기 작업 전에 앞선 호출이 남긴 묶음부터 회수한다. 따라서 프레임을 끝내지 않는 호스트도 회수 대기 자원을 한 프레임 분량 정도만 보유한다. 매 프레임 400×300 래스터를 다시 그리는 200프레임 루프에서 GPU가 쉬는 시점의 회수 대기 바이트는 래스터 한 장 정도(lavapipe에서 1.7 MB)로 유지된다(`tests/host_wrappers.rs`). GPU가 이전 프레임을 끝내기 전까지는 `gpu_memory_usage()`가 넘겨받은 묶음도 함께 센다.
+- **`end_gpu_frame()`**: 가드가 호출하는 명시적 경계다. 여러 번 호출해도 안전하며, 이제 누수를 막으려고 꼭 호출할 필요는 없다.
+
+가드가 없으면 prepare 호출 하나가 프레임 하나다. 한 패널의 토큰으로 기록한 뒤 제출 전에 다음 패널을 준비하는 호스트는 제출할 때까지 그 토큰을 유지하거나 프레임 전체에 가드를 연다. 메모리 안전성은 이 시점에 의존하지 않는다. wgpu는 제출된 명령 버퍼가 쓰는 자원을 살려 둔다. 시점을 잘못 잡으면 해제 후 사용이 아니라 호스트 제출 시점의 검증 오류로 나타난다.
+
+디버그 빌드에서는 회수 대기 자원이 있는 채로 한 프레임이 prepare 4096번을 넘게 열려 있으면 `debug_assert`가 실패한다. 해제하지 않은 가드 때문에 회수 대기열이 끝없이 늘어나는 것을 잡기 위한 검사이며, 패널 수 제한이 아니다. 릴리스 빌드는 검사하지 않는다.
 
 `WindowedRenderer::draw*`나 패널 내보내기(`ExportScope::Panel`)처럼 렌더러가 직접 제출하는 경로에서는 이 처리를 내부에서 수행한다. 외부 렌더 패스 기록과 이 경로를 함께 쓴다면 미리 기록해 둔 명령 버퍼를 먼저 모두 제출해야 한다. 렌더러는 wgpu 명령 버퍼의 내부 참조를 볼 수 없으므로 호스트가 아직 제출하지 않은 자원만 따로 골라 보호할 수 없다.
 
@@ -1646,7 +1704,7 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 
 토큰으로 기록한 명령 버퍼는 그 토큰의 `ChartView`를 다시 바꾸기 전에 제출해야 한다. `refresh_axis`, `update_transform`, 같은 뷰로 실행하는 다음 `prepare`가 여기에 해당한다. 렌더러는 기록하기 전에 오래된 입력을 거부하지만, 호스트에 넘어간 명령 버퍼는 검사하거나 순서를 정할 수 없다.
 
-winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 예제는 [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs)를 참고한다. egui 예제는 모두 새 egui 프레임의 첫 패널 prepare에서(`Context::cumulative_frame_nr`) egui가 이미 제출한 이전 프레임에 대해 `end_gpu_frame`을 한 번 호출한다. 자기 `queue.submit` 뒤에 한 번 호출하는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
+winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 예제는 [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs)를 참고한다. egui 예제는 모두 패널마다 프레임 가드 안에서 prepare하고 콜백이 끝날 때 가드를 해제한다. egui는 모든 콜백의 prepare가 끝나기 전에는 figgy 명령을 기록하지 않고, 다음 프레임을 준비하기 전에 각 프레임을 제출하므로 가드가 회수하는 자원을 참조하는 기록은 없다. 자기 `queue.submit` 뒤에 프레임을 끝내는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
 
 ### GPU 결과: 비동기, 동기, 확인
 
