@@ -450,10 +450,10 @@ keeps a resource alive while a submitted command buffer uses it. Getting it
 wrong shows as a validation error at the host's submit, not as a use after
 free.
 
-In debug builds, a frame kept open across more than 4096 prepares while
-retired resources wait trips a `debug_assert`: a guard that is never dropped
-would otherwise grow the retired queue without bound. It is not a limit on
-panels; release builds check nothing.
+`renderer.frame_held_prepares()` reports how many prepares inside the open
+frame found retired resources still waiting. A host that keeps a guard open
+across frames sees it grow with every redraw, and its retired bytes with
+it; every boundary resets it. It is a report, not a limit.
 
 Renderer-owned submit paths (`WindowedRenderer::draw*` and panel export) report
 that boundary themselves. A host that also records external passes must submit
@@ -1694,7 +1694,7 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 
 가드가 없으면 prepare 호출 하나가 프레임 하나다. 한 패널의 토큰으로 기록한 뒤 제출 전에 다음 패널을 준비하는 호스트는 제출할 때까지 그 토큰을 유지하거나 프레임 전체에 가드를 연다. 메모리 안전성은 이 시점에 의존하지 않는다. wgpu는 제출된 명령 버퍼가 쓰는 자원을 살려 둔다. 시점을 잘못 잡으면 해제 후 사용이 아니라 호스트 제출 시점의 검증 오류로 나타난다.
 
-디버그 빌드에서는 회수 대기 자원이 있는 채로 한 프레임이 prepare 4096번을 넘게 열려 있으면 `debug_assert`가 실패한다. 해제하지 않은 가드 때문에 회수 대기열이 끝없이 늘어나는 것을 잡기 위한 검사이며, 패널 수 제한이 아니다. 릴리스 빌드는 검사하지 않는다.
+`renderer.frame_held_prepares()`는 열린 프레임 안에서 회수 대기 자원이 남아 있는 채로 실행된 prepare 횟수를 알려 준다. 가드를 여러 프레임에 걸쳐 열어 두는 호스트는 다시 그릴 때마다 이 값과 회수 대기 바이트가 함께 늘어나는 것을 볼 수 있다. 경계를 지날 때마다 0으로 돌아가며, 제한이 아니라 보고용 값이다.
 
 `WindowedRenderer::draw*`나 패널 내보내기(`ExportScope::Panel`)처럼 렌더러가 직접 제출하는 경로에서는 이 처리를 내부에서 수행한다. 외부 렌더 패스 기록과 이 경로를 함께 쓴다면 미리 기록해 둔 명령 버퍼를 먼저 모두 제출해야 한다. 렌더러는 wgpu 명령 버퍼의 내부 참조를 볼 수 없으므로 호스트가 아직 제출하지 않은 자원만 따로 골라 보호할 수 없다.
 

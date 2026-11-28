@@ -66,9 +66,10 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     (1.7 MB on lavapipe), where they grew by every frame (over 300 MB).
   - `end_gpu_frame` stays as the explicit boundary, idempotent and no
     longer needed to avoid the leak.
-  - In debug builds, a frame kept open across more than 4096 prepares while
-    retired resources wait trips a `debug_assert`. Release builds check
-    nothing.
+  - `Renderer::frame_held_prepares()` reports how many prepares inside the
+    open frame found retired resources still waiting, so a guard kept open
+    across frames shows as a growing count. Every boundary resets it; it
+    refuses nothing.
   - The egui examples built on `Renderer` prepare each panel inside a frame
     guard instead of calling `end_gpu_frame` at the first prepare of an egui
     frame.

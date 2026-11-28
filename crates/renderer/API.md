@@ -724,6 +724,14 @@ and `prepare_monotonic` first retires the batch earlier calls left. A guard
 opened through an open frame's guard ends nothing. `end_gpu_frame` is
 idempotent.
 
+`Renderer::frame_held_prepares()` reports how many prepares inside the open
+frame found retired resources still waiting for a boundary, and 0 outside a
+frame. A frame retires nothing until it ends, so a host that keeps a guard
+open across frames sees the count grow with every redraw, and its retired
+bytes with it. One frame that prepares each panel on its own reaches at most
+its panel count. Opening a frame, dropping its guard and `end_gpu_frame`
+reset it. It is a report, not a limit: no prepare is refused at any count.
+
 Cartesian `PreparedFrame` validity depends on captured renderer resources and
 revisions. If painting returns `StalePreparedFrame`, rebuild the inputs and
 prepare again. A radial chart frame (`Arc<RadialFrame>`) owns an immutable GPU snapshot:

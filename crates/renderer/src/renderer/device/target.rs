@@ -2,16 +2,9 @@
 
 use super::*;
 
-/// Prepares of one open frame that may hold retired resources before the
-/// debug check reports a frame that is never ended (#494). Not a limit: a
-/// frame may prepare any number of panels, and release builds check nothing.
-/// It only catches a guard kept open across frames, whose retired
-/// resources would otherwise grow without bound. One frame of a host
-/// preparing each panel on its own stays far below it.
-pub(in crate::renderer) const FRAME_HELD_PREPARES: u32 = 4096;
-
 /// Whether a [`FrameGuard`] holds a frame open, and how many of its
-/// prepares found retired resources waiting.
+/// prepares found retired resources waiting
+/// ([`Renderer::frame_held_prepares`]).
 #[derive(Debug, Default, Clone, Copy)]
 pub(in crate::renderer) struct FrameState {
     pub(in crate::renderer) open: bool,
@@ -222,7 +215,7 @@ impl Renderer {
     /// let mut frame = renderer.begin_frame();
     /// let prepared = frame.prepare(&mut items)?;
     /// // record `frame.paint_prepared(&mut pass, size, &prepared)`, then
-    /// queue.submit(…);
+    /// queue.submit([encoder.finish()]);
     /// drop(frame); // or let it go out of scope
     /// ```
     ///
@@ -250,7 +243,8 @@ impl Renderer {
     /// frame each call starts one: it retires the batch earlier frames left,
     /// before this call retires anything, so a host that never ends a frame
     /// keeps at most one frame of retired resources. Inside a frame it
-    /// retires nothing and counts the prepares that hold retired resources.
+    /// retires nothing and counts the prepares that find retired resources
+    /// waiting ([`Self::frame_held_prepares`]).
     pub(in crate::renderer) fn frame_prepare(&mut self) {
         if !self.frame.open {
             self.retire_frame_batch();
@@ -258,13 +252,20 @@ impl Renderer {
         }
         if self.gpu_ledger.has_pending_retirement() {
             self.frame.held_prepares = self.frame.held_prepares.saturating_add(1);
-            debug_assert!(
-                self.frame.held_prepares <= FRAME_HELD_PREPARES,
-                "figgy: retired GPU resources were held across more than \
-                 {FRAME_HELD_PREPARES} prepares of one frame; drop the FrameGuard \
-                 (or call end_gpu_frame) after each frame's submit"
-            );
         }
+    }
+
+    /// How many prepares inside the open frame found retired resources still
+    /// waiting for a boundary; 0 outside a frame (#494).
+    ///
+    /// A frame retires nothing until it ends, so a host that keeps a
+    /// [`FrameGuard`] open across frames sees this grow with every redraw,
+    /// and its retired bytes with it. One frame that prepares each panel on
+    /// its own reaches at most its panel count. Every boundary resets it:
+    /// opening a frame, dropping its guard, [`Self::end_gpu_frame`]. It is a
+    /// report, not a limit; nothing is refused or stopped at any count.
+    pub fn frame_held_prepares(&self) -> u32 {
+        self.frame.held_prepares
     }
 
     fn retire_frame_batch(&mut self) {

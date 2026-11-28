@@ -458,20 +458,42 @@ fn a_frame_guard_dropped_without_a_submit_is_harmless() {
     drop(FrameFixture::prepare_at(r, &mut parts, 4));
 }
 
-/// #494: a frame kept open across many prepares while retired resources
-/// wait is reported in debug builds, so a guard that is never dropped does
-/// not grow the retired queue silently.
-#[cfg(debug_assertions)]
+/// #494: `frame_held_prepares` counts the prepares inside an open frame
+/// that found retired resources waiting, so a guard kept open across frames
+/// shows as a growing count; every boundary resets it, and nothing is
+/// refused at any count.
 #[test]
-#[should_panic(expected = "drop the FrameGuard")]
-fn a_frame_held_open_across_many_prepares_is_reported() {
+fn frame_held_prepares_reports_a_frame_held_open() {
     let mut fixture = FrameFixture::new();
     let (r, mut parts) = fixture.split();
+    // Outside a frame the count stays 0, retired resources or not.
+    drop(FrameFixture::prepare_at(r, &mut parts, 1));
+    drop(FrameFixture::prepare_at(r, &mut parts, 2));
+    assert_eq!(r.frame_held_prepares(), 0);
     let mut frame = r.begin_frame();
-    // One moved area retires a raster; the unchanged prepares after it
-    // each find it still waiting.
-    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
-    for _ in 0..5000 {
-        drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
+    // The first prepare finds nothing waiting (opening the frame retired
+    // it) and retires the previous raster.
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 3));
+    assert_eq!(frame.frame_held_prepares(), 0);
+    // A guard kept open across "frames": each later redraw finds the
+    // earlier rasters still waiting, and is still drawn.
+    for step in 0..300u32 {
+        drop(FrameFixture::prepare_at(
+            &mut frame,
+            &mut parts,
+            4 + step % 7,
+        ));
     }
+    assert_eq!(frame.frame_held_prepares(), 300);
+    assert!(settled_retired(&frame) > 0, "the open frame holds them");
+    drop(frame);
+    assert_eq!(r.frame_held_prepares(), 0);
+    assert_eq!(settled_retired(r), 0);
+    // `end_gpu_frame` resets it too.
+    let mut frame = r.begin_frame();
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 2));
+    assert_eq!(frame.frame_held_prepares(), 1);
+    frame.end_gpu_frame();
+    assert_eq!(frame.frame_held_prepares(), 0);
 }
