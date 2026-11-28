@@ -404,9 +404,14 @@ async fn document_layout_panels_and_data_area() {
             renderer::fit_display_panel((320, DOC.1 + 160), (DOC.0 * scale, DOC.1 * scale)).0;
         assert!((candidate_layout["scale"].as_f64().unwrap() - fitted as f64).abs() < 1e-6);
         let error = chart
-            .inspect_document_layout(Some("{".into()), None, None)
+            .inspect_document_layout(Some(support::js_text("42")), None, None)
             .unwrap_err();
         assert_eq!(code(&error).as_deref(), Some("config_json"));
+        // JSON text is not a config object (#499).
+        let error = chart
+            .inspect_document_layout(Some("{}".into()), None, None)
+            .unwrap_err();
+        assert_eq!(code(&error).as_deref(), Some("invalid_argument"));
         let mut infeasible = candidate.clone();
         infeasible.overlays[0].series = vec!["a".into()];
         infeasible.overlays.push(infeasible.overlays[0].clone());
