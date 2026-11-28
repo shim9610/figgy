@@ -162,7 +162,10 @@ impl ColumnUploadHandle {
         self.open()?;
         // Closed from here on, whatever the outcome.
         let Some(upload) = self.upload.take() else {
-            return Err(js_err("internal: an open column upload holds its upload"));
+            return Err(web_error(
+                "internal",
+                "internal: an open column upload holds its upload",
+            ));
         };
         if chart.chart_id != self.chart_id {
             return Err(coded_error(
@@ -263,7 +266,10 @@ fn column_upload_error(error: renderer::FiggyError) -> JsValue {
 fn positive_chunk_bytes(max_chunk_bytes: f64) -> Result<u64, JsValue> {
     let max_chunk_bytes = js_safe_u64(max_chunk_bytes, "max_chunk_bytes")?;
     if max_chunk_bytes == 0 {
-        return Err(js_err("max_chunk_bytes must be positive"));
+        return Err(web_error(
+            "invalid_argument",
+            "max_chunk_bytes must be positive",
+        ));
     }
     Ok(max_chunk_bytes)
 }
@@ -283,13 +289,18 @@ impl FiggyChart {
             "f32" => StreamEncoding::ScalarF32,
             "f64" => StreamEncoding::HiLoF32,
             other => {
-                return Err(js_err(format!(
-                    "column upload {id}: encoding {other:?} is not \"f32\" or \"f64\""
-                )));
+                return Err(web_error(
+                    "invalid_argument",
+                    format!("column upload {id}: encoding {other:?} is not \"f32\" or \"f64\""),
+                ));
             }
         };
-        let length = usize::try_from(js_safe_u64(length, "length")?)
-            .map_err(|_| js_err(format!("column upload {id}: length is too large")))?;
+        let length = usize::try_from(js_safe_u64(length, "length")?).map_err(|_| {
+            web_error(
+                "invalid_argument",
+                format!("column upload {id}: length is too large"),
+            )
+        })?;
         let expected_revision = source_revision
             .map(|revision| js_safe_u64(revision, "source_revision"))
             .transpose()?;
@@ -358,9 +369,9 @@ impl FiggyChart {
             self.renderer.logical_column(id).is_some(),
             ColumnRegistryAction::Register,
         )
-        .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         validate_column_data_len(data.len())
-            .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         let column = BorrowedF32Column::new(data);
         self.upsert_column_atomic(id, ColumnUploadSource::Scalar(&column))
     }
@@ -372,9 +383,9 @@ impl FiggyChart {
             self.renderer.logical_column(id).is_some(),
             ColumnRegistryAction::Register,
         )
-        .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         validate_column_data_len(data.len())
-            .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         let column = BorrowedF64Column::new(data);
         self.upsert_column_atomic(id, ColumnUploadSource::HiLo(&column))
     }
@@ -406,7 +417,7 @@ impl FiggyChart {
             values_per_column,
             data.len(),
         )
-        .map_err(js_err)?;
+        .map_err(|error| web_error("invalid_argument", error))?;
         let mut adapters = Vec::new();
         adapters.try_reserve_exact(ids.len()).map_err(js_err)?;
         adapters.extend(
@@ -433,7 +444,7 @@ impl FiggyChart {
             values_per_column,
             data.len(),
         )
-        .map_err(js_err)?;
+        .map_err(|error| web_error("invalid_argument", error))?;
         let mut adapters = Vec::new();
         adapters.try_reserve_exact(ids.len()).map_err(js_err)?;
         adapters.extend(
@@ -450,9 +461,9 @@ impl FiggyChart {
             self.renderer.logical_column(id).is_some(),
             ColumnRegistryAction::Update,
         )
-        .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         validate_column_data_len(data.len())
-            .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         let column = BorrowedF32Column::new(data);
         self.upsert_column_atomic(id, ColumnUploadSource::Scalar(&column))
     }
@@ -464,9 +475,9 @@ impl FiggyChart {
             self.renderer.logical_column(id).is_some(),
             ColumnRegistryAction::Update,
         )
-        .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         validate_column_data_len(data.len())
-            .map_err(|reason| js_err(format!("column '{id}' {reason}")))?;
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
         let column = BorrowedF64Column::new(data);
         self.upsert_column_atomic(id, ColumnUploadSource::HiLo(&column))
     }
@@ -489,21 +500,26 @@ impl FiggyChart {
         use wasm_bindgen::JsCast;
 
         if self.renderer.logical_column(id).is_some() {
-            return Err(js_err(format!(
-                "record '{id}': the id is a registered column"
-            )));
+            return Err(web_error(
+                "duplicate_id",
+                format!("record '{id}': the id is a registered column"),
+            ));
         }
         let object: &js_sys::Object = fields.dyn_ref().ok_or_else(|| {
-            js_err(format!(
-                "record '{id}': fields must be an object of typed arrays keyed by field name"
-            ))
+            web_error(
+                "invalid_argument",
+                format!(
+                    "record '{id}': fields must be an object of typed arrays keyed by field name"
+                ),
+            )
         })?;
         for key in js_sys::Object::keys(object).iter() {
             let name = key.as_string().unwrap_or_default();
             if !BOX_PLOT_RECORD.iter().any(|(field, _)| *field == name) {
-                return Err(js_err(format!(
-                    "record '{id}': '{name}' is not a field of the box plot record"
-                )));
+                return Err(web_error(
+                    "wrong_kind",
+                    format!("record '{id}': '{name}' is not a field of the box plot record"),
+                ));
             }
         }
         let mut columns: [Option<JsStreamColumn>; MAX_RECORD_FIELDS] = Default::default();
@@ -515,18 +531,20 @@ impl FiggyChart {
                 continue;
             }
             let column = JsStreamColumn::from_js(&value).map_err(|_| {
-                js_err(format!(
-                    "record '{id}': field '{name}' must be a Float32Array or Float64Array"
-                ))
+                web_error(
+                    "invalid_argument",
+                    format!("record '{id}': field '{name}' must be a Float32Array or Float64Array"),
+                )
             })?;
             columns[count] = Some(column);
             names[count] = name;
             count += 1;
         }
         let Some(placeholder) = columns[0].as_ref() else {
-            return Err(js_err(format!(
-                "record '{id}': a record needs at least one field"
-            )));
+            return Err(web_error(
+                "invalid_argument",
+                format!("record '{id}': a record needs at least one field"),
+            ));
         };
         let placeholder = placeholder.column_source();
         let sources: [(&str, &dyn ColumnSource); MAX_RECORD_FIELDS] = std::array::from_fn(|i| {
@@ -562,9 +580,10 @@ impl FiggyChart {
         offsets: &[f64],
     ) -> Result<(), JsValue> {
         if self.renderer.logical_column(id).is_some() {
-            return Err(js_err(format!(
-                "ragged column '{id}': the id is a registered column"
-            )));
+            return Err(web_error(
+                "duplicate_id",
+                format!("ragged column '{id}': the id is a registered column"),
+            ));
         }
         let values = BorrowedF64Column::new(values);
         let offsets = BorrowedF64Column::new(offsets);
@@ -590,9 +609,10 @@ impl FiggyChart {
     /// `register_record`.
     pub fn register_triangles(&mut self, id: &str, indices: &[u32]) -> Result<(), JsValue> {
         if self.renderer.logical_column(id).is_some() {
-            return Err(js_err(format!(
-                "triangle index column '{id}': the id is a registered column"
-            )));
+            return Err(web_error(
+                "duplicate_id",
+                format!("triangle index column '{id}': the id is a registered column"),
+            ));
         }
         let indices = BorrowedU32Column::new(indices);
         let source = renderer::TriangleSource { indices: &indices };
@@ -669,7 +689,8 @@ impl FiggyChart {
         }
 
         if self.renderer.pool().slot(id).is_some() {
-            return Err(js_err(
+            return Err(web_error(
+                "internal",
                 "internal: the renderer reported a removed column that is still in the pool",
             ));
         }
@@ -683,7 +704,8 @@ impl FiggyChart {
         // The demo's line series live on the general chart; a monotonic
         // chart shown instead takes its series through its own calls.
         if self.monotonic.is_some() {
-            return Err(js_err(
+            return Err(web_error(
+                "monotonic_chart",
                 "load_demo draws on the general chart: call clear_monotonic_document first",
             ));
         }
@@ -700,16 +722,19 @@ impl FiggyChart {
             self.cycle,
             self.color_seq,
         )
-        .map_err(js_err)?;
+        .map_err(|error| web_error("allocation_failed", error))?;
         for item in &declarations.series {
             for id in referenced_columns(item) {
                 // Every column a demo series reads is either one of the
                 // demo's own or already registered.
                 if !DEMO_COLUMN_IDS.contains(&id) && !self.column_registered(id) {
-                    return Err(js_err(format!(
-                        "series '{}' references unregistered column '{id}'",
-                        item.series_id
-                    )));
+                    return Err(web_error(
+                        "unknown_column",
+                        format!(
+                            "series '{}' references unregistered column '{id}'",
+                            item.series_id
+                        ),
+                    ));
                 }
             }
         }
@@ -742,7 +767,10 @@ impl FiggyChart {
 
         #[cfg(test)]
         if LOAD_DEMO_ABORT_BEFORE_RENDERER_COMMIT.with(Cell::get) {
-            return Err(js_err("injected load_demo abort before renderer commit"));
+            return Err(web_error(
+                "internal",
+                "injected load_demo abort before renderer commit",
+            ));
         }
 
         guard.commit();
@@ -868,29 +896,12 @@ fn transaction_error(stage: &str, column: Option<&str>, error: JsValue) -> JsVal
         }
         Err(_) => js_sys::Error::new(&message),
     };
-    let target: &JsValue = object.as_ref();
-    let get = |key: &str| {
-        js_sys::Reflect::get(target, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED)
-    };
-    let (requested, limit) = (get("requestedBytes"), get("limitBytes"));
     let column = column.map_or(JsValue::NULL, JsValue::from_str);
-    let fields = [
-        ("stage", JsValue::from_str(stage)),
-        ("column", column),
-        ("requested", requested),
-        ("limit", limit),
-    ];
-    for (key, value) in fields {
-        if value.is_undefined() {
-            continue;
-        }
-        match js_sys::Reflect::set(target, &JsValue::from_str(key), &value) {
-            Ok(true) => {}
-            // The message names the step and the column either way.
-            Ok(false) | Err(_) => return JsValue::from_str(&message),
-        }
-    }
-    object.into()
+    with_stage_fields(
+        object,
+        "transaction_failed",
+        [("stage", JsValue::from_str(stage)), ("column", column)],
+    )
 }
 
 impl ColumnTransaction {

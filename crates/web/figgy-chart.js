@@ -16,6 +16,25 @@ async function ensureWasm() {
   await wasmReady;
 }
 
+// Every value the element throws or rejects with is an `Error` with a
+// stable snake_case `code` (#499), as every error of the kernel is.
+function coded(error, code) {
+  error.code = code;
+  return error;
+}
+
+function figgyError(code, message) {
+  return coded(new Error(message), code);
+}
+
+// A cancelled or superseded operation: `name` "AbortError", `code`
+// "aborted".
+function abortError(message) {
+  const error = figgyError("aborted", message);
+  error.name = "AbortError";
+  return error;
+}
+
 function dispatchFiggyEvent(target, type, detail = {}) {
   target.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
 }
@@ -29,14 +48,14 @@ function streamArrayEncoding(values) {
 function validateStreamRangeArray(values, encoding, length, id) {
   const actualEncoding = streamArrayEncoding(values);
   if (actualEncoding !== encoding) {
-    throw new TypeError(
+    throw coded(new TypeError(
       `readRange for ${id} must return a ${encoding === "f32" ? "Float32Array" : "Float64Array"}`,
-    );
+    ), "invalid_argument");
   }
   if (values.length !== length) {
-    throw new RangeError(
+    throw coded(new RangeError(
       `readRange for ${id} returned ${values.length} values; renderer requested ${length}`,
-    );
+    ), "invalid_argument");
   }
   return values;
 }
@@ -139,10 +158,10 @@ export class FiggyChartElement extends HTMLElement {
 
   get kernel() {
     if (this.busy) {
-      throw new Error("figgy chart is busy");
+      throw figgyError("busy", "figgy chart is busy");
     }
     if (!this.#kernel) {
-      throw new Error("figgy chart is not ready yet; await element.ready first");
+      throw figgyError("not_ready", "figgy chart is not ready yet; await element.ready first");
     }
     return this.#kernel;
   }
@@ -443,7 +462,7 @@ export class FiggyChartElement extends HTMLElement {
         }
         if (status !== "ready") {
           request.free?.();
-          throw new Error(`renderer returned unexpected selection state: ${status}`);
+          throw figgyError("internal", `renderer returned unexpected selection state: ${status}`);
         }
         if (selection?.request && request.same_selection_request(selection.request)) {
           request.free?.();
@@ -460,14 +479,14 @@ export class FiggyChartElement extends HTMLElement {
           if (replay.stallTimeoutMs > 0) {
             selection.timer = setTimeout(() => {
               if (this.#streamSelection === selection) {
-                selection.error = new Error(`stream selection stalled for ${replay.stallTimeoutMs} ms`);
+                selection.error = figgyError("stream_stalled", `stream selection stalled for ${replay.stallTimeoutMs} ms`);
                 this.#queueStreamTask();
               }
             }, replay.stallTimeoutMs);
           }
           const { ids, revisions, sourceLengths, offsets, lengths, encodings } = selection;
           if ([revisions, sourceLengths, offsets, lengths, encodings].some((v) => v.length !== ids.length)) {
-            throw new Error("renderer returned mismatched selection range arrays");
+            throw figgyError("internal", "renderer returned mismatched selection range arrays");
           }
           const reads = ids.map(async (id, index) => {
             const source = selection.sources.get(id);
@@ -476,11 +495,11 @@ export class FiggyChartElement extends HTMLElement {
             const offset = offsets[index], length = lengths[index];
             if (!source || source.revision !== revisions[index]
                 || sourceLength !== sourceLengths[index] || encoding !== encodings[index]) {
-              throw new Error(`selection source ${id} does not match its render revision`);
+              throw figgyError("stale", `selection source ${id} does not match its render revision`);
             }
             if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)
                 || offset < 0 || length <= 0 || offset + length > sourceLength) {
-              throw new Error(`selection range for ${id} exceeds its source`);
+              throw figgyError("out_of_range", `selection range for ${id} exceeds its source`);
             }
             return source.values ? source.values.subarray(offset, offset + length)
               : replay.readRange({ id, revision: source.revision, offset, length, encoding });
@@ -508,7 +527,7 @@ export class FiggyChartElement extends HTMLElement {
         this.#queueStreamTask();
       } else if (selection.request && replay.stallTimeoutMs > 0
           && performance.now() - selection.started > replay.stallTimeoutMs) {
-        throw new Error(`stream selection stalled for ${replay.stallTimeoutMs} ms`);
+        throw figgyError("stream_stalled", `stream selection stalled for ${replay.stallTimeoutMs} ms`);
       }
     } catch (error) {
       if (selection?.request) {
@@ -607,7 +626,7 @@ export class FiggyChartElement extends HTMLElement {
 
   #completedStreamingJob(onProgress, replayToken = this.#streamReplay?.token) {
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
-      throw new Error("render execution counter exhausted");
+      throw figgyError("internal", "render execution counter exhausted");
     }
     const current = JSON.parse(this.#kernel.stream_status());
     const result = {
@@ -836,15 +855,13 @@ export class FiggyChartElement extends HTMLElement {
     const ids = request.source_ids;
     const revisions = request.source_revisions;
     if (ids.length !== revisions.length) {
-      throw new Error("renderer returned mismatched streaming source identities");
+      throw figgyError("internal", "renderer returned mismatched streaming source identities");
     }
     const sources = [];
     for (let index = 0; index < ids.length; index += 1) {
       const source = this.#streamSources.get(ids[index]);
       if (!source || source.revision !== revisions[index]) {
-        throw new Error(
-          `stream source ${ids[index]} revision ${revisions[index]} is not registered in this chart`,
-        );
+        throw figgyError("stale", `stream source ${ids[index]} revision ${revisions[index]} is not registered in this chart`);
       }
       sources.push(source.values);
     }
@@ -863,14 +880,12 @@ export class FiggyChartElement extends HTMLElement {
     const ids = request.source_ids;
     const revisions = request.source_revisions;
     if (ids.length !== revisions.length) {
-      throw new Error("renderer returned mismatched streaming source identities");
+      throw figgyError("internal", "renderer returned mismatched streaming source identities");
     }
     for (let index = 0; index < ids.length; index += 1) {
       const source = execution.rangeSources.get(ids[index]);
       if (!source || source.revision !== revisions[index]) {
-        throw new Error(
-          `stream source ${ids[index]} revision ${revisions[index]} is not bound to this request`,
-        );
+        throw figgyError("stale", `stream source ${ids[index]} revision ${revisions[index]} is not bound to this request`);
       }
     }
     execution.ids = [...ids];
@@ -945,7 +960,7 @@ export class FiggyChartElement extends HTMLElement {
     if (request.status === "active") {
       return true;
     }
-    throw new Error(`renderer returned unexpected stream state: ${request.status}`);
+    throw figgyError("internal", `renderer returned unexpected stream state: ${request.status}`);
   }
 
   #pumpRangeStreamingExecution(execution) {
@@ -1000,7 +1015,7 @@ export class FiggyChartElement extends HTMLElement {
       return false;
     }
     if (request.status !== "ready") {
-      throw new Error(`renderer returned unexpected range state: ${request.status}`);
+      throw figgyError("internal", `renderer returned unexpected range state: ${request.status}`);
     }
 
     const ids = request.source_ids;
@@ -1015,7 +1030,7 @@ export class FiggyChartElement extends HTMLElement {
         || offsets.length !== count
         || lengths.length !== count
         || encodings.length !== count) {
-      throw new Error("renderer returned mismatched range arrays");
+      throw figgyError("internal", "renderer returned mismatched range arrays");
     }
 
     const generation = ++execution.rangeGeneration;
@@ -1024,14 +1039,14 @@ export class FiggyChartElement extends HTMLElement {
     const reads = ids.map(async (id, index) => {
       if (execution.settled || this.#streamExecution !== execution
           || execution.state.status === "cancel_requested") {
-        throw new DOMException("stream range request cancelled", "AbortError");
+        throw abortError("stream range request cancelled");
       }
       const source = execution.rangeSources.get(id);
       if (!source
           || source.revision !== revisions[index]
           || source.length !== sourceLengths[index]
           || source.encoding !== encodings[index]) {
-        throw new Error(`range request source ${id} no longer matches its captured revision`);
+        throw figgyError("stale", `range request source ${id} no longer matches its captured revision`);
       }
       const offset = offsets[index];
       const length = lengths[index];
@@ -1091,7 +1106,7 @@ export class FiggyChartElement extends HTMLElement {
     try {
       if (execution.stallTimeoutMs > 0
           && performance.now() - execution.lastProgressTime > execution.stallTimeoutMs) {
-        throw new Error(`streaming stalled for ${execution.stallTimeoutMs} ms`);
+        throw figgyError("stream_stalled", `streaming stalled for ${execution.stallTimeoutMs} ms`);
       }
       if (execution.rangeSources) {
         return this.#pumpRangeStreamingExecution(execution);
@@ -1112,7 +1127,7 @@ export class FiggyChartElement extends HTMLElement {
         return false;
       }
       if (execution.ids.length === 0) {
-        throw new Error("automatic streaming execution has no pinned source set");
+        throw figgyError("internal", "automatic streaming execution has no pinned source set");
       }
 
       this.#applyStreamChunkBudget(execution);
@@ -1298,14 +1313,14 @@ export class FiggyChartElement extends HTMLElement {
 
   #kernelForCall() {
     if (this.busy) {
-      throw new Error("figgy chart is busy");
+      throw figgyError("busy", "figgy chart is busy");
     }
     return this.kernel;
   }
 
   #beginOperation(kind, kernel = this.kernel, generation = this.#lifecycleGeneration) {
     if (this.busy) {
-      throw new Error("figgy chart is busy");
+      throw figgyError("busy", "figgy chart is busy");
     }
     if (this.#streamSelection && kernel === this.#kernel) {
       kernel.suspend_stream_selection();
@@ -1409,12 +1424,12 @@ export class FiggyChartElement extends HTMLElement {
   // The SVG document (a string) and the PDF bytes of a resident chart.
   // Streaming is not extended to them: a chart shown from a stream rejects.
   async export_svg(scale = 1.0) {
-    if (this.#streamReplay) throw new Error("SVG export does not support streamed sources");
+    if (this.#streamReplay) throw figgyError("streamed_source", "SVG export does not support streamed sources");
     return this.#runKernelOperation("export", (kernel) => kernel.export_svg(scale));
   }
 
   async export_pdf(scale = 1.0) {
-    if (this.#streamReplay) throw new Error("PDF export does not support streamed sources");
+    if (this.#streamReplay) throw figgyError("streamed_source", "PDF export does not support streamed sources");
     return this.#runKernelOperation("export", (kernel) => kernel.export_pdf(scale));
   }
 
@@ -1442,9 +1457,7 @@ export class FiggyChartElement extends HTMLElement {
       const waits = [pending, token.cancelled];
       if (timeoutMs > 0) {
         waits.push(new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(
-            `stream ${token.kind} stalled for ${timeoutMs} ms`,
-          )), timeoutMs);
+          timer = setTimeout(() => reject(figgyError("stream_stalled", `stream ${token.kind} stalled for ${timeoutMs} ms`)), timeoutMs);
         }));
       }
       return await Promise.race(waits);
@@ -1476,7 +1489,7 @@ export class FiggyChartElement extends HTMLElement {
 
   async #replayStreamExport(scale) {
     if (this.#streamExecution) {
-      throw new Error("stream export requires a completed render revision");
+      throw figgyError("streamed_source", "stream export requires a completed render revision");
     }
     const replay = this.#streamReplay;
     return this.#runKernelOperation("export", async (kernel, token) => {
@@ -1490,7 +1503,7 @@ export class FiggyChartElement extends HTMLElement {
       try {
         handle = await kernel.begin_stream_export(scale, replay.maxPrimitivesPerChunk);
         if (!this.#isCurrentOperation(token)) {
-          throw new DOMException("chart disconnected during stream operation", "AbortError");
+          throw abortError("chart disconnected during stream operation");
         }
         let chunkPrimitives = Math.min(replay.maxPrimitivesPerChunk, 4096);
         kernel.set_stream_operation_chunk_budget(handle, chunkPrimitives);
@@ -1498,7 +1511,7 @@ export class FiggyChartElement extends HTMLElement {
         let steps = 0;
         while (true) {
           if (!this.#isCurrentOperation(token)) {
-            throw new DOMException("chart disconnected during stream operation", "AbortError");
+            throw abortError("chart disconnected during stream operation");
           }
           const request = kernel.stream_operation_request_ranges(handle);
           let ids, revisions, sourceLengths, offsets, lengths, encodings, status, submittedBefore;
@@ -1522,11 +1535,11 @@ export class FiggyChartElement extends HTMLElement {
           } else if (status === "ready") {
             if ([revisions, sourceLengths, offsets, lengths, encodings]
                 .some((values) => values.length !== ids.length)) {
-              throw new Error("renderer returned mismatched operation range arrays");
+              throw figgyError("internal", "renderer returned mismatched operation range arrays");
             }
             const reads = ids.map(async (id, index) => {
               if (!this.#isCurrentOperation(token)) {
-                throw new DOMException("chart disconnected during stream operation", "AbortError");
+                throw abortError("chart disconnected during stream operation");
               }
               const source = sources.get(id);
               const sourceLength = source?.values?.length ?? source?.length;
@@ -1534,20 +1547,20 @@ export class FiggyChartElement extends HTMLElement {
                 ? streamArrayEncoding(source.values) : source?.encoding;
               if (!source || source.revision !== revisions[index]
                   || sourceLength !== sourceLengths[index] || encoding !== encodings[index]) {
-                throw new Error(`operation source ${id} does not match the completed revision`);
+                throw figgyError("stale", `operation source ${id} does not match the completed revision`);
               }
               const offset = offsets[index];
               const length = lengths[index];
               if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)
                   || offset < 0 || length < 0 || offset + length > sourceLength) {
-                throw new Error(`operation range for ${id} exceeds its source`);
+                throw figgyError("out_of_range", `operation range for ${id} exceeds its source`);
               }
               if (source.values) return source.values.subarray(offset, offset + length);
               return replay.readRange({ id, revision: source.revision, offset, length, encoding });
             });
             const chunks = await this.#waitStreamOperation(token, Promise.all(reads), timeoutMs);
             if (!this.#isCurrentOperation(token)) {
-              throw new DOMException("chart disconnected during stream operation", "AbortError");
+              throw abortError("chart disconnected during stream operation");
             }
             for (let index = 0; index < chunks.length; index += 1) {
               validateStreamRangeArray(chunks[index], encodings[index], lengths[index], ids[index]);
@@ -1568,7 +1581,7 @@ export class FiggyChartElement extends HTMLElement {
               kernel.set_stream_operation_chunk_budget(handle, chunkPrimitives);
             }
           } else {
-            throw new Error(`renderer returned unexpected operation state: ${status}`);
+            throw figgyError("internal", `renderer returned unexpected operation state: ${status}`);
           }
           if (++steps >= 32 || performance.now() - quantumStart >= replay.maxFrameTimeMs) {
             await this.#yieldStreamOperation(token, timeoutMs);
@@ -1779,12 +1792,12 @@ export class FiggyChartElement extends HTMLElement {
     this.#pipelineStatus = null;
     this.#shaderSet = null;
     ++this.#lifecycleGeneration;
-    operationToken?.cancel?.(new DOMException("chart disconnected during stream operation", "AbortError"));
+    operationToken?.cancel?.(abortError("chart disconnected during stream operation"));
     if (this.#streamExecution) {
       const execution = this.#streamExecution;
       this.#settleStreamingExecution(this.#streamExecution, "cancelled");
       if (!execution.draining && execution.cancelReject) {
-        execution.cancelReject(new DOMException("chart freed before cancellation drain", "AbortError"));
+        execution.cancelReject(abortError("chart freed before cancellation drain"));
       }
     }
     this.#streamReplay = null;
@@ -1819,10 +1832,7 @@ export class FiggyChartElement extends HTMLElement {
     }
     const readyToken = this.#readyToken;
     if (readyToken.state === "pending") {
-      const error = new DOMException(
-        "figgy chart connection ended before it became ready",
-        "AbortError",
-      );
+      const error = abortError("figgy chart connection ended before it became ready");
       readyToken.state = "rejected";
       readyToken.reject(error);
     }
@@ -1902,30 +1912,30 @@ export class FiggyChartElement extends HTMLElement {
     let changedCount = 0;
     for (const column of columns) {
       if (!column || typeof column.id !== "string" || column.id.length === 0) {
-        throw new TypeError("each streaming column needs a non-empty id");
+        throw coded(new TypeError("each streaming column needs a non-empty id"), "invalid_argument");
       }
       if (seen.has(column.id)) {
-        throw new TypeError(`streaming column ${column.id} appears more than once`);
+        throw coded(new TypeError(`streaming column ${column.id} appears more than once`), "invalid_argument");
       }
       if (!Number.isSafeInteger(column.revision) || column.revision < 0) {
-        throw new RangeError(`streaming column ${column.id} has an invalid revision`);
+        throw coded(new RangeError(`streaming column ${column.id} has an invalid revision`), "invalid_argument");
       }
       const valuesEncoding = column.values ? streamArrayEncoding(column.values) : null;
       if (column.values && !valuesEncoding) {
-        throw new TypeError(
+        throw coded(new TypeError(
           `streaming column ${column.id} values must be a Float32Array or Float64Array`,
-        );
+        ), "invalid_argument");
       }
       const encoding = valuesEncoding ?? column.encoding;
       if (encoding !== "f32" && encoding !== "f64") {
-        throw new TypeError(`streaming column ${column.id} needs encoding 'f32' or 'f64'`);
+        throw coded(new TypeError(`streaming column ${column.id} needs encoding 'f32' or 'f64'`), "invalid_argument");
       }
       const length = column.values?.length ?? column.length;
       if (!Number.isSafeInteger(length) || length < 0) {
-        throw new RangeError(`streaming column ${column.id} has an invalid length`);
+        throw coded(new RangeError(`streaming column ${column.id} has an invalid length`), "invalid_argument");
       }
       if (!column.values && typeof readRange !== "function") {
-        throw new TypeError("readRange must be a function when a column has no typed array");
+        throw coded(new TypeError("readRange must be a function when a column has no typed array"), "invalid_argument");
       }
       seen.add(column.id);
       ids.push(column.id);
@@ -1944,9 +1954,7 @@ export class FiggyChartElement extends HTMLElement {
         if (current.revision === column.revision
             && ((current.length ?? current.values?.length) !== length
               || (current.encoding ?? streamArrayEncoding(current.values)) !== encoding)) {
-          throw new Error(
-            `streaming column ${column.id} changed metadata without a new revision`,
-          );
+          throw figgyError("stale", `streaming column ${column.id} changed metadata without a new revision`);
         }
         if (current.revision !== column.revision) {
           changedCount += 1;
@@ -1955,12 +1963,10 @@ export class FiggyChartElement extends HTMLElement {
     }
 
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
-      throw new Error("stream execution counter exhausted");
+      throw figgyError("internal", "stream execution counter exhausted");
     }
     if (registeredCount !== 0 && registeredCount !== columns.length) {
-      throw new Error(
-        "one render request cannot mix new and registered range-provider columns",
-      );
+      throw figgyError("invalid_argument", "one render request cannot mix new and registered range-provider columns");
     }
     if (registeredCount === 0) {
       kernel.register_streaming_column_sources(ids, revisions, lengths, encodings);
@@ -2000,11 +2006,11 @@ export class FiggyChartElement extends HTMLElement {
       return this.#completedStreamingJob(onProgress);
     }
     if (request.status !== "started") {
-      throw new Error(`renderer returned unexpected automatic stream state: ${request.status}`);
+      throw figgyError("internal", `renderer returned unexpected automatic stream state: ${request.status}`);
     }
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
       kernel.interrupt_render();
-      throw new Error("stream execution counter exhausted");
+      throw figgyError("internal", "stream execution counter exhausted");
     }
     if (this.#streamExecution) {
       this.#settleStreamingExecution(this.#streamExecution, "superseded");
@@ -2085,27 +2091,27 @@ export class FiggyChartElement extends HTMLElement {
   } = {}) {
     this.#kernelForCall();
     if (!Array.isArray(columns) || columns.length === 0) {
-      throw new TypeError("columns must be a non-empty array");
+      throw coded(new TypeError("columns must be a non-empty array"), "invalid_argument");
     }
     if (!Number.isSafeInteger(maxPrimitivesPerChunk) || maxPrimitivesPerChunk <= 0) {
-      throw new RangeError("maxPrimitivesPerChunk must be a positive safe integer");
+      throw coded(new RangeError("maxPrimitivesPerChunk must be a positive safe integer"), "invalid_argument");
     }
     if (!Number.isFinite(maxFrameTimeMs) || maxFrameTimeMs <= 0) {
-      throw new RangeError("maxFrameTimeMs must be finite and positive");
+      throw coded(new RangeError("maxFrameTimeMs must be finite and positive"), "invalid_argument");
     }
     if (!Number.isFinite(stallTimeoutMs) || stallTimeoutMs < 0) {
-      throw new RangeError("stallTimeoutMs must be finite and non-negative (0 disables it)");
+      throw coded(new RangeError("stallTimeoutMs must be finite and non-negative (0 disables it)"), "invalid_argument");
     }
     if (onProgress !== null && typeof onProgress !== "function") {
-      throw new TypeError("onProgress must be a function");
+      throw coded(new TypeError("onProgress must be a function"), "invalid_argument");
     }
     if (signal !== null
         && (typeof signal.addEventListener !== "function"
           || typeof signal.removeEventListener !== "function")) {
-      throw new TypeError("signal must be an AbortSignal");
+      throw coded(new TypeError("signal must be an AbortSignal"), "invalid_argument");
     }
     if (readRange !== null && typeof readRange !== "function") {
-      throw new TypeError("readRange must be a function");
+      throw coded(new TypeError("readRange must be a function"), "invalid_argument");
     }
     const replay = this.#createStreamReplay(
       columns,
@@ -2160,16 +2166,16 @@ export class FiggyChartElement extends HTMLElement {
     let existing = 0;
     for (const column of columns) {
       if (!column || typeof column.id !== "string" || column.id.length === 0) {
-        throw new TypeError("each streaming column needs a non-empty id");
+        throw coded(new TypeError("each streaming column needs a non-empty id"), "invalid_argument");
       }
       if (seen.has(column.id)) {
-        throw new TypeError(`streaming column ${column.id} appears more than once`);
+        throw coded(new TypeError(`streaming column ${column.id} appears more than once`), "invalid_argument");
       }
       if (!Number.isSafeInteger(column.revision) || column.revision < 0) {
-        throw new RangeError(`streaming column ${column.id} has an invalid revision`);
+        throw coded(new RangeError(`streaming column ${column.id} has an invalid revision`), "invalid_argument");
       }
       if (!column.values || !Number.isSafeInteger(column.values.length)) {
-        throw new TypeError(`streaming column ${column.id} needs a typed-array source`);
+        throw coded(new TypeError(`streaming column ${column.id} needs a typed-array source`), "invalid_argument");
       }
       seen.add(column.id);
       ids.push(column.id);
@@ -2178,9 +2184,7 @@ export class FiggyChartElement extends HTMLElement {
       existing += this.#streamSources.has(column.id) ? 1 : 0;
     }
     if (existing !== 0 && existing !== columns.length) {
-      throw new Error(
-        "one render request cannot mix newly registered and replacement streaming columns",
-      );
+      throw figgyError("invalid_argument", "one render request cannot mix newly registered and replacement streaming columns");
     }
 
     if (existing === 0) {
@@ -2193,14 +2197,12 @@ export class FiggyChartElement extends HTMLElement {
         const current = this.#streamSources.get(ids[index]);
         if (current.revision === revisions[index]) {
           if (current.values && current.values !== sources[index]) {
-            throw new Error(
-              `streaming column ${ids[index]} changed values without a new revision`,
-            );
+            throw figgyError("stale", `streaming column ${ids[index]} changed values without a new revision`);
           }
           if (!current.values) {
             if (current.length !== sources[index].length
                 || current.encoding !== streamArrayEncoding(sources[index])) {
-              throw new Error(`streaming column ${ids[index]} changed metadata without a new revision`);
+              throw figgyError("stale", `streaming column ${ids[index]} changed metadata without a new revision`);
             }
             this.#streamSources.set(ids[index], { ...current, values: sources[index] });
           }
@@ -2229,11 +2231,11 @@ export class FiggyChartElement extends HTMLElement {
       return this.#completedStreamingJob(onProgress);
     }
     if (request.status !== "started") {
-      throw new Error(`renderer returned unexpected automatic stream state: ${request.status}`);
+      throw figgyError("internal", `renderer returned unexpected automatic stream state: ${request.status}`);
     }
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
       kernel.interrupt_render();
-      throw new Error("stream execution counter exhausted");
+      throw figgyError("internal", "stream execution counter exhausted");
     }
 
     if (this.#streamExecution) {
@@ -2311,10 +2313,10 @@ export class FiggyChartElement extends HTMLElement {
     };
   }
   inspect_column_admission(metadata) {
-    if (!Array.isArray(metadata)) throw new TypeError("metadata must be an array");
+    if (!Array.isArray(metadata)) throw coded(new TypeError("metadata must be an array"), "invalid_argument");
     const lengths = metadata.map((column) => {
       if (!column || !Number.isSafeInteger(column.length) || column.length < 0) {
-        throw new TypeError("each column metadata entry needs a non-negative safe integer length");
+        throw coded(new TypeError("each column metadata entry needs a non-negative safe integer length"), "invalid_argument");
       }
       return column.length;
     });
@@ -2324,7 +2326,7 @@ export class FiggyChartElement extends HTMLElement {
     return JSON.parse(this.#kernelForCall().streaming_capabilities());
   }
   set_pool_auto_growth(enabled) {
-    if (typeof enabled !== "boolean") throw new TypeError("enabled must be a boolean");
+    if (typeof enabled !== "boolean") throw coded(new TypeError("enabled must be a boolean"), "invalid_argument");
     return this.#kernelForCall().set_pool_auto_growth(enabled);
   }
   /// The shader set the chart compiles (#299): "basic" or "full". Before the
@@ -2339,7 +2341,7 @@ export class FiggyChartElement extends HTMLElement {
   /// goes back to "basic").
   set shaders(value) {
     if (value !== "basic" && value !== "full") {
-      throw new TypeError(`shaders must be "basic" or "full", got ${JSON.stringify(value)}`);
+      throw coded(new TypeError(`shaders must be "basic" or "full", got ${JSON.stringify(value)}`), "invalid_argument");
     }
     if (this.#kernel) {
       const kernel = this.#kernelForCall();
@@ -2354,7 +2356,7 @@ export class FiggyChartElement extends HTMLElement {
   }
   async release_unused_gpu_memory() {
     if (this.#streamExecution) {
-      throw new Error("finish or cancel the active stream before GPU pool cleanup");
+      throw figgyError("stream_active", "finish or cancel the active stream before GPU pool cleanup");
     }
     const status = await this.#runKernelOperation(
       "gpu-memory-cleanup",
@@ -2554,7 +2556,7 @@ export class FiggyChartElement extends HTMLElement {
       let execution = this.#streamExecution;
       let job;
       if (execution) {
-        if (execution.cancelPromise) throw new DOMException("stream is cancelling", "AbortError");
+        if (execution.cancelPromise) throw abortError("stream is cancelling");
         execution.reconcileRequested = true;
         this.#queueStreamTask();
         job = execution.handle;
@@ -2563,18 +2565,18 @@ export class FiggyChartElement extends HTMLElement {
       } else {
         const columns = [...this.#streamSources].map(([id, source]) => ({ id, ...source }));
         if (!columns.length || columns.some((column) => !column.values)) {
-          throw new Error("stream auto-fit needs replayable sources; call render_chart with readRange first");
+          throw figgyError("streamed_source", "stream auto-fit needs replayable sources; call render_chart with readRange first");
         }
         job = this.render_chart({ columns });
       }
-      if (!job) throw new Error("stream auto-fit could not start its replay");
+      if (!job) throw figgyError("internal", "stream auto-fit could not start its replay");
       const result = await job.done;
       if (result.status !== "complete" && result.status !== "resident") {
-        throw new DOMException(`stream auto-fit ${result.status}`, "AbortError");
+        throw abortError(`stream auto-fit ${result.status}`);
       }
-      if (this.#kernel !== kernel) throw new DOMException("chart was freed during auto-fit", "AbortError");
+      if (this.#kernel !== kernel) throw abortError("chart was freed during auto-fit");
       if (job.autoFitPending) {
-        throw new Error("stream completed without committing the requested auto-fit");
+        throw figgyError("internal", "stream completed without committing the requested auto-fit");
       }
       return;
     }

@@ -97,7 +97,7 @@ fn chunk_buffer<T: JsElement>(values: usize) -> Result<Vec<T>, JsValue> {
 }
 
 fn layout_error(reason: &str) -> JsValue {
-    js_err(format!("monotonic data: {reason}"))
+    web_error("invalid_argument", format!("monotonic data: {reason}"))
 }
 
 impl<T: JsElement> JsSource<T> {
@@ -434,7 +434,10 @@ impl FiggyChart {
     /// general one (`set_monotonic_document` first).
     pub(super) fn monotonic_id(&self) -> Result<renderer::MonotonicChartId, JsValue> {
         self.monotonic.ok_or_else(|| {
-            js_err("monotonic calls need a monotonic chart: call set_monotonic_document first")
+            web_error(
+                "monotonic_chart",
+                "monotonic calls need a monotonic chart: call set_monotonic_document first",
+            )
         })
     }
 
@@ -448,7 +451,8 @@ impl FiggyChart {
     /// monotonic series is fed by its own calls, never streamed (M5).
     pub(super) fn refuse_streaming(&self) -> Result<(), JsValue> {
         match self.monotonic {
-            Some(_) => Err(js_err(
+            Some(_) => Err(web_error(
+                "monotonic_chart",
                 "a monotonic chart is not streamed: its series are fed by set_monotonic",
             )),
             None => Ok(()),

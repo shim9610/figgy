@@ -10,8 +10,12 @@ pub(super) fn js_stream_sources(values: &js_sys::Array) -> Result<Vec<JsStreamCo
         .map_err(js_err)?;
     for index in 0..values.length() {
         sources.push(
-            JsStreamColumn::from_js(&values.get(index))
-                .map_err(|reason| js_err(format!("stream source {index}: {reason}")))?,
+            JsStreamColumn::from_js(&values.get(index)).map_err(|reason| {
+                web_error(
+                    "invalid_argument",
+                    format!("stream source {index}: {reason}"),
+                )
+            })?,
         );
     }
     Ok(sources)
@@ -23,7 +27,8 @@ pub(super) fn validate_stream_bindings(
     sources: &[JsStreamColumn],
 ) -> Result<Vec<u64>, JsValue> {
     if ids.len() != revisions.len() || ids.len() != sources.len() {
-        return Err(js_err(
+        return Err(web_error(
+            "invalid_argument",
             "stream ids, revisions, and typed-array sources must have equal lengths",
         ));
     }
@@ -39,7 +44,10 @@ pub(super) fn parse_stream_encoding(value: &str) -> Result<StreamEncoding, JsVal
     match value {
         "f32" => Ok(StreamEncoding::ScalarF32),
         "f64" => Ok(StreamEncoding::HiLoF32),
-        _ => Err(js_err("stream encoding must be 'f32' or 'f64'")),
+        _ => Err(web_error(
+            "invalid_argument",
+            "stream encoding must be 'f32' or 'f64'",
+        )),
     }
 }
 
@@ -59,7 +67,8 @@ pub(super) fn stream_range_bindings<'a>(
     .into_iter()
     .any(|len| len != ids.len())
     {
-        return Err(js_err(
+        return Err(web_error(
+            "invalid_argument",
             "range ids, revisions, source lengths, offsets, and typed arrays must have equal lengths",
         ));
     }
@@ -91,7 +100,8 @@ pub(super) fn stream_columns_from_metadata(
     encodings: &[String],
 ) -> Result<Vec<StreamColumn>, JsValue> {
     if ids.len() != revisions.len() || ids.len() != lengths.len() || ids.len() != encodings.len() {
-        return Err(js_err(
+        return Err(web_error(
+            "invalid_argument",
             "stream ids, revisions, lengths, and encodings must have equal lengths",
         ));
     }
@@ -462,15 +472,21 @@ impl FiggyChart {
             js_safe_u64(working_set_limit_bytes, "working_set_limit_bytes")?;
         let current = self.renderer.gpu_memory_usage().total_bytes();
         if memory_budget_bytes < current {
-            return Err(js_err(format!(
-                "memory_budget_bytes {memory_budget_bytes} is below current renderer usage {current}"
-            )));
+            return Err(web_error(
+                "budget_exceeded",
+                format!(
+                    "memory_budget_bytes {memory_budget_bytes} is below current renderer usage {current}"
+                ),
+            ));
         }
         if let Some(usage) = self.renderer.set_memory_budget(Some(memory_budget_bytes)) {
-            return Err(js_err(format!(
-                "internal: renderer usage {usage} exceeds memory_budget_bytes \
+            return Err(web_error(
+                "internal",
+                format!(
+                    "internal: renderer usage {usage} exceeds memory_budget_bytes \
                  {memory_budget_bytes} after it was checked against it"
-            )));
+                ),
+            ));
         }
         self.renderer
             .set_auto_resident_working_set_limit(Some(working_set_limit_bytes));
@@ -700,10 +716,13 @@ impl FiggyChart {
         let columns = stream_columns_from_metadata(&ids, &revisions, &lengths, &encodings)?;
         for source in &columns {
             if self.renderer.logical_column(&source.id).is_none() {
-                return Err(js_err(format!(
-                    "resident stream handoff column {:?} is not registered",
-                    source.id
-                )));
+                return Err(web_error(
+                    "not_found",
+                    format!(
+                        "resident stream handoff column {:?} is not registered",
+                        source.id
+                    ),
+                ));
             }
         }
         let max_primitives_per_chunk =
@@ -723,7 +742,10 @@ impl FiggyChart {
                 .iter()
                 .find(|source| &source.id == id)
                 .ok_or_else(|| {
-                    js_err("internal: a sorted handoff id left the prepared metadata")
+                    web_error(
+                        "internal",
+                        "internal: a sorted handoff id left the prepared metadata",
+                    )
                 })?;
             source_revisions.push(source.revision as f64);
         }
@@ -875,7 +897,7 @@ impl FiggyChart {
         self.refuse_streaming()?;
         let ticket = request
             .selection_ticket
-            .ok_or_else(|| js_err("not a selected-row request"))?;
+            .ok_or_else(|| web_error("wrong_kind", "not a selected-row request"))?;
         let sources = js_stream_sources(&sources)?;
         let bindings =
             stream_range_bindings(&ids, &revisions, &source_lengths, &offsets, &sources)?;
@@ -892,7 +914,7 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         let ticket = request
             .selection_ticket
-            .ok_or_else(|| js_err("not a selected-row request"))?;
+            .ok_or_else(|| web_error("wrong_kind", "not a selected-row request"))?;
         self.renderer
             .abandon_stream_selection(ticket)
             .map_err(js_err)
@@ -1251,7 +1273,7 @@ impl FiggyChart {
         wasm_bindgen_futures::future_to_promise(async move {
             receiver
                 .await
-                .map_err(|_| js_err("stream GPU completion callback was dropped"))?;
+                .map_err(|_| web_error("internal", "stream GPU completion callback was dropped"))?;
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -1361,9 +1383,9 @@ impl FiggyChart {
         series_json: &str,
     ) -> Result<String, JsValue> {
         let config: renderer::Config = serde_json::from_str(config_json)
-            .map_err(|error| js_err(format!("config JSON: {error}")))?;
+            .map_err(|error| web_error("json", format!("config JSON: {error}")))?;
         let series: Vec<SeriesConfig> = serde_json::from_str(series_json)
-            .map_err(|error| js_err(format!("series JSON: {error}")))?;
+            .map_err(|error| web_error("json", format!("series JSON: {error}")))?;
         let verdict = Renderer::inspect_streaming_candidate(&config, &series);
         Ok(serde_json::json!({
             "supported": verdict.is_ok(),

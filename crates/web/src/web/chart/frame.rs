@@ -37,7 +37,7 @@ impl FiggyChart {
         self.draw_until_complete().await?;
         renderer::init::wait_browser_submitted_work(self.renderer.queue())
             .await
-            .map_err(js_err)?;
+            .map_err(|error| web_error("gpu_wait", error))?;
         Ok(())
     }
 
@@ -57,7 +57,8 @@ impl FiggyChart {
             if !self.renderer.frame_complete() && !self.renderer.compiles_pending() {
                 // Nothing is compiling, yet a series was left out: no
                 // compile will ever wake this wait.
-                return Err(JsValue::from_str(
+                return Err(web_error(
+                    "internal",
                     "a series waits for a pipeline that no compile is pending for",
                 ));
             }
@@ -314,9 +315,10 @@ impl FiggyChart {
     pub(in crate::web) fn check_surface_size(&self, w: u32, h: u32) -> Result<(), JsValue> {
         let max = self.renderer.device().limits().max_texture_dimension_2d;
         if w > max || h > max {
-            return Err(js_err(format!(
-                "a {w} x {h} surface exceeds the device's {max} px texture limit"
-            )));
+            return Err(web_error(
+                "invalid_chart_area",
+                format!("a {w} x {h} surface exceeds the device's {max} px texture limit"),
+            ));
         }
         Ok(())
     }

@@ -259,9 +259,42 @@ fn config_error_json(
         "field": error.field,
         "series_id": error.series_id,
         "series_index": series_index,
-        "code": error.kind.code(),
+        "code": rule_code(&error.kind),
         "message": error.to_string(),
     })
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+/// A Rust variant name (`AxisBoundsOrder`) as the snake_case code a host
+/// reads (`axis_bounds_order`): an underscore before every capital that
+/// starts a word, everything lower case. Digits stay with the word before
+/// them (`View3dStem` is `view3d_stem`).
+fn snake_code(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = String::with_capacity(name.len() + 8);
+    for (i, &c) in bytes.iter().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            let prev = bytes[i - 1];
+            let next_lower = bytes.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_lower)
+            {
+                out.push('_');
+            }
+        }
+        out.push(char::from(c.to_ascii_lowercase()));
+    }
+    out
+}
+
+/// The snake_case code of a rule refusal (#499): the variant name
+/// [`renderer::RuleKind::code`] gives (`AxisBoundsOrder`) as the code the
+/// web API reports (`axis_bounds_order`), on a thrown `Error` and in a
+/// `validate_config` report alike.
+#[cfg(any(target_arch = "wasm32", test))]
+fn rule_code(kind: &renderer::RuleKind) -> String {
+    snake_code(kind.code())
 }
 
 /// The JSON of a parse error of [`validate_config_json`]: where the JSON
@@ -2008,7 +2041,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report["valid"], false);
-        assert!(report.to_string().contains("CategoryBandsFill"), "{report}");
+        assert_eq!(
+            report["errors"][0]["code"], "category_bands_fill",
+            "{report}"
+        );
     }
 
     /// The calendar header (#357, item 14 B) reaches the browser as
@@ -2038,8 +2074,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report["valid"], false);
-        assert!(
-            report.to_string().contains("TimestampStepRequired"),
+        assert_eq!(
+            report["errors"][0]["code"], "timestamp_step_required",
             "{report}"
         );
     }
@@ -2070,7 +2106,7 @@ mod tests {
         assert_eq!(ok["valid"], true, "{ok}");
         let refused = report(std::slice::from_ref(&links));
         assert_eq!(refused["valid"], false);
-        assert!(refused.to_string().contains("RangeLinkBars"), "{refused}");
+        assert_eq!(refused["errors"][0]["code"], "range_link_bars", "{refused}");
         // A dragged exit is SSOT: it validates and normalizes unchanged; one
         // past the bar's end (above 1) names its rule.
         let mut dragged = links;
@@ -2090,7 +2126,7 @@ mod tests {
             l.links[0].exit_fraction = Some(1.5);
         }
         let past = report(&[bars, dragged]);
-        assert!(past.to_string().contains("RangeLinkStyle"), "{past}");
+        assert_eq!(past["errors"][0]["code"], "range_link_style", "{past}");
     }
 
     /// A link exit drag follows the pointer (#357): along the value axis,
@@ -2150,7 +2186,7 @@ mod tests {
         assert_eq!(error["stage"], "chart");
         assert_eq!(error["path"], "left_y");
         assert_eq!(error["field"], "left_y");
-        assert_eq!(error["code"], "AxisBoundsOrder");
+        assert_eq!(error["code"], "axis_bounds_order");
         assert_eq!(error["series_id"], serde_json::Value::Null);
         assert_eq!(refused["errors"].as_array().unwrap().len(), 1);
 
@@ -2165,7 +2201,7 @@ mod tests {
         let refused = report(&config, Some(&series));
         let error = &refused["errors"][0];
         assert_eq!(error["stage"], "series");
-        assert_eq!(error["code"], "SeriesIdDuplicate");
+        assert_eq!(error["code"], "series_id_duplicate");
         assert_eq!(error["series_id"], "b");
         assert_eq!(error["field"], "series_id");
         // The first series of that id: ids are what a rule names.
@@ -2189,6 +2225,23 @@ mod tests {
         let refused = report(&config, Some("[1]"));
         assert_eq!(refused["errors"][0]["path"], "series");
         assert_eq!(refused["errors"][0]["stage"], "parse");
+    }
+
+    #[test]
+    fn rule_codes_are_snake_case_variant_names() {
+        for (name, code) in [
+            ("AxisBoundsOrder", "axis_bounds_order"),
+            ("View3dStem", "view3d_stem"),
+            ("SeriesIdEmpty", "series_id_empty"),
+            ("GPUPickLimit", "gpu_pick_limit"),
+            ("Fit", "fit"),
+        ] {
+            assert_eq!(super::snake_code(name), code);
+        }
+        assert_eq!(
+            super::rule_code(&renderer::RuleKind::View3dStem),
+            "view3d_stem"
+        );
     }
 
     #[test]
@@ -3939,7 +3992,7 @@ mod web {
     pub use convert::{ColorCycle, color_cycle_css};
     use convert::{
         check_subplot, coded_error, column_registration_error, document_error, js_err, js_names,
-        js_safe_u64, theme_error, theme_from_js, theme_to_js,
+        js_safe_u64, theme_error, theme_from_js, theme_to_js, web_error, with_stage_fields,
     };
     mod decorations;
     pub(crate) use decorations::vertex_handle_index;
