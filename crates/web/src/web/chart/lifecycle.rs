@@ -171,7 +171,8 @@ impl FiggyChart {
                 | renderer::StreamingState::AllSubmitted
                 | renderer::StreamingState::Cancelling
         ) {
-            return Err(js_err(
+            return Err(web_error(
+                "stream_active",
                 "finish or cancel the active stream before GPU pool cleanup",
             ));
         }

@@ -3,83 +3,196 @@
 
 use super::*;
 
-/// An error the JS API throws. A rule refusal (#215) names its rule, so
-/// the exception is an `Error` whose `message` is the rule's sentence and
-/// whose `code` is the rule's variant name (`RuleKind::code`), which a host
-/// branches on without parsing the text; every other error throws its
-/// message as a string, as before.
+/// An error the JS API throws (#499): always an `Error` whose `message` is
+/// the sentence and whose `code` is a stable snake_case string a host
+/// branches on without parsing the text. A rule refusal (#215) takes its
+/// rule's code ([`rule_code`]); every other source names its own. Extra
+/// fields on the `Error` are snake_case too.
 pub(crate) trait JsErrorSource: std::fmt::Display {
-    /// The rule this error reports, when it is a rule refusal.
-    fn rule(&self) -> Option<&renderer::RuleKind> {
-        None
+    /// The snake_case `code` the thrown `Error` carries.
+    fn code(&self) -> std::borrow::Cow<'static, str>;
+
+    /// The thrown value. A source with extra fields overrides it.
+    fn into_js(self) -> JsValue
+    where
+        Self: Sized,
+    {
+        coded_error(&self.to_string(), &self.code(), [])
+    }
+}
+
+/// The snake_case code of a rule refusal: [`renderer::RuleKind::code`]
+/// (the variant name) in snake case.
+pub(crate) fn rule_code(kind: &renderer::RuleKind) -> std::borrow::Cow<'static, str> {
+    crate::rule_code(kind).into()
+}
+
+/// The code of a renderer error, by variant (#499). A rule refusal takes
+/// its rule's code; a memory refusal the codes of
+/// [`column_registration_error`].
+pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow<'static, str> {
+    use renderer::FiggyError as E;
+    let code = match error {
+        E::InvalidConfig { kind, .. } | E::InvalidSeriesConfig { kind, .. } => {
+            return rule_code(kind);
+        }
+        E::Pool(pool) => alloc_error_code(pool),
+        E::GpuPick(_) => "gpu_pick",
+        E::InvalidChartArea { .. } => "invalid_chart_area",
+        E::RasterWrapFailed { .. } => "raster_wrap_failed",
+        E::AdapterUnavailable => "adapter_unavailable",
+        E::DeviceCreationFailed { .. } => "device_creation_failed",
+        E::SurfaceCreationFailed { .. } => "surface_creation_failed",
+        E::SurfaceConfigurationFailed { .. } => "surface_configuration_failed",
+        E::SurfaceAcquireFailed { .. } => "surface_acquire_failed",
+        E::UnsupportedSurfaceFormat { .. } => "unsupported_surface_format",
+        E::GpuResourceLimit { .. } => "device_limit",
+        E::GpuResourceAllocationFailed { .. } | E::StateAllocationFailed { .. } => {
+            "allocation_failed"
+        }
+        E::UnknownColumn { .. } => "unknown_column",
+        E::ColumnNotResident { .. } => "column_not_resident",
+        E::InvalidStreamSource { .. } => "invalid_stream_source",
+        E::InvalidColumnUpload { .. } => "invalid_column_upload",
+        E::ReservedColumnId { .. } => "reserved_column_id",
+        E::UnknownChart { .. } => "unknown_chart",
+        E::CounterExhausted { .. } => "counter_exhausted",
+        E::StaleStateToken { .. } => "stale_state_token",
+        E::StaleHandle { .. } => "stale_handle",
+        E::StalePreparedFrame { .. } => "stale_prepared_frame",
+        E::Internal { .. } => "internal",
+        E::GpuValidation { .. } => "gpu_validation",
+        E::InvalidFont { .. } => "invalid_font",
+        E::DeviceLost { .. } => "device_lost",
+        E::PollThreadStartFailed { .. } => "poll_thread_start_failed",
+        E::MonotonicSourceRequired { .. } => "monotonic_source_required",
+        E::Monotonic { .. } => "monotonic",
+        E::UnknownMonotonicGroup { .. } => "unknown_monotonic_group",
+        E::AsyncWaitUnavailable => "async_wait_unavailable",
+        #[allow(unreachable_patterns)]
+        _ => "renderer_error",
+    };
+    code.into()
+}
+
+/// The code of a column pool refusal.
+fn alloc_error_code(error: &AllocError) -> &'static str {
+    match error {
+        AllocError::OutOfSpace { .. } => "pool_space",
+        AllocError::BudgetExceeded { .. } => "budget_exceeded",
+        AllocError::ResourceLimit { .. } => "device_limit",
+        AllocError::AllocationFailed { .. } => "allocation_failed",
+        AllocError::DuplicateId(_) => "duplicate_column",
+        AllocError::EmptySource => "empty_column",
+        AllocError::CounterExhausted { .. } => "counter_exhausted",
+        AllocError::Internal { .. } => "internal",
+        #[allow(unreachable_patterns)]
+        _ => "pool_error",
     }
 }
 
 impl JsErrorSource for renderer::FiggyError {
-    fn rule(&self) -> Option<&renderer::RuleKind> {
-        match self {
-            renderer::FiggyError::InvalidConfig { kind, .. }
-            | renderer::FiggyError::InvalidSeriesConfig { kind, .. } => Some(kind),
-            _ => None,
-        }
+    fn code(&self) -> std::borrow::Cow<'static, str> {
+        figgy_error_code(self)
+    }
+
+    /// A memory refusal carries its byte fields, as a registration error
+    /// does ([`column_registration_error`]).
+    fn into_js(self) -> JsValue {
+        let code = figgy_error_code(&self);
+        figgy_error_with_fields(self, &code)
     }
 }
 
 impl JsErrorSource for renderer::ConfigError {
-    fn rule(&self) -> Option<&renderer::RuleKind> {
-        Some(&self.kind)
+    fn code(&self) -> std::borrow::Cow<'static, str> {
+        rule_code(&self.kind)
     }
 }
 
 impl JsErrorSource for renderer::RuleKind {
-    fn rule(&self) -> Option<&renderer::RuleKind> {
-        Some(self)
+    fn code(&self) -> std::borrow::Cow<'static, str> {
+        rule_code(self)
     }
 }
 
 impl JsErrorSource for renderer::radial::RadialError {
-    fn rule(&self) -> Option<&renderer::RuleKind> {
+    fn code(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            renderer::radial::RadialError::Invalid(kind) => Some(kind),
-            _ => None,
+            renderer::radial::RadialError::Invalid(kind) => rule_code(kind),
+            renderer::radial::RadialError::Budget { .. } => "budget_exceeded".into(),
+            renderer::radial::RadialError::Gpu(_) => "gpu_validation".into(),
         }
     }
 }
 
 impl JsErrorSource for crate::DocumentError {
-    fn rule(&self) -> Option<&renderer::RuleKind> {
+    fn code(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            crate::DocumentError::Rule(kind) => Some(kind),
-            crate::DocumentError::Json(_) | crate::DocumentError::Options(_) => None,
+            crate::DocumentError::Rule(kind) => rule_code(kind),
+            crate::DocumentError::Json(_) => "json".into(),
+            crate::DocumentError::Options(_) => "invalid_options".into(),
         }
     }
 }
 
 /// A legacy document refusal as a JS error (#334): options a document call
-/// refuses throw an `Error` with `code` `"invalid_options"`; a rule refusal
-/// throws its rule's code and a JSON error its message ([`js_err`]).
+/// refuses throw `code` `"invalid_options"`, a rule refusal its rule's
+/// code and a JSON error `"json"` ([`js_err`]).
 pub(crate) fn document_error(error: crate::DocumentError) -> JsValue {
-    match &error {
-        crate::DocumentError::Options(why) => coded_error(why, "invalid_options", []),
-        _ => js_err(error),
-    }
+    js_err(error)
 }
 
-impl JsErrorSource for String {}
-impl JsErrorSource for &str {}
-impl JsErrorSource for serde_json::Error {}
-impl JsErrorSource for std::collections::TryReserveError {}
-impl JsErrorSource for std::num::TryFromIntError {}
-impl JsErrorSource for renderer::GpuPickError {}
-impl JsErrorSource for renderer::gpu_extent::GpuExtentError {}
-impl JsErrorSource for wgpu::BufferAsyncError {}
-impl JsErrorSource for wgpu::MapRangeError {}
-impl JsErrorSource for futures_channel::oneshot::Canceled {}
-impl JsErrorSource for wgpu::RequestDeviceError {}
-impl JsErrorSource for wgpu::RequestAdapterError {}
-impl JsErrorSource for wgpu::CreateSurfaceError {}
+/// An `Error` with `code` and `message` and no other field: the error of a
+/// check the web wrapper makes itself.
+pub(crate) fn web_error<'a>(
+    code: &'static str,
+    message: impl Into<std::borrow::Cow<'a, str>>,
+) -> JsValue {
+    coded_error(&message.into(), code, [])
+}
 
-impl JsErrorSource for renderer::theme::ThemeError {}
+/// Implements [`JsErrorSource`] for an error type that has one code.
+macro_rules! single_code {
+    ($($ty:ty => $code:literal,)*) => {
+        $(impl JsErrorSource for $ty {
+            fn code(&self) -> std::borrow::Cow<'static, str> {
+                $code.into()
+            }
+        })*
+    };
+}
+
+single_code! {
+    serde_json::Error => "json",
+    std::collections::TryReserveError => "allocation_failed",
+    std::num::TryFromIntError => "out_of_range",
+    renderer::GpuPickError => "gpu_pick",
+    renderer::gpu_extent::GpuExtentError => "gpu_extent",
+    wgpu::BufferAsyncError => "gpu_readback",
+    wgpu::MapRangeError => "gpu_readback",
+    futures_channel::oneshot::Canceled => "gpu_readback",
+    wgpu::RequestDeviceError => "device_creation_failed",
+    wgpu::RequestAdapterError => "adapter_unavailable",
+    wgpu::CreateSurfaceError => "surface_creation_failed",
+}
+
+impl JsErrorSource for renderer::theme::ThemeError {
+    fn code(&self) -> std::borrow::Cow<'static, str> {
+        use renderer::theme::ThemeError;
+        match self {
+            ThemeError::UnknownName { .. } => "theme_unknown_name",
+            ThemeError::WrongKind { .. } => "theme_wrong_kind",
+            ThemeError::UnsupportedDrawStyle { .. } => "theme_draw_style",
+            ThemeError::SubplotIndex(_) => "subplot_index",
+        }
+        .into()
+    }
+
+    fn into_js(self) -> JsValue {
+        theme_error(self)
+    }
+}
 
 /// A refusal as a JS `Error` with a `code` (#295), built as
 /// [`column_registration_error`] builds a registration error: `message` is
@@ -98,15 +211,49 @@ pub(crate) fn coded_error<'a>(
         .try_for_each(|(key, value)| {
             match js_sys::Reflect::set(object, &JsValue::from_str(key), &value) {
                 Ok(true) => Ok(()),
-                Ok(false) | Err(_) => Err(js_err(format!(
-                    "{message} (the `{key}` field could not be attached to the error object)"
-                ))),
+                Ok(false) | Err(_) => Err(unattached(message, key)),
             }
         });
     match attached {
         Ok(()) => js_error.into(),
         Err(plain) => plain,
     }
+}
+
+/// The `Error` thrown when a field cannot be attached to an error object:
+/// the message names the field. Setting a property on a fresh `Error` does
+/// not fail, so this is a guard, not a path a host meets.
+fn unattached(message: &str, key: &str) -> JsValue {
+    js_sys::Error::new(&format!(
+        "{message} (the `{key}` field could not be attached to the error object)"
+    ))
+    .into()
+}
+
+/// `object`, an `Error` a staged call rethrows with a longer message, with
+/// `fields` set on it and a `code`: the cause's own `code` (a rule or
+/// registration refusal keeps its code and byte fields) or `fallback` when
+/// the cause had none. A field that cannot be set leaves the error as it
+/// is; its message names the stage either way.
+pub(crate) fn with_stage_fields<'a>(
+    object: js_sys::Error,
+    fallback: &str,
+    fields: impl IntoIterator<Item = (&'a str, JsValue)>,
+) -> JsValue {
+    let target: &JsValue = object.as_ref();
+    let has_code = js_sys::Reflect::get(target, &JsValue::from_str("code"))
+        .ok()
+        .is_some_and(|code| code.is_string());
+    let code = (!has_code).then(|| ("code", JsValue::from_str(fallback)));
+    for (key, value) in code.into_iter().chain(fields) {
+        if !matches!(
+            js_sys::Reflect::set(target, &JsValue::from_str(key), &value),
+            Ok(true)
+        ) {
+            break;
+        }
+    }
+    object.into()
 }
 
 /// `names` as a JS array of strings.
@@ -186,100 +333,84 @@ pub(crate) fn theme_from_js(value: &JsValue) -> Result<renderer::theme::Theme, J
     serde_json::from_str(&json).map_err(|error| invalid(error.to_string()))
 }
 
+/// `e` as the `Error` the JS API throws ([`JsErrorSource`]).
 pub(crate) fn js_err(e: impl JsErrorSource) -> JsValue {
-    let message = e.to_string();
-    let Some(kind) = e.rule() else {
-        return JsValue::from_str(&message);
-    };
-    let error = js_sys::Error::new(&message);
-    // An `Error` that cannot take the code still throws the sentence.
-    match js_sys::Reflect::set(
-        error.as_ref(),
-        &JsValue::from_str("code"),
-        &JsValue::from_str(kind.code()),
-    ) {
-        Ok(true) => error.into(),
-        Ok(false) | Err(_) => JsValue::from_str(&message),
-    }
+    e.into_js()
 }
 
+/// A column registration refusal (#295): `code` names the memory refusal
+/// (`pool_space`, `budget_exceeded`, `device_limit`, `allocation_failed`)
+/// or is `registration_failed`, with the byte fields of
+/// [`figgy_error_with_fields`].
 pub(super) fn column_registration_error(error: renderer::FiggyError) -> JsValue {
-    let (code, requested, limit, largest_free, total_free) = match &error {
+    let code = figgy_error_code(&error);
+    let code = match code.as_ref() {
+        "pool_space" | "budget_exceeded" | "device_limit" | "allocation_failed" => code,
+        _ => "registration_failed".into(),
+    };
+    figgy_error_with_fields(error, &code)
+}
+
+/// `error` as an `Error` with `code` and, for a memory refusal, the byte
+/// fields `requested_bytes`, `limit_bytes`, `largest_free_bytes` and
+/// `total_free_bytes` that apply (a count past 2^53 - 1 is a decimal
+/// string).
+pub(super) fn figgy_error_with_fields(error: renderer::FiggyError, code: &str) -> JsValue {
+    let (requested, limit, largest_free, total_free) = match &error {
         renderer::FiggyError::Pool(AllocError::OutOfSpace {
             requested,
             largest_free,
             total_free,
         }) => (
-            "pool_space",
             Some(*requested),
             None,
             Some(*largest_free),
             Some(*total_free),
         ),
-        renderer::FiggyError::Pool(AllocError::BudgetExceeded {
-            requested, limit, ..
-        }) => (
-            "budget_exceeded",
-            Some(*requested),
-            Some(*limit),
-            None,
-            None,
-        ),
-        renderer::FiggyError::Pool(AllocError::ResourceLimit {
-            requested, limit, ..
-        })
+        renderer::FiggyError::Pool(
+            AllocError::BudgetExceeded {
+                requested, limit, ..
+            }
+            | AllocError::ResourceLimit {
+                requested, limit, ..
+            },
+        )
         | renderer::FiggyError::GpuResourceLimit {
             requested, limit, ..
-        } => ("device_limit", Some(*requested), Some(*limit), None, None),
-        renderer::FiggyError::Pool(AllocError::AllocationFailed { .. })
-        | renderer::FiggyError::GpuResourceAllocationFailed { .. } => {
-            ("allocation_failed", None, None, None, None)
-        }
-        _ => ("registration_failed", None, None, None, None),
+        } => (Some(*requested), Some(*limit), None, None),
+        _ => (None, None, None, None),
     };
-    let js_error = js_sys::Error::new(&error.to_string());
-    let object: &JsValue = js_error.as_ref();
-    // A field that cannot be attached still reports the registration
-    // error, as a message that names the missing field.
-    let set = |key: &str, value: JsValue| match js_sys::Reflect::set(
-        object,
-        &JsValue::from_str(key),
-        &value,
-    ) {
-        Ok(true) => Ok(()),
-        Ok(false) | Err(_) => Err(js_err(format!(
-            "{error} (the `{key}` field could not be attached to the error object)"
-        ))),
-    };
-    if let Err(plain) = set("code", JsValue::from_str(code)) {
-        return plain;
-    }
-    for (key, value) in [
-        ("requestedBytes", requested),
-        ("limitBytes", limit),
-        ("largestFreeBytes", largest_free),
-        ("totalFreeBytes", total_free),
-    ] {
-        if let Some(value) = value {
-            let js_value = if value <= 9_007_199_254_740_991 {
+    let bytes = |value: Option<u64>| {
+        value.map(|value| {
+            if value <= 9_007_199_254_740_991 {
                 JsValue::from_f64(value as f64)
             } else {
                 JsValue::from_str(&value.to_string())
-            };
-            if let Err(plain) = set(key, js_value) {
-                return plain;
             }
-        }
-    }
-    js_error.into()
+        })
+    };
+    let fields = [
+        ("requested_bytes", bytes(requested)),
+        ("limit_bytes", bytes(limit)),
+        ("largest_free_bytes", bytes(largest_free)),
+        ("total_free_bytes", bytes(total_free)),
+    ];
+    coded_error(
+        &error.to_string(),
+        code,
+        fields
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value))),
+    )
 }
 
 pub(super) fn js_safe_u64(value: f64, name: &str) -> Result<u64, JsValue> {
     if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > 9_007_199_254_740_991.0
     {
-        return Err(js_err(format!(
-            "{name} must be a non-negative safe integer"
-        )));
+        return Err(web_error(
+            "invalid_argument",
+            format!("{name} must be a non-negative safe integer"),
+        ));
     }
     Ok(value as u64)
 }

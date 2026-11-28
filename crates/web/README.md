@@ -133,6 +133,52 @@ node --experimental-vm-modules --test crates/web/tests/figgy-chart.test.mjs
 | [WASM guide](../renderer/WASM.md) (mostly in Korean; the [streaming contract](../renderer/WASM.md#streaming-contract), the document and monotonic-x line parts of section 7, and section 8, the radial chart host with the annotation layer and Cartesian selection helpers, are in English) | Build, lifecycle, streaming, async export and wrapper methods |
 | [JSON reference](SCHEMA.md) | The wrapper's JSON representation of the shared model |
 
+## Errors and the element's calling convention
+
+Every value the wrapper and `<figgy-chart>` throw or reject with is an
+`Error` with a stable snake_case `code`
+([#499](https://github.com/shim9610/figgy/issues/499)), so a host branches on
+`error.code` and never parses the message:
+
+- A rule refusal (`set_config`, `set_series`, a document call, a fit) has its
+  rule's name in snake case: `axis_bounds_order`, `series_id_empty`,
+  `fit_padding`. `validate_config` reports the same codes.
+- JSON that does not parse is `json`; a malformed argument is
+  `invalid_argument` and an unknown id or index `not_found`; a selection whose
+  target is gone is `stale`; an internal invariant is `internal`.
+- A memory refusal is `pool_space`, `budget_exceeded`, `device_limit` or
+  `allocation_failed`, with `requested_bytes`, `limit_bytes`,
+  `largest_free_bytes` and `total_free_bytes` where they apply.
+- The element's own refusals are `busy` and `not_ready`; a cancelled
+  operation rejects with `name` `"AbortError"` and `code` `"aborted"`.
+
+Extra fields on an `Error` (`stage`, `column`, `series_id`, `label`, the byte
+counts) are snake_case. The [WASM guide](../renderer/WASM.md#error-codes)
+lists every code.
+
+`<figgy-chart>` takes and returns objects: a config, series list,
+annotation, document or option argument is a plain value (JSON text is
+refused with `invalid_argument`), and a result the kernel hands back as JSON
+text comes back parsed (`element.get_config()` is the config object). The
+raw `FiggyChart` keeps JSON text. The element also forwards what hosts used
+to reach through `element.kernel`: the annotation layer
+(`annotations`, `add_annotation`, `set_annotation`, `remove_annotation`,
+`drag_annotation`, `hit_annotation`, ...), `set_categorical_document`,
+`set_boxplot_document` and `set_radar_document`, `register_record`,
+`register_ragged` and `register_triangles`, `decoration_bounds`,
+`auto_fit_subplot`, `zoom_view`, `press_feynman`, `press_range_link` and
+`press_energy_label`, all through its busy gate. It holds the snap modifier
+itself while Alt (Option) is down on a pointer event; `set_snap_modifier(true)`
+holds it from elsewhere until the host passes `false`.
+
+The streaming protocol between `figgy-chart.js` and the kernel is internal:
+its kernel methods have underscore-prefixed JS names
+(`_request_auto_streaming_chart`, `_auto_stream_chart_step`, ...) and the
+element no longer exposes them. Hosts stream with `render_chart` /
+`render_streaming_chart`. `load_demo` and `wait_submitted_work` are
+diagnostics built only with the crate's `debug-api` feature
+(`wasm-pack build crates/web -- --features debug-api`).
+
 ## Readiness and selected values
 
 Await `FiggyChart.create(canvas)` before using a raw Cartesian chart. It
@@ -351,6 +397,22 @@ Chromium에서 실행한다. 로컬에서도 같은 방식으로 `ci/wasm_browse
 `begin_column_upload(...)`는 컬럼 하나를 조각으로 나눠 GPU 스테이징 버퍼에 쓴 뒤 `commit(chart)`에서
 설치한다. `begin_columns_transaction(...)`은 조각으로 나눈 컬럼 여러 개와 다음 Config·Series를 준비해 두었다가 함께 설치하거나 하나도 설치하지 않는다(#334). `inspect_streaming_capabilities(config, series)`는 차트를 바꾸지 않고 후보 문서의 스트리밍
 가능 여부를 검사한다([edit safety](../renderer/WASM.md#edit-safety)).
+
+래퍼와 `<figgy-chart>`가 던지거나 거부하는 값은 모두 바뀌지 않는 snake_case `code`를 가진
+`Error`다([#499](https://github.com/shim9610/figgy/issues/499)). 규칙 거부는 규칙 이름을 snake_case로 쓴
+코드(`axis_bounds_order` 등, `validate_config`도 같은 코드)를, 파싱되지 않는 JSON은 `json`을, 잘못된
+인자는 `invalid_argument`를, 없는 id나 인덱스는 `not_found`를 쓴다. 메모리 거부는 `pool_space`,
+`budget_exceeded`, `device_limit`, `allocation_failed`이고 `requested_bytes`, `limit_bytes`,
+`largest_free_bytes`, `total_free_bytes`를 함께 준다. `Error`의 다른 필드도 snake_case다. 요소 자체의
+거부는 `busy`와 `not_ready`이고, 취소된 작업은 `name`이 `"AbortError"`, `code`가 `"aborted"`인
+`Error`로 거부된다. `<figgy-chart>`는 객체를 받고 객체를 돌려준다. 설정·시리즈·주석·문서·옵션 인자는
+JSON 문자열이 아닌 값으로 받으며(문자열은 `invalid_argument`로 거부), 커널이 JSON 문자열로 돌려주는
+결과는 파싱해서 돌려준다. 예전에 `element.kernel`로만 쓰던 주석 편집, 레거시 문서 설정, 레코드·래그드·
+삼각형 등록, `decoration_bounds`, `auto_fit_subplot`, `zoom_view`, `press_feynman`,
+`press_range_link`, `press_energy_label`도 요소가 바쁨 게이트를 거쳐 전달한다. 포인터 이벤트에서
+Alt(Option)가 눌려 있으면 요소가 스냅 보조 키를 직접 누른 상태로 둔다. `figgy-chart.js`와 커널 사이의
+스트리밍 프로토콜은 내부용이라 JS 이름이 밑줄로 시작하고 요소에서 빠졌다. `load_demo`와
+`wait_submitted_work`는 `debug-api` 기능으로 빌드할 때만 있다.
 
 차트는 기본 셰이더 세트로 시작하고, 끊긴 축·확률 축·극좌표가 설정에 처음 들어오면 전체 세트로
 스스로 올라간다([#299](https://github.com/shim9610/figgy/issues/299)). 처음부터 전체 세트가

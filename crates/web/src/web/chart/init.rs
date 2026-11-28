@@ -27,9 +27,10 @@ pub(in crate::web) fn emit_init_progress(
         ("phase", phase),
     ] {
         if !js_sys::Reflect::set(&payload, &key.into(), &JsValue::from_str(value))? {
-            return Err(js_err(format!(
-                "init progress: could not set `{key}` on the event object"
-            )));
+            return Err(web_error(
+                "internal",
+                format!("init progress: could not set `{key}` on the event object"),
+            ));
         }
     }
     callback.call1(&JsValue::UNDEFINED, &payload)?;
@@ -131,7 +132,7 @@ fn readiness_result(result: Result<(), renderer::ReadinessError>) -> Result<JsVa
         Ok(()) => Ok(JsValue::UNDEFINED),
         Err(renderer::ReadinessError::Failed(failure)) => Err(failure_error(&failure)),
         Err(renderer::ReadinessError::RendererDropped) => {
-            Err(js_sys::Error::new(CHART_DISPOSED).into())
+            Err(web_error("chart_disposed", CHART_DISPOSED))
         }
     }
 }
@@ -220,25 +221,22 @@ pub(super) fn failure_object(failure: &renderer::PipelineFailure) -> Result<JsVa
     Ok(object.into())
 }
 
-/// An `Error` for a failed compile, with its `label`, `kind` and `message`
-/// as properties (#299).
+/// An `Error` for a failed compile (#299): `code` `"pipeline_failed"`,
+/// with its `label` and `kind` as properties and both in the `message`.
 pub(super) fn failure_error(failure: &renderer::PipelineFailure) -> JsValue {
-    let error = js_sys::Error::new(&format!(
-        "the pipeline {} did not compile ({}): {}",
-        failure.label,
-        failure_kind(failure.kind),
-        failure.message
-    ));
-    for (key, value) in [
-        ("label", failure.label.as_str()),
-        ("kind", failure_kind(failure.kind)),
-    ] {
-        if js_sys::Reflect::set(&error, &key.into(), &value.into()).is_err() {
-            // Setting a property on a fresh `Error` does not throw; the
-            // message carries both anyway.
-        }
-    }
-    error.into()
+    coded_error(
+        &format!(
+            "the pipeline {} did not compile ({}): {}",
+            failure.label,
+            failure_kind(failure.kind),
+            failure.message
+        ),
+        "pipeline_failed",
+        [
+            ("label", JsValue::from_str(&failure.label)),
+            ("kind", JsValue::from_str(failure_kind(failure.kind))),
+        ],
+    )
 }
 
 /// [`emit_init_progress`] for a renderer observer, which cannot return an
@@ -263,12 +261,14 @@ pub(in crate::web) fn shader_set_from_name(name: &JsValue) -> Result<renderer::S
     match name.as_string().as_deref() {
         Some("basic") => Ok(renderer::ShaderSet::Basic),
         Some("full") => Ok(renderer::ShaderSet::Full),
-        Some(other) => Err(JsValue::from(js_sys::Error::new(&format!(
-            "shaders must be \"basic\" or \"full\", got \"{other}\""
-        )))),
-        None => Err(JsValue::from(js_sys::Error::new(
+        Some(other) => Err(web_error(
+            "invalid_argument",
+            format!("shaders must be \"basic\" or \"full\", got \"{other}\""),
+        )),
+        None => Err(web_error(
+            "invalid_argument",
             "shaders must be the string \"basic\" or \"full\"",
-        ))),
+        )),
     }
 }
 
@@ -290,9 +290,10 @@ pub(in crate::web) fn create_options(
         return Ok((renderer::ShaderSet::Basic, None));
     }
     if !options.is_object() || js_sys::Array::is_array(options) {
-        return Err(JsValue::from(js_sys::Error::new(
+        return Err(web_error(
+            "invalid_options",
             "create_with_options takes an options object",
-        )));
+        ));
     }
     let mut set = renderer::ShaderSet::Basic;
     let mut on_progress = None;
@@ -307,15 +308,18 @@ pub(in crate::web) fn create_options(
             Some("on_progress") => {
                 if !value.is_undefined() {
                     on_progress = Some(value.dyn_into::<js_sys::Function>().map_err(|_| {
-                        JsValue::from(js_sys::Error::new("on_progress must be a function"))
+                        web_error("invalid_options", "on_progress must be a function")
                     })?);
                 }
             }
             other => {
-                return Err(JsValue::from(js_sys::Error::new(&format!(
-                    "unknown create option \"{}\": the options are shaders and on_progress",
-                    other.unwrap_or("")
-                ))));
+                return Err(web_error(
+                    "invalid_options",
+                    format!(
+                        "unknown create option \"{}\": the options are shaders and on_progress",
+                        other.unwrap_or("")
+                    ),
+                ));
             }
         }
     }

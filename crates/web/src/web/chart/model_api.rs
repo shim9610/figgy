@@ -16,10 +16,13 @@ use super::*;
 #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
 pub fn draw_style_param_specs(mode: &str) -> Result<String, JsValue> {
     let specs = renderer::config::DrawStyle::param_specs_for_mode(mode).ok_or_else(|| {
-        js_err(format!(
-            "unknown draw_style mode {mode:?} (valid: {})",
-            renderer::config::DrawStyle::mode_tags().join(", ")
-        ))
+        web_error(
+            "invalid_argument",
+            format!(
+                "unknown draw_style mode {mode:?} (valid: {})",
+                renderer::config::DrawStyle::mode_tags().join(", ")
+            ),
+        )
     })?;
     serde_json::to_string(specs).map_err(js_err)
 }
@@ -42,7 +45,8 @@ pub fn rich_text_from_tex(
     b: f32,
     a: f32,
 ) -> Result<String, JsValue> {
-    crate::rich_text_json_from_tex(tex, font_size, font, [r, g, b, a]).map_err(js_err)
+    crate::rich_text_json_from_tex(tex, font_size, font, [r, g, b, a])
+        .map_err(|error| web_error("invalid_tex", error))
 }
 
 /// `layout::auto_layout` (#44) on a config JSON: the config with axis
@@ -59,7 +63,7 @@ pub fn rich_text_from_tex(
 /// Lengths in the config are document logical pixels.
 #[wasm_bindgen(js_name = autoLayout, unchecked_return_type = "FiggyJson")]
 pub fn auto_layout(config_json: &str) -> Result<String, JsValue> {
-    crate::auto_layout_json(config_json).map_err(js_err)
+    crate::auto_layout_json(config_json).map_err(|error| web_error("json", error))
 }
 
 // ------------------------------------------------------------------
@@ -74,7 +78,7 @@ pub fn auto_layout(config_json: &str) -> Result<String, JsValue> {
 /// JS: `const config = JSON.parse(default_config());`
 #[wasm_bindgen]
 pub fn default_config() -> Result<String, JsValue> {
-    crate::default_config_json().map_err(js_err)
+    crate::default_config_json().map_err(|error| web_error("json", error))
 }
 
 /// The default config for a chart of the series list JSON `series_json`
@@ -90,7 +94,7 @@ pub fn default_config() -> Result<String, JsValue> {
 /// JS: `const config = JSON.parse(default_config_for_series(JSON.stringify(series)));`
 #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
 pub fn default_config_for_series(series_json: &str) -> Result<String, JsValue> {
-    crate::default_config_for_series_json(series_json).map_err(js_err)
+    crate::default_config_for_series_json(series_json).map_err(|error| web_error("json", error))
 }
 
 /// Check a config JSON and, when given, a series list JSON against the
@@ -109,7 +113,8 @@ pub fn default_config_for_series(series_json: &str) -> Result<String, JsValue> {
 /// JS: `const { valid, errors } = JSON.parse(validate_config(JSON.stringify(cfg), JSON.stringify(series)));`
 #[wasm_bindgen]
 pub fn validate_config(config_json: &str, series_json: Option<String>) -> Result<String, JsValue> {
-    crate::validate_config_json(config_json, series_json.as_deref()).map_err(js_err)
+    crate::validate_config_json(config_json, series_json.as_deref())
+        .map_err(|error| web_error("json", error))
 }
 
 /// A config JSON in its normalized form: read and written back, so an
@@ -122,7 +127,7 @@ pub fn validate_config(config_json: &str, series_json: Option<String>) -> Result
 /// JS: `const canonical = normalize_config(text);`
 #[wasm_bindgen]
 pub fn normalize_config(config_json: &str) -> Result<String, JsValue> {
-    crate::normalize_config_json(config_json).map_err(js_err)
+    crate::normalize_config_json(config_json).map_err(|error| web_error("json", error))
 }
 
 /// A legacy categorical bar document (`CategoricalChart` JSON) converted

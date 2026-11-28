@@ -2,16 +2,21 @@
 
 use super::*;
 
+#[cfg(feature = "debug-api")]
 #[wasm_bindgen]
 impl FiggyChart {
-    // ---- frame / resize / export ----
-
     /// Wait until previously submitted GPU work has finished. Does not
     /// draw. Used to separate an earlier compute submit from the next
-    /// render submit when measuring startup.
+    /// render submit when measuring startup. A diagnostic: built with the
+    /// `debug-api` feature only (#499).
     pub async fn wait_submitted_work(&self) -> Result<(), JsValue> {
         self.renderer.wait_submitted_work().await.map_err(js_err)
     }
+}
+
+#[wasm_bindgen]
+impl FiggyChart {
+    // ---- frame / resize / export ----
 
     /// Compile the drawable-series fit-bound engine without drawing, and
     /// the stacked category-bar reduction when the chart draws a stacked
@@ -37,7 +42,7 @@ impl FiggyChart {
         self.draw_until_complete().await?;
         renderer::init::wait_browser_submitted_work(self.renderer.queue())
             .await
-            .map_err(js_err)?;
+            .map_err(|error| web_error("gpu_wait", error))?;
         Ok(())
     }
 
@@ -57,7 +62,8 @@ impl FiggyChart {
             if !self.renderer.frame_complete() && !self.renderer.compiles_pending() {
                 // Nothing is compiling, yet a series was left out: no
                 // compile will ever wake this wait.
-                return Err(JsValue::from_str(
+                return Err(web_error(
+                    "internal",
                     "a series waits for a pipeline that no compile is pending for",
                 ));
             }
@@ -314,9 +320,10 @@ impl FiggyChart {
     pub(in crate::web) fn check_surface_size(&self, w: u32, h: u32) -> Result<(), JsValue> {
         let max = self.renderer.device().limits().max_texture_dimension_2d;
         if w > max || h > max {
-            return Err(js_err(format!(
-                "a {w} x {h} surface exceeds the device's {max} px texture limit"
-            )));
+            return Err(web_error(
+                "invalid_chart_area",
+                format!("a {w} x {h} surface exceeds the device's {max} px texture limit"),
+            ));
         }
         Ok(())
     }

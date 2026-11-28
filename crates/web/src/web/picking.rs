@@ -170,9 +170,9 @@ impl FiggyChart {
                     .renderer
                     .pool()
                     .handle_for(column)
-                    .ok_or_else(|| js_err("selected column no longer exists"))?;
+                    .ok_or_else(|| web_error("stale", "selected column no longer exists"))?;
                 if *index >= handle.len_values {
-                    return Err(js_err("selected index is outside the column"));
+                    return Err(web_error("stale", "selected index is outside the column"));
                 }
                 Ok(handle.offset + *index as u64 * 8)
             })
@@ -889,8 +889,8 @@ impl FiggyChart {
         forward: bool,
     ) -> Result<JsValue, JsValue> {
         let current = js_safe_u64(current, "current point index")?;
-        let current =
-            usize::try_from(current).map_err(|_| js_err("point index exceeds platform size"))?;
+        let current = usize::try_from(current)
+            .map_err(|_| web_error("out_of_range", "point index exceeds platform size"))?;
         Ok(self
             .renderer
             .next_view_point_index(
@@ -1351,11 +1351,17 @@ impl FiggyChart {
         &'s self,
         series: &'s renderer::SeriesConfig,
     ) -> Result<&'s renderer::energy_levels::EnergyLevelSeries, JsValue> {
-        let levels = series
-            .render_type
-            .energy_levels()
-            .ok_or_else(|| js_err("selected series is not an energy-level diagram"))?;
-        renderer::energy_level_records(levels, self.chart_series()?)
-            .ok_or_else(|| js_err("the energy-level source names no series with records"))
+        let levels = series.render_type.energy_levels().ok_or_else(|| {
+            web_error(
+                "wrong_kind",
+                "selected series is not an energy-level diagram",
+            )
+        })?;
+        renderer::energy_level_records(levels, self.chart_series()?).ok_or_else(|| {
+            web_error(
+                "wrong_kind",
+                "the energy-level source names no series with records",
+            )
+        })
     }
 }

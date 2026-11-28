@@ -372,7 +372,7 @@ async fn set_series_takes_monotonic_series_before_their_first_reduction() {
     let one = vec![SeriesConfig::monotonic_line("a", "daq", 0)];
     // The general chart names the rule.
     let error = chart.set_series(&to_json!(&one)).unwrap_err();
-    assert_eq!(code(&error).as_deref(), Some("MonotonicGeneralChart"));
+    assert_eq!(code(&error).as_deref(), Some("monotonic_general_chart"));
 
     chart
         .set_monotonic_document(&to_json!(&config()), &to_json!(&one))
@@ -397,7 +397,7 @@ async fn a_monotonic_chart_refuses_a_feynman_series() {
     let error = chart
         .set_monotonic_document(&to_json!(&config()), &to_json!(&with_diagram))
         .unwrap_err();
-    assert_eq!(code(&error).as_deref(), Some("MonotonicFeynman"));
+    assert_eq!(code(&error).as_deref(), Some("monotonic_feynman"));
     // Nothing was shown: the general chart is still the kernel's.
     assert_eq!(chart.monotonic_groups().unwrap(), "[]");
 
@@ -408,7 +408,7 @@ async fn a_monotonic_chart_refuses_a_feynman_series() {
         )
         .unwrap();
     let error = chart.set_series(&to_json!(&with_diagram)).unwrap_err();
-    assert_eq!(code(&error).as_deref(), Some("MonotonicFeynman"));
+    assert_eq!(code(&error).as_deref(), Some("monotonic_feynman"));
     assert_eq!(series_of(&chart).len(), 1, "the chart keeps its series");
     chart.frame().unwrap();
 
@@ -634,4 +634,100 @@ async fn a_surface_past_the_device_limit_is_refused_and_changes_nothing() {
     );
     assert_eq!(chart.data_area_rect().unwrap(), before);
     chart.frame().unwrap();
+}
+
+/// Whether `code` is snake_case: lower-case words joined by underscores.
+fn is_snake_case(code: &str) -> bool {
+    !code.is_empty()
+        && !code.starts_with('_')
+        && !code.ends_with('_')
+        && !code.contains("__")
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Every refusal throws an `Error` with a stable snake_case `code` (#499
+/// item 1): JSON that does not parse, a rule refusal, a renderer
+/// refusal, an unknown id and a malformed argument alike. Nothing throws a
+/// bare string, and a rule's code is its variant name in snake case.
+#[wasm_bindgen_test(async)]
+async fn every_refusal_throws_an_error_with_a_snake_case_code() {
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    register_xy(&mut chart);
+    chart.set_config(&to_json!(&config())).unwrap();
+    let mut inverted = config();
+    inverted.bottom_x.min = 5.0;
+    inverted.bottom_x.max = 5.0;
+    let cases = [
+        (
+            "config JSON",
+            chart.set_config("not json").unwrap_err(),
+            Some("json"),
+        ),
+        (
+            "config rule",
+            chart.set_config(&to_json!(&inverted)).unwrap_err(),
+            Some("axis_bounds_order"),
+        ),
+        (
+            "annotation JSON",
+            chart.add_annotation("{").unwrap_err(),
+            Some("json"),
+        ),
+        (
+            "unknown annotation",
+            chart.remove_annotation(7).unwrap_err(),
+            Some("not_found"),
+        ),
+        (
+            "non-finite drag",
+            chart.drag_annotation(0, f32::NAN, 0.0, None).unwrap_err(),
+            Some("invalid_argument"),
+        ),
+        (
+            "no subplot",
+            chart.subplot_area(3).unwrap_err(),
+            Some("subplot_index"),
+        ),
+        (
+            "no colorbar",
+            chart.set_contour_nice_levels("none", 5, false).unwrap_err(),
+            Some("no_colorbar"),
+        ),
+        (
+            "draw style mode",
+            figgy::draw_style_param_specs("NoSuchMode").unwrap_err(),
+            Some("invalid_argument"),
+        ),
+        (
+            "unknown column",
+            chart.auto_fit_x("missing", 0.05).unwrap_err(),
+            None,
+        ),
+        (
+            "fit padding",
+            chart
+                .fit_config(&to_json!(&config()), f64::NAN)
+                .unwrap_err(),
+            Some("fit_padding"),
+        ),
+    ];
+    for (what, error, expected) in cases {
+        assert!(
+            error.as_string().is_none(),
+            "{what}: a bare string was thrown"
+        );
+        assert!(
+            error.is_instance_of::<js_sys::Error>(),
+            "{what}: {error:?} is not an Error"
+        );
+        let found = code(&error).unwrap_or_else(|| panic!("{what}: the Error has no code"));
+        assert!(is_snake_case(&found), "{what}: {found:?} is not snake_case");
+        if let Some(expected) = expected {
+            assert_eq!(found, expected, "{what}");
+        }
+        let message = message(&error);
+        assert!(!message.is_empty(), "{what}: the Error has no message");
+    }
 }

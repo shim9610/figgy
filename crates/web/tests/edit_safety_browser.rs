@@ -728,7 +728,7 @@ async fn a_budget_that_cannot_hold_the_upload_refuses_it_with_a_structured_error
         Some("budget_exceeded")
     );
     assert!(
-        js_sys::Reflect::get(&error, &JsValue::from_str("requestedBytes"))
+        js_sys::Reflect::get(&error, &JsValue::from_str("requested_bytes"))
             .unwrap()
             .as_f64()
             .is_some()
@@ -957,7 +957,7 @@ async fn a_budget_that_cannot_hold_the_commit_refuses_it_and_cancel_releases_the
         error_message(&error)
     );
     assert_eq!(scoped(&error).1.as_deref(), Some("commit"));
-    for field in ["requested", "limit"] {
+    for field in ["requested_bytes", "limit_bytes"] {
         assert!(
             js_sys::Reflect::get(&error, &JsValue::from_str(field))
                 .unwrap()
