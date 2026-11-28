@@ -256,12 +256,7 @@ fn samples() -> Vec<(String, &'static str, Value)> {
         "FiggyDocumentLayout",
         crate::fitted_layout_json(&config, (800, 500)),
     );
-    let picked_point = renderer::PickedPoint {
-        source_id: None,
-        series_id: "line".into(),
-        point_index: 3,
-        distance_px: 1.5,
-    };
+    let picked_point = renderer::PickedPoint::new(None, "line".into(), 3, 1.5);
     push(
         "pick_point".into(),
         "FiggyPointPick",
