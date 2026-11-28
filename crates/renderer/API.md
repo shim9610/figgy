@@ -598,12 +598,21 @@ the display set with `set_chart_display` (fitted to that surface, or held by
 set, as `chart_display_config` returns it. The window's own surface size
 plays no part, so a cursor on drawn ink picks that datum.
 
+Every `Renderer`, `WindowedRenderer` and `MonotonicChart` call returns
+`FiggyError` ([#497](https://github.com/shim9610/figgy/issues/497)). The
+errors of the parts it is built from are its sources: `FiggyError::Pool`
+(`AllocError`), `GpuPick` (`GpuPickError`), `GpuExtent` (`GpuExtentError`)
+and `Radial` (`RadialError`), each with a `From` impl, so `?` converts them.
+The pick and fit tickets (`GpuPickTicket`, `NearestPickTicket`,
+`GpuDataPickTicket`, `AutoFitAllTicket` and the extent tickets) keep their
+own error, which `?` converts the same way.
+
 A lost device is one typed variant on every call
 ([#469](https://github.com/shim9610/figgy/issues/469)): `FiggyError::DeviceLost
-{ reason }` from the renderer's calls and `GpuPickError::DeviceLost { reason }`
-from the picks (`pick_chart`, `pick_chart_at`, a ticket's `try_resolve`,
-`resolve` and `resolve_blocking`). A pick error converted into a `FiggyError`
-(`From<GpuPickError>`, as the typed data pick returns it) is
+{ reason }` from the renderer's calls, the picks included (`pick_chart`,
+`pick_chart_at`), and `GpuPickError::DeviceLost { reason }` from a pick
+ticket's `try_resolve`, `resolve` and `resolve_blocking`. A pick error
+converted into a `FiggyError` (`From<GpuPickError>`) is
 `FiggyError::DeviceLost` again, so a host handles the loss in one place: it
 recreates the device and the renderer. `RadialError` keeps reporting the
 loss as `RadialError::Gpu` (its message reads `wgpu device lost: ...`).

@@ -69,11 +69,11 @@ fn a_headless_renderer_saves_each_format() {
     assert!(std::fs::read(&named).unwrap().starts_with(b"\x89PNG"));
     assert!(matches!(
         renderer.save_blocking(source(), options, scratch("sine.jpeg")),
-        Err(SaveError::UnknownFormat(_))
+        Err(renderer::FiggyError::UnknownExportFormat { .. })
     ));
     assert!(matches!(
         renderer.save_blocking(source(), options, scratch("missing/dir/sine.png")),
-        Err(SaveError::Write { .. })
+        Err(renderer::FiggyError::WriteFailed { .. })
     ));
 }
 

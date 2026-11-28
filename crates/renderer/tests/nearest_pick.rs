@@ -480,7 +480,9 @@ fn a_streamed_source_is_refused() {
     let at = placed(&config, base_axes, 5.0, 50.0, 1.0);
     assert!(matches!(
         r.pick_chart_nearest(id, request(&config, at, 1.0)),
-        Err(GpuPickError::ColumnNotResident(_))
+        Err(renderer::FiggyError::GpuPick(
+            GpuPickError::ColumnNotResident(_)
+        ))
     ));
 }
 

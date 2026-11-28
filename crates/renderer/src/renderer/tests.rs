@@ -462,15 +462,21 @@ fn nonresident_queries_and_streamed_statistics_preserve_revision_contract() {
     ));
     assert!(matches!(
         renderer.begin_errorbar_extent("s", "s", "s"),
-        Err(crate::GpuExtentError::ColumnNotResident { .. })
+        Err(crate::FiggyError::GpuExtent(
+            crate::GpuExtentError::ColumnNotResident { .. }
+        ))
     ));
     assert!(matches!(
         renderer.begin_series_extent(crate::GpuSeriesExtentMode::Points, columns),
-        Err(crate::GpuExtentError::ColumnNotResident { .. })
+        Err(crate::FiggyError::GpuExtent(
+            crate::GpuExtentError::ColumnNotResident { .. }
+        ))
     ));
     assert!(matches!(
         renderer.begin_series_fit_extent(&series),
-        Err(crate::GpuExtentError::ColumnNotResident { .. })
+        Err(crate::FiggyError::GpuExtent(
+            crate::GpuExtentError::ColumnNotResident { .. }
+        ))
     ));
     // The one-call range fit refuses a streamed source too (rule 8, #297)
     // and leaves the chart as it was.
@@ -490,11 +496,15 @@ fn nonresident_queries_and_streamed_statistics_preserve_revision_contract() {
             .unwrap();
         assert!(matches!(
             guard.begin_series_fit_extent(&series),
-            Err(crate::GpuExtentError::ColumnNotResident { .. })
+            Err(crate::FiggyError::GpuExtent(
+                crate::GpuExtentError::ColumnNotResident { .. }
+            ))
         ));
         assert!(matches!(
             guard.begin_errorbar_extent("s", "s", "s"),
-            Err(crate::GpuExtentError::ColumnNotResident { .. })
+            Err(crate::FiggyError::GpuExtent(
+                crate::GpuExtentError::ColumnNotResident { .. }
+            ))
         ));
         for mode in [
             crate::GpuSeriesExtentMode::Line,
@@ -502,7 +512,9 @@ fn nonresident_queries_and_streamed_statistics_preserve_revision_contract() {
         ] {
             assert!(matches!(
                 guard.begin_series_extent(mode, columns),
-                Err(crate::GpuExtentError::ColumnNotResident { .. })
+                Err(crate::FiggyError::GpuExtent(
+                    crate::GpuExtentError::ColumnNotResident { .. }
+                ))
             ));
         }
     }
@@ -745,7 +757,9 @@ fn streamed_series_set_detaches_only_affected_picker_after_success() {
     assert!(renderer.picker.active.is_none());
     assert!(matches!(
         renderer.prepare_gpu_picking_for_chart(chart),
-        Err(crate::GpuPickError::ColumnNotResident(_))
+        Err(crate::FiggyError::GpuPick(
+            crate::GpuPickError::ColumnNotResident(_)
+        ))
     ));
     renderer
         .set_chart_series(chart, vec![state_test_line("resident", "x", "y")])
@@ -1506,11 +1520,11 @@ fn renderer_gpu_picker_activation_failure_is_sticky_without_retrying_creation() 
             .unwrap_err();
         assert!(matches!(
             error,
-            crate::gpu_pick::GpuPickError::DeviceLimit {
+            crate::FiggyError::GpuPick(crate::gpu_pick::GpuPickError::DeviceLimit {
                 resource: "injected picker limit",
                 requested: 17,
                 limit: 9,
-            }
+            })
         ));
     }
     assert!(events.is_empty());
@@ -5066,7 +5080,10 @@ fn renderer_begins_errorbar_extent_from_current_column_ids() {
     crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
 
     match renderer.begin_errorbar_extent("fit-value", "missing", "fit-upper") {
-        Err(crate::gpu_extent::GpuExtentError::UnknownColumn { role, id }) => {
+        Err(crate::FiggyError::GpuExtent(crate::gpu_extent::GpuExtentError::UnknownColumn {
+            role,
+            id,
+        })) => {
             assert_eq!(role, "lower error");
             assert_eq!(id, "missing");
         }
@@ -5118,14 +5135,19 @@ fn renderer_series_extent_uses_role_checked_provisional_mappings() {
             ..ids
         },
     ) {
-        Err(crate::gpu_extent::GpuExtentError::UnknownColumn { role, id }) => {
+        Err(crate::FiggyError::GpuExtent(crate::gpu_extent::GpuExtentError::UnknownColumn {
+            role,
+            id,
+        })) => {
             assert_eq!(role, "x");
             assert_eq!(id, "missing");
         }
         _ => panic!("missing x column must be reported before submission"),
     }
     match renderer.begin_series_extent(crate::gpu_extent::GpuSeriesExtentMode::PointsX, ids) {
-        Err(crate::gpu_extent::GpuExtentError::MissingSeriesColumn { role, .. }) => {
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::MissingSeriesColumn { role, .. },
+        )) => {
             assert_eq!(role, "x lower error");
         }
         _ => panic!("active x errors require role-labelled lower and upper columns"),
@@ -6081,7 +6103,9 @@ fn failed_extent_prewarm_leaves_engine_unpublished() {
                 y_upper: None,
             },
         ),
-        Err(crate::gpu_extent::GpuExtentError::EngineNotReady)
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::EngineNotReady
+        ))
     ));
 }
 
@@ -16528,7 +16552,9 @@ fn whole_chart_auto_fit_fits_the_union_and_reuses_unchanged_extents() {
         .unwrap();
     assert!(matches!(
         renderer.begin_auto_fit_all(chart, 0.0),
-        Err(crate::gpu_extent::GpuExtentError::EngineNotReady)
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::EngineNotReady
+        ))
     ));
     crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
 
@@ -17666,7 +17692,9 @@ fn the_stacked_fit_reduction_is_created_by_a_fit_only() {
     // A whole-chart fit asks for it before submitting anything.
     assert!(matches!(
         renderer.begin_auto_fit_all(id, 0.0),
-        Err(crate::gpu_extent::GpuExtentError::EngineNotReady)
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::EngineNotReady
+        ))
     ));
     renderer.ensure_errorbar_extent_engine_blocking().unwrap();
     assert!(renderer.pipelines.category_stack_fit.is_some());

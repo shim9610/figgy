@@ -38,6 +38,11 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         }
         E::Pool(pool) => alloc_error_code(pool),
         E::GpuPick(_) => "gpu_pick",
+        E::GpuExtent(_) => "gpu_extent",
+        E::Radial(radial) => return radial.code(),
+        E::PipelineFailed(_) => "pipeline_failed",
+        E::UnknownExportFormat { .. } => "unknown_export_format",
+        E::WriteFailed { .. } => "write_failed",
         E::InvalidChartArea { .. } => "invalid_chart_area",
         E::RasterWrapFailed { .. } => "raster_wrap_failed",
         E::AdapterUnavailable => "adapter_unavailable",

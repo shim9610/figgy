@@ -104,9 +104,10 @@ fn a_pick_on_a_lost_device_reports_device_lost() {
     assert!(done_or_lost(&tried), "try_resolve: {tried:?}");
     let resolved = pending_resolve.resolve_blocking().map(|_| ());
     assert!(done_or_lost(&resolved), "resolve_blocking: {resolved:?}");
+    // A renderer call reports the loss as every other call does.
     let picked = r.pick_chart(id, centre_request());
     assert!(
-        picked.as_ref().is_err_and(lost),
+        matches!(picked, Err(FiggyError::DeviceLost { .. })),
         "pick_chart: {:?}",
         picked.err()
     );

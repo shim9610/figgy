@@ -2,8 +2,12 @@
 //!
 //! Every failure reaches the caller as a value: product code has no panic
 //! path (#152). An internal invariant that does not hold is a figgy bug and
-//! returns [`FiggyError::Internal`]. `From` conversions propagate sub-errors
-//! (e.g. [`AllocError`] from the column pool).
+//! returns [`FiggyError::Internal`]. Every `Renderer`, `WindowedRenderer`
+//! and `MonotonicChart` call returns it (#497). The errors of the parts it
+//! is built from are its sources, and `From` conversions let `?` propagate
+//! them: [`AllocError`] from the column pool, `GpuPickError` from the
+//! picker, `GpuExtentError` from the fit reductions and `RadialError` from
+//! the radial renderer.
 
 use crate::data_render::AllocError;
 
@@ -16,6 +20,30 @@ pub enum FiggyError {
 
     /// Renderer-owned exact GPU picking failed.
     GpuPick(crate::gpu_pick::GpuPickError),
+
+    /// A GPU extent reduction (a fit's column extents) failed.
+    GpuExtent(crate::gpu_extent::GpuExtentError),
+
+    /// A radial chart call failed.
+    Radial(crate::radial::RadialError),
+
+    /// A background pipeline compile that a readiness wait covers
+    /// (`Renderer::series_ready`, `Renderer::pipelines_ready`) ended other
+    /// than compiled.
+    PipelineFailed(crate::renderer::PipelineFailure),
+
+    /// A save's file name has an extension that names no export format
+    /// (`Renderer::save_blocking`): use a `.png`, `.svg` or `.pdf` name, or
+    /// name the format with `Renderer::save_as_blocking`.
+    UnknownExportFormat {
+        path: std::path::PathBuf,
+    },
+
+    /// Writing an exported file failed.
+    WriteFailed {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
 
     /// `Config.chart_area` has zero size (cannot raster).
     InvalidChartArea {
@@ -222,6 +250,15 @@ impl std::fmt::Display for FiggyError {
         match self {
             Self::Pool(e) => write!(f, "column pool: {e}"),
             Self::GpuPick(e) => write!(f, "GPU pick: {e}"),
+            Self::GpuExtent(e) => write!(f, "GPU extent: {e}"),
+            Self::Radial(e) => write!(f, "radial chart: {e}"),
+            Self::PipelineFailed(failure) => write!(f, "pipeline compile failed: {failure}"),
+            Self::UnknownExportFormat { path } => write!(
+                f,
+                "no export format for the file name {path:?}: use a .png, .svg or .pdf name, or \
+                 name the format with save_as_blocking"
+            ),
+            Self::WriteFailed { path, source } => write!(f, "writing {path:?} failed: {source}"),
             Self::InvalidChartArea { width, height } => {
                 write!(f, "invalid chart area: {width}x{height}")
             }
@@ -332,6 +369,10 @@ impl std::error::Error for FiggyError {
         match self {
             Self::Pool(e) => Some(e),
             Self::GpuPick(e) => Some(e),
+            Self::GpuExtent(e) => Some(e),
+            Self::Radial(e) => Some(e),
+            Self::PipelineFailed(failure) => Some(failure),
+            Self::WriteFailed { source, .. } => Some(source),
             Self::Monotonic { error, .. } => Some(error),
             _ => None,
         }
@@ -341,6 +382,24 @@ impl std::error::Error for FiggyError {
 impl From<AllocError> for FiggyError {
     fn from(e: AllocError) -> Self {
         Self::Pool(e)
+    }
+}
+
+impl From<crate::gpu_extent::GpuExtentError> for FiggyError {
+    fn from(error: crate::gpu_extent::GpuExtentError) -> Self {
+        Self::GpuExtent(error)
+    }
+}
+
+impl From<crate::radial::RadialError> for FiggyError {
+    fn from(error: crate::radial::RadialError) -> Self {
+        Self::Radial(error)
+    }
+}
+
+impl From<crate::renderer::PipelineFailure> for FiggyError {
+    fn from(failure: crate::renderer::PipelineFailure) -> Self {
+        Self::PipelineFailed(failure)
     }
 }
 

@@ -80,10 +80,7 @@ impl FiggyChart {
     /// JS: `await chart.series_ready();`
     pub async fn series_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
-        self.renderer
-            .series_ready()
-            .await
-            .map_err(|failure| failure_error(&failure))
+        self.renderer.series_ready().await.map_err(readiness_error)
     }
 
     /// Resolves once every background compile scheduled so far has ended
@@ -95,7 +92,7 @@ impl FiggyChart {
         self.renderer
             .pipelines_ready()
             .await
-            .map_err(|failure| failure_error(&failure))
+            .map_err(readiness_error)
     }
 
     /// Whether the last frame drew every series of the chart (#299): false

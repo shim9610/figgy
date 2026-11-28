@@ -995,8 +995,10 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   `export_bytes_blocking` return the bytes; `save_blocking` picks the format
   from the extension and `save_as_blocking` takes it explicitly. Each routes
   to the export below, so the file is exactly what that export returns.
-- A save fails with `SaveError`: the export's own error, an extension that
-  names no format, or the file write.
+- A save fails with `FiggyError`: the export's own error,
+  `UnknownExportFormat` for an extension that names no format, or
+  `WriteFailed` for the file write. `RadialRenderer`'s saves and
+  `RasterImage::save_png` return `SaveError`, with the same three cases.
 - `RadialRenderer` has the same `export_bytes`, `export_bytes_blocking` and
   `save_blocking`, with the chart and its size.
 - `Chart::sized(width, height)` starts from the documented default look with
@@ -2130,8 +2132,9 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .
   읽는다. `export_bytes`(비동기)와 `export_bytes_blocking`은 바이트를 돌려준다. `save_blocking`은
   확장자로 형식을 고르고 `save_as_blocking`은 형식을 직접 받는다. 모두 아래의 내보내기 함수를 그대로
   부르므로 파일 내용은 그 내보내기 결과와 같다.
-- 저장이 실패하면 `SaveError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자, 파일 쓰기
-  오류 중 하나다.
+- 저장이 실패하면 `FiggyError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자
+  (`UnknownExportFormat`), 파일 쓰기 오류(`WriteFailed`) 중 하나다. `RadialRenderer`의 저장과
+  `RasterImage::save_png`는 같은 세 경우를 `SaveError`로 돌려준다.
 - `RadialRenderer`에도 같은 `export_bytes`, `export_bytes_blocking`, `save_blocking`이 있고, 차트와
   크기를 받는다.
 - `Chart::sized(width, height)`는 기본 모양에 그 크기의 차트 영역을 준 차트다.
