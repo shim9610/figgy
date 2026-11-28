@@ -7,7 +7,7 @@
 //! through `FiggyChart.setCategoricalDocument`,
 //! `FiggyChart.setBoxplotDocument` and `FiggyChart.setRadarDocument`,
 //! and their family names are errors naming those methods.
-use crate::web::convert::{from_js, js_err, json_text, parse_text, to_js, web_error};
+use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
 use renderer::{
     AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RendererDevice,
     radial::*,

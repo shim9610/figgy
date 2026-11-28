@@ -3971,16 +3971,14 @@ mod web {
     use web_sys::HtmlCanvasElement;
 
     use renderer::layout::{ChartArea, NudgeResult, Rect};
-    use renderer::line::LineStylePreset;
     use renderer::text::{RichText, rich_segments_from_label};
     use renderer::{
         Chart, ChartId, ChartRenderStamp, ChartView, Color, ColumnSource, CpuTextMeasure,
-        DataLineStyleConfig, DataRenderType, DefragPolicy, FitExtent, HiLoColumnSource, HitId,
-        HitMap, LayerHit, ParallelSeries, RegisteredChartDrawItem, Renderer,
-        ResizeHandle as ModelResizeHandle, RgbImageSeries, SeriesConfig, StreamColumn,
-        StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding,
-        StreamStatistics, StreamingChartOptions, StreamingLimits, StreamlineSeries, TernarySeries,
-        VectorSeries, WindowedRenderer,
+        DataRenderType, DefragPolicy, FitExtent, HiLoColumnSource, HitId, HitMap, LayerHit,
+        ParallelSeries, RegisteredChartDrawItem, Renderer, ResizeHandle as ModelResizeHandle,
+        RgbImageSeries, SeriesConfig, StreamColumn, StreamEncoding, StreamRangeSourceBinding,
+        StreamReplay, StreamSourceBinding, StreamStatistics, StreamingChartOptions,
+        StreamingLimits, StreamlineSeries, TernarySeries, VectorSeries, WindowedRenderer,
     };
 
     use renderer::data_render::{AllocError, GrowthPolicy};
@@ -4020,8 +4018,8 @@ mod web {
     pub(crate) use decorations::vertex_handle_index;
     pub use decorations::{AxisPreset, inspect_config_layout};
     pub(crate) use decorations::{
-        annotation_at, annotation_index_of, annotation_kind_name, annotation_preview_value,
-        annotation_warnings_json, claim_annotation_id,
+        annotation_at, annotation_kind_name, annotation_preview_value, annotation_warnings_json,
+        claim_annotation_id,
     };
     mod export;
     mod monotonic;
