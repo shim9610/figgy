@@ -1489,7 +1489,8 @@ impl FiggyChart {
                 [],
             )
         })?;
-        item.validate().map_err(|kind| {
+        item.validate().map_err(|error| {
+            let kind = error.into_kind();
             coded_error(
                 &format!("annotation is not valid: {kind}"),
                 "annotation_invalid",

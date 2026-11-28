@@ -185,6 +185,7 @@ impl JsErrorSource for renderer::theme::ThemeError {
             ThemeError::WrongKind { .. } => "theme_wrong_kind",
             ThemeError::UnsupportedDrawStyle { .. } => "theme_draw_style",
             ThemeError::SubplotIndex(_) => "subplot_index",
+            _ => "theme_error",
         }
         .into()
     }
