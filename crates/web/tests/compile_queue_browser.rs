@@ -504,7 +504,7 @@ async fn a_3d_surface_waits_for_its_module() {
     series[0]["render_type"]["Heatmap"]["surface"] = serde_json::json!({});
     chart.set_series(&series.to_string()).unwrap();
     let mut config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
-    config.set_view_3d(Some(renderer::view3d::View3d::default()));
+    config.set_view_3d(Some(renderer::View3d::default()));
     chart
         .set_config(&serde_json::to_string(&config).unwrap())
         .unwrap();

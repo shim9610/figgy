@@ -8,7 +8,7 @@ use test_gpu::shared_device;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
-use renderer::data::COLUMN_VALUE_BYTES;
+use renderer::COLUMN_VALUE_BYTES;
 use renderer::data_render::column_pool::ALIGN;
 use renderer::line::LineStylePreset;
 use renderer::{
@@ -88,10 +88,10 @@ fn try_renderer(capacity: u64) -> Option<Renderer> {
 
 fn handle_tuple(handle: ColumnHandle) -> (u32, u64, u64, usize) {
     (
-        handle.generation,
-        handle.offset,
-        handle.byte_size,
-        handle.len_values,
+        handle.generation(),
+        handle.offset(),
+        handle.byte_size(),
+        handle.len_values(),
     )
 }
 
@@ -110,7 +110,7 @@ fn read_column(
     let handle = renderer.handle_for(id).unwrap();
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("load-demo atomicity readback"),
-        size: handle.byte_size,
+        size: handle.byte_size(),
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -119,16 +119,16 @@ fn read_column(
     });
     encoder.copy_buffer_to_buffer(
         renderer.pool().buffer(),
-        handle.offset,
+        handle.offset(),
         &readback,
         0,
-        handle.byte_size,
+        handle.byte_size(),
     );
     let (sender, receiver) = std::sync::mpsc::channel();
     encoder.map_buffer_on_submit(
         &readback,
         wgpu::MapMode::Read,
-        0..handle.byte_size,
+        0..handle.byte_size(),
         move |result| {
             let _ = sender.send(result);
         },
@@ -145,10 +145,10 @@ fn read_column(
         .unwrap()
         .unwrap();
     let mapped = readback
-        .slice(..handle.byte_size)
+        .slice(..handle.byte_size())
         .get_mapped_range()
         .unwrap();
-    let values = mapped[..handle.len_values * COLUMN_VALUE_BYTES]
+    let values = mapped[..handle.len_values() * COLUMN_VALUE_BYTES]
         .chunks_exact(COLUMN_VALUE_BYTES)
         .map(|bytes| {
             let hi = f32::from_le_bytes(bytes[..4].try_into().unwrap()) as f64;

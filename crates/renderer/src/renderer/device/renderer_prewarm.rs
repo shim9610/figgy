@@ -46,17 +46,25 @@ impl PrewarmMeshStage {
     ];
 }
 
-pub(super) fn prewarm_extent_failure(error: crate::gpu_extent::GpuExtentError) -> FiggyError {
+pub(super) fn prewarm_extent_failure(error: FiggyError) -> FiggyError {
+    let reason = match error {
+        FiggyError::GpuExtent(error) => error.to_string(),
+        other => other.to_string(),
+    };
     FiggyError::GpuResourceAllocationFailed {
         resource: "fit extent compute pipelines",
-        reason: error.to_string(),
+        reason,
     }
 }
 
-pub(super) fn prewarm_picking_failure(error: crate::gpu_pick::GpuPickError) -> FiggyError {
+pub(super) fn prewarm_picking_failure(error: FiggyError) -> FiggyError {
+    let reason = match error {
+        FiggyError::GpuPick(error) => error.to_string(),
+        other => other.to_string(),
+    };
     FiggyError::GpuResourceAllocationFailed {
         resource: "point picking compute pipelines",
-        reason: error.to_string(),
+        reason,
     }
 }
 

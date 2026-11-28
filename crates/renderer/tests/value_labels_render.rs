@@ -24,13 +24,13 @@ use harness::{
 };
 use test_gpu::shared_device;
 
+use renderer::PolarOptions;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, BoxPlotLabels, BoxPlotSeriesLabels, BoxPlotStyle, CategoryBarDirection,
     CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, CategoryBarStyle,
 };
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::PolarOptions;
 use renderer::raster::Canvas;
 use renderer::select::{SELECTION_PADDING, SELECTION_STROKE_WIDTH};
 use renderer::text_render::{FontPolicy, draw_plain_text, measure_plain_text};
@@ -1411,17 +1411,17 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, (x, y): (f32, f32)| {
-            let request = GpuPickRequest {
-                canvas_position_px: [x, y],
-                display_panel_px: Rect {
+            let request = GpuPickRequest::new(
+                [x, y],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
+                scale,
+                0.0,
+            );
             test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
         };
         // The overlay's label picks on the overlay's layer.
@@ -1480,17 +1480,17 @@ fn a_label_picks_with_its_series_and_category_over_the_data_under_it() {
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, (x, y): (f32, f32)| {
-            let request = GpuPickRequest {
-                canvas_position_px: [x, y],
-                display_panel_px: Rect {
+            let request = GpuPickRequest::new(
+                [x, y],
+                Rect {
                     x: 0,
                     y: 0,
                     width: img.width,
                     height: img.height,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
+                scale,
+                0.0,
+            );
             test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
         };
         for k in 0..3 {
@@ -1554,17 +1554,17 @@ fn pick_at(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: img.width,
             height: img.height,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    };
+        scale,
+        0.0,
+    );
     let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     r.remove_chart(id).unwrap();
     picked

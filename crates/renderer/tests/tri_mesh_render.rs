@@ -23,11 +23,11 @@ use renderer::data_config::{
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, FiggyError, RasterImage, Renderer,
     RendererDevice, RuleKind, SeriesConfig, TriangleSource, encode_png,
 };
+use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -590,7 +590,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
     // On a 3D chart the mesh draws as a surface over its height column
     // (#210), which names a vertex the mesh has like the other columns.
     let mut three_d = chart(Some(bar.clone())).config().clone();
-    three_d.set_view_3d(Some(renderer::view3d::View3d::default()));
+    three_d.set_view_3d(Some(renderer::View3d::default()));
     let mut lifted = mesh_series(MeshValueLocation::Vertices, interpolated, None);
     lifted.z_column = Some("mv".into());
     renderer
@@ -803,7 +803,7 @@ fn a_million_triangles_draw_to_the_last() {
 /// round `2^24 + 1` onto `2^24` and collapse the triangle. The three
 /// vertex columns take about 400 MB of pool, so the test is run manually:
 ///
-/// `cargo test -p figgy-renderer --features serde,cpu-twin --test tri_mesh_render -- --ignored`
+/// `cargo test -p figgy-renderer --features serde,test-internals --test tri_mesh_render -- --ignored`
 #[test]
 #[ignore = "large scale: about 400 MB of pool, run manually"]
 fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
@@ -1111,17 +1111,17 @@ fn try_picking_renderer() -> Option<Renderer> {
 }
 
 fn pick_request(x: f32, y: f32, scale: f32, max: f32) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [x, y],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [x, y],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale).round() as u32,
             height: (HEIGHT as f32 * scale).round() as u32,
         },
-        display_scale: scale,
-        max_distance_px: max,
-    }
+        scale,
+        max,
+    )
 }
 
 /// The typed data pick at canvas position `(x, y)` of chart `id` displayed
@@ -1656,17 +1656,17 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
                 3,
                 &format!("subplot ({x}, {y}) at {scale}x"),
             );
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [at.0 as f32 + 0.5, at.1 as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [at.0 as f32 + 0.5, at.1 as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (WIDTH as f32 * scale).round() as u32,
                     height: (2.0 * HEIGHT as f32 * scale).round() as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 1.0,
-            };
+                scale,
+                1.0,
+            );
             let hit = renderer
                 .pick_chart_data(id, request)
                 .unwrap()

@@ -77,8 +77,7 @@ impl FiggyChart {
     ///
     /// JS: `chart.register_font(new Uint8Array(await (await fetch(url)).arrayBuffer()))`
     pub fn register_font(&mut self, bytes: &[u8]) -> Result<Vec<String>, JsValue> {
-        let families =
-            renderer::text_render::register_font_bytes(bytes.to_vec()).map_err(js_err)?;
+        let families = renderer::register_font_bytes(bytes.to_vec()).map_err(js_err)?;
         // Text may already be on screen in the fallback font — force a
         // decoration re-raster so the registration is visible.
         Ok(families)

@@ -23,9 +23,9 @@
 //!   release never came (suspicions confirmed in #468).
 
 use figgy::FiggyChart;
-use renderer::feynman::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Color, DataRenderType, SeriesConfig};
+use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;

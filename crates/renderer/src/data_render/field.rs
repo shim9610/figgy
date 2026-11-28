@@ -24,6 +24,7 @@ pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
 );
 /// The full assembly of [`FIELD_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.full;
 
 /// Vertices per field draw. The field is **one** quad for the whole grid, not

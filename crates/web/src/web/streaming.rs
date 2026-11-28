@@ -381,6 +381,7 @@ pub(super) fn resident_admission_reason(status: renderer::ResidentAdmissionStatu
         renderer::ResidentAdmissionStatus::DeviceBufferLimitExceeded => "device_buffer_limit",
         renderer::ResidentAdmissionStatus::PoolCapacityUnavailable => "pool_capacity_unavailable",
         renderer::ResidentAdmissionStatus::MemoryBudgetExceeded => "memory_budget",
+        _ => "unknown",
     }
 }
 

@@ -20,6 +20,7 @@ pub(in crate::web) fn emit_init_progress(
     let phase = match event.phase {
         InitPhase::Started => "started",
         InitPhase::Finished => "finished",
+        _ => "unknown",
     };
     for (key, value) in [
         ("scope", event.scope),
@@ -45,6 +46,7 @@ fn failure_kind(kind: renderer::PipelineFailureKind) -> &'static str {
         renderer::PipelineFailureKind::Rejected => "rejected",
         renderer::PipelineFailureKind::DeviceLost => "device_lost",
         renderer::PipelineFailureKind::Cancelled => "cancelled",
+        _ => "unknown",
     }
 }
 
@@ -134,6 +136,7 @@ fn readiness_result(result: Result<(), renderer::ReadinessError>) -> Result<JsVa
         Err(renderer::ReadinessError::RendererDropped) => {
             Err(web_error("chart_disposed", CHART_DISPOSED))
         }
+        Err(other) => Err(web_error("readiness", other.to_string())),
     }
 }
 
@@ -239,6 +242,15 @@ pub(super) fn failure_error(failure: &renderer::PipelineFailure) -> JsValue {
     )
 }
 
+/// A readiness wait's error (#299, #315): a failed compile as
+/// [`failure_error`], any other renderer error as its coded `Error`.
+pub(super) fn readiness_error(error: renderer::FiggyError) -> JsValue {
+    match error {
+        renderer::FiggyError::PipelineFailed(failure) => failure_error(&failure),
+        other => js_err(other),
+    }
+}
+
 /// [`emit_init_progress`] for a renderer observer, which cannot return an
 /// error: the first failure is kept in `failed` and later events are not
 /// reported. The caller rejects with `failed` once the observed call
@@ -277,6 +289,7 @@ pub(in crate::web) fn shader_set_name(set: renderer::ShaderSet) -> &'static str 
     match set {
         renderer::ShaderSet::Basic => "basic",
         renderer::ShaderSet::Full => "full",
+        _ => "unknown",
     }
 }
 

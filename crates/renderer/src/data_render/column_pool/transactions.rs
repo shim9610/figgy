@@ -14,5 +14,5 @@ mod tallies;
 mod upsert;
 
 pub use guards::*;
-pub use staging::*;
+pub(crate) use staging::*;
 use tallies::*;

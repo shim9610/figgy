@@ -20,14 +20,13 @@ heights. Every column enters through `ColumnSource` like any other column.
 
 ```rust,no_run
 use renderer::{
-    Chart, ColorMap, Renderer, SeriesConfig,
+    Chart, ColorMap, Renderer, SeriesConfig, View3d,
     data_config::{
         DataRenderType, FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef,
         Shading,
     },
     default,
     layout::{ChartArea, Rect},
-    view3d::View3d,
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
@@ -271,5 +270,5 @@ There is no limit on the triangle or arrow count; the cost grows with it.
 ## Tests
 
 ```sh
-cargo test --locked -p figgy-renderer --features serde,cpu-twin --test surface_render
+cargo test --locked -p figgy-renderer --features serde,test-internals --test surface_render
 ```

@@ -61,6 +61,7 @@ pub struct ResidentAdmissionRequest<'a> {
 
 /// Why a resident resource request is or is not statically admissible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ResidentAdmissionStatus {
     /// Every declared cap admits the request. GPU allocation remains fallible.
     Admissible,
@@ -132,6 +133,7 @@ impl ResidentAdmission {
 /// One row per kind in the report, so a memory regression names the
 /// subsystem that caused it instead of a single opaque total.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[non_exhaustive]
 pub enum GpuResourceKind {
     /// The column pool's slab and defragmentation backup, its growth
     /// candidates and its upload staging, charged to the ledger as the pool
@@ -420,6 +422,7 @@ impl RetiredBytes {
     }
 }
 
+#[cfg(feature = "test-internals")]
 impl Default for GpuLedger {
     fn default() -> Self {
         Self::new()
@@ -427,7 +430,21 @@ impl Default for GpuLedger {
 }
 
 impl GpuLedger {
+    /// A fresh ledger with no budget, for the renderer's own tests
+    /// (`test-internals`, #497): a host's ledger is its
+    /// [`RendererDevice`](crate::RendererDevice)'s.
+    #[cfg(feature = "test-internals")]
     pub fn new() -> Self {
+        Self::empty()
+    }
+
+    /// A fresh ledger with no budget: the one a device bundle starts with.
+    #[cfg(not(feature = "test-internals"))]
+    pub(crate) fn new() -> Self {
+        Self::empty()
+    }
+
+    fn empty() -> Self {
         Self {
             // host-alloc: W1-d
             pending_resources: concurrent_queue::ConcurrentQueue::unbounded(),
@@ -753,10 +770,12 @@ impl TrackedBuffer {
     }
 
     /// The charged size, as accounted (not re-read from the buffer).
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn charged_bytes(&self) -> u64 {
         self.charge.charged_bytes()
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn kind(&self) -> GpuResourceKind {
         self.charge.kind()
     }
@@ -795,10 +814,12 @@ impl TrackedTexture {
         Self { texture, charge }
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn charged_bytes(&self) -> u64 {
         self.charge.charged_bytes()
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn kind(&self) -> GpuResourceKind {
         self.charge.kind()
     }
@@ -989,6 +1010,7 @@ impl GpuByteCharge {
         self.bytes
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn kind(&self) -> GpuResourceKind {
         self.kind
     }

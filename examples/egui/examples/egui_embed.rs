@@ -255,8 +255,8 @@ fn build_sine_panel(renderer: &mut Renderer, rect: Rect) -> PanelEntry {
         .with_x_title("x [rad]")
         .with_y_title("y")
         .with_legend_from(&series);
-    chart.auto_fit_x(renderer.pool(), "sine_x", 0.02).unwrap();
-    chart.auto_fit_y(renderer.pool(), "sine_y", 0.10).unwrap();
+    chart.auto_fit_x(&renderer, "sine_x", 0.02).unwrap();
+    chart.auto_fit_y(&renderer, "sine_y", 0.10).unwrap();
     // Fit the margins to the labels and titles.
     chart.fit_layout();
     let view = renderer.create_chart_view(&chart, rect).unwrap();
@@ -292,9 +292,9 @@ fn build_rc_panel(renderer: &mut Renderer, rect: Rect) -> PanelEntry {
         .with_x_title("t [s]")
         .with_y_title("V [V]")
         .with_legend_from(&series);
-    chart.auto_fit_x(renderer.pool(), "rc_t", 0.02).unwrap();
+    chart.auto_fit_x(&renderer, "rc_t", 0.02).unwrap();
     chart
-        .auto_fit_y_union(renderer.pool(), &["rc_charge", "rc_discharge"], 0.05)
+        .auto_fit_y_union(&renderer, &["rc_charge", "rc_discharge"], 0.05)
         .unwrap();
 
     // Fit the margins to the labels and titles.
@@ -330,8 +330,8 @@ fn build_xs_panel(renderer: &mut Renderer, rect: Rect) -> PanelEntry {
         .with_x_title("E [keV]")
         .with_y_title("σ [barn]")
         .with_legend_from(&series);
-    chart.auto_fit_x(renderer.pool(), "xs_e", 0.0).unwrap();
-    chart.auto_fit_y(renderer.pool(), "xs_sigma", 0.10).unwrap();
+    chart.auto_fit_x(&renderer, "xs_e", 0.0).unwrap();
+    chart.auto_fit_y(&renderer, "xs_sigma", 0.10).unwrap();
     // Fit the margins to the labels and titles.
     chart.fit_layout();
     let view = renderer.create_chart_view(&chart, rect).unwrap();

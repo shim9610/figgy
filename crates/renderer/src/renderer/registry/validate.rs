@@ -186,7 +186,7 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
     pool: &impl ColumnRegistration,
     config: &Config,
     item: &SeriesConfig,
-    mesh: &crate::tri_mesh::TriMeshSeries,
+    mesh: &crate::TriMeshSeries,
 ) -> Result<()> {
     let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
         series_id: item.series_id.clone(),
@@ -218,7 +218,7 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
         }));
     }
     let len = |id: &str| pool.column_len(id).unwrap_or(0);
-    let faces = mesh.values.at == crate::tri_mesh::MeshValueLocation::Faces;
+    let faces = mesh.values.at == crate::MeshValueLocation::Faces;
     let mut shortest = (len(&item.x_column), item.x_column.as_str());
     let values = (!faces).then(|| (len(&mesh.values.column), mesh.values.column.as_str()));
     let heights = height.map(|z| (len(z), z));

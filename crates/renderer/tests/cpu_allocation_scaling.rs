@@ -523,7 +523,7 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
     renderer.end_gpu_frame();
 
     let mut config = panel_config(320, 240);
-    config.set_polar(Some(renderer::polar::PolarOptions::default()));
+    config.set_polar(Some(renderer::PolarOptions::default()));
     let mut bar = renderer::default::default_colorbar_options();
     bar.axis.min = 0.0;
     bar.axis.max = 6.0;
@@ -843,15 +843,15 @@ fn draw_registered(renderer: &mut Renderer, id: renderer::ChartId) {
 fn centre_pick(renderer: &Renderer, id: renderer::ChartId) -> renderer::GpuPickRequest {
     let (config, panel, scale) = renderer.chart_display_config(id).unwrap();
     let area = config.data_area().unwrap().0;
-    renderer::GpuPickRequest {
-        canvas_position_px: [
+    renderer::GpuPickRequest::new(
+        [
             area.x as f32 + area.width as f32 * 0.5,
             area.y as f32 + area.height as f32 * 0.9,
         ],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: 4.0,
-    }
+        panel,
+        scale,
+        4.0,
+    )
 }
 
 /// The host interactions #442 measures on a categorical chart of `n`
@@ -1069,17 +1069,17 @@ fn labelled_step_costs(n: usize) -> [(i64, u64); 3] {
         settle_gpu(renderer);
     };
     let rect = chart.config().chart_area.0;
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [rect.width as f32 * 0.75, rect.height as f32 * 0.75],
-        display_panel_px: renderer::layout::Rect {
+    let request = renderer::GpuPickRequest::new(
+        [rect.width as f32 * 0.75, rect.height as f32 * 0.75],
+        renderer::layout::Rect {
             x: 0,
             y: 0,
             width: rect.width * 3 / 2,
             height: rect.height * 3 / 2,
         },
-        display_scale: 1.5,
-        max_distance_px: 4.0,
-    };
+        1.5,
+        4.0,
+    );
     let pick = |renderer: &mut Renderer| {
         let ticket = renderer.pick_chart_data(id, request).unwrap();
         let _ = test_gpu::block_on(ticket.resolve());

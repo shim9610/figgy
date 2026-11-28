@@ -58,7 +58,7 @@ impl<'w> WindowedRenderer<'w> {
         id: ChartId,
         canvas_position_px: [f32; 2],
         max_distance_px: f32,
-    ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<crate::gpu_pick::GpuPickTicket> {
         let (display_scale, display_panel_px) = self
             .inner
             .window_pick_placement(id)
@@ -87,7 +87,7 @@ impl<'w> WindowedRenderer<'w> {
         id: ChartId,
         canvas_position_px: [f32; 2],
         max_distance_px: f32,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<()> {
         let (display_scale, display_panel_px) = self
             .inner
             .window_pick_placement(id)
@@ -111,7 +111,7 @@ impl<'w> WindowedRenderer<'w> {
         id: ChartId,
         canvas_position_px: [f32; 2],
         max_distance_px: f32,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<()> {
         let (display_scale, display_panel_px) = self
             .inner
             .window_pick_placement(id)
@@ -772,6 +772,14 @@ fn window_target(
         sample_count: target_sample_count,
         msaa_target,
     })
+}
+
+/// The renderer's column statistics, for the fits of [`crate::Chart`]
+/// (#497), as for a [`Renderer`].
+impl AsRef<ColumnPool> for WindowedRenderer<'_> {
+    fn as_ref(&self) -> &ColumnPool {
+        self.inner.as_ref()
+    }
 }
 
 impl<'w> std::ops::Deref for WindowedRenderer<'w> {

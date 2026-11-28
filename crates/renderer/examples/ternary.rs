@@ -19,9 +19,8 @@ use gallery::Result;
 use renderer::theme::ThemeFamily;
 use renderer::{
     Anchor, Annotation, AnnotationKind, CpuTextMeasure, MeasureText, Renderer, SeriesConfig,
-    TextAlign,
+    TernaryOptions, TernaryRegionStyle, TextAlign,
     data_config::{DataLineStyleConfig, DataRenderType, SizeScale, TernarySeries},
-    ternary::{TernaryOptions, TernaryRegionStyle},
     text::RichText,
     theme::ChartKind,
 };

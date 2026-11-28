@@ -211,7 +211,7 @@ fn one_x_and_two_x_place_every_point_alike() {
 #[test]
 fn annotations_place_and_round_trip_on_a_probability_axis() {
     use renderer::AnnotationSpace;
-    use renderer::annotation::pixel_space_for_config;
+    use renderer::pixel_space_for_config;
     use renderer::{Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationKind};
     let mut r = renderer();
     let series = tail_fixture(&mut r);

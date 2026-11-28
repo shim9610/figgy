@@ -199,7 +199,7 @@ let mut cfg = SeriesConfig {
 };
 // A chart starts at a 0..1 placeholder range: fit every axis the series use
 // to the registered columns (5% padding). For one axis or another padding,
-// use `chart.auto_fit_x(renderer.pool(), "x", 0.02)` and its family.
+// use `chart.auto_fit_x(&renderer, "x", 0.02)` and its family.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
 let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
 let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
@@ -840,7 +840,7 @@ number of samples. The samples stay with the host: every call lends them through
 the call.
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::layout::Side;
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
@@ -995,8 +995,10 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   `export_bytes_blocking` return the bytes; `save_blocking` picks the format
   from the extension and `save_as_blocking` takes it explicitly. Each routes
   to the export below, so the file is exactly what that export returns.
-- A save fails with `SaveError`: the export's own error, an extension that
-  names no format, or the file write.
+- A save fails with `FiggyError`: the export's own error,
+  `UnknownExportFormat` for an extension that names no format, or
+  `WriteFailed` for the file write. `RadialRenderer`'s saves and
+  `RasterImage::save_png` return `SaveError`, with the same three cases.
 - `RadialRenderer` has the same `export_bytes`, `export_bytes_blocking` and
   `save_blocking`, with the chart and its size.
 - `Chart::sized(width, height)` starts from the documented default look with
@@ -1113,7 +1115,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
   Every message says what to do next. `theme.apply(&mut config, &mut series,
   scope)` on a bare `Config` refuses as `apply_custom_theme_to` does,
   without the draw-style check, which the renderer answers
-  (`renderer::helpers::check_theme_draw_style`).
+  (`renderer::check_theme_draw_style`).
 - **What a theme writes.** The chrome (`ChromeTheme`): the chart and plot
   fills, the draw style, the axis frame (`AxisPreset`, and `ticks: false` for
   a frame without its ticks), axis, tick-label, title and legend colours,
@@ -1518,7 +1520,7 @@ let mut cfg = SeriesConfig {
         .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
 };
 // 새 차트의 범위는 0..1 자리표시자다. 시리즈가 쓰는 모든 축을 등록된 컬럼에 맞춘다(여백 5%).
-// 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(renderer.pool(), "x", 0.02)` 계열을 쓴다.
+// 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(&renderer, "x", 0.02)` 계열을 쓴다.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
 let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
 let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
@@ -1997,7 +1999,7 @@ cargo run --locked -p figgy-renderer --example subplots -- target/subplots
 `f32`, `i32`, `i16`, `u16`, `u8`), 호출이 끝난 뒤에는 소스를 붙잡아 두지 않는다.
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::layout::Side;
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
@@ -2130,8 +2132,9 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .
   읽는다. `export_bytes`(비동기)와 `export_bytes_blocking`은 바이트를 돌려준다. `save_blocking`은
   확장자로 형식을 고르고 `save_as_blocking`은 형식을 직접 받는다. 모두 아래의 내보내기 함수를 그대로
   부르므로 파일 내용은 그 내보내기 결과와 같다.
-- 저장이 실패하면 `SaveError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자, 파일 쓰기
-  오류 중 하나다.
+- 저장이 실패하면 `FiggyError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자
+  (`UnknownExportFormat`), 파일 쓰기 오류(`WriteFailed`) 중 하나다. `RadialRenderer`의 저장과
+  `RasterImage::save_png`는 같은 세 경우를 `SaveError`로 돌려준다.
 - `RadialRenderer`에도 같은 `export_bytes`, `export_bytes_blocking`, `save_blocking`이 있고, 차트와
   크기를 받는다.
 - `Chart::sized(width, height)`는 기본 모양에 그 크기의 차트 영역을 준 차트다.
@@ -2222,7 +2225,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
 
   모든 메시지는 다음에 할 일을 알려 준다. `Config`에 바로 쓰는
   `theme.apply(&mut config, &mut series, scope)`는 `apply_custom_theme_to`처럼 거부하되 그리기
-  스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::helpers::check_theme_draw_style`).
+  스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::check_theme_draw_style`).
 - **테마가 쓰는 것.** 크롬(`ChromeTheme`)을 쓴다. 차트와 플롯 배경, 그리기 스타일, 축
   틀(`AxisPreset`, 눈금 없는 틀은 `ticks: false`), 축·눈금 라벨·제목·범례의 색과 글꼴과 크기,
   격자, 범례 상자와 안쪽 여백, 색상 막대(`ColorBarTheme`: 테두리, 두께, 길이, 간격, 눈금, 글자

@@ -47,6 +47,7 @@ pub(crate) const CONTOUR_ANCHOR_SHADER_BY_SET: crate::shader_assembly::Assembled
 );
 /// The full assembly of [`CONTOUR_ANCHOR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const CONTOUR_ANCHOR_SHADER: crate::shader_assembly::Assembled =
     CONTOUR_ANCHOR_SHADER_BY_SET.full;
 /// The assembled contour label draw module.
@@ -60,6 +61,7 @@ pub(crate) const CONTOUR_LABEL_SHADER_BY_SET: crate::shader_assembly::AssembledB
 );
 /// The full assembly of [`CONTOUR_LABEL_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const CONTOUR_LABEL_SHADER: crate::shader_assembly::Assembled =
     CONTOUR_LABEL_SHADER_BY_SET.full;
 
@@ -348,6 +350,7 @@ impl ContourLabelPipelines {
     /// the anchor pipelines: the projection reads z through the same
     /// `locate`/`grid_value` the fragment shader does (one SSoT block), so a label
     /// cannot land on a grid the lines were not drawn from.
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn new(device: &wgpu::Device, field_bgl: &wgpu::BindGroupLayout) -> Self {
         // A standalone engine has no renderer and so no pipeline cache (#478).
         Self::new_by_set(
@@ -572,6 +575,7 @@ impl ContourLabelPipelines {
     /// The label draw, compiled against one target format. Called only from the
     /// renderer's single pipeline-ensure site, so the export path picks it up for
     /// free after the submitted frame has finished using it.
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn render_pipeline(
         &self,
         device: &wgpu::Device,

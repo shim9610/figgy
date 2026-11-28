@@ -34,14 +34,14 @@ use super::nist_csv::{self, LevelRow, Levels, LineRow};
 use renderer::config::{
     AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark, Category, CategoryGroup, CategoryGroups,
 };
-use renderer::energy_levels::{
-    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelBand, LevelRole, Transition,
-    WavelengthLabels,
-};
 use renderer::format::PlainNumberFormat;
 use renderer::text::RichText;
 use renderer::theme::{ChartKind, Theme, ThemeFamily};
 use renderer::{Chart, Color, DataRenderType, SeriesConfig};
+use renderer::{
+    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Transition, WavelengthLabels,
+    energy_levels::LevelBand,
+};
 
 /// The diagrams' look: the gallery family's energy-level member.
 fn theme() -> Result<Theme> {

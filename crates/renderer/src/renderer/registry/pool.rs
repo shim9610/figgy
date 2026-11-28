@@ -159,7 +159,10 @@ impl Renderer {
     }
 
     /// Compact every live column to the start of the pool. `true` iff
-    /// anything actually moved.
+    /// anything actually moved. Test support (`test-internals`, #497): the
+    /// renderer defragments on its own after a removal.
+    #[cfg(any(test, feature = "test-internals"))]
+    #[doc(hidden)]
     pub fn defragment(&mut self) -> Result<bool> {
         let result = self.defragment_unreported();
         self.reported(result)
@@ -333,7 +336,8 @@ impl Renderer {
         if !self.pending_defrag {
             return Ok(false);
         }
-        self.defragment()
+        let result = self.defragment_unreported();
+        self.reported(result)
     }
 
     pub fn set_defrag_policy(&mut self, policy: DefragPolicy) {
@@ -369,7 +373,219 @@ impl Renderer {
             .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })
     }
 
-    pub fn is_valid_handle(&self, h: &ColumnHandle) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_valid_handle(&self, h: &ColumnHandle) -> bool {
         self.pool.is_valid_handle(h)
+    }
+}
+
+/// The renderer's column statistics, for the fits of [`crate::Chart`]
+/// (`chart.auto_fit_x(&renderer, "x", 0.05)`, #497).
+impl AsRef<ColumnPool> for Renderer {
+    fn as_ref(&self) -> &ColumnPool {
+        &self.pool
+    }
+}
+
+/// One value word of a column: the pool stores every value as 8 bytes (a
+/// scalar column's `(hi, lo)` f32 pair, an index column's `u32` lanes;
+/// `SHADER_COMMON.md` §5.14).
+const COLUMN_WORD_BYTES: u64 = 8;
+
+/// One submitted chunk of a [`Renderer::read_column_words`]: the readback
+/// buffer its words were copied into, and its map.
+struct ColumnWordsRead {
+    readback: crate::gpu_readback::GpuReadback,
+    /// Holds the readback buffer and its ledger charge until the words are
+    /// decoded.
+    _buffer: TrackedBuffer,
+}
+
+impl ColumnWordsRead {
+    /// After the map: append the chunk's words to `words`, in order.
+    fn finish_into(mut self, words: &mut Vec<[u8; 8]>) -> Result<()> {
+        self.readback
+            .finish_checked(|mapped| {
+                let (pairs, _) = mapped.as_chunks::<8>();
+                words.extend_from_slice(pairs);
+            })
+            .map_err(column_words_error)
+    }
+}
+
+/// A readback failure of [`Renderer::read_column_words`].
+fn column_words_error(error: crate::gpu_readback::ReadbackError) -> FiggyError {
+    use crate::gpu_readback::ReadbackError;
+    let reason = match error {
+        ReadbackError::Poll(error) | ReadbackError::Health(error) => return error,
+        ReadbackError::Canceled(error) => format!("map_async sender dropped: {error}"),
+        ReadbackError::Map(error) => format!("map_async: {error:?}"),
+        ReadbackError::Range(error) => format!("get_mapped_range: {error:?}"),
+    };
+    FiggyError::GpuResourceAllocationFailed {
+        resource: "column word readback",
+        reason,
+    }
+}
+
+impl Renderer {
+    /// The handle of field `field` of the record column `record_id` (#497),
+    /// to read with [`Self::read_column_words`]. `None` when no record is
+    /// registered under `record_id`, its schema has no field `field`, or
+    /// the field was not supplied.
+    pub fn record_field_handle(&self, record_id: &str, field: &str) -> Option<ColumnHandle> {
+        self.pool.record(record_id)?.field(field)
+    }
+
+    /// The index column of the triangle column `id` (#497), three `u32`
+    /// lanes per triangle in one value word each, to read with
+    /// [`Self::read_column_words`]. `None` when no triangle column is
+    /// registered under `id`.
+    pub fn triangle_indices_handle(&self, id: &str) -> Option<ColumnHandle> {
+        self.pool.triangles(id)?.indices()
+    }
+
+    /// Read back the value words at `reads` (#497): for each
+    /// `(handle, index)`, value `index` of the column `handle` names, as the
+    /// pool stores it, 8 bytes (a scalar column's `(hi, lo)` f32 pair, whose
+    /// sum is the value; a triangle index column's `u32` index in its first
+    /// four bytes). The result holds one word per read, in order.
+    ///
+    /// Only the requested words are copied out of the GPU pool, into a
+    /// readback buffer sized by the request; the values stay GPU-resident
+    /// and nothing is cached (rule 2). Every read is checked before any GPU
+    /// work: a handle issued before the pool's last layout change is
+    /// [`FiggyError::StaleHandle`], an index past the column's end
+    /// [`FiggyError::ColumnIndexOutOfRange`]. There is no cap on the number
+    /// of reads (rule 10): a request larger than the device's largest
+    /// buffer is read in several copies, one after the other. An empty
+    /// request submits nothing. On native the bundle's poll thread completes
+    /// the wait; `read_column_words_blocking` (native) polls on the calling
+    /// thread instead.
+    pub async fn read_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<Vec<[u8; 8]>> {
+        let result = async {
+            let mut words = self.column_words_for(reads)?;
+            for chunk in reads.chunks(self.column_words_per_copy()) {
+                let mut read = self.submit_column_words(chunk)?;
+                read.readback.wait().await.map_err(column_words_error)?;
+                read.finish_into(&mut words)?;
+            }
+            Ok(words)
+        }
+        .await;
+        self.reported(result)
+    }
+
+    /// [`Self::read_column_words`], polling the device on this thread until
+    /// each copy completes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_column_words_blocking(
+        &self,
+        reads: &[(ColumnHandle, usize)],
+    ) -> Result<Vec<[u8; 8]>> {
+        let result = (|| {
+            let mut words = self.column_words_for(reads)?;
+            for chunk in reads.chunks(self.column_words_per_copy()) {
+                let mut read = self.submit_column_words(chunk)?;
+                read.readback.wait_blocking().map_err(column_words_error)?;
+                read.finish_into(&mut words)?;
+            }
+            Ok(words)
+        })();
+        self.reported(result)
+    }
+
+    /// Check every read before any GPU work, and reserve the result: one
+    /// word per read, sized by the request and never by a column (rule 3).
+    fn column_words_for(&self, reads: &[(ColumnHandle, usize)]) -> Result<Vec<[u8; 8]>> {
+        self.health.check()?;
+        for &read in reads {
+            self.column_word_offset(read)?;
+        }
+        let mut words = Vec::new();
+        words.try_reserve_exact(reads.len()).map_err(|error| {
+            FiggyError::StateAllocationFailed {
+                resource: "column word readback",
+                reason: error.to_string(),
+            }
+        })?;
+        Ok(words)
+    }
+
+    /// The most words one readback buffer holds on this device.
+    fn column_words_per_copy(&self) -> usize {
+        let words = self.device.limits().max_buffer_size / COLUMN_WORD_BYTES;
+        usize::try_from(words).unwrap_or(usize::MAX).max(1)
+    }
+
+    /// The pool byte offset of value `index` of the column `handle` names,
+    /// refused as [`Self::read_column_words`] documents.
+    fn column_word_offset(&self, (handle, index): (ColumnHandle, usize)) -> Result<u64> {
+        let stale = FiggyError::StaleHandle {
+            generation: handle.generation(),
+            current: self.pool.generation(),
+        };
+        if !self.pool.is_valid_handle(&handle) {
+            return Err(stale);
+        }
+        if index >= handle.len_values() {
+            return Err(FiggyError::ColumnIndexOutOfRange {
+                index,
+                len: handle.len_values(),
+            });
+        }
+        let pool_size = self.pool.buffer().size();
+        (index as u64)
+            .checked_mul(COLUMN_WORD_BYTES)
+            .and_then(|word| handle.offset().checked_add(word))
+            .filter(|offset| {
+                offset
+                    .checked_add(COLUMN_WORD_BYTES)
+                    .is_some_and(|end| end <= pool_size)
+            })
+            // A current handle names a region of this pool; one that does
+            // not was issued by another pool.
+            .ok_or(stale)
+    }
+
+    /// Copy the words of `reads` (checked, and at most
+    /// [`Self::column_words_per_copy`]) into a readback buffer and request
+    /// its map.
+    fn submit_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<ColumnWordsRead> {
+        let size = reads.len() as u64 * COLUMN_WORD_BYTES;
+        // gpu-alloc: Readback
+        let buffer = TrackedBuffer::new(
+            &self.gpu_ledger,
+            GpuResourceKind::Readback,
+            crate::renderer::gpu_checked(&self.device, "column word readback", || {
+                self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("figgy column word readback"),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                })
+            })?,
+        );
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("figgy column word copy"),
+            });
+        for (slot, &read) in reads.iter().enumerate() {
+            encoder.copy_buffer_to_buffer(
+                self.pool.buffer(),
+                self.column_word_offset(read)?,
+                &buffer,
+                slot as u64 * COLUMN_WORD_BYTES,
+                COLUMN_WORD_BYTES,
+            );
+        }
+        self.queue.submit([encoder.finish()]);
+        let readback =
+            crate::gpu_readback::GpuReadback::map(&self.device, &self.health, &buffer, Some(size));
+        Ok(ColumnWordsRead {
+            readback,
+            _buffer: buffer,
+        })
     }
 }

@@ -38,6 +38,11 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         }
         E::Pool(pool) => alloc_error_code(pool),
         E::GpuPick(_) => "gpu_pick",
+        E::GpuExtent(_) => "gpu_extent",
+        E::Radial(radial) => return radial.code(),
+        E::PipelineFailed(_) => "pipeline_failed",
+        E::UnknownExportFormat { .. } => "unknown_export_format",
+        E::WriteFailed { .. } => "write_failed",
         E::InvalidChartArea { .. } => "invalid_chart_area",
         E::RasterWrapFailed { .. } => "raster_wrap_failed",
         E::AdapterUnavailable => "adapter_unavailable",
@@ -59,6 +64,7 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::CounterExhausted { .. } => "counter_exhausted",
         E::StaleStateToken { .. } => "stale_state_token",
         E::StaleHandle { .. } => "stale_handle",
+        E::ColumnIndexOutOfRange { .. } => "column_index_out_of_range",
         E::StalePreparedFrame { .. } => "stale_prepared_frame",
         E::Internal { .. } => "internal",
         E::GpuValidation { .. } => "gpu_validation",
@@ -116,12 +122,13 @@ impl JsErrorSource for renderer::RuleKind {
     }
 }
 
-impl JsErrorSource for renderer::radial::RadialError {
+impl JsErrorSource for renderer::RadialError {
     fn code(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            renderer::radial::RadialError::Invalid(kind) => rule_code(kind),
-            renderer::radial::RadialError::Budget { .. } => "budget_exceeded".into(),
-            renderer::radial::RadialError::Gpu(_) => "gpu_validation".into(),
+            renderer::RadialError::Invalid(kind) => rule_code(kind),
+            renderer::RadialError::Budget { .. } => "budget_exceeded".into(),
+            renderer::RadialError::Gpu(_) => "gpu_validation".into(),
+            _ => "radial_error".into(),
         }
     }
 }
@@ -168,7 +175,7 @@ single_code! {
     std::collections::TryReserveError => "allocation_failed",
     std::num::TryFromIntError => "out_of_range",
     renderer::GpuPickError => "gpu_pick",
-    renderer::gpu_extent::GpuExtentError => "gpu_extent",
+    renderer::GpuExtentError => "gpu_extent",
     wgpu::BufferAsyncError => "gpu_readback",
     wgpu::MapRangeError => "gpu_readback",
     futures_channel::oneshot::Canceled => "gpu_readback",

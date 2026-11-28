@@ -40,7 +40,6 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use renderer::data_render;
 use renderer::gpu;
 use renderer::{Renderer, RendererDevice};
 
@@ -155,7 +154,7 @@ impl Playground {
             Renderer::try_new(gpu.renderer_device(), gpu.config.format, POOL_CAPACITY)?;
         // The large-data scene uploads up to 1.6 GB; the pool grows to fit, up
         // to the device's buffer limit.
-        cartesian.set_pool_growth_policy(data_render::GrowthPolicy::OnAllocFailure);
+        cartesian.set_pool_growth_policy(renderer::GrowthPolicy::OnAllocFailure);
         if let Err(e) = cartesian.enable_gpu_picking() {
             eprintln!("[pick] GPU picking unavailable: {e}");
         }

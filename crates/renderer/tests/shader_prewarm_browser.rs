@@ -92,10 +92,8 @@ async fn real_prewarm_reuses_pipelines_and_draws_contour_labels() {
         "cached prewarm must not re-create any shader or pipeline"
     );
 
-    renderer::text_render::register_font_bytes(
-        include_bytes!("../fonts/LiberationSans-Regular.ttf").to_vec(),
-    )
-    .unwrap();
+    renderer::register_font_bytes(include_bytes!("../fonts/LiberationSans-Regular.ttf").to_vec())
+        .unwrap();
     renderer
         .add_column("x", &column(vec![0., 0.5, 1.]))
         .unwrap();

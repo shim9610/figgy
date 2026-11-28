@@ -51,6 +51,7 @@ pub enum VectorInput {
 
 impl VectorInput {
     /// Every assembled combination, so coverage can enumerate them.
+    #[cfg(any(test, feature = "test-internals"))]
     pub const ALL: [VectorInput; 4] = [
         VectorInput::Points,
         VectorInput::Grid,
@@ -86,6 +87,7 @@ pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = 
 );
 /// The full assembly of [`VECTOR_POINTS_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_POINTS_SHADER: crate::shader_assembly::Assembled =
     VECTOR_POINTS_SHADER_BY_SET.full;
 
@@ -107,6 +109,7 @@ pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 );
 /// The full assembly of [`VECTOR_GRID_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_GRID_SHADER: crate::shader_assembly::Assembled = VECTOR_GRID_SHADER_BY_SET.full;
 
 /// The assembled vector module for [`VectorInput::Path`]: the streamline
@@ -130,6 +133,7 @@ pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 );
 /// The full assembly of [`VECTOR_PATH_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled = VECTOR_PATH_SHADER_BY_SET.full;
 
 /// The assembled vector module for [`VectorInput::Points3d`]: the point
@@ -155,6 +159,7 @@ pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
 );
 /// The full assembly of [`VECTOR_POINTS_3D_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_POINTS_3D_SHADER: crate::shader_assembly::Assembled =
     VECTOR_POINTS_3D_SHADER_BY_SET.full;
 
@@ -162,6 +167,7 @@ pub const VECTOR_POINTS_3D_SHADER: crate::shader_assembly::Assembled =
 /// time. `shader_assembly`'s
 /// `every_module_is_its_fragments_concatenated` holds it to its fragment
 /// list.
+#[cfg(any(test, feature = "test-internals"))]
 pub const fn assemble(input: VectorInput) -> &'static str {
     assemble_by_set(input, crate::shader_assembly::ShaderSet::Full)
 }

@@ -46,7 +46,8 @@ pub use value_label::*;
 mod composite;
 pub use composite::*;
 // The panel draw in slot order lives with the compositor; the name stays
-// here for hosts that issue panels themselves.
+// here for the renderer's own tests.
+#[cfg(feature = "test-internals")]
 pub use crate::renderer::draw_chart_panel_columnar;
 pub mod bar_envelope;
 pub mod column_pool;
@@ -56,12 +57,16 @@ pub(crate) mod stream_field;
 mod stream_point_style_tests;
 pub mod vector;
 pub use column_pool::{
-    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, ColumnSlot,
-    ColumnStaging, ColumnStagingError, DefragPolicy, FreeRegion, GpuAllocCtx, GrowthPolicy,
-    MAX_RECORD_FIELDS, RaggedId, RaggedRef, RaggedSlot, RaggedSource, RaggedStats, RecordId,
-    RecordRef, RecordSchema, RecordSlot, RecordSource, RecordStats, TriangleId, TriangleRef,
-    TriangleSlot, TriangleSource, TriangleStats,
+    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, DefragPolicy,
+    GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource,
+    TriangleSource,
 };
+#[cfg(feature = "test-internals")]
+pub use column_pool::{
+    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TriangleRef,
+    TriangleStats,
+};
+pub(crate) use column_pool::{ColumnStaging, ColumnStagingError, RaggedId, RecordId, TriangleId};
 
 // Instance, adapter, surface, and device setup.
 

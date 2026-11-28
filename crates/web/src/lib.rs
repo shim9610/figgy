@@ -204,6 +204,8 @@ fn fit_scope_from_json(json: &str) -> Result<FitScopeJson, String> {
             renderer::FitAxis::X => axes.x = true,
             renderer::FitAxis::Y => axes.y = true,
             renderer::FitAxis::Z => axes.z = true,
+            // `axis_of` names no other axis.
+            _ => {}
         }
     }
     let linked = match scope.remove("linked") {
@@ -858,6 +860,8 @@ fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<
             "index": index,
             "distance_px": distance_px,
         }),
+        // A pick kind this wrapper does not know yet reports its kind only.
+        _ => serde_json::json!({ "kind": "unknown" }),
     };
     serde_json::to_string(&value)
 }
@@ -1006,17 +1010,14 @@ fn prepare_demo_declarations(
                 }) => contour.line.line_color,
                 // A heatmap's colour is the colourbar's colormap, not a swatch
                 // this demo could reuse; an image's colours are its data.
-                DataRenderType::TriMesh(renderer::tri_mesh::TriMeshSeries {
+                DataRenderType::TriMesh(renderer::TriMeshSeries {
                     contour: Some(contour),
                     ..
                 }) => contour.line.line_color,
                 DataRenderType::Field(renderer::data_config::FieldSeries {
                     contour: None, ..
                 })
-                | DataRenderType::TriMesh(renderer::tri_mesh::TriMeshSeries {
-                    contour: None,
-                    ..
-                })
+                | DataRenderType::TriMesh(renderer::TriMeshSeries { contour: None, .. })
                 | DataRenderType::RgbImage(_) => cycle.color(index),
                 DataRenderType::Vector(VectorSeries { style, .. }) => style.color,
                 DataRenderType::EnergyLevels(levels) => levels.style.level.color,
@@ -1356,7 +1357,7 @@ impl ShownDocument<'_> {
         let place = |item: &renderer::Annotation, config: &renderer::Config| {
             renderer::preview_annotation(
                 item,
-                renderer::annotation::pixel_space_for_config(config),
+                renderer::pixel_space_for_config(config),
                 1.0,
                 renderer::FontPolicy::for_style(&config.draw_style),
             )
@@ -1368,8 +1369,8 @@ impl ShownDocument<'_> {
     }
 
     /// The anchor space the canvas draws the annotation layer in.
-    fn annotation_space(&self) -> renderer::annotation::PixelSpace {
-        renderer::annotation::pixel_space_for_config(self.placed)
+    fn annotation_space(&self) -> renderer::PixelSpace {
+        renderer::pixel_space_for_config(self.placed)
     }
 }
 
@@ -1483,7 +1484,7 @@ fn config_layout_json(
 /// #334).
 #[cfg(any(target_arch = "wasm32", test))]
 fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) -> serde_json::Value {
-    use renderer::annotation::AnnotationGeometry as G;
+    use renderer::AnnotationGeometry as G;
     let point = |[x, y]: [f32; 2]| [x * scale, y * scale];
     let rect = |r: renderer::layout::RectF| {
         rect_f_json(renderer::layout::RectF {
@@ -1522,7 +1523,7 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
 #[cfg(any(target_arch = "wasm32", test))]
 fn radial_annotation_preview(
     item: &renderer::Annotation,
-    space: renderer::annotation::PixelSpace,
+    space: renderer::PixelSpace,
     scale: f32,
 ) -> Result<(serde_json::Value, serde_json::Value), renderer::AnnotationSkip> {
     let placed = renderer::preview_annotation(item, space, scale, renderer::FontPolicy::Standard)?;
@@ -1738,7 +1739,7 @@ mod tests {
     // band at least as tall as its block, so its first line is not clipped.
     #[test]
     fn set_chart_title_label_grows_the_band_to_hold_a_multi_line_title() {
-        use renderer::text_render::{FontPolicy, measure_rich_text};
+        use renderer::{FontPolicy, measure_rich_text};
 
         let default_band = renderer::default::default_config().chart_title.top_margin;
         let mut config = renderer::default::default_config();
@@ -1759,7 +1760,7 @@ mod tests {
     #[test]
     fn set_chart_title_label_reads_dollar_spans_as_tex() {
         use renderer::text::rich_segments_from_text;
-        use renderer::text_render::{FontPolicy, measure_rich_text};
+        use renderer::{FontPolicy, measure_rich_text};
 
         let mut config = renderer::default::default_config();
         let tex = r"$\displaystyle \sum_{i=1}^{n} \frac{x_i^2}{\sigma^2}$";
@@ -1973,12 +1974,9 @@ mod tests {
             config.apply_axis_preset(preset);
             config
         };
-        let feynman =
-            renderer::SeriesConfig::feynman("d", renderer::feynman::FeynmanSeries::default());
-        let levels = renderer::SeriesConfig::energy_levels(
-            "e",
-            renderer::energy_levels::EnergyLevelSeries::default(),
-        );
+        let feynman = renderer::SeriesConfig::feynman("d", renderer::FeynmanSeries::default());
+        let levels =
+            renderer::SeriesConfig::energy_levels("e", renderer::EnergyLevelSeries::default());
         assert_eq!(config(&[feynman]), framed(renderer::AxisPreset::Hidden));
         assert_eq!(config(&[levels]), framed(renderer::AxisPreset::Grotrian));
         assert_eq!(config(&[]), unframed());
@@ -2858,27 +2856,16 @@ mod tests {
     /// its layer in the form `active_layer` answers (#381).
     #[test]
     fn picked_point_with_nearest_json_matches_public_contract() {
-        let picked = renderer::PickedPoint {
-            source_id: None,
-            series_id: "series-a".into(),
-            point_index: 7,
-            distance_px: 0.5,
-        };
+        let picked = renderer::PickedPoint::new(None, "series-a".into(), 7, 0.5);
         let nearest = [
-            renderer::NearestDatum {
-                layer: renderer::LayerRef::Base,
-                source_id: None,
-                series_id: "series-a".into(),
-                point_index: 7,
-                distance_px: 0.5,
-            },
-            renderer::NearestDatum {
-                layer: renderer::LayerRef::Overlay(0),
-                source_id: Some("src".into()),
-                series_id: "series-b".into(),
-                point_index: 2,
-                distance_px: 12.0,
-            },
+            renderer::NearestDatum::new(renderer::LayerRef::Base, None, "series-a".into(), 7, 0.5),
+            renderer::NearestDatum::new(
+                renderer::LayerRef::Overlay(0),
+                Some("src".into()),
+                "series-b".into(),
+                2,
+                12.0,
+            ),
         ];
         let json: serde_json::Value = serde_json::from_str(
             &picked_point_with_nearest_json_string(Some(&picked), &nearest).unwrap(),
@@ -2915,13 +2902,13 @@ mod tests {
     /// carries every series' nearest datum (#381).
     #[test]
     fn a_missed_pick_json_carries_the_nearest_data() {
-        let nearest = [renderer::NearestDatum {
-            layer: renderer::LayerRef::Base,
-            source_id: Some("src".into()),
-            series_id: "series-a".into(),
-            point_index: 3,
-            distance_px: 40.0,
-        }];
+        let nearest = [renderer::NearestDatum::new(
+            renderer::LayerRef::Base,
+            Some("src".into()),
+            "series-a".into(),
+            3,
+            40.0,
+        )];
         let json: serde_json::Value =
             serde_json::from_str(&picked_point_with_nearest_json_string(None, &nearest).unwrap())
                 .unwrap();
@@ -2950,12 +2937,7 @@ mod tests {
 
     #[test]
     fn picked_point_json_matches_public_contract() {
-        let picked = renderer::PickedPoint {
-            source_id: None,
-            series_id: "series-a".into(),
-            point_index: 7,
-            distance_px: 4.0,
-        };
+        let picked = renderer::PickedPoint::new(None, "series-a".into(), 7, 4.0);
 
         let json: serde_json::Value =
             serde_json::from_str(&picked_point_json_string(&picked).unwrap()).unwrap();
@@ -3792,9 +3774,9 @@ mod tests {
     /// scale, and an item the radial raster skips reports why.
     #[test]
     fn radial_annotation_preview_scales_the_logical_placement() {
-        use renderer::annotation::{AxisSpace, PixelSpace};
         use renderer::layout::RectF;
         use renderer::{Anchor, Annotation, AnnotationKind, AnnotationSkip};
+        use renderer::{AxisSpace, PixelSpace};
         let canvas = RectF {
             x: 0.0,
             y: 0.0,
@@ -3963,8 +3945,8 @@ mod web {
         VectorSeries, WindowedRenderer,
     };
 
-    use renderer::data_render::{AllocError, GrowthPolicy};
-    use renderer::gpu_memory::GpuResourceKind;
+    use renderer::GpuResourceKind;
+    use renderer::{AllocError, GrowthPolicy};
     use renderer::{InitEvent, InitPhase};
 
     #[cfg(feature = "debug-api")]
@@ -4380,10 +4362,10 @@ mod web {
                     axis.max = 100.0;
                     axis.major_spacing = 20.0;
                 }
-                config.set_ternary(Some(renderer::ternary::TernaryOptions {}));
+                config.set_ternary(Some(renderer::TernaryOptions {}));
             }
             fn parallel(config: &mut renderer::Config) {
-                use renderer::parallel::{ParallelAxis, ParallelOptions};
+                use renderer::{ParallelAxis, ParallelOptions};
                 colorbar(config);
                 config.bottom_x.categories = Some(
                     (0..AXES)
@@ -4509,7 +4491,7 @@ mod web {
                     record: None,
                     ragged: vec![],
                     edit: |config| {
-                        config.set_view_3d(Some(renderer::view3d::View3d::default()));
+                        config.set_view_3d(Some(renderer::View3d::default()));
                     },
                     series: SeriesConfig {
                         z_column: Some("az".into()),

@@ -129,7 +129,7 @@ fn probability_paper(r: &mut Renderer, out: &Path) -> Result {
         SeriesConfig::line("weibull_fit", "fit_hours", "fit_p"),
     ];
     let mut chart = Chart::new(config);
-    chart.auto_fit_x(r.pool(), "strength", 0.08)?;
+    chart.auto_fit_x(&r, "strength", 0.08)?;
     chart.set_y_range(0.001, 0.999);
     chart.set_subplot_x_range(0, 30., 5000.);
     chart.set_subplot_y_range(0, 0.001, 0.999);

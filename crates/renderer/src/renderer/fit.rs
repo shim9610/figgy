@@ -847,11 +847,9 @@ impl Renderer {
     /// exclusive mutable renderer access before shared extent submission. On
     /// wasm it first awaits `GPUDevice.createComputePipelineAsync`; a failed
     /// warmup leaves the engine unpublished.
-    pub async fn ensure_errorbar_extent_engine(
-        &mut self,
-    ) -> std::result::Result<(), crate::gpu_extent::GpuExtentError> {
+    pub async fn ensure_errorbar_extent_engine(&mut self) -> crate::Result<()> {
         let result = self.ensure_errorbar_extent_engine_unreported().await;
-        self.reported_as(result, crate::gpu_extent::GpuExtentError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     async fn ensure_errorbar_extent_engine_unreported(
@@ -896,9 +894,7 @@ impl Renderer {
     /// [`Self::ensure_errorbar_extent_engine`], without waiting: a native
     /// device compiles the pipelines when they are created.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn ensure_errorbar_extent_engine_blocking(
-        &mut self,
-    ) -> std::result::Result<(), crate::gpu_extent::GpuExtentError> {
+    pub fn ensure_errorbar_extent_engine_blocking(&mut self) -> crate::Result<()> {
         let result = if self.errorbar_extent_engine.is_some() {
             Ok(())
         } else {
@@ -908,7 +904,7 @@ impl Renderer {
             self.pipelines
                 .ensure_category_stack_fit(&self.device, self.pipeline_cache.as_ref());
         }
-        self.reported_as(result, crate::gpu_extent::GpuExtentError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) fn finish_errorbar_extent_engine_preparation(
@@ -935,18 +931,16 @@ impl Renderer {
         value_id: &str,
         lower_id: &str,
         upper_id: &str,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuErrorbarExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuErrorbarExtentTicket> {
         for id in [value_id, lower_id, upper_id] {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
-        begin_errorbar_extent_from_pool(
+        Ok(begin_errorbar_extent_from_pool(
             prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
             &self.device,
             &self.queue,
@@ -954,7 +948,7 @@ impl Renderer {
             value_id,
             lower_id,
             upper_id,
-        )
+        )?)
     }
 
     /// Submit one x/y fit-bound reduction over the primitive rows that
@@ -964,10 +958,7 @@ impl Renderer {
         &self,
         mode: crate::gpu_extent::GpuSeriesExtentMode,
         columns: crate::gpu_extent::GpuSeriesExtentColumnIds<'_>,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuSeriesExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuSeriesExtentTicket> {
         for id in [
             Some(columns.x),
             Some(columns.y),
@@ -982,17 +973,18 @@ impl Renderer {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
-        begin_series_extent_from_pool(
+        Ok(begin_series_extent_from_pool(
             prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
             &self.device,
             &self.queue,
             &self.pool,
             mode,
             columns,
-        )
+        )?)
     }
 
     /// Begin the normalized drawable fit domain for a series. Histograms remain
@@ -1001,20 +993,17 @@ impl Renderer {
     pub fn begin_series_fit_extent(
         &self,
         series: &SeriesConfig,
-    ) -> std::result::Result<
-        Option<crate::gpu_extent::GpuSeriesExtentTicket>,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<Option<crate::gpu_extent::GpuSeriesExtentTicket>> {
         if let Err(FiggyError::ColumnNotResident { id }) = self.require_resident_series(series) {
-            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id });
+            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id }.into());
         }
-        begin_series_fit_extent_from_pool(
+        Ok(begin_series_fit_extent_from_pool(
             prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
             &self.device,
             &self.queue,
             &self.pool,
             series,
-        )
+        )?)
     }
 }
 
@@ -1219,33 +1208,28 @@ impl Renderer {
     /// `EngineNotReady` while missing): await
     /// [`Self::ensure_errorbar_extent_engine`] first.
     /// A streamed source is refused with `ColumnNotResident`.
-    pub fn begin_auto_fit_all(
-        &self,
-        id: ChartId,
-        padding: f64,
-    ) -> std::result::Result<AutoFitAllTicket, crate::gpu_extent::GpuExtentError> {
+    pub fn begin_auto_fit_all(&self, id: ChartId, padding: f64) -> crate::Result<AutoFitAllTicket> {
         let result = self.begin_auto_fit_all_unreported(id, padding);
-        self.reported_as(result, crate::gpu_extent::GpuExtentError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     fn begin_auto_fit_all_unreported(
         &self,
         id: ChartId,
         padding: f64,
-    ) -> std::result::Result<AutoFitAllTicket, crate::gpu_extent::GpuExtentError> {
+    ) -> crate::Result<AutoFitAllTicket> {
         use crate::gpu_extent::GpuExtentError;
         if !padding.is_finite() || padding < 0.0 {
-            return Err(GpuExtentError::from_figgy(FiggyError::InvalidConfig {
+            return Err(FiggyError::InvalidConfig {
                 field: "auto-fit padding",
                 kind: crate::RuleKind::FitPadding,
-            }));
+            });
         }
         let state = self
             .chart_states
             .get(&id)
-            .ok_or(FiggyError::UnknownChart { id })
-            .map_err(GpuExtentError::from_figgy)?;
-        let layer = match self.active_layer(id).map_err(GpuExtentError::from_figgy)? {
+            .ok_or(FiggyError::UnknownChart { id })?;
+        let layer = match self.active_layer(id)? {
             crate::LayerRef::Annotations => crate::LayerRef::Base,
             layer => layer,
         };
@@ -1255,8 +1239,7 @@ impl Renderer {
             self.renderer_identity,
             id,
             state,
-        )
-        .map_err(GpuExtentError::from_figgy)?;
+        )?;
         let kind = if layer_config(&state.config, layer).is_some_and(|c| c.ternary().is_some()) {
             AutoFitAllKind::Skip
         } else if state.config.parallel().is_some() {
@@ -1267,10 +1250,10 @@ impl Renderer {
         let mut series = Vec::new();
         if kind == AutoFitAllKind::Extents {
             series.try_reserve(state.series.len()).map_err(|error| {
-                GpuExtentError::from_figgy(FiggyError::StateAllocationFailed {
+                FiggyError::StateAllocationFailed {
                     resource: "auto-fit series extents",
                     reason: error.to_string(),
-                })
+                }
             })?;
             for (item, stamp) in state.series.iter().zip(&token.series) {
                 let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -2496,7 +2479,7 @@ impl LinkExitFitTicket {
 /// bars' value axis in the panel that draws them, in document logical
 /// pixels.
 struct LinkExitSpace {
-    axis: crate::annotation::AxisSpace,
+    axis: model::annotation::AxisSpace,
     plot: crate::layout::RectF,
     horizontal: bool,
 }
@@ -2965,10 +2948,7 @@ fn radial_label_cell_layer(cell: usize) -> crate::LayerRef {
 }
 
 /// The polar options of cell `cell`, to write.
-fn radial_label_cell_polar(
-    config: &mut Config,
-    cell: usize,
-) -> Option<&mut crate::polar::PolarOptions> {
+fn radial_label_cell_polar(config: &mut Config, cell: usize) -> Option<&mut crate::PolarOptions> {
     match cell {
         0 => config.polar_mut(),
         _ => config.subplots.get_mut(cell - 1)?.config.polar_mut(),

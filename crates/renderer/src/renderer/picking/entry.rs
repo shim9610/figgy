@@ -21,25 +21,26 @@ impl Renderer {
     /// enabled until the new set's pick pipelines have compiled (#363), so
     /// a host picks with [`Self::enable_gpu_picking_async`] first, as
     /// `FiggyChart` does, rather than relying on an earlier enable.
-    pub fn enable_gpu_picking(&mut self) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    pub fn enable_gpu_picking(&mut self) -> crate::Result<()> {
         let result = self.enable_gpu_picking_unreported();
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(in crate::renderer) fn enable_gpu_picking_unreported(
         &mut self,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         let mut noop = |_| {};
-        self.enable_gpu_picking_observed(&mut noop)
+        self.enable_gpu_picking_observed_unreported(&mut noop)
     }
 
     /// Enable exact GPU picking while reporting timestamp-free pipeline stages.
-    pub fn enable_gpu_picking_observed(
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn enable_gpu_picking_observed(
         &mut self,
         observer: &mut dyn FnMut(InitEvent),
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<()> {
         let result = self.enable_gpu_picking_observed_unreported(observer);
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) fn enable_gpu_picking_observed_unreported(
@@ -76,28 +77,27 @@ impl Renderer {
     /// Call it before each pick on such a renderer: after a switch to the
     /// full shaders the picker is not enabled until it runs, or until a
     /// frame enables it once the new set's pipelines have compiled.
-    pub async fn enable_gpu_picking_async(
-        &mut self,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    pub async fn enable_gpu_picking_async(&mut self) -> crate::Result<()> {
         let result = self.enable_gpu_picking_async_unreported().await;
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) async fn enable_gpu_picking_async_unreported(
         &mut self,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         let mut noop = |_| {};
-        self.enable_gpu_picking_observed_async(&mut noop).await
+        self.enable_gpu_picking_observed_async_unreported(&mut noop)
+            .await
     }
 
     pub async fn enable_gpu_picking_observed_async(
         &mut self,
         observer: &mut dyn FnMut(InitEvent),
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<()> {
         let result = self
             .enable_gpu_picking_observed_async_unreported(observer)
             .await;
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) async fn enable_gpu_picking_observed_async_unreported(
@@ -151,12 +151,9 @@ impl Renderer {
     }
 
     /// Prepare the renderer-owned picker cache for one chart.
-    pub fn prepare_gpu_picking_for_chart(
-        &mut self,
-        id: ChartId,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    pub fn prepare_gpu_picking_for_chart(&mut self, id: ChartId) -> crate::Result<()> {
         let result = self.prepare_gpu_picking_for_chart_unreported(id);
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) fn prepare_gpu_picking_for_chart_unreported(
@@ -194,11 +191,11 @@ impl Renderer {
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<()> {
         let result = self
             .compile_pick_pipelines_async_unreported(id, request)
             .await;
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -273,11 +270,11 @@ impl Renderer {
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<()> {
         let result = self
             .compile_data_pick_pipelines_async_unreported(id, request)
             .await;
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -565,8 +562,8 @@ impl Renderer {
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<crate::gpu_pick::GpuPickTicket> {
         let result = self.pick_chart_inked(id, request);
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 }

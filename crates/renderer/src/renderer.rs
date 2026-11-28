@@ -35,9 +35,10 @@ pub use series::*;
 mod window;
 pub use window::*;
 mod composite;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) use composite::DataPieces;
 pub(crate) use composite::DataSteps;
+#[cfg(feature = "test-internals")]
 pub use composite::draw_chart_panel_columnar;
 mod frame;
 pub(crate) use frame::series_panel_index;
@@ -207,8 +208,21 @@ pub struct ReadinessStatus {
     pub renderer_dropped: bool,
 }
 
+/// What [`Renderer::service_gpu_completions`] found (#497): whether
+/// submitted GPU work was still in flight when it polled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GpuCompletions {
+    /// No submission was in flight: every completion callback has run.
+    Idle,
+    /// Submissions were still in flight; their callbacks run on a later
+    /// poll.
+    Pending,
+}
+
 /// Why a [`PipelineReadiness`] wait did not end ready (#315).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReadinessError {
     /// A compile the wait covers ended other than compiled.
     Failed(PipelineFailure),
@@ -230,6 +244,7 @@ impl std::error::Error for ReadinessError {}
 
 /// Counts of background compiles, by how they stand (#299).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PipelineCounts {
     /// Pipelines scheduled.
     pub total: usize,
@@ -244,6 +259,7 @@ pub struct PipelineCounts {
 
 /// How a background compile failed (#299).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PipelineFailureKind {
     /// The browser rejected it with a `GPUPipelineError` of reason
     /// `"validation"`.
@@ -279,8 +295,9 @@ impl std::fmt::Display for PipelineFailure {
 
 impl std::error::Error for PipelineFailure {}
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RendererVisualStamp {
+pub(crate) struct RendererVisualStamp {
     revision: RenderRevision,
     font_generation: u64,
 }

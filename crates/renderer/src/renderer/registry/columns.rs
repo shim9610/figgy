@@ -302,7 +302,7 @@ impl Renderer {
     /// series.
     ///
     /// The pool side is one candidate pool
-    /// ([`ColumnPool::upsert_record`]'s and [`ColumnPool::upsert_ragged`]'s
+    /// (`ColumnPool::upsert_record`'s and `ColumnPool::upsert_ragged`'s
     /// rules apply to the records and ragged columns): `prepare_state`
     /// receives it complete, uploads in and removals out, so the chart's
     /// axes can be fitted from the new columns before anything is
@@ -614,7 +614,7 @@ impl Renderer {
     /// happen first to make one contiguous region. That relayout is not part of
     /// the batch — the pool is simply laid out differently with the same columns
     /// in it — so handles and prepared frames are re-acquired exactly as after a
-    /// [`Self::defragment`], and an active picker reports `StaleColumn` until it
+    /// defragmentation, and an active picker reports `StaleColumn` until it
     /// is prepared again.
     pub fn add_columns(&mut self, columns: &[(&str, &dyn ColumnSource)]) -> Result<()> {
         let result = self.add_columns_unreported(columns);

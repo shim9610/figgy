@@ -55,6 +55,7 @@ pub(crate) const SCATTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
 );
 /// The full assembly of [`SCATTER_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const SCATTER_SHADER: crate::shader_assembly::Assembled = SCATTER_SHADER_BY_SET.full;
 
 /// The mapped scatter pipeline over `[transform, style, style map, value

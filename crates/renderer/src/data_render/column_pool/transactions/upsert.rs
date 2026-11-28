@@ -27,7 +27,7 @@ impl ColumnPool {
     /// ([`ColumnStaging`], #311) as a failure-atomic insert or same-id
     /// replacement, exactly as [`Self::begin_upsert_column`] installs one a
     /// source writes in one call. Every value must have been written.
-    pub fn begin_upsert_staged_column<'a>(
+    pub(crate) fn begin_upsert_staged_column<'a>(
         &'a mut self,
         id: ColumnId,
         staging: ColumnStaging,
@@ -402,6 +402,7 @@ impl ColumnPool {
     /// 3. `ColumnSource::write_pairs` writes the values through the
     ///    write-only mapped view; the writer records their statistics.
     /// 4. Unmap, encode a staging→primary copy, submit.
+    #[cfg(any(test, feature = "test-internals"))]
     pub(in crate::data_render::column_pool) fn try_add_column(
         &mut self,
         id: ColumnId,
@@ -419,6 +420,7 @@ impl ColumnPool {
         )
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub(in crate::data_render::column_pool) fn try_add_hilo_column(
         &mut self,
         id: ColumnId,
@@ -436,6 +438,7 @@ impl ColumnPool {
         )
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub(in crate::data_render::column_pool) fn try_add_column_pairs(
         &mut self,
         input: ColumnInputMeta,
@@ -458,6 +461,7 @@ impl ColumnPool {
         })
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub(in crate::data_render::column_pool) fn try_add_column_pairs_with(
         &mut self,
         input: ColumnInputMeta,

@@ -19,15 +19,15 @@ use renderer::data_config::{BarOrientation, DataBarStyleConfig, LineFill, LineIn
 use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 use renderer::pick::cpu_twin::{PointColumnLookup, PointPickOptions, pick_nearest_point};
-use renderer::polar::{AngleUnit, PolarInterpolation, PolarOptions};
+use renderer::{AngleUnit, PolarInterpolation, PolarOptions};
 use renderer::{
     Chart, Color, Config, DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, FiggyError,
     HistogramSeries, OverlayLayer, RasterImage, Renderer, RendererDevice, ScatterShape,
     SeriesConfig, Subplot,
 };
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 use renderer::{GpuPickRequest, display_config_for_surface};
 
 const WIDTH: u32 = 480;
@@ -481,22 +481,17 @@ fn inner_radius_log_radius_and_below_range_samples() {
     assert!((2 * 120..2 * 260).contains(&ink), "{ink} red pixels");
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 fn pick_request(chart: &Chart, at: (f64, f64), max: f32) -> GpuPickRequest {
     let (_, panel, scale) = display_config_for_surface(chart.config(), (WIDTH, HEIGHT));
     assert_eq!(scale, 1.0);
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: max,
-    }
+    GpuPickRequest::new([at.0 as f32, at.1 as f32], panel, scale, max)
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 struct Columns(Vec<(String, Vec<f32>)>);
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl PointColumnLookup for Columns {
     fn get_f32_column(&self, id: &renderer::ColumnId) -> Option<&[f32]> {
         self.0
@@ -506,7 +501,7 @@ impl PointColumnLookup for Columns {
     }
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[test]
 fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     let mut renderer = renderer();
@@ -1035,7 +1030,7 @@ fn label_offsets_move_labels_along_spokes_and_in_the_ray_frame() {
     // above it and move with their offset.
     let chart = chart_with(0.0, [0.0, 0.0], [0.0, 15.0], true);
     let map = renderer::select::HitMap::standard_chart();
-    let measure = renderer::text_render::CpuTextMeasure::for_style(&chart.config().draw_style);
+    let measure = renderer::CpuTextMeasure::for_style(&chart.config().draw_style);
     // Probe the centre of the outermost label the renderer draws: it sits
     // above the ray, at the ink's height, and the hit map answers there.
     let geometry = chart.config().polar_geometry().unwrap();

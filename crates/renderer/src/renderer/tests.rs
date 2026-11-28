@@ -462,15 +462,21 @@ fn nonresident_queries_and_streamed_statistics_preserve_revision_contract() {
     ));
     assert!(matches!(
         renderer.begin_errorbar_extent("s", "s", "s"),
-        Err(crate::GpuExtentError::ColumnNotResident { .. })
+        Err(crate::FiggyError::GpuExtent(
+            crate::GpuExtentError::ColumnNotResident { .. }
+        ))
     ));
     assert!(matches!(
         renderer.begin_series_extent(crate::GpuSeriesExtentMode::Points, columns),
-        Err(crate::GpuExtentError::ColumnNotResident { .. })
+        Err(crate::FiggyError::GpuExtent(
+            crate::GpuExtentError::ColumnNotResident { .. }
+        ))
     ));
     assert!(matches!(
         renderer.begin_series_fit_extent(&series),
-        Err(crate::GpuExtentError::ColumnNotResident { .. })
+        Err(crate::FiggyError::GpuExtent(
+            crate::GpuExtentError::ColumnNotResident { .. }
+        ))
     ));
     // The one-call range fit refuses a streamed source too (rule 8, #297)
     // and leaves the chart as it was.
@@ -490,11 +496,15 @@ fn nonresident_queries_and_streamed_statistics_preserve_revision_contract() {
             .unwrap();
         assert!(matches!(
             guard.begin_series_fit_extent(&series),
-            Err(crate::GpuExtentError::ColumnNotResident { .. })
+            Err(crate::FiggyError::GpuExtent(
+                crate::GpuExtentError::ColumnNotResident { .. }
+            ))
         ));
         assert!(matches!(
             guard.begin_errorbar_extent("s", "s", "s"),
-            Err(crate::GpuExtentError::ColumnNotResident { .. })
+            Err(crate::FiggyError::GpuExtent(
+                crate::GpuExtentError::ColumnNotResident { .. }
+            ))
         ));
         for mode in [
             crate::GpuSeriesExtentMode::Line,
@@ -502,7 +512,9 @@ fn nonresident_queries_and_streamed_statistics_preserve_revision_contract() {
         ] {
             assert!(matches!(
                 guard.begin_series_extent(mode, columns),
-                Err(crate::GpuExtentError::ColumnNotResident { .. })
+                Err(crate::FiggyError::GpuExtent(
+                    crate::GpuExtentError::ColumnNotResident { .. }
+                ))
             ));
         }
     }
@@ -745,7 +757,9 @@ fn streamed_series_set_detaches_only_affected_picker_after_success() {
     assert!(renderer.picker.active.is_none());
     assert!(matches!(
         renderer.prepare_gpu_picking_for_chart(chart),
-        Err(crate::GpuPickError::ColumnNotResident(_))
+        Err(crate::FiggyError::GpuPick(
+            crate::GpuPickError::ColumnNotResident(_)
+        ))
     ));
     renderer
         .set_chart_series(chart, vec![state_test_line("resident", "x", "y")])
@@ -1011,7 +1025,7 @@ fn a_data_pick_compiles_only_the_kernels_its_chart_dispatches() {
             .map(|i| crate::config::Category::new(format!("c{i}"), format!("C{i}")))
             .collect(),
     );
-    radar_config.set_polar(Some(crate::polar::PolarOptions::default()));
+    radar_config.set_polar(Some(crate::PolarOptions::default()));
     let radar = renderer
         .register_chart(
             radar_config.clone(),
@@ -1506,11 +1520,11 @@ fn renderer_gpu_picker_activation_failure_is_sticky_without_retrying_creation() 
             .unwrap_err();
         assert!(matches!(
             error,
-            crate::gpu_pick::GpuPickError::DeviceLimit {
+            crate::FiggyError::GpuPick(crate::gpu_pick::GpuPickError::DeviceLimit {
                 resource: "injected picker limit",
                 requested: 17,
                 limit: 9,
-            }
+            })
         ));
     }
     assert!(events.is_empty());
@@ -5066,7 +5080,10 @@ fn renderer_begins_errorbar_extent_from_current_column_ids() {
     crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
 
     match renderer.begin_errorbar_extent("fit-value", "missing", "fit-upper") {
-        Err(crate::gpu_extent::GpuExtentError::UnknownColumn { role, id }) => {
+        Err(crate::FiggyError::GpuExtent(crate::gpu_extent::GpuExtentError::UnknownColumn {
+            role,
+            id,
+        })) => {
             assert_eq!(role, "lower error");
             assert_eq!(id, "missing");
         }
@@ -5118,14 +5135,19 @@ fn renderer_series_extent_uses_role_checked_provisional_mappings() {
             ..ids
         },
     ) {
-        Err(crate::gpu_extent::GpuExtentError::UnknownColumn { role, id }) => {
+        Err(crate::FiggyError::GpuExtent(crate::gpu_extent::GpuExtentError::UnknownColumn {
+            role,
+            id,
+        })) => {
             assert_eq!(role, "x");
             assert_eq!(id, "missing");
         }
         _ => panic!("missing x column must be reported before submission"),
     }
     match renderer.begin_series_extent(crate::gpu_extent::GpuSeriesExtentMode::PointsX, ids) {
-        Err(crate::gpu_extent::GpuExtentError::MissingSeriesColumn { role, .. }) => {
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::MissingSeriesColumn { role, .. },
+        )) => {
             assert_eq!(role, "x lower error");
         }
         _ => panic!("active x errors require role-labelled lower and upper columns"),
@@ -5647,7 +5669,7 @@ fn surface_prepare_renderer(planar: bool) -> Option<Renderer> {
     colorbar.axis.max = 1.0;
     config.colorbar = Some(colorbar);
     if !planar {
-        config.set_view_3d(Some(crate::view3d::View3d::default()));
+        config.set_view_3d(Some(crate::View3d::default()));
     }
     let line = DataLineStyleConfig::new()
         .with_line_style(LineStylePreset::Dash)
@@ -6081,7 +6103,9 @@ fn failed_extent_prewarm_leaves_engine_unpublished() {
                 y_upper: None,
             },
         ),
-        Err(crate::gpu_extent::GpuExtentError::EngineNotReady)
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::EngineNotReady
+        ))
     ));
 }
 
@@ -7319,7 +7343,7 @@ fn polar_rejects_streamlines() {
         .add_column("c", &col_f64(vec![1.0, 2.0, f64::NAN, 3.0, 4.0]))
         .unwrap();
     let mut polar = crate::default::default_config();
-    polar.set_polar(Some(crate::polar::PolarOptions::default()));
+    polar.set_polar(Some(crate::PolarOptions::default()));
     let chart = renderer.register_chart(polar, Vec::new()).unwrap();
     let before = renderer.visual_revision();
     assert!(matches!(
@@ -7447,7 +7471,7 @@ fn streamed_series_are_rejected_per_family() {
     };
     let base = basic_errorbar_chart().config().clone();
     let mut polar = base.clone();
-    polar.set_polar(Some(crate::polar::PolarOptions::default()));
+    polar.set_polar(Some(crate::PolarOptions::default()));
     // A radar is refused on its polar chart, before the polar rejection.
     let mut radar_chart = polar.clone();
     radar_chart.bottom_x.categories = Some(
@@ -7580,16 +7604,14 @@ fn streamed_series_are_rejected_per_family() {
         (
             "Feynman",
             base.clone(),
-            dataless(DataRenderType::Feynman(
-                crate::feynman::FeynmanSeries::default(),
-            )),
+            dataless(DataRenderType::Feynman(crate::FeynmanSeries::default())),
             streaming_runtime::STREAMED_FEYNMAN_REASON,
         ),
         (
             "energy levels",
             base.clone(),
             dataless(DataRenderType::EnergyLevels(
-                crate::energy_levels::EnergyLevelSeries::default(),
+                crate::EnergyLevelSeries::default(),
             )),
             streaming_runtime::STREAMED_ENERGY_LEVELS_REASON,
         ),
@@ -11228,7 +11250,7 @@ fn log_auto_fit_clamps_to_smallest_positive_uploaded_value() {
     let mut config = crate::default::default_config();
     config.left_y.scale = crate::config::AxisScale::Logarithmic;
     let mut chart = Chart::new(config);
-    chart.auto_fit_y_union(r.pool(), &["v"], 0.0).unwrap();
+    chart.auto_fit_y_union(&r, &["v"], 0.0).unwrap();
 
     let min = chart.config().left_y.min;
     let (hi, lo) = crate::data::split_f64_to_f32_pair(0.04);
@@ -11288,8 +11310,8 @@ fn auto_fit_margins_are_uniform_on_all_sides() {
     config.grid.show_minor_y = false;
     let mut chart = Chart::new(config);
     let pad = 0.05;
-    chart.auto_fit_x_union(r.pool(), &["x"], pad).unwrap();
-    chart.auto_fit_y_union(r.pool(), &["y"], pad).unwrap();
+    chart.auto_fit_x_union(&r, &["x"], pad).unwrap();
+    chart.auto_fit_y_union(&r, &["y"], pad).unwrap();
 
     let series = [SeriesConfig {
         series_id: "s".into(),
@@ -15547,11 +15569,11 @@ fn a_triangle_mesh_series_registers_after_the_model_rules() {
         )
         .unwrap();
     let mut series = state_test_scatter("mesh", None, "x", "y");
-    series.render_type = DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries {
+    series.render_type = DataRenderType::TriMesh(crate::TriMeshSeries {
         triangles: "tris".into(),
-        values: crate::tri_mesh::MeshValues {
+        values: crate::MeshValues {
             column: "cp".into(),
-            at: crate::tri_mesh::MeshValueLocation::Vertices,
+            at: crate::MeshValueLocation::Vertices,
         },
         fill: Some(crate::data_config::FieldFillConfig {
             mode: crate::data_config::FillMode::Continuous,
@@ -16528,7 +16550,9 @@ fn whole_chart_auto_fit_fits_the_union_and_reuses_unchanged_extents() {
         .unwrap();
     assert!(matches!(
         renderer.begin_auto_fit_all(chart, 0.0),
-        Err(crate::gpu_extent::GpuExtentError::EngineNotReady)
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::EngineNotReady
+        ))
     ));
     crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
 
@@ -17666,7 +17690,9 @@ fn the_stacked_fit_reduction_is_created_by_a_fit_only() {
     // A whole-chart fit asks for it before submitting anything.
     assert!(matches!(
         renderer.begin_auto_fit_all(id, 0.0),
-        Err(crate::gpu_extent::GpuExtentError::EngineNotReady)
+        Err(crate::FiggyError::GpuExtent(
+            crate::gpu_extent::GpuExtentError::EngineNotReady
+        ))
     ));
     renderer.ensure_errorbar_extent_engine_blocking().unwrap();
     assert!(renderer.pipelines.category_stack_fit.is_some());

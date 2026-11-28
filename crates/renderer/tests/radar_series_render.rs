@@ -27,13 +27,13 @@ use test_gpu::shared_device;
 
 use renderer::config::{Category, TickVisibility};
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::{GridShape, PolarInterpolation, PolarOptions};
 use renderer::{
     Anchor, Annotation, AnnotationKind, Chart, Color, Config, DataRenderType, DataSelectionsConfig,
     FiggyError, LayerRef, PickedDataRef, RadarLabels, RadarMarker, RadarPolygonSeries,
     RadarSeriesLabels, RadarSeriesStyle, RasterImage, Renderer, RendererDevice, SeriesConfig,
     Subplot,
 };
+use renderer::{GridShape, PolarInterpolation, PolarOptions};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 360;
@@ -487,7 +487,7 @@ fn a_rich_category_label_replaces_the_plain_one_on_the_angle_axis() {
     }
     // The hit map answers on the rich label's drawn box, which is taller
     // than any plain label's: it is measured as rich text at 24 px.
-    let measure = renderer::text_render::CpuTextMeasure::for_style(&rich.config().draw_style);
+    let measure = renderer::CpuTextMeasure::for_style(&rich.config().draw_style);
     let tallest = |chart: &Chart| {
         let mut tallest: Option<renderer::layout::RectF> = None;
         assert!(renderer::chrome::emit_part_of(
@@ -570,7 +570,7 @@ fn the_radius_axis_fits_the_values_and_the_angle_axis_keeps_its_categories() {
     ];
     let before = chart.config().bottom_x.clone();
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let config = chart.config();
     assert_eq!((config.left_y.min, config.left_y.max), (0.3, 0.9));
@@ -1132,13 +1132,13 @@ fn radar_value_labels_meet_no_other_label() {
                     .text
                     .iter()
                     .map(|t| {
-                        let m = renderer::text_render::measure_plain_text(
+                        let m = renderer::measure_plain_text(
                             t,
                             &face.label_font,
                             face.font_size,
                             false,
                             false,
-                            renderer::text_render::FontPolicy::Standard,
+                            renderer::FontPolicy::Standard,
                         );
                         m.width.hypot(m.ascent + m.descent)
                     })
@@ -1255,17 +1255,17 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let at = vertex(&chart, 1.0, (N - 1) as f64, values[N - 1]);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: SIDE,
             height: SIDE,
         },
-        display_scale: 1.0,
-        max_distance_px: 2.0,
-    };
+        1.0,
+        2.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart(id, request)
@@ -1357,17 +1357,17 @@ fn twenty_radar_series_draw_pick_and_highlight() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     let at = vertex(&chart, 1.0, 3.0, radius(M - 1));
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 2.0,
-    };
+        1.0,
+        2.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart(id, request)

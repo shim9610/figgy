@@ -1388,7 +1388,7 @@ fn pool_values(r: &Renderer, column: &str, indices: &[usize]) -> Vec<f64> {
     for (slot, index) in indices.iter().enumerate() {
         encoder.copy_buffer_to_buffer(
             r.pool().buffer(),
-            handle.offset + *index as u64 * 8,
+            handle.offset() + *index as u64 * 8,
             &buffer,
             slot as u64 * 8,
             8,
@@ -1467,12 +1467,7 @@ fn offset_lines_report_unshifted_values() {
             is_red(&pixel(&image, x, y)),
             "point {index} is not drawn shifted"
         );
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [x, y],
-            display_panel_px: chart.config().chart_area.0,
-            display_scale: 1.0,
-            max_distance_px: 2.0,
-        };
+        let request = renderer::GpuPickRequest::new([x, y], chart.config().chart_area.0, 1.0, 2.0);
         let hit = test_gpu::block_on(
             r.shown(id, &request)
                 .pick_chart(id, request)
@@ -1488,13 +1483,10 @@ fn offset_lines_report_unshifted_values() {
             .collect::<Vec<_>>();
         assert_eq!(values, [xs[index], ys[index]], "point {index}");
         // The unshifted place of the point is not `high`'s.
-        let unshifted = renderer::GpuPickRequest {
-            canvas_position_px: [
-                data_x_to_px(&chart, xs[index]),
-                data_y_to_px(&chart, ys[index]),
-            ],
-            ..request
-        };
+        let unshifted = request.with_canvas_position_px([
+            data_x_to_px(&chart, xs[index]),
+            data_y_to_px(&chart, ys[index]),
+        ]);
         let low = test_gpu::block_on(
             r.shown(id, &unshifted)
                 .pick_chart(id, unshifted)
@@ -1565,15 +1557,15 @@ fn forty_offset_members_draw_and_pick() {
     for k in [32, MEMBERS - 1] {
         let shift = STEP * k as f64;
         let index = 3;
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [
+        let request = renderer::GpuPickRequest::new(
+            [
                 data_x_to_px(&chart, xs[index]),
                 data_y_to_px(&chart, ys[index] + shift),
             ],
-            display_panel_px: chart.config().chart_area.0,
-            display_scale: 1.0,
-            max_distance_px: 2.0,
-        };
+            chart.config().chart_area.0,
+            1.0,
+            2.0,
+        );
         let hit = test_gpu::block_on(
             r.shown(id, &request)
                 .pick_chart(id, request)

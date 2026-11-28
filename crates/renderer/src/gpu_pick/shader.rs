@@ -177,6 +177,7 @@ impl PickShader {
 
     /// The full assembly: source and fragments
     /// (`shader_assembly::MODULES`).
+    #[cfg(any(test, feature = "test-internals"))]
     pub(crate) const fn assembled(self) -> Assembled {
         PICK_MODULES[self as usize].1.full
     }
@@ -187,6 +188,7 @@ impl PickShader {
     }
 
     /// Both assemblies (`shader_assembly::MODULES_BY_SET`).
+    #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
     pub(crate) const fn by_set(self) -> AssembledBySet {
         PICK_MODULES[self as usize].1
     }

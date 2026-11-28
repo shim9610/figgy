@@ -168,6 +168,7 @@ pub(crate) fn pop_scope_now(scope: wgpu::ErrorScopeGuard) -> Result<Option<wgpu:
 /// produce byte-identical images. Vector exports (SVG, PDF) render the whole
 /// document. A radial chart has one panel, so both scopes are the same there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ExportScope {
     Panel,
     Document,
@@ -183,6 +184,7 @@ pub enum ExportScope {
 /// - `clear` is the background, fully transparent by default. A vector
 ///   export draws it as a rectangle under everything.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ExportOptions {
     pub scope: ExportScope,
     pub scale: f32,
@@ -215,11 +217,22 @@ impl ExportOptions {
     pub fn with_clear(self, clear: crate::color::Color) -> Self {
         Self { clear, ..self }
     }
+
+    /// These options with another scope.
+    pub fn with_scope(self, scope: ExportScope) -> Self {
+        Self { scope, ..self }
+    }
+
+    /// These options at another scale.
+    pub fn with_scale(self, scale: f32) -> Self {
+        Self { scale, ..self }
+    }
 }
 
 /// The chart an export renders: a chart the caller holds, or one registered
 /// with the renderer.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub enum ExportSource<'a> {
     /// A chart and its series as the caller holds them.
     Chart {

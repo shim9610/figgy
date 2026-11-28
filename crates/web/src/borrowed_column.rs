@@ -326,11 +326,11 @@ impl HiLoColumnSource for JsF64StreamSource {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use renderer::data::split_f64_to_f32_pair;
+    use renderer::split_f64_to_f32_pair;
     use std::sync::OnceLock;
     use std::time::Duration;
 
-    use renderer::data::COLUMN_VALUE_BYTES;
+    use renderer::COLUMN_VALUE_BYTES;
     use renderer::data_render::column_pool::ALIGN;
     use renderer::gpu::{create_instance, request_adapter_blocking, request_device_blocking};
     use renderer::{AllocError, ColumnHandle, ColumnPool};
@@ -357,19 +357,25 @@ mod tests {
     ) -> Vec<u8> {
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("web borrowed column test readback"),
-            size: handle.byte_size,
+            size: handle.byte_size(),
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("web borrowed column test encoder"),
         });
-        encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset, &readback, 0, handle.byte_size);
+        encoder.copy_buffer_to_buffer(
+            pool.buffer(),
+            handle.offset(),
+            &readback,
+            0,
+            handle.byte_size(),
+        );
         let (sender, receiver) = std::sync::mpsc::channel();
         encoder.map_buffer_on_submit(
             &readback,
             wgpu::MapMode::Read,
-            0..handle.byte_size,
+            0..handle.byte_size(),
             move |result| {
                 let _ = sender.send(result);
             },
@@ -386,10 +392,10 @@ mod tests {
             .expect("borrowed column readback callback")
             .expect("borrowed column readback map");
         let mapped = readback
-            .slice(..handle.byte_size)
+            .slice(..handle.byte_size())
             .get_mapped_range()
             .expect("borrowed column readback is mapped");
-        let bytes = mapped[..handle.len_values * COLUMN_VALUE_BYTES].to_vec();
+        let bytes = mapped[..handle.len_values() * COLUMN_VALUE_BYTES].to_vec();
         drop(mapped);
         readback.unmap();
         bytes
@@ -407,14 +413,17 @@ mod tests {
     fn uploaded(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        add: impl FnOnce(&mut ColumnPool, renderer::GpuAllocCtx<'_>) -> ColumnHandle,
+        add: impl FnOnce(&mut ColumnPool, renderer::data_render::GpuAllocCtx<'_>) -> ColumnHandle,
     ) -> Uploaded {
-        let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-        let mut pool =
-            ColumnPool::new(renderer::GpuAllocCtx::new(device, queue, &ledger), ALIGN).unwrap();
+        let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
+        let mut pool = ColumnPool::new(
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
+            ALIGN,
+        )
+        .unwrap();
         let handle = add(
             &mut pool,
-            renderer::GpuAllocCtx::new(device, queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
         );
         let slot = pool.slot("column").unwrap();
         let (min, max, min_positive) = (slot.min, slot.max, slot.min_positive);
@@ -543,16 +552,19 @@ mod tests {
 
     #[test]
     fn empty_sources_are_refused_at_registration() {
-        let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
+        let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
         let empty_f32 = BorrowedF32Column::new(&[]);
         let empty_f64 = BorrowedF64Column::new(&[]);
         let Some((device, queue)) = shared_device() else {
             eprintln!("no GPU adapter; skipping borrowed upload assertions");
             return;
         };
-        let mut pool =
-            ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
-        let ctx = || renderer::GpuAllocCtx::new(&device, &queue, &ledger);
+        let mut pool = ColumnPool::new(
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
+            ALIGN,
+        )
+        .unwrap();
+        let ctx = || renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger);
         assert_eq!(
             pool.add_column("f32-scalar".into(), &empty_f32, ctx())
                 .unwrap_err(),
@@ -652,19 +664,22 @@ mod tests {
             eprintln!("no GPU adapter; skipping borrowed upload assertions");
             return;
         };
-        let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-        let mut pool =
-            ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
+        let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
+        let mut pool = ColumnPool::new(
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
+            ALIGN,
+        )
+        .unwrap();
         pool.upsert_triangles(
             "mesh",
             &renderer::TriangleSource { indices: &source },
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
         let triangles = pool.triangles("mesh").unwrap();
         assert_eq!(
             triangles.stats(),
-            renderer::TriangleStats {
+            renderer::data_render::TriangleStats {
                 triangles: 3,
                 min_index: 0,
                 max_index: u32::MAX,

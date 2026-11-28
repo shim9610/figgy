@@ -4,10 +4,10 @@
 
 use figgy::FiggyChart;
 use renderer::{
-    Color, ColorMap, Config, DataRenderType, SeriesConfig,
+    Color, ColorMap, Config, DataRenderType, MeshValueLocation, MeshValues, SeriesConfig,
+    TriMeshSeries,
     config::{DataSelectionsConfig, PickedDataRef},
     data_config::{FieldFillConfig, FillMode, Shading},
-    tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries},
 };
 use wasm_bindgen_test::*;
 
@@ -159,7 +159,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
         .set_series(&serde_json::to_string(&vec![lifted]).unwrap())
         .unwrap();
     let mut three_d: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
-    three_d.set_view_3d(Some(renderer::view3d::View3d::default()));
+    three_d.set_view_3d(Some(renderer::View3d::default()));
     three_d.right_y.min = 0.0;
     three_d.right_y.max = 6.0;
     chart

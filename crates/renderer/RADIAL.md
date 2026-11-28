@@ -20,8 +20,8 @@ and was renamed `RadialRenderer::try_new_async` in 0.19.0. The
 
 ## API overview
 
-The model types are defined in `model::radial` and can also be imported from
-`renderer::radial` and from the renderer crate root. After editing the model,
+The model types are defined in `model::radial` and are imported from the
+renderer crate root. After editing the model,
 call `prepare` again. No separate color-change command or cache invalidation
 call is needed.
 
@@ -217,7 +217,7 @@ ring. `children` is omitted from JSON when it is empty.
   ring paler.
 
 ```rust
-use renderer::radial::*;
+use renderer::{RadialChart, RadialSlice, RadialTarget};
 use renderer::Color;
 let mut chart = RadialChart::default();
 let mut ops = RadialSlice::new("Ops", 60.0, Color::from_rgb8(220, 60, 40));
@@ -394,7 +394,7 @@ slice. `slice.labels = None` inherits, and `Some(RadialLabels::None)` hides
 that slice's label.
 
 ```rust,no_run
-use renderer::radial::*;
+use renderer::{RadialChart, RadialLabelFormat, RadialSlice, RadialStyle, RadialTarget};
 use renderer::{Color, Material};
 let mut chart = RadialChart {
     slices: vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))],
@@ -754,8 +754,7 @@ skipped, without changing the document or the selection
 
 ### API 구성
 
-모델 타입은 `model::radial`에 정의하며 `renderer::radial`과 renderer crate 루트에서도
-가져올 수 있다. 모델을 편집한 뒤 `prepare`를 다시 호출하면 된다. 별도의 색 변경 명령이나
+모델 타입은 `model::radial`에 정의하며 renderer crate 루트에서 가져온다. 모델을 편집한 뒤 `prepare`를 다시 호출하면 된다. 별도의 색 변경 명령이나
 캐시 무효화 호출은 필요하지 않다.
 
 | 타입 / 메서드 | 역할 |
@@ -896,7 +895,7 @@ WASM 생성에는 `RadialRenderer::try_new_async(gpu, format).await`를 사용�
   cool slate)는 가지마다 맨 위 조각의 색을 쓰고, 바깥 고리로 갈수록 옅게 칠한다.
 
 ```rust
-use renderer::radial::*;
+use renderer::{RadialChart, RadialSlice, RadialTarget};
 use renderer::Color;
 let mut chart = RadialChart::default();
 let mut ops = RadialSlice::new("Ops", 60.0, Color::from_rgb8(220, 60, 40));
@@ -1041,7 +1040,7 @@ radius 150 px, and Matte grain cells are 1.67 px.
 `slice.labels = None`은 상속이고, `Some(RadialLabels::None)`은 그 조각의 라벨 숨기기다.
 
 ```rust,no_run
-use renderer::radial::*;
+use renderer::{RadialChart, RadialLabelFormat, RadialSlice, RadialStyle, RadialTarget};
 use renderer::{Color, Material};
 let mut chart = RadialChart {
     slices: vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))],

@@ -288,7 +288,7 @@ fn a_transform_that_needs_the_full_shaders_is_refused_on_basic_shaders() {
     probability.left_y.min = 0.05;
     probability.left_y.max = 0.95;
     let mut polar = config.clone();
-    polar.set_polar(Some(crate::polar::PolarOptions::default()));
+    polar.set_polar(Some(crate::PolarOptions::default()));
     for (name, candidate) in [("probability", &probability), ("polar", &polar)] {
         assert!(super::config_needs_full_shaders(candidate), "{name}");
         assert!(

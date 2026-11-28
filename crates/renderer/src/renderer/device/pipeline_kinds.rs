@@ -29,10 +29,7 @@ pub(in crate::renderer) fn draws_floor(rt: &crate::data_config::DataRenderType) 
 pub(in crate::renderer) fn draws_mesh_surface(rt: &crate::data_config::DataRenderType) -> bool {
     matches!(
         rt,
-        crate::data_config::DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries {
-            fill: Some(_),
-            ..
-        })
+        crate::data_config::DataRenderType::TriMesh(crate::TriMeshSeries { fill: Some(_), .. })
     )
 }
 
@@ -41,7 +38,7 @@ pub(in crate::renderer) fn draws_mesh_surface(rt: &crate::data_config::DataRende
 pub(in crate::renderer) fn draws_mesh_floor(rt: &crate::data_config::DataRenderType) -> bool {
     matches!(
         rt,
-        crate::data_config::DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries {
+        crate::data_config::DataRenderType::TriMesh(crate::TriMeshSeries {
             contour: Some(_),
             ..
         })

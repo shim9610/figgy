@@ -27,12 +27,11 @@ mod styled;
 
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Chart, Renderer, SeriesConfig,
+    AngleUnit, Chart, PolarInterpolation, PolarOptions, Renderer, SeriesConfig,
     config::Category,
     data_config::{BarGroups, CategoryBarMode, ContourLabelConfig, GridLayout, MatrixRef, Shading},
     format::{LabelFormat, PlainNumberFormat},
     line::LineStylePreset,
-    polar::{AngleUnit, PolarInterpolation, PolarOptions},
     theme::{ChartKind, Theme},
 };
 use std::{f64::consts::PI, path::Path};

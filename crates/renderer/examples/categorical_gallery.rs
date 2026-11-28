@@ -61,7 +61,7 @@ fn save(
             || (document.labels == CategoryBarLabels::Auto
                 && document.mode == CategoryBarMode::Grouped));
     let mut chart = Chart::new(config).with_area(0, 0, 900, 620);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
     let config = chart.config_mut();
     let value = if horizontal {
         &mut config.bottom_x

@@ -184,7 +184,7 @@ let columns: Vec<(&str, &dyn ColumnSource)> = values
     .collect();
 r.add_columns(&columns)?;
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 # Ok(())
 # }
 ```
@@ -370,7 +370,7 @@ let columns: Vec<(&str, &dyn ColumnSource)> = values
     .collect();
 r.add_columns(&columns)?;
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 # Ok(())
 # }
 ```

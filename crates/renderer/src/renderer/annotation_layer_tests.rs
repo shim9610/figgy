@@ -2,13 +2,12 @@
 //! order around the data and the chrome, and cache parity with fresh renders.
 use super::super::*;
 use super::{declaration, read_draw_target};
-use crate::annotation::{
-    Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationKind, AnnotationSpace, BoxStyle,
-};
+use crate::annotation::AnnotationSpace;
 use crate::config::LegendCorner;
 use crate::layout::{ChartArea, NudgeResult, RectF};
 use crate::test_gpu::BlockOn as _;
 use crate::text::RichText;
+use crate::{Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationKind, BoxStyle};
 use crate::{AnnotationSkip, LayerRef, RenderWarning, SelectionGeometry};
 
 const PANEL: Rect = Rect {

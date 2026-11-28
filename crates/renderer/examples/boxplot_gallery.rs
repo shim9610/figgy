@@ -105,7 +105,7 @@ fn save(
         (grid.show_major_x, grid.show_major_y) = (grid.show_major_y, grid.show_major_x);
     }
     if document.value_range.is_none() {
-        chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+        chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
     }
     chart.fit_layout();
     let image = r.export_rgba_blocking(

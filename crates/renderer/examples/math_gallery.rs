@@ -9,10 +9,8 @@
 //! Writes `math-gallery.png` (1200 × 1600), `math-gallery@2x.png`, and the
 //! sketch pair `math-gallery-sketch.png` and `math-gallery-sketch@2x.png`.
 use renderer::{
-    AxisPreset, Chart, Color, ExportOptions, ExportSource, NoteAlign, Renderer,
-    annotation::{Anchor, Annotation, AnnotationKind},
-    config::DrawStyle,
-    text::RichText,
+    Anchor, Annotation, AnnotationKind, AxisPreset, Chart, Color, ExportOptions, ExportSource,
+    NoteAlign, Renderer, config::DrawStyle, text::RichText,
 };
 use std::{error::Error, path::PathBuf};
 

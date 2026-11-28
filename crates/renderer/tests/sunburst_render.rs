@@ -16,8 +16,11 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{radial_renderer as renderer, save_png as save};
-use renderer::radial::*;
 use renderer::{Color, RasterImage};
+use renderer::{
+    MAX_RADIAL_SLICES, MAX_SUNBURST_DEPTH, RadialChart, RadialError, RadialKind, RadialLabelFormat,
+    RadialLabels, RadialRenderer, RadialSlice, RadialSplit, RadialStyle, RadialTarget,
+};
 use std::f32::consts::TAU;
 
 // A test may register fonts or poll the shared GPU and execute another test's

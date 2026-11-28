@@ -20,6 +20,7 @@ mod grotrian_sets;
 #[path = "../../examples/support/nist_csv.rs"]
 mod nist_csv;
 
+use renderer::MonotonicGroupRef;
 use renderer::config::{Config, append_legend_entry, series_symbol_segments};
 use renderer::data_config::{
     BarOrientation, BoxSeries, CategoryBarSeries, ContourConfig, ContourLabelConfig,
@@ -34,14 +35,13 @@ use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::monotonic::MonotonicSlices;
-use renderer::polar::{PolarInterpolation, PolarOptions};
-use renderer::renderer::MonotonicGroupRef;
 use renderer::text::RichText;
 use renderer::{
     Anchor, Annotation, AnnotationAxis, AnnotationKind, AnnotationLineStyle, ArrowStyle, CellRef,
     Chart, Color, ColorMap, ColumnSource, ExportSource, FiggyError, LayerRef, OverlayLayer,
     Renderer, ShapeStyle, Subplot, default,
 };
+use renderer::{PolarInterpolation, PolarOptions};
 
 /// Logical size of every Cartesian document; the window fits it uniformly.
 pub const DOC_W: u32 = 1100;
@@ -973,8 +973,8 @@ fn scatter(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     ];
     let _ = teal;
     let mut chart = Chart::new(base_config("Scatter and error bars", "dose", "response"));
-    chart.auto_fit_x_union(r.pool(), &["sc_x", "sc_cx"], 0.05)?;
-    chart.auto_fit_y_union(r.pool(), &["sc_y", "sc_cy"], 0.1)?;
+    chart.auto_fit_x_union(&r, &["sc_x", "sc_cx"], 0.05)?;
+    chart.auto_fit_y_union(&r, &["sc_y", "sc_cy"], 0.1)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -1013,7 +1013,7 @@ fn stem(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         }),
     )];
     let mut chart = Chart::new(base_config("Impulse response", "n", "h[n]"));
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.08)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.08)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -1283,7 +1283,7 @@ fn probability_paper(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         fit("weibull_fit", "pp_fit_hours", red),
     ];
     let mut chart = Chart::new(config);
-    chart.auto_fit_x(r.pool(), "pp_strength", 0.08)?;
+    chart.auto_fit_x(&r, "pp_strength", 0.08)?;
     chart.set_y_range(0.001, 0.999);
     chart.set_subplot_x_range(0, 30.0, 5000.0);
     chart.set_subplot_y_range(0, 0.001, 0.999);
@@ -1342,7 +1342,7 @@ fn lollipop(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         }),
     )];
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
     let mut config = chart.config().clone();
     config.annotations.items = vec![Annotation::new(AnnotationKind::ReferenceLine {
         axis: AnnotationAxis::X,
@@ -1465,7 +1465,7 @@ fn value_maps(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 10.0);
     chart.set_y_range(0.0, 10.0);
-    chart.auto_fit_colorbar_union(r.pool(), &["vm_depth1", "vm_depth2"], 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &["vm_depth1", "vm_depth2"], 0.0)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -1504,7 +1504,7 @@ fn histogram(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     )];
     let mut chart = Chart::new(base_config("Histogram of 5000 samples", "value", "count"));
     chart.set_x_range(-3.0, 3.0);
-    chart.auto_fit_y(r.pool(), "hist_counts", 0.08)?;
+    chart.auto_fit_y(&r, "hist_counts", 0.08)?;
     chart.with_axis_range_change(|c| {
         c.left_y.min = 0.0;
         c.right_y.min = 0.0;
@@ -1805,7 +1805,7 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     chart.set_x_range(0.0, 10.0);
     chart.set_y_range(0.0, 6.0);
     let speed_refs: Vec<&str> = s_ids.iter().map(String::as_str).collect();
-    chart.auto_fit_colorbar_union(r.pool(), &speed_refs, 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &speed_refs, 0.0)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -1896,7 +1896,7 @@ fn streamlines(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut chart = Chart::new(config);
     chart.set_x_range(-3.0, 3.0);
     chart.set_y_range(-2.0, 2.0);
-    chart.auto_fit_colorbar_union(r.pool(), &["sl_speed"], 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &["sl_speed"], 0.0)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -1922,8 +1922,8 @@ fn log_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.grid.minor_x_style = LineStylePreset::Dot;
     config.grid.minor_y_style = LineStylePreset::Dot;
     let mut chart = Chart::new(config);
-    chart.auto_fit_x(r.pool(), "log_e", 0.0)?;
-    chart.auto_fit_y(r.pool(), "log_sigma", 0.1)?;
+    chart.auto_fit_x(&r, "log_e", 0.0)?;
+    chart.auto_fit_y(&r, "log_sigma", 0.1)?;
     // Energies read as plain numbers (50, 60, … 100) rather than powers.
     let fitted = chart.config_mut();
     for axis in [&mut fitted.bottom_x, &mut fitted.top_x] {
@@ -1986,7 +1986,7 @@ fn category_axis(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.top_x.categories = Some(categories.into());
     config.grid.show_major_x = true;
     let mut chart = Chart::new(config);
-    chart.auto_fit_y_union(r.pool(), &["cat_budget", "cat_spent"], 0.15)?;
+    chart.auto_fit_y_union(&r, &["cat_budget", "cat_spent"], 0.15)?;
     let blue = Color::from_rgb8(31, 119, 180);
     let orange = Color::from_rgb8(255, 127, 14);
     let series = vec![
@@ -2088,7 +2088,7 @@ fn long_labels(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut chart = Chart::new(config);
     chart.set_x_range(START, START + HOURS * 3600.0);
     chart.set_y_range(0.0, 0.003);
-    chart.auto_fit_colorbar_union(r.pool(), &["ll_albedo"], 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &["ll_albedo"], 0.0)?;
     let mut config = chart.config().clone();
     // The scene shows the long `Decimal` labels (`0.00300`) that auto
     // layout switches to powers of ten; the helpers now give `Auto` (#357).
@@ -2185,8 +2185,8 @@ fn twin_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.overlays.push(overlay);
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 24.0);
-    chart.auto_fit_y(r.pool(), "day_temp", 0.1)?;
-    chart.auto_fit_overlay_y_union(r.pool(), 0, &["day_press"], 0.1)?;
+    chart.auto_fit_y(&r, "day_temp", 0.1)?;
+    chart.auto_fit_overlay_y_union(&r, 0, &["day_press"], 0.1)?;
     let series = vec![
         series(
             "temperature",
@@ -2273,7 +2273,7 @@ fn axis_units(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 399.0);
     chart.set_y_range(0.0, 32768.0);
-    chart.auto_fit_overlay_y_union(r.pool(), 0, &["au_kelvin"], 0.1)?;
+    chart.auto_fit_overlay_y_union(&r, 0, &["au_kelvin"], 0.1)?;
     let series = vec![
         series(
             "voltage",
@@ -2359,12 +2359,12 @@ fn subplots(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 24.0);
-    chart.auto_fit_y(r.pool(), "day_temp", 0.1)?;
-    chart.auto_fit_subplot_y_union(r.pool(), 0, &["day_press"], 0.1)?;
-    chart.auto_fit_subplot_x_union(r.pool(), 1, &["day_temp"], 0.05)?;
-    chart.auto_fit_subplot_y_union(r.pool(), 1, &["day_hum"], 0.1)?;
+    chart.auto_fit_y(&r, "day_temp", 0.1)?;
+    chart.auto_fit_subplot_y_union(&r, 0, &["day_press"], 0.1)?;
+    chart.auto_fit_subplot_x_union(&r, 1, &["day_temp"], 0.05)?;
+    chart.auto_fit_subplot_y_union(&r, 1, &["day_hum"], 0.1)?;
     chart.set_subplot_x_range(2, 6.0, 18.0);
-    chart.auto_fit_subplot_y_union(r.pool(), 2, &["day_press"], 0.1)?;
+    chart.auto_fit_subplot_y_union(&r, 2, &["day_press"], 0.1)?;
     chart.with_axis_range_change(|c| {
         let y = &mut c.subplots[2].config.overlays[0].y_axis;
         y.min = 30.0;
@@ -2444,8 +2444,8 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "t [s]",
         "V [V]",
     ));
-    chart.auto_fit_x(r.pool(), "ann_t", 0.02)?;
-    chart.auto_fit_y(r.pool(), "ann_v", 0.08)?;
+    chart.auto_fit_x(&r, "ann_t", 0.02)?;
+    chart.auto_fit_y(&r, "ann_v", 0.08)?;
     let (x0, x1) = (chart.config().bottom_x.min, chart.config().bottom_x.max);
     let (y0, y1) = (chart.config().left_y.min, chart.config().left_y.max);
     let red = Color::from_rgb8(200, 40, 40);
@@ -2629,7 +2629,7 @@ fn offset_spectra(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         step_x: STEP_X,
     });
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &traces, 0.04)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &traces, 0.04)?;
     let mut config = chart.config().clone();
     // A trace label at each trace's start, through the annotation layer.
     config.annotations.items = (0..TRACES)
@@ -2814,8 +2814,8 @@ pub mod big_data {
         series: &[SeriesConfig],
     ) -> Result<Config, FiggyError> {
         let mut chart = Chart::new(super::base_config(&title(points), "x", "value"));
-        chart.auto_fit_x(r.pool(), X_ID, 0.0)?;
-        chart.auto_fit_y(r.pool(), Y_ID, 0.05)?;
+        chart.auto_fit_x(&r, X_ID, 0.0)?;
+        chart.auto_fit_y(&r, Y_ID, 0.05)?;
         Ok(super::with_legend(chart.config().clone(), series))
     }
 
@@ -2909,7 +2909,7 @@ fn categorical(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     r.add_columns(&columns)?;
     let format = config.left_y.label_style.format.clone();
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
     let mut config = chart.config().clone();
     config.left_y.label_style.format = format;
     let (min, max) = (config.left_y.min, config.left_y.max);
@@ -3106,7 +3106,9 @@ fn radar(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// hosts them.
 pub mod radial {
     use renderer::Color;
-    use renderer::radial::*;
+    use renderer::{
+        RadialChart, RadialKind, RadialLabelFormat, RadialLabels, RadialSlice, RadialStyle,
+    };
 
     /// The document of radial scene `kind`.
     pub fn document(kind: super::SceneKind) -> RadialChart {
@@ -3435,7 +3437,7 @@ fn violins(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let series = vec![control_series];
     let config = with_legend(config, &series);
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.05)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.05)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: chart.config().clone(),
@@ -3501,7 +3503,7 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let series = vec![cloud];
     let config = with_legend(config, &series);
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.05)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.05)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: chart.config().clone(),
@@ -3514,7 +3516,7 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// a hardness column through the colourbar, and a dashed tie-line between
 /// two of them.
 fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
-    use renderer::ternary::TernaryOptions;
+    use renderer::TernaryOptions;
     let centres = [[70.0, 10.0, 20.0], [20.0, 65.0, 15.0], [30.0, 25.0, 45.0]];
     let n = 60;
     let mut columns = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
@@ -3634,7 +3636,7 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     bar.colormap = ColorMap::Viridis;
     config.colorbar = Some(bar);
     let mut chart = Chart::new(config);
-    chart.auto_fit_colorbar_union(r.pool(), &["tn_hv"], 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &["tn_hv"], 0.0)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -3646,7 +3648,7 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::data_config::{
         ContourConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
     };
-    use renderer::view3d::{SurfaceStyle, SurfaceWireframe, View3d};
+    use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     let (nx, ny) = (48, 40);
     let xs = linspace(-2.0, 2.0, nx);
     let ys = linspace(-2.0, 2.0, ny);
@@ -3764,8 +3766,8 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.colorbar = Some(bar);
     let mut chart = Chart::new(config);
     let column_ids: Vec<&str> = columns.iter().map(String::as_str).collect();
-    chart.auto_fit_colorbar_union(r.pool(), &column_ids, 0.0)?;
-    chart.auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.05)?;
+    chart.auto_fit_colorbar_union(&r, &column_ids, 0.0)?;
+    chart.auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.05)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -3839,8 +3841,8 @@ fn cylinder_colorbar() -> renderer::ColorBarOptions {
 /// The pressure series of the mesh scenes: the fill interpolated across the
 /// triangles, about twelve nice contour levels over the pressure range, and
 /// `surface` the look on a 3D chart.
-fn cylinder_series(surface: Option<renderer::view3d::SurfaceStyle>) -> SeriesConfig {
-    use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+fn cylinder_series(surface: Option<renderer::SurfaceStyle>) -> SeriesConfig {
+    use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
     let mut contour = ContourConfig {
         levels: vec![],
         line: line_style(Color::from_rgb8(30, 30, 30), 1.0),
@@ -3891,7 +3893,7 @@ fn tri_mesh(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     cylinder_axes(&mut config);
     config.colorbar = Some(cylinder_colorbar());
     let mut chart = Chart::new(config);
-    chart.auto_fit_colorbar_union(r.pool(), &["tm_cp"], 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &["tm_cp"], 0.0)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -3903,7 +3905,7 @@ fn tri_mesh(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// coefficient as the height and the colour of a matte, wireframed surface,
 /// its contours on the floor.
 fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
-    use renderer::view3d::{SurfaceStyle, SurfaceWireframe, View3d};
+    use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     cylinder_mesh(r)?;
     let mut pressure = cylinder_series(Some(SurfaceStyle {
         wireframe: Some(SurfaceWireframe {
@@ -3927,8 +3929,8 @@ fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.bottom_x.major_spacing = 2.0;
     config.colorbar = Some(cylinder_colorbar());
     let mut chart = Chart::new(config);
-    chart.auto_fit_colorbar_union(r.pool(), &["tm_cp"], 0.0)?;
-    chart.auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.05)?;
+    chart.auto_fit_colorbar_union(&r, &["tm_cp"], 0.0)?;
+    chart.auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.05)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -3941,10 +3943,10 @@ fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// (rule 1); the arrows are `Data`-scaled so the longest is 0.8 of the
 /// lattice spacing (`fit_scale_3d`), and the z fit covers their tips.
 fn quiver_3d(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
+    use renderer::View3d;
     use renderer::data_config::{
         VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorStyle,
     };
-    use renderer::view3d::View3d;
     const N: usize = 6;
     let tau = std::f64::consts::TAU;
     let spacing = tau / N as f64;
@@ -4036,8 +4038,8 @@ fn quiver_3d(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     bar.colormap = ColorMap::Viridis;
     config.colorbar = Some(bar);
     let mut chart = Chart::new(config);
-    chart.auto_fit_colorbar_union(r.pool(), &["q3_s"], 0.0)?;
-    chart.auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)?;
+    chart.auto_fit_colorbar_union(&r, &["q3_s"], 0.0)?;
+    chart.auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: with_legend(chart.config().clone(), &series),
@@ -4147,7 +4149,7 @@ fn waterfall(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     let series = vec![bars];
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.08)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.08)?;
     let mut config = chart.config().clone();
     let (min, max) = (0.0, config.left_y.max);
     if config.left_y.auto_ticks(min, max, 6).is_err() {
@@ -4225,7 +4227,7 @@ fn candles(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     let series = vec![candles];
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.03)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.03)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: chart.config().clone(),
@@ -4329,7 +4331,7 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     // The top left is the one empty corner of the plan.
     config.legend.corner = renderer::config::LegendCorner::TopLeft;
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.04)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.04)?;
     let mut config = chart.config().clone();
     // End the date axis half a day after the last task, short of the next
     // weekly tick, so no tick label sits on the plot's right edge.
@@ -4345,9 +4347,9 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// lattice of flat-topped hexagons (the renderer never bins, rule 1) and
 /// registers the counts as a hexagonal grid, coloured through the colourbar.
 fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
+    use renderer::PolarOptions;
     use renderer::config::Category;
     use renderer::data_config::{BarGroups, CategoryBarMode, CategoryBarStyle};
-    use renderer::polar::PolarOptions;
     const DIRECTIONS: [&str; 16] = [
         "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
         "NW", "NNW",
@@ -4418,7 +4420,7 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }));
     let config = with_legend(config, &series);
     let mut chart = Chart::new(config);
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.05)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.05)?;
     Ok(CartesianScene {
         monotonic: Vec::new(),
         config: chart.config().clone(),
@@ -4607,7 +4609,7 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }];
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 100.0);
-    chart.auto_fit_y(r.pool(), "brk_lin", 0.1)?;
+    chart.auto_fit_y(&r, "brk_lin", 0.1)?;
     chart.set_subplot_x_range(0, 0.0, 100.0);
     chart.with_axis_range_change(|c| {
         // Each piece keeps the axis' own spacing: one fine enough for the
@@ -4663,7 +4665,7 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// colourbar.
 fn parallel(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::config::{Category, TickVisibility};
-    use renderer::parallel::{ParallelAxis, ParallelOptions};
+    use renderer::{ParallelAxis, ParallelOptions};
     // (centre, spread) per measurement, per species.
     let species: [[(f64, f64); 4]; 3] = [
         [(5.0, 0.35), (3.4, 0.38), (1.5, 0.17), (0.25, 0.1)],
@@ -4910,11 +4912,11 @@ fn grotrian_scene(
 fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use ParticleLine::{ChargedBoson, Fermion, Gluon, Photon, Scalar};
     use VertexRole::{Incoming, Internal, Outgoing};
-    use renderer::feynman::{
+    use renderer::{Anchor, Annotation, AnnotationKind};
+    use renderer::{
         FeynmanSeries, FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator,
         VertexRole,
     };
-    use renderer::{Anchor, Annotation, AnnotationKind};
     let ink = Color::from_rgb8(40, 44, 60);
     // Labels at the size of the text they sit beside in a paper: larger
     // than tick labels.
@@ -5082,7 +5084,7 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 
 fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, Category, CategoryGroup};
-    use renderer::energy_levels::{
+    use renderer::{
         EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, LevelView, Transition,
     };
     let ink = Color::from_rgb8(70, 76, 90);
@@ -5203,7 +5205,7 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     series.style.transition.color = Color::from_rgb8(214, 120, 20);
     // The wavelengths labelled to one decimal, the unit once in a note
     // (#258).
-    series.style.wavelength_labels = Some(renderer::energy_levels::WavelengthLabels {
+    series.style.wavelength_labels = Some(renderer::WavelengthLabels {
         format: renderer::format::PlainNumberFormat {
             decimals: Some(1),
             trim_zeros: false,
@@ -5405,7 +5407,7 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// 2° and 60 range gates of 2.5 km, the host's synthetic storm (a squall
 /// line and two cells), no echo left as NaN.
 fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
-    use renderer::polar::PolarOptions;
+    use renderer::PolarOptions;
     const AZIMUTHS: usize = 180;
     const GATES: usize = 60;
     let ids: Vec<String> = (0..AZIMUTHS).map(|a| format!("radar_z{a}")).collect();

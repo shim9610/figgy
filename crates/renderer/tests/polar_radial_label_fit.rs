@@ -14,11 +14,11 @@ mod harness;
 mod test_gpu;
 
 use harness::{flat_style, measure};
+use renderer::PolarOptions;
 use renderer::config::Category;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
 use renderer::format::LabelFormat;
 use renderer::layout::{Element, RectF, Side};
-use renderer::polar::PolarOptions;
 use renderer::sink::Parts;
 use renderer::{
     CategoryBarSeries, Chart, Color, Config, DataRenderType, FiggyError, RasterImage, Renderer,
