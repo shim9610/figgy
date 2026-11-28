@@ -430,6 +430,7 @@ impl GpuPickDrawStyle {
                 marker: PICK_MARKER_STAR,
                 line: PICK_LINE_PRECISE,
             },
+            _ => Self::PRECISE,
         }
     }
 }

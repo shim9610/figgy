@@ -2,6 +2,7 @@ use crate::config::{AxisOptions, AxisScale, Config, LabelStyle};
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LabelFormat {
     /// Plain decimal: `1234.56`, `0.003`, `1000`, `10`.
     Decimal,

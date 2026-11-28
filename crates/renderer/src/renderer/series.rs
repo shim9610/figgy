@@ -84,6 +84,7 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_) => None,
+        _ => None,
     }
 }
 
@@ -125,6 +126,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         // Arrowheads are not markers either; they are drawn along the line
         // by the vector glyph (`DataRenderType::streamlines`).
         | DataRenderType::Streamlines(_) => None,
+        _ => None,
     }
 }
 
@@ -177,6 +179,7 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -218,6 +221,7 @@ pub(super) fn extract_field_fill(
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -256,6 +260,7 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -287,6 +292,7 @@ pub(super) fn extract_vector(
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -632,6 +638,13 @@ pub(super) fn series_draw_info_from_pool(
                 }
             }
         }
+        // A kind this renderer does not know draws nothing.
+        _ => SeriesDrawInfo {
+            drawn_count: 0,
+            cols: None,
+            rows: None,
+            truncated: false,
+        },
     }
 }
 
@@ -665,6 +678,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -697,6 +711,7 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -719,6 +734,7 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -741,6 +757,7 @@ pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 

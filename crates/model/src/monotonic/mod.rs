@@ -124,6 +124,7 @@ pub enum MappingChange {
 
 /// Why a monotonic call failed.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum MonotonicError {
     /// The envelope was built for another mapping and holds no data to
     /// rebuild from: the call needs the source.

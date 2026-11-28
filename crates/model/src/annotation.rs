@@ -152,6 +152,7 @@ pub struct ShapeStyle {
 /// The geometry and content of one annotation.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AnnotationKind {
     /// A line across the whole plot area at `value` on `axis`: a vertical
     /// line for `X`, a horizontal line for `Y`. Drawn on the overlay. The

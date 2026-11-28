@@ -214,6 +214,7 @@ impl GpuSeriesFitMode {
                 // The paired mode answered these above; it is their mode.
                 return GpuSeriesExtentMode::from_render_type(render_type).map(Self::Paired);
             }
+            _ => return None,
         };
         let mode = match (&matrix.grid_layout, samples) {
             (GridLayout::Edges, false) => GpuFieldExtentMode::EdgesCells,
@@ -298,6 +299,7 @@ impl GpuSeriesExtentMode {
             | DataRenderType::Feynman(_)
             | DataRenderType::Field(_)
             | DataRenderType::RgbImage(_) => None,
+            _ => None,
         }
     }
 

@@ -33,6 +33,7 @@ const fn rgb8(r: u8, g: u8, b: u8) -> Color {
 /// need a ramp figgy does not ship.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ColorMap {
     /// Perceptually uniform blue→green→yellow. The safe default for unsigned
     /// magnitudes.

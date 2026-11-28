@@ -240,6 +240,10 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
             field: "overlays",
             kind: crate::RuleKind::NoFeasibleLayout,
         }),
+        Err(_) => Err(FiggyError::InvalidConfig {
+            field: "overlays",
+            kind: crate::RuleKind::NoFeasibleLayout,
+        }),
     }
 }
 

@@ -491,6 +491,8 @@ fn skip_reason(
                 AnnotationSkip::OutOfRange
             }
         }
+        // A kind this renderer does not know has no place to draw.
+        _ => AnnotationSkip::OutOfRange,
     }
 }
 
@@ -732,6 +734,7 @@ fn place_item(
         AnnotationKind::Arrow { text, .. } => {
             text.as_ref().and_then(|t| measure(t, 0.0, scale, policy))
         }
+        _ => None,
     };
     let text_size = measured.map(|m| m.size);
     if geometry(&item.kind, &space, text_size).is_none() {

@@ -116,6 +116,7 @@ pub(super) fn is_stream_heatmap(rt: &DataRenderType) -> bool {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => false,
+        _ => false,
     }
 }
 
@@ -888,6 +889,11 @@ fn stream_draw_phases(
         DataRenderType::Field(crate::data_config::FieldSeries {
             contour: Some(_), ..
         }) => Ok(&[]),
+        _ => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: crate::RuleKind::StreamDrawCursorField,
+        }
+        .into()),
     }
 }
 

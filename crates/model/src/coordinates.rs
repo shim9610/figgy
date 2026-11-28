@@ -13,6 +13,7 @@ use crate::view3d::View3d;
 
 /// The coordinate system of a [`Config`](crate::config::Config).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum Coordinates {
     /// The rectangular chart: `bottom_x` / `top_x` across, `left_y` /
     /// `right_y` up.

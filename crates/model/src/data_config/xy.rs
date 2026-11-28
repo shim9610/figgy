@@ -458,6 +458,7 @@ pub struct DataErrorBarStyleConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ScatterShape {
     Circle,
     Square,

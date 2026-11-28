@@ -232,6 +232,7 @@ pub fn is_delimiter(c: char) -> bool {
 
 /// Why a segment tree is malformed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MathErrorKind {
     /// A node id equal to an earlier node's in the cell.
     DuplicateId,

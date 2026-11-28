@@ -101,6 +101,7 @@ pub enum ErrorRef {
     derive(serde::Deserialize),
     serde(from = "WireRenderType")
 )]
+#[non_exhaustive]
 pub enum DataRenderType {
     /// Markers, a line and error bars over the series' x and y columns, in
     /// any combination [`XySeries::validate`] accepts.

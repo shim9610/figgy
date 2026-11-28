@@ -48,6 +48,7 @@ pub enum Side {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum LayoutError {
     OverflowHorizontal {
         required: f32,

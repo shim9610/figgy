@@ -186,6 +186,7 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
             // Never streamed either; its colours are its data.
             | DataRenderType::RgbImage(_)
             | DataRenderType::Field(crate::data_config::FieldSeries { fill: None, .. }) => false,
+            _ => false,
         })
             || match (&left.colorbar, &right.colorbar) {
                 (Some(a), Some(b)) => a.axis.min == b.axis.min

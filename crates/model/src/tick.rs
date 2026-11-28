@@ -19,6 +19,7 @@ pub struct TickPlan {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TickError {
     InvalidRange,
     NonPositiveLog,

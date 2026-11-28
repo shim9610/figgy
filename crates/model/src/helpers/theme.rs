@@ -613,6 +613,7 @@ impl Default for RadialTheme {
 
 /// Why a theme was not applied. Nothing is changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ThemeError {
     /// A chart in scope is of another kind than a custom theme is made
     /// for ([`Theme::apply`]); a family fits every kind.

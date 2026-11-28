@@ -248,6 +248,8 @@ pub fn shape_id(shape: &ScatterShape) -> u32 {
         ScatterShape::HexagonFilled => 23,
         ScatterShape::OctagonFilled => 24,
         ScatterShape::StarFilled => 25,
+        // A shape this renderer does not know draws as a circle.
+        _ => 0,
     }
 }
 

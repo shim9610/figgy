@@ -244,6 +244,7 @@ impl ConstellationOptions {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "mode", rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DrawStyle {
     Precise,
     Sketch(SketchOptions),

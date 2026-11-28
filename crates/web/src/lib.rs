@@ -994,6 +994,7 @@ fn prepare_demo_declarations(
                     .map(|s| s.point_color)
                     .or(line.as_ref().map(|l| l.line_color))
                     .unwrap_or_else(|| cycle.color(index)),
+                _ => cycle.color(index),
             },
             None => cycle.color(next_color_seq),
         };

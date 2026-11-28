@@ -2164,6 +2164,7 @@ fn ordered_stream_draw_matches_resident_pixels_across_chunk_boundaries() {
                     | DataRenderType::MonotonicLine(_)
                     | DataRenderType::Streamlines(_)
                     | DataRenderType::Vector(_) => {}
+                    _ => {}
                 }
             }
             let resident_id = r.register_chart(chart.config().clone(), resident).unwrap();

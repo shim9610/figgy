@@ -581,6 +581,7 @@ fn extract_line(rt: &DataRenderType) -> Option<&DataLineStyleConfig> {
         // A monotonic series' rows are its envelope, not its samples: its
         // GPU pick is held to the paint by `monotonic_render` (#271).
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -607,6 +608,7 @@ fn extract_scatter(rt: &DataRenderType) -> Option<&DataScatterStyleConfig> {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -863,6 +865,7 @@ impl DrawnStyle {
             DrawStyle::Sketch(_) => DrawnKind::Sketch,
             DrawStyle::Milkyway(_) => DrawnKind::Milkyway,
             DrawStyle::Constellation(_) => DrawnKind::Constellation,
+            _ => DrawnKind::Precise,
         };
         Self {
             kind,

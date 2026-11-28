@@ -137,6 +137,7 @@ pub(crate) fn style_variant(style: &DrawStyle) -> Option<&'static StyleVariant> 
         DrawStyle::Sketch(_) => Some(&SKETCH_VARIANT),
         DrawStyle::Milkyway(_) => Some(&MILKYWAY_VARIANT),
         DrawStyle::Constellation(_) => Some(&CONSTELLATION_VARIANT),
+        _ => None,
     }
 }
 
@@ -1039,6 +1040,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,
+        _ => false,
     }
 }
 
