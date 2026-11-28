@@ -131,33 +131,35 @@ impl ColumnPool {
         Ok(self.checked_allocation_epoch_successor()?)
     }
 
-    /// Insert or replace the record `id` (failure-atomic).
-    ///
-    /// The schema is checked by name (an unknown, repeated or missing
-    /// required field is an error), every field must have the same non-zero
-    /// length, and a record holds at most [`MAX_RECORD_FIELDS`] fields. The
-    /// fields upload as one batch transaction ([`Self::begin_add_columns`]):
-    /// one region, one staging buffer, one copy; the write observer measures
-    /// the `RecordStats` on the way. A replacement uploads the new fields
-    /// while the old ones are still live, so it needs room for both — the
-    /// batch's own ladder (first fit, then compaction and growth as the
-    /// policies allow) provides it — and frees the old fields when it
-    /// publishes. A failure leaves the previous record, its fields and the
-    /// allocator exactly as they were, apart from a relayout the batch needed
-    /// first, as for [`Self::add_columns`].
-    ///
-    /// Errors are [`crate::FiggyError::InvalidSeriesConfig`] naming `id` for
-    /// a source the record rules reject, and [`crate::FiggyError::Pool`] for
-    /// allocation failures.
-    pub fn upsert_record(
-        &mut self,
-        id: impl Into<RecordId>,
-        source: &RecordSource<'_>,
-        ctx: GpuAllocCtx<'_>,
-    ) -> crate::Result<RecordId> {
-        let id = id.into();
-        self.upsert_record_with(id.clone(), source, ctx, |_, _| Ok(()))?;
-        Ok(id)
+    test_internals_pub! {
+        /// Insert or replace the record `id` (failure-atomic).
+        ///
+        /// The schema is checked by name (an unknown, repeated or missing
+        /// required field is an error), every field must have the same non-zero
+        /// length, and a record holds at most [`MAX_RECORD_FIELDS`] fields. The
+        /// fields upload as one batch transaction ([`Self::begin_add_columns`]):
+        /// one region, one staging buffer, one copy; the write observer measures
+        /// the `RecordStats` on the way. A replacement uploads the new fields
+        /// while the old ones are still live, so it needs room for both — the
+        /// batch's own ladder (first fit, then compaction and growth as the
+        /// policies allow) provides it — and frees the old fields when it
+        /// publishes. A failure leaves the previous record, its fields and the
+        /// allocator exactly as they were, apart from a relayout the batch needed
+        /// first, as for [`Self::add_columns`].
+        ///
+        /// Errors are [`crate::FiggyError::InvalidSeriesConfig`] naming `id` for
+        /// a source the record rules reject, and [`crate::FiggyError::Pool`] for
+        /// allocation failures.
+        test fn upsert_record(
+            &mut self,
+            id: impl Into<RecordId>,
+            source: &RecordSource<'_>,
+            ctx: GpuAllocCtx<'_>,
+        ) -> crate::Result<RecordId> {
+            let id = id.into();
+            self.upsert_record_with(id.clone(), source, ctx, |_, _| Ok(()))?;
+            Ok(id)
+        }
     }
 
     /// [`Self::upsert_record`], with `prepare(pool, relocated)` run against
@@ -257,24 +259,26 @@ impl ColumnPool {
         Ok(value)
     }
 
-    /// Insert or replace the ragged column `id` (failure-atomic).
-    ///
-    /// The values and the offsets upload as one batch transaction; the write
-    /// observer measures the `RaggedStats` and checks the offsets in the
-    /// same pass: they start at 0, are finite integers, never decrease and
-    /// end at `values.len()`. An offsets column that fails a check is
-    /// rejected and the batch is abandoned before anything is published. A
-    /// replacement needs room for the new members while the old ones are
-    /// live, as [`Self::upsert_record`] describes.
-    pub fn upsert_ragged(
-        &mut self,
-        id: impl Into<RaggedId>,
-        source: &RaggedSource<'_>,
-        ctx: GpuAllocCtx<'_>,
-    ) -> crate::Result<RaggedId> {
-        let id = id.into();
-        self.upsert_ragged_with(id.clone(), source, ctx, |_, _| Ok(()))?;
-        Ok(id)
+    test_internals_pub! {
+        /// Insert or replace the ragged column `id` (failure-atomic).
+        ///
+        /// The values and the offsets upload as one batch transaction; the write
+        /// observer measures the `RaggedStats` and checks the offsets in the
+        /// same pass: they start at 0, are finite integers, never decrease and
+        /// end at `values.len()`. An offsets column that fails a check is
+        /// rejected and the batch is abandoned before anything is published. A
+        /// replacement needs room for the new members while the old ones are
+        /// live, as [`Self::upsert_record`] describes.
+        test fn upsert_ragged(
+            &mut self,
+            id: impl Into<RaggedId>,
+            source: &RaggedSource<'_>,
+            ctx: GpuAllocCtx<'_>,
+        ) -> crate::Result<RaggedId> {
+            let id = id.into();
+            self.upsert_ragged_with(id.clone(), source, ctx, |_, _| Ok(()))?;
+            Ok(id)
+        }
     }
 
     /// [`Self::upsert_ragged`] with a `prepare` step, as
@@ -355,10 +359,12 @@ impl ColumnPool {
         Ok(value)
     }
 
-    /// Delete the record `id` and free its member columns. `false` when no
-    /// such record is resident.
-    pub fn remove_record(&mut self, id: &str) -> crate::Result<bool> {
-        Ok(self.remove_record_with(id, |_| Ok(()))?.is_some())
+    test_internals_pub! {
+        /// Delete the record `id` and free its member columns. `false` when no
+        /// such record is resident.
+        test fn remove_record(&mut self, id: &str) -> crate::Result<bool> {
+            Ok(self.remove_record_with(id, |_| Ok(()))?.is_some())
+        }
     }
 
     /// [`Self::remove_record`] with `prepare` run against the provisional
@@ -386,10 +392,12 @@ impl ColumnPool {
         Ok(Some(value))
     }
 
-    /// Delete the ragged column `id` and free its two member columns.
-    /// `false` when no such ragged column is resident.
-    pub fn remove_ragged(&mut self, id: &str) -> crate::Result<bool> {
-        Ok(self.remove_ragged_with(id, |_| Ok(()))?.is_some())
+    test_internals_pub! {
+        /// Delete the ragged column `id` and free its two member columns.
+        /// `false` when no such ragged column is resident.
+        test fn remove_ragged(&mut self, id: &str) -> crate::Result<bool> {
+            Ok(self.remove_ragged_with(id, |_| Ok(()))?.is_some())
+        }
     }
 
     /// [`Self::remove_ragged`] with a `prepare` step, as
@@ -410,26 +418,28 @@ impl ColumnPool {
         Ok(Some(value))
     }
 
-    /// Insert or replace the triangle index column `id` (failure-atomic,
-    /// #210).
-    ///
-    /// The indices upload as one member column stored as `u32` lanes
-    /// (SHADER_COMMON.md §5.14); the write observer checks them in the same
-    /// pass and measures the `TriangleStats`. The source must write every
-    /// index once, in row order, each a finite integer in `0..=u32::MAX`,
-    /// and hold a non-zero multiple of 3 indices; anything else is rejected
-    /// before anything is published. A replacement needs room for the new
-    /// member while the old one is live, as [`Self::upsert_record`]
-    /// describes.
-    pub fn upsert_triangles(
-        &mut self,
-        id: impl Into<TriangleId>,
-        source: &TriangleSource<'_>,
-        ctx: GpuAllocCtx<'_>,
-    ) -> crate::Result<TriangleId> {
-        let id = id.into();
-        self.upsert_triangles_with(id.clone(), source, ctx, |_, _| Ok(()))?;
-        Ok(id)
+    test_internals_pub! {
+        /// Insert or replace the triangle index column `id` (failure-atomic,
+        /// #210).
+        ///
+        /// The indices upload as one member column stored as `u32` lanes
+        /// (SHADER_COMMON.md §5.14); the write observer checks them in the same
+        /// pass and measures the `TriangleStats`. The source must write every
+        /// index once, in row order, each a finite integer in `0..=u32::MAX`,
+        /// and hold a non-zero multiple of 3 indices; anything else is rejected
+        /// before anything is published. A replacement needs room for the new
+        /// member while the old one is live, as [`Self::upsert_record`]
+        /// describes.
+        test fn upsert_triangles(
+            &mut self,
+            id: impl Into<TriangleId>,
+            source: &TriangleSource<'_>,
+            ctx: GpuAllocCtx<'_>,
+        ) -> crate::Result<TriangleId> {
+            let id = id.into();
+            self.upsert_triangles_with(id.clone(), source, ctx, |_, _| Ok(()))?;
+            Ok(id)
+        }
     }
 
     /// [`Self::upsert_triangles`] with a `prepare` step, as
@@ -538,10 +548,12 @@ impl ColumnPool {
         Ok(value)
     }
 
-    /// Delete the triangle index column `id` and free its member column.
-    /// `false` when no such column is resident.
-    pub fn remove_triangles(&mut self, id: &str) -> crate::Result<bool> {
-        Ok(self.remove_triangles_with(id, |_| Ok(()))?.is_some())
+    test_internals_pub! {
+        /// Delete the triangle index column `id` and free its member column.
+        /// `false` when no such column is resident.
+        test fn remove_triangles(&mut self, id: &str) -> crate::Result<bool> {
+            Ok(self.remove_triangles_with(id, |_| Ok(()))?.is_some())
+        }
     }
 
     /// [`Self::remove_triangles`] with a `prepare` step, as

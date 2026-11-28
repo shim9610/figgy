@@ -466,22 +466,31 @@ impl FiggyChart {
         // The record's present fields, as (name, member column); a
         // violin without boxes has none.
         let mut names = [""; renderer::MAX_RECORD_FIELDS];
-        let mut samples: [(String, usize); renderer::MAX_RECORD_FIELDS] = Default::default();
+        // The reads, filled from the first present field on: a fixed array,
+        // no `Vec` (rule 3).
+        let mut reads: Option<[(renderer::ColumnHandle, usize); renderer::MAX_RECORD_FIELDS]> =
+            None;
         let mut count = 0;
         if !record_id.is_empty() {
-            let record =
-                self.renderer.pool().record(record_id).ok_or_else(|| {
-                    web_error("stale", "the selected box's record no longer exists")
-                })?;
-            for (k, (name, _)) in renderer::BOX_PLOT_RECORD.iter().enumerate() {
-                if let Some(member) = record.slot().fields[k].as_ref() {
+            if self.renderer.pool().record(record_id).is_none() {
+                return Err(web_error(
+                    "stale",
+                    "the selected box's record no longer exists",
+                ));
+            }
+            for (name, _) in renderer::BOX_PLOT_RECORD.iter() {
+                if let Some(handle) = self.renderer.record_field_handle(record_id, name) {
+                    let read = (handle, *bin_index);
                     names[count] = name;
-                    samples[count] = (member.clone(), *bin_index);
+                    reads.get_or_insert([read; renderer::MAX_RECORD_FIELDS])[count] = read;
                     count += 1;
                 }
             }
         }
-        let values = self.read_selection_samples(&samples[..count]).await?;
+        let values = match &reads {
+            Some(reads) => self.read_handle_samples(&reads[..count]).await?,
+            None => Vec::new(),
+        };
         result["index"] = serde_json::json!(bin_index);
         for (name, value) in names.iter().zip(&values) {
             // A missing optional statistic (NaN) reads as null.
@@ -949,21 +958,15 @@ impl FiggyChart {
             .render_type
             .tri_mesh()
             .ok_or_else(|| web_error("wrong_kind", "selected series is not a triangle mesh"))?;
-        let member = self
+        let indices = self
             .renderer
-            .pool()
-            .triangles(&mesh.triangles)
-            .map(|triangles| triangles.slot().indices.clone())
+            .triangle_indices_handle(&mesh.triangles)
             .ok_or_else(|| web_error("stale", "selected triangles no longer exist"))?;
         let first = triangle_index
             .checked_mul(3)
             .ok_or_else(|| web_error("stale", "selected triangle is outside the mesh"))?;
         let corners = self
-            .read_selection_indices(&[
-                (member.clone(), first),
-                (member.clone(), first + 1),
-                (member, first + 2),
-            ])
+            .read_handle_indices(&[(indices, first), (indices, first + 1), (indices, first + 2)])
             .await?;
         let faces = mesh.values.at == renderer::MeshValueLocation::Faces;
         // On a 3D chart the triangle's heights too (#210), read last.

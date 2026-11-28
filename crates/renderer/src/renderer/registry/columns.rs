@@ -302,7 +302,7 @@ impl Renderer {
     /// series.
     ///
     /// The pool side is one candidate pool
-    /// ([`ColumnPool::upsert_record`]'s and [`ColumnPool::upsert_ragged`]'s
+    /// (`ColumnPool::upsert_record`'s and `ColumnPool::upsert_ragged`'s
     /// rules apply to the records and ragged columns): `prepare_state`
     /// receives it complete, uploads in and removals out, so the chart's
     /// axes can be fitted from the new columns before anything is

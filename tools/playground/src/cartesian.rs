@@ -2054,9 +2054,10 @@ fn vector_point_columns(t: &DataRenderType) -> Option<(&String, &String, Option<
 }
 
 /// Read `samples` (column, index) straight from the GPU column pool, the
-/// same values the draw used. The CPU keeps no copy of column data.
+/// same values the draw used (`Renderer::read_column_words`). The CPU keeps
+/// no copy of column data.
 fn read_samples(r: &Renderer, samples: &[(String, usize)]) -> Result<Vec<f64>, String> {
-    let mut offsets = Vec::with_capacity(samples.len());
+    let mut reads = Vec::with_capacity(samples.len());
     for (column, index) in samples {
         let handle = r
             .pool()
@@ -2065,47 +2066,18 @@ fn read_samples(r: &Renderer, samples: &[(String, usize)]) -> Result<Vec<f64>, S
         if *index >= handle.len_values() {
             return Err(format!("index {index} is outside {column}"));
         }
-        offsets.push(handle.offset() + *index as u64 * 8);
+        reads.push((handle, *index));
     }
-    let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("playground picked values"),
-        size: (offsets.len().max(1) * 8) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = r.device().create_command_encoder(&Default::default());
-    for (i, offset) in offsets.iter().enumerate() {
-        encoder.copy_buffer_to_buffer(r.pool().buffer(), *offset, &buffer, i as u64 * 8, 8);
-    }
-    r.queue().submit([encoder.finish()]);
-    let slice = buffer.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    r.device()
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        })
+    let words = r
+        .read_column_words_blocking(&reads)
         .map_err(|e| e.to_string())?;
-    rx.recv()
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    let mapped = slice.get_mapped_range().map_err(|e| e.to_string())?;
-    let values = mapped
-        .as_chunks::<8>()
-        .0
+    Ok(words
         .iter()
-        .take(offsets.len())
-        .map(|pair| {
-            f64::from(f32::from_le_bytes(pair[..4].try_into().unwrap()))
-                + f64::from(f32::from_le_bytes(pair[4..].try_into().unwrap()))
+        .map(|[h0, h1, h2, h3, l0, l1, l2, l3]| {
+            f64::from(f32::from_le_bytes([*h0, *h1, *h2, *h3]))
+                + f64::from(f32::from_le_bytes([*l0, *l1, *l2, *l3]))
         })
-        .collect();
-    drop(mapped);
-    buffer.unmap();
-    Ok(values)
+        .collect())
 }
 
 /// The picked point's coordinates and, when its series maps colour or size,

@@ -61,18 +61,18 @@
 //!   set of named scalar fields per row, checked by name against a static
 //!   [`RecordSchema`]. Every field is a column of the pool, uploaded together
 //!   in one batch transaction (one region, one staging write); a
-//!   [`RecordSlot`] names the field columns in schema order in a fixed array
+//!   `RecordSlot` names the field columns in schema order in a fixed array
 //!   of [`MAX_RECORD_FIELDS`] and keeps the per-field [`RecordStats`].
 //! - **Ragged columns** ([`RaggedSource`], [`ColumnPool::upsert_ragged`]):
 //!   variable-length groups of values, group `g` being
 //!   `values[offsets[g]..offsets[g + 1]]`. The values and the offsets are two
-//!   columns of the pool uploaded in one batch; a [`RaggedSlot`] names them
+//!   columns of the pool uploaded in one batch; a `RaggedSlot` names them
 //!   and keeps the [`RaggedStats`], measured while the offsets are written
 //!   (a non-monotone offsets column is rejected).
 //! - **Triangle index columns** ([`TriangleSource`],
 //!   [`ColumnPool::upsert_triangles`], #210): three vertex indices per
 //!   triangle, in triangle order, for a triangle mesh series. One member
-//!   column of the pool; a [`TriangleSlot`] names it and keeps the
+//!   column of the pool; a `TriangleSlot` names it and keeps the
 //!   [`TriangleStats`] (the triangle count and the smallest and largest
 //!   index), measured while the indices are written. An index column that
 //!   is empty, whose length is not a multiple of 3, or that holds a value
@@ -120,6 +120,31 @@ use crate::data::{
 // Defined in the model crate (`model::data`); re-exported here so
 // `data_render::ColumnId` stays a valid path.
 pub use crate::data::ColumnId;
+
+/// A pool method that is `pub` under `test-internals`, where the renderer's
+/// own tests drive a standalone pool, and `pub(crate)` otherwise: a host
+/// reads a renderer's pool and never mutates one (#497).
+macro_rules! test_internals_pub {
+    // A method only the tests call: compiled for them and the feature.
+    ($(#[$meta:meta])* test fn $($item:tt)*) => {
+        $(#[$meta])*
+        #[cfg(feature = "test-internals")]
+        pub fn $($item)*
+
+        $(#[$meta])*
+        #[cfg(all(test, not(feature = "test-internals")))]
+        pub(crate) fn $($item)*
+    };
+    ($(#[$meta:meta])* fn $($item:tt)*) => {
+        $(#[$meta])*
+        #[cfg(feature = "test-internals")]
+        pub fn $($item)*
+
+        $(#[$meta])*
+        #[cfg(not(feature = "test-internals"))]
+        pub(crate) fn $($item)*
+    };
+}
 
 mod alloc;
 mod expand;
@@ -233,7 +258,7 @@ const _: () = assert!(BOX_PLOT_RECORD.len() == 9);
 /// `fields` pairs a schema field name with its column source, in any order.
 /// Every name must be a field of `schema`, every required field of `schema`
 /// must be present, no name may repeat, and every source must have the same
-/// non-zero length; [`ColumnPool::upsert_record`] rejects anything else with
+/// non-zero length; [`crate::Renderer::upsert_record`] rejects anything else with
 /// an explicit error.
 #[derive(Clone, Copy)]
 pub struct RecordSource<'a> {
@@ -246,7 +271,7 @@ pub struct RecordSource<'a> {
 ///
 /// `offsets` starts at 0, never decreases, holds integers and ends at
 /// `values.len()`. Both sources are non-empty: a host whose every group is
-/// empty registers no ragged column. [`ColumnPool::upsert_ragged`] checks the
+/// empty registers no ragged column. [`crate::Renderer::upsert_ragged`] checks the
 /// offsets while it writes them and rejects anything else with an explicit
 /// error. There is no value cap below the `u32` index space: the pool stores
 /// the offsets as `u32` lanes. An offset is the integer its source writes as
@@ -266,7 +291,7 @@ pub struct RaggedSource<'a> {
 ///
 /// The source writes every index once, in row order; its length is a non-zero
 /// multiple of 3 and every index an integer in `0..=u32::MAX`.
-/// [`ColumnPool::upsert_triangles`] checks this while it writes the indices
+/// [`crate::Renderer::upsert_triangles`] checks this while it writes the indices
 /// and rejects anything else with an explicit error. Whether an index names a
 /// vertex the mesh has is a series question, checked against the vertex
 /// columns when the series registers. The pool stores the indices as `u32`
@@ -294,9 +319,9 @@ pub enum BatchSource<'a> {
     /// every value written and the column's revision. Once a batch that
     /// holds it is returned, the staging is unmapped and takes no chunk.
     Staged(&'a crate::ColumnUpload),
-    /// A record, checked as [`ColumnPool::upsert_record`] checks one.
+    /// A record, checked as [`crate::Renderer::upsert_record`] checks one.
     Record(RecordSource<'a>),
-    /// A ragged column, checked as [`ColumnPool::upsert_ragged`] checks one.
+    /// A ragged column, checked as [`crate::Renderer::upsert_ragged`] checks one.
     Ragged(RaggedSource<'a>),
 }
 
@@ -356,31 +381,39 @@ pub struct TriangleStats {
 /// no `Vec`. `epoch` is the allocation epoch of its first member column; a
 /// replacement always has a larger one.
 #[derive(Debug, Clone)]
-pub struct RecordSlot {
+pub(crate) struct RecordSlot {
     pub schema: &'static RecordSchema,
     /// The pool column of schema field `k`, `None` when it was not supplied.
     pub fields: [Option<ColumnId>; MAX_RECORD_FIELDS],
     pub len: u32,
+    /// Read by the pool's tests, which check a replacement's epoch.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub epoch: u64,
     pub stats: RecordStats,
 }
 
 /// A resident ragged column: its two member columns.
 #[derive(Debug, Clone)]
-pub struct RaggedSlot {
+pub(crate) struct RaggedSlot {
     pub values: ColumnId,
     pub offsets: ColumnId,
     pub groups: u32,
+    /// Read by the pool's tests, with `epoch`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub total: u32,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub epoch: u64,
     pub stats: RaggedStats,
 }
 
 /// A resident triangle index column: its one member column.
 #[derive(Debug, Clone)]
-pub struct TriangleSlot {
+pub(crate) struct TriangleSlot {
     pub indices: ColumnId,
+    /// Read by the pool's tests, with `epoch`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub triangles: u32,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub epoch: u64,
     pub stats: TriangleStats,
 }
@@ -393,7 +426,7 @@ pub struct RecordRef<'a> {
 }
 
 impl<'a> RecordRef<'a> {
-    pub fn slot(&self) -> &'a RecordSlot {
+    pub(crate) fn slot(&self) -> &'a RecordSlot {
         self.slot
     }
 
@@ -427,7 +460,7 @@ pub struct RaggedRef<'a> {
 }
 
 impl<'a> RaggedRef<'a> {
-    pub fn slot(&self) -> &'a RaggedSlot {
+    pub(crate) fn slot(&self) -> &'a RaggedSlot {
         self.slot
     }
 
@@ -455,7 +488,7 @@ pub struct TriangleRef<'a> {
 }
 
 impl<'a> TriangleRef<'a> {
-    pub fn slot(&self) -> &'a TriangleSlot {
+    pub(crate) fn slot(&self) -> &'a TriangleSlot {
         self.slot
     }
 
@@ -734,8 +767,10 @@ impl ColumnPool {
         self.capacity
     }
 
-    pub fn buffer(&self) -> &Buffer {
-        &self.primary
+    test_internals_pub! {
+        fn buffer(&self) -> &Buffer {
+            &self.primary
+        }
     }
 
     pub fn generation(&self) -> u32 {
@@ -787,26 +822,28 @@ impl ColumnPool {
         self.slots.get(id)
     }
 
-    /// Drop all columns, records, ragged and triangle columns. The primary
-    /// buffer is reused (capacity unchanged).
-    /// Bumps public and layout generations; allocation epochs are removed
-    /// without resetting their monotonic issuer.
-    pub fn clear(&mut self) -> Result<(), AllocError> {
-        let next_generation = self.checked_generation_successor()?;
-        let next_layout_generation = self.checked_layout_successor()?;
-        self.slots.clear();
-        self.records.clear();
-        self.raggeds.clear();
-        self.triangles.clear();
-        self.allocation_epochs.clear();
-        self.free.clear();
-        self.free.push(FreeRegion {
-            offset: 0,
-            size: self.capacity,
-        });
-        self.generation = next_generation;
-        self.layout_generation = next_layout_generation;
-        Ok(())
+    test_internals_pub! {
+        /// Drop all columns, records, ragged and triangle columns. The primary
+        /// buffer is reused (capacity unchanged).
+        /// Bumps public and layout generations; allocation epochs are removed
+        /// without resetting their monotonic issuer.
+        test fn clear(&mut self) -> Result<(), AllocError> {
+            let next_generation = self.checked_generation_successor()?;
+            let next_layout_generation = self.checked_layout_successor()?;
+            self.slots.clear();
+            self.records.clear();
+            self.raggeds.clear();
+            self.triangles.clear();
+            self.allocation_epochs.clear();
+            self.free.clear();
+            self.free.push(FreeRegion {
+                offset: 0,
+                size: self.capacity,
+            });
+            self.generation = next_generation;
+            self.layout_generation = next_layout_generation;
+            Ok(())
+        }
     }
 
     pub fn handle_for(&self, id: &str) -> Option<ColumnHandle> {
@@ -825,171 +862,185 @@ impl ColumnPool {
         h.generation == self.generation
     }
 
-    /// Add a column to the pool with a zero-copy stream upload.
-    ///
-    /// When `defrag_policy == OnAllocFailure` and the first attempt returns
-    /// `OutOfSpace`, this calls `defragment()` once and retries; the original
-    /// `OutOfSpace` is returned if the retry still fails.
-    pub fn add_column(
-        &mut self,
-        id: ColumnId,
-        source: &dyn ColumnSource,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnHandle, AllocError> {
-        // Only clone `id` for retry under OnAllocFailure; the default path allocates nothing extra.
-        // Clone `id` only for the retry rungs; with both policies off the
-        // default path allocates nothing extra.
-        let defrag_retry = self.defrag_policy == DefragPolicy::OnAllocFailure;
-        let grow_retry = self.growth_policy == GrowthPolicy::OnAllocFailure;
-        let retry_id = (defrag_retry || grow_retry).then(|| id.clone());
-        let first = self.try_add_column(id, source, ctx);
-        let Err(e @ AllocError::OutOfSpace { .. }) = first else {
-            return first;
-        };
-        let Some(rid) = retry_id else {
-            return Err(e);
-        };
-        // Rung 1: defrag and retry.
-        if defrag_retry {
-            self.defragment(ctx)?;
-            match self.try_add_column(rid.clone(), source, ctx) {
-                Err(AllocError::OutOfSpace { .. }) if grow_retry => {}
-                other => return other,
+    test_internals_pub! {
+        /// Add a column to the pool with a zero-copy stream upload.
+        ///
+        /// When `defrag_policy == OnAllocFailure` and the first attempt returns
+        /// `OutOfSpace`, this calls `defragment()` once and retries; the original
+        /// `OutOfSpace` is returned if the retry still fails.
+        test fn add_column(
+            &mut self,
+            id: ColumnId,
+            source: &dyn ColumnSource,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnHandle, AllocError> {
+            // Only clone `id` for retry under OnAllocFailure; the default path allocates nothing extra.
+            // Clone `id` only for the retry rungs; with both policies off the
+            // default path allocates nothing extra.
+            let defrag_retry = self.defrag_policy == DefragPolicy::OnAllocFailure;
+            let grow_retry = self.growth_policy == GrowthPolicy::OnAllocFailure;
+            let retry_id = (defrag_retry || grow_retry).then(|| id.clone());
+            let first = self.try_add_column(id, source, ctx);
+            let Err(e @ AllocError::OutOfSpace { .. }) = first else {
+                return first;
+            };
+            let Some(rid) = retry_id else {
+                return Err(e);
+            };
+            // Rung 1: defrag and retry.
+            if defrag_retry {
+                self.defragment(ctx)?;
+                match self.try_add_column(rid.clone(), source, ctx) {
+                    Err(AllocError::OutOfSpace { .. }) if grow_retry => {}
+                    other => return other,
+                }
             }
-        }
-        if !grow_retry {
-            return Err(e);
-        }
-        // Rung 2: enlarge and retry. A growth that cannot happen — ceiling,
-        // budget, or a failed allocation — leaves the original OutOfSpace as
-        // the answer, so what callers read does not change.
-        let needed = try_align_up(
-            (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
-            ALIGN,
-        )
-        .unwrap_or(u64::MAX);
-        if self.grow_for_pending_upload(ctx, needed).is_err() {
-            return Err(e);
-        }
-        self.try_add_column(rid, source, ctx)
-    }
-
-    /// Add many columns in one transaction: **one** contiguous pool region,
-    /// **one** staging buffer, **one** copy, **one** submit.
-    ///
-    /// This is the upload path a matrix declaration needs. Calling
-    /// [`Self::add_column`] per column costs a first-fit search, a staging
-    /// buffer, a command encoder and a `queue.submit` *each*; at the thousands
-    /// of columns a grid has, that is the whole cost of the upload. Nothing
-    /// here is matrix-specific, so any host with many columns gets the same
-    /// path (design §B.2, where it is named `add_matrix_columns`).
-    ///
-    /// What it does **not** do, unlike the four-column demo batch it replaces:
-    /// it does not duplicate the whole pool buffer, it does not stage per
-    /// column, and it copies no allocator plan. The region is taken as a single
-    /// reservation, so a failure rolls back by returning that one region; slots
-    /// are published only once every fallible step is behind us, which is why
-    /// the maps are `try_reserve`d up front rather than cloned.
-    ///
-    /// Every id must be new and distinct within the batch — `DuplicateId`
-    /// otherwise, with nothing uploaded. An empty slice is a no-op.
-    pub fn add_columns(
-        &mut self,
-        columns: &[(&str, &dyn ColumnSource)],
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<(), AllocError> {
-        self.begin_add_columns(columns, ctx)?.commit();
-        Ok(())
-    }
-
-    pub fn add_hilo_column(
-        &mut self,
-        id: ColumnId,
-        source: &dyn HiLoColumnSource,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnHandle, AllocError> {
-        // Clone `id` only for the retry rungs; with both policies off the
-        // default path allocates nothing extra.
-        let defrag_retry = self.defrag_policy == DefragPolicy::OnAllocFailure;
-        let grow_retry = self.growth_policy == GrowthPolicy::OnAllocFailure;
-        let retry_id = (defrag_retry || grow_retry).then(|| id.clone());
-        let first = self.try_add_hilo_column(id, source, ctx);
-        let Err(e @ AllocError::OutOfSpace { .. }) = first else {
-            return first;
-        };
-        let Some(rid) = retry_id else {
-            return Err(e);
-        };
-        // Rung 1: defrag and retry.
-        if defrag_retry {
-            self.defragment(ctx)?;
-            match self.try_add_hilo_column(rid.clone(), source, ctx) {
-                Err(AllocError::OutOfSpace { .. }) if grow_retry => {}
-                other => return other,
+            if !grow_retry {
+                return Err(e);
             }
+            // Rung 2: enlarge and retry. A growth that cannot happen — ceiling,
+            // budget, or a failed allocation — leaves the original OutOfSpace as
+            // the answer, so what callers read does not change.
+            let needed = try_align_up(
+                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                ALIGN,
+            )
+            .unwrap_or(u64::MAX);
+            if self.grow_for_pending_upload(ctx, needed).is_err() {
+                return Err(e);
+            }
+            self.try_add_column(rid, source, ctx)
         }
-        if !grow_retry {
-            return Err(e);
-        }
-        // Rung 2: enlarge and retry. A growth that cannot happen — ceiling,
-        // budget, or a failed allocation — leaves the original OutOfSpace as
-        // the answer, so what callers read does not change.
-        let needed = try_align_up(
-            (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
-            ALIGN,
-        )
-        .unwrap_or(u64::MAX);
-        if self.grow_for_pending_upload(ctx, needed).is_err() {
-            return Err(e);
-        }
-        self.try_add_hilo_column(rid, source, ctx)
     }
 
-    /// Failure-atomic scalar upsert when no dependent batch preparation is
-    /// needed between prepare and commit.
-    pub fn upsert_column(
-        &mut self,
-        id: ColumnId,
-        source: &dyn ColumnSource,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnHandle, AllocError> {
-        Ok(self.begin_upsert_column(id, source, ctx)?.commit())
-    }
-
-    /// Failure-atomic hi/lo upsert when no dependent batch preparation is
-    /// needed between prepare and commit.
-    pub fn upsert_hilo_column(
-        &mut self,
-        id: ColumnId,
-        source: &dyn HiLoColumnSource,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnHandle, AllocError> {
-        Ok(self.begin_upsert_hilo_column(id, source, ctx)?.commit())
-    }
-
-    /// Remove a column. Returns its region to the free list and coalesces
-    /// with neighbors. Public handles are invalidated, the removed allocation
-    /// epoch is discarded, and the layout generation remains unchanged.
-    pub fn remove_column(&mut self, id: &str) -> Result<bool, AllocError> {
-        let Some(removal) = self.begin_remove_column(id)? else {
-            return Ok(false);
-        };
-        Ok(removal.commit())
-    }
-
-    /// Relayout into a larger buffer and publish immediately.
-    pub fn grow_to(
-        &mut self,
-        ctx: GpuAllocCtx<'_>,
-        target_capacity: u64,
-    ) -> Result<bool, AllocError> {
-        if target_capacity < self.capacity {
-            return Err(AllocError::AllocationFailed {
-                resource: "column pool growth",
-                reason: "shrinking through grow_to is not supported".into(),
-            });
+    test_internals_pub! {
+        /// Add many columns in one transaction: **one** contiguous pool region,
+        /// **one** staging buffer, **one** copy, **one** submit.
+        ///
+        /// This is the upload path a matrix declaration needs. Calling
+        /// [`Self::add_column`] per column costs a first-fit search, a staging
+        /// buffer, a command encoder and a `queue.submit` *each*; at the thousands
+        /// of columns a grid has, that is the whole cost of the upload. Nothing
+        /// here is matrix-specific, so any host with many columns gets the same
+        /// path (design §B.2, where it is named `add_matrix_columns`).
+        ///
+        /// What it does **not** do, unlike the four-column demo batch it replaces:
+        /// it does not duplicate the whole pool buffer, it does not stage per
+        /// column, and it copies no allocator plan. The region is taken as a single
+        /// reservation, so a failure rolls back by returning that one region; slots
+        /// are published only once every fallible step is behind us, which is why
+        /// the maps are `try_reserve`d up front rather than cloned.
+        ///
+        /// Every id must be new and distinct within the batch — `DuplicateId`
+        /// otherwise, with nothing uploaded. An empty slice is a no-op.
+        test fn add_columns(
+            &mut self,
+            columns: &[(&str, &dyn ColumnSource)],
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<(), AllocError> {
+            self.begin_add_columns(columns, ctx)?.commit();
+            Ok(())
         }
-        Ok(self.begin_relayout(ctx, target_capacity)?.commit())
+    }
+
+    test_internals_pub! {
+        test fn add_hilo_column(
+            &mut self,
+            id: ColumnId,
+            source: &dyn HiLoColumnSource,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnHandle, AllocError> {
+            // Clone `id` only for the retry rungs; with both policies off the
+            // default path allocates nothing extra.
+            let defrag_retry = self.defrag_policy == DefragPolicy::OnAllocFailure;
+            let grow_retry = self.growth_policy == GrowthPolicy::OnAllocFailure;
+            let retry_id = (defrag_retry || grow_retry).then(|| id.clone());
+            let first = self.try_add_hilo_column(id, source, ctx);
+            let Err(e @ AllocError::OutOfSpace { .. }) = first else {
+                return first;
+            };
+            let Some(rid) = retry_id else {
+                return Err(e);
+            };
+            // Rung 1: defrag and retry.
+            if defrag_retry {
+                self.defragment(ctx)?;
+                match self.try_add_hilo_column(rid.clone(), source, ctx) {
+                    Err(AllocError::OutOfSpace { .. }) if grow_retry => {}
+                    other => return other,
+                }
+            }
+            if !grow_retry {
+                return Err(e);
+            }
+            // Rung 2: enlarge and retry. A growth that cannot happen — ceiling,
+            // budget, or a failed allocation — leaves the original OutOfSpace as
+            // the answer, so what callers read does not change.
+            let needed = try_align_up(
+                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                ALIGN,
+            )
+            .unwrap_or(u64::MAX);
+            if self.grow_for_pending_upload(ctx, needed).is_err() {
+                return Err(e);
+            }
+            self.try_add_hilo_column(rid, source, ctx)
+        }
+    }
+
+    test_internals_pub! {
+        /// Failure-atomic scalar upsert when no dependent batch preparation is
+        /// needed between prepare and commit.
+        test fn upsert_column(
+            &mut self,
+            id: ColumnId,
+            source: &dyn ColumnSource,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnHandle, AllocError> {
+            Ok(self.begin_upsert_column(id, source, ctx)?.commit())
+        }
+    }
+
+    test_internals_pub! {
+        /// Failure-atomic hi/lo upsert when no dependent batch preparation is
+        /// needed between prepare and commit.
+        test fn upsert_hilo_column(
+            &mut self,
+            id: ColumnId,
+            source: &dyn HiLoColumnSource,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnHandle, AllocError> {
+            Ok(self.begin_upsert_hilo_column(id, source, ctx)?.commit())
+        }
+    }
+
+    test_internals_pub! {
+        /// Remove a column. Returns its region to the free list and coalesces
+        /// with neighbors. Public handles are invalidated, the removed allocation
+        /// epoch is discarded, and the layout generation remains unchanged.
+        test fn remove_column(&mut self, id: &str) -> Result<bool, AllocError> {
+            let Some(removal) = self.begin_remove_column(id)? else {
+                return Ok(false);
+            };
+            Ok(removal.commit())
+        }
+    }
+
+    test_internals_pub! {
+        /// Relayout into a larger buffer and publish immediately.
+        fn grow_to(
+            &mut self,
+            ctx: GpuAllocCtx<'_>,
+            target_capacity: u64,
+        ) -> Result<bool, AllocError> {
+            if target_capacity < self.capacity {
+                return Err(AllocError::AllocationFailed {
+                    resource: "column pool growth",
+                    reason: "shrinking through grow_to is not supported".into(),
+                });
+            }
+            Ok(self.begin_relayout(ctx, target_capacity)?.commit())
+        }
     }
 
     /// Pack every live column tightly and publish immediately.

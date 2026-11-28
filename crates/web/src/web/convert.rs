@@ -64,6 +64,7 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::CounterExhausted { .. } => "counter_exhausted",
         E::StaleStateToken { .. } => "stale_state_token",
         E::StaleHandle { .. } => "stale_handle",
+        E::ColumnIndexOutOfRange { .. } => "column_index_out_of_range",
         E::StalePreparedFrame { .. } => "stale_prepared_frame",
         E::Internal { .. } => "internal",
         E::GpuValidation { .. } => "gpu_validation",

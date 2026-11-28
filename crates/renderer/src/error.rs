@@ -164,6 +164,13 @@ pub enum FiggyError {
         kind: crate::RuleKind,
     },
 
+    /// A read of value `index` of a column of `len` values
+    /// (`Renderer::read_column_words`, #497).
+    ColumnIndexOutOfRange {
+        index: usize,
+        len: usize,
+    },
+
     /// Handle generation no longer matches after an invalidating pool mutation.
     StaleHandle {
         generation: u32,
@@ -333,6 +340,9 @@ impl std::fmt::Display for FiggyError {
                 f,
                 "stale column handle (handle generation {generation}, pool generation {current})"
             ),
+            Self::ColumnIndexOutOfRange { index, len } => {
+                write!(f, "value index {index} is outside a column of {len} values")
+            }
             Self::StalePreparedFrame { reason } => {
                 write!(f, "stale prepared frame: {reason}")
             }

@@ -3,18 +3,20 @@
 use super::*;
 
 impl ColumnPool {
-    /// Provisionally remove a column so dependent GPU state can be prepared.
-    pub fn begin_remove_column(
-        &mut self,
-        id: &str,
-    ) -> Result<Option<ColumnRemoval<'_>>, AllocError> {
-        if !self.slots.contains_key(id) {
-            return Ok(None);
+    test_internals_pub! {
+        /// Provisionally remove a column so dependent GPU state can be prepared.
+        fn begin_remove_column(
+            &mut self,
+            id: &str,
+        ) -> Result<Option<ColumnRemoval<'_>>, AllocError> {
+            if !self.slots.contains_key(id) {
+                return Ok(None);
+            }
+            if self.is_member_column(id) {
+                return Err(AllocError::MemberColumn(id.to_owned()));
+            }
+            Ok(Some(self.begin_remove_columns(&[id])?))
         }
-        if self.is_member_column(id) {
-            return Err(AllocError::MemberColumn(id.to_owned()));
-        }
-        Ok(Some(self.begin_remove_columns(&[id])?))
     }
 
     /// Provisionally remove several resident columns as one allocator change.

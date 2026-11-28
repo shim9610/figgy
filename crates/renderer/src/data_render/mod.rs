@@ -63,8 +63,8 @@ pub use column_pool::{
 };
 #[cfg(feature = "test-internals")]
 pub use column_pool::{
-    ColumnSlot, FreeRegion, RaggedRef, RaggedSlot, RaggedStats, RecordRef, RecordSlot, RecordStats,
-    TriangleRef, TriangleSlot, TriangleStats,
+    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TriangleRef,
+    TriangleStats,
 };
 pub(crate) use column_pool::{ColumnStaging, ColumnStagingError, RaggedId, RecordId, TriangleId};
 
