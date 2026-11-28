@@ -1792,15 +1792,18 @@ impl Chart {
     /// [`Self::auto_fit_layer_union`]: what `Renderer::fit_ranges` runs
     /// (#297). The fit is made on a copy of the configuration (SSOT
     /// configuration only, rule 2), so a refused fit leaves the chart as it
-    /// was, and a fit that moves nothing leaves its dirty flags alone.
+    /// was, and a fit that moves nothing leaves its dirty flags alone. A
+    /// series `include` refuses reads nothing.
     pub(crate) fn auto_fit_every_layer(
         &mut self,
         pool: &ColumnPool,
         series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
     ) -> Result<()> {
-        let fitted = Self::fitted_every_layer(&self.config, pool, series, padding_ratio, stacks)?;
+        let fitted =
+            Self::fitted_every_layer(&self.config, pool, series, include, padding_ratio, stacks)?;
         if fitted != self.config {
             self.with_axis_range_change(|config| *config = fitted);
         }
@@ -1814,11 +1817,12 @@ impl Chart {
     /// `Renderer::fit_y_axes_config` (#312) share. The fit works on a copy
     /// of the configuration (SSOT configuration only, rule 2) and reads the
     /// columns' cached statistics only, and `stacks` for a stacked
-    /// category-bar group (#466).
+    /// category-bar group (#466). A series `include` refuses reads nothing.
     pub(crate) fn fitted_every_layer(
         config: &Config,
         pool: &ColumnPool,
         series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
     ) -> Result<Config> {
@@ -1828,7 +1832,7 @@ impl Chart {
                 pool,
                 layer,
                 series,
-                |_| true,
+                include,
                 FitAxes::ALL,
                 padding_ratio,
                 stacks,

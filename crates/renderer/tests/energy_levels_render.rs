@@ -4068,9 +4068,10 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
     }
 }
 
-// #500: every fit covers the levels an energy-level series draws, read from
-// its SSOT (its X and Y column ids stay empty), with the requested padding,
-// and keeps the configured break. The fitted chart exports at 1x and 2x
+// #500: every candidate fit, the layer fit and the whole-chart auto-fit
+// cover the levels an energy-level series draws, read from its SSOT (its
+// X and Y column ids stay empty), with the requested padding,
+// and keep the configured break. The fitted chart exports at 1x and 2x
 // with its lowest and highest level inside the plot.
 #[test]
 fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
@@ -4126,6 +4127,14 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
         .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, padding)
         .unwrap();
     check("auto_fit_layer_union", chart.config());
+
+    // `fit_ranges`, the registration fit, keeps the range the host chose
+    // (and derived its break from), so its level-slot fit is kept on a
+    // second fit.
+    let mut held = Chart::as_given(wide.clone());
+    r.fit_ranges(&mut held, &mut series.clone()).unwrap();
+    let kept = &held.config().left_y;
+    assert_eq!((kept.min, kept.max), (-100.0, 100.0), "fit_ranges");
 
     r.ensure_errorbar_extent_engine_blocking().unwrap();
     let id = r

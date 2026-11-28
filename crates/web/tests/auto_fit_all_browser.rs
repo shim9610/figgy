@@ -404,3 +404,80 @@ async fn auto_fit_all_fits_stacked_bars_to_their_actual_stacks() {
         assert!(png.length() > 0);
     }
 }
+
+// #500: an energy-level series reads no column (its X and Y column ids are
+// empty); the candidate fits and `auto_fit_all` fit its value axis to the
+// energies of the levels it draws, from its SSOT, and keep the break.
+#[wasm_bindgen_test(async)]
+async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
+    use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    config["bottom_x"]["categories"] = serde_json::json!([
+        {"id": "S", "label": "S"},
+        {"id": "P", "label": "P"}
+    ]);
+    config["left_y"]["min"] = serde_json::json!(-0.5);
+    config["left_y"]["max"] = serde_json::json!(25.0);
+    config["left_y"]["breaks"] = serde_json::to_value(AxisBreaks {
+        ranges: vec![AxisBreak::new(0.25, 19.6)],
+        style: AxisBreakStyle::Continuous,
+        gap_px: 12.0,
+        mark: BreakMark::default(),
+        frame_each_panel: false,
+        sizing: Default::default(),
+    })
+    .unwrap();
+    chart.set_config(&config.to_string()).unwrap();
+    chart
+        .set_series(
+            &serde_json::json!([{
+                "series_id": "he",
+                "x_column": "",
+                "y_column": "",
+                "render_type": {"EnergyLevels": {
+                    "levels": [
+                        {"id": "g", "column": "S", "energy": 0.0},
+                        {"id": "a", "column": "S", "energy": 20.61577},
+                        {"id": "b", "column": "P", "energy": 21.21802},
+                        {"id": "c", "column": "P", "energy": 23.73609}
+                    ],
+                    "transitions": [{"id": "t", "lower": "a", "upper": "b"}],
+                    "limits": [{"id": "ion", "energy": 24.587389011}]
+                }}
+            }])
+            .to_string(),
+        )
+        .unwrap();
+    chart.frame().unwrap();
+    chart.first_frame_ready().await.unwrap();
+
+    let mut wide: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let breaks = wide["left_y"]["breaks"].clone();
+    assert!(breaks.is_object(), "{breaks}");
+    wide["left_y"]["min"] = serde_json::json!(-100.0);
+    wide["left_y"]["max"] = serde_json::json!(100.0);
+    let wide = wide.to_string();
+    let check = |name: &str, json: &str| {
+        let config: serde_json::Value = serde_json::from_str(json).unwrap();
+        let min = config["left_y"]["min"].as_f64().unwrap();
+        let max = config["left_y"]["max"].as_f64().unwrap();
+        assert!((min, max) != (-100.0, 100.0), "{name}: the range moved");
+        assert!(min <= 0.0 && max >= 23.73609, "{name}: {min}..{max}");
+        assert!(min > -5.0 && max < 30.0, "{name}: {min}..{max}");
+        assert_eq!(
+            config["left_y"]["breaks"], breaks,
+            "{name}: the break is kept"
+        );
+    };
+    check("fit_config", &chart.fit_config(&wide, 0.05).unwrap());
+    check(
+        "fit_y_axes_config",
+        &chart.fit_y_axes_config(&wide, 0.05).unwrap(),
+    );
+    chart.set_config(&wide).unwrap();
+    chart.ensure_extent_engine().await.unwrap();
+    chart.auto_fit_all(0.05).await.unwrap();
+    check("auto_fit_all", &chart.get_config().unwrap());
+    chart.frame().unwrap();
+}

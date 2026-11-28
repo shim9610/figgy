@@ -1575,8 +1575,10 @@ impl Renderer {
     /// statistics bound), a linked axis fits its whole link group, a
     /// parallel chart fits each of its axes, a ternary chart and a
     /// categorical axis are left as they are, a Feynman diagram fits its
-    /// vertices and an energy-level series fits its value axis to the
-    /// energies of the levels it draws. Error bar ends,
+    /// vertices and an energy-level series moves no axis (its host chose
+    /// the energy range; [`Self::fit_config`] and
+    /// [`Self::begin_auto_fit_all`] fit it to the levels it draws, #500).
+    /// Error bar ends,
     /// heatmap cell half-widths and arrow tips are not in the column
     /// statistics; [`Self::begin_auto_fit_all`] measures a registered
     /// chart's drawn extents instead. For another padding, or one layer,
@@ -1613,9 +1615,14 @@ impl Renderer {
                 self.vector_arrow_count(components)?;
             }
         }
+        // An energy-level series keeps the energy range its host chose
+        // (and derived its break from), so the level slots fitted below
+        // are kept on a second fit; the candidate fits and the whole-chart
+        // auto-fit move it (#500).
         chart.auto_fit_every_layer(
             &self.pool,
             series,
+            &|item| item.render_type.energy_levels().is_none(),
             FIT_RANGES_PADDING,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
         )?;
@@ -1660,8 +1667,10 @@ impl Renderer {
     /// use fitted to their registered columns, as [`Self::fit_ranges`]
     /// fits an installed chart (the base chart, each overlay, each subplot
     /// and its overlays, and the z axis of a 3D chart, by the same code
-    /// path), but with `padding` instead of [`FIT_RANGES_PADDING`]. No
-    /// chart, view or column changes; the fit reads the columns' cached
+    /// path), but with `padding` instead of [`FIT_RANGES_PADDING`], and an
+    /// energy-level series fits its value axis to the energies of the
+    /// levels it draws, read from its SSOT (#500). No chart, view or
+    /// column changes; the fit reads the columns' cached
     /// statistics only, apart from a stacked category-bar group's actual
     /// stacks, which a GPU reduction measures on native (#466) as
     /// [`Self::fit_ranges`] does.
@@ -1836,6 +1845,7 @@ impl Renderer {
             config,
             &self.pool,
             series,
+            &|_| true,
             padding,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
         )
