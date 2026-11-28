@@ -20,14 +20,13 @@ heights. Every column enters through `ColumnSource` like any other column.
 
 ```rust,no_run
 use renderer::{
-    Chart, ColorMap, Renderer, SeriesConfig,
+    Chart, ColorMap, Renderer, SeriesConfig, View3d,
     data_config::{
         DataRenderType, FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef,
         Shading,
     },
     default,
     layout::{ChartArea, Rect},
-    view3d::View3d,
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {

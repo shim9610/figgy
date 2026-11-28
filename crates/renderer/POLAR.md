@@ -23,13 +23,12 @@ categories and draw `Radar` series: a
 
 ```rust,no_run
 use renderer::{
-    Chart, Color, Renderer, SeriesConfig,
+    Chart, Color, PolarOptions, Renderer, SeriesConfig,
     data_config::{DataLineStyleConfig, DataRenderType, LineFill, LineInterpolation},
     default,
     format::LabelFormat,
     layout::{ChartArea, Rect},
     line::LineStylePreset,
-    polar::PolarOptions,
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {

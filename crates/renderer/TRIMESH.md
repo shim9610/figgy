@@ -32,7 +32,8 @@ heatmap: it maps the values to colours.
 
 ```rust,no_run
 use renderer::{
-    Chart, Color, Renderer, SeriesConfig, TriangleSource,
+    Chart, Color, MeshValueLocation, MeshValues, Renderer, SeriesConfig, TriMeshSeries,
+    TriangleSource,
     data_config::{
         ContourConfig, DataLineStyleConfig, DataRenderType, FieldFillConfig, FillMode,
         LineInterpolation, Shading,
@@ -40,7 +41,6 @@ use renderer::{
     default,
     layout::{ChartArea, Rect},
     line::LineStylePreset,
-    tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries},
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
