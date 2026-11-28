@@ -121,7 +121,10 @@ impl<'de, K: DeserializeSeed<'de>> KeySeed<'_, K> {
         self,
         key: I,
     ) -> Result<Option<K::Value>, E> {
-        let seed = self.0.take().expect("a map key is read once");
+        let seed = self
+            .0
+            .take()
+            .ok_or_else(|| E::custom("a map key was read twice"))?;
         seed.deserialize(key.into_deserializer()).map(Some)
     }
 }
