@@ -176,7 +176,7 @@ impl FiggyReadiness {
     /// `label`, `kind` and `message` when one of them failed, or with a
     /// `"chart disposed"` `Error` once the chart is freed. The promise owns
     /// a clone of the handle; it does not borrow this object.
-    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    #[wasm_bindgen(js_name = seriesReady, unchecked_return_type = "Promise<void>")]
     pub fn series_ready(&self) -> js_sys::Promise {
         let readiness = self.readiness.clone();
         wasm_bindgen_futures::future_to_promise(async move {
@@ -187,7 +187,7 @@ impl FiggyReadiness {
     /// Resolves once every background compile scheduled so far has ended,
     /// like `chart.pipelines_ready()` but without borrowing the chart.
     /// Rejects like [`Self::series_ready`].
-    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    #[wasm_bindgen(js_name = pipelinesReady, unchecked_return_type = "Promise<void>")]
     pub fn pipelines_ready(&self) -> js_sys::Promise {
         let readiness = self.readiness.clone();
         wasm_bindgen_futures::future_to_promise(async move {

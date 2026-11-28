@@ -9,6 +9,7 @@ impl FiggyChart {
     /// draw. Used to separate an earlier compute submit from the next
     /// render submit when measuring startup. A diagnostic: built with the
     /// `debug-api` feature only (#499).
+    #[wasm_bindgen(js_name = waitSubmittedWork)]
     pub async fn wait_submitted_work(&self) -> Result<(), JsValue> {
         self.renderer.wait_submitted_work().await.map_err(js_err)
     }
@@ -22,6 +23,7 @@ impl FiggyChart {
     /// the stacked category-bar reduction when the chart draws a stacked
     /// group (#466). On wasm this uses `createComputePipelineAsync`. Series
     /// registration and drawing do not do this; `auto_fit_all` does.
+    #[wasm_bindgen(js_name = ensureExtentEngine)]
     pub async fn ensure_extent_engine(&mut self) -> Result<(), JsValue> {
         self.renderer
             .ensure_errorbar_extent_engine()
@@ -38,6 +40,7 @@ impl FiggyChart {
     /// that holds every series.
     ///
     /// JS: `await chart.first_frame_ready();`
+    #[wasm_bindgen(js_name = firstFrameReady)]
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
         renderer::init::wait_browser_submitted_work(self.renderer.queue())
@@ -78,6 +81,7 @@ impl FiggyChart {
     /// draws that series, and the draw reports the error as usual.
     ///
     /// JS: `await chart.series_ready();`
+    #[wasm_bindgen(js_name = seriesReady)]
     pub async fn series_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
         self.renderer
@@ -91,6 +95,7 @@ impl FiggyChart {
     /// failed. It draws nothing.
     ///
     /// JS: `await chart.pipelines_ready();`
+    #[wasm_bindgen(js_name = pipelinesReady)]
     pub async fn pipelines_ready(&mut self) -> Result<(), JsValue> {
         self.renderer
             .pipelines_ready()
@@ -101,6 +106,7 @@ impl FiggyChart {
     /// Whether the last frame drew every series of the chart (#299): false
     /// while a series waits for its pipelines' background compile, which
     /// the frames that follow draw as they resolve.
+    #[wasm_bindgen(js_name = frameComplete)]
     pub fn frame_complete(&self) -> bool {
         self.renderer.frame_complete()
     }
@@ -113,7 +119,7 @@ impl FiggyChart {
     /// compiles too.
     ///
     /// JS: `const { screen, all, frame_complete } = chart.pipeline_status();`
-    #[wasm_bindgen(unchecked_return_type = "FiggyPipelineStatus")]
+    #[wasm_bindgen(js_name = pipelineStatus, unchecked_return_type = "FiggyPipelineStatus")]
     pub fn pipeline_status(&self) -> Result<JsValue, JsValue> {
         let status = self.renderer.pipeline_status();
         let object = js_sys::Object::new();
@@ -135,7 +141,7 @@ impl FiggyChart {
     /// JS: `for (const { label, kind } of chart.pipeline_failures()) …`
     ///
     /// Returns an array of plain objects, not a JSON string.
-    #[wasm_bindgen(unchecked_return_type = "FiggyPipelineFailure[]")]
+    #[wasm_bindgen(js_name = pipelineFailures, unchecked_return_type = "FiggyPipelineFailure[]")]
     pub fn pipeline_failures(&self) -> Result<js_sys::Array, JsValue> {
         let array = js_sys::Array::new();
         for failure in self.renderer.pipeline_failures() {
@@ -167,9 +173,10 @@ impl FiggyChart {
     /// kernel from the callback. An exception the callback throws rejects
     /// the returned promise with it once the prewarm returns; later stages
     /// are not reported.
+    #[wasm_bindgen(js_name = prewarmAllWithProgress)]
     pub async fn prewarm_all_with_progress(
         &mut self,
-        on_event: js_sys::Function,
+        #[wasm_bindgen(js_name = onEvent)] on_event: js_sys::Function,
     ) -> Result<(), JsValue> {
         let mut failed = None;
         let mut observer = |event| observe_init_progress(Some(&on_event), event, &mut failed);
@@ -189,6 +196,7 @@ impl FiggyChart {
     /// Prepare the same resident Cartesian groups as prewarm_all_with_progress,
     /// without a progress callback. The host must prevent other calls on this
     /// kernel until the Promise settles; wasm-bindgen does not queue them.
+    #[wasm_bindgen(js_name = prewarmAll)]
     pub async fn prewarm_all(&mut self) -> Result<(), JsValue> {
         self.renderer.prewarm_all().await.map_err(js_err)?;
         self.request_host_redraw();
@@ -303,6 +311,7 @@ impl FiggyChart {
     /// non-finite component (NaN, ±Infinity) is read as 0. This is
     /// host/app state: it does not change the chart config. Anything but
     /// a colour object throws `code` `"clear_color"`.
+    #[wasm_bindgen(js_name = setClearColor)]
     pub fn set_clear_color(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyColor")] color: JsValue,

@@ -539,7 +539,10 @@ impl FiggyRadialChart {
     /// `setDocument` already regenerates the generated texts of the
     /// document it is given; this is the call for an explicit rewrite.
     #[wasm_bindgen(js_name = regenerateLabels)]
-    pub fn regenerate_labels(&mut self, rewrite_user_text: bool) -> Result<(), JsValue> {
+    pub fn regenerate_labels(
+        &mut self,
+        #[wasm_bindgen(js_name = rewriteUserText)] rewrite_user_text: bool,
+    ) -> Result<(), JsValue> {
         let mut next = self.chart.clone();
         if rewrite_user_text {
             next.format_labels();

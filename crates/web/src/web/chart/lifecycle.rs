@@ -16,9 +16,10 @@ impl FiggyChart {
     /// as `{ scope, stage, phase }`. Do not call other kernel methods
     /// from the callback. An exception the callback throws rejects the
     /// returned promise with it; later stages are not reported.
+    #[wasm_bindgen(js_name = createWithProgress)]
     pub async fn create_with_progress(
         canvas: HtmlCanvasElement,
-        on_event: js_sys::Function,
+        #[wasm_bindgen(js_name = onEvent)] on_event: js_sys::Function,
     ) -> Result<FiggyChart, JsValue> {
         create_chart_kernel(canvas, Some(on_event), renderer::ShaderSet::Basic).await
     }
@@ -37,6 +38,7 @@ impl FiggyChart {
     /// rejects the promise with an `Error` that names it; nothing is
     /// created.
     /// JS: `const chart = await FiggyChart.create_with_options(canvas, { shaders: "full" });`
+    #[wasm_bindgen(js_name = createWithOptions)]
     pub async fn create_with_options(
         canvas: HtmlCanvasElement,
         options: JsValue,
@@ -48,7 +50,7 @@ impl FiggyChart {
     /// The shader set this chart compiles (#299): `"basic"` or `"full"`.
     ///
     /// Returns a plain string, not JSON.
-    #[wasm_bindgen(unchecked_return_type = "\"basic\" | \"full\"")]
+    #[wasm_bindgen(js_name = shaderSet, unchecked_return_type = "\"basic\" | \"full\"")]
     pub fn shader_set(&self) -> String {
         shader_set_name(self.renderer.shader_set()).into()
     }
@@ -58,6 +60,7 @@ impl FiggyChart {
     /// probability axis or polar coordinates would. A chart never goes
     /// back, so `"basic"` and a repeated `"full"` do nothing. Any other
     /// value throws an `Error` that names it.
+    #[wasm_bindgen(js_name = requireShaderSet)]
     pub fn require_shader_set(&mut self, shaders: JsValue) -> Result<(), JsValue> {
         let set = shader_set_from_name(&shaders)?;
         self.renderer.require_shader_set(set);
@@ -76,6 +79,7 @@ impl FiggyChart {
     /// the next `frame()`.
     ///
     /// JS: `chart.register_font(new Uint8Array(await (await fetch(url)).arrayBuffer()))`
+    #[wasm_bindgen(js_name = registerFont)]
     pub fn register_font(&mut self, bytes: &[u8]) -> Result<Vec<String>, JsValue> {
         let families =
             renderer::text_render::register_font_bytes(bytes.to_vec()).map_err(js_err)?;
@@ -88,6 +92,7 @@ impl FiggyChart {
     /// Growth remains bounded by the device storage-binding limit and
     /// the configured renderer memory budget; `false` keeps the pool's
     /// current capacity.
+    #[wasm_bindgen(js_name = setPoolAutoGrowth)]
     pub fn set_pool_auto_growth(&mut self, enabled: bool) {
         self.renderer.set_pool_growth_policy(if enabled {
             GrowthPolicy::OnAllocFailure
@@ -101,7 +106,7 @@ impl FiggyChart {
     /// queue completion callback fires.
     ///
     /// Sizes are in bytes.
-    #[wasm_bindgen(unchecked_return_type = "FiggyGpuMemoryStatus")]
+    #[wasm_bindgen(js_name = gpuMemoryStatus, unchecked_return_type = "FiggyGpuMemoryStatus")]
     pub fn gpu_memory_status(&self) -> Result<JsValue, JsValue> {
         let usage = self.renderer.gpu_memory_usage();
         let pool = self.renderer.pool();
@@ -159,7 +164,7 @@ impl FiggyChart {
     /// The 16 MiB startup slab remains as the minimum reusable pool.
     ///
     /// Resolves to the object `gpu_memory_status` returns.
-    #[wasm_bindgen(unchecked_return_type = "FiggyGpuMemoryStatus")]
+    #[wasm_bindgen(js_name = releaseUnusedGpuMemory, unchecked_return_type = "FiggyGpuMemoryStatus")]
     pub async fn release_unused_gpu_memory(&mut self) -> Result<JsValue, JsValue> {
         let status = self.renderer.stream_status(self.chart_id).map_err(js_err)?;
         if matches!(

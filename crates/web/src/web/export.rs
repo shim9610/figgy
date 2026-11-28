@@ -22,6 +22,7 @@ impl FiggyChart {
     /// export scale is clamped. Explicit placement does not multiply spacing.
     /// Scale-product overflow or an atlas beyond the adapter texture limit
     /// rejects the export before contour GPU state changes.
+    #[wasm_bindgen(js_name = exportPng)]
     pub async fn export_png(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
         let source = self.export_source();
         let bytes = self
@@ -43,6 +44,7 @@ impl FiggyChart {
     /// The same borrow and gate rules as [`Self::export_png`]. A chart with a
     /// streamed source is rejected; the `<figgy-chart>` facade rejects it
     /// before calling.
+    #[wasm_bindgen(js_name = exportSvg)]
     pub async fn export_svg(&mut self, scale: f32) -> Result<String, JsValue> {
         let source = self.export_source();
         self.renderer
@@ -56,6 +58,7 @@ impl FiggyChart {
 
     /// [`Self::export_svg`] as one-page PDF bytes.
     /// JS: `const pdf = await chart.export_pdf(2.0);`
+    #[wasm_bindgen(js_name = exportPdf)]
     pub async fn export_pdf(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
         let source = self.export_source();
         let bytes = self
@@ -71,11 +74,11 @@ impl FiggyChart {
 
     /// Begin an independent replay of the completed stream. The facade
     /// supplies only renderer-requested ranges between these calls.
-    #[wasm_bindgen(js_name = "_begin_stream_export")]
+    #[wasm_bindgen(js_name = _beginStreamExport)]
     pub fn begin_stream_export(
         &mut self,
         scale: f32,
-        max_primitives_per_chunk: f64,
+        #[wasm_bindgen(js_name = maxPrimitivesPerChunk)] max_primitives_per_chunk: f64,
     ) -> Result<StreamingOperationHandle, JsValue> {
         self.refuse_streaming()?;
         let max_chunk = js_safe_u64(max_primitives_per_chunk, "max_primitives_per_chunk")?;
@@ -95,7 +98,7 @@ impl FiggyChart {
         })
     }
 
-    #[wasm_bindgen(js_name = "_finish_stream_export")]
+    #[wasm_bindgen(js_name = _finishStreamExport)]
     pub async fn finish_stream_export(
         &mut self,
         handle: &StreamingOperationHandle,

@@ -188,6 +188,7 @@ impl ColumnUploadHandle {
     }
 
     /// Whether the upload is still open.
+    #[wasm_bindgen(js_name = isOpen)]
     pub fn is_open(&self) -> bool {
         self.upload.is_some()
     }
@@ -367,6 +368,7 @@ impl FiggyChart {
     /// reserved id is refused.
     ///
     /// JS: `const up = chart.beginColumnUpload({ id: "x", length: n, encoding: "f64", sourceRevision: chart.columnRevision("x"), maxChunkBytes: 1 << 20 });`
+    #[wasm_bindgen(js_name = beginColumnUpload)]
     pub fn begin_column_upload(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyColumnUpload")] column: JsValue,
@@ -388,6 +390,7 @@ impl FiggyChart {
     /// The revision of column `id`: what `begin_column_upload` takes as
     /// `source_revision`. Every upload of a resident column renews it.
     /// `undefined` for an id that is not registered.
+    #[wasm_bindgen(js_name = columnRevision)]
     pub fn column_revision(&self, id: &str) -> Option<f64> {
         self.renderer
             .column_revision(id)
@@ -400,6 +403,7 @@ impl FiggyChart {
     // ---- column registry (explicit register / update / unregister) ----
 
     /// Register a new `Float32Array` column. Existing ids are rejected.
+    #[wasm_bindgen(js_name = registerColumnF32)]
     pub fn register_column_f32(&mut self, id: &str, data: &[f32]) -> Result<(), JsValue> {
         validate_column_registry_action(
             self.renderer.logical_column(id).is_some(),
@@ -414,6 +418,7 @@ impl FiggyChart {
 
     /// Register a new `Float64Array` column as GPU `(hi, lo)` pairs.
     /// Existing ids are rejected.
+    #[wasm_bindgen(js_name = registerColumnF64)]
     pub fn register_column_f64(&mut self, id: &str, data: &[f64]) -> Result<(), JsValue> {
         validate_column_registry_action(
             self.renderer.logical_column(id).is_some(),
@@ -441,11 +446,12 @@ impl FiggyChart {
     /// Ragged batches are not supported — a matrix is rectangular by
     /// definition, and unequal lengths still work through
     /// `register_column_f32` one at a time.
+    #[wasm_bindgen(js_name = registerColumnsF32)]
     pub fn register_columns_f32(
         &mut self,
         ids: Vec<String>,
         data: &[f32],
-        values_per_column: usize,
+        #[wasm_bindgen(js_name = valuesPerColumn)] values_per_column: usize,
     ) -> Result<(), JsValue> {
         validate_column_batch(
             |id| self.renderer.logical_column(id).is_some(),
@@ -468,11 +474,12 @@ impl FiggyChart {
     /// The f64 counterpart of [`Self::register_columns_f32`], and it keeps the
     /// same precision the single-column `register_column_f64` does: values are
     /// uploaded as the `(hi, lo)` f32 pair, not cast to f32.
+    #[wasm_bindgen(js_name = registerColumnsF64)]
     pub fn register_columns_f64(
         &mut self,
         ids: Vec<String>,
         data: &[f64],
-        values_per_column: usize,
+        #[wasm_bindgen(js_name = valuesPerColumn)] values_per_column: usize,
     ) -> Result<(), JsValue> {
         validate_column_batch(
             |id| self.renderer.logical_column(id).is_some(),
@@ -492,6 +499,7 @@ impl FiggyChart {
 
     /// Atomically replace an existing column from a `Float32Array`.
     /// Missing ids are rejected; every accepted call performs an upload.
+    #[wasm_bindgen(js_name = updateRegisterColumnF32)]
     pub fn update_register_column_f32(&mut self, id: &str, data: &[f32]) -> Result<(), JsValue> {
         validate_column_registry_action(
             self.renderer.logical_column(id).is_some(),
@@ -506,6 +514,7 @@ impl FiggyChart {
 
     /// Atomically replace an existing column from a `Float64Array` as
     /// GPU `(hi, lo)` pairs. Every accepted call performs an upload.
+    #[wasm_bindgen(js_name = updateRegisterColumnF64)]
     pub fn update_register_column_f64(&mut self, id: &str, data: &[f64]) -> Result<(), JsValue> {
         validate_column_registry_action(
             self.renderer.logical_column(id).is_some(),
@@ -531,6 +540,7 @@ impl FiggyChart {
     /// errors, and nothing is registered. Records are resident only: a
     /// streamed id, or an id that is a column or a ragged column, is
     /// rejected.
+    #[wasm_bindgen(js_name = registerRecord)]
     pub fn register_record(&mut self, id: &str, fields: JsValue) -> Result<(), JsValue> {
         use renderer::{BOX_PLOT_RECORD, MAX_RECORD_FIELDS};
         use wasm_bindgen::JsCast;
@@ -609,6 +619,7 @@ impl FiggyChart {
     /// Both arrays upload as `(hi, lo)` pairs in one batch, through the same
     /// borrowed adapters as `register_columns_f64`. Resident only, as
     /// `register_record`.
+    #[wasm_bindgen(js_name = registerRagged)]
     pub fn register_ragged(
         &mut self,
         id: &str,
@@ -643,6 +654,7 @@ impl FiggyChart {
     /// copy is uploaded and dropped when the call returns, and every index up
     /// to `u32::MAX` reaches the GPU exactly. Resident only, as
     /// `register_record`.
+    #[wasm_bindgen(js_name = registerTriangles)]
     pub fn register_triangles(&mut self, id: &str, indices: &[u32]) -> Result<(), JsValue> {
         if self.renderer.logical_column(id).is_some() {
             return Err(web_error(
@@ -660,6 +672,7 @@ impl FiggyChart {
 
     /// Unregister the triangle index column `id` and free its GPU memory.
     /// Returns `true` when it existed.
+    #[wasm_bindgen(js_name = removeTriangles)]
     pub fn remove_triangles(&mut self, id: &str) -> Result<bool, JsValue> {
         self.renderer
             .remove_triangles(id)
@@ -673,6 +686,7 @@ impl FiggyChart {
     /// document is edited, a monotonic chart's through its editor (#468);
     /// the hidden general chart's legend follows its own cascade.
     /// Returns `true` when the column existed.
+    #[wasm_bindgen(js_name = removeColumn)]
     pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
         if self.renderer.logical_column(id).is_none() {
             return Ok(false);
@@ -741,6 +755,7 @@ impl FiggyChart {
     /// see a real chart without wiring data first. Repeated calls replace
     /// the demo registrations and keep the same series declarations. A
     /// diagnostic: built with the `debug-api` feature only (#499).
+    #[wasm_bindgen(js_name = loadDemo)]
     pub fn load_demo(&mut self) -> Result<(), JsValue> {
         // The demo's line series live on the general chart; a monotonic
         // chart shown instead takes its series through its own calls.
@@ -1059,6 +1074,7 @@ impl ColumnTransaction {
     /// checking them against the staged columns. A second call replaces
     /// the first. A value that does not read is refused here and the
     /// staged state stays as it was.
+    #[wasm_bindgen(js_name = setState)]
     pub fn set_state(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
@@ -1108,6 +1124,7 @@ impl ColumnTransaction {
     }
 
     /// Whether the transaction is still open.
+    #[wasm_bindgen(js_name = isOpen)]
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -1125,11 +1142,13 @@ impl ColumnTransaction {
     }
 
     /// How many columns are staged.
+    #[wasm_bindgen(js_name = stagedCount)]
     pub fn staged_count(&self) -> f64 {
         self.uploads.len() as f64
     }
 
     /// Whether a state was staged with `set_state`.
+    #[wasm_bindgen(js_name = hasState)]
     pub fn has_state(&self) -> bool {
         self.state.is_some()
     }
@@ -1236,9 +1255,10 @@ impl FiggyChart {
     /// tx.setState(config, series);
     /// tx.commit(chart);
     /// ```
+    #[wasm_bindgen(js_name = beginColumnsTransaction)]
     pub fn begin_columns_transaction(
         &self,
-        max_chunk_bytes: f64,
+        #[wasm_bindgen(js_name = maxChunkBytes)] max_chunk_bytes: f64,
     ) -> Result<ColumnTransaction, JsValue> {
         let max_chunk_bytes = positive_chunk_bytes(max_chunk_bytes)?;
         Ok(ColumnTransaction {

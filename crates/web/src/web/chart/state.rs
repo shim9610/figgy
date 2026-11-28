@@ -364,7 +364,12 @@ impl FiggyChart {
     /// `$…$` spans are TeX and `\$` is a dollar sign.
     /// Empty string removes the legend row. Returns `true` when the
     /// series exists.
-    pub fn set_series_label(&mut self, series_id: &str, label: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = setSeriesLabel)]
+    pub fn set_series_label(
+        &mut self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        label: &str,
+    ) -> Result<bool, JsValue> {
         let mut series = self.chart_series()?.to_vec();
         let Some(i) = series.iter().position(|c| c.series_id == series_id) else {
             return Ok(false);
@@ -410,7 +415,11 @@ impl FiggyChart {
     /// remove its row; freely edited legends preserve their text and only
     /// synchronize recognized series symbols.
     /// Returns `true` when the series existed.
-    pub fn remove_series(&mut self, series_id: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = removeSeries)]
+    pub fn remove_series(
+        &mut self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+    ) -> Result<bool, JsValue> {
         let mut series = self.chart_series()?.to_vec();
         let Some(i) = series.iter().position(|c| c.series_id == series_id) else {
             return Ok(false);
@@ -439,11 +448,12 @@ impl FiggyChart {
 
     /// Replace one contour series' levels with axis-native nice levels.
     /// The resulting explicit values remain the series SSoT.
+    #[wasm_bindgen(js_name = setContourNiceLevels)]
     pub fn set_contour_nice_levels(
         &mut self,
-        series_id: &str,
-        target_count: usize,
-        use_colormap_colors: bool,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        #[wasm_bindgen(js_name = targetCount)] target_count: usize,
+        #[wasm_bindgen(js_name = useColormapColors)] use_colormap_colors: bool,
     ) -> Result<u32, JsValue> {
         let colorbar = self
             .chart_config()?
@@ -482,8 +492,11 @@ impl FiggyChart {
     /// Report the effective primitive/grid extent currently drawn.
     ///
     /// `{ drawn_count, cols, rows, truncated }`: counts, not pixels.
-    #[wasm_bindgen(unchecked_return_type = "FiggySeriesDrawInfo")]
-    pub fn series_draw_info(&self, series_id: &str) -> Result<JsValue, JsValue> {
+    #[wasm_bindgen(js_name = seriesDrawInfo, unchecked_return_type = "FiggySeriesDrawInfo")]
+    pub fn series_draw_info(
+        &self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+    ) -> Result<JsValue, JsValue> {
         let info = match self.monotonic {
             Some(id) => self.renderer.monotonic_series_draw_info(id, series_id),
             None => self.renderer.series_draw_info(self.chart_id, series_id),

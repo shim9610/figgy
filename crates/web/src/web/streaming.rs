@@ -140,12 +140,12 @@ impl StreamingStepResult {
         self.status.to_owned()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = submittedPrimitives, getter)]
     pub fn submitted_primitives(&self) -> f64 {
         self.submitted_primitives
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = totalPrimitives, getter)]
     pub fn total_primitives(&self) -> f64 {
         self.total_primitives
     }
@@ -169,15 +169,15 @@ impl AutoStreamingRequestResult {
     pub fn revision(&self) -> String {
         self.revision.clone()
     }
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = jobId, getter)]
     pub fn job_id(&self) -> Option<String> {
         self.job_id.clone()
     }
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = submittedPrimitives, getter)]
     pub fn submitted_primitives(&self) -> f64 {
         self.submitted_primitives
     }
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = totalPrimitives, getter)]
     pub fn total_primitives(&self) -> f64 {
         self.total_primitives
     }
@@ -186,12 +186,12 @@ impl AutoStreamingRequestResult {
         self.status.to_owned()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = sourceIds, getter)]
     pub fn source_ids(&self) -> Vec<String> {
         self.source_ids.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = sourceRevisions, getter)]
     pub fn source_revisions(&self) -> Vec<f64> {
         self.source_revisions.clone()
     }
@@ -312,6 +312,7 @@ pub struct StreamingOperationHandle {
 
 #[wasm_bindgen]
 impl AutoStreamingRangeRequestResult {
+    #[wasm_bindgen(js_name = sameSelectionRequest)]
     pub fn same_selection_request(&self, other: &AutoStreamingRangeRequestResult) -> bool {
         self.selection_ticket.is_some() && self.selection_ticket == other.selection_ticket
     }
@@ -325,17 +326,17 @@ impl AutoStreamingRangeRequestResult {
         self.status.to_owned()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = sourceIds, getter)]
     pub fn source_ids(&self) -> Vec<String> {
         self.source_ids.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = sourceRevisions, getter)]
     pub fn source_revisions(&self) -> Vec<f64> {
         self.source_revisions.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = sourceLengths, getter)]
     pub fn source_lengths(&self) -> Vec<f64> {
         self.source_lengths.clone()
     }
@@ -355,12 +356,12 @@ impl AutoStreamingRangeRequestResult {
         self.encodings.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = submittedPrimitives, getter)]
     pub fn submitted_primitives(&self) -> f64 {
         self.submitted_primitives
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = totalPrimitives, getter)]
     pub fn total_primitives(&self) -> f64 {
         self.total_primitives
     }
@@ -394,17 +395,17 @@ pub struct StreamingUsageResult {
 
 #[wasm_bindgen]
 impl StreamingUsageResult {
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = activeCharts, getter)]
     pub fn active_charts(&self) -> u32 {
         self.active_charts
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = inFlightChunks, getter)]
     pub fn in_flight_chunks(&self) -> u32 {
         self.in_flight_chunks
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(js_name = reservedGpuBytes, getter)]
     pub fn reserved_gpu_bytes(&self) -> f64 {
         self.reserved_gpu_bytes
     }
@@ -414,25 +415,47 @@ impl StreamingUsageResult {
 impl FiggyChart {
     // ---- exact non-resident streaming ----
 
-    /// Install the renderer's bounded streaming resources once.
-    /// Byte limits are JavaScript safe integers; no source payload is retained.
+    /// Install the renderer's bounded streaming resources once. `limits`
+    /// is `{ maxActiveCharts, maxInFlightChunks, maxColumnsPerChunk,
+    /// maxChunkInputBytes, maxInFlightGpuBytes }` (#499), every field
+    /// required. Byte limits are JavaScript safe integers; no source
+    /// payload is retained. Limits that are not this object throw `code`
+    /// `"invalid_argument"`.
+    #[wasm_bindgen(js_name = configureStreaming)]
     pub fn configure_streaming(
         &mut self,
-        max_active_charts: u32,
-        max_in_flight_chunks: u32,
-        max_columns_per_chunk: u32,
-        max_chunk_input_bytes: f64,
-        max_in_flight_gpu_bytes: f64,
+        #[wasm_bindgen(unchecked_param_type = "FiggyStreamingLimits")] limits: JsValue,
     ) -> Result<(), JsValue> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct Limits {
+            max_active_charts: u32,
+            max_in_flight_chunks: u32,
+            max_columns_per_chunk: u32,
+            max_chunk_input_bytes: f64,
+            max_in_flight_gpu_bytes: f64,
+        }
+        let Limits {
+            max_active_charts,
+            max_in_flight_chunks,
+            max_columns_per_chunk,
+            max_chunk_input_bytes,
+            max_in_flight_gpu_bytes,
+        } = serde_json::from_str(&json_text(&limits, "limits")?).map_err(|error| {
+            web_error(
+                "invalid_argument",
+                format!("the streaming limits object does not read: {error}"),
+            )
+        })?;
         self.renderer
             .configure_streaming(StreamingLimits {
                 max_active_charts: max_active_charts as usize,
                 max_in_flight_chunks: max_in_flight_chunks as usize,
                 max_columns_per_chunk: max_columns_per_chunk as usize,
-                max_chunk_input_bytes: js_safe_u64(max_chunk_input_bytes, "max_chunk_input_bytes")?,
+                max_chunk_input_bytes: js_safe_u64(max_chunk_input_bytes, "maxChunkInputBytes")?,
                 max_in_flight_gpu_bytes: js_safe_u64(
                     max_in_flight_gpu_bytes,
-                    "max_in_flight_gpu_bytes",
+                    "maxInFlightGpuBytes",
                 )?,
             })
             .map_err(js_err)
@@ -442,10 +465,11 @@ impl FiggyChart {
     /// Automatic streaming keeps original sources nonresident, then caches
     /// only source rows whose geometry reaches the current view when the
     /// completed packed view fits both limits.
+    #[wasm_bindgen(js_name = configureAutoResidency)]
     pub fn configure_auto_residency(
         &mut self,
-        memory_budget_bytes: f64,
-        working_set_limit_bytes: f64,
+        #[wasm_bindgen(js_name = memoryBudgetBytes)] memory_budget_bytes: f64,
+        #[wasm_bindgen(js_name = workingSetLimitBytes)] working_set_limit_bytes: f64,
     ) -> Result<(), JsValue> {
         let memory_budget_bytes = js_safe_u64(memory_budget_bytes, "memory_budget_bytes")?;
         let working_set_limit_bytes =
@@ -476,10 +500,10 @@ impl FiggyChart {
     /// Ask the renderer to draw the latest chart state. Decoration-only
     /// changes reuse the active accumulation; data, series, view, target,
     /// and chunk-budget changes replace it after successful preflight.
-    #[wasm_bindgen(js_name = "_request_auto_streaming_chart")]
+    #[wasm_bindgen(js_name = _requestAutoStreamingChart)]
     pub fn request_auto_streaming_chart(
         &mut self,
-        max_primitives_per_chunk: f64,
+        #[wasm_bindgen(js_name = maxPrimitivesPerChunk)] max_primitives_per_chunk: f64,
     ) -> Result<AutoStreamingRequestResult, JsValue> {
         self.refuse_streaming()?;
         let max_primitives_per_chunk =
@@ -552,7 +576,7 @@ impl FiggyChart {
 
     /// Advance at most one renderer-selected automatic chunk. The typed
     /// arrays are borrowed only for this call.
-    #[wasm_bindgen(js_name = "_auto_stream_chart_step")]
+    #[wasm_bindgen(js_name = _autoStreamChartStep)]
     pub fn auto_stream_chart_step(
         &mut self,
         ids: Vec<String>,
@@ -641,6 +665,7 @@ impl FiggyChart {
     /// Register replayable stream metadata without requiring a complete
     /// typed array at the wasm boundary. Payload ranges are supplied only
     /// after the renderer requests them.
+    #[wasm_bindgen(js_name = registerStreamingColumnSources)]
     pub fn register_streaming_column_sources(
         &mut self,
         ids: Vec<String>,
@@ -658,6 +683,7 @@ impl FiggyChart {
 
     /// Replace existing stream metadata. The new revision becomes live
     /// only after the renderer accepts the whole batch.
+    #[wasm_bindgen(js_name = replaceStreamingColumnSources)]
     pub fn replace_streaming_column_sources(
         &mut self,
         ids: Vec<String>,
@@ -675,14 +701,14 @@ impl FiggyChart {
 
     /// Start a two-phase resident or mixed closure replacement. Existing
     /// authority remains live until the range cursor completes.
-    #[wasm_bindgen(js_name = "_request_resident_stream_handoff")]
+    #[wasm_bindgen(js_name = _requestResidentStreamHandoff)]
     pub fn request_resident_stream_handoff(
         &mut self,
         ids: Vec<String>,
         revisions: Vec<f64>,
         lengths: Vec<f64>,
         encodings: Vec<String>,
-        max_primitives_per_chunk: f64,
+        #[wasm_bindgen(js_name = maxPrimitivesPerChunk)] max_primitives_per_chunk: f64,
     ) -> Result<AutoStreamingRequestResult, JsValue> {
         self.refuse_streaming()?;
         let columns = stream_columns_from_metadata(&ids, &revisions, &lengths, &encodings)?;
@@ -769,7 +795,7 @@ impl FiggyChart {
 
     /// Reserve or inspect the next exact range request. Repeated calls
     /// return the same ranges until `auto_stream_chart_submit_ranges`.
-    #[wasm_bindgen(js_name = "_auto_stream_chart_request_ranges")]
+    #[wasm_bindgen(js_name = _autoStreamChartRequestRanges)]
     pub fn auto_stream_chart_request_ranges(
         &mut self,
     ) -> Result<AutoStreamingRangeRequestResult, JsValue> {
@@ -792,7 +818,7 @@ impl FiggyChart {
     }
 
     /// Independent selected-row request; it never advances the data cursor.
-    #[wasm_bindgen(js_name = "_stream_selection_request_ranges")]
+    #[wasm_bindgen(js_name = _streamSelectionRequestRanges)]
     pub fn stream_selection_request_ranges(
         &mut self,
     ) -> Result<AutoStreamingRangeRequestResult, JsValue> {
@@ -858,13 +884,13 @@ impl FiggyChart {
         Ok(result)
     }
 
-    #[wasm_bindgen(js_name = "_stream_selection_submit_ranges")]
+    #[wasm_bindgen(js_name = _streamSelectionSubmitRanges)]
     pub fn stream_selection_submit_ranges(
         &mut self,
         request: &AutoStreamingRangeRequestResult,
         ids: Vec<String>,
         revisions: Vec<f64>,
-        source_lengths: Vec<f64>,
+        #[wasm_bindgen(js_name = sourceLengths)] source_lengths: Vec<f64>,
         offsets: Vec<f64>,
         sources: js_sys::Array,
     ) -> Result<(), JsValue> {
@@ -882,7 +908,7 @@ impl FiggyChart {
         Ok(())
     }
 
-    #[wasm_bindgen(js_name = "_discard_stream_selection_request")]
+    #[wasm_bindgen(js_name = _discardStreamSelectionRequest)]
     pub fn discard_stream_selection_request(
         &mut self,
         request: &AutoStreamingRangeRequestResult,
@@ -895,7 +921,7 @@ impl FiggyChart {
             .map_err(js_err)
     }
 
-    #[wasm_bindgen(js_name = "_suspend_stream_selection")]
+    #[wasm_bindgen(js_name = _suspendStreamSelection)]
     pub fn suspend_stream_selection(&mut self) -> Result<(), JsValue> {
         self.renderer
             .suspend_stream_selection(self.chart_id)
@@ -904,12 +930,12 @@ impl FiggyChart {
 
     /// Submit exactly the typed-array chunks named by the pending range
     /// request. The arrays are borrowed for this call only.
-    #[wasm_bindgen(js_name = "_auto_stream_chart_submit_ranges")]
+    #[wasm_bindgen(js_name = _autoStreamChartSubmitRanges)]
     pub fn auto_stream_chart_submit_ranges(
         &mut self,
         ids: Vec<String>,
         revisions: Vec<f64>,
-        source_lengths: Vec<f64>,
+        #[wasm_bindgen(js_name = sourceLengths)] source_lengths: Vec<f64>,
         offsets: Vec<f64>,
         sources: js_sys::Array,
     ) -> Result<StreamingStepResult, JsValue> {
@@ -987,7 +1013,7 @@ impl FiggyChart {
     /// Queue cancellation only when an automatic stream is active.
     ///
     /// Returns a plain string, not JSON.
-    #[wasm_bindgen(unchecked_return_type = "\"stream_cancel_queued\" | \"resident\"")]
+    #[wasm_bindgen(js_name = interruptRender, unchecked_return_type = "\"stream_cancel_queued\" | \"resident\"")]
     pub fn interrupt_render(&mut self) -> Result<String, JsValue> {
         let status = self
             .renderer
@@ -1008,6 +1034,7 @@ impl FiggyChart {
     /// Register N replayable typed-array columns without uploading or
     /// retaining their contents. Each source must be a `Float32Array` or
     /// `Float64Array`; the latter uses the renderer's hi/lo encoding.
+    #[wasm_bindgen(js_name = registerStreamingColumns)]
     pub fn register_streaming_columns(
         &mut self,
         ids: Vec<String>,
@@ -1037,6 +1064,7 @@ impl FiggyChart {
 
     /// Atomically publish newer revisions for existing streamed columns.
     /// The renderer still retains no JavaScript typed-array reference.
+    #[wasm_bindgen(js_name = replaceStreamingColumns)]
     pub fn replace_streaming_columns(
         &mut self,
         ids: Vec<String>,
@@ -1068,6 +1096,7 @@ impl FiggyChart {
     /// mixed authority to exact streamed metadata. The typed arrays are
     /// borrowed only for the atomic transition and are not retained by
     /// Rust; the high-level JS executor keeps the replayable references.
+    #[wasm_bindgen(js_name = demoteAutoResidentColumns)]
     pub fn demote_auto_resident_columns(
         &mut self,
         ids: Vec<String>,
@@ -1108,8 +1137,11 @@ impl FiggyChart {
 
     /// Start or restart this chart's exact streaming surface and renderer-
     /// owned CPU cursor. No LOD or downsampling is performed.
-    #[wasm_bindgen(js_name = "_begin_streaming")]
-    pub fn begin_streaming(&mut self, max_primitives_per_chunk: f64) -> Result<(), JsValue> {
+    #[wasm_bindgen(js_name = _beginStreaming)]
+    pub fn begin_streaming(
+        &mut self,
+        #[wasm_bindgen(js_name = maxPrimitivesPerChunk)] max_primitives_per_chunk: f64,
+    ) -> Result<(), JsValue> {
         self.refuse_streaming()?;
         let max_primitives_per_chunk =
             js_safe_u64(max_primitives_per_chunk, "max_primitives_per_chunk")?;
@@ -1136,7 +1168,7 @@ impl FiggyChart {
     /// Advance at most one renderer-selected chunk. `sources` contains the
     /// original replayable typed arrays; only the requested range is read
     /// directly into mapped staging, and no owned CPU data mirror is made.
-    #[wasm_bindgen(js_name = "_stream_step")]
+    #[wasm_bindgen(js_name = _streamStep)]
     pub fn stream_step(
         &mut self,
         ids: Vec<String>,
@@ -1206,7 +1238,7 @@ impl FiggyChart {
         Ok(result)
     }
 
-    #[wasm_bindgen(js_name = "_cancel_streaming")]
+    #[wasm_bindgen(js_name = _cancelStreaming)]
     pub fn cancel_streaming(&mut self) -> Result<(), JsValue> {
         self.renderer
             .cancel_streaming_chart(self.chart_id)
@@ -1216,7 +1248,7 @@ impl FiggyChart {
 
     /// Cancel this chart and resolve only after its submitted work and
     /// retired renderer-owned surfaces have crossed the completion fence.
-    #[wasm_bindgen(js_name = "_cancel_streaming_and_wait")]
+    #[wasm_bindgen(js_name = _cancelStreamingAndWait)]
     pub async fn cancel_streaming_and_wait(&mut self) -> Result<(), JsValue> {
         self.renderer
             .cancel_streaming_chart_and_wait(self.chart_id)
@@ -1224,7 +1256,7 @@ impl FiggyChart {
             .map_err(js_err)
     }
 
-    #[wasm_bindgen(js_name = "_set_stream_chunk_budget")]
+    #[wasm_bindgen(js_name = _setStreamChunkBudget)]
     pub fn set_stream_chunk_budget(&mut self, primitives: f64) -> Result<(), JsValue> {
         self.refuse_streaming()?;
         let primitives = js_safe_u64(primitives, "stream chunk budget")?;
@@ -1238,7 +1270,7 @@ impl FiggyChart {
     /// renderer borrow. Resolving does not service receipts or draw a frame.
     ///
     #[wasm_bindgen(
-        js_name = "_streaming_gpu_ready",
+        js_name = _streamingGpuReady,
         unchecked_return_type = "Promise<void>"
     )]
     pub fn streaming_gpu_ready(&self) -> js_sys::Promise {
@@ -1260,7 +1292,7 @@ impl FiggyChart {
     ///
     /// Returns JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = streamStatus, unchecked_return_type = "FiggyJson")]
     pub fn stream_status(&self) -> Result<String, JsValue> {
         let status = self.renderer.stream_status(self.chart_id).map_err(js_err)?;
         let residency = self
@@ -1302,7 +1334,7 @@ impl FiggyChart {
     /// Returns JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
     /// Sizes are in bytes.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = inspectColumnAdmission, unchecked_return_type = "FiggyJson")]
     pub fn inspect_column_admission(&self, lengths: Vec<f64>) -> Result<String, JsValue> {
         let lengths = lengths
             .into_iter()
@@ -1327,7 +1359,7 @@ impl FiggyChart {
 
     /// Returns JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = streamingCapabilities, unchecked_return_type = "FiggyJson")]
     pub fn streaming_capabilities(&self) -> String {
         let supported = self.renderer.inspect_streaming_capability(self.chart_id);
         let render_supported = supported.is_ok();
@@ -1355,10 +1387,11 @@ impl FiggyChart {
     /// JSON that does not parse as a `Config` or a series list throws.
     ///
     /// JS: `const { supported, reason } = JSON.parse(chart.inspect_streaming_capabilities(cfg, series));`
+    #[wasm_bindgen(js_name = inspectStreamingCapabilities)]
     pub fn inspect_streaming_capabilities(
         &self,
-        config_json: &str,
-        series_json: &str,
+        #[wasm_bindgen(js_name = configJson)] config_json: &str,
+        #[wasm_bindgen(js_name = seriesJson)] series_json: &str,
     ) -> Result<String, JsValue> {
         let config: renderer::Config = serde_json::from_str(config_json)
             .map_err(|error| web_error("json", format!("config JSON: {error}")))?;
@@ -1374,7 +1407,7 @@ impl FiggyChart {
 
     /// Synchronous fit request routing, allowing the facade to wait for
     /// renderer progress without holding a wasm mutable borrow.
-    #[wasm_bindgen(js_name = "_request_stream_auto_fit")]
+    #[wasm_bindgen(js_name = _requestStreamAutoFit)]
     pub fn request_stream_auto_fit(&mut self, padding: f64) -> Result<bool, JsValue> {
         let streamed = self.chart_series()?.iter().any(|series| {
             referenced_columns(series).into_iter().any(|id| {
@@ -1393,6 +1426,7 @@ impl FiggyChart {
         Ok(streamed)
     }
 
+    #[wasm_bindgen(js_name = streamingUsage)]
     pub fn streaming_usage(&self) -> StreamingUsageResult {
         let usage = self.renderer.streaming_usage();
         StreamingUsageResult {
@@ -1402,7 +1436,7 @@ impl FiggyChart {
         }
     }
 
-    #[wasm_bindgen(js_name = "_stream_operation_request_ranges")]
+    #[wasm_bindgen(js_name = _streamOperationRequestRanges)]
     pub fn stream_operation_request_ranges(
         &mut self,
         handle: &StreamingOperationHandle,
@@ -1423,11 +1457,11 @@ impl FiggyChart {
         Ok(response)
     }
 
-    #[wasm_bindgen(js_name = "_set_stream_operation_chunk_budget")]
+    #[wasm_bindgen(js_name = _setStreamOperationChunkBudget)]
     pub fn set_stream_operation_chunk_budget(
         &mut self,
         handle: &StreamingOperationHandle,
-        max_primitives: f64,
+        #[wasm_bindgen(js_name = maxPrimitives)] max_primitives: f64,
     ) -> Result<(), JsValue> {
         self.refuse_streaming()?;
         let budget = js_safe_u64(max_primitives, "stream operation chunk budget")?;
@@ -1436,13 +1470,13 @@ impl FiggyChart {
             .map_err(js_err)
     }
 
-    #[wasm_bindgen(js_name = "_stream_operation_submit_ranges")]
+    #[wasm_bindgen(js_name = _streamOperationSubmitRanges)]
     pub fn stream_operation_submit_ranges(
         &mut self,
         handle: &StreamingOperationHandle,
         ids: Vec<String>,
         revisions: Vec<f64>,
-        source_lengths: Vec<f64>,
+        #[wasm_bindgen(js_name = sourceLengths)] source_lengths: Vec<f64>,
         offsets: Vec<f64>,
         sources: js_sys::Array,
     ) -> Result<StreamingStepResult, JsValue> {
@@ -1476,7 +1510,7 @@ impl FiggyChart {
         })
     }
 
-    #[wasm_bindgen(js_name = "_cancel_stream_operation_and_wait")]
+    #[wasm_bindgen(js_name = _cancelStreamOperationAndWait)]
     pub async fn cancel_stream_operation_and_wait(
         &mut self,
         handle: &StreamingOperationHandle,

@@ -47,7 +47,7 @@ impl FiggyChart {
     /// index past the overlay list is stored as `"Base"`; the stored
     /// layer is returned. Drawn pixels never depend on it.
     /// JS: `chart.setActiveLayer({ Overlay: 0 })`
-    #[wasm_bindgen(unchecked_return_type = "FiggyLayerRef")]
+    #[wasm_bindgen(js_name = setActiveLayer, unchecked_return_type = "FiggyLayerRef")]
     pub fn set_active_layer(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyLayerRef")] layer: JsValue,
@@ -75,7 +75,7 @@ impl FiggyChart {
     /// The layer that receives pointer interaction, with the out-of-range
     /// fallback applied.
     /// JS: `chart.activeLayer()`
-    #[wasm_bindgen(unchecked_return_type = "FiggyLayerRef")]
+    #[wasm_bindgen(js_name = activeLayer, unchecked_return_type = "FiggyLayerRef")]
     pub fn active_layer(&self) -> Result<JsValue, JsValue> {
         let layer = match self.monotonic {
             Some(_) => self.chart_config()?.active_layer(),
@@ -108,6 +108,7 @@ impl FiggyChart {
     ///
     /// `x`, `y` are physical canvas pixels (the canvas's `width`/`height`
     /// space, not CSS pixels). Returns the plain id string, not JSON.
+    #[wasm_bindgen(js_name = hitTest)]
     pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         let (display_config, _, _) = self.display_config()?;
         Ok(
@@ -218,6 +219,7 @@ impl FiggyChart {
     /// (`Renderer::step_chart_selection`): `Config::step_selection` over
     /// the chart's series and the registered column lengths, and a
     /// monotonic series' point over the points its envelope keeps (#271).
+    #[wasm_bindgen(js_name = stepSelection)]
     pub fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
         let stepped = match self.monotonic {
             Some(id) => self
@@ -236,6 +238,7 @@ impl FiggyChart {
     /// Zoom a 3D chart's camera (`Config.view_3d`): the eye distance is
     /// divided by `factor` and clamped (`Config::zoom_view`). Returns whether
     /// the view changed; a flat chart never does.
+    #[wasm_bindgen(js_name = zoomView)]
     pub fn zoom_view(&mut self, factor: f64) -> Result<bool, JsValue> {
         let mut cfg = self.chart_config()?.clone();
         if !cfg.zoom_view(factor) {
@@ -355,6 +358,7 @@ impl FiggyChart {
 
     /// Compile the GPU picker and prepare it for the current chart.
     /// Repeated calls, including retries, reuse renderer-owned state.
+    #[wasm_bindgen(js_name = prewarmGpuPicking)]
     pub async fn prewarm_gpu_picking(&mut self) -> Result<(), JsValue> {
         self.prepare_gpu_picking().await
     }
@@ -380,12 +384,12 @@ impl FiggyChart {
     /// The `<figgy-chart>` facade normalizes `undefined` to `null`.
     ///
     /// `x`, `y` and `max_distance_px` are physical canvas pixels.
-    #[wasm_bindgen(unchecked_return_type = "FiggyPointPick | undefined")]
+    #[wasm_bindgen(js_name = pickPoint, unchecked_return_type = "FiggyPointPick | undefined")]
     pub async fn pick_point(
         &mut self,
         x: f32,
         y: f32,
-        max_distance_px: f32,
+        #[wasm_bindgen(js_name = maxDistancePx)] max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
         if self.shows_stream() {
             let Some(picked) = self
@@ -478,7 +482,11 @@ impl FiggyChart {
     /// that names no value label of the chart's series.
     /// JS: `const hit = await chart.pickPoint(x, y, 8);`
     /// `if (hit?.label_id) chart.press_value_label(hit.label_id);`
-    pub fn press_value_label(&mut self, label_id: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = pressValueLabel)]
+    pub fn press_value_label(
+        &mut self,
+        #[wasm_bindgen(js_name = labelId)] label_id: &str,
+    ) -> Result<bool, JsValue> {
         let Some((series_id, index)) = renderer::data_config::parse_value_label_id(label_id) else {
             return Ok(false);
         };
@@ -530,11 +538,12 @@ impl FiggyChart {
     /// and changes nothing for an id or index that names no link.
     /// JS: `const hit = await chart.pickData(x, y, 6);`
     /// `if (hit?.kind === "histogram_bin") chart.press_range_link(hit.series_id, hit.bin_index, hit.extent_px);`
+    #[wasm_bindgen(js_name = pressRangeLink)]
     pub fn press_range_link(
         &mut self,
-        series_id: &str,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
         index: usize,
-        extent_px: Option<f32>,
+        #[wasm_bindgen(js_name = extentPx)] extent_px: Option<f32>,
     ) -> Result<bool, JsValue> {
         let Some(series) = self
             .chart_series()?
@@ -581,9 +590,10 @@ impl FiggyChart {
     /// the start; `undefined` or a non-finite value clears it, so the next
     /// layout chooses. Returns `false` and changes nothing for an unknown
     /// series, an index past its links or a fraction outside `0..=1`.
+    #[wasm_bindgen(js_name = setLinkExitOffset)]
     pub fn set_link_exit_offset(
         &mut self,
-        series_id: &str,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
         index: usize,
         offset: Option<f32>,
     ) -> Result<bool, JsValue> {
@@ -622,9 +632,10 @@ impl FiggyChart {
     /// `press_value_label` does. Returns `false` and changes nothing for a
     /// row that does not exist.
     /// JS: `if (hit?.kind?.startsWith("feynman_")) chart.press_feynman(hit.series_id, hit.kind, hit.index, hit.part);`
+    #[wasm_bindgen(js_name = pressFeynman)]
     pub fn press_feynman(
         &mut self,
-        series_id: &str,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
         kind: &str,
         index: usize,
         part: Option<String>,
@@ -710,7 +721,11 @@ impl FiggyChart {
     /// Returns whether anything was written. The wrapper commits it on
     /// registration already; a host that edits the series in place calls
     /// this to fix the new vertices.
-    pub fn place_feynman_vertices(&mut self, series_id: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = placeFeynmanVertices)]
+    pub fn place_feynman_vertices(
+        &mut self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+    ) -> Result<bool, JsValue> {
         let laid_out = self
             .renderer
             .place_feynman_vertices(self.chart_id, series_id)
@@ -728,9 +743,10 @@ impl FiggyChart {
     /// row's `label_offset`. Returns `false` and changes nothing for a row
     /// without a label.
     /// JS: `if (hit?.kind === "value_label" && hit.part) chart.press_energy_label(hit.series_id, hit.part, hit.category_index);`
+    #[wasm_bindgen(js_name = pressEnergyLabel)]
     pub fn press_energy_label(
         &mut self,
-        series_id: &str,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
         part: &str,
         index: usize,
     ) -> Result<bool, JsValue> {
@@ -876,11 +892,11 @@ impl FiggyChart {
     /// Returns only the original source index; no source or GPU readback.
     ///
     /// Returns a number, or `undefined`.
-    #[wasm_bindgen(unchecked_return_type = "number | undefined")]
+    #[wasm_bindgen(js_name = nextViewPointIndex, unchecked_return_type = "number | undefined")]
     pub fn next_view_point_index(
         &self,
-        source_id: Option<String>,
-        series_id: String,
+        #[wasm_bindgen(js_name = sourceId)] source_id: Option<String>,
+        #[wasm_bindgen(js_name = seriesId)] series_id: String,
         current: f64,
         forward: bool,
     ) -> Result<JsValue, JsValue> {
@@ -912,12 +928,12 @@ impl FiggyChart {
     /// in the renderer's GPU-backed SSoT. Resolves to `undefined` on miss.
     ///
     /// `x`, `y` and `max_distance_px` are physical canvas pixels.
-    #[wasm_bindgen(unchecked_return_type = "FiggyDataPick | undefined")]
+    #[wasm_bindgen(js_name = pickData, unchecked_return_type = "FiggyDataPick | undefined")]
     pub async fn pick_data(
         &mut self,
         x: f32,
         y: f32,
-        max_distance_px: f32,
+        #[wasm_bindgen(js_name = maxDistancePx)] max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
         if self.shows_stream() {
             let Some(picked) = self
@@ -951,6 +967,7 @@ impl FiggyChart {
 
     /// Replace the chart's selection (`picked_data`). Passing `null` clears
     /// it.
+    #[wasm_bindgen(js_name = setPickedData)]
     pub fn set_picked_data(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyDataSelections | null")] picked: JsValue,
@@ -971,6 +988,7 @@ impl FiggyChart {
     /// misses every item falls through to the shared elements below and
     /// clears the annotation selection. On every other layer the items
     /// are not part of the route.
+    #[wasm_bindgen(js_name = onPress)]
     pub fn on_press(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
         self.value_label_pointer = false;
         // A Feynman part drag ends with its press: a release that never
@@ -1072,6 +1090,7 @@ impl FiggyChart {
     /// Pointer move with frame delta — drags or resizes the selection.
     /// After a press on an annotation the delta moves that item (or the
     /// pressed handle) through the frame's anchor space.
+    #[wasm_bindgen(js_name = onMove)]
     pub fn on_move(&mut self, dx: f32, dy: f32) -> Result<(), JsValue> {
         if let Some((series_id, drag)) = &self.feynman_pointer {
             if self.dragging && dx.is_finite() && dy.is_finite() {
@@ -1175,6 +1194,7 @@ impl FiggyChart {
     /// it from its key or pointer events (`event.altKey`).
     ///
     /// JS: `chart.set_snap_modifier(event.altKey);`
+    #[wasm_bindgen(js_name = setSnapModifier)]
     pub fn set_snap_modifier(&mut self, held: bool) -> Result<(), JsValue> {
         if self.snap_modifier == held {
             return Ok(());
@@ -1227,6 +1247,7 @@ impl FiggyChart {
     /// Pointer release: ends the drag or handle drag, and releases a held
     /// display placement so a document a subplot drag grew fits the canvas
     /// again (#205).
+    #[wasm_bindgen(js_name = onRelease)]
     pub fn on_release(&mut self) -> Result<(), JsValue> {
         if let Some(proposed) = self.plot_resize.take() {
             let current = self.chart_config()?.data_area().ok().map(|area| area.0);
@@ -1300,6 +1321,7 @@ impl FiggyChart {
     /// clear that with `set_picked_data("null")`.
     ///
     /// JS: `chart.clear_selection();`
+    #[wasm_bindgen(js_name = clearSelection)]
     pub fn clear_selection(&mut self) -> Result<(), JsValue> {
         if self.chart_selection()?.is_some() {
             self.set_chart_selection(None)?;
@@ -1325,6 +1347,7 @@ impl FiggyChart {
     }
 
     /// `true` while a chart element or an annotation is selected.
+    #[wasm_bindgen(js_name = hasSelection)]
     pub fn has_selection(&self) -> Result<bool, JsValue> {
         Ok(self.chart_selection()?.is_some() || self.selected_annotation.is_some())
     }

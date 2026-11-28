@@ -13,7 +13,7 @@ impl FiggyChart {
     ///
     /// Resolves to JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = selectionDetails, unchecked_return_type = "FiggyJson")]
     pub async fn selection_details(&self) -> Result<JsValue, JsValue> {
         use renderer::config::PickedDataRef;
         let Some(reference) = self
