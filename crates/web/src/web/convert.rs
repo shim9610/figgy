@@ -313,8 +313,7 @@ pub(crate) fn check_subplot(index: usize, count: usize) -> Result<(), JsValue> {
 
 /// `theme` as a plain JS object: its fields, colours as `{r, g, b, a}`.
 pub(crate) fn theme_to_js(theme: &renderer::theme::Theme) -> Result<JsValue, JsValue> {
-    let json = serde_json::to_string(theme).map_err(js_err)?;
-    js_sys::JSON::parse(&json)
+    to_js(theme)
 }
 
 /// A theme object a host edited (`FiggyChart::theme`), read back; an object
@@ -333,6 +332,46 @@ pub(crate) fn theme_from_js(value: &JsValue) -> Result<renderer::theme::Theme, J
         .as_string()
         .ok_or_else(|| invalid("it does not serialize to a JSON string".into()))?;
     serde_json::from_str(&json).map_err(|error| invalid(error.to_string()))
+}
+
+/// The JSON text of `value`, an object (or array, number, boolean or
+/// `null`) a host passes where a method takes a document value (#499):
+/// `JSON.stringify` of it. A string is refused with `code`
+/// `"invalid_argument"`, since the API takes objects, not JSON text; the
+/// document text forms (`setConfigJson`, `setSeriesJson`) take text.
+/// `undefined`, a function or a value `JSON.stringify` refuses (a cycle, a
+/// `BigInt`) throws `code` `"json"`.
+pub(crate) fn json_text(value: &JsValue, what: &str) -> Result<String, JsValue> {
+    if value.is_string() {
+        return Err(web_error(
+            "invalid_argument",
+            format!("`{what}` must be an object, not JSON text: pass the parsed value"),
+        ));
+    }
+    js_sys::JSON::stringify(value)
+        .ok()
+        .and_then(|text| text.as_string())
+        .ok_or_else(|| web_error("json", format!("`{what}` does not serialize to JSON")))
+}
+
+/// `value`, a document value a host passed ([`json_text`]), read as `T`.
+/// A value that is not a `T` throws `code` `"json"` with serde's message.
+pub(crate) fn from_js<T: serde::de::DeserializeOwned>(
+    value: &JsValue,
+    what: &str,
+) -> Result<T, JsValue> {
+    serde_json::from_str(&json_text(value, what)?).map_err(js_err)
+}
+
+/// The JS value of the JSON text `text` (`JSON.parse`): how every method
+/// returns a document value as an object (#499).
+pub(crate) fn parse_text(text: &str) -> Result<JsValue, JsValue> {
+    js_sys::JSON::parse(text).map_err(|_| web_error("json", "the result is not valid JSON"))
+}
+
+/// `value` as the JS object of its JSON ([`parse_text`]).
+pub(crate) fn to_js<T: serde::Serialize + ?Sized>(value: &T) -> Result<JsValue, JsValue> {
+    parse_text(&serde_json::to_string(value).map_err(js_err)?)
 }
 
 /// `e` as the `Error` the JS API throws ([`JsErrorSource`]).
@@ -417,50 +456,56 @@ pub(super) fn js_safe_u64(value: f64, name: &str) -> Result<u64, JsValue> {
     Ok(value as u64)
 }
 
-/// Series color rotations (mirror of `model::ColorCycle`). `Balanced` is
+/// Series color rotations (mirror of `model::ColorCycle`), passed as a
+/// string (#499): `"Classic"`, `"Vivid"`, `"Balanced"`, ... `Balanced` is
 /// the default cycle a new series takes. The categorical presets from
 /// public palettes (#357) are `Balanced` (D3 category10 / matplotlib
 /// tab10), `ColorblindSafe` (Okabe–Ito), `Tableau10`, `Set2` and `Dark2`
 /// (ColorBrewer, Apache-2.0), `Plotly` and `HighContrast` (plotly.py
 /// Dark24); `crates/renderer/USAGE.md` ("Palette presets") lists each source and
-/// licence.
+/// licence. Any other string throws `code` `"invalid_argument"`.
 #[wasm_bindgen]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorCycle {
-    Classic,
-    Vivid,
-    Balanced,
-    ColorblindSafe,
-    Monochrome,
-    Tableau10,
-    Set2,
-    Dark2,
-    Plotly,
-    HighContrast,
+    Classic = "Classic",
+    Vivid = "Vivid",
+    Balanced = "Balanced",
+    ColorblindSafe = "ColorblindSafe",
+    Monochrome = "Monochrome",
+    Tableau10 = "Tableau10",
+    Set2 = "Set2",
+    Dark2 = "Dark2",
+    Plotly = "Plotly",
+    HighContrast = "HighContrast",
 }
 
-impl From<ColorCycle> for renderer::ColorCycle {
-    fn from(c: ColorCycle) -> Self {
-        match c {
-            ColorCycle::Classic => Self::Classic,
-            ColorCycle::Vivid => Self::Vivid,
-            ColorCycle::Balanced => Self::Balanced,
-            ColorCycle::ColorblindSafe => Self::ColorblindSafe,
-            ColorCycle::Monochrome => Self::Monochrome,
-            ColorCycle::Tableau10 => Self::Tableau10,
-            ColorCycle::Set2 => Self::Set2,
-            ColorCycle::Dark2 => Self::Dark2,
-            ColorCycle::Plotly => Self::Plotly,
-            ColorCycle::HighContrast => Self::HighContrast,
-        }
+impl ColorCycle {
+    /// The renderer's cycle; a string that names none throws.
+    pub(crate) fn resolve(self) -> Result<renderer::ColorCycle, JsValue> {
+        Ok(match self {
+            ColorCycle::Classic => renderer::ColorCycle::Classic,
+            ColorCycle::Vivid => renderer::ColorCycle::Vivid,
+            ColorCycle::Balanced => renderer::ColorCycle::Balanced,
+            ColorCycle::ColorblindSafe => renderer::ColorCycle::ColorblindSafe,
+            ColorCycle::Monochrome => renderer::ColorCycle::Monochrome,
+            ColorCycle::Tableau10 => renderer::ColorCycle::Tableau10,
+            ColorCycle::Set2 => renderer::ColorCycle::Set2,
+            ColorCycle::Dark2 => renderer::ColorCycle::Dark2,
+            ColorCycle::Plotly => renderer::ColorCycle::Plotly,
+            ColorCycle::HighContrast => renderer::ColorCycle::HighContrast,
+            _ => return Err(web_error("invalid_argument", "unknown color cycle")),
+        })
     }
 }
 
 /// CSS color strings (`"rgb(r g b / a)"`) for a cycle — lets the host UI
 /// render swatches / legends with exactly the chart's palette.
-#[wasm_bindgen]
-pub fn color_cycle_css(cycle: ColorCycle) -> Vec<String> {
-    renderer::ColorCycle::from(cycle)
+///
+/// JS: `colorCycleCss("Balanced")`
+#[wasm_bindgen(js_name = colorCycleCss)]
+pub fn color_cycle_css(cycle: ColorCycle) -> Result<Vec<String>, JsValue> {
+    Ok(cycle
+        .resolve()?
         .colors()
         .iter()
         .map(|c| {
@@ -472,5 +517,5 @@ pub fn color_cycle_css(cycle: ColorCycle) -> Vec<String> {
                 c.a,
             )
         })
-        .collect()
+        .collect())
 }

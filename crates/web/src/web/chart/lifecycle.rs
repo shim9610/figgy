@@ -100,11 +100,9 @@ impl FiggyChart {
     /// driver VRAM measurement; retired bytes remain charged until the
     /// queue completion callback fires.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     /// Sizes are in bytes.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn gpu_memory_status(&self) -> String {
+    #[wasm_bindgen(unchecked_return_type = "FiggyGpuMemoryStatus")]
+    pub fn gpu_memory_status(&self) -> Result<JsValue, JsValue> {
         let usage = self.renderer.gpu_memory_usage();
         let pool = self.renderer.pool();
         let mut sources: Vec<_> = self
@@ -136,7 +134,7 @@ impl FiggyChart {
                 })
             })
             .collect();
-        serde_json::json!({
+        let status = serde_json::json!({
             "total_bytes": usage.total_bytes(),
             "live_bytes": usage.live_bytes(),
             "retired_bytes": usage.retired_bytes(),
@@ -152,18 +150,17 @@ impl FiggyChart {
             },
             "resources": resources,
             "sources": sources,
-        })
-        .to_string()
+        });
+        to_js(&status)
     }
 
     /// Compact live resident columns, drop the unused pool slab, and wait
     /// for the device completion fence before reporting reclaimed bytes.
     /// The 16 MiB startup slab remains as the minimum reusable pool.
     ///
-    /// Resolves to JSON text (`FiggyJson`) in the shape of `gpu_memory_status`,
-    /// not an object.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub async fn release_unused_gpu_memory(&mut self) -> Result<String, JsValue> {
+    /// Resolves to the object `gpu_memory_status` returns.
+    #[wasm_bindgen(unchecked_return_type = "FiggyGpuMemoryStatus")]
+    pub async fn release_unused_gpu_memory(&mut self) -> Result<JsValue, JsValue> {
         let status = self.renderer.stream_status(self.chart_id).map_err(js_err)?;
         if matches!(
             status.status,
@@ -180,6 +177,6 @@ impl FiggyChart {
             .release_unused_pool_memory(POOL_CAPACITY)
             .await
             .map_err(column_registration_error)?;
-        Ok(self.gpu_memory_status())
+        self.gpu_memory_status()
     }
 }

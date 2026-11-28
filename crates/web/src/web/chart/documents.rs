@@ -13,29 +13,98 @@ impl FiggyChart {
     // standard flow: auto-fit first, then refine via the SSoT.
     // Full schema reference: crates/web/SCHEMA.md.
 
-    /// Serialize the full chart option SSoT to a JSON string.
-    /// JS: `const cfg = JSON.parse(chart.get_config());`
+    /// The full chart option SSoT as an object (`FiggyConfig`, #499).
+    /// JS: `const cfg = chart.getConfig();`
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     /// Positions and sizes in it (`chart_area`, margins, decoration offsets)
-    /// are document logical pixels, not canvas pixels.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn get_config(&self) -> Result<String, JsValue> {
+    /// are document logical pixels, not canvas pixels. `getConfigJson` is
+    /// the same document as JSON text, for a host that stores it.
+    #[wasm_bindgen(js_name = getConfig, unchecked_return_type = "FiggyConfig")]
+    pub fn get_config(&self) -> Result<JsValue, JsValue> {
+        to_js(self.chart_config()?)
+    }
+
+    /// [`Self::get_config`] as JSON text: the document's saved form, with
+    /// its top-level `version` (#499), for a host that writes it to a file
+    /// or a store. `setConfigJson` reads it back.
+    #[wasm_bindgen(js_name = getConfigJson)]
+    pub fn get_config_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(self.chart_config()?).map_err(js_err)
     }
 
-    /// Replace the whole option SSoT from JSON. Marks everything dirty —
-    /// the next `frame()` re-rasters the chrome and refreshes the
-    /// transform, exactly like any other config edit.
-    /// Use `get_config`, edit only the desired fields, then submit the
+    /// Replace the whole option SSoT from a config object (`FiggyConfig`).
+    /// Marks everything dirty — the next `frame()` re-rasters the chrome and
+    /// refreshes the transform, exactly like any other config edit.
+    /// Use `getConfig`, edit only the desired fields, then submit the
     /// complete config here for selective control. For example, writing
     /// only axis `min` / `max` preserves tick and label settings, whereas
     /// the auto-fit helpers derive those settings along with the range.
     /// This call does not auto-fit ranges or fit the title band.
-    /// JS: `chart.set_config(JSON.stringify(cfg));`
-    pub fn set_config(&mut self, json: &str) -> Result<(), JsValue> {
-        let mut new_cfg: renderer::Config = serde_json::from_str(json).map_err(js_err)?;
+    /// JS: `chart.setConfig(cfg);`
+    #[wasm_bindgen(js_name = setConfig)]
+    pub fn set_config(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
+    ) -> Result<(), JsValue> {
+        self.set_config_value(from_js(&config, "config")?)
+    }
+
+    /// [`Self::set_config`] from JSON text, the form `getConfigJson`
+    /// writes: a document read from a file or a store. A document without
+    /// `version` reads as the current version (#499).
+    #[wasm_bindgen(js_name = setConfigJson)]
+    pub fn set_config_json(&mut self, text: &str) -> Result<(), JsValue> {
+        self.set_config_value(serde_json::from_str(text).map_err(js_err)?)
+    }
+
+    /// The series declarations (columns, render type, styles) as an array
+    /// of objects (`FiggySeriesConfig[]`).
+    #[wasm_bindgen(js_name = getSeries, unchecked_return_type = "FiggySeriesConfig[]")]
+    pub fn get_series(&self) -> Result<JsValue, JsValue> {
+        to_js(self.chart_series()?)
+    }
+
+    /// [`Self::get_series`] as JSON text, the saved form `setSeriesJson`
+    /// reads back.
+    #[wasm_bindgen(js_name = getSeriesJson)]
+    pub fn get_series_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(self.chart_series()?).map_err(js_err)
+    }
+
+    /// Replace the series declarations from an array of series objects.
+    /// Column references must already be registered; GPU styles are
+    /// rebuilt, legend labels are kept for series ids that survive.
+    ///
+    /// `Contour` and `HeatmapContour` accept `contour.levels` lists with
+    /// 0 through 1024 entries. A list with 1025 or more entries rejects the
+    /// call with a JavaScript exception; the previously committed
+    /// chart config, series declarations, and GPU styles remain active.
+    /// The WASM facade neither adds a smaller limit nor truncates levels.
+    /// Contour labels use the same 1024 capacity for automatic and explicit
+    /// placement. `spacing_px` must be finite and positive even for hidden
+    /// labels or explicit anchors; rejection preserves the prior state.
+    #[wasm_bindgen(js_name = setSeries)]
+    pub fn set_series(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggySeriesConfig[]")] series: JsValue,
+    ) -> Result<(), JsValue> {
+        self.set_series_value(from_js(&series, "series")?)
+    }
+
+    /// [`Self::set_series`] from JSON text, the form `getSeriesJson`
+    /// writes.
+    #[wasm_bindgen(js_name = setSeriesJson)]
+    pub fn set_series_json(&mut self, text: &str) -> Result<(), JsValue> {
+        self.set_series_value(serde_json::from_str(text).map_err(js_err)?)
+    }
+}
+
+impl FiggyChart {
+    /// The document edit of `set_config` and `set_config_json`.
+    pub(in crate::web) fn set_config_value(
+        &mut self,
+        mut new_cfg: renderer::Config,
+    ) -> Result<(), JsValue> {
         let series = self.chart_series()?.to_vec();
         let legend_content_changed = self.follow_config_legend(&mut new_cfg, &series)?;
         self.renderer
@@ -52,29 +121,11 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// Serialize the series declarations (columns, render type, styles).
-    ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn get_series(&self) -> Result<String, JsValue> {
-        serde_json::to_string(self.chart_series()?).map_err(js_err)
-    }
-
-    /// Replace the series declarations from JSON. Column references must
-    /// already be registered; GPU styles are rebuilt, legend labels are
-    /// kept for series ids that survive.
-    ///
-    /// `Contour` and `HeatmapContour` accept `contour.levels` lists with
-    /// 0 through 1024 entries. A list with 1025 or more entries rejects the
-    /// JSON call with a JavaScript exception; the previously committed
-    /// chart config, series declarations, and GPU styles remain active.
-    /// The WASM facade neither adds a smaller limit nor truncates levels.
-    /// Contour labels use the same 1024 capacity for automatic and explicit
-    /// placement. `spacing_px` must be finite and positive even for hidden
-    /// labels or explicit anchors; rejection preserves the prior state.
-    pub fn set_series(&mut self, json: &str) -> Result<(), JsValue> {
-        let new_series: Vec<SeriesConfig> = serde_json::from_str(json).map_err(js_err)?;
+    /// The series edit of `set_series` and `set_series_json`.
+    pub(in crate::web) fn set_series_value(
+        &mut self,
+        new_series: Vec<SeriesConfig>,
+    ) -> Result<(), JsValue> {
         for cfg in &new_series {
             self.ensure_columns_exist(cfg)?;
         }
@@ -168,12 +219,15 @@ impl FiggyChart {
     /// Returns the conversion report and takes the loss policy described
     /// in "Review and apply" on [`Self::set_radar_document`] (#334).
     ///
-    /// JS: `const report = JSON.parse(chart.set_categorical_document(JSON.stringify(doc), JSON.stringify({ refuse: "any" })));`
+    /// JS: `const report = chart.setCategoricalDocument(doc, { refuse: "any" });`
+    #[wasm_bindgen(js_name = setCategoricalDocument, unchecked_return_type = "FiggyConversionReport")]
     pub fn set_categorical_document(
         &mut self,
-        json: &str,
-        options: Option<String>,
-    ) -> Result<String, JsValue> {
+        #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyDocumentOptions")] options: Option<JsValue>,
+    ) -> Result<JsValue, JsValue> {
+        let (json, options) = document_call_text(FAMILY, &document, options)?;
+        let json = json.as_str();
         const FAMILY: &str = "categorical";
         let (document, policy) =
             read_document_call::<renderer::CategoricalChart>(FAMILY, json, options)?;
@@ -220,7 +274,7 @@ impl FiggyChart {
             }
             Ok(config)
         })?;
-        Ok(report)
+        parse_text(&report)
     }
 
     /// Open a legacy box plot document (`BoxPlotChart` JSON, what
@@ -252,12 +306,15 @@ impl FiggyChart {
     /// Returns the conversion report and takes the loss policy described
     /// in "Review and apply" on [`Self::set_radar_document`] (#334).
     ///
-    /// JS: `const report = JSON.parse(chart.set_boxplot_document(JSON.stringify(doc), JSON.stringify({ refuse: "any" })));`
+    /// JS: `const report = chart.setBoxplotDocument(doc, { refuse: "any" });`
+    #[wasm_bindgen(js_name = setBoxplotDocument, unchecked_return_type = "FiggyConversionReport")]
     pub fn set_boxplot_document(
         &mut self,
-        json: &str,
-        options: Option<String>,
-    ) -> Result<String, JsValue> {
+        #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyDocumentOptions")] options: Option<JsValue>,
+    ) -> Result<JsValue, JsValue> {
+        let (json, options) = document_call_text(FAMILY, &document, options)?;
+        let json = json.as_str();
         const FAMILY: &str = "boxplot";
         let (document, policy) =
             read_document_call::<renderer::BoxPlotChart>(FAMILY, json, options)?;
@@ -302,7 +359,7 @@ impl FiggyChart {
             }
             Ok(config)
         })?;
-        Ok(report)
+        parse_text(&report)
     }
 
     /// Open a legacy radar document (`RadarChart` JSON, what
@@ -388,12 +445,15 @@ impl FiggyChart {
     /// A memory budget that cannot hold the peak refuses the call at the
     /// upload stage with `code` `"budget_exceeded"`.
     ///
-    /// JS: `const report = JSON.parse(chart.set_radar_document(JSON.stringify(doc), JSON.stringify({ refuse: "any" })));`
+    /// JS: `const report = chart.setRadarDocument(doc, { refuse: "any" });`
+    #[wasm_bindgen(js_name = setRadarDocument, unchecked_return_type = "FiggyConversionReport")]
     pub fn set_radar_document(
         &mut self,
-        json: &str,
-        options: Option<String>,
-    ) -> Result<String, JsValue> {
+        #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyDocumentOptions")] options: Option<JsValue>,
+    ) -> Result<JsValue, JsValue> {
+        let (json, options) = document_call_text(FAMILY, &document, options)?;
+        let json = json.as_str();
         const FAMILY: &str = "radar";
         let (document, policy) = read_document_call::<renderer::RadarChart>(FAMILY, json, options)?;
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;
@@ -426,7 +486,7 @@ impl FiggyChart {
             }
             Ok(config)
         })?;
-        Ok(report)
+        parse_text(&report)
     }
 }
 
@@ -468,6 +528,22 @@ pub(in crate::web) fn document_stage_error(family: &str, stage: &str, error: JsV
         "document_failed",
         [("stage", JsValue::from_str(stage))],
     )
+}
+
+/// The JSON text of a `set_*_document` call's document and options
+/// objects (#499).
+fn document_call_text(
+    family: &str,
+    document: &JsValue,
+    options: Option<JsValue>,
+) -> Result<(String, Option<String>), JsValue> {
+    let validate = |error| document_stage_error(family, "validate", error);
+    let json = json_text(document, "document").map_err(validate)?;
+    let options = options
+        .map(|options| json_text(&options, "options"))
+        .transpose()
+        .map_err(validate)?;
+    Ok((json, options))
 }
 
 /// The legacy document of a `set_*_document` call and its loss policy

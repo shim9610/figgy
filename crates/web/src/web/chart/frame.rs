@@ -297,11 +297,24 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// Set the WebGPU surface clear color used behind the chart panel.
+    /// Set the WebGPU surface clear color used behind the chart panel:
+    /// `{ r, g, b, a }` (#499), the colour object `setBackground` takes.
     /// Components are linear 0..1 RGBA floats, each clamped to 0..1; a
     /// non-finite component (NaN, ±Infinity) is read as 0. This is
-    /// host/app state: it does not change the chart Config JSON.
-    pub fn set_clear_color(&mut self, r: f32, g: f32, b: f32, a: f32) {
+    /// host/app state: it does not change the chart config. Anything but
+    /// a colour object throws `code` `"clear_color"`.
+    pub fn set_clear_color(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyColor")] color: JsValue,
+    ) -> Result<(), JsValue> {
+        let Some(Color { r, g, b, a }) =
+            super::super::decorations::color_arg(&color, "clear_color")?
+        else {
+            return Err(web_error(
+                "clear_color",
+                "the clear colour must be an { r, g, b, a } object",
+            ));
+        };
         let unit = |c: f32| {
             if c.is_finite() {
                 c.clamp(0.0, 1.0)
@@ -311,6 +324,7 @@ impl FiggyChart {
         };
         self.clear_color = Color::from_rgba(unit(r), unit(g), unit(b), unit(a));
         self.request_host_redraw();
+        Ok(())
     }
 
     /// Refuses a surface the device cannot hold: a side past

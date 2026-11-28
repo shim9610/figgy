@@ -3,18 +3,16 @@
 
 use super::*;
 
-/// Parameter metadata for one `draw_style` mode — a JSON array of
+/// Parameter metadata for one `draw_style` mode — an array of
 /// `{key, min, max, default, integer}`. Ranges are the RECOMMENDED
 /// slider spans (the SSoT accepts values beyond them; the renderer
 /// applies only safety guards), and they come from the model crate, so
 /// hosts never hardcode them.
 ///
-/// JS: `const specs = JSON.parse(draw_style_param_specs("constellation"));`
-/// Valid modes: `draw_style_modes()`.
-///
-/// Returns JSON text (`FiggyJson`), not an object: parse it with `JSON.parse`.
-#[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-pub fn draw_style_param_specs(mode: &str) -> Result<String, JsValue> {
+/// JS: `const specs = drawStyleParamSpecs("constellation");`
+/// Valid modes: `drawStyleModes()`.
+#[wasm_bindgen(js_name = drawStyleParamSpecs, unchecked_return_type = "FiggyDrawStyleParamSpec[]")]
+pub fn draw_style_param_specs(mode: &str) -> Result<JsValue, JsValue> {
     let specs = renderer::config::DrawStyle::param_specs_for_mode(mode).ok_or_else(|| {
         web_error(
             "invalid_argument",
@@ -24,29 +22,30 @@ pub fn draw_style_param_specs(mode: &str) -> Result<String, JsValue> {
             ),
         )
     })?;
-    serde_json::to_string(specs).map_err(js_err)
+    to_js(specs)
 }
 
 /// A rich text from TeX (`RichText::from_tex`, #45): text with `$…$` or
-/// `\(…\)` math spans, as the JSON of a `RichText` for any title, axis
-/// title, legend, label or annotation text of `set_config` / `set_series`.
-/// Errors name the TeX byte range.
+/// `\(…\)` math spans, as a `RichText` object for any title, axis
+/// title, legend, label or annotation text of `setConfig` / `setSeries`.
+/// `options` is `{ fontSize, font?, color? }` (#499): the size in logical
+/// pixels, the font family (`""`, the default, is the renderer's) and the
+/// colour (`{ r, g, b, a }`, default opaque black). Errors name the TeX
+/// byte range (`code` `"invalid_tex"`); options that are not this object
+/// throw `code` `"invalid_options"`.
 ///
-/// JS: `cfg.chart_title.text = JSON.parse(rich_text_from_tex("$E = mc^2$", 16, "", 0, 0, 0, 1));`
-///
-/// Returns JSON text (`FiggyJson`), not an object: parse it with `JSON.parse`.
-#[wasm_bindgen(unchecked_return_type = "FiggyJson")]
+/// JS: `cfg.chart_title.text = richTextFromTex("$E = mc^2$", { fontSize: 16 });`
+#[wasm_bindgen(js_name = richTextFromTex, unchecked_return_type = "FiggyRichText")]
 pub fn rich_text_from_tex(
     tex: &str,
-    font_size: f32,
-    font: &str,
-    r: f32,
-    g: f32,
-    b: f32,
-    a: f32,
-) -> Result<String, JsValue> {
-    crate::rich_text_json_from_tex(tex, font_size, font, [r, g, b, a])
-        .map_err(|error| web_error("invalid_tex", error))
+    #[wasm_bindgen(unchecked_param_type = "FiggyTexOptions")] options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let options: crate::TexOptions = serde_json::from_str(&json_text(&options, "options")?)
+        .map_err(|error| web_error("invalid_options", format!("TeX options: {error}")))?;
+    let renderer::Color { r, g, b, a } = options.color;
+    let text = crate::rich_text_json_from_tex(tex, options.font_size, &options.font, [r, g, b, a])
+        .map_err(|error| web_error("invalid_tex", error))?;
+    parse_text(&text)
 }
 
 /// `layout::auto_layout` (#44) on a config JSON: the config with axis
@@ -57,13 +56,16 @@ pub fn rich_text_from_tex(
 /// an auto-fit or a zoom, which reset a linear axis to decimal labels.
 /// Errors are JSON errors.
 ///
-/// JS: `chart.set_config(autoLayout(chart.get_config()));`
+/// JS: `chart.setConfig(autoLayout(chart.getConfig()));`
 ///
-/// Returns JSON text (`FiggyJson`), not an object: parse it with `JSON.parse`.
 /// Lengths in the config are document logical pixels.
-#[wasm_bindgen(js_name = autoLayout, unchecked_return_type = "FiggyJson")]
-pub fn auto_layout(config_json: &str) -> Result<String, JsValue> {
-    crate::auto_layout_json(config_json).map_err(|error| web_error("json", error))
+#[wasm_bindgen(js_name = autoLayout, unchecked_return_type = "FiggyConfig")]
+pub fn auto_layout(
+    #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
+) -> Result<JsValue, JsValue> {
+    let text = crate::auto_layout_json(&json_text(&config, "config")?)
+        .map_err(|error| web_error("json", error))?;
+    parse_text(&text)
 }
 
 // ------------------------------------------------------------------
@@ -71,18 +73,18 @@ pub fn auto_layout(config_json: &str) -> Result<String, JsValue> {
 // chart, no canvas and no GPU.
 // ------------------------------------------------------------------
 
-/// The default config (`default::default_config`) as JSON: the document a
-/// new chart starts from, for an editor to fill in. Its `chart_area` is a
-/// placeholder the host sets.
+/// The default config (`default::default_config`) as an object: the
+/// document a new chart starts from, for an editor to fill in. Its
+/// `chart_area` is a placeholder the host sets.
 ///
-/// JS: `const config = JSON.parse(default_config());`
-#[wasm_bindgen]
-pub fn default_config() -> Result<String, JsValue> {
-    crate::default_config_json().map_err(|error| web_error("json", error))
+/// JS: `const config = defaultConfig();`
+#[wasm_bindgen(js_name = defaultConfig, unchecked_return_type = "FiggyConfig")]
+pub fn default_config() -> Result<JsValue, JsValue> {
+    parse_text(&crate::default_config_json().map_err(|error| web_error("json", error))?)
 }
 
-/// The default config for a chart of the series list JSON `series_json`
-/// (`default::config_for_series`, #357) as JSON: `default_config()` in the
+/// The default config for a chart of the series list `series`
+/// (`default::config_for_series`, #357) as an object: `default_config()` in the
 /// frame the series' family draws by default. A chart that draws a Feynman
 /// series has no axes, grid or tick labels (`AxisPreset::Hidden`), one that
 /// draws an energy-level series takes the Grotrian frame, one that draws a
@@ -91,43 +93,58 @@ pub fn default_config() -> Result<String, JsValue> {
 /// `apply_axis_preset` or `set_config` afterwards keeps the host's choice.
 /// Throws for a series list that does not parse.
 ///
-/// JS: `const config = JSON.parse(default_config_for_series(JSON.stringify(series)));`
-#[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-pub fn default_config_for_series(series_json: &str) -> Result<String, JsValue> {
-    crate::default_config_for_series_json(series_json).map_err(|error| web_error("json", error))
+/// JS: `const config = defaultConfigForSeries(series);`
+#[wasm_bindgen(js_name = defaultConfigForSeries, unchecked_return_type = "FiggyConfig")]
+pub fn default_config_for_series(
+    #[wasm_bindgen(unchecked_param_type = "FiggySeriesConfig[]")] series: JsValue,
+) -> Result<JsValue, JsValue> {
+    let text = crate::default_config_for_series_json(&json_text(&series, "series")?)
+        .map_err(|error| web_error("json", error))?;
+    parse_text(&text)
 }
 
-/// Check a config JSON and, when given, a series list JSON against the
+/// Check a config and, when given, a series list against the
 /// chart rules (`Config::validate_chart`, then `Config::validate_series`)
 /// without a chart. Returns `{"valid": bool, "errors": [..]}`; it does not
 /// throw for a refused document. An error is `{stage, path, field,
 /// series_id, series_index, code, message}`: `stage` is `"parse"`,
 /// `"chart"` or `"series"`; `path` names the field (`"bottom_x"`,
-/// `"colorbar.axis"`, `"series[2]"`, or `"config"` / `"series"` for JSON
-/// that does not parse, which adds `line` and `column`); `code` is the
+/// `"colorbar.axis"`, `"series[2]"`, or `"config"` / `"series"` for a
+/// value that does not read as one, which adds `line` and `column`); `code` is the
 /// rule's code, as on the `Error`s `set_config` throws (`"json"` for a
 /// parse error). The rules stop at the first refusal, so `errors` holds at
 /// most one. What needs the column pool (registered columns, lengths, GPU
 /// limits) is checked by `set_config` / `set_series` only.
 ///
-/// JS: `const { valid, errors } = JSON.parse(validate_config(JSON.stringify(cfg), JSON.stringify(series)));`
-#[wasm_bindgen]
-pub fn validate_config(config_json: &str, series_json: Option<String>) -> Result<String, JsValue> {
-    crate::validate_config_json(config_json, series_json.as_deref())
-        .map_err(|error| web_error("json", error))
+/// JS: `const { valid, errors } = validateConfig(cfg, series);`
+#[wasm_bindgen(js_name = validateConfig, unchecked_return_type = "FiggyValidationReport")]
+pub fn validate_config(
+    #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "FiggySeriesConfig[]")] series: Option<JsValue>,
+) -> Result<JsValue, JsValue> {
+    let series = series
+        .map(|series| json_text(&series, "series"))
+        .transpose()?;
+    let text = crate::validate_config_json(&json_text(&config, "config")?, series.as_deref())
+        .map_err(|error| web_error("json", error))?;
+    parse_text(&text)
 }
 
-/// A config JSON in its normalized form: read and written back, so an
-/// omitted optional field takes its documented default and a field at its
-/// default is written as the renderer writes it. Numbers keep every bit.
-/// Throws the JSON error when the text is not a config; a config that
-/// parses but breaks a rule is returned as it is (`validate_config` checks
-/// it).
+/// A config in its normalized form: read and written back, so an
+/// omitted optional field takes its documented default, a field at its
+/// default is written as the renderer writes it, and the document carries
+/// its `version` (#499). Numbers keep every bit. Throws the JSON error
+/// (`code` `"json"`) when the value is not a config; a config that reads
+/// but breaks a rule is returned as it is (`validateConfig` checks it).
 ///
-/// JS: `const canonical = normalize_config(text);`
-#[wasm_bindgen]
-pub fn normalize_config(config_json: &str) -> Result<String, JsValue> {
-    crate::normalize_config_json(config_json).map_err(|error| web_error("json", error))
+/// JS: `const canonical = normalizeConfig(cfg);`
+#[wasm_bindgen(js_name = normalizeConfig, unchecked_return_type = "FiggyConfig")]
+pub fn normalize_config(
+    #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
+) -> Result<JsValue, JsValue> {
+    let text = crate::normalize_config_json(&json_text(&config, "config")?)
+        .map_err(|error| web_error("json", error))?;
+    parse_text(&text)
 }
 
 /// A legacy categorical bar document (`CategoricalChart` JSON) converted
@@ -138,7 +155,7 @@ pub fn normalize_config(config_json: &str) -> Result<String, JsValue> {
 /// every field the document set that the chart does not carry
 /// (`{path, kind: "dropped" | "changed", reason}`).
 ///
-/// `options` is an optional JSON object `{"chart_area"?: [x, y, width,
+/// `options` is an optional object `{"chart_area"?: [x, y, width,
 /// height]}` (#334): the chart area in whole logical pixels, as the chart's
 /// `chart_area` (`get_config().chart_area`). The conversion places the
 /// config on it and fits an explicit `decorations.data_area` to it, so the
@@ -151,14 +168,28 @@ pub fn normalize_config(config_json: &str) -> Result<String, JsValue> {
 /// Throws the JSON error, or the document rule (an `Error` with a `code`),
 /// as `set_categorical_document` does.
 ///
-/// JS: `const { config, series, notes } = JSON.parse(convert_categorical_document(text, JSON.stringify({ chart_area: chart_area_of_the_chart })));`
-#[wasm_bindgen]
+/// JS: `const { config, series, notes } = convertCategoricalDocument(doc, { chart_area: chartAreaOfTheChart });`
+#[wasm_bindgen(js_name = convertCategoricalDocument, unchecked_return_type = "FiggyConvertedDocument")]
 pub fn convert_categorical_document(
-    json: &str,
-    options: Option<String>,
-) -> Result<String, JsValue> {
-    crate::convert_document_json::<renderer::CategoricalChart>(json, options.as_deref())
-        .map_err(document_error)
+    #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
+) -> Result<JsValue, JsValue> {
+    convert_document::<renderer::CategoricalChart>(&document, options)
+}
+
+/// [`convert_categorical_document`] for any legacy family: the document
+/// and options objects as text, converted, and the result as an object.
+fn convert_document<D: crate::LegacyDocument>(
+    document: &JsValue,
+    options: Option<JsValue>,
+) -> Result<JsValue, JsValue> {
+    let options = options
+        .map(|options| json_text(&options, "options"))
+        .transpose()?;
+    let text =
+        crate::convert_document_json::<D>(&json_text(document, "document")?, options.as_deref())
+            .map_err(document_error)?;
+    parse_text(&text)
 }
 
 /// A legacy box plot document (`BoxPlotChart` JSON) converted without a
@@ -167,28 +198,30 @@ pub fn convert_categorical_document(
 /// `{column, role: "box_record", rows, fields}` and an outlier upload
 /// `{column, role: "box_outliers", len, groups}`.
 ///
-/// JS: `const converted = JSON.parse(convert_boxplot_document(text));`
-#[wasm_bindgen]
-pub fn convert_boxplot_document(json: &str, options: Option<String>) -> Result<String, JsValue> {
-    crate::convert_document_json::<renderer::BoxPlotChart>(json, options.as_deref())
-        .map_err(document_error)
+/// JS: `const converted = convertBoxplotDocument(doc);`
+#[wasm_bindgen(js_name = convertBoxplotDocument, unchecked_return_type = "FiggyConvertedDocument")]
+pub fn convert_boxplot_document(
+    #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
+) -> Result<JsValue, JsValue> {
+    convert_document::<renderer::BoxPlotChart>(&document, options)
 }
 
 /// A legacy radar document (`RadarChart` JSON) converted without a chart
 /// (`Config::from_radar_with_report_in`), in the shape and with the
 /// `options` `convert_categorical_document` takes.
 ///
-/// JS: `const converted = JSON.parse(convert_radar_document(text));`
-#[wasm_bindgen]
-pub fn convert_radar_document(json: &str, options: Option<String>) -> Result<String, JsValue> {
-    crate::convert_document_json::<renderer::RadarChart>(json, options.as_deref())
-        .map_err(document_error)
+/// JS: `const converted = convertRadarDocument(doc);`
+#[wasm_bindgen(js_name = convertRadarDocument, unchecked_return_type = "FiggyConvertedDocument")]
+pub fn convert_radar_document(
+    #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
+) -> Result<JsValue, JsValue> {
+    convert_document::<renderer::RadarChart>(&document, options)
 }
 
-/// Every valid `draw_style` mode tag, as a JSON string array.
-///
-/// Returns JSON text (`FiggyJson`), not an object: parse it with `JSON.parse`.
-#[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-pub fn draw_style_modes() -> Result<String, JsValue> {
-    serde_json::to_string(renderer::config::DrawStyle::mode_tags()).map_err(js_err)
+/// Every valid `draw_style` mode tag, as an array of strings.
+#[wasm_bindgen(js_name = drawStyleModes, unchecked_return_type = "string[]")]
+pub fn draw_style_modes() -> Result<JsValue, JsValue> {
+    to_js(renderer::config::DrawStyle::mode_tags())
 }

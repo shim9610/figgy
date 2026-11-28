@@ -310,19 +310,54 @@ impl FiggyChart {
     }
 }
 
+/// The column a chunked upload or a transaction stage writes (#499):
+/// `{ id, length, encoding, sourceRevision?, maxChunkBytes? }`.
+/// `maxChunkBytes` is `beginColumnUpload`'s alone; a stage takes the
+/// transaction's.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ColumnUploadSpec {
+    id: String,
+    length: f64,
+    encoding: String,
+    #[serde(default)]
+    source_revision: Option<f64>,
+    #[serde(default)]
+    max_chunk_bytes: Option<f64>,
+}
+
+impl ColumnUploadSpec {
+    /// The spec object `value`; anything else throws `code`
+    /// `"invalid_argument"` naming the shape.
+    fn read(value: &JsValue) -> Result<Self, JsValue> {
+        let text = json_text(value, "column")?;
+        serde_json::from_str(&text).map_err(|error| {
+            web_error(
+                "invalid_argument",
+                format!(
+                    "the column is {{ id, length, encoding, sourceRevision?, maxChunkBytes? }}: \
+                     {error}"
+                ),
+            )
+        })
+    }
+}
+
 #[wasm_bindgen]
 impl FiggyChart {
     // ---- chunked column upload (#311) ----
 
-    /// Begin a chunked upload of the resident column `id`: `length` values,
-    /// `encoding` `"f32"` (chunks are `Float32Array`s) or `"f64"`
-    /// (`Float64Array`s, kept as GPU `(hi, lo)` pairs). The returned handle
-    /// takes the chunks (`push`) and installs the column (`commit(chart)`).
+    /// Begin a chunked upload of a resident column (#499: one object
+    /// `{ id, length, encoding, sourceRevision?, maxChunkBytes }`): `length`
+    /// values of column `id`, `encoding` `"f32"` (chunks are
+    /// `Float32Array`s) or `"f64"` (`Float64Array`s, kept as GPU `(hi, lo)`
+    /// pairs). The returned handle takes the chunks (`push`) and installs
+    /// the column (`commit(chart)`).
     ///
-    /// `source_revision` is the revision of the column the upload replaces,
-    /// as `column_revision(id)` reports it, or `null` / `undefined` for an id
+    /// `sourceRevision` is the revision of the column the upload replaces,
+    /// as `columnRevision(id)` reports it, or `null` / absent for an id
     /// that is not registered; anything else throws with `code` `"stale"`,
-    /// and so does a commit after the column changed. `max_chunk_bytes`
+    /// and so does a commit after the column changed. `maxChunkBytes`
     /// bounds the bytes of each pushed chunk.
     ///
     /// One GPU staging buffer of the column's size (8 bytes per value) is
@@ -331,17 +366,18 @@ impl FiggyChart {
     /// it throws with the codes of `register_column_f32`. A streamed id or a
     /// reserved id is refused.
     ///
-    /// JS: `const up = chart.begin_column_upload("x", n, "f64", chart.column_revision("x"), 1 << 20);`
+    /// JS: `const up = chart.beginColumnUpload({ id: "x", length: n, encoding: "f64", sourceRevision: chart.columnRevision("x"), maxChunkBytes: 1 << 20 });`
     pub fn begin_column_upload(
         &mut self,
-        id: &str,
-        length: f64,
-        encoding: &str,
-        source_revision: Option<f64>,
-        max_chunk_bytes: f64,
+        #[wasm_bindgen(unchecked_param_type = "FiggyColumnUpload")] column: JsValue,
     ) -> Result<ColumnUploadHandle, JsValue> {
+        let spec = ColumnUploadSpec::read(&column)?;
+        let max_chunk_bytes = spec.max_chunk_bytes.ok_or_else(|| {
+            web_error("invalid_argument", "beginColumnUpload needs maxChunkBytes")
+        })?;
         let max_chunk_bytes = positive_chunk_bytes(max_chunk_bytes)?;
-        let upload = self.begin_upload(id, length, encoding, source_revision)?;
+        let upload =
+            self.begin_upload(&spec.id, spec.length, &spec.encoding, spec.source_revision)?;
         Ok(ColumnUploadHandle {
             upload: Some(upload),
             chart_id: self.chart_id,
@@ -947,24 +983,36 @@ impl ColumnTransaction {
 
 #[wasm_bindgen]
 impl ColumnTransaction {
-    /// Stage column `id` on `chart`, the chart that began the transaction:
-    /// `length` values of `encoding` (`"f32"` or `"f64"`), replacing the
-    /// column at `source_revision` (`column_revision(id)`, or `null` /
-    /// `undefined` for an id that is not registered). One GPU staging
+    /// Stage a column on `chart`, the chart that began the transaction
+    /// (#499: `{ id, length, encoding, sourceRevision? }`, the object
+    /// `beginColumnUpload` takes without `maxChunkBytes`): `length` values
+    /// of `encoding` (`"f32"` or `"f64"`), replacing the column at
+    /// `sourceRevision` (`columnRevision(id)`, or `null` / absent for an
+    /// id that is not registered). One GPU staging
     /// buffer of the column's size is created and held until the commit or
     /// the cancel, as `begin_column_upload` creates one; the codes are its
     /// codes (`"stale"`, `"budget_exceeded"`, `"device_limit"`, …). An id
     /// already staged is refused (`"registration_failed"`), as are a
     /// streamed and a reserved id. The `<figgy-chart>` element passes its
-    /// chart itself: there it is `stage(id, length, encoding, revision)`.
+    /// chart itself: there it is `stage(column)`.
     pub fn stage(
         &mut self,
         chart: &FiggyChart,
-        id: &str,
-        length: f64,
-        encoding: &str,
-        source_revision: Option<f64>,
+        #[wasm_bindgen(unchecked_param_type = "FiggyColumnStage")] column: JsValue,
     ) -> Result<(), JsValue> {
+        let spec = ColumnUploadSpec::read(&column)?;
+        if spec.max_chunk_bytes.is_some() {
+            return Err(web_error(
+                "invalid_argument",
+                "a stage takes the transaction's maxChunkBytes",
+            ));
+        }
+        let (id, length, encoding, source_revision) = (
+            spec.id.as_str(),
+            spec.length,
+            spec.encoding.as_str(),
+            spec.source_revision,
+        );
         let fail = |error| transaction_error("stage", Some(id), error);
         self.check_open("stage", Some(id))?;
         self.check_chart(chart, "stage")?;
@@ -1004,26 +1052,25 @@ impl ColumnTransaction {
         push_chunk(upload, max_chunk_bytes, offset, &values).map_err(fail)
     }
 
-    /// Stage the chart's next Config (`config_json`, `get_config` JSON)
-    /// and, when `series_json` is given, its next Series (`get_series`
-    /// JSON); without it the chart keeps its series. The commit installs
-    /// them as `set_config` followed by `set_series` would, legend
-    /// included, after checking them against the staged columns. A second
-    /// call replaces the first. JSON that does not parse is refused here
-    /// and the staged state stays as it was.
+    /// Stage the chart's next config (a `getConfig` object) and, when
+    /// `series` is given, its next series (a `getSeries` array); without
+    /// it the chart keeps its series. The commit installs them as
+    /// `setConfig` followed by `setSeries` would, legend included, after
+    /// checking them against the staged columns. A second call replaces
+    /// the first. A value that does not read is refused here and the
+    /// staged state stays as it was.
     pub fn set_state(
         &mut self,
-        config_json: &str,
-        series_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggySeriesConfig[]")] series: Option<JsValue>,
     ) -> Result<(), JsValue> {
         let fail = |error| transaction_error("state", None, error);
         self.check_open("state", None)?;
-        let config: renderer::Config =
-            serde_json::from_str(config_json).map_err(|error| fail(js_err(error)))?;
-        let series = series_json
-            .map(|json| serde_json::from_str::<Vec<SeriesConfig>>(&json))
+        let config: renderer::Config = from_js(&config, "config").map_err(fail)?;
+        let series = series
+            .map(|series| from_js::<Vec<SeriesConfig>>(&series, "series"))
             .transpose()
-            .map_err(|error| fail(js_err(error)))?;
+            .map_err(fail)?;
         self.state = Some((config, series));
         Ok(())
     }
@@ -1181,12 +1228,12 @@ impl FiggyChart {
     ///
     /// JS:
     /// ```js
-    /// const tx = chart.begin_columns_transaction(1 << 20);
-    /// tx.stage(chart, "x", n, "f64", chart.column_revision("x") ?? null);
-    /// tx.stage(chart, "y", n, "f64", chart.column_revision("y") ?? null);
+    /// const tx = chart.beginColumnsTransaction(1 << 20);
+    /// tx.stage(chart, { id: "x", length: n, encoding: "f64", sourceRevision: chart.columnRevision("x") });
+    /// tx.stage(chart, { id: "y", length: n, encoding: "f64", sourceRevision: chart.columnRevision("y") });
     /// tx.push("x", 0, xs);
     /// tx.push("y", 0, ys);
-    /// tx.set_state(JSON.stringify(config), JSON.stringify(series));
+    /// tx.setState(config, series);
     /// tx.commit(chart);
     /// ```
     pub fn begin_columns_transaction(

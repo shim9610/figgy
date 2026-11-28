@@ -14,7 +14,7 @@ impl FiggyChart {
     /// Resolves to JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
     #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub async fn selection_details(&self) -> Result<String, JsValue> {
+    pub async fn selection_details(&self) -> Result<JsValue, JsValue> {
         use renderer::config::PickedDataRef;
         let Some(reference) = self
             .chart_config()?
@@ -159,7 +159,7 @@ impl FiggyChart {
             }
             _ => return Ok("null".into()),
         }
-        serde_json::to_string(&result).map_err(js_err)
+        to_js(&result)
     }
 }
 

@@ -359,124 +359,6 @@ impl FiggyChart {
 impl FiggyChart {
     // ---- series registry (id-keyed upsert / unregister) ----
 
-    /// Register or update a line series over two registered columns.
-    ///
-    /// Upsert by `series_id`: a new id takes the next color of the active
-    /// cycle; an existing id is replaced in place and keeps its color.
-    /// Non-empty `label` adds/updates the legend row; its `$…$` spans are
-    /// TeX and `\$` is a dollar sign.
-    pub fn add_line_series(
-        &mut self,
-        series_id: &str,
-        x_column: &str,
-        y_column: &str,
-        line_width: f32,
-        label: &str,
-    ) -> Result<(), JsValue> {
-        let current = self.chart_series()?.to_vec();
-        let existing = current.iter().position(|c| c.series_id == series_id);
-        let color = match existing {
-            // The series' own colour: its line's, or, with markers only,
-            // its markers' (a scatter, a stem or a series with errors).
-            Some(i) => match &current[i].render_type {
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    line: Some(line), ..
-                }) => line.line_color,
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter),
-                    ..
-                }) => scatter.point_color,
-                _ => self.cycle.color(i),
-            },
-            None => self.cycle.color(self.color_seq),
-        };
-        let next_color_seq = if existing.is_none() {
-            self.color_seq
-                .checked_add(1)
-                .ok_or_else(|| web_error("counter_exhausted", "series color sequence exhausted"))?
-        } else {
-            self.color_seq
-        };
-        let label_changed = !label.is_empty();
-        let rich_label = if label_changed {
-            Some(self.label_text(label)?)
-        } else {
-            existing.and_then(|i| current[i].label.clone())
-        };
-
-        let cfg = SeriesConfig {
-            series_id: series_id.into(),
-            source_id: None,
-            label: rich_label.clone(),
-            x_column: x_column.into(),
-            y_column: y_column.into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(
-                    DataLineStyleConfig::new()
-                        .with_line_style(LineStylePreset::Solid)
-                        .with_line_color(color)
-                        .with_line_width(line_width.max(0.5))
-                        .with_fill(None)
-                        .with_fill_color(None)
-                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                ),
-                errors: None,
-                stem: None,
-            }),
-        };
-        self.ensure_columns_exist(&cfg)?;
-        let legend_entry = renderer::config::legend_entry_of_series(
-            &self.chart_config()?.legend.content,
-            &current,
-            series_id,
-        );
-        let mut proposed = current;
-        if let Some(index) = existing {
-            proposed[index] = cfg.clone();
-        } else {
-            proposed.try_reserve(1).map_err(js_err)?;
-            proposed.push(cfg.clone());
-        }
-        self.renderer
-            .preflight_chart_styles(&proposed)
-            .map_err(js_err)?;
-        let mut next_config = self.chart_config()?.clone();
-        if label_changed && let Some(label) = rich_label {
-            match legend_entry {
-                Some(index) => renderer::config::set_legend_entry_label(
-                    &mut next_config.legend.content,
-                    index,
-                    renderer::config::series_symbol_segments(
-                        &cfg,
-                        next_config.colorbar.as_ref().map(|bar| &bar.colormap),
-                    ),
-                    label.segments,
-                ),
-                None => renderer::config::append_legend_entry_rich(
-                    &mut next_config.legend.content,
-                    renderer::config::series_symbol_segments(
-                        &cfg,
-                        next_config.colorbar.as_ref().map(|bar| &bar.colormap),
-                    ),
-                    label.segments,
-                ),
-            }
-            next_config.legend.visible = true;
-        } else {
-            renderer::config::update_legend_symbols_preserving_text(
-                &mut next_config.legend.content,
-                &proposed,
-                next_config.colorbar.as_ref().map(|bar| &bar.colormap),
-            );
-        }
-
-        self.replace_chart_state(next_config, proposed)?;
-        self.color_seq = next_color_seq;
-        Ok(())
-    }
-
     /// Set / change / remove a series' legend label. `'\n'` breaks lines;
     /// unicode sub/superscripts (`₀`, `⁻`, …) map to styled segments;
     /// `$…$` spans are TeX and `\$` is a dollar sign.
@@ -592,30 +474,26 @@ impl FiggyChart {
             contour.set_colormap_colors(&colorbar);
         }
         let count = u32::try_from(contour.levels.len()).map_err(js_err)?;
-        let json = serde_json::to_string(&series).map_err(js_err)?;
-        self.set_series(&json)?;
+        self.set_series_value(series)?;
         self.request_host_redraw();
         Ok(count)
     }
 
     /// Report the effective primitive/grid extent currently drawn.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     /// `{ drawn_count, cols, rows, truncated }`: counts, not pixels.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn series_draw_info(&self, series_id: &str) -> Result<String, JsValue> {
+    #[wasm_bindgen(unchecked_return_type = "FiggySeriesDrawInfo")]
+    pub fn series_draw_info(&self, series_id: &str) -> Result<JsValue, JsValue> {
         let info = match self.monotonic {
             Some(id) => self.renderer.monotonic_series_draw_info(id, series_id),
             None => self.renderer.series_draw_info(self.chart_id, series_id),
         }
         .map_err(js_err)?;
-        serde_json::to_string(&serde_json::json!({
+        to_js(&serde_json::json!({
             "drawn_count": info.drawn_count,
             "cols": info.cols,
             "rows": info.rows,
             "truncated": info.truncated,
         }))
-        .map_err(js_err)
     }
 }

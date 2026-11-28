@@ -39,6 +39,23 @@ enum FrameDecision {
     Draw { refresh_raster: bool },
 }
 
+/// The options of `richTextFromTex` (#499): `{ fontSize, font?, color? }`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TexOptions {
+    font_size: f32,
+    #[serde(default)]
+    font: String,
+    #[serde(default = "opaque_black")]
+    color: renderer::Color,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn opaque_black() -> renderer::Color {
+    renderer::Color::new(0.0, 0.0, 0.0, 1.0)
+}
+
 /// The JSON of [`renderer::text::RichText::from_tex`]: the rich text the
 /// `rich_text_from_tex` binding returns, ready for any `RichText` field of
 /// `set_config` or `set_series`. The error names the TeX byte range.
@@ -3992,15 +4009,16 @@ mod web {
     pub(crate) mod convert;
     pub use convert::{ColorCycle, color_cycle_css};
     use convert::{
-        check_subplot, coded_error, column_registration_error, document_error, js_err, js_names,
-        js_safe_u64, theme_error, theme_from_js, theme_to_js, web_error, with_stage_fields,
+        check_subplot, coded_error, column_registration_error, document_error, from_js, js_err,
+        js_names, js_safe_u64, json_text, parse_text, theme_error, theme_from_js, theme_to_js,
+        to_js, web_error, with_stage_fields,
     };
     mod decorations;
     pub(crate) use decorations::vertex_handle_index;
     pub use decorations::{AxisPreset, inspect_config_layout};
     pub(crate) use decorations::{
-        annotation_index_of, annotation_kind_name, annotation_preview_value,
-        annotation_warnings_json,
+        annotation_at, annotation_index_of, annotation_kind_name, annotation_preview_value,
+        annotation_warnings_json, claim_annotation_id,
     };
     mod export;
     mod monotonic;

@@ -5,37 +5,41 @@ use super::*;
 use renderer::theme::ThemeScope;
 
 // ------------------------------------------------------------------
-// Preset mirrors — fieldless enums cross the boundary as integers.
+// Preset mirrors — fieldless enums cross the boundary as strings (#499).
 // ------------------------------------------------------------------
 
-/// Axis frame presets (mirror of `model::AxisPreset`).
+/// Axis frame presets (mirror of `model::AxisPreset`), passed as a string:
+/// `"BoxedInward"`, `"BoxedOutward"`, `"OpenOutward"`, `"OpenInward"`,
+/// `"Minimal"`, `"Hidden"` or `"Grotrian"`. Any other string throws `code`
+/// `"invalid_argument"`.
 #[wasm_bindgen]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AxisPreset {
-    BoxedInward,
-    BoxedOutward,
-    OpenOutward,
-    OpenInward,
-    Minimal,
-    Hidden,
-    Grotrian,
+    BoxedInward = "BoxedInward",
+    BoxedOutward = "BoxedOutward",
+    OpenOutward = "OpenOutward",
+    OpenInward = "OpenInward",
+    Minimal = "Minimal",
+    Hidden = "Hidden",
+    Grotrian = "Grotrian",
 }
 
-impl From<AxisPreset> for renderer::AxisPreset {
-    fn from(p: AxisPreset) -> Self {
-        match p {
-            AxisPreset::BoxedInward => Self::BoxedInward,
-            AxisPreset::BoxedOutward => Self::BoxedOutward,
-            AxisPreset::OpenOutward => Self::OpenOutward,
-            AxisPreset::OpenInward => Self::OpenInward,
-            AxisPreset::Minimal => Self::Minimal,
-            AxisPreset::Hidden => Self::Hidden,
-            AxisPreset::Grotrian => Self::Grotrian,
-        }
+impl AxisPreset {
+    /// The model's preset; a string that names none throws.
+    pub(crate) fn resolve(self) -> Result<renderer::AxisPreset, JsValue> {
+        Ok(match self {
+            AxisPreset::BoxedInward => renderer::AxisPreset::BoxedInward,
+            AxisPreset::BoxedOutward => renderer::AxisPreset::BoxedOutward,
+            AxisPreset::OpenOutward => renderer::AxisPreset::OpenOutward,
+            AxisPreset::OpenInward => renderer::AxisPreset::OpenInward,
+            AxisPreset::Minimal => renderer::AxisPreset::Minimal,
+            AxisPreset::Hidden => renderer::AxisPreset::Hidden,
+            AxisPreset::Grotrian => renderer::AxisPreset::Grotrian,
+            _ => return Err(web_error("invalid_argument", "unknown axis preset")),
+        })
     }
 }
 
-/// The variant name of an annotation kind, as its JSON key.
 /// The index of the one annotation whose `id` is `id` (#315): `None` when
 /// none has it, an error for an empty id or one several items share.
 pub(crate) fn annotation_index_of(
@@ -63,6 +67,50 @@ pub(crate) fn annotation_index_of(
     Ok(found)
 }
 
+/// The index of the annotation `id` names (#499): the one item with that
+/// id. An unknown id throws `code` `"not_found"`, an empty one
+/// `"invalid_argument"` and one several items share `"duplicate_id"`.
+pub(crate) fn annotation_at(items: &[renderer::Annotation], id: &str) -> Result<usize, JsValue> {
+    annotation_index_of(items, id)?
+        .map(|index| index as usize)
+        .ok_or_else(|| web_error("not_found", format!("no annotation has the id {id:?}")))
+}
+
+/// Give `item`, about to join `items` (in place of `items[replacing]` when
+/// set), the id the id methods address it by (#499): an item without one
+/// takes the first free `"annotation-<n>"` (a replacement keeps the id of
+/// the item it replaces), and an id another item already has is refused
+/// with `code` `"duplicate_id"`. Returns the id.
+pub(crate) fn claim_annotation_id(
+    items: &[renderer::Annotation],
+    item: &mut renderer::Annotation,
+    replacing: Option<usize>,
+) -> Result<String, JsValue> {
+    let others = || {
+        items
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| Some(*index) != replacing)
+            .map(|(_, other)| other.id.as_str())
+    };
+    if item.id.is_empty() {
+        item.id = match replacing.and_then(|index| items.get(index)) {
+            Some(old) if !old.id.is_empty() => old.id.clone(),
+            _ => (1..)
+                .map(|n: u64| format!("annotation-{n}"))
+                .find(|candidate| others().all(|id| id != candidate))
+                .unwrap_or_default(),
+        };
+    } else if others().any(|id| id == item.id) {
+        return Err(web_error(
+            "duplicate_id",
+            format!("another annotation already has the id {:?}", item.id),
+        ));
+    }
+    Ok(item.id.clone())
+}
+
+/// The variant name of an annotation kind, as its JSON key.
 pub(crate) fn annotation_kind_name(kind: &renderer::AnnotationKind) -> &'static str {
     match kind {
         renderer::AnnotationKind::ReferenceLine { .. } => "ReferenceLine",
@@ -110,7 +158,7 @@ pub(crate) fn vertex_handle_index(name: &str) -> Option<usize> {
 /// `RenderWarning::AnnotationSkipped` entries as `[{index, reason}]`.
 pub(crate) fn annotation_warnings_json(
     warnings: &[renderer::RenderWarning],
-) -> Result<String, JsValue> {
+) -> Result<JsValue, JsValue> {
     let values = warnings
         .iter()
         .filter_map(|w| match w {
@@ -120,25 +168,37 @@ pub(crate) fn annotation_warnings_json(
             _ => None,
         })
         .collect::<Vec<_>>();
-    serde_json::to_string(&values).map_err(js_err)
+    to_js(&values)
 }
 
 /// The scope forms the theme calls take, as a `subplot_scope` error's
 /// `accepted` field lists them.
 const THEME_SCOPE_FORMS: [&str; 4] = ["all", "base", "[indices]", "[\"base\", indices]"];
 
-/// The subplot indices a theme scope string names and whether it names
-/// the base chart: `"all"` and `"base"` name no index, a JSON array of
-/// indices names those subplots alone (`"[0,2]"`), and a JSON array that
-/// holds `"base"` names the base chart and those subplots
-/// (`"[\"base\",0]"`). Anything else is a `subplot_scope` error whose
-/// `accepted` field lists the forms.
+/// A theme scope as the theme calls take it (#499): the string `"all"` or
+/// `"base"`, or an array of subplot indices that may hold `"base"`, read
+/// as the text [`parse_theme_scope`] takes. Any other string is a
+/// `subplot_scope` error.
+fn theme_scope_text(scope: &JsValue) -> Result<String, JsValue> {
+    match scope.as_string() {
+        Some(name) if name == "all" || name == "base" => Ok(name),
+        Some(other) => parse_theme_scope(&format!("{other:?}")).map(|_| other),
+        None if scope.is_undefined() => Ok("all".to_owned()),
+        None => json_text(scope, "scope"),
+    }
+}
+
+/// The subplot indices a theme scope names and whether it names the base
+/// chart: `"all"` and `"base"` name no index, an array of indices names
+/// those subplots alone (`[0, 2]`), and an array that holds `"base"` names
+/// the base chart and those subplots (`["base", 0]`). Anything else is a
+/// `subplot_scope` error whose `accepted` field lists the forms.
 fn parse_theme_scope(scope: &str) -> Result<(bool, Vec<usize>), JsValue> {
     let refuse = |why: String| {
         coded_error(
             &format!(
-                "subplots {scope:?} is not \"all\", \"base\", a JSON array of subplot indices \
-                 (those subplots alone) or a JSON array holding \"base\" and indices (the base \
+                "subplots {scope} is not \"all\", \"base\", an array of subplot indices \
+                 (those subplots alone) or an array holding \"base\" and indices (the base \
                  chart and those subplots): {why}"
             ),
             "subplot_scope",
@@ -324,13 +384,13 @@ impl FiggyChart {
     /// monotonic chart. The call is synchronous, so the columns and series
     /// it reads cannot change while it runs.
     /// JS: `const fitted = JSON.parse(chart.fit_config(JSON.stringify(cfg), 0.05));`
-    pub fn fit_config(&self, config_json: &str, padding: f64) -> Result<String, JsValue> {
-        let candidate: renderer::Config = serde_json::from_str(config_json).map_err(js_err)?;
+    pub fn fit_config(&self, config_json: JsValue, padding: f64) -> Result<JsValue, JsValue> {
+        let candidate: renderer::Config = from_js(&config_json, "config_json")?;
         let fitted = self
             .renderer
             .fit_config(&candidate, self.chart_series()?, padding)
             .map_err(js_err)?;
-        serde_json::to_string(&fitted).map_err(js_err)
+        to_js(&fitted)
     }
 
     /// `fit_config` that moves only Y axes (#312): every X axis of the
@@ -342,13 +402,17 @@ impl FiggyChart {
     /// "manual range" flag: a host that holds a Y range by hand restores it
     /// in the result. Same refusals as `fit_config`.
     /// JS: `chart.fit_y_axes_config(JSON.stringify(cfg), 0.05)`
-    pub fn fit_y_axes_config(&self, config_json: &str, padding: f64) -> Result<String, JsValue> {
-        let candidate: renderer::Config = serde_json::from_str(config_json).map_err(js_err)?;
+    pub fn fit_y_axes_config(
+        &self,
+        config_json: JsValue,
+        padding: f64,
+    ) -> Result<JsValue, JsValue> {
+        let candidate: renderer::Config = from_js(&config_json, "config_json")?;
         let fitted = self
             .renderer
             .fit_y_axes_config(&candidate, self.chart_series()?, padding)
             .map_err(js_err)?;
-        serde_json::to_string(&fitted).map_err(js_err)
+        to_js(&fitted)
     }
 
     /// `fit_config` for one layer's chosen axes (#334,
@@ -378,18 +442,20 @@ impl FiggyChart {
     /// JS: `chart.fit_config_scoped(JSON.stringify(cfg), JSON.stringify({ layer: "Base", axes: ["x"], linked: "target" }), 0.05)`
     pub fn fit_config_scoped(
         &self,
-        config_json: &str,
-        scope_json: &str,
+        config_json: JsValue,
+        scope_json: JsValue,
         padding: f64,
-    ) -> Result<String, JsValue> {
-        let candidate: renderer::Config = serde_json::from_str(config_json).map_err(js_err)?;
+    ) -> Result<JsValue, JsValue> {
+        let scope_json = json_text(&scope_json, "scope")?;
+        let scope_json = scope_json.as_str();
+        let candidate: renderer::Config = from_js(&config_json, "config_json")?;
         let scope = crate::fit_scope_from_json(scope_json)
             .map_err(|error| web_error("invalid_argument", error))?;
         let fitted = self
             .renderer
             .fit_config_scoped(&candidate, self.chart_series()?, padding, &scope.scope())
             .map_err(js_err)?;
-        serde_json::to_string(&fitted).map_err(js_err)
+        to_js(&fitted)
     }
 
     /// Fit series `series_id`'s point size map domain to its size column's
@@ -658,8 +724,8 @@ impl FiggyChart {
     /// Replace the colourbar's z-axis options as one SSoT value. This is
     /// the focused edit boundary for tick direction/style/length, value
     /// direction, tick-label style/offsets, and title options.
-    pub fn set_colorbar_axis(&mut self, json: &str) -> Result<(), JsValue> {
-        let axis: renderer::config::AxisOptions = serde_json::from_str(json).map_err(js_err)?;
+    pub fn set_colorbar_axis(&mut self, json: JsValue) -> Result<(), JsValue> {
+        let axis: renderer::config::AxisOptions = from_js(&json, "json")?;
         let mut config = self.chart_config()?.clone();
         let bar = config
             .colorbar
@@ -674,7 +740,7 @@ impl FiggyChart {
     /// Apply an axis frame preset to all four axes and every overlay's own
     /// axes (decoration-only).
     pub fn apply_axis_preset(&mut self, preset: AxisPreset) -> Result<(), JsValue> {
-        let p: renderer::AxisPreset = preset.into();
+        let p = preset.resolve()?;
         let mut config = self.chart_config()?.clone();
         config.apply_axis_preset(p);
         self.replace_chart_config(config)
@@ -688,7 +754,7 @@ impl FiggyChart {
     /// overlays and its subplots. Later `add_*_series` calls continue the
     /// cycle.
     pub fn apply_color_cycle(&mut self, cycle: ColorCycle) -> Result<(), JsValue> {
-        let cycle = renderer::ColorCycle::from(cycle);
+        let cycle = cycle.resolve()?;
         let mut series = self.chart_series()?.to_vec();
         let mut config = self.chart_config()?.clone();
         // The SSOT palette method (#357): series `i` takes colour `i`, and
@@ -788,7 +854,7 @@ impl FiggyChart {
     /// Returns JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
     #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn annotations(&self) -> Result<String, JsValue> {
+    pub fn annotations(&self) -> Result<JsValue, JsValue> {
         let map = self.view.annotation_map();
         let items = &self.chart_config()?.annotations.items;
         let values = map
@@ -808,30 +874,42 @@ impl FiggyChart {
                     }))
                 })
                 .collect::<Vec<_>>();
-        serde_json::to_string(&values).map_err(js_err)
+        to_js(&values)
     }
 
-    /// The topmost drawn annotation under a point in physical canvas
-    /// pixels, as its index.
+    /// The id of the topmost drawn annotation under a point (#499), or
+    /// `undefined`. An item the document gives no id is reported as `""`,
+    /// which the id methods refuse: give it an id through `setConfig`.
     ///
     /// `x`, `y` are physical canvas pixels (the canvas's `width`/`height`
     /// space, not CSS pixels).
-    pub fn hit_annotation(&self, x: f32, y: f32) -> Option<u32> {
+    pub fn hit_annotation(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         let map = self.view.annotation_map();
-        let id = map.hit_test([x, y])?;
-        map.element(id).map(|e| e.index as u32)
+        let Some(index) = map
+            .hit_test([x, y])
+            .and_then(|id| map.element(id))
+            .map(|e| e.index)
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .chart_config()?
+            .annotations
+            .items
+            .get(index)
+            .map(|item| item.id.clone()))
     }
 
-    /// Select one annotation (its box and handles are drawn on the
-    /// overlay) or none. Selecting an annotation clears the decoration
-    /// selection; selecting a decoration with `on_press` clears this.
-    pub fn select_annotation(&mut self, index: Option<u32>) -> Result<(), JsValue> {
-        let index = index.map(|i| i as usize);
-        if let Some(i) = index
-            && i >= self.chart_config()?.annotations.items.len()
-        {
-            return Err(web_error("not_found", "unknown annotation"));
-        }
+    /// Select the annotation `id` names (its box and handles are drawn on
+    /// the overlay), or none with `undefined` / `null`. Selecting an
+    /// annotation clears the decoration selection; selecting a decoration
+    /// with `onPress` clears this. An id that names no annotation throws
+    /// `code` `"not_found"` and changes nothing.
+    pub fn select_annotation(&mut self, id: Option<String>) -> Result<(), JsValue> {
+        let index = match id {
+            Some(id) => Some(annotation_at(&self.chart_config()?.annotations.items, &id)?),
+            None => None,
+        };
         if index.is_some() && self.chart_selection()?.is_some() {
             self.set_chart_selection(None)?;
         }
@@ -839,19 +917,22 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// The index of the selected annotation, or `undefined`. An index is
-    /// valid until the annotation list changes (see `annotation_index`).
-    pub fn selected_annotation(&self) -> Option<u32> {
-        self.selected_annotation.map(|i| i as u32)
+    /// The id of the selected annotation, or `undefined`.
+    pub fn selected_annotation(&self) -> Result<Option<String>, JsValue> {
+        let items = &self.chart_config()?.annotations.items;
+        Ok(self
+            .selected_annotation
+            .and_then(|index| items.get(index))
+            .map(|item| item.id.clone()))
     }
 
-    /// The `id` of every annotation, in index order, as an array of
-    /// strings (not a JSON string): `""` for an item without one (#315).
-    /// An id is the host's free label (`Annotation.id`), kept by every edit
-    /// and by serialization, so it survives reordering and removal of other
-    /// items, which shift indices.
+    /// The `id` of every annotation, in drawing order, as an array of
+    /// strings: `""` for an item without one (#315). An id is the host's
+    /// label (`Annotation.id`), kept by every edit and by serialization,
+    /// so it survives reordering and removal of other items. Every
+    /// annotation method takes it (#499).
     ///
-    /// JS: `const ids = chart.annotation_ids(); // ["peak", "", "note-1"]`
+    /// JS: `const ids = chart.annotationIds(); // ["peak", "", "note-1"]`
     #[wasm_bindgen(unchecked_return_type = "string[]")]
     pub fn annotation_ids(&self) -> Result<js_sys::Array, JsValue> {
         let array = js_sys::Array::new();
@@ -861,57 +942,36 @@ impl FiggyChart {
         Ok(array)
     }
 
-    /// The current index of the annotation whose `id` is `id`, or
-    /// `undefined` when none has it (#315). The renderer does not require
-    /// ids to be unique, so an empty id, or one that several items share,
-    /// is rejected with an error rather than guessed. Look the index up
-    /// again after any edit that adds, removes or reorders annotations.
-    ///
-    /// JS: `const i = chart.annotation_index("peak"); // undefined when absent`
-    pub fn annotation_index(&self, id: &str) -> Result<Option<u32>, JsValue> {
-        annotation_index_of(&self.chart_config()?.annotations.items, id)
-    }
-
-    /// Select the annotation whose `id` is `id`, like `select_annotation`
-    /// with its index (#315). Errors when no annotation, or more than one,
-    /// has that id, or when `id` is empty; the selection is unchanged then.
-    ///
-    /// JS: `chart.select_annotation_by_id("peak");`
-    pub fn select_annotation_by_id(&mut self, id: &str) -> Result<(), JsValue> {
-        let index = annotation_index_of(&self.chart_config()?.annotations.items, id)?
-            .ok_or_else(|| web_error("not_found", format!("no annotation has the id {id:?}")))?;
-        self.select_annotation(Some(index))
-    }
-
-    /// The compass name (`"W"`, `"E"`, ...) of the annotation's handle
+    /// The compass name (`"W"`, `"E"`, ...) of annotation `id`'s handle
     /// under a point, or none. Only the handles `annotations` lists are
     /// live: a span's two edges, a line's two value handles, an arrow's
     /// two endpoints.
     ///
     /// `x`, `y` are physical canvas pixels. Returns a plain string, not JSON.
-    pub fn annotation_handle(&self, index: u32, x: f32, y: f32) -> Option<String> {
+    pub fn annotation_handle(&self, id: &str, x: f32, y: f32) -> Result<Option<String>, JsValue> {
+        let index = annotation_at(&self.chart_config()?.annotations.items, id)?;
         // An annotation not drawn in the current frame has no handle.
-        let id = self.view.annotation_map().find(index as usize)?;
-        self.view
-            .annotation_map()
-            .hit_resize_handle(id, [x, y])
-            .map(|h| format!("{h:?}"))
+        let map = self.view.annotation_map();
+        Ok(map
+            .find(index)
+            .and_then(|hit| map.hit_resize_handle(hit, [x, y]))
+            .map(|h| format!("{h:?}")))
     }
 
-    /// The vertex handle (`"v<i>"`) of a polygon annotation under a
+    /// The vertex handle (`"v<i>"`) of polygon annotation `id` under a
     /// point, or none: a polygon's handles are its vertices.
     ///
     /// `x`, `y` are physical canvas pixels. Returns a plain string, not JSON.
-    pub fn annotation_vertex(&self, index: u32, x: f32, y: f32) -> Option<String> {
-        // An annotation not drawn in the current frame has no handle.
-        let id = self.view.annotation_map().find(index as usize)?;
-        self.view
-            .annotation_map()
-            .hit_vertex(id, [x, y])
-            .map(|i| format!("v{i}"))
+    pub fn annotation_vertex(&self, id: &str, x: f32, y: f32) -> Result<Option<String>, JsValue> {
+        let index = annotation_at(&self.chart_config()?.annotations.items, id)?;
+        let map = self.view.annotation_map();
+        Ok(map
+            .find(index)
+            .and_then(|hit| map.hit_vertex(hit, [x, y]))
+            .map(|i| format!("v{i}")))
     }
 
-    /// Move an annotation, or one of its handles, by a pointer delta in
+    /// Move annotation `id`, or one of its handles, by a pointer delta in
     /// physical canvas pixels. The delta is converted back into the
     /// item's anchors through the frame's anchor space and written to
     /// the config; a move that would leave the plot or panel is rejected
@@ -919,7 +979,7 @@ impl FiggyChart {
     /// or a polygon vertex (`"v3"`).
     pub fn drag_annotation(
         &mut self,
-        index: u32,
+        id: &str,
         dx: f32,
         dy: f32,
         handle: Option<String>,
@@ -927,11 +987,12 @@ impl FiggyChart {
         if !dx.is_finite() || !dy.is_finite() {
             return Err(web_error("invalid_argument", "drag must be finite"));
         }
+        let index = annotation_at(&self.chart_config()?.annotations.items, id)?;
         if let Some(vertex) = handle.as_deref().and_then(vertex_handle_index) {
-            let id = self.annotation_hit_id(index as usize)?;
+            let hit = self.annotation_hit_id(index)?;
             let map = self.view.annotation_map();
             let mut config = self.chart_config()?.clone();
-            let result = map.drag_vertex(&mut config.annotations, id, vertex, dx, dy);
+            let result = map.drag_vertex(&mut config.annotations, hit, vertex, dx, dy);
             if result != Some(NudgeResult::Moved) {
                 return Ok(false);
             }
@@ -947,59 +1008,75 @@ impl FiggyChart {
                     .ok_or_else(|| web_error("invalid_argument", "unknown resize handle"))
             })
             .transpose()?;
-        self.move_annotation(index as usize, dx, dy, handle)
+        self.move_annotation(index, dx, dy, handle)
     }
 
-    /// Append an `Annotation` (JSON, the same shape as in `get_config`)
-    /// and return its index.
-    pub fn add_annotation(&mut self, json: &str) -> Result<u32, JsValue> {
-        let item: renderer::Annotation = serde_json::from_str(json).map_err(js_err)?;
+    /// Append an `Annotation` (an object, the shape `getConfig` holds) and
+    /// return its id (#499). An item without an `id` takes the first free
+    /// `"annotation-<n>"`; an id another annotation has throws `code`
+    /// `"duplicate_id"` and changes nothing.
+    pub fn add_annotation(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
+    ) -> Result<String, JsValue> {
+        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
         let mut config = self.chart_config()?.clone();
+        let id = claim_annotation_id(&config.annotations.items, &mut item, None)?;
+        config.annotations.items.try_reserve(1).map_err(js_err)?;
         config.annotations.items.push(item);
-        let index = config.annotations.items.len() - 1;
         self.replace_chart_config(config)?;
-        Ok(index as u32)
+        Ok(id)
     }
 
     /// Append a text note at the plot's `corner` (a `NoteAlign` name:
     /// `"TopLeft"`, `"Top"`, ..., `"BottomRight"`), its block inside the
-    /// plot, and return its index (#258). `text` is a `RichText` JSON value,
-    /// the same shape as in `get_config`; the note owns it, such as the
-    /// unit of the chart's values. It is an ordinary text annotation: move,
-    /// hide or edit it as one.
-    /// JS: `const i = chart.add_corner_note(textJson, "BottomRight");`
-    pub fn add_corner_note(&mut self, text: &str, corner: &str) -> Result<u32, JsValue> {
-        let text: renderer::text::RichText = serde_json::from_str(text).map_err(js_err)?;
+    /// plot, and return its id (#258, #499: the first free
+    /// `"annotation-<n>"`). `text` is a `RichText` object, the shape
+    /// `getConfig` holds; the note owns it, such as the unit of the
+    /// chart's values. It is an ordinary text annotation: move, hide or
+    /// edit it as one.
+    /// JS: `const id = chart.addCornerNote(text, "BottomRight");`
+    pub fn add_corner_note(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyRichText")] text: JsValue,
+        corner: &str,
+    ) -> Result<String, JsValue> {
+        let text: renderer::text::RichText = from_js(&text, "text")?;
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
                 .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
         let mut config = self.chart_config()?.clone();
         let index = config.annotations.add_corner_note(text, corner);
+        let items = &mut config.annotations.items;
+        let mut note = items.remove(index);
+        let id = claim_annotation_id(items, &mut note, None)?;
+        items.insert(index, note);
         self.replace_chart_config(config)?;
-        Ok(index as u32)
+        Ok(id)
     }
 
-    /// Replace the annotation at `index` with an `Annotation` JSON value.
-    pub fn set_annotation(&mut self, index: u32, json: &str) -> Result<(), JsValue> {
-        let item: renderer::Annotation = serde_json::from_str(json).map_err(js_err)?;
+    /// Replace annotation `id` with an `Annotation` object (#499). The
+    /// item keeps `id` when it has none; an id another annotation has
+    /// throws `code` `"duplicate_id"`. An unknown `id` throws
+    /// `"not_found"`. Nothing changes on a refusal.
+    pub fn set_annotation(
+        &mut self,
+        id: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
+    ) -> Result<(), JsValue> {
+        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
         let mut config = self.chart_config()?.clone();
-        let slot = config
-            .annotations
-            .items
-            .get_mut(index as usize)
-            .ok_or_else(|| web_error("not_found", "unknown annotation"))?;
-        *slot = item;
+        let index = annotation_at(&config.annotations.items, id)?;
+        claim_annotation_id(&config.annotations.items, &mut item, Some(index))?;
+        config.annotations.items[index] = item;
         self.replace_chart_config(config)
     }
 
-    /// Remove the annotation at `index`. Later items move down one
-    /// index; the selection follows or clears.
-    pub fn remove_annotation(&mut self, index: u32) -> Result<(), JsValue> {
-        let index = index as usize;
+    /// Remove annotation `id`; the selection follows or clears. An unknown
+    /// `id` throws `code` `"not_found"`.
+    pub fn remove_annotation(&mut self, id: &str) -> Result<(), JsValue> {
         let mut config = self.chart_config()?.clone();
-        if index >= config.annotations.items.len() {
-            return Err(web_error("not_found", "unknown annotation"));
-        }
+        let index = annotation_at(&config.annotations.items, id)?;
         config.annotations.items.remove(index);
         self.replace_chart_config(config)?;
         let selected = match self.selected_annotation {
@@ -1027,7 +1104,7 @@ impl FiggyChart {
     /// Returns JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
     #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn pointer_to_anchor(&self, x: f32, y: f32, kind: &str) -> Result<String, JsValue> {
+    pub fn pointer_to_anchor(&self, x: f32, y: f32, kind: &str) -> Result<JsValue, JsValue> {
         let kind = match kind {
             "Data" => renderer::AnchorKind::Data,
             "Ratio" => renderer::AnchorKind::Ratio,
@@ -1044,7 +1121,7 @@ impl FiggyChart {
             .annotation_map()
             .space()
             .px_to_anchor([x, y], kind);
-        serde_json::to_string(&anchor).map_err(js_err)
+        to_js(&anchor)
     }
 
     /// Annotations the current raster skipped, as `[{index, reason}]`
@@ -1054,7 +1131,7 @@ impl FiggyChart {
     /// Returns JSON text (`FiggyJson`), not an object: parse it with
     /// `JSON.parse`.
     #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn annotation_warnings(&self) -> Result<String, JsValue> {
+    pub fn annotation_warnings(&self) -> Result<JsValue, JsValue> {
         annotation_warnings_json(self.view.render_warnings())
     }
 
@@ -1066,7 +1143,7 @@ impl FiggyChart {
     /// `JSON.parse`.
     /// `{ rect: [x, y, width, height], handles: [[x, y, width, height], …] }`.
     #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn decoration_bounds(&self, target: &str) -> Result<String, JsValue> {
+    pub fn decoration_bounds(&self, target: &str) -> Result<JsValue, JsValue> {
         let (config, _, _) = self.display_config()?;
         let annotations = self.view.annotation_map();
         if let Some(b) = annotations
@@ -1079,7 +1156,7 @@ impl FiggyChart {
                 "rect": [r.x, r.y, r.width, r.height],
                 "handles": b.handles().iter().map(|r| vec![r.x, r.y, r.width, r.height]).collect::<Vec<_>>(),
             });
-            return serde_json::to_string(&value).map_err(js_err);
+            return to_js(&value);
         }
         let id = self.hitmap.find(target);
         let measure = CpuTextMeasure::for_style(&config.draw_style);
@@ -1109,7 +1186,7 @@ impl FiggyChart {
                     }
                     value
                 });
-        serde_json::to_string(&value).map_err(js_err)
+        to_js(&value)
     }
 }
 
@@ -1127,15 +1204,25 @@ impl FiggyChart {
     /// same on the base layer. The insets nested in this subplot's plot
     /// move with it, and an inset follows later moves and resizes of the
     /// plot it is nested in from where it was put (#392).
-    /// JS: `chart.set_subplot_area(0, 120, 80, 320, 240);`
+    /// `area` is `{ x, y, width, height }` (#499), whole document pixels,
+    /// the shape `subplotArea` returns.
+    /// JS: `chart.setSubplotArea(0, { x: 120, y: 80, width: 320, height: 240 });`
     pub fn set_subplot_area(
         &mut self,
         index: usize,
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
+        #[wasm_bindgen(unchecked_param_type = "FiggyRect")] area: JsValue,
     ) -> Result<(), JsValue> {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = from_js(&area, "area").map_err(|_| {
+            web_error(
+                "invalid_argument",
+                "the area must be { x, y, width, height } in whole document pixels",
+            )
+        })?;
         let mut config = self.chart_config()?.clone();
         check_subplot(index, config.subplots.len())?;
         let area = renderer::layout::ChartArea(Rect {
@@ -1157,35 +1244,25 @@ impl FiggyChart {
         self.replace_chart_config(config)
     }
 
-    /// Subplot `index`'s frame as JSON `{"x":..,"y":..,"width":..,"height":..}`
-    /// in document pixels.
-    ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn subplot_area(&self, index: usize) -> Result<String, JsValue> {
+    /// Subplot `index`'s frame as `{ x, y, width, height }` in document
+    /// pixels, the shape `setSubplotArea` takes.
+    #[wasm_bindgen(unchecked_return_type = "FiggyRect")]
+    pub fn subplot_area(&self, index: usize) -> Result<JsValue, JsValue> {
         let subplots = &self.chart_config()?.subplots;
         check_subplot(index, subplots.len())?;
         let subplot = subplots
             .get(index)
             .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
-        serde_json::to_string(&subplot.config.chart_area.0).map_err(js_err)
+        to_js(&subplot.config.chart_area.0)
     }
 
     /// Fill the chart area with a colour under everything the chart draws
-    /// (JSON `{"r":1,"g":1,"b":1,"a":1}`), or leave it transparent (`null`)
-    /// so the page or the export's clear colour shows through (#265).
-    pub fn set_background(&mut self, json: &str) -> Result<(), JsValue> {
-        let color: Option<Color> = serde_json::from_str(json).map_err(|error| {
-            coded_error(
-                &format!(
-                    "background {json:?} is not a colour JSON \
-                     {{\"r\":..,\"g\":..,\"b\":..,\"a\":..}} or null: {error}"
-                ),
-                "background",
-                [],
-            )
-        })?;
+    /// (`{ r, g, b, a }`, components `0..=1`), or leave it transparent
+    /// (`null`) so the page or the export's clear colour shows through
+    /// (#265). `setClearColor` takes the same colour object for the
+    /// surface behind the document.
+    pub fn set_background(&mut self, color: JsValue) -> Result<(), JsValue> {
+        let color = color_arg(&color, "background")?;
         let mut config = self.chart_config()?.clone();
         config.background = color;
         self.replace_chart_config(config)
@@ -1204,19 +1281,20 @@ impl FiggyChart {
     /// layout (#271): `fit_layout`, which takes the groups' sources, fits
     /// it. [`Self::apply_theme_to`] chooses the subplots.
     pub fn apply_theme(&mut self, name: &str) -> Result<(), JsValue> {
-        self.apply_theme_to(name, "all")
+        self.apply_theme_to(name, JsValue::from_str("all"))
     }
 
     /// [`Self::apply_theme`] to the charts `scope` names, as Rust's
     /// `Chart::apply_theme_to` takes a `ThemeScope`: `"all"` (the base chart
-    /// and every subplot), `"base"` (the base chart alone), a JSON array of
-    /// indices (those subplots alone, `"[0,2]"`) or a JSON array holding
-    /// `"base"` (the base chart and those subplots, `"[\"base\",0]"`). A
+    /// and every subplot, also when `scope` is omitted), `"base"` (the base
+    /// chart alone), an array of indices (those subplots alone, `[0, 2]`)
+    /// or an array holding `"base"` (the base chart and those subplots,
+    /// `["base", 0]`). A
     /// scope of another form (`code` `"subplot_scope"`, with the `accepted`
     /// forms) or an index past the subplots (`code` `"subplot_index"`)
     /// changes nothing and errors.
-    pub fn apply_theme_to(&mut self, name: &str, scope: &str) -> Result<(), JsValue> {
-        self.write_theme(scope, |config, series, scope| {
+    pub fn apply_theme_to(&mut self, name: &str, scope: JsValue) -> Result<(), JsValue> {
+        self.write_theme(&theme_scope_text(&scope)?, |config, series, scope| {
             renderer::theme::Theme::apply_named(name, config, series, scope)
         })
     }
@@ -1256,7 +1334,7 @@ impl FiggyChart {
             renderer::LayerRef::Base,
         )
         .map_err(theme_error)?
-        .with_palette(renderer::ColorCycle::from(cycle));
+        .with_palette(cycle.resolve()?);
         theme_to_js(&theme)
     }
 
@@ -1297,13 +1375,13 @@ impl FiggyChart {
     }
 
     /// [`Self::apply_custom_theme`] to the charts `scope` names (the forms
-    /// [`Self::apply_theme_to`] takes): `"[0]"` themes subplot 0 alone,
+    /// [`Self::apply_theme_to`] takes): `[0]` themes subplot 0 alone,
     /// whatever the base chart's kind. A chart in scope of another kind
     /// than the theme throws `"theme_wrong_kind"`, an index past the
     /// subplots `"subplot_index"`.
-    pub fn apply_custom_theme_to(&mut self, theme: JsValue, scope: &str) -> Result<(), JsValue> {
+    pub fn apply_custom_theme_to(&mut self, theme: JsValue, scope: JsValue) -> Result<(), JsValue> {
         let theme = theme_from_js(&theme)?;
-        self.write_theme(scope, |config, series, scope| {
+        self.write_theme(&theme_scope_text(&scope)?, |config, series, scope| {
             renderer::helpers::check_theme_draw_style(&theme, config, series, scope)?;
             theme.apply(config, series, scope)
         })
@@ -1356,21 +1434,12 @@ impl FiggyChart {
         js_names(renderer::theme::ThemeFamily::NAMES)
     }
 
-    /// Fill subplot `index`'s plot with a colour (JSON `{"r":1,"g":1,"b":1,
-    /// "a":1}`) or leave it transparent (`null`): an inset usually covers
-    /// the parent's data under it.
-    pub fn set_subplot_background(&mut self, index: usize, json: &str) -> Result<(), JsValue> {
+    /// Fill subplot `index`'s plot with a colour (`{ r, g, b, a }`) or leave
+    /// it transparent (`null`): an inset usually covers the parent's data
+    /// under it.
+    pub fn set_subplot_background(&mut self, index: usize, color: JsValue) -> Result<(), JsValue> {
         check_subplot(index, self.chart_config()?.subplots.len())?;
-        let color: Option<Color> = serde_json::from_str(json).map_err(|error| {
-            coded_error(
-                &format!(
-                    "subplot background {json:?} is not a colour JSON \
-                     {{\"r\":..,\"g\":..,\"b\":..,\"a\":..}} or null: {error}"
-                ),
-                "subplot_background",
-                [],
-            )
-        })?;
+        let color = color_arg(&color, "subplot_background")?;
         let mut config = self.chart_config()?.clone();
         let subplot = config
             .subplots
@@ -1438,22 +1507,14 @@ impl FiggyChart {
     }
 
     /// The subplots that are insets now (nested in another panel's plot),
-    /// bottom to top, as a JSON array of indices.
-    ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn insets(&self) -> Result<String, JsValue> {
-        let config = self.chart_config()?;
-        let mut json = String::from("[");
-        for (position, index) in config.insets().enumerate() {
-            if position > 0 {
-                json.push(',');
-            }
-            json.push_str(&index.to_string());
-        }
-        json.push(']');
-        Ok(json)
+    /// bottom to top, as an array of indices.
+    #[wasm_bindgen(unchecked_return_type = "number[]")]
+    pub fn insets(&self) -> Result<js_sys::Array, JsValue> {
+        Ok(self
+            .chart_config()?
+            .insets()
+            .map(|index| JsValue::from(index as f64))
+            .collect())
     }
 }
 
@@ -1506,10 +1567,10 @@ impl FiggyChart {
     /// Where an annotation that is not part of the document yet would be
     /// drawn (#312), placed by the annotation layer's own placement code
     /// from the document as the canvas shows it: the document, the
-    /// selection, the undo state and the raster stay as they are. `json` is
-    /// an `Annotation`, the shape `add_annotation` takes.
+    /// selection, the undo state and the raster stay as they are. `item` is
+    /// an `Annotation`, the shape `addAnnotation` takes.
     ///
-    /// Returns JSON `{ kind, visible, drawn, canvas, document }`. `canvas`
+    /// Returns `{ kind, visible, drawn, canvas, document }`. `canvas`
     /// is the shape in physical canvas pixels and `document` in document
     /// pixels, each `{ shape, points | rect, bounds }`: `shape` is `"line"`
     /// (a reference line's two ends), `"span"` or `"text"` (`rect`
@@ -1521,9 +1582,13 @@ impl FiggyChart {
     /// `annotation_warnings` would give (`NonFinite`, `NoValueAxis`,
     /// `OutOfRange`, `EmptyText`). `visible: false` (a hidden item) is
     /// placed as it is drawn once shown.
-    /// JS: `const p = JSON.parse(chart.annotation_preview(itemJson));`
-    pub fn annotation_preview(&self, json: &str) -> Result<String, JsValue> {
-        let item = Self::parse_annotation(json)?;
+    /// JS: `const p = chart.annotationPreview(item);`
+    #[wasm_bindgen(unchecked_return_type = "FiggyAnnotationPreview")]
+    pub fn annotation_preview(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let item = Self::parse_annotation(&json_text(&item, "annotation")?)?;
         let value = self.with_shown_document(|shown| {
             let placed = shown.annotation_preview(&item).map(|(canvas, document)| {
                 (
@@ -1535,25 +1600,27 @@ impl FiggyChart {
             });
             Ok(annotation_preview_value(&item, placed))
         })?;
-        serde_json::to_string(&value).map_err(js_err)
+        to_js(&value)
     }
 
-    /// `json`, an `Annotation`, with every anchor converted to
+    /// `item`, an `Annotation`, with every anchor converted to
     /// `anchor_kind` (`"Data"` or `"Ratio"`) at the position it is drawn
     /// at now (#312): a text box's anchor, an arrow's and a box shape's
     /// two ends, a polygon's vertices. A reference line or a span has no
     /// anchor and comes back unchanged. Nothing is installed; pass the
-    /// result to `add_annotation` or `set_annotation`. An anchor with no
+    /// result to `addAnnotation` or `setAnnotation`. An anchor with no
     /// position (a data anchor on a chart without value axes, a
     /// non-positive value on a logarithmic axis, a non-finite coordinate)
     /// is refused with code `anchor_unplaceable`. A ratio anchor is an
     /// `f32` fraction of the plot, so a round trip keeps the drawn pixel.
-    /// JS: `chart.set_annotation(i, chart.convert_annotation_anchor(itemJson, "Ratio"));`
+    /// JS: `chart.setAnnotation(id, chart.convertAnnotationAnchor(item, "Ratio"));`
+    #[wasm_bindgen(unchecked_return_type = "FiggyAnnotation")]
     pub fn convert_annotation_anchor(
         &self,
-        json: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
         anchor_kind: &str,
-    ) -> Result<String, JsValue> {
+    ) -> Result<JsValue, JsValue> {
+        let json = json_text(&item, "annotation")?;
         let kind = match anchor_kind {
             "Data" => renderer::AnchorKind::Data,
             "Ratio" => renderer::AnchorKind::Ratio,
@@ -1565,7 +1632,7 @@ impl FiggyChart {
                 ));
             }
         };
-        let item = Self::parse_annotation(json)?;
+        let item = Self::parse_annotation(&json)?;
         let converted = self.with_shown_document(|shown| {
             item.converted_anchors(&shown.annotation_space(), kind)
                 .ok_or_else(|| {
@@ -1580,12 +1647,12 @@ impl FiggyChart {
                     )
                 })
         })?;
-        serde_json::to_string(&converted).map_err(js_err)
+        to_js(&converted)
     }
 
     /// The displayed geometry of a document and its panels, read-only
     /// (#312). Without a config it is the installed document as the canvas
-    /// shows it; with a `Config` JSON it is that candidate, placed on this
+    /// shows it; with a config object it is that candidate, placed on this
     /// canvas the way `set_config` would place it, and nothing is
     /// installed. A candidate whose overlays, subplots or line offsets
     /// cannot be laid out is refused with code `layout`.
@@ -1598,7 +1665,7 @@ impl FiggyChart {
     /// pixels from 1, is refused with code `invalid_size`. Without them the
     /// call reads the canvas as before.
     ///
-    /// Returns JSON `{ scale, surface, document_area, active_layer, panels }`:
+    /// Returns `{ scale, surface, document_area, active_layer, panels }`:
     /// `scale` is canvas pixels per document pixel, `surface` the canvas
     /// size, and every rect a `{ document, canvas }` pair of
     /// `[x, y, w, h]`, in document and physical canvas pixels. `panels`
@@ -1609,13 +1676,17 @@ impl FiggyChart {
     /// member panel draws, `frame` its chart's `chart_area` and
     /// `data_area` its exact data area (`null` without one). An overlay
     /// and a member share their chart's frame and data area.
-    /// JS: `const layout = JSON.parse(chart.inspect_document_layout());`
+    /// JS: `const layout = chart.inspectDocumentLayout();`
+    #[wasm_bindgen(unchecked_return_type = "FiggyDocumentLayout")]
     pub fn inspect_document_layout(
         &self,
-        config_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: Option<JsValue>,
         surface_width: Option<f64>,
         surface_height: Option<f64>,
-    ) -> Result<String, JsValue> {
+    ) -> Result<JsValue, JsValue> {
+        let config_json = config
+            .map(|config| json_text(&config, "config"))
+            .transpose()?;
         let surface =
             crate::layout_surface(surface_width, surface_height).map_err(layout_query_error)?;
         let value = match (config_json, surface) {
@@ -1628,10 +1699,10 @@ impl FiggyChart {
                 surface.unwrap_or(self.surface_size),
             ),
         };
-        serde_json::to_string(&value).map_err(js_err)
+        to_js(&value)
     }
 
-    /// The panel on top at physical canvas point `(x, y)` (#312), as JSON
+    /// The panel on top at physical canvas point `(x, y)` (#312), as
     /// `{ layer, panel, subplot, active, in_data_area, document }`, or
     /// `null` off every frame. Subplot frames win over the parent chart:
     /// the one drawn on top (insets in paint order, then subplots of their
@@ -1644,38 +1715,41 @@ impl FiggyChart {
     /// is the active layer, `in_data_area` whether the point is inside that
     /// chart's exact data area, and `document` is the point in document
     /// pixels.
-    /// JS: `const hit = JSON.parse(chart.panel_at(x, y));`
-    pub fn panel_at(&self, x: f32, y: f32) -> Result<String, JsValue> {
+    /// JS: `const hit = chart.panelAt(x, y);`
+    #[wasm_bindgen(unchecked_return_type = "FiggyPanelHit | null")]
+    pub fn panel_at(&self, x: f32, y: f32) -> Result<JsValue, JsValue> {
         let value = self.with_shown_document(|shown| Ok(shown.panel_at_json(x, y)))?;
-        serde_json::to_string(&value).map_err(js_err)
+        to_js(&value)
     }
 
-    /// The active layer's exact data area (#312), as JSON `{ layer, panel,
+    /// The active layer's exact data area (#312), as `{ layer, panel,
     /// document, canvas }` with `[x, y, w, h]` rects in document and
     /// physical canvas pixels: the rectangle the data is drawn in, not the
     /// padded box `decoration_bounds("data_area")` selects. The annotation
     /// layer reads the parent chart's. Refused with code `data_area` for a
     /// chart without one.
-    /// JS: `const [x, y, w, h] = JSON.parse(chart.data_area_rect()).canvas;`
-    pub fn data_area_rect(&self) -> Result<String, JsValue> {
+    /// JS: `const [x, y, w, h] = chart.dataAreaRect().canvas;`
+    #[wasm_bindgen(unchecked_return_type = "FiggyDataAreaRect")]
+    pub fn data_area_rect(&self) -> Result<JsValue, JsValue> {
         let value = self.with_shown_document(|shown| {
             shown
                 .data_area_json()
                 .map_err(|why| coded_error(&why, "data_area", []))
         })?;
-        serde_json::to_string(&value).map_err(js_err)
+        to_js(&value)
     }
 
     /// One legend row for series `series_id` as the auto legend writes it
     /// (#312): its symbol, drawn from the series' style and the chart's
     /// colourbar map and naming the series, a space, the `"\t"` column
     /// separator and the series' label. Returns the row's `RichSegment`s as
-    /// a JSON array; append them to `legend.content.segments` (after a
-    /// `"\n"` segment when the legend has rows) with `set_config`, and the
+    /// an array; append them to `legend.content.segments` (after a
+    /// `"\n"` segment when the legend has rows) with `setConfig`, and the
     /// rest of the legend keeps its text. A series without a label gets an
     /// empty label. An unknown series is refused with code `series`.
-    /// JS: `const row = JSON.parse(chart.legend_entry("fit"));`
-    pub fn legend_entry(&self, series_id: &str) -> Result<String, JsValue> {
+    /// JS: `const row = chart.legendEntry("fit");`
+    #[wasm_bindgen(unchecked_return_type = "FiggyRichSegment[]")]
+    pub fn legend_entry(&self, series_id: &str) -> Result<JsValue, JsValue> {
         let series = self.chart_series()?;
         let cfg = series
             .iter()
@@ -1692,10 +1766,10 @@ impl FiggyChart {
             cfg,
             config.colorbar.as_ref().map(|bar| &bar.colormap),
         );
-        serde_json::to_string(&row).map_err(js_err)
+        to_js(&row)
     }
 
-    /// Every warning of the last drawn frame (#312), as a JSON array: tick
+    /// Every warning of the last drawn frame (#312), as an array: tick
     /// settings the axis raster drew differently from how they were
     /// written, on any axis of any panel, and annotations the raster
     /// skipped. Each is `{ kind, ..., message }`: `MajorSpacingReplaced`
@@ -1712,16 +1786,31 @@ impl FiggyChart {
     /// `message` is one line naming the setting and both values. A later
     /// kind has `kind: "Other"`. The list is the one `frame` last
     /// rasterized; `annotation_warnings` is its annotation part.
-    /// JS: `for (const w of JSON.parse(chart.render_warnings())) console.warn(w.message);`
-    pub fn render_warnings(&self) -> Result<String, JsValue> {
+    /// JS: `for (const w of chart.renderWarnings()) console.warn(w.message);`
+    #[wasm_bindgen(unchecked_return_type = "FiggyRenderWarning[]")]
+    pub fn render_warnings(&self) -> Result<JsValue, JsValue> {
         let values = self
             .view
             .render_warnings()
             .iter()
             .map(render_warning_json)
             .collect::<Vec<_>>();
-        serde_json::to_string(&values).map_err(js_err)
+        to_js(&values)
     }
+}
+
+/// A colour argument (#499): `{ r, g, b, a }` or `null`. Anything else
+/// throws `code` `code` naming the shape.
+pub(crate) fn color_arg(value: &JsValue, code: &'static str) -> Result<Option<Color>, JsValue> {
+    let text = json_text(value, "color")
+        .map_err(|_| web_error(code, "the colour must be an { r, g, b, a } object or null"))?;
+    serde_json::from_str(&text).map_err(|error| {
+        coded_error(
+            &format!("{text} is not a colour {{ r, g, b, a }} or null: {error}"),
+            code,
+            [],
+        )
+    })
 }
 
 /// A refused layout query as a JS `Error` with its `code` (#334).
@@ -1729,8 +1818,8 @@ fn layout_query_error(error: crate::LayoutQueryError) -> JsValue {
     coded_error(&error.message, error.code, [])
 }
 
-/// The layout `FiggyChart.inspect_document_layout(configJson)` reports for
-/// a candidate `Config` JSON on a canvas whose surface is `surface_width` x
+/// The layout `FiggyChart.inspectDocumentLayout(config)` reports for
+/// a candidate config on a canvas whose surface is `surface_width` x
 /// `surface_height` physical pixels, without a chart (#334): no renderer,
 /// GPU device or surface is created, and the result is the JSON a chart
 /// of that surface size reports for the same candidate: a canvas places
@@ -1739,14 +1828,18 @@ fn layout_query_error(error: crate::LayoutQueryError) -> JsValue {
 /// `inspect_document_layout` refuses a candidate, and with `invalid_size`
 /// for a dimension that is not a whole number of pixels from 1.
 ///
-/// JS: `const layout = JSON.parse(inspect_config_layout(cfg, canvas.width, canvas.height));`
-#[wasm_bindgen]
+/// JS: `const layout = inspectConfigLayout(cfg, canvas.width, canvas.height);`
+#[wasm_bindgen(js_name = inspectConfigLayout, unchecked_return_type = "FiggyDocumentLayout")]
 pub fn inspect_config_layout(
-    config_json: &str,
+    #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
     surface_width: f64,
     surface_height: f64,
-) -> Result<String, JsValue> {
-    let value = crate::config_layout_json(config_json, surface_width, surface_height)
-        .map_err(layout_query_error)?;
-    serde_json::to_string(&value).map_err(js_err)
+) -> Result<JsValue, JsValue> {
+    let value = crate::config_layout_json(
+        &json_text(&config, "config")?,
+        surface_width,
+        surface_height,
+    )
+    .map_err(layout_query_error)?;
+    to_js(&value)
 }
