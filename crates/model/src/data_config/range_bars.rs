@@ -486,7 +486,7 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     if !valid_bar_color(bars.color, true) {
         return Err(crate::RuleKind::RangeBarColor);
     }
-    bars.style.validate()?;
+    bars.style.validate_rule()?;
     let columns = || {
         [series.x_column.as_str(), series.y_column.as_str()]
             .into_iter()

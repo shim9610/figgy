@@ -253,7 +253,13 @@ impl View3d {
     }
 
     /// Validate the camera's values.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("view_3d", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.azimuth_degrees.is_finite() {
             return Err(crate::RuleKind::View3dAzimuthNotFinite);
         }
@@ -534,11 +540,17 @@ impl Config {
     }
 
     /// Validate `view_3d` against the axes it reads; `None` always passes.
-    pub fn validate_view_3d(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_view_3d(&self) -> Result<(), crate::ConfigError> {
+        self.validate_view_3d_rule()
+            .map_err(|kind| crate::ConfigError::chart("view_3d", kind))
+    }
+
+    /// The rule behind [`Self::validate_view_3d`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_view_3d_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(view) = self.view_3d() else {
             return Ok(());
         };
-        view.validate()?;
+        view.validate_rule()?;
         for k in 0..3 {
             let axis = box_axis(self, k);
             if axis.categories.is_some() {
@@ -900,11 +912,11 @@ mod tests {
 
     #[test]
     fn validation_names_each_rejection() {
-        assert_eq!(chart().validate_view_3d(), Ok(()));
+        assert_eq!(chart().validate_view_3d_rule(), Ok(()));
         let reject = |edit: &dyn Fn(&mut Config)| {
             let mut config = chart();
             edit(&mut config);
-            config.validate_view_3d().unwrap_err()
+            config.validate_view_3d_rule().unwrap_err()
         };
         assert!(matches!(
             reject(&|c| c.view_3d_mut().unwrap().elevation_degrees = 91.0),
@@ -943,7 +955,7 @@ mod tests {
         log.right_y.scale = AxisScale::Logarithmic;
         log.right_y.min = 1.0;
         assert_eq!(
-            log.validate_view_3d(),
+            log.validate_view_3d_rule(),
             Ok(()),
             "a logarithmic axis is drawn"
         );

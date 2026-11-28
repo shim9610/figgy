@@ -250,7 +250,13 @@ impl BoxPlotStyle {
     /// texture strength and gloss in `0..=1`, a texture scale in `0.1..=8`,
     /// an emphasis brightness in `0..=0.5` and colours with channels in
     /// `0..=1`.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let Self {
             material,
             corner_radius,
@@ -794,7 +800,7 @@ pub(crate) fn validate_box_plot_series(
     if !valid_bar_color(boxes.color, true) {
         return Err(crate::RuleKind::BoxColor);
     }
-    boxes.style.validate()?;
+    boxes.style.validate_rule()?;
     if boxes.labels.decimals > 6 || !single_line_within(&boxes.labels.value_suffix, 24) {
         return Err(crate::RuleKind::BoxLabelFormat);
     }
@@ -868,7 +874,7 @@ pub(crate) fn validate_box_plot_series(
             return Err(crate::RuleKind::BoxColor);
         }
         if let Some(style) = &o.style {
-            style.validate()?;
+            style.validate_rule()?;
         }
     }
     Ok(())

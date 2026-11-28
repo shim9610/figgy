@@ -324,10 +324,16 @@ impl BoxPlotChart {
                 .unwrap_or(&self.style),
         )
     }
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
-        self.decorations.validate()?;
-        self.annotations.validate()?;
-        self.resolved_title().validate()?;
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("box_plot_chart", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        self.decorations.validate_rule()?;
+        self.annotations.validate_rule()?;
+        self.resolved_title().validate_rule()?;
         let (n, m) = (self.categories.len(), self.series.len());
         if n == 0 || m == 0 {
             return Err(crate::RuleKind::BoxPlotChartLimits);
@@ -350,13 +356,13 @@ impl BoxPlotChart {
                 return Err(crate::RuleKind::BoxPlotChartSeries);
             }
             if let Some(st) = &s.style {
-                st.validate()?;
+                st.validate_rule()?;
             }
             for v in s.values.iter().flatten() {
-                v.validate()?;
+                v.validate_rule()?;
             }
         }
-        self.style.validate()?;
+        self.style.validate_rule()?;
         if !(range(self.font_size, 8.0, 32.0)
             && self.text_sizes.is_none_or(|sizes| sizes.is_valid()))
             || !range(self.group_width, 0.1, 0.95)
@@ -390,7 +396,7 @@ impl BoxPlotChart {
                 return Err(crate::RuleKind::BoxPlotChartOverride);
             }
             if let Some(st) = &o.style {
-                st.validate()?;
+                st.validate_rule()?;
             }
         }
         for (i, c) in self.categories.iter().enumerate() {
@@ -445,13 +451,13 @@ mod tests {
         for material in [Material::Toon, Material::Pearl] {
             let mut c = chart();
             c.style.material = material;
-            assert_eq!(c.validate(), Err(crate::RuleKind::BoxMaterial));
+            assert_eq!(c.validate_rule(), Err(crate::RuleKind::BoxMaterial));
             let mut c = chart();
             c.series[0].style = Some(BoxPlotStyle {
                 material,
                 ..crate::defaults::box_plot_style()
             });
-            assert_eq!(c.validate(), Err(crate::RuleKind::BoxMaterial));
+            assert_eq!(c.validate_rule(), Err(crate::RuleKind::BoxMaterial));
             let mut c = chart();
             let mut o = BoxPlotOverride::new(BoxPlotTarget::new("a", "s"));
             o.style = Some(BoxPlotStyle {
@@ -459,7 +465,7 @@ mod tests {
                 ..crate::defaults::box_plot_style()
             });
             c.overrides.push(o);
-            assert_eq!(c.validate(), Err(crate::RuleKind::BoxMaterial));
+            assert_eq!(c.validate_rule(), Err(crate::RuleKind::BoxMaterial));
         }
         for material in [
             Material::Flat,
@@ -474,14 +480,14 @@ mod tests {
         ] {
             let mut c = chart();
             c.style.material = material;
-            assert_eq!(c.validate(), Ok(()), "{material:?}");
+            assert_eq!(c.validate_rule(), Ok(()), "{material:?}");
         }
         assert_eq!(crate::defaults::box_plot_style().material, Material::Matte);
     }
     #[test]
     fn summaries_reject_invalid_order_nonfinite_and_nonoutliers() {
         let v = BoxSummary::new(1., 2., 3., 4., 5.);
-        assert!(v.validate().is_ok());
+        assert!(v.validate_rule().is_ok());
         for invalid in [
             BoxSummary::new(2., 1., 3., 4., 5.),
             BoxSummary::new(1., 4., 3., 4., 5.),
@@ -489,28 +495,28 @@ mod tests {
             BoxSummary::new(1., 2., 3., 4., 3.),
             BoxSummary::new(1., 2., f64::NAN, 4., 5.),
         ] {
-            assert!(invalid.validate().is_err());
+            assert!(invalid.validate_rule().is_err());
         }
         for value in [1., 3., 5., f64::INFINITY] {
             let mut x = v.clone();
             x.outliers.push(value);
-            assert!(x.validate().is_err());
+            assert!(x.validate_rule().is_err());
         }
         let mut x = v.clone();
         x.outliers = vec![-1., 9.];
         x.mean = Some(2.5);
-        assert!(x.validate().is_ok());
+        assert!(x.validate_rule().is_ok());
         x.mean = Some(f64::NAN);
-        assert!(x.validate().is_err());
-        assert!(BoxSummary::new(3., 3., 3., 3., 3.).validate().is_ok());
+        assert!(x.validate_rule().is_err());
+        assert!(BoxSummary::new(3., 3., 3., 3., 3.).validate_rule().is_ok());
     }
     #[test]
     fn notches_require_explicit_ci_at_every_style_level_and_keep_extended_ci() {
         let mut c = chart();
         c.style.notched = true;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.series[0].values[0].as_mut().unwrap().median_ci = Some([-5., 10.]);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         assert_eq!(
             c.summary(&BoxPlotTarget::new("a", "s")).unwrap().median_ci,
             Some([-5., 10.])
@@ -521,7 +527,7 @@ mod tests {
             notched: true,
             ..crate::defaults::box_plot_style()
         });
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.series[0].style = None;
         let mut o = BoxPlotOverride::new(BoxPlotTarget::new("a", "s"));
         o.style = Some(BoxPlotStyle {
@@ -529,11 +535,11 @@ mod tests {
             ..crate::defaults::box_plot_style()
         });
         c.overrides.push(o);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.series[0].values[0].as_mut().unwrap().median_ci = Some([4., 6.]);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.series[0].values[0].as_mut().unwrap().median_ci = Some([3., 3.]);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
     }
     #[test]
     fn series_categories_boxes_and_outliers_are_not_bounded() {
@@ -562,7 +568,7 @@ mod tests {
                     )
                 })
                 .collect();
-            assert_eq!(c.validate().is_ok(), valid, "{n}x{m}");
+            assert_eq!(c.validate_rule().is_ok(), valid, "{n}x{m}");
         }
         // The outliers become a ragged column (`Config::from_boxplot`), so
         // they have no count cap either (#107): 129 per box and 33 x 128 =
@@ -570,17 +576,17 @@ mod tests {
         let mut c = chart();
         let v = c.series[0].values[0].as_mut().unwrap();
         v.outliers = vec![9.; 129];
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.categories = (0..33).map(|i| Category::new(i.to_string(), "A")).collect();
         let mut v = BoxSummary::new(1., 2., 3., 4., 5.);
         v.outliers = vec![9.; 128];
         c.series[0].values = vec![Some(v); 33];
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         // The other outlier rules stay.
         c.series[0].values[0].as_mut().unwrap().outliers[0] = 4.5;
-        assert!(c.validate().is_err(), "an outlier inside the whiskers");
+        assert!(c.validate_rule().is_err(), "an outlier inside the whiskers");
         c.series[0].values[0].as_mut().unwrap().outliers[0] = f64::NAN;
-        assert!(c.validate().is_err(), "a non-finite outlier");
+        assert!(c.validate_rule().is_err(), "a non-finite outlier");
     }
     #[test]
     fn style_ranges_and_override_targets_are_validated() {
@@ -604,19 +610,19 @@ mod tests {
                         c.overrides.push(o);
                     }
                 }
-                assert!(c.validate().is_err());
+                assert!(c.validate_rule().is_err());
             }
         }
         let mut c = chart();
         c.overrides = vec![BoxPlotOverride::new(BoxPlotTarget::new("a", "s")); 2];
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.overrides = vec![BoxPlotOverride::new(BoxPlotTarget::new("unknown", "s"))];
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.overrides.clear();
         c.value_range = Some([1., 1.]);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.value_range = Some([-1., 2.]);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
     }
     #[cfg(feature = "serde")]
     #[test]
@@ -637,6 +643,6 @@ mod tests {
         let json = serde_json::to_string(&c).unwrap();
         let back: BoxPlotChart = serde_json::from_str(&json).unwrap();
         assert_eq!(c, back);
-        back.validate().unwrap();
+        back.validate_rule().unwrap();
     }
 }

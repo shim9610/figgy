@@ -808,7 +808,13 @@ impl EnergyLevelSeries {
     /// `MAX_ENERGY_LEVEL_FIELD_CHARS` characters and labels are valid rich
     /// text; offsets and styles are in range. A series with a `source`
     /// holds no records. No list has a count limit.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         self.style.validate()?;
         if self.source.is_some() {
             if !self.levels.is_empty()
@@ -986,7 +992,7 @@ impl EnergyLevelSeries {
                 None => next.items.push(item),
             }
         }
-        next.validate()?;
+        next.validate_rule()?;
         *layer = next;
         Ok(())
     }
@@ -1151,7 +1157,7 @@ impl crate::config::Config {
             let Some(levels) = item.render_type.energy_levels() else {
                 continue;
             };
-            levels.validate()?;
+            levels.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::EnergyLevelsColumns);
             }
@@ -1872,7 +1878,7 @@ mod tests {
         let check = |edit: &dyn Fn(&mut EnergyLevelSeries)| {
             let mut levels = helium();
             edit(&mut levels);
-            levels.validate()
+            levels.validate_rule()
         };
         assert!(
             check(&|s| s.levels[1].id = "g".into()).is_err(),
@@ -2473,11 +2479,11 @@ mod wavelength_label_tests {
 
     #[test]
     fn the_unit_and_the_labels_validate() {
-        assert_eq!(records().validate(), Ok(()));
+        assert_eq!(records().validate_rule(), Ok(()));
         let check = |edit: &dyn Fn(&mut EnergyLevelSeries)| {
             let mut r = records();
             edit(&mut r);
-            r.validate()
+            r.validate_rule()
         };
         assert_eq!(
             check(&|r| r.style.wavelength_labels.as_mut().unwrap().unit = Some("n\nm".into())),
@@ -2586,22 +2592,22 @@ mod band_tests {
 
     #[test]
     fn a_band_names_two_levels_of_its_column() {
-        assert!(series().validate().is_ok());
+        assert!(series().validate_rule().is_ok());
         let mut other = series();
         other.bands[0].last = "5s".into();
-        assert!(other.validate().is_err(), "a level of another column");
+        assert!(other.validate_rule().is_err(), "a level of another column");
         let mut missing = series();
         missing.bands[0].first = "9p".into();
-        assert!(missing.validate().is_err(), "no such level");
+        assert!(missing.validate_rule().is_err(), "no such level");
         let mut twice = series();
         twice.bands.push(band("5p", "6p"));
-        assert!(twice.validate().is_err(), "ids must be unique");
+        assert!(twice.validate_rule().is_err(), "ids must be unique");
         let mut viewer = EnergyLevelSeries {
             source: Some("he".into()),
             ..crate::defaults::energy_level_series()
         };
         viewer.bands.push(band("6p", "7p"));
-        assert!(viewer.validate().is_err(), "a view holds no records");
+        assert!(viewer.validate_rule().is_err(), "a view holds no records");
     }
 
     #[test]

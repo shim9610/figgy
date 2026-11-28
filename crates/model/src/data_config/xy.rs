@@ -68,7 +68,13 @@ pub(super) fn is_solid_stem(style: &crate::line::LineStylePreset) -> bool {
 impl Stem {
     /// A stem's own rules: a finite baseline and a finite width of at
     /// least 0.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("stem", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.baseline.is_finite() {
             return Err(crate::RuleKind::StemBaseline);
         }
@@ -93,7 +99,13 @@ impl XySeries {
     /// The combinations a series can draw: markers or a line (or both),
     /// error bars only with markers, along x, y or both, and stems only
     /// with markers.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.scatter.is_none() && self.line.is_none() {
             return Err(crate::RuleKind::XyNothingDrawn);
         }
@@ -109,7 +121,7 @@ impl XySeries {
             if self.scatter.is_none() {
                 return Err(crate::RuleKind::StemsWithoutMarkers);
             }
-            stem.validate()?;
+            stem.validate_rule()?;
         }
         Ok(())
     }
@@ -435,7 +447,13 @@ impl PointSizeMap {
     pub const INVALID_PIXELS_REASON: crate::RuleKind = crate::RuleKind::PointSizeMapPixels;
 
     /// Validate invariants owned by the map itself.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("point_size_map", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.domain_min.is_finite()
             || !self.domain_max.is_finite()
             || self.domain_min >= self.domain_max

@@ -366,7 +366,13 @@ impl PolarOptions {
     }
 
     /// Validate against the axes the coordinate system reads.
-    pub fn validate(&self, config: &Config) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self, config: &Config) -> Result<(), crate::ConfigError> {
+        self.validate_rule(config)
+            .map_err(|kind| crate::ConfigError::chart("polar", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self, config: &Config) -> Result<(), crate::RuleKind> {
         if !self.zero_angle_degrees.is_finite() || !self.ray_degrees().is_finite() {
             return Err(crate::RuleKind::PolarAngles);
         }
@@ -465,9 +471,15 @@ impl Config {
     }
 
     /// Validate `polar` against the axes it reads; `None` always passes.
-    pub fn validate_polar(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_polar(&self) -> Result<(), crate::ConfigError> {
+        self.validate_polar_rule()
+            .map_err(|kind| crate::ConfigError::chart("polar", kind))
+    }
+
+    /// The rule behind [`Self::validate_polar`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_polar_rule(&self) -> Result<(), crate::RuleKind> {
         match self.polar() {
-            Some(polar) => polar.validate(self),
+            Some(polar) => polar.validate_rule(self),
             None => Ok(()),
         }
     }
@@ -508,68 +520,71 @@ mod tests {
     #[test]
     fn validation_rejects_every_unsupported_combination() {
         let config = polar_config();
-        assert_eq!(config.validate_polar(), Ok(()));
+        assert_eq!(config.validate_polar_rule(), Ok(()));
         let mut c = config.clone();
         c.polar_mut().unwrap().inner_radius_fraction = 0.95;
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut c = config.clone();
         c.polar_mut().unwrap().sector = Some([10.0, 10.0]);
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut c = config.clone();
         c.polar_mut().unwrap().sector = Some([0.0, 400.0]);
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut c = config.clone();
         c.polar_mut().unwrap().sector = Some([-90.0, 90.0]);
-        assert_eq!(c.validate_polar(), Ok(()));
+        assert_eq!(c.validate_polar_rule(), Ok(()));
         let mut c = config.clone();
         c.polar_mut().unwrap().interpolation = PolarInterpolation::Arc { pieces: 0 };
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         c.polar_mut().unwrap().interpolation = PolarInterpolation::Arc { pieces: 65 };
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut c = config.clone();
         c.bottom_x.scale = AxisScale::Logarithmic;
         c.bottom_x.min = 1.0;
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut c = config.clone();
         c.bottom_x.inverted = true;
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let category = || Some(vec![crate::config::Category::new("a", "A")].into());
         let mut c = config.clone();
         c.bottom_x.categories = category();
         assert_eq!(
-            c.validate_polar(),
+            c.validate_polar_rule(),
             Ok(()),
             "a categorical angle axis is valid"
         );
         c.polar_mut().unwrap().grid_shape = Some(GridShape::Polygon);
-        assert_eq!(c.validate_polar(), Ok(()));
+        assert_eq!(c.validate_polar_rule(), Ok(()));
         let mut c = config.clone();
         c.polar_mut().unwrap().grid_shape = Some(GridShape::Polygon);
         assert!(matches!(
-            c.validate_polar().unwrap_err(),
+            c.validate_polar_rule().unwrap_err(),
             crate::RuleKind::PolarPolygonGridAxis
         ));
         c.polar_mut().unwrap().grid_shape = Some(GridShape::Circle);
-        assert_eq!(c.validate_polar(), Ok(()));
+        assert_eq!(c.validate_polar_rule(), Ok(()));
         let mut c = config.clone();
         c.left_y.categories = category();
         assert_eq!(
-            c.validate_polar(),
+            c.validate_polar_rule(),
             Err(crate::RuleKind::PolarRadiusCategorical)
         );
         let mut c = config.clone();
         c.left_y.scale = AxisScale::Probability(crate::config::ProbabilityScale::Normal);
-        assert_eq!(c.validate_polar(), Err(crate::RuleKind::PolarRadiusScale));
+        assert_eq!(
+            c.validate_polar_rule(),
+            Err(crate::RuleKind::PolarRadiusScale)
+        );
         let mut c = config.clone();
         c.overlays.push(crate::defaults::overlay_layer());
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut c = config.clone();
         c.polar_mut().unwrap().zero_angle_degrees = f64::NAN;
-        assert!(c.validate_polar().is_err());
+        assert!(c.validate_polar_rule().is_err());
         let mut plain = crate::defaults::config();
         plain.set_polar(None);
         plain.bottom_x.inverted = true;
-        assert_eq!(plain.validate_polar(), Ok(()));
+        assert_eq!(plain.validate_polar_rule(), Ok(()));
     }
 
     #[test]

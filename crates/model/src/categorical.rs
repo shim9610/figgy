@@ -350,10 +350,16 @@ impl CategoricalChart {
             .values
             .get(i)?
     }
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
-        self.decorations.validate()?;
-        self.annotations.validate()?;
-        self.resolved_title().validate()?;
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("categorical_chart", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        self.decorations.validate_rule()?;
+        self.annotations.validate_rule()?;
+        self.resolved_title().validate_rule()?;
         let n = self.categories.len();
         let m = self.series.len();
         if n == 0 || m == 0 {
@@ -464,15 +470,15 @@ mod tests {
         let mut c = chart();
         c.mode = CategoryBarMode::Stacked;
         c.series[1].values[0] = Some(-3.0);
-        assert_eq!(c.validate(), Ok(()));
+        assert_eq!(c.validate_rule(), Ok(()));
         c.mode = CategoryBarMode::PercentStacked;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.series[0].values[0] = Some(f64::MAX);
         c.series[1].values[0] = Some(f64::MAX);
-        assert_eq!(c.validate(), Ok(()));
+        assert_eq!(c.validate_rule(), Ok(()));
         c.mode = CategoryBarMode::Stacked;
         assert_eq!(
-            c.validate(),
+            c.validate_rule(),
             Err(crate::RuleKind::CategoricalChartStackOverflow)
         );
     }
@@ -480,16 +486,16 @@ mod tests {
     fn malformed_payload_is_rejected() {
         let mut c = chart();
         c.series[0].values.pop();
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         let mut c = chart();
         c.categories[1].id = "a".into();
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         let mut c = chart();
         c.series[0].values[0] = Some(f64::NAN);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         let mut c = chart();
         c.selected = Some(CategoryBarTarget::new("b", "s"));
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
     }
     #[test]
     fn bars_reject_toon_and_pearl_at_every_style_level() {
@@ -497,7 +503,7 @@ mod tests {
             let mut c = chart();
             c.style.material = material;
             assert_eq!(
-                c.validate(),
+                c.validate_rule(),
                 Err(crate::RuleKind::CategoricalChartBarMaterial)
             );
             let mut c = chart();
@@ -506,7 +512,7 @@ mod tests {
                 ..crate::defaults::category_bar_style()
             });
             assert_eq!(
-                c.validate(),
+                c.validate_rule(),
                 Err(crate::RuleKind::CategoricalChartBarMaterial)
             );
             let mut c = chart();
@@ -517,7 +523,7 @@ mod tests {
             });
             c.overrides.push(o);
             assert_eq!(
-                c.validate(),
+                c.validate_rule(),
                 Err(crate::RuleKind::CategoricalChartBarMaterial)
             );
         }
@@ -534,7 +540,7 @@ mod tests {
         ] {
             let mut c = chart();
             c.style.material = material;
-            assert_eq!(c.validate(), Ok(()), "{material:?}");
+            assert_eq!(c.validate_rule(), Ok(()), "{material:?}");
         }
     }
     #[cfg(feature = "serde")]
@@ -576,11 +582,14 @@ mod tests {
             (1, 17),
             (50, 40),
         ] {
-            assert!(make(n, m).validate().is_ok(), "{n} categories / {m} series");
+            assert!(
+                make(n, m).validate_rule().is_ok(),
+                "{n} categories / {m} series"
+            );
         }
         for (n, m) in [(0, 1), (1, 0)] {
             assert!(
-                make(n, m).validate().is_err(),
+                make(n, m).validate_rule().is_err(),
                 "accepted {n} categories / {m} series"
             );
         }
@@ -590,10 +599,10 @@ mod tests {
             CategoryBarOverride::new(target.clone()),
             CategoryBarOverride::new(target),
         ];
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.overrides.truncate(1);
         c.overrides[0].target.category_id = "missing".into();
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
     }
     #[test]
     fn style_validation_is_identical_at_every_inheritance_level() {
@@ -613,15 +622,15 @@ mod tests {
             edit(&mut invalid);
             let mut c = chart();
             c.style = invalid.clone();
-            assert!(c.validate().is_err());
+            assert!(c.validate_rule().is_err());
             let mut c = chart();
             c.series[0].style = Some(invalid.clone());
-            assert!(c.validate().is_err());
+            assert!(c.validate_rule().is_err());
             let mut c = chart();
             let mut o = CategoryBarOverride::new(CategoryBarTarget::new("a", "s"));
             o.style = Some(invalid);
             c.overrides.push(o);
-            assert!(c.validate().is_err());
+            assert!(c.validate_rule().is_err());
         }
     }
 }

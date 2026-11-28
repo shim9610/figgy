@@ -313,10 +313,16 @@ impl RadarChart {
     /// Check the limits and invariants the renderer relies on: category and
     /// series counts, unique ids, one value per category, finite style
     /// numbers, a valid value axis and targets that exist.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
-        self.decorations.validate()?;
-        self.annotations.validate()?;
-        self.resolved_title().validate()?;
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("radar_chart", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        self.decorations.validate_rule()?;
+        self.annotations.validate_rule()?;
+        self.resolved_title().validate_rule()?;
         let (n, m) = (self.categories.len(), self.series.len());
         if n < MIN_RADAR_CATEGORIES || m == 0 {
             return Err(crate::RuleKind::RadarChartLimits);
@@ -339,7 +345,7 @@ impl RadarChart {
                 return Err(crate::RuleKind::BoxPlotChartSeries);
             }
             if let Some(st) = &s.style {
-                st.validate()?;
+                st.validate_rule()?;
             }
         }
         let st = &self.style;
@@ -416,18 +422,21 @@ mod tests {
     #[test]
     fn limits_and_value_counts_are_validated() {
         let mut c = chart();
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.categories.pop();
-        assert!(c.validate().is_err(), "two categories are not a polygon");
+        assert!(
+            c.validate_rule().is_err(),
+            "two categories are not a polygon"
+        );
         c = chart();
         c.series[0].values.pop();
-        assert!(c.validate().is_err(), "one value per category");
+        assert!(c.validate_rule().is_err(), "one value per category");
         c = chart();
         // No category cap (#107): 65 and 100 spokes are accepted.
         for n in [64, 65, 100] {
             c.categories = (0..n).map(|i| Category::new(i.to_string(), "A")).collect();
             c.series[0].values = vec![1.0; n];
-            assert!(c.validate().is_ok(), "{n} categories");
+            assert!(c.validate_rule().is_ok(), "{n} categories");
         }
         c.categories.truncate(64);
         c.series[0].values.truncate(64);
@@ -436,16 +445,16 @@ mod tests {
             c.series = (0..m)
                 .map(|i| RadarSeries::new(i.to_string(), "S", vec![1.0; 64], Color::WHITE))
                 .collect();
-            assert!(c.validate().is_ok(), "{m} series");
+            assert!(c.validate_rule().is_ok(), "{m} series");
         }
         c.series.clear();
-        assert!(c.validate().is_err(), "no series");
+        assert!(c.validate_rule().is_err(), "no series");
     }
     #[test]
     fn non_finite_values_are_allowed_as_gaps() {
         let mut c = chart();
         c.series[0].values[1] = f64::NAN;
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         assert!(c.value(&RadarTarget::vertex("s", "b")).unwrap().is_nan());
     }
     #[test]
@@ -458,26 +467,26 @@ mod tests {
         assert_eq!(c.value(&RadarTarget::vertex("s", "c")), Some(3.0));
         assert_eq!(c.value(&RadarTarget::series("s")), None);
         c.selected = Some(RadarTarget::vertex("s", "nope"));
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.selected = Some(RadarTarget::series("s"));
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
     }
     #[test]
     fn ranges_and_style_are_validated() {
         let mut c = chart();
         c.value_range = Some([1.0, 1.0]);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.value_range = Some([-1.0, 5.0]);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.ring_spacing = Some(0.0);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.ring_spacing = Some(0.5);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.style.fill_opacity = 1.5;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c = chart();
         c.style.start_angle_degrees = f32::NAN;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
     }
     #[cfg(feature = "serde")]
     #[test]
@@ -494,7 +503,7 @@ mod tests {
         let json = serde_json::to_string(&c).unwrap();
         let back: RadarChart = serde_json::from_str(&json).unwrap();
         assert_eq!(c, back);
-        back.validate().unwrap();
+        back.validate_rule().unwrap();
         let minimal: RadarChart = serde_json::from_str(
             r#"{"categories":[{"id":"a","label":"A"},{"id":"b","label":"B"},{"id":"c","label":"C"}],
                 "series":[{"id":"s","label":"S","values":[1,2,3],"color":{"r":1,"g":1,"b":1,"a":1}}]}"#,

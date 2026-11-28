@@ -56,7 +56,9 @@ fn reference_line_and_its_modifiers() {
 
     let too_wide = Annotation::reference_line(AnnotationAxis::X, 0.0, RED, 100.0);
     assert_eq!(
-        layer(vec![too_wide]).validate(),
+        layer(vec![too_wide])
+            .validate()
+            .map_err(crate::ConfigError::into_kind),
         Err(crate::RuleKind::AnnotationLineWidth)
     );
 }
@@ -231,7 +233,9 @@ fn unit_prints_the_axis_in_another_unit() {
     let refused = categorical.clone().unit(2.0, 0.0);
     assert_eq!(refused.major_spacing, categorical.major_spacing);
     assert_eq!(
-        refused.validate_unit(),
+        refused
+            .validate_unit()
+            .map_err(crate::ConfigError::into_kind),
         Err(crate::RuleKind::AxisUnitCategorical)
     );
 

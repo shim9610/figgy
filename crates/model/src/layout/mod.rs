@@ -70,6 +70,36 @@ pub enum LayoutError {
     },
 }
 
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OverflowHorizontal {
+                required,
+                available,
+            } => write!(
+                f,
+                "the layout needs {required} px across but the chart area has {available} px"
+            ),
+            Self::OverflowVertical {
+                required,
+                available,
+            } => write!(
+                f,
+                "the layout needs {required} px down but the chart area has {available} px"
+            ),
+            Self::EmptyDataArea => f.write_str("the layout leaves no data area"),
+            Self::TargetOutOfChartArea => f.write_str("the target lies outside the chart area"),
+            Self::Infeasible => f.write_str("no layout fits the chart area"),
+            Self::InsetHostWithoutDataArea { subplot, inset } => write!(
+                f,
+                "subplot {inset} is an inset of subplot {subplot}, which has no data area"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
 /// How much of the data area, in pixels along each axis, must stay inside the
 /// chart area when margins push it past the chart edges, so its selection box
 /// and resize handles remain reachable.

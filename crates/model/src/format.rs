@@ -528,7 +528,13 @@ impl TimestampLabelFormat {
     /// custom labels and for period labels, a one-line relative prefix of
     /// at most 24 characters, and one-line custom strings of at most
     /// `crate::data_config::MAX_CATEGORY_BAR_LABEL_CHARS` characters.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("label_style.format", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let needs_step = self.period_labels
             || matches!(
                 self.label,

@@ -1126,9 +1126,15 @@ impl RadialChart {
     /// Zero values are retained in the model, but have no geometry or label.
     /// This checks model constraints; the renderer additionally checks output size,
     /// device limits, label layout and GPU budget when preparing a frame.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
-        self.decorations.validate()?;
-        self.annotations.validate()?;
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("radial_chart", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        self.decorations.validate_rule()?;
+        self.annotations.validate_rule()?;
         let title = self.resolved_title();
         title
             .text
@@ -1283,7 +1289,7 @@ mod tests {
         c.slices[0].children = vec![RadialSlice::new("a", 50.0, Color::BLACK)];
         c.style = style;
         c.format_labels();
-        assert_eq!(c.validate(), Ok(()));
+        assert_eq!(c.validate_rule(), Ok(()));
         // The documented (serde) default keeps its look.
         assert!(!crate::defaults::radial_style().outline.rim);
     }
@@ -1391,20 +1397,20 @@ mod tests {
         for value in [f64::NAN, f64::INFINITY, -1.0] {
             let mut c = chart();
             c.slices[0].value = value;
-            assert!(c.validate().is_err());
+            assert!(c.validate_rule().is_err());
         }
         let mut c = chart();
         c.slices.iter_mut().for_each(|s| s.value = 0.0);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         let mut c = chart();
         c.style.light = [0.0; 3];
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         let mut c = chart();
         c.kind = RadialKind::Donut { inner_radius: 1.0 };
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         let mut c = chart();
         c.slices[0].value = 0.0;
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
     }
     #[test]
     fn sectors_accept_every_material() {
@@ -1423,13 +1429,13 @@ mod tests {
         ] {
             let mut c = chart();
             c.style.material = material;
-            assert_eq!(c.validate(), Ok(()), "{material:?}");
+            assert_eq!(c.validate_rule(), Ok(()), "{material:?}");
             let mut c = chart();
             c.slices[0].style = Some(RadialStyle {
                 material,
                 ..crate::defaults::radial_style()
             });
-            assert_eq!(c.validate(), Ok(()), "{material:?}");
+            assert_eq!(c.validate_rule(), Ok(()), "{material:?}");
         }
     }
     #[test]
@@ -1444,9 +1450,9 @@ mod tests {
                 RadialSlice::new("F", 9.1, Color::WHITE),
             ],
         });
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.split.as_mut().unwrap().children[0].value = 16.0;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
     }
     #[cfg(feature = "serde")]
     #[test]
@@ -1588,19 +1594,19 @@ mod tests {
     #[test]
     fn a_sunburst_names_each_rejection() {
         let c = sunburst();
-        assert_eq!(c.validate(), Ok(()));
+        assert_eq!(c.validate_rule(), Ok(()));
         let mut selected = sunburst();
         selected.interaction.selected = Some(RadialTarget { group: 2, index: 1 });
         selected.interaction.hovered = Some(RadialTarget { group: 1, index: 3 });
-        assert_eq!(selected.validate(), Ok(()));
+        assert_eq!(selected.validate_rule(), Ok(()));
         selected.interaction.selected = Some(RadialTarget { group: 1, index: 1 });
         assert_eq!(
-            selected.validate(),
+            selected.validate_rule(),
             Err(crate::RuleKind::RadialEmphasizedZeroSlice)
         );
         selected.interaction.selected = Some(RadialTarget { group: 3, index: 0 });
         assert_eq!(
-            selected.validate(),
+            selected.validate_rule(),
             Err(crate::RuleKind::RadialInteractionTarget)
         );
         let mut split = sunburst();
@@ -1609,19 +1615,28 @@ mod tests {
             kind: RadialKind::Pie,
             children: vec![RadialSlice::new("Lab", 40.0, Color::WHITE)],
         });
-        assert_eq!(split.validate(), Err(crate::RuleKind::SunburstDetail));
+        assert_eq!(split.validate_rule(), Err(crate::RuleKind::SunburstDetail));
         let mut tilted = sunburst();
         tilted.style = RadialStyle::three_dimensional();
-        assert_eq!(tilted.validate(), Err(crate::RuleKind::SunburstTilt));
+        assert_eq!(tilted.validate_rule(), Err(crate::RuleKind::SunburstTilt));
         let mut node_tilted = sunburst();
         node_tilted.slices[1].children[0].style = Some(RadialStyle::three_dimensional());
-        assert_eq!(node_tilted.validate(), Err(crate::RuleKind::SunburstTilt));
+        assert_eq!(
+            node_tilted.validate_rule(),
+            Err(crate::RuleKind::SunburstTilt)
+        );
         let mut over = sunburst();
         over.slices[0].children[2].value = 25.0;
-        assert_eq!(over.validate(), Err(crate::RuleKind::SunburstChildrenSum));
+        assert_eq!(
+            over.validate_rule(),
+            Err(crate::RuleKind::SunburstChildrenSum)
+        );
         let mut bad_child = sunburst();
         bad_child.slices[0].children[0].children[1].value = -1.0;
-        assert_eq!(bad_child.validate(), Err(crate::RuleKind::RadialSliceValue));
+        assert_eq!(
+            bad_child.validate_rule(),
+            Err(crate::RuleKind::RadialSliceValue)
+        );
         let mut deep = sunburst();
         {
             let mut node = &mut deep.slices[1].children[0];
@@ -1630,13 +1645,16 @@ mod tests {
                 node = &mut node.children[0];
             }
         }
-        assert_eq!(deep.validate(), Err(crate::RuleKind::SunburstRingCount));
+        assert_eq!(
+            deep.validate_rule(),
+            Err(crate::RuleKind::SunburstRingCount)
+        );
         let mut wide = sunburst();
         wide.slices[1].children[0].children = (0..65)
             .map(|i| RadialSlice::new(format!("p{i}"), 0.5, Color::WHITE))
             .collect();
         assert_eq!(
-            wide.validate(),
+            wide.validate_rule(),
             Err(crate::RuleKind::SunburstNodeCount),
             "a sibling group past 64 is a ring past 64"
         );
@@ -1648,7 +1666,7 @@ mod tests {
             .map(|i| RadialSlice::new(format!("b{i}"), 1.0, Color::WHITE))
             .collect();
         assert_eq!(
-            wide_ring.validate(),
+            wide_ring.validate_rule(),
             Err(crate::RuleKind::SunburstNodeCount)
         );
     }
@@ -1728,9 +1746,9 @@ mod editing_contract {
         assert_eq!(chart.interaction.amount(a), 1.0);
         chart.slice_mut(a).unwrap().color = Color::from_rgb8(20, 120, 240);
         assert_eq!(chart.slices[1].color, Color::WHITE);
-        assert!(chart.validate().is_ok());
+        assert!(chart.validate_rule().is_ok());
         chart.interaction.selected = Some(RadialTarget::detail(0));
-        assert!(chart.validate().is_err());
+        assert!(chart.validate_rule().is_err());
     }
     #[test]
     fn invalid_overrides_are_rejected_before_rendering() {
@@ -1742,10 +1760,10 @@ mod editing_contract {
             outer_corner: f32::NAN,
             ..crate::defaults::radial_style()
         });
-        assert!(chart.validate().is_err());
+        assert!(chart.validate_rule().is_err());
         chart.slices[0].style = None;
         chart.label_decimals = 7;
-        assert!(chart.validate().is_err());
+        assert!(chart.validate_rule().is_err());
     }
     fn split_chart() -> RadialChart {
         RadialChart {
@@ -1947,7 +1965,7 @@ mod editing_contract {
     fn label_text_keeps_two_lines_and_rejects_control_characters() {
         let mut chart = split_chart();
         chart.format_labels();
-        assert!(chart.validate().is_ok());
+        assert!(chart.validate_rule().is_ok());
         for bad in [
             "a\nb\nc".to_string(),
             "a\rb".to_string(),
@@ -1956,13 +1974,13 @@ mod editing_contract {
         ] {
             let mut c = chart.clone();
             c.slices[0].text = Some(bad.clone());
-            assert!(c.validate().is_err(), "{bad:?}");
+            assert!(c.validate_rule().is_err(), "{bad:?}");
             let mut c = chart.clone();
             c.split.as_mut().unwrap().children[1].text = Some(bad.clone());
-            assert!(c.validate().is_err(), "{bad:?}");
+            assert!(c.validate_rule().is_err(), "{bad:?}");
         }
         chart.slices[0].text = Some(format!("{}\n{}", "x".repeat(400), "y"));
-        assert!(chart.validate().is_ok());
+        assert!(chart.validate_rule().is_ok());
         // The longest line the formatter writes fits.
         let mut largest = RadialChart {
             slices: vec![RadialSlice::new("A", f64::MAX, Color::WHITE)],
@@ -1972,7 +1990,7 @@ mod editing_contract {
             ..crate::defaults::radial_chart()
         };
         largest.format_labels();
-        assert_eq!(largest.validate(), Ok(()));
+        assert_eq!(largest.validate_rule(), Ok(()));
     }
     #[cfg(feature = "serde")]
     #[test]
@@ -2018,7 +2036,7 @@ mod editing_contract {
             )
         );
         assert_eq!(plain.text.font_size, chart.font_size * 1.5);
-        assert_eq!(chart.validate(), Ok(()));
+        assert_eq!(chart.validate_rule(), Ok(()));
         assert_eq!(chart.chart_title, Some(plain.clone()));
         // A new text keeps the title's visibility; an empty one removes it.
         chart.chart_title.as_mut().unwrap().visible = false;
@@ -2039,13 +2057,13 @@ mod editing_contract {
             let mut moved = chart.clone();
             edit(moved.chart_title.as_mut().unwrap());
             assert!(
-                moved.validate().is_err(),
+                moved.validate_rule().is_err(),
                 "the position lives in decorations"
             );
         }
         let mut big = chart.clone();
         big.chart_title.as_mut().unwrap().text.font_size = 161.0;
-        assert!(big.validate().is_err());
+        assert!(big.validate_rule().is_err());
     }
     #[cfg(feature = "serde")]
     #[test]

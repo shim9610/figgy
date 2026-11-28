@@ -1938,7 +1938,7 @@ mod tests {
         assert_eq!(config.bottom_x.categories, None);
         // Top-down, as the legacy chart drew them.
         assert!(config.left_y.inverted);
-        assert_eq!(config.left_y.validate_categories(), Ok(()));
+        assert_eq!(config.left_y.validate_categories_rule(), Ok(()));
         assert_eq!(series[0].y_column, CATEGORY_POSITIONS_COLUMN);
         assert_eq!(series[0].x_column, category_values_column("s"));
         assert_eq!(config.validate_category_bars(&series), Ok(()));
@@ -2143,7 +2143,7 @@ mod tests {
             title: 80.0,
             ..DocumentTextSizes::CARTESIAN
         });
-        assert!(wrong.validate().is_err());
+        assert!(wrong.validate_rule().is_err());
     }
 
     #[cfg(feature = "serde")]
@@ -2773,8 +2773,8 @@ mod radar_tests {
         );
         assert_eq!(config.left_y.categories, None);
         assert!(config.polar().is_some());
-        assert_eq!(config.validate_polar(), Ok(()));
-        assert_eq!(config.bottom_x.validate_categories(), Ok(()));
+        assert_eq!(config.validate_polar_rule(), Ok(()));
+        assert_eq!(config.bottom_x.validate_categories_rule(), Ok(()));
         assert_eq!(config.validate_radar(&series), Ok(()));
         assert_eq!(series[0].x_column, RADAR_POSITIONS_COLUMN);
         assert_eq!(series[0].y_column, radar_values_column("a"));

@@ -552,7 +552,7 @@ impl Config {
             .map_err(|_| LayoutError::Infeasible)?;
         self.validate_subplots()
             .map_err(|_| LayoutError::Infeasible)?;
-        self.validate_line_offset_layout()
+        self.validate_line_offset_layout_rule()
             .map_err(|_| LayoutError::Infeasible)?;
         let data_area = self.data_area()?;
         let group = self.margins();
@@ -2951,11 +2951,11 @@ mod tests {
         // A parent member drawn by a subplot is a configuration error.
         let mut wrong = cfg.clone();
         wrong.line_offsets = Some(offsets(&["flow"], 1.0, 0.0));
-        assert!(wrong.validate_line_offset_layout().is_err());
+        assert!(wrong.validate_line_offset_layout_rule().is_err());
         assert!(wrong.expand().is_err());
         let mut wrong = cfg;
         wrong.subplots[1].config.line_offsets = Some(offsets(&["flow"], 1.0, 0.0));
-        assert!(wrong.validate_line_offset_layout().is_err());
+        assert!(wrong.validate_line_offset_layout_rule().is_err());
     }
 
     /// A document with `parent` overlays on the parent and one subplot per

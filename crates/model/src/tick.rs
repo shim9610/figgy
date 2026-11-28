@@ -28,6 +28,19 @@ pub enum TickError {
     OutsideProbability,
 }
 
+impl std::fmt::Display for TickError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidRange => "the axis range is not finite and increasing",
+            Self::NonPositiveLog => "a logarithmic axis range must be positive",
+            Self::ZeroTargetCount => "the target tick count must be positive",
+            Self::OutsideProbability => "a probability axis range must lie inside (0, 1)",
+        })
+    }
+}
+
+impl std::error::Error for TickError {}
+
 /// Major ticks a linear Cartesian axis aims for: with
 /// [`LooseRange::Above`] the step is 0.2, 0.5 or 1 × 10^k of the span, so a
 /// span gets 5 to 10 major intervals.

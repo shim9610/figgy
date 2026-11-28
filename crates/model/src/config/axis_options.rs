@@ -783,7 +783,13 @@ impl CategoryGroups {
     /// every run names categories of the axis, first not after last, the
     /// runs in axis order without overlap, valid rich text headers and a
     /// finite offset within [`crate::data_config::MAX_VALUE_LABEL_OFFSET`].
-    pub fn validate(&self, categories: &[Category]) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self, categories: &[Category]) -> Result<(), crate::ConfigError> {
+        self.validate_rule(categories)
+            .map_err(|kind| crate::ConfigError::chart("category_groups", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self, categories: &[Category]) -> Result<(), crate::RuleKind> {
         let position = |id: &str| categories.iter().position(|c| c.id == id);
         let mut end: Option<usize> = None;
         for group in &self.groups {
@@ -878,7 +884,13 @@ impl AxisOptions {
     /// logarithmic axis offset 0 and a positive scale; and no unit on a
     /// categorical axis, a probability axis or an axis with timestamp
     /// labels.
-    pub fn validate_unit(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_unit(&self) -> Result<(), crate::ConfigError> {
+        self.validate_unit_rule()
+            .map_err(|kind| crate::ConfigError::chart("unit", kind))
+    }
+
+    /// The rule behind [`Self::validate_unit`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_unit_rule(&self) -> Result<(), crate::RuleKind> {
         self.unit_rejection().map_or(Ok(()), Err)
     }
 
@@ -935,7 +947,13 @@ impl AxisOptions {
     /// axis; a gap in `0..=`[`MAX_AXIS_BREAK_GAP_PX`] px; a mark of finite size in
     /// `0..=64` px and width in `0..=16` px with a colour in range; and a
     /// numeric axis, since a categorical axis has no range to cut.
-    pub fn validate_breaks(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_breaks(&self) -> Result<(), crate::ConfigError> {
+        self.validate_breaks_rule()
+            .map_err(|kind| crate::ConfigError::chart("breaks", kind))
+    }
+
+    /// The rule behind [`Self::validate_breaks`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_breaks_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(breaks) = &self.breaks else {
             return Ok(());
         };
@@ -994,7 +1012,13 @@ impl AxisOptions {
     /// unique, ids and labels single-line and at most
     /// `MAX_CATEGORY_TEXT_CHARS` characters, and a linear scale. An
     /// inverted categorical axis is valid.
-    pub fn validate_categories(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_categories(&self) -> Result<(), crate::ConfigError> {
+        self.validate_categories_rule()
+            .map_err(|kind| crate::ConfigError::chart("categories", kind))
+    }
+
+    /// The rule behind [`Self::validate_categories`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_categories_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(categories) = &self.categories else {
             return Ok(());
         };
@@ -1024,7 +1048,7 @@ impl AxisOptions {
             }
         }
         if let Some(groups) = &self.category_groups {
-            groups.validate(categories)?;
+            groups.validate_rule(categories)?;
         }
         match self.scale {
             AxisScale::Linear => {}
@@ -1069,7 +1093,7 @@ pub(super) mod category_axis_tests {
         axis.max = 7.0;
         axis.scale = AxisScale::Logarithmic;
         axis.inverted = true;
-        assert_eq!(axis.validate_categories(), Ok(()));
+        assert_eq!(axis.validate_categories_rule(), Ok(()));
         assert_eq!(axis.category_count(), None);
         assert_eq!(axis.data_range(), (3.0, 7.0));
     }
@@ -1078,10 +1102,10 @@ pub(super) mod category_axis_tests {
     fn any_nonzero_category_count_passes() {
         // No upper count (#107): the old 64-category cap is gone.
         for n in [1, 2, 7, 64, 65, 300, 5000] {
-            assert_eq!(categorical(n).validate_categories(), Ok(()), "{n}");
+            assert_eq!(categorical(n).validate_categories_rule(), Ok(()), "{n}");
         }
         assert_eq!(
-            categorical(0).validate_categories(),
+            categorical(0).validate_categories_rule(),
             Err(crate::RuleKind::CategoriesEmpty)
         );
         // Every category keeps its tick past the numeric tick budget.
@@ -1118,7 +1142,7 @@ pub(super) mod category_axis_tests {
             }
         }
         if let Some(groups) = &axis.category_groups {
-            groups.validate(categories)?;
+            groups.validate_rule(categories)?;
         }
         match axis.scale {
             AxisScale::Linear => Ok(()),
@@ -1175,7 +1199,7 @@ pub(super) mod category_axis_tests {
             }
             let mut axis = crate::defaults::axis_options_x();
             axis.categories = Some(categories.into());
-            let (one_pass, pairwise) = (axis.validate_categories(), pairwise_validate(&axis));
+            let (one_pass, pairwise) = (axis.validate_categories_rule(), pairwise_validate(&axis));
             checked[match &pairwise {
                 Ok(()) => 0,
                 Err(crate::RuleKind::CategoryIds) => 1,
@@ -1199,7 +1223,7 @@ pub(super) mod category_axis_tests {
             let mut categories = axis.categories.take().unwrap().to_vec();
             f(&mut categories);
             axis.categories = Some(categories.into());
-            axis.validate_categories()
+            axis.validate_categories_rule()
         };
         assert_eq!(edit(&|c| c[1].id.clear()), Err(ids.clone()));
         assert_eq!(edit(&|c| c[2].id = "c0".into()), Err(ids.clone()));
@@ -1221,12 +1245,12 @@ pub(super) mod category_axis_tests {
         let mut axis = categorical(3);
         axis.scale = AxisScale::Logarithmic;
         assert_eq!(
-            axis.validate_categories(),
+            axis.validate_categories_rule(),
             Err(crate::RuleKind::CategoricalLogAxis)
         );
         let mut axis = categorical(3);
         axis.inverted = true;
-        assert_eq!(axis.validate_categories(), Ok(()));
+        assert_eq!(axis.validate_categories_rule(), Ok(()));
     }
 
     /// An inverted categorical axis walks its categories from the far end:

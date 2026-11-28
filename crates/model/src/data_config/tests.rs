@@ -22,21 +22,27 @@ mod vector_style_tests {
 
     #[test]
     fn validation_rejects_bad_pixels_and_scales() {
-        assert_eq!(style(crate::defaults::vector_scale()).validate(), Ok(()));
+        assert_eq!(
+            style(crate::defaults::vector_scale()).validate_rule(),
+            Ok(())
+        );
         let mut bad = style(crate::defaults::vector_scale());
         bad.width_px = -1.0;
-        assert_eq!(bad.validate(), Err(VectorStyle::INVALID_PIXELS_REASON));
+        assert_eq!(bad.validate_rule(), Err(VectorStyle::INVALID_PIXELS_REASON));
         let mut bad = style(crate::defaults::vector_scale());
         bad.head_width_px = f32::NAN;
-        assert_eq!(bad.validate(), Err(VectorStyle::INVALID_PIXELS_REASON));
+        assert_eq!(bad.validate_rule(), Err(VectorStyle::INVALID_PIXELS_REASON));
         let bad = style(VectorScale::Data { factor: 0.0 });
-        assert_eq!(bad.validate(), Err(VectorStyle::INVALID_SCALE_REASON));
+        assert_eq!(bad.validate_rule(), Err(VectorStyle::INVALID_SCALE_REASON));
         let bad = style(VectorScale::Pixels {
             px_per_unit: f64::INFINITY,
         });
-        assert_eq!(bad.validate(), Err(VectorStyle::INVALID_SCALE_REASON));
+        assert_eq!(bad.validate_rule(), Err(VectorStyle::INVALID_SCALE_REASON));
         // A negative data factor flips every arrow; it is a choice, not an error.
-        assert_eq!(style(VectorScale::Data { factor: -2.0 }).validate(), Ok(()));
+        assert_eq!(
+            style(VectorScale::Data { factor: -2.0 }).validate_rule(),
+            Ok(())
+        );
     }
 
     #[test]
@@ -157,22 +163,37 @@ mod point_size_map_tests {
 
     #[test]
     fn validation_rejects_bad_domains_and_pixel_ranges() {
-        assert_eq!(map(SizeScale::Area).validate(), Ok(()));
+        assert_eq!(map(SizeScale::Area).validate_rule(), Ok(()));
         let mut bad = map(SizeScale::Area);
         bad.domain_max = bad.domain_min;
-        assert_eq!(bad.validate(), Err(PointSizeMap::INVALID_DOMAIN_REASON));
+        assert_eq!(
+            bad.validate_rule(),
+            Err(PointSizeMap::INVALID_DOMAIN_REASON)
+        );
         let mut bad = map(SizeScale::Area);
         bad.domain_min = f64::NAN;
-        assert_eq!(bad.validate(), Err(PointSizeMap::INVALID_DOMAIN_REASON));
+        assert_eq!(
+            bad.validate_rule(),
+            Err(PointSizeMap::INVALID_DOMAIN_REASON)
+        );
         let mut bad = map(SizeScale::Area);
         bad.min_px = 11.0;
-        assert_eq!(bad.validate(), Err(PointSizeMap::INVALID_PIXELS_REASON));
+        assert_eq!(
+            bad.validate_rule(),
+            Err(PointSizeMap::INVALID_PIXELS_REASON)
+        );
         let mut bad = map(SizeScale::Area);
         bad.min_px = -1.0;
-        assert_eq!(bad.validate(), Err(PointSizeMap::INVALID_PIXELS_REASON));
+        assert_eq!(
+            bad.validate_rule(),
+            Err(PointSizeMap::INVALID_PIXELS_REASON)
+        );
         let mut bad = map(SizeScale::Area);
         bad.max_px = f32::INFINITY;
-        assert_eq!(bad.validate(), Err(PointSizeMap::INVALID_PIXELS_REASON));
+        assert_eq!(
+            bad.validate_rule(),
+            Err(PointSizeMap::INVALID_PIXELS_REASON)
+        );
     }
 
     #[test]
@@ -1049,7 +1070,7 @@ mod contour_level_tests {
                 bg_padding_px: 0.0,
             };
             assert_eq!(
-                labels.validate(),
+                labels.validate_rule(),
                 Err(ContourLabelConfig::INVALID_SPACING_REASON)
             );
         }
@@ -1076,10 +1097,10 @@ mod contour_level_tests {
             bg_color: None,
             bg_padding_px: 0.0,
         };
-        assert_eq!(anchors(0).validate(), Ok(()));
-        assert_eq!(anchors(MAX_CONTOUR_LABEL_ANCHORS).validate(), Ok(()));
+        assert_eq!(anchors(0).validate_rule(), Ok(()));
+        assert_eq!(anchors(MAX_CONTOUR_LABEL_ANCHORS).validate_rule(), Ok(()));
         assert_eq!(
-            anchors(MAX_CONTOUR_LABEL_ANCHORS + 1).validate(),
+            anchors(MAX_CONTOUR_LABEL_ANCHORS + 1).validate_rule(),
             Err(ContourLabelConfig::TOO_MANY_ANCHORS_REASON)
         );
     }
@@ -1414,7 +1435,7 @@ mod category_bar_tests {
                 ..crate::defaults::bar_groups()
             },
         ] {
-            assert!(groups.validate().is_err(), "{groups:?}");
+            assert!(groups.validate_rule().is_err(), "{groups:?}");
             let mut config = chart(3);
             config.bar_groups = Some(groups.clone());
             assert!(config.validate_category_bars(&[]).is_err());
@@ -1426,7 +1447,7 @@ mod category_bar_tests {
             config.subplots[0].config.bar_groups = Some(groups);
             assert!(config.validate_category_bars(&[]).is_err());
         }
-        assert_eq!(crate::defaults::bar_groups().validate(), Ok(()));
+        assert_eq!(crate::defaults::bar_groups().validate_rule(), Ok(()));
     }
 
     #[test]
@@ -1652,7 +1673,7 @@ mod category_bar_tests {
             unreachable!()
         };
         l.offsets = vec![[f32::NAN, 0.0]; 3];
-        assert!(validate_radar_series(&radar, &cats).is_err());
+        assert!(validate_radar_series_rule(&radar, &cats).is_err());
     }
 
     #[test]
@@ -3293,7 +3314,7 @@ mod step_selection_tests {
                 series: many,
                 ..crate::defaults::line_offsets()
             }
-            .validate(),
+            .validate_rule(),
             Ok(())
         );
         assert!(
@@ -3357,9 +3378,12 @@ mod streamline_tests {
 
     #[test]
     fn streamline_rules_hold_the_line_and_the_arrows() {
-        assert_eq!(validate_streamline_series(&streamlines(None, None)), Ok(()));
+        assert_eq!(
+            validate_streamline_series_rule(&streamlines(None, None)),
+            Ok(())
+        );
         let full = streamlines(Some(crate::defaults::streamline_arrows()), Some("speed"));
-        assert_eq!(validate_streamline_series(&full), Ok(()));
+        assert_eq!(validate_streamline_series_rule(&full), Ok(()));
         let edit = |f: fn(&mut DataLineStyleConfig)| {
             let mut series = full.clone();
             let DataRenderType::Streamlines(StreamlineSeries { line, .. }) =
@@ -3368,7 +3392,7 @@ mod streamline_tests {
                 unreachable!()
             };
             f(line);
-            validate_streamline_series(&series)
+            validate_streamline_series_rule(&series)
         };
         assert!(edit(|line| line.interpolation = LineInterpolation::StepMid).is_err());
         assert!(edit(|line| line.fill = Some(LineFill::ToBaseline(0.0))).is_err());
@@ -3397,15 +3421,15 @@ mod streamline_tests {
             },
         ] {
             assert_eq!(
-                validate_streamline_series(&streamlines(Some(arrows), None)),
+                validate_streamline_series_rule(&streamlines(Some(arrows), None)),
                 Err(StreamlineArrows::INVALID_REASON),
                 "{arrows:?}"
             );
         }
-        assert!(validate_streamline_series(&streamlines(None, Some(""))).is_err());
+        assert!(validate_streamline_series_rule(&streamlines(None, Some(""))).is_err());
         let mut unnamed = full.clone();
         unnamed.y_column.clear();
-        assert!(validate_streamline_series(&unnamed).is_err());
+        assert!(validate_streamline_series_rule(&unnamed).is_err());
         // Other kinds pass untouched.
         let mut line = full;
         line.render_type = DataRenderType::Xy(crate::data_config::XySeries {
@@ -3414,7 +3438,7 @@ mod streamline_tests {
             errors: None,
             stem: None,
         });
-        assert_eq!(validate_streamline_series(&line), Ok(()));
+        assert_eq!(validate_streamline_series_rule(&line), Ok(()));
     }
 
     #[test]

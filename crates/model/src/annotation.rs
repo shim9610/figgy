@@ -360,7 +360,13 @@ impl Annotation {
 
     /// The rules [`AnnotationLayer::validate`] checks for one item: its id,
     /// its texts and its styles.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("annotations", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.id.chars().count() > 160 || self.id.chars().any(char::is_control) {
             return Err(crate::RuleKind::AnnotationId);
         }
@@ -528,11 +534,17 @@ impl AnnotationLayer {
     /// Reject malformed styles and texts. Non-finite values and anchors are
     /// accepted: the renderer reports them as warnings and skips the item,
     /// so a document keeps serializing while a host edits it.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("annotations", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.items.len() > MAX_ANNOTATIONS {
             return Err(crate::RuleKind::AnnotationCount);
         }
-        self.items.iter().try_for_each(Annotation::validate)
+        self.items.iter().try_for_each(Annotation::validate_rule)
     }
 
     /// Multiply every pixel-based dimension of every item by `s`.
@@ -2526,7 +2538,7 @@ mod tests {
             NudgeResult::Rejected(_)
         ));
         assert_ne!(layer, before);
-        layer.validate().unwrap();
+        layer.validate_rule().unwrap();
     }
 
     #[test]
@@ -2608,20 +2620,20 @@ mod tests {
             box_style: Some(crate::defaults::box_style()),
             align: crate::defaults::note_align(),
         }));
-        layer.validate().unwrap();
+        layer.validate_rule().unwrap();
         assert!(!layer.is_default());
         let mut bad = layer.clone();
         match &mut bad.items[0].kind {
             AnnotationKind::ReferenceLine { style, .. } => style.width = -1.,
             _ => unreachable!(),
         }
-        assert!(bad.validate().is_err());
+        assert!(bad.validate_rule().is_err());
         let mut bad = layer.clone();
         match &mut bad.items[1].kind {
             AnnotationKind::Text { text, .. } => text.font_size = 2.,
             _ => unreachable!(),
         }
-        assert!(bad.validate().is_err());
+        assert!(bad.validate_rule().is_err());
         let mut scaled = layer.clone();
         scaled.scale_in_place(2.);
         match (&scaled.items[1].kind, &layer.items[1].kind) {
@@ -2917,7 +2929,7 @@ mod tests {
         };
         assert_eq!(vertices[0], Anchor::Ratio { x: 0.1, y: 0.1 });
         assert!(ratio_near(&vertices[2], 0.6, 0.6), "{:?}", vertices[2]);
-        assert_eq!(poly.validate(), Ok(()));
+        assert_eq!(poly.validate_rule(), Ok(()));
         // Off the plot entirely: rejected and unchanged.
         let mut far = before.clone();
         assert!(matches!(
@@ -2933,7 +2945,7 @@ mod tests {
             ],
             style: crate::defaults::shape_style(),
         });
-        assert_eq!(two.validate(), Err(crate::RuleKind::AnnotationPolygon));
+        assert_eq!(two.validate_rule(), Err(crate::RuleKind::AnnotationPolygon));
     }
 
     fn aligned(align: NoteAlign) -> AnnotationKind {
@@ -3060,7 +3072,7 @@ mod tests {
             ]
         );
         assert!(config.annotations.items.iter().all(|item| item.visible));
-        assert_eq!(config.annotations.validate(), Ok(()));
+        assert_eq!(config.annotations.validate_rule(), Ok(()));
     }
 
     #[cfg(feature = "serde")]

@@ -422,7 +422,9 @@ macro_rules! legacy_document {
         impl LegacyDocument for $document {
             fn read(json: &str) -> Result<Self, DocumentError> {
                 let document: Self = serde_json::from_str(json).map_err(DocumentError::Json)?;
-                document.validate().map_err(DocumentError::Rule)?;
+                document
+                    .validate()
+                    .map_err(|error| DocumentError::Rule(error.into_kind()))?;
                 Ok(document)
             }
 

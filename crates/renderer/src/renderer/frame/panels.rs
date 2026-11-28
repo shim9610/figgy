@@ -197,7 +197,7 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
     if let Err(reason) = config.validate_line_offset_layout() {
         return Err(FiggyError::InvalidConfig {
             field: "line_offsets",
-            kind: reason,
+            kind: reason.into_kind(),
         });
     }
     match config.expand() {

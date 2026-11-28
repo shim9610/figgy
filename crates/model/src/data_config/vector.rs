@@ -24,7 +24,13 @@ impl StreamlineArrows {
     /// Validate invariants owned by the arrows themselves: finite sizes, a
     /// positive spacing and no head longer than the spacing, so two heads
     /// never overlap along a straight path.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("arrows", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let finite_non_negative = |v: f32| v.is_finite() && v >= 0.0;
         if !(self.spacing_px.is_finite() && self.spacing_px > 0.0)
             || !finite_non_negative(self.head_length_px)
@@ -73,7 +79,15 @@ impl DataRenderType {
 /// interpolated line without a fill, valid arrows, and named coordinate and
 /// colour columns. The chart rules (no polar chart, a colourbar for a
 /// colour map) are checked with the chart.
-pub fn validate_streamline_series(series: &SeriesConfig) -> Result<(), crate::RuleKind> {
+pub fn validate_streamline_series(series: &SeriesConfig) -> Result<(), crate::ConfigError> {
+    validate_streamline_series_rule(series)
+        .map_err(|kind| crate::ConfigError::series(&series.series_id, "render_type", kind))
+}
+
+/// The rule behind [`validate_streamline_series`], as a bare [`crate::RuleKind`].
+pub(crate) fn validate_streamline_series_rule(
+    series: &SeriesConfig,
+) -> Result<(), crate::RuleKind> {
     let Some(streamlines) = series.render_type.streamlines() else {
         return Ok(());
     };
@@ -84,7 +98,7 @@ pub fn validate_streamline_series(series: &SeriesConfig) -> Result<(), crate::Ru
         return Err(crate::RuleKind::StreamlineFill);
     }
     if let Some(arrows) = &streamlines.arrows {
-        arrows.validate()?;
+        arrows.validate_rule()?;
     }
     if series.x_column.is_empty() || series.y_column.is_empty() {
         return Err(crate::RuleKind::StreamlineColumns);
@@ -343,7 +357,13 @@ impl VectorStyle {
     }
 
     /// Validate invariants owned by the style itself.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let pixels = [
             self.width_px,
             self.head_length_px,

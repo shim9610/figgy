@@ -554,17 +554,17 @@ mod break_map_tests {
             axis(0.0, 100.0, &[(10.0, 80.0)], 0.1),
             PieceSizing::Weights(vec![1.0, 2.0]),
         );
-        assert!(ok.validate_breaks().is_ok());
+        assert!(ok.validate_breaks_rule().is_ok());
         for bad in [vec![1.0], vec![1.0, 0.0], vec![1.0, f32::NAN]] {
             let a = sized(
                 axis(0.0, 100.0, &[(10.0, 80.0)], 0.1),
                 PieceSizing::Weights(bad),
             );
-            assert!(a.validate_breaks().is_err());
+            assert!(a.validate_breaks_rule().is_err());
         }
         let mut panels = sized(axis(0.0, 100.0, &[(10.0, 80.0)], 0.1), PieceSizing::Equal);
         panels.breaks.as_mut().unwrap().style = AxisBreakStyle::Panels;
-        assert!(panels.validate_breaks().is_err());
+        assert!(panels.validate_breaks_rule().is_err());
     }
 
     #[cfg(feature = "serde")]

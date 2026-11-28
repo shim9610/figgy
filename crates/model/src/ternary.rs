@@ -187,7 +187,13 @@ pub fn ternary_axis(config: &Config, k: usize) -> &AxisOptions {
 
 impl TernaryOptions {
     /// Validate against the axes the coordinate system reads.
-    pub fn validate(&self, config: &Config) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self, config: &Config) -> Result<(), crate::ConfigError> {
+        self.validate_rule(config)
+            .map_err(|kind| crate::ConfigError::chart("ternary", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self, config: &Config) -> Result<(), crate::RuleKind> {
         let axes = [&config.bottom_x, &config.left_y, &config.right_y];
         if axes.iter().any(|a| a.scale != AxisScale::Linear) {
             return Err(crate::RuleKind::TernaryAxisScale);
@@ -312,9 +318,15 @@ impl Config {
     }
 
     /// Validate `ternary` against the axes it reads; `None` always passes.
-    pub fn validate_ternary(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_ternary(&self) -> Result<(), crate::ConfigError> {
+        self.validate_ternary_rule()
+            .map_err(|kind| crate::ConfigError::chart("ternary", kind))
+    }
+
+    /// The rule behind [`Self::validate_ternary`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_ternary_rule(&self) -> Result<(), crate::RuleKind> {
         match self.ternary() {
-            Some(ternary) => ternary.validate(self),
+            Some(ternary) => ternary.validate_rule(self),
             None => Ok(()),
         }
     }
@@ -544,11 +556,11 @@ mod tests {
 
     #[test]
     fn validation_names_each_rejection() {
-        assert_eq!(chart().validate_ternary(), Ok(()));
+        assert_eq!(chart().validate_ternary_rule(), Ok(()));
         let reject = |edit: &dyn Fn(&mut Config)| {
             let mut config = chart();
             edit(&mut config);
-            config.validate_ternary().unwrap_err()
+            config.validate_ternary_rule().unwrap_err()
         };
         assert!(
             reject(&|c| c.left_y.scale = AxisScale::Logarithmic)
@@ -592,7 +604,7 @@ mod tests {
         for axis in [&mut unit.bottom_x, &mut unit.left_y, &mut unit.right_y] {
             axis.max = 1.0;
         }
-        assert_eq!(unit.validate_ternary(), Ok(()));
+        assert_eq!(unit.validate_ternary_rule(), Ok(()));
     }
 
     #[test]

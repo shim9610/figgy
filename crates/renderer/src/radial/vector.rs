@@ -270,7 +270,9 @@ pub fn written_vector_parts(
     out: &mut dyn FnMut(crate::WrittenPart),
 ) -> Result<(), RadialError> {
     // `layout::layout` reads a validated chart, as every other caller's.
-    chart.validate().map_err(RadialError::Invalid)?;
+    chart
+        .validate()
+        .map_err(|error| RadialError::Invalid(error.into_kind()))?;
     let canvas = crate::layout::Rect {
         x: 0,
         y: 0,

@@ -1473,18 +1473,18 @@ mod tests {
             )],
             ..crate::defaults::annotation_layer()
         };
-        assert!(malformed(layer.validate()));
+        assert!(malformed(layer.validate_rule()));
         let title = crate::bounded_title::BoundedTitleOptions {
             visible: true,
             text: broken.clone(),
         };
-        assert!(malformed(title.validate()));
+        assert!(malformed(title.validate_rule()));
         let mut radial = crate::defaults::radial_chart();
         radial.chart_title = Some(crate::config::ChartTitleOptions {
             text: broken,
             ..radial.resolved_title()
         });
-        assert!(malformed(radial.validate()));
+        assert!(malformed(radial.validate_rule()));
     }
 
     // `\!` is a space of negative width: allowed on a space inside `Math`

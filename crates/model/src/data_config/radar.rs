@@ -146,7 +146,13 @@ impl RadarSeriesStyle {
     /// The ranges a set field is held to: an outline width in `0..=12`, a
     /// fill colour with channels in `0..=1`, a marker size in `1..=24` and
     /// a fill opacity in `0..=1`.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.line_width_px.is_some_and(|v| !finite_in(v, 0.0, 12.0))
             || self.fill.is_some_and(|c| !valid_bar_color(c, false))
             || self
@@ -296,6 +302,15 @@ impl DataRenderType {
 pub fn validate_radar_series(
     series: &SeriesConfig,
     categories: &[Category],
+) -> Result<(), crate::ConfigError> {
+    validate_radar_series_rule(series, categories)
+        .map_err(|kind| crate::ConfigError::series(&series.series_id, "render_type", kind))
+}
+
+/// The rule behind [`validate_radar_series`], as a bare [`crate::RuleKind`].
+pub(crate) fn validate_radar_series_rule(
+    series: &SeriesConfig,
+    categories: &[Category],
 ) -> Result<(), crate::RuleKind> {
     let Some(radar) = series.render_type.radar() else {
         return Ok(());
@@ -303,7 +318,7 @@ pub fn validate_radar_series(
     if !valid_bar_color(radar.color, false) {
         return Err(crate::RuleKind::RadarColor);
     }
-    radar.style.validate()?;
+    radar.style.validate_rule()?;
     if radar.labels.decimals > 6 || !single_line_within(&radar.labels.value_suffix, 24) {
         return Err(crate::RuleKind::RadarLabelFormat);
     }
@@ -488,7 +503,7 @@ impl crate::config::Config {
                 return Err(crate::RuleKind::RadarInterpolation);
             }
             for item in members() {
-                validate_radar_series(item, categories)?;
+                validate_radar_series_rule(item, categories)?;
             }
         }
         Ok(())

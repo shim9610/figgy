@@ -23,7 +23,13 @@ pub struct FieldSeries {
 impl FieldSeries {
     /// The combinations a field can draw: a fill or contours (or both), and
     /// a surface look only with a fill.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.fill.is_none() && self.contour.is_none() {
             return Err(crate::RuleKind::FieldNothingDrawn);
         }
@@ -417,7 +423,13 @@ impl ContourLabelConfig {
     pub const TOO_MANY_ANCHORS_REASON: crate::RuleKind = crate::RuleKind::ContourLabelAnchors;
 
     /// Validate invariants owned by the label configuration itself.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("contour.labels", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.spacing_px.is_finite() || self.spacing_px <= 0.0 {
             return Err(Self::INVALID_SPACING_REASON);
         }

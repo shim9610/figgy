@@ -650,7 +650,7 @@ mod axis_tests {
         categorical.categories = Some(vec![Category::new("a", "A")].into());
         assert!(
             categorical
-                .validate_categories()
+                .validate_categories_rule()
                 .unwrap_err()
                 .to_string()
                 .contains("probability")

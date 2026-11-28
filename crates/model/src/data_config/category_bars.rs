@@ -291,7 +291,13 @@ impl CategoryBarStyle {
     /// an outline width in `0..=8`, an outline colour with channels in
     /// `0..=1`, texture strength and gloss in `0..=1`, a texture scale in
     /// `0.1..=8` and an emphasis brightness in `0..=0.5`.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.material.supported_on_flat_body() {
             return Err(crate::RuleKind::CategoricalChartBarMaterial);
         }
@@ -422,7 +428,13 @@ pub struct BarGroups {
 }
 
 impl BarGroups {
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("bar_groups", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if finite_in(self.group_width, 0.1, 0.95) && finite_in(self.bar_gap, 0.0, 24.0) {
             Ok(())
         } else {
@@ -505,7 +517,7 @@ pub(crate) fn validate_category_bar_series(
     if !valid_bar_color(bars.color, true) {
         return Err(crate::RuleKind::BarColor);
     }
-    bars.style.validate()?;
+    bars.style.validate_rule()?;
     if bars.labels.decimals > 6 || !single_line_within(&bars.labels.value_suffix, 24) {
         return Err(crate::RuleKind::BarLabelFormat);
     }
@@ -536,7 +548,7 @@ pub(crate) fn validate_category_bar_series(
             return Err(crate::RuleKind::BarColor);
         }
         if let Some(style) = &o.style {
-            style.validate()?;
+            style.validate_rule()?;
         }
     }
     Ok(())
@@ -589,11 +601,11 @@ impl crate::config::Config {
     ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         if let Some(groups) = &self.bar_groups {
-            groups.validate()?;
+            groups.validate_rule()?;
         }
         for subplot in &self.subplots {
             if let Some(groups) = &subplot.config.bar_groups {
-                groups.validate()?;
+                groups.validate_rule()?;
             }
         }
         let bars = || {

@@ -1077,7 +1077,13 @@ impl FeynmanSeries {
     /// labels are valid rich text within the per-string limit; offsets and
     /// the style are in range. No list has a count limit. Works
     /// in one transient list of `V + E` rows.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         self.style.validate()?;
         let (v, e) = (self.vertices.len(), self.propagators.len());
         let mut rows = exact(v.checked_add(e).ok_or(ALLOCATION_FAILED)?, 0usize)?;
@@ -2778,7 +2784,7 @@ impl crate::config::Config {
             let Some(diagram) = item.render_type.feynman() else {
                 continue;
             };
-            diagram.validate()?;
+            diagram.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::FeynmanColumns);
             }

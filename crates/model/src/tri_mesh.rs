@@ -103,7 +103,13 @@ impl TriMeshSeries {
     /// - contour lines need vertex values and carry no labels;
     /// - the surface look takes no `color_matrix` (the values colour the
     ///   mesh) and its wireframe, gloss and texture are in range.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.triangles.is_empty() {
             return Err(crate::RuleKind::TriMeshTriangles);
         }
@@ -175,7 +181,7 @@ impl Config {
             let Some(mesh) = item.render_type.tri_mesh() else {
                 continue;
             };
-            mesh.validate()?;
+            mesh.validate_rule()?;
             if item.x_column.is_empty() || item.y_column.is_empty() {
                 return Err(crate::RuleKind::TriMeshVertexColumns);
             }
@@ -267,33 +273,36 @@ mod tests {
 
     #[test]
     fn a_mesh_draws_a_fill_contours_or_both_with_columns_named() {
-        assert_eq!(mesh(MeshValueLocation::Vertices).validate(), Ok(()));
-        assert_eq!(mesh(MeshValueLocation::Faces).validate(), Ok(()));
+        assert_eq!(mesh(MeshValueLocation::Vertices).validate_rule(), Ok(()));
+        assert_eq!(mesh(MeshValueLocation::Faces).validate_rule(), Ok(()));
         let mut both = mesh(MeshValueLocation::Vertices);
         both.contour = Some(contour());
-        assert_eq!(both.validate(), Ok(()));
+        assert_eq!(both.validate_rule(), Ok(()));
         let mut lines = both.clone();
         lines.fill = None;
-        assert_eq!(lines.validate(), Ok(()));
+        assert_eq!(lines.validate_rule(), Ok(()));
 
         let mut neither = lines.clone();
         neither.contour = None;
         assert_eq!(
-            neither.validate(),
+            neither.validate_rule(),
             Err(crate::RuleKind::TriMeshNothingDrawn)
         );
         let mut look = lines.clone();
         look.surface = Some(crate::defaults::surface_style());
         assert_eq!(
-            look.validate(),
+            look.validate_rule(),
             Err(crate::RuleKind::TriMeshSurfaceWithoutFill)
         );
         let mut unnamed = both.clone();
         unnamed.triangles.clear();
-        assert_eq!(unnamed.validate(), Err(crate::RuleKind::TriMeshTriangles));
+        assert_eq!(
+            unnamed.validate_rule(),
+            Err(crate::RuleKind::TriMeshTriangles)
+        );
         let mut unnamed = both;
         unnamed.values.column.clear();
-        assert_eq!(unnamed.validate(), Err(crate::RuleKind::TriMeshValues));
+        assert_eq!(unnamed.validate_rule(), Err(crate::RuleKind::TriMeshValues));
     }
 
     #[test]
@@ -301,13 +310,13 @@ mod tests {
         let mut flat_vertices = mesh(MeshValueLocation::Vertices);
         flat_vertices.fill = Some(fill(Shading::Flat));
         assert!(matches!(
-            flat_vertices.validate().unwrap_err(),
+            flat_vertices.validate_rule().unwrap_err(),
             crate::RuleKind::TriMeshVertexValuesFlat
         ));
         let mut smooth_faces = mesh(MeshValueLocation::Faces);
         smooth_faces.fill = Some(fill(Shading::Interpolated));
         assert!(matches!(
-            smooth_faces.validate().unwrap_err(),
+            smooth_faces.validate_rule().unwrap_err(),
             crate::RuleKind::TriMeshFaceValuesInterpolated
         ));
     }
@@ -317,7 +326,7 @@ mod tests {
         let mut faces = mesh(MeshValueLocation::Faces);
         faces.contour = Some(contour());
         assert!(matches!(
-            faces.validate().unwrap_err(),
+            faces.validate_rule().unwrap_err(),
             crate::RuleKind::TriMeshContourFaceValues
         ));
         let mut labelled = mesh(MeshValueLocation::Vertices);
@@ -335,7 +344,7 @@ mod tests {
         });
         labelled.contour = Some(lines);
         assert_eq!(
-            labelled.validate(),
+            labelled.validate_rule(),
             Err(crate::RuleKind::TriMeshContourLabels)
         );
     }
@@ -352,7 +361,7 @@ mod tests {
             ..crate::defaults::surface_style()
         });
         assert_eq!(
-            coloured.validate(),
+            coloured.validate_rule(),
             Err(crate::RuleKind::TriMeshSurfaceColorMatrix)
         );
         let mut glossy = mesh(MeshValueLocation::Vertices);
@@ -361,12 +370,12 @@ mod tests {
             ..crate::defaults::surface_style()
         });
         assert!(matches!(
-            glossy.validate().unwrap_err(),
+            glossy.validate_rule().unwrap_err(),
             crate::RuleKind::SurfaceMaterialStyle
         ));
         let mut plain = mesh(MeshValueLocation::Vertices);
         plain.surface = Some(crate::defaults::surface_style());
-        assert_eq!(plain.validate(), Ok(()));
+        assert_eq!(plain.validate_rule(), Ok(()));
     }
 
     #[test]
