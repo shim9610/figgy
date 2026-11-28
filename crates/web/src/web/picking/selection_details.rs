@@ -1,19 +1,16 @@
-//! `FiggyChart::selection_details`: the first typed selection as JSON,
+//! `FiggyChart::selection_details`: the first typed selection as an object,
 //! one method per picked family.
 
 use super::*;
 
 #[wasm_bindgen]
 impl FiggyChart {
-    /// Inspect the first resident typed selection as JSON, or `"null"` when
-    /// none is selected. Only selected GPU samples are read back. Histograms
+    /// Inspect the first resident typed selection as an object, or `null`
+    /// when none is selected. Only selected GPU samples are read back. Histograms
     /// expose `bin_start`, `bin_end`, `value`, and `orientation`; the value
     /// is the stored height (also valid for weighted/density histograms).
     /// Point and matrix selections expose their coordinates and cell value.
-    ///
-    /// Resolves to JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(js_name = selectionDetails, unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = selectionDetails, unchecked_return_type = "FiggySelectionDetails | null")]
     pub async fn selection_details(&self) -> Result<JsValue, JsValue> {
         use renderer::config::PickedDataRef;
         let Some(reference) = self
@@ -23,7 +20,7 @@ impl FiggyChart {
             .and_then(|selection| selection.refs.first())
             .cloned()
         else {
-            return Ok("null".into());
+            return Ok(JsValue::NULL);
         };
         let series = self
             .chart_series()?

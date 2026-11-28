@@ -1,7 +1,7 @@
 //! Monotonic-x line series (#271) in the browser: the four calls that
-//! take a group's source (`set_monotonic`, `append_monotonic`,
-//! `resize_monotonic` and `fit_layout`), `needs_source`,
-//! `monotonic_groups` and the exports that take the groups' sources.
+//! take a group's source (`setMonotonic`, `appendMonotonic`,
+//! `resizeMonotonic` and `fitLayout`), `needsSource`,
+//! `monotonicGroups` and the exports that take the groups' sources.
 //!
 //! A host passes a group's samples as typed arrays of one of the six
 //! element types (`Float64Array`, `Float32Array`, `Int32Array`,
@@ -440,7 +440,7 @@ fn plot_rect(value: &JsValue) -> Result<Option<renderer::layout::Rect>, JsValue>
     }))
 }
 
-/// `range`, `[min, max]` or `"autoscale"`, as the range `set_monotonic`
+/// `range`, `[min, max]` or `"autoscale"`, as the range `setMonotonic`
 /// sets.
 fn monotonic_range(range: &JsValue) -> Result<MonotonicRange, JsValue> {
     if range.as_string().as_deref() == Some("autoscale") {
@@ -463,7 +463,7 @@ impl FiggyChart {
     }
 
     /// The monotonic chart the kernel shows; refused when it shows a
-    /// general one (`set_monotonic_document` first).
+    /// general one (`setMonotonicDocument` first).
     pub(super) fn monotonic_id(&self) -> Result<renderer::MonotonicChartId, JsValue> {
         self.monotonic.ok_or_else(|| {
             web_error(
@@ -571,24 +571,25 @@ impl FiggyChart {
     }
 
     /// Shows a monotonic chart (#271): `config_json` and `series_json`, a
-    /// document and series as `set_config` and `set_series` take them,
+    /// document and series as `setConfig` and `setSeries` take them,
     /// registered as a monotonic chart, which alone may hold monotonic line
-    /// series. Its x range and plot are written only by `set_monotonic`,
-    /// `append_monotonic`, `resize_monotonic` and `fit_layout`; every other
+    /// series. Its x range and plot are written only by `setMonotonic`,
+    /// `appendMonotonic`, `resizeMonotonic` and `fitLayout`; every other
     /// setter edits its document as on any chart and refuses a document
     /// that would move them. Its monotonic series draw nothing until their
-    /// group's first `set_monotonic`. A previous monotonic chart is
-    /// replaced; `clear_monotonic_document` shows the general chart again.
+    /// group's first `setMonotonic`. A previous monotonic chart is
+    /// replaced; `clearMonotonicDocument` shows the general chart again.
     /// The document keeps the general chart's `chart_area`: the surface owns
-    /// it, and `resize_monotonic` alone changes it. A Feynman series is
-    /// refused (`MonotonicFeynman`), here and by `set_series` while the
-    /// chart is shown. Streamed calls and `load_demo` refuse the chart
+    /// it, and `resizeMonotonic` alone changes it. A Feynman series is
+    /// refused (`MonotonicFeynman`), here and by `setSeries` while the
+    /// chart is shown. Streamed calls and `loadDemo` refuse the chart
     /// while it is shown (#468).
     #[wasm_bindgen(js_name = setMonotonicDocument)]
     pub fn set_monotonic_document(
         &mut self,
-        #[wasm_bindgen(js_name = configJson)] config_json: JsValue,
-        #[wasm_bindgen(js_name = seriesJson)] series_json: JsValue,
+        #[wasm_bindgen(js_name = config, unchecked_param_type = "FiggyConfig")]
+        config_json: JsValue,
+        #[wasm_bindgen(js_name = series, unchecked_param_type = "FiggySeriesConfig[]")] series_json: JsValue,
     ) -> Result<(), JsValue> {
         let mut config: renderer::Config = from_js(&config_json, "config_json")?;
         let series: Vec<SeriesConfig> = from_js(&series_json, "series_json")?;
@@ -654,10 +655,10 @@ impl FiggyChart {
     /// Resizes the canvas surface to `width` × `height` device pixels on a
     /// chart with monotonic series (#271), and the plot to `plot_area`
     /// (`{ x, y, width, height }` in document pixels, as
-    /// `take_plot_resize_request` proposes it; `undefined` keeps the
+    /// `takePlotResizeRequest` proposes it; `undefined` keeps the
     /// margins): the resize call that takes the groups' sources,
     /// `[{ group, start, interval, data, stride?, columns? }]`, `data` as
-    /// `set_monotonic` takes it. Each group whose series the resize maps to
+    /// `setMonotonic` takes it. Each group whose series the resize maps to
     /// other device pixels is reduced again in this call. Atomic: without a
     /// source a moved group needs, the call is refused with
     /// `MonotonicSourceRequired` and changes nothing; `resize` refuses such
@@ -667,8 +668,9 @@ impl FiggyChart {
         &mut self,
         width: u32,
         height: u32,
-        sources: js_sys::Array,
-        #[wasm_bindgen(js_name = plotArea)] plot_area: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: js_sys::Array,
+        #[wasm_bindgen(js_name = plotArea, unchecked_param_type = "FiggyRect | undefined")]
+        plot_area: JsValue,
     ) -> Result<(), JsValue> {
         let (w, h) = (width.max(1), height.max(1));
         let plot_area = plot_rect(&plot_area)?;
@@ -704,11 +706,9 @@ impl FiggyChart {
     /// monotonic series proposed, as JSON `{ x, y, width, height }` in
     /// document pixels, or `undefined` (#271). Read once: the element emits
     /// it as `figgy-plot-resize`, and the host applies it with
-    /// `resize_monotonic(width, height, sources, plotArea)`.
+    /// `resizeMonotonic(width, height, sources, plotArea)`.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(js_name = takePlotResizeRequest, unchecked_return_type = "FiggyJson | undefined")]
+    #[wasm_bindgen(js_name = takePlotResizeRequest, unchecked_return_type = "FiggyRect | undefined")]
     pub fn take_plot_resize_request(&mut self) -> Result<Option<JsValue>, JsValue> {
         self.plot_resize_request
             .take()
@@ -726,12 +726,17 @@ impl FiggyChart {
     /// Fits the chart's layout to its labels and titles and applies it
     /// (`Renderer::fit_layout`, #271). It can move the plot's edges, so it
     /// takes the sources of the chart's monotonic groups as
-    /// `resize_monotonic` does. A chart without monotonic series takes no
-    /// argument: `chart.fit_layout()`; its range links without an exit
+    /// `resizeMonotonic` does. A chart without monotonic series takes no
+    /// argument: `chart.fitLayout()`; its range links without an exit
     /// then get the ones the layout chooses (#357), written by the frame
     /// that finds their GPU gather complete.
     #[wasm_bindgen(js_name = fitLayout)]
-    pub fn fit_layout(&mut self, sources: Option<js_sys::Array>) -> Result<(), JsValue> {
+    pub fn fit_layout(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: Option<
+            js_sys::Array,
+        >,
+    ) -> Result<(), JsValue> {
         let sources = sources.unwrap_or_default();
         let groups = lent_groups(&sources)?;
         let refs: Vec<MonotonicGroupRef<'_>> = groups.iter().map(group_ref).collect();
@@ -756,12 +761,10 @@ impl FiggyChart {
     }
 
     /// The chart's monotonic groups, each once, as a JSON array of names
-    /// (#271): the groups whose sources `resize_monotonic`, `fit_layout`
+    /// (#271): the groups whose sources `resizeMonotonic`, `fitLayout`
     /// and the monotonic exports take. Empty for a chart without them.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(js_name = monotonicGroups, unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = monotonicGroups, unchecked_return_type = "string[]")]
     pub fn monotonic_groups(&self) -> Result<JsValue, JsValue> {
         let mut groups: Vec<&str> = Vec::new();
         for series in self.chart_series()? {
@@ -777,12 +780,10 @@ impl FiggyChart {
     /// The monotonic series that need their group's source before they
     /// can be drawn, as JSON `[{ series_id, group, change }]` (#271):
     /// series whose group was never supplied, which draw nothing until
-    /// `set_monotonic` supplies it. A call that moves the mapping takes the
+    /// `setMonotonic` supplies it. A call that moves the mapping takes the
     /// source or is refused, so no other series is listed.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(js_name = needsSource, unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = needsSource, unchecked_return_type = "FiggyMonotonicNeed[]")]
     pub fn needs_source(&self) -> Result<JsValue, JsValue> {
         let needs = match self.monotonic {
             Some(id) => self.renderer.monotonic_needs_source(id).map_err(js_err)?,
@@ -805,13 +806,13 @@ impl FiggyChart {
     /// groups (#271), for an export at another scale than the screen's
     /// (which maps the plot to other device pixels): `sources` is an array
     /// of `{ group, start, interval, data, stride?, columns? }`, `data` as
-    /// `set_monotonic` takes it. Each group is reduced for the export alone.
-    /// The same borrow and gate rules as `export_png`.
+    /// `setMonotonic` takes it. Each group is reduced for the export alone.
+    /// The same borrow and gate rules as `exportPng`.
     #[wasm_bindgen(js_name = exportPngMonotonic)]
     pub async fn export_png_monotonic(
         &mut self,
         scale: f32,
-        sources: js_sys::Array,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: js_sys::Array,
     ) -> Result<js_sys::Uint8Array, JsValue> {
         let chart = self.monotonic_id()?;
         let groups = lent_groups(&sources)?;
@@ -836,7 +837,7 @@ impl FiggyChart {
     pub async fn export_svg_monotonic(
         &mut self,
         scale: f32,
-        sources: js_sys::Array,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: js_sys::Array,
     ) -> Result<String, JsValue> {
         let chart = self.monotonic_id()?;
         let groups = lent_groups(&sources)?;
@@ -859,7 +860,7 @@ impl FiggyChart {
     pub async fn export_pdf_monotonic(
         &mut self,
         scale: f32,
-        sources: js_sys::Array,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: js_sys::Array,
     ) -> Result<js_sys::Uint8Array, JsValue> {
         let chart = self.monotonic_id()?;
         let groups = lent_groups(&sources)?;

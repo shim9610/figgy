@@ -367,7 +367,7 @@ impl FiggyChart {
     /// data has ink within `max_distance_px` of it and the topmost series
     /// that drew the nearest inked pixel has point data, naming that
     /// series' datum nearest to the cursor. Ink of a body series (bars,
-    /// bins, cells) answers no point hit; `pick_data` answers its typed hit.
+    /// bins, cells) answers no point hit; `pickData` answers its typed hit.
     /// Resolves to an object
     /// `{ source_id, series_id, point_index, distance_px, nearest }`:
     /// `nearest` lists every pickable series' datum nearest to the cursor
@@ -379,7 +379,7 @@ impl FiggyChart {
     /// On a chart that draws value labels a label under the pointer wins
     /// (it is drawn over the data): the hit then names the label's series,
     /// its category as `point_index`, and its `label_id`
-    /// (`"series:<series_id>:label:<index>"`), which `press_value_label`
+    /// (`"series:<series_id>:label:<index>"`), which `pressValueLabel`
     /// takes to drag it.
     /// The `<figgy-chart>` facade normalizes `undefined` to `null`.
     ///
@@ -472,16 +472,16 @@ impl FiggyChart {
         parse_text(&json)
     }
 
-    /// Press on a value label: the label a `pick_point` or `pick_data` hit
+    /// Press on a value label: the label a `pickPoint` or `pickData` hit
     /// names under the pointer, by its `label_id`
     /// (`"series:<series_id>:label:<index>"`). The label becomes the typed
     /// data selection (`picked_data`, outlined by its frame), any element
-    /// or annotation selection is cleared, and the drag starts: `on_move`
+    /// or annotation selection is cleared, and the drag starts: `onMove`
     /// moves the label (writing the series' `labels.offsets`) and
-    /// `on_release` ends it. Returns `false` and changes nothing for an id
+    /// `onRelease` ends it. Returns `false` and changes nothing for an id
     /// that names no value label of the chart's series.
     /// JS: `const hit = await chart.pickPoint(x, y, 8);`
-    /// `if (hit?.label_id) chart.press_value_label(hit.label_id);`
+    /// `if (hit?.label_id) chart.pressValueLabel(hit.label_id);`
     #[wasm_bindgen(js_name = pressValueLabel)]
     pub fn press_value_label(
         &mut self,
@@ -526,18 +526,18 @@ impl FiggyChart {
     }
 
     /// Press on a dependency link (#357): link `index` of the range link
-    /// series `series_id`, as a `pick_data` hit names it (a histogram bin of
+    /// series `series_id`, as a `pickData` hit names it (a histogram bin of
     /// that series). The link becomes the data selection and the drag
-    /// starts: `on_move` moves its exit along the predecessor's edge
+    /// starts: `onMove` moves its exit along the predecessor's edge
     /// (`drag_link_exit`, moving a shared trunk as one and snapping back to
-    /// unset within 3 px of `inset`) and `on_release` ends it. `extent_px`
+    /// unset within 3 px of `inset`) and `onRelease` ends it. `extent_px`
     /// is the hit's `extent_px`, the link's predecessor's drawn length in
     /// canvas pixels: the exit is stored as a fraction of it (#357), between
     /// the bar's start and end, so the drag needs it; without it the drag
     /// moves nothing. Returns `false`
     /// and changes nothing for an id or index that names no link.
     /// JS: `const hit = await chart.pickData(x, y, 6);`
-    /// `if (hit?.kind === "histogram_bin") chart.press_range_link(hit.series_id, hit.bin_index, hit.extent_px);`
+    /// `if (hit?.kind === "histogram_bin") chart.pressRangeLink(hit.series_id, hit.bin_index, hit.extent_px);`
     #[wasm_bindgen(js_name = pressRangeLink)]
     pub fn press_range_link(
         &mut self,
@@ -622,16 +622,16 @@ impl FiggyChart {
             .any(|s| s.series_id == series_id && s.is_dataless()))
     }
 
-    /// Press on a part of a Feynman series (#234), as a `pick_point` hit
+    /// Press on a part of a Feynman series (#234), as a `pickPoint` hit
     /// names it: `kind` is `"feynman_vertex"`, `"feynman_propagator"` or
     /// `"feynman_label"` (with `part` `"vertex"`, `"propagator"` or
     /// `"momentum"`), `index` its row. The part becomes the typed selection
-    /// and the drag starts: `on_move` moves a vertex (the first drag commits
+    /// and the drag starts: `onMove` moves a vertex (the first drag commits
     /// the layout) or bends a propagator through `Renderer::drag_feynman`,
     /// and moves a label through the value-label drag, as
-    /// `press_value_label` does. Returns `false` and changes nothing for a
+    /// `pressValueLabel` does. Returns `false` and changes nothing for a
     /// row that does not exist.
-    /// JS: `if (hit?.kind?.startsWith("feynman_")) chart.press_feynman(hit.series_id, hit.kind, hit.index, hit.part);`
+    /// JS: `if (hit?.kind?.startsWith("feynman_")) chart.pressFeynman(hit.series_id, hit.kind, hit.index, hit.part);`
     #[wasm_bindgen(js_name = pressFeynman)]
     pub fn press_feynman(
         &mut self,
@@ -738,11 +738,11 @@ impl FiggyChart {
 
     /// Press on an energy-level label (#203): row `index` of the list `part`
     /// (`"level"`, `"transition"`, `"limit"` or `"band"`) of series `series_id`, as a
-    /// `pick_point` hit names it. The label becomes the typed selection and
-    /// the drag starts, as `press_value_label` does; `on_move` writes the
+    /// `pickPoint` hit names it. The label becomes the typed selection and
+    /// the drag starts, as `pressValueLabel` does; `onMove` writes the
     /// row's `label_offset`. Returns `false` and changes nothing for a row
     /// without a label.
-    /// JS: `if (hit?.kind === "value_label" && hit.part) chart.press_energy_label(hit.series_id, hit.part, hit.category_index);`
+    /// JS: `if (hit?.kind === "value_label" && hit.part) chart.pressEnergyLabel(hit.series_id, hit.part, hit.category_index);`
     #[wasm_bindgen(js_name = pressEnergyLabel)]
     pub fn press_energy_label(
         &mut self,
@@ -793,7 +793,7 @@ impl FiggyChart {
         Ok(true)
     }
 
-    /// `on_move` of a drag `press_value_label` or `press_energy_label`
+    /// `onMove` of a drag `pressValueLabel` or `pressEnergyLabel`
     /// started: the selected label moves by the delta in document pixels.
     fn move_value_label(&mut self, dx: f32, dy: f32) -> Result<(), JsValue> {
         // A Feynman label moves its row's own offset (#234).
@@ -919,7 +919,7 @@ impl FiggyChart {
     /// the drawn ink nearest to the cursor decides. A point-data owner
     /// answers its datum nearest to the cursor, a body or fill owner its
     /// typed hit; value labels and DataLess series, which draw no ink
-    /// mask, answer by their typed hit. Unlike `pick_point`, this includes
+    /// mask, answer by their typed hit. Unlike `pickPoint`, this includes
     /// histogram bins, canonical heatmap cells and contour levels.
     /// `distance_px` is the distance to the picked datum and can exceed
     /// `max_distance_px`. Before the chart's first drawn frame nothing is
@@ -970,7 +970,7 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = setPickedData)]
     pub fn set_picked_data(
         &mut self,
-        #[wasm_bindgen(unchecked_param_type = "FiggyDataSelections | null")] picked: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyDataSelectionsConfig | null")] picked: JsValue,
     ) -> Result<(), JsValue> {
         let picked: Option<renderer::DataSelectionsConfig> = from_js(&picked, "picked")?;
         let mut config = self.chart_config()?.clone();
@@ -984,7 +984,7 @@ impl FiggyChart {
     /// The press follows the active layer's route: while the annotation
     /// layer is active (and shown), the selected annotation's handles win
     /// first, then a drawn item under the point is selected (clearing
-    /// the element selection) and dragged by `on_move`; a press that
+    /// the element selection) and dragged by `onMove`; a press that
     /// misses every item falls through to the shared elements below and
     /// clears the annotation selection. On every other layer the items
     /// are not part of the route.
@@ -1193,7 +1193,7 @@ impl FiggyChart {
     /// and shows no guide; released, the drag snaps again. A host calls
     /// it from its key or pointer events (`event.altKey`).
     ///
-    /// JS: `chart.set_snap_modifier(event.altKey);`
+    /// JS: `chart.setSnapModifier(event.altKey);`
     #[wasm_bindgen(js_name = setSnapModifier)]
     pub fn set_snap_modifier(&mut self, held: bool) -> Result<(), JsValue> {
         if self.snap_modifier == held {
@@ -1279,7 +1279,7 @@ impl FiggyChart {
     /// that would move its x-to-pixel mapping (a frame drag that changes the
     /// document's size, say) is refused by its document editor, and the
     /// drag keeps the chart as it is; a plot-area resize is proposed to the
-    /// host instead (`take_plot_resize_request`). Every other drag applies
+    /// host instead (`takePlotResizeRequest`). Every other drag applies
     /// as on any chart.
     fn drag_chart_config(&mut self, config: renderer::Config) -> Result<(), JsValue> {
         let Some(id) = self.monotonic else {
@@ -1318,9 +1318,9 @@ impl FiggyChart {
     /// placement. The chart redraws. The active layer, the config, the
     /// series and the columns stay as they are, and so does the data
     /// highlight (`picked_data`, a value label's typed selection included):
-    /// clear that with `set_picked_data("null")`.
+    /// clear that with `setPickedData("null")`.
     ///
-    /// JS: `chart.clear_selection();`
+    /// JS: `chart.clearSelection();`
     #[wasm_bindgen(js_name = clearSelection)]
     pub fn clear_selection(&mut self) -> Result<(), JsValue> {
         if self.chart_selection()?.is_some() {

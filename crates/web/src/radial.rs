@@ -137,16 +137,16 @@ pub struct FiggyRadialChart {
     annotations: Arc<BoundedAnnotationFrame>,
     size: (u32, u32),
     /// The snap state of the pointer gesture in progress (#440, #465), kept
-    /// from `on_press` to `on_release`; off outside a gesture, so a
-    /// `drag_decoration` call outside one moves by the pointer delta.
+    /// from `onPress` to `onRelease`; off outside a gesture, so a
+    /// `dragDecoration` call outside one moves by the pointer delta.
     drag_snap: renderer::layout::DragSnap,
     /// Whether the snap modifier (Alt / Option) is held
-    /// (`set_snap_modifier`).
+    /// (`setSnapModifier`).
     snap_modifier: bool,
-    /// Whether a pointer gesture is in progress (`on_press`).
+    /// Whether a pointer gesture is in progress (`onPress`).
     dragging: bool,
     /// What the gesture in progress moves (#499): the decoration or
-    /// annotation id `on_press` selected and the resize handle it pressed,
+    /// annotation id `onPress` selected and the resize handle it pressed,
     /// if any. Host gesture state, never the document.
     press: Option<(String, Option<String>)>,
 }
@@ -1064,7 +1064,7 @@ impl FiggyRadialChart {
             .as_ref()
             .map(DecorationId::element_id)
     }
-    /// Start a pointer gesture: drags snap until `on_release`.
+    /// Start a pointer gesture: drags snap until `onRelease`.
     fn begin_gesture(&mut self) {
         // The deltas are document logical pixels, shown one to one on the
         // canvas: the reach is the same on screen at every surface scale.
@@ -1232,7 +1232,7 @@ impl FiggyRadialChart {
         self.annotations = annotations;
         Ok(())
     }
-    /// The document edit of `set_document` and `set_document_json`.
+    /// The document edit of `setDocument` and `setDocumentJson`.
     fn set_document_text(&mut self, text: &str, width: u32, height: u32) -> Result<(), JsValue> {
         let next = parse_chart("radial", text)?;
         validate(&next, (width, height))?;

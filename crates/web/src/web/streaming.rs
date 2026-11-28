@@ -794,7 +794,7 @@ impl FiggyChart {
     }
 
     /// Reserve or inspect the next exact range request. Repeated calls
-    /// return the same ranges until `auto_stream_chart_submit_ranges`.
+    /// return the same ranges until `_autoStreamChartSubmitRanges`.
     #[wasm_bindgen(js_name = _autoStreamChartRequestRanges)]
     pub fn auto_stream_chart_request_ranges(
         &mut self,
@@ -1290,8 +1290,6 @@ impl FiggyChart {
 
     /// Pure metadata inspection; does not poll, reserve a range, or draw.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     #[wasm_bindgen(js_name = streamStatus, unchecked_return_type = "FiggyJson")]
     pub fn stream_status(&self) -> Result<String, JsValue> {
         let status = self.renderer.stream_status(self.chart_id).map_err(js_err)?;
@@ -1331,8 +1329,6 @@ impl FiggyChart {
     /// Metadata-only admission for incoming columns; no payload is read,
     /// registered, uploaded, or reserved. Chart-derived buffers are excluded.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     /// Sizes are in bytes.
     #[wasm_bindgen(js_name = inspectColumnAdmission, unchecked_return_type = "FiggyJson")]
     pub fn inspect_column_admission(&self, lengths: Vec<f64>) -> Result<String, JsValue> {
@@ -1357,8 +1353,6 @@ impl FiggyChart {
         .to_string())
     }
 
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     #[wasm_bindgen(js_name = streamingCapabilities, unchecked_return_type = "FiggyJson")]
     pub fn streaming_capabilities(&self) -> String {
         let supported = self.renderer.inspect_streaming_capability(self.chart_id);
@@ -1379,14 +1373,14 @@ impl FiggyChart {
 
     /// Whether a candidate document could stream (#311), checked with the
     /// renderer's own streaming rules (`Renderer::inspect_streaming_candidate`,
-    /// the rules `streaming_capabilities` applies to the current chart)
+    /// the rules `streamingCapabilities` applies to the current chart)
     /// without changing anything: no state is read but the two JSON
     /// strings, and the candidate need not be valid for this chart's columns.
     /// Returns `{ "supported": true, "reason": null }` or
     /// `{ "supported": false, "reason": "<the first rule it breaks>" }`.
     /// JSON that does not parse as a `Config` or a series list throws.
     ///
-    /// JS: `const { supported, reason } = JSON.parse(chart.inspect_streaming_capabilities(cfg, series));`
+    /// JS: `const { supported, reason } = JSON.parse(chart.inspectStreamingCapabilities(cfg, series));`
     #[wasm_bindgen(js_name = inspectStreamingCapabilities)]
     pub fn inspect_streaming_capabilities(
         &self,

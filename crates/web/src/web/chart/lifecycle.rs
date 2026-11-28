@@ -37,11 +37,11 @@ impl FiggyChart {
     /// An unknown option, or a `shaders` value other than those two,
     /// rejects the promise with an `Error` that names it; nothing is
     /// created.
-    /// JS: `const chart = await FiggyChart.create_with_options(canvas, { shaders: "full" });`
+    /// JS: `const chart = await FiggyChart.createWithOptions(canvas, { shaders: "full" });`
     #[wasm_bindgen(js_name = createWithOptions)]
     pub async fn create_with_options(
         canvas: HtmlCanvasElement,
-        options: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyCreateOptions")] options: JsValue,
     ) -> Result<FiggyChart, JsValue> {
         let (set, on_progress) = create_options(&options)?;
         create_chart_kernel(canvas, on_progress, set).await
@@ -61,7 +61,10 @@ impl FiggyChart {
     /// back, so `"basic"` and a repeated `"full"` do nothing. Any other
     /// value throws an `Error` that names it.
     #[wasm_bindgen(js_name = requireShaderSet)]
-    pub fn require_shader_set(&mut self, shaders: JsValue) -> Result<(), JsValue> {
+    pub fn require_shader_set(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "\"basic\" | \"full\"")] shaders: JsValue,
+    ) -> Result<(), JsValue> {
         let set = shader_set_from_name(&shaders)?;
         self.renderer.require_shader_set(set);
         Ok(())
@@ -78,7 +81,7 @@ impl FiggyChart {
     /// are a desktop-only fallback. Already-drawn text re-rasterizes on
     /// the next `frame()`.
     ///
-    /// JS: `chart.register_font(new Uint8Array(await (await fetch(url)).arrayBuffer()))`
+    /// JS: `chart.registerFont(new Uint8Array(await (await fetch(url)).arrayBuffer()))`
     #[wasm_bindgen(js_name = registerFont)]
     pub fn register_font(&mut self, bytes: &[u8]) -> Result<Vec<String>, JsValue> {
         let families =
@@ -163,7 +166,7 @@ impl FiggyChart {
     /// for the device completion fence before reporting reclaimed bytes.
     /// The 16 MiB startup slab remains as the minimum reusable pool.
     ///
-    /// Resolves to the object `gpu_memory_status` returns.
+    /// Resolves to the object `gpuMemoryStatus` returns.
     #[wasm_bindgen(js_name = releaseUnusedGpuMemory, unchecked_return_type = "FiggyGpuMemoryStatus")]
     pub async fn release_unused_gpu_memory(&mut self) -> Result<JsValue, JsValue> {
         let status = self.renderer.stream_status(self.chart_id).map_err(js_err)?;

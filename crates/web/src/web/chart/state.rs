@@ -5,7 +5,7 @@ use super::*;
 
 impl FiggyChart {
     /// What a radial chart created on this chart draws with (#313,
-    /// `FiggyBoundedChart.create_on`): this chart's device bundle (its
+    /// `FiggyBoundedChart.createOn`): this chart's device bundle (its
     /// device, queue, device-loss record, GPU ledger and budget) and the
     /// instance and adapter its own surface came from. Clones of handles:
     /// the device lives while either chart holds them.
@@ -308,7 +308,7 @@ impl FiggyChart {
         self.renderer.logical_column(id).is_some() || self.renderer.pool().triangles(id).is_some()
     }
 
-    /// Keep an auto-managed legend on `new_cfg` as `set_config` does: a
+    /// Keep an auto-managed legend on `new_cfg` as `setConfig` does: a
     /// heatmap's legend mark shows the colour map, so an auto-managed legend
     /// follows a new map while a host-written one stays as written.
     /// Returns whether `new_cfg` writes its own legend content, which ends

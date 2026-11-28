@@ -22,7 +22,7 @@ impl FiggyChart {
     /// Compile the drawable-series fit-bound engine without drawing, and
     /// the stacked category-bar reduction when the chart draws a stacked
     /// group (#466). On wasm this uses `createComputePipelineAsync`. Series
-    /// registration and drawing do not do this; `auto_fit_all` does.
+    /// registration and drawing do not do this; `autoFitAll` does.
     #[wasm_bindgen(js_name = ensureExtentEngine)]
     pub async fn ensure_extent_engine(&mut self) -> Result<(), JsValue> {
         self.renderer
@@ -39,7 +39,7 @@ impl FiggyChart {
     /// (#299); this draws again as they resolve and settles with the frame
     /// that holds every series.
     ///
-    /// JS: `await chart.first_frame_ready();`
+    /// JS: `await chart.firstFrameReady();`
     #[wasm_bindgen(js_name = firstFrameReady)]
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
@@ -80,7 +80,7 @@ impl FiggyChart {
     /// compiles failed (see [`Self::pipeline_failures`]); the chart still
     /// draws that series, and the draw reports the error as usual.
     ///
-    /// JS: `await chart.series_ready();`
+    /// JS: `await chart.seriesReady();`
     #[wasm_bindgen(js_name = seriesReady)]
     pub async fn series_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
@@ -94,7 +94,7 @@ impl FiggyChart {
     /// (#299). It rejects like [`Self::series_ready`] with the first that
     /// failed. It draws nothing.
     ///
-    /// JS: `await chart.pipelines_ready();`
+    /// JS: `await chart.pipelinesReady();`
     #[wasm_bindgen(js_name = pipelinesReady)]
     pub async fn pipelines_ready(&mut self) -> Result<(), JsValue> {
         self.renderer
@@ -118,7 +118,7 @@ impl FiggyChart {
     /// needs a module compiled on demand. `compiling` counts the waiting
     /// compiles too.
     ///
-    /// JS: `const { screen, all, frame_complete } = chart.pipeline_status();`
+    /// JS: `const { screen, all, frame_complete } = chart.pipelineStatus();`
     #[wasm_bindgen(js_name = pipelineStatus, unchecked_return_type = "FiggyPipelineStatus")]
     pub fn pipeline_status(&self) -> Result<JsValue, JsValue> {
         let status = self.renderer.pipeline_status();
@@ -138,7 +138,7 @@ impl FiggyChart {
     /// `"internal"` (the browser's `GPUPipelineError` reason), `"rejected"`
     /// (any other rejection), `"device_lost"` or `"cancelled"`.
     ///
-    /// JS: `for (const { label, kind } of chart.pipeline_failures()) …`
+    /// JS: `for (const { label, kind } of chart.pipelineFailures()) …`
     ///
     /// Returns an array of plain objects, not a JSON string.
     #[wasm_bindgen(js_name = pipelineFailures, unchecked_return_type = "FiggyPipelineFailure[]")]
@@ -152,12 +152,12 @@ impl FiggyChart {
 
     /// A handle on the chart's background pipeline compiles that does not
     /// borrow the chart (#315): see [`FiggyReadiness`]. Its waits leave the
-    /// chart free for `pipeline_status()`, `frame()`, `resize()` and
+    /// chart free for `pipelineStatus()`, `frame()`, `resize()` and
     /// `free()`; once the chart is freed they reject with a
-    /// `"chart disposed"` `Error`. `series_ready()`, `pipelines_ready()` and
-    /// `first_frame_ready()` on the chart keep working as before.
+    /// `"chart disposed"` `Error`. `seriesReady()`, `pipelinesReady()` and
+    /// `firstFrameReady()` on the chart keep working as before.
     ///
-    /// JS: `const readiness = chart.readiness(); await readiness.pipelines_ready();`
+    /// JS: `const readiness = chart.readiness(); await readiness.pipelinesReady();`
     pub fn readiness(&self) -> FiggyReadiness {
         FiggyReadiness {
             readiness: self.renderer.pipeline_readiness(),

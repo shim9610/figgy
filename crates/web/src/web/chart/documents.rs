@@ -100,7 +100,7 @@ impl FiggyChart {
 }
 
 impl FiggyChart {
-    /// The document edit of `set_config` and `set_config_json`.
+    /// The document edit of `setConfig` and `setConfigJson`.
     pub(in crate::web) fn set_config_value(
         &mut self,
         mut new_cfg: renderer::Config,
@@ -121,7 +121,7 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// The series edit of `set_series` and `set_series_json`.
+    /// The series edit of `setSeries` and `setSeriesJson`.
     pub(in crate::web) fn set_series_value(
         &mut self,
         new_series: Vec<SeriesConfig>,
@@ -145,7 +145,7 @@ impl FiggyChart {
 
 /// A Feynman diagram is fixed where it is first drawn (#234): the wrapper
 /// commits the layout of every unplaced vertex as the series is
-/// registered, so `get_series` returns placed coordinates.
+/// registered, so `getSeries` returns placed coordinates.
 pub(in crate::web) fn place_feynman_vertices(series: &mut [SeriesConfig]) -> Result<(), JsValue> {
     for item in series {
         if let Some(diagram) = item.render_type.feynman_mut() {
@@ -156,7 +156,7 @@ pub(in crate::web) fn place_feynman_vertices(series: &mut [SeriesConfig]) -> Res
 }
 
 /// An auto-managed legend after the series become `new_series`, as
-/// `set_series` keeps it: entries pair with series by the series their
+/// `setSeries` keeps it: entries pair with series by the series their
 /// symbol names (a symbol that names none pairs by position); the entries
 /// whose series is gone drop, the rest are restyled, and each labeled
 /// series without an entry gets one.
@@ -209,8 +209,8 @@ impl FiggyChart {
     /// unless the layout cannot hold it, which keeps the automatic layout; the series,
     /// columns and config of a categorical document opened before
     /// are replaced, every other column stays. From here on the chart is
-    /// edited through the Cartesian API (`get_config` / `set_config`,
-    /// `get_series` / `set_series`, the column registry).
+    /// edited through the Cartesian API (`getConfig` / `setConfig`,
+    /// `getSeries` / `setSeries`, the column registry).
     ///
     /// The replace is atomic (#311): see "Document replace" on
     /// [`Self::set_radar_document`]. The ids are the documented ones for
@@ -285,9 +285,9 @@ impl FiggyChart {
     /// categorical axis and a grouped `bar_groups`, one `BoxPlot` series per
     /// document series and what those read: the category positions
     /// (`boxplot.positions`, a registry column), and per series its record
-    /// of box statistics (`boxplot.record.<series id>`, as `register_record`
+    /// of box statistics (`boxplot.record.<series id>`, as `registerRecord`
     /// registers one) and, when it has outliers, its ragged outlier column
-    /// (`boxplot.outliers.<series id>`, as `register_ragged`). The summaries
+    /// (`boxplot.outliers.<series id>`, as `registerRagged`). The summaries
     /// upload through borrowed adapters; nothing is copied. Without a
     /// document `value_range` the value axis is fitted to the records' and
     /// outliers' statistics with a tenth of the span as padding and rounded
@@ -380,7 +380,7 @@ impl FiggyChart {
     /// unless the layout cannot hold it, which keeps the automatic layout; the series, columns and
     /// config of a radar document opened before are replaced, every other
     /// column stays. From here on the chart is edited through the Cartesian
-    /// API (`get_config` / `set_config`, `get_series` / `set_series`, the
+    /// API (`getConfig` / `setConfig`, `getSeries` / `setSeries`, the
     /// column registry), and its vertices pick, select and step as points.
     ///
     /// # Review and apply
@@ -391,7 +391,7 @@ impl FiggyChart {
     /// uploads, columns, notes}`, which is what `convert_*_document` returns
     /// with `{"chart_area": [x, y, width, height]}` set to this chart's
     /// chart area. The report's `config` is the converted one; the
-    /// installed config also has its value axis fitted (`get_config`).
+    /// installed config also has its value axis fitted (`getConfig`).
     /// `options` is an optional JSON object `{"refuse"?: ["path", ...] |
     /// "any"}`: when a note's path is a listed path or lies under one
     /// (followed by `.` or `[`), or with `"any"` when there is any note,
@@ -417,14 +417,14 @@ impl FiggyChart {
     /// upload again is replaced in place. The ids are therefore the
     /// documented ones for every document opened.
     /// On a chart that shows a monotonic document
-    /// (`set_monotonic_document`), the document replaces the general chart
+    /// (`setMonotonicDocument`), the document replaces the general chart
     /// behind it and the monotonic chart ends with the commit, as
-    /// `clear_monotonic_document` ends it; a failure leaves the monotonic
+    /// `clearMonotonicDocument` ends it; a failure leaves the monotonic
     /// document shown.
     ///
     /// A failure rejects with an `Error` whose `stage` is `"validate"`
     /// (parse, validation, styles, ids), `"upload"` (a column that the GPU or the memory budget cannot hold, with the `code` and byte fields of
-    /// `register_column_f32`), `"fit"` or `"commit"` (the series checks
+    /// `registerColumnF32`), `"fit"` or `"commit"` (the series checks
     /// against the candidate columns, the chart's revisions, the picker)
     /// and whose message names the stage and the cause. The chart's
     /// config, series, columns, element and data selections, picks and

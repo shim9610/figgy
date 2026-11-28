@@ -124,7 +124,7 @@ pub(crate) fn annotation_kind_name(kind: &renderer::AnnotationKind) -> &'static 
     }
 }
 
-/// The `annotation_preview` JSON of `item` (#312), shared by `FiggyChart`
+/// The `annotationPreview` JSON of `item` (#312), shared by `FiggyChart`
 /// and the radial chart (#334): `{ kind, visible, drawn, canvas, document }`
 /// from the placed `(canvas, document)` shapes, or `drawn: false` and the
 /// skip `reason`.
@@ -249,10 +249,10 @@ impl FiggyChart {
     }
 
     /// Fit overlay layer `layer`'s Y axis to a column's cached statistics
-    /// with proportional padding, the overlay counterpart of `auto_fit_y`.
+    /// with proportional padding, the overlay counterpart of `autoFitY`.
     /// With the overlay's `link_y` on it fits the chart's Y axes it
     /// follows. A layer index past the overlay list is an error.
-    /// JS: `chart.auto_fit_overlay_y(0, "pressure", 0.05)`
+    /// JS: `chart.autoFitOverlayY(0, "pressure", 0.05)`
     #[wasm_bindgen(js_name = autoFitOverlayY)]
     pub fn auto_fit_overlay_y(
         &mut self,
@@ -276,10 +276,10 @@ impl FiggyChart {
 
     /// Fit overlay layer `layer`'s own X axis (`OverlayLayer::x_axis`) to a
     /// column's cached statistics with proportional padding, the X
-    /// counterpart of `auto_fit_overlay_y`. With the overlay's `link_x` on
+    /// counterpart of `autoFitOverlayY`. With the overlay's `link_x` on
     /// it fits the chart's X axes it follows. A layer index past the
     /// overlay list is an error.
-    /// JS: `chart.auto_fit_overlay_x(0, "time_b", 0.05)`
+    /// JS: `chart.autoFitOverlayX(0, "time_b", 0.05)`
     #[wasm_bindgen(js_name = autoFitOverlayX)]
     pub fn auto_fit_overlay_x(
         &mut self,
@@ -305,7 +305,7 @@ impl FiggyChart {
     /// the union of the given columns' cached statistics with
     /// proportional padding. A linked axis moves its whole link group.
     /// An index past the subplot list or another axis name is an error.
-    /// JS: `chart.auto_fit_subplot(0, "y", ["flow"], 0.05)`
+    /// JS: `chart.autoFitSubplot(0, "y", ["flow"], 0.05)`
     #[wasm_bindgen(js_name = autoFitSubplot)]
     pub fn auto_fit_subplot(
         &mut self,
@@ -346,11 +346,11 @@ impl FiggyChart {
     /// monotonic chart are refused, and a refusal changes nothing. A
     /// browser cannot wait for a readback here, so a stacked category-bar
     /// group keeps the bound of its columns' statistics (the sum of each
-    /// series' extremes); `auto_fit_all` fits it to the actual stacks
+    /// series' extremes); `autoFitAll` fits it to the actual stacks
     /// (#466).
-    /// `auto_fit_all(padding)` instead measures the active layer's drawn
+    /// `autoFitAll(padding)` instead measures the active layer's drawn
     /// extents (error bar ends included) on the GPU.
-    /// JS: `chart.fit_ranges()`
+    /// JS: `chart.fitRanges()`
     #[wasm_bindgen(js_name = fitRanges)]
     pub fn fit_ranges(&mut self) -> Result<(), JsValue> {
         let mut chart = Chart::new(self.chart_config()?.clone());
@@ -373,14 +373,14 @@ impl FiggyChart {
     }
 
     /// Fit a candidate config without installing it (#312): `config_json`
-    /// is a whole `Config` (what `get_config` returns, edited); the result
+    /// is a whole `Config` (what `getConfig` returns, edited); the result
     /// is that config as JSON with the ranges of every layer, link and
     /// subplot fitted from the resident columns' statistics by the same
-    /// code as `fit_ranges` (`Renderer::fit_config`), with `padding` (the
+    /// code as `fitRanges` (`Renderer::fit_config`), with `padding` (the
     /// fraction of the data span left on each side, finite and at least 0)
     /// instead of the fixed 5%. The fit uses this chart's registered
     /// series. The installed chart, its view and its columns are
-    /// untouched; install the result with `set_config`.
+    /// untouched; install the result with `setConfig`.
     ///
     /// Refused (an exception, nothing changes): JSON that is not a
     /// `Config`, a negative or non-finite padding, a candidate whose
@@ -389,11 +389,12 @@ impl FiggyChart {
     /// whose column is not registered or is streamed (rule 8), and a
     /// monotonic chart. The call is synchronous, so the columns and series
     /// it reads cannot change while it runs.
-    /// JS: `const fitted = JSON.parse(chart.fit_config(JSON.stringify(cfg), 0.05));`
-    #[wasm_bindgen(js_name = fitConfig)]
+    /// JS: `const fitted = JSON.parse(chart.fitConfig(JSON.stringify(cfg), 0.05));`
+    #[wasm_bindgen(js_name = fitConfig, unchecked_return_type = "FiggyConfig")]
     pub fn fit_config(
         &self,
-        #[wasm_bindgen(js_name = configJson)] config_json: JsValue,
+        #[wasm_bindgen(js_name = config, unchecked_param_type = "FiggyConfig")]
+        config_json: JsValue,
         padding: f64,
     ) -> Result<JsValue, JsValue> {
         let candidate: renderer::Config = from_js(&config_json, "config_json")?;
@@ -404,19 +405,20 @@ impl FiggyChart {
         to_js(&fitted)
     }
 
-    /// `fit_config` that moves only Y axes (#312): every X axis of the
+    /// `fitConfig` that moves only Y axes (#312): every X axis of the
     /// candidate (`bottom_x`, `top_x`, each overlay's `x_axis`, the same in
     /// each subplot) comes back exactly as given, ticks and label format
     /// included; the Y axes (`left_y`, `right_y` — the z axis of a 3D
     /// chart —, overlay `y_axis` and parallel axes) are fitted. An axis no
     /// fit moves (categorical, ternary) keeps its range. The config has no
     /// "manual range" flag: a host that holds a Y range by hand restores it
-    /// in the result. Same refusals as `fit_config`.
-    /// JS: `chart.fit_y_axes_config(JSON.stringify(cfg), 0.05)`
-    #[wasm_bindgen(js_name = fitYAxesConfig)]
+    /// in the result. Same refusals as `fitConfig`.
+    /// JS: `chart.fitYAxesConfig(JSON.stringify(cfg), 0.05)`
+    #[wasm_bindgen(js_name = fitYAxesConfig, unchecked_return_type = "FiggyConfig")]
     pub fn fit_y_axes_config(
         &self,
-        #[wasm_bindgen(js_name = configJson)] config_json: JsValue,
+        #[wasm_bindgen(js_name = config, unchecked_param_type = "FiggyConfig")]
+        config_json: JsValue,
         padding: f64,
     ) -> Result<JsValue, JsValue> {
         let candidate: renderer::Config = from_js(&config_json, "config_json")?;
@@ -427,13 +429,13 @@ impl FiggyChart {
         to_js(&fitted)
     }
 
-    /// `fit_config` for one layer's chosen axes (#334,
+    /// `fitConfig` for one layer's chosen axes (#334,
     /// `Renderer::fit_config_scoped`): the candidate comes back with only
     /// the axes `scope_json` selects fitted, every other axis exactly as
     /// given. `scope_json` is `{ "layer": <layer>, "axes": ["x", "y",
     /// "z"], "linked": "group" | "target", "keep": [{ "layer": <layer>,
     /// "axis": "x" | "y" | "z" }] }`, a layer written as for
-    /// `set_active_layer` (`"Base"`, `{"Overlay":0}`, `{"Subplot":1}`,
+    /// `setActiveLayer` (`"Base"`, `{"Overlay":0}`, `{"Subplot":1}`,
     /// `{"SubplotOverlay":[1,0]}`). `"z"` is a 3D chart's z axis (its
     /// `right_y`); on a parallel chart the parallel axes are `"y"`. A
     /// moved axis that is linked moves its link group. `linked` (default
@@ -443,20 +445,22 @@ impl FiggyChart {
     /// shares the range). `keep` (default none) names axes that hold their
     /// range, and every axis linked to one holds too. Statistics only:
     /// error bar ends, heatmap cell half-widths and arrow tips are not
-    /// included (`auto_fit_all` measures drawn extents). The installed
+    /// included (`autoFitAll` measures drawn extents). The installed
     /// chart is untouched.
     ///
     /// Refused (an exception, nothing changes): the refusals of
-    /// `fit_config`, a scope that is not this JSON (an unknown field, axis
+    /// `fitConfig`, a scope that is not this JSON (an unknown field, axis
     /// name or `linked` value), and a `layer` or `keep` layer naming an
     /// overlay or subplot the candidate does not have (code
     /// `FitScopeLayer`).
-    /// JS: `chart.fit_config_scoped(JSON.stringify(cfg), JSON.stringify({ layer: "Base", axes: ["x"], linked: "target" }), 0.05)`
-    #[wasm_bindgen(js_name = fitConfigScoped)]
+    /// JS: `chart.fitConfigScoped(JSON.stringify(cfg), JSON.stringify({ layer: "Base", axes: ["x"], linked: "target" }), 0.05)`
+    #[wasm_bindgen(js_name = fitConfigScoped, unchecked_return_type = "FiggyConfig")]
     pub fn fit_config_scoped(
         &self,
-        #[wasm_bindgen(js_name = configJson)] config_json: JsValue,
-        #[wasm_bindgen(js_name = scopeJson)] scope_json: JsValue,
+        #[wasm_bindgen(js_name = config, unchecked_param_type = "FiggyConfig")]
+        config_json: JsValue,
+        #[wasm_bindgen(js_name = scope, unchecked_param_type = "FiggyFitScope")]
+        scope_json: JsValue,
         padding: f64,
     ) -> Result<JsValue, JsValue> {
         let scope_json = json_text(&scope_json, "scope")?;
@@ -478,7 +482,7 @@ impl FiggyChart {
     /// (an exception, the style unchanged): an unknown series, a series
     /// without `point_size_map`, a streamed or unregistered size column,
     /// and an extent that is empty, non-finite or a single value.
-    /// JS: `chart.fit_point_size_domain("bubbles")`
+    /// JS: `chart.fitPointSizeDomain("bubbles")`
     #[wasm_bindgen(js_name = fitPointSizeDomain)]
     pub fn fit_point_size_domain(
         &mut self,
@@ -507,7 +511,7 @@ impl FiggyChart {
     /// an unknown or non-vector series, a `target` that is not finite and
     /// positive, a streamed or unregistered component column, and
     /// components whose extent is empty, non-finite or all zero.
-    /// JS: `chart.fit_vector_scale("wind", 24)`
+    /// JS: `chart.fitVectorScale("wind", 24)`
     #[wasm_bindgen(js_name = fitVectorScale)]
     pub fn fit_vector_scale(
         &mut self,
@@ -535,7 +539,7 @@ impl FiggyChart {
     /// of the range ends; ticks land on nice values inside the range by
     /// themselves. Hosts should call this instead of re-deriving ranges.
     ///
-    /// The active layer (`set_active_layer`) decides which axes move:
+    /// The active layer (`setActiveLayer`) decides which axes move:
     /// `Base` and `Annotations` fit the parent's `bottom_x` and `left_y`,
     /// `Subplot(i)` fits subplot `i`'s, and `Overlay(n)` /
     /// `SubplotOverlay(i, n)` fit that overlay's own axes: its Y axis, and
@@ -704,12 +708,12 @@ impl FiggyChart {
     // ---- titles ----
 
     /// Set the title text and grow its band if needed. Like every text
-    /// setter (`set_x_title`, `set_y_title`, `set_colorbar_title`, and the
-    /// labels of `add_line_series` and `set_series_label`), it reads the
+    /// setter (`setXTitle`, `setYTitle`, `setColorbarTitle`, and the
+    /// labels of `add_line_series` and `setSeriesLabel`), it reads the
     /// text as matplotlib reads a label: `$…$`, `\(…\)` and `$$…$$` spans
     /// are TeX, `\$` is a dollar sign, and text whose TeX does not parse is
     /// shown as written. For a text-only edit that keeps the exact margin,
-    /// use `get_config` / `set_config` and change only `chart_title.text`.
+    /// use `getConfig` / `setConfig` and change only `chart_title.text`.
     #[wasm_bindgen(js_name = setTitle)]
     pub fn set_title(&mut self, text: &str) -> Result<(), JsValue> {
         let mut config = self.chart_config()?.clone();
@@ -736,7 +740,7 @@ impl FiggyChart {
     /// Set the colourbar title text, a label with `$…$` spans as TeX, and
     /// make it visible. An empty string
     /// hides it. The full rich-text/title offsets remain available through
-    /// `set_colorbar_axis` or the chart Config SSoT.
+    /// `setColorbarAxis` or the chart Config SSoT.
     #[wasm_bindgen(js_name = setColorbarTitle)]
     pub fn set_colorbar_title(&mut self, text: &str) -> Result<(), JsValue> {
         let mut config = self.chart_config()?.clone();
@@ -753,7 +757,10 @@ impl FiggyChart {
     /// the focused edit boundary for tick direction/style/length, value
     /// direction, tick-label style/offsets, and title options.
     #[wasm_bindgen(js_name = setColorbarAxis)]
-    pub fn set_colorbar_axis(&mut self, json: JsValue) -> Result<(), JsValue> {
+    pub fn set_colorbar_axis(
+        &mut self,
+        #[wasm_bindgen(js_name = axis, unchecked_param_type = "FiggyAxisOptions")] json: JsValue,
+    ) -> Result<(), JsValue> {
         let axis: renderer::config::AxisOptions = from_js(&json, "json")?;
         let mut config = self.chart_config()?.clone();
         let bar = config
@@ -881,11 +888,9 @@ impl FiggyChart {
     /// The drawn annotations of the current frame as JSON: `index`, `id`,
     /// `kind`, the selection box `rect` and its `handles` in physical
     /// canvas pixels, and `selected`. Items the raster skipped are
-    /// absent here and listed by `annotation_warnings`.
+    /// absent here and listed by `annotationWarnings`.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(unchecked_return_type = "FiggyDrawnAnnotation[]")]
     pub fn annotations(&self) -> Result<JsValue, JsValue> {
         let map = self.view.annotation_map();
         let items = &self.chart_config()?.annotations.items;
@@ -1144,9 +1149,7 @@ impl FiggyChart {
     /// where the user clicked. `null` when the point has no data
     /// position (outside a log axis, or the chart has no value axes).
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(js_name = pointerToAnchor, unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = pointerToAnchor, unchecked_return_type = "FiggyAnchor | null")]
     pub fn pointer_to_anchor(&self, x: f32, y: f32, kind: &str) -> Result<JsValue, JsValue> {
         let kind = match kind {
             "Data" => renderer::AnchorKind::Data,
@@ -1171,21 +1174,17 @@ impl FiggyChart {
     /// with `reason` one of `NonFinite`, `NoValueAxis`, `OutOfRange`,
     /// `EmptyText`.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
-    #[wasm_bindgen(js_name = annotationWarnings, unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = annotationWarnings, unchecked_return_type = "FiggyAnnotationWarning[]")]
     pub fn annotation_warnings(&self) -> Result<JsValue, JsValue> {
         annotation_warnings_json(self.view.render_warnings())
     }
 
     /// Renderer-measured decoration bounds in physical canvas pixels.
-    /// An `"annotation_<n>"` id that `hit_test` reports resolves to the
+    /// An `"annotation_<n>"` id that `hitTest` reports resolves to the
     /// drawn item's selection box.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     /// `{ rect: [x, y, width, height], handles: [[x, y, width, height], …] }`.
-    #[wasm_bindgen(js_name = decorationBounds, unchecked_return_type = "FiggyJson")]
+    #[wasm_bindgen(js_name = decorationBounds, unchecked_return_type = "FiggyDecorationBounds")]
     pub fn decoration_bounds(&self, target: &str) -> Result<JsValue, JsValue> {
         let (config, _, _) = self.display_config()?;
         let annotations = self.view.annotation_map();
@@ -1240,7 +1239,7 @@ impl FiggyChart {
 #[wasm_bindgen]
 impl FiggyChart {
     /// Place subplot `index`'s frame at `(x, y)` with `width` x `height`, in
-    /// document pixels (the coordinates of `get_config`'s `chart_area`s):
+    /// document pixels (the coordinates of `getConfig`'s `chart_area`s):
     /// anywhere, inside the parent chart (an inset), over another panel or
     /// beside every one. The subplot's plot must fit in the frame; an error
     /// leaves the document unchanged. A pointer drag on the frame does the
@@ -1306,7 +1305,10 @@ impl FiggyChart {
     /// (#265). `setClearColor` takes the same colour object for the
     /// surface behind the document.
     #[wasm_bindgen(js_name = setBackground)]
-    pub fn set_background(&mut self, color: JsValue) -> Result<(), JsValue> {
+    pub fn set_background(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyColor | null")] color: JsValue,
+    ) -> Result<(), JsValue> {
         let color = color_arg(&color, "background")?;
         let mut config = self.chart_config()?.clone();
         config.background = color;
@@ -1323,7 +1325,7 @@ impl FiggyChart {
     /// the layer structure and the selection stay. A name that is not a
     /// family (`code` `"theme_unknown_name"`, with the family `names`)
     /// changes nothing and errors. A chart with monotonic series keeps its
-    /// layout (#271): `fit_layout`, which takes the groups' sources, fits
+    /// layout (#271): `fitLayout`, which takes the groups' sources, fits
     /// it. [`Self::apply_theme_to`] chooses the subplots.
     #[wasm_bindgen(js_name = applyTheme)]
     pub fn apply_theme(&mut self, name: &str) -> Result<(), JsValue> {
@@ -1340,7 +1342,11 @@ impl FiggyChart {
     /// forms) or an index past the subplots (`code` `"subplot_index"`)
     /// changes nothing and errors.
     #[wasm_bindgen(js_name = applyThemeTo)]
-    pub fn apply_theme_to(&mut self, name: &str, scope: JsValue) -> Result<(), JsValue> {
+    pub fn apply_theme_to(
+        &mut self,
+        name: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyThemeScope")] scope: JsValue,
+    ) -> Result<(), JsValue> {
         self.write_theme(&theme_scope_text(&scope)?, |config, series, scope| {
             renderer::theme::Theme::apply_named(name, config, series, scope)
         })
@@ -1353,7 +1359,7 @@ impl FiggyChart {
     /// `names`.
     ///
     /// Returns a plain object, not a JSON string.
-    #[wasm_bindgen(unchecked_return_type = "FiggyThemeObject")]
+    #[wasm_bindgen(unchecked_return_type = "FiggyTheme")]
     pub fn theme(&self, name: &str) -> Result<JsValue, JsValue> {
         let theme = renderer::theme::Theme::for_chart(
             name,
@@ -1372,7 +1378,7 @@ impl FiggyChart {
     /// name.
     ///
     /// Returns a plain object, not a JSON string.
-    #[wasm_bindgen(js_name = themeWithPalette, unchecked_return_type = "FiggyThemeObject")]
+    #[wasm_bindgen(js_name = themeWithPalette, unchecked_return_type = "FiggyTheme")]
     pub fn theme_with_palette(&self, name: &str, cycle: ColorCycle) -> Result<JsValue, JsValue> {
         let theme = renderer::theme::Theme::for_chart(
             name,
@@ -1392,7 +1398,7 @@ impl FiggyChart {
     /// past the subplots.
     ///
     /// Returns a plain object, not a JSON string.
-    #[wasm_bindgen(js_name = subplotTheme, unchecked_return_type = "FiggyThemeObject")]
+    #[wasm_bindgen(js_name = subplotTheme, unchecked_return_type = "FiggyTheme")]
     pub fn subplot_theme(&self, index: usize, name: &str) -> Result<JsValue, JsValue> {
         let config = self.chart_config()?;
         check_subplot(index, config.subplots.len())?;
@@ -1415,7 +1421,10 @@ impl FiggyChart {
     /// a draw style that cannot draw a series it themes
     /// `"theme_draw_style"`. A refusal changes nothing.
     #[wasm_bindgen(js_name = applyCustomTheme)]
-    pub fn apply_custom_theme(&mut self, theme: JsValue) -> Result<(), JsValue> {
+    pub fn apply_custom_theme(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyTheme")] theme: JsValue,
+    ) -> Result<(), JsValue> {
         let theme = theme_from_js(&theme)?;
         self.write_theme("all", |config, series, _| {
             theme.apply_to_its_kind(config, series, renderer::draw_style_supports)
@@ -1428,7 +1437,11 @@ impl FiggyChart {
     /// than the theme throws `"theme_wrong_kind"`, an index past the
     /// subplots `"subplot_index"`.
     #[wasm_bindgen(js_name = applyCustomThemeTo)]
-    pub fn apply_custom_theme_to(&mut self, theme: JsValue, scope: JsValue) -> Result<(), JsValue> {
+    pub fn apply_custom_theme_to(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyTheme")] theme: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "FiggyThemeScope")] scope: JsValue,
+    ) -> Result<(), JsValue> {
         let theme = theme_from_js(&theme)?;
         self.write_theme(&theme_scope_text(&scope)?, |config, series, scope| {
             renderer::helpers::check_theme_draw_style(&theme, config, series, scope)?;
@@ -1487,7 +1500,11 @@ impl FiggyChart {
     /// it transparent (`null`): an inset usually covers the parent's data
     /// under it.
     #[wasm_bindgen(js_name = setSubplotBackground)]
-    pub fn set_subplot_background(&mut self, index: usize, color: JsValue) -> Result<(), JsValue> {
+    pub fn set_subplot_background(
+        &mut self,
+        index: usize,
+        #[wasm_bindgen(unchecked_param_type = "FiggyColor | null")] color: JsValue,
+    ) -> Result<(), JsValue> {
         check_subplot(index, self.chart_config()?.subplots.len())?;
         let color = color_arg(&color, "subplot_background")?;
         let mut config = self.chart_config()?.clone();
@@ -1501,10 +1518,10 @@ impl FiggyChart {
 
     /// How subplot `index`'s text follows its cell (#292): `"Auto"` (the
     /// default) draws its titles, tick labels, legend and colourbar text at
-    /// the stored sizes times `subplot_text_factor(index)`; `"Fixed"` draws
+    /// the stored sizes times `subplotTextFactor(index)`; `"Fixed"` draws
     /// the stored sizes. The stored sizes are never changed;
     /// [`Self::subplot_text_scale`] reads the mode back.
-    /// JS: `chart.set_subplot_text_scale(0, "Fixed");`
+    /// JS: `chart.setSubplotTextScale(0, "Fixed");`
     #[wasm_bindgen(js_name = setSubplotTextScale)]
     pub fn set_subplot_text_scale(&mut self, index: usize, mode: &str) -> Result<(), JsValue> {
         let text_scale = match mode {
@@ -1549,7 +1566,7 @@ impl FiggyChart {
     /// The factor subplot `index` draws its text with now (#292,
     /// `Config::subplot_text_factor`): 1 for a `"Fixed"` subplot or a cell
     /// as large as the parent chart, down to 0.5 for a small cell. It
-    /// follows `set_subplot_area`, a frame drag and a resize of the parent
+    /// follows `setSubplotArea`, a frame drag and a resize of the parent
     /// chart.
     #[wasm_bindgen(js_name = subplotTextFactor)]
     pub fn subplot_text_factor(&self, index: usize) -> Result<f32, JsValue> {
@@ -1592,7 +1609,7 @@ impl FiggyChart {
     }
 
     /// An `Annotation` JSON value, checked by the rules a document's
-    /// annotation layer is. The radial chart's `annotation_preview` reads
+    /// annotation layer is. The radial chart's `annotationPreview` reads
     /// its item through it too (#334).
     pub(crate) fn parse_annotation(json: &str) -> Result<renderer::Annotation, JsValue> {
         let item: renderer::Annotation = serde_json::from_str(json).map_err(|error| {
@@ -1631,7 +1648,7 @@ impl FiggyChart {
     /// paints for it, labels included. A span or a reference line on a
     /// broken axis is reported whole, before its gaps are cut out. An item
     /// the raster would skip has `drawn: false` and the `reason`
-    /// `annotation_warnings` would give (`NonFinite`, `NoValueAxis`,
+    /// `annotationWarnings` would give (`NonFinite`, `NoValueAxis`,
     /// `OutOfRange`, `EmptyText`). `visible: false` (a hidden item) is
     /// placed as it is drawn once shown.
     /// JS: `const p = chart.annotationPreview(item);`
@@ -1705,7 +1722,7 @@ impl FiggyChart {
     /// The displayed geometry of a document and its panels, read-only
     /// (#312). Without a config it is the installed document as the canvas
     /// shows it; with a config object it is that candidate, placed on this
-    /// canvas the way `set_config` would place it, and nothing is
+    /// canvas the way `setConfig` would place it, and nothing is
     /// installed. A candidate whose overlays, subplots or line offsets
     /// cannot be laid out is refused with code `layout`.
     ///
@@ -1724,7 +1741,7 @@ impl FiggyChart {
     /// lists every panel in the order the renderer draws them (base,
     /// overlays, line offset members, then each subplot's panels), each
     /// `{ index, layer, subplot, member, frame, data_area }`: `layer` as
-    /// `set_active_layer` takes it, `member` the line offset series a
+    /// `setActiveLayer` takes it, `member` the line offset series a
     /// member panel draws, `frame` its chart's `chart_area` and
     /// `data_area` its exact data area (`null` without one). An overlay
     /// and a member share their chart's frame and data area.
@@ -1763,7 +1780,7 @@ impl FiggyChart {
     /// overlay is reported, since it is drawn over its chart's frame; the
     /// annotation layer, while active and shown, is reported on the parent
     /// frame outside every subplot. `panel` indexes
-    /// `inspect_document_layout`'s `panels`, `active` says whether `layer`
+    /// `inspectDocumentLayout`'s `panels`, `active` says whether `layer`
     /// is the active layer, `in_data_area` whether the point is inside that
     /// chart's exact data area, and `document` is the point in document
     /// pixels.
@@ -1777,7 +1794,7 @@ impl FiggyChart {
     /// The active layer's exact data area (#312), as `{ layer, panel,
     /// document, canvas }` with `[x, y, w, h]` rects in document and
     /// physical canvas pixels: the rectangle the data is drawn in, not the
-    /// padded box `decoration_bounds("data_area")` selects. The annotation
+    /// padded box `decorationBounds("data_area")` selects. The annotation
     /// layer reads the parent chart's. Refused with code `data_area` for a
     /// chart without one.
     /// JS: `const [x, y, w, h] = chart.dataAreaRect().canvas;`
@@ -1840,7 +1857,7 @@ impl FiggyChart {
     /// `"subplots[1].config.left_y"`), a non-finite number is `null`, and
     /// `message` is one line naming the setting and both values. A later
     /// kind has `kind: "Other"`. The list is the one `frame` last
-    /// rasterized; `annotation_warnings` is its annotation part.
+    /// rasterized; `annotationWarnings` is its annotation part.
     /// JS: `for (const w of chart.renderWarnings()) console.warn(w.message);`
     #[wasm_bindgen(js_name = renderWarnings, unchecked_return_type = "FiggyRenderWarning[]")]
     pub fn render_warnings(&self) -> Result<JsValue, JsValue> {
@@ -1880,7 +1897,7 @@ fn layout_query_error(error: crate::LayoutQueryError) -> JsValue {
 /// of that surface size reports for the same candidate: a canvas places
 /// its document by its surface size alone, and the result's `scale` is
 /// that fit. Refused with code `config_json` or `layout` as
-/// `inspect_document_layout` refuses a candidate, and with `invalid_size`
+/// `inspectDocumentLayout` refuses a candidate, and with `invalid_size`
 /// for a dimension that is not a whole number of pixels from 1.
 ///
 /// JS: `const layout = inspectConfigLayout(cfg, canvas.width, canvas.height);`

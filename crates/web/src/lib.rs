@@ -11,7 +11,7 @@
 //!
 //! Lifecycle model: **one instance, register/unregister**. Columns and series
 //! are managed by id. Column registration and explicit registration updates
-//! are separate operations; `set_series` only selects registered columns for
+//! are separate operations; `setSeries` only selects registered columns for
 //! drawing. `remove_*` unregisters (and drops dependents), and pool
 //! defragmentation runs automatically after removals.
 //!
@@ -57,8 +57,8 @@ fn opaque_black() -> renderer::Color {
 }
 
 /// The JSON of [`renderer::text::RichText::from_tex`]: the rich text the
-/// `rich_text_from_tex` binding returns, ready for any `RichText` field of
-/// `set_config` or `set_series`. The error names the TeX byte range.
+/// `richTextFromTex` binding returns, ready for any `RichText` field of
+/// `setConfig` or `setSeries`. The error names the TeX byte range.
 #[cfg(any(target_arch = "wasm32", test))]
 fn rich_text_json_from_tex(
     tex: &str,
@@ -75,7 +75,7 @@ fn rich_text_json_from_tex(
 
 /// The JSON of [`renderer::layout::auto_layout`] (#44) on the config JSON
 /// `json`, measured with the renderer's text measure for the config's draw
-/// style: what the `autoLayout` binding returns, for `set_config`. Reads
+/// style: what the `autoLayout` binding returns, for `setConfig`. Reads
 /// only the JSON and the measure. The error is the JSON parse or write
 /// error.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -87,17 +87,17 @@ fn auto_layout_json(json: &str) -> Result<String, String> {
 }
 
 /// The JSON of [`renderer::default::default_config`]: the config every
-/// document starts from, what the `default_config` binding returns.
+/// document starts from, what the `defaultConfig` binding returns.
 #[cfg(any(target_arch = "wasm32", test))]
 fn default_config_json() -> Result<String, String> {
     serde_json::to_string(&renderer::default::default_config()).map_err(|e| e.to_string())
 }
 
 /// The JSON of [`renderer::default::config_for_series`] for the series
-/// list JSON `series_json`, what the `default_config_for_series` binding
+/// list JSON `series_json`, what the `defaultConfigForSeries` binding
 /// returns: the config alone, in the frame of the series' family. The
 /// series' palette colours are not returned; a browser chart colours its
-/// series as it adds them (`add_*_series`) or with `apply_color_cycle`.
+/// series as it adds them (`add_*_series`) or with `applyColorCycle`.
 /// The error is the JSON parse error.
 #[cfg(any(target_arch = "wasm32", test))]
 fn default_config_for_series_json(series_json: &str) -> Result<String, String> {
@@ -108,7 +108,7 @@ fn default_config_for_series_json(series_json: &str) -> Result<String, String> {
 }
 
 /// The normalized form of the config JSON `json`, what the
-/// `normalize_config` binding returns: the config read and written back, so
+/// `normalizeConfig` binding returns: the config read and written back, so
 /// every optional field it omits takes its documented default and every
 /// field holding its default is written the way the renderer writes it
 /// (omitted where the field is skipped at its default). Numbers keep every
@@ -149,7 +149,7 @@ fn range_link_drag_along(config: &renderer::Config, series_id: &str, dx: f32, dy
     if axis.inverted { -along } else { along }
 }
 
-/// A scoped fit's scope as `FiggyChart.fit_config_scoped` reads it (#334):
+/// A scoped fit's scope as `FiggyChart.fitConfigScoped` reads it (#334):
 /// [`renderer::FitScope`] with the kept axes it borrows.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, PartialEq)]
@@ -176,7 +176,7 @@ impl FitScopeJson {
 /// "z"], "linked": "group" | "target", "keep": [{ "layer": <LayerRef>,
 /// "axis": "x" | "y" | "z" }] }`. `linked` (default `"group"`) and `keep`
 /// (default none) may be left out; a `LayerRef` is written as in
-/// `set_active_layer` (`"Base"`, `{"Overlay": 0}`, `{"Subplot": 1}`,
+/// `setActiveLayer` (`"Base"`, `{"Overlay": 0}`, `{"Subplot": 1}`,
 /// `{"SubplotOverlay": [1, 0]}`). An unknown field, axis name or `linked`
 /// value is refused. The error names what is wrong.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -308,7 +308,7 @@ fn snake_code(name: &str) -> String {
 /// The snake_case code of a rule refusal (#499): the variant name
 /// [`renderer::RuleKind::code`] gives (`AxisBoundsOrder`) as the code the
 /// web API reports (`axis_bounds_order`), on a thrown `Error` and in a
-/// `validate_config` report alike.
+/// `validateConfig` report alike.
 #[cfg(any(target_arch = "wasm32", test))]
 fn rule_code(kind: &renderer::RuleKind) -> String {
     snake_code(kind.code())
@@ -331,7 +331,7 @@ fn parse_error_json(path: &str, error: &serde_json::Error) -> serde_json::Value 
     })
 }
 
-/// What the `validate_config` binding returns for the config JSON `config`
+/// What the `validateConfig` binding returns for the config JSON `config`
 /// and, when given, the series list JSON `series`:
 /// `{"valid": bool, "errors": [..]}`. The config is held to
 /// `Config::validate_chart` and the series list, against it, to
@@ -683,7 +683,7 @@ fn picked_point_json_string(picked: &renderer::PickedPoint) -> serde_json::Resul
     }))
 }
 
-/// A registered chart's pick as `pick_point` reports it (#381): the point
+/// A registered chart's pick as `pickPoint` reports it (#381): the point
 /// fields of the hit, and `nearest`, every pickable series' datum nearest to
 /// the cursor with its layer (in the form `active_layer` answers) and screen
 /// distance. A miss (`picked` is `None`) has the same keys with the point
@@ -711,9 +711,9 @@ fn picked_point_with_nearest_json_string(
     }))
 }
 
-/// A value label hit as `pick_point` reports it: the point fields with the
+/// A value label hit as `pickPoint` reports it: the point fields with the
 /// label's category as `point_index`, and the label's id, which
-/// `press_value_label` takes.
+/// `pressValueLabel` takes.
 #[cfg(any(target_arch = "wasm32", test))]
 fn picked_label_json_string(
     source_id: Option<&str>,
@@ -1306,7 +1306,7 @@ impl ShownDocument<'_> {
             .unwrap_or(0)
     }
 
-    /// `panel_at` as JSON: `{ layer, panel, subplot, active, in_data_area,
+    /// `panelAt` as JSON: `{ layer, panel, subplot, active, in_data_area,
     /// document }`, `null` off every frame. `in_data_area` is the exact
     /// data area of the panel's chart, edges included on the top and left.
     fn panel_at_json(&self, x: f32, y: f32) -> serde_json::Value {
@@ -1355,7 +1355,7 @@ impl ShownDocument<'_> {
         }))
     }
 
-    /// Where `item` (in document units, as `add_annotation` takes it) would
+    /// Where `item` (in document units, as `addAnnotation` takes it) would
     /// be drawn on the annotation layer: placed by the raster's own
     /// placement (`renderer::preview_annotation`) once on the canvas, the
     /// item scaled like the display, and once in the document. `Err` is the
@@ -1390,7 +1390,7 @@ impl ShownDocument<'_> {
     }
 }
 
-/// Why a layout query (`inspect_document_layout`, `inspect_config_layout`)
+/// Why a layout query (`inspectDocumentLayout`, `inspectConfigLayout`)
 /// was refused: the error's `code` and its message (#312, #334).
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, PartialEq)]
@@ -1400,7 +1400,7 @@ struct LayoutQueryError {
 }
 
 /// A candidate `Config` JSON for a layout query, read and checked the way
-/// `set_config` lays it out: code `config_json` for JSON that is not a
+/// `setConfig` lays it out: code `config_json` for JSON that is not a
 /// `Config`, `layout` for overlays, subplots or line offset members that
 /// cannot be laid out.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1475,9 +1475,9 @@ fn fitted_layout_json(logical: &renderer::Config, surface: (u32, u32)) -> serde_
     .layout_json(surface)
 }
 
-/// `inspect_config_layout` without a chart (#334): the candidate `json`
+/// `inspectConfigLayout` without a chart (#334): the candidate `json`
 /// laid out on a `width` x `height` physical surface, as
-/// `FiggyChart.inspect_document_layout` reports it on a canvas of that
+/// `FiggyChart.inspectDocumentLayout` reports it on a canvas of that
 /// size: a canvas places its document by its surface size alone.
 #[cfg(any(target_arch = "wasm32", test))]
 fn config_layout_json(
@@ -3473,7 +3473,7 @@ mod tests {
     }
 
     /// Every panel reports its frame and exact data area in both spaces,
-    /// at 1x and 2x, in the renderer's panel order; `panel_at` finds the
+    /// at 1x and 2x, in the renderer's panel order; `panelAt` finds the
     /// panel on top and follows the active layer (#312).
     #[test]
     fn document_layout_and_panel_at_follow_the_placed_document() {
@@ -4268,7 +4268,7 @@ mod web {
 
         /// One chart a selection is read from: its columns, its box record and
         /// ragged columns, the config edit and series that draw them, the pick and
-        /// the keys `selection_details` answers with.
+        /// the keys `selectionDetails` answers with.
         struct SelectionScene {
             name: &'static str,
             columns: Vec<(String, Vec<f64>)>,
@@ -4977,7 +4977,7 @@ mod web {
         }
 
         /// SELECTION_READBACK_LEN and BOX_RECORD_SCHEMA_FITS (#152): every
-        /// branch of `selection_details` indexes the readback of the samples
+        /// branch of `selectionDetails` indexes the readback of the samples
         /// it built, from a box record with all nine fields or the five
         /// required ones to a violin without boxes (no sample at all),
         /// twenty parallel axes and every range bar role. Each answers JSON
@@ -5125,8 +5125,8 @@ mod web {
         /// Every call that changes the series or their labels either commits
         /// or is rejected whole, and the chart's series and legend live only
         /// in the renderer (#152, #160): line upserts, label edits,
-        /// series removal, `set_series` with 0, 1 and 200 series, the three
-        /// document loads, `load_demo` twice, and the removal of each column
+        /// series removal, `setSeries` with 0, 1 and 200 series, the three
+        /// document loads, `loadDemo` twice, and the removal of each column
         /// a series of every kind reads (a line's, a colour or size map's,
         /// a ternary component, a box plot's positions and violin density,
         /// a range bar's extra columns, a matrix grid column, a vector
@@ -5243,7 +5243,7 @@ pub use web::*;
 #[cfg(target_arch = "wasm32")]
 mod radial;
 /// The radial chart's browser host (`FiggyBoundedChart` in JavaScript), for
-/// Rust callers, its static calls such as `supported_families` (#315) and the
+/// Rust callers, its static calls such as `supportedFamilies` (#315) and the
 /// browser tests (#313).
 #[cfg(target_arch = "wasm32")]
 pub use radial::FiggyRadialChart;

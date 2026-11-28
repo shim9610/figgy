@@ -9,7 +9,7 @@ impl FiggyChart {
     /// layer and every overlay layer composited into one image, exactly
     /// as the canvas shows them. A document without overlays exports the
     /// same bytes as the per-panel renderer export.
-    /// JS: `const png = await chart.export_png(2.0);`
+    /// JS: `const png = await chart.exportPng(2.0);`
     /// Holds a mutable borrow of this WASM object until the Promise settles.
     /// wasm-bindgen checks borrows; it does not queue concurrent calls.
     /// While awaiting export, the host must prevent every other call on the
@@ -40,7 +40,7 @@ impl FiggyChart {
     /// decorations, annotations and text as vector content (glyphs as
     /// outlines) over each panel group's data embedded as a PNG image, with
     /// the clear colour as its background.
-    /// JS: `const svg = await chart.export_svg(2.0);`
+    /// JS: `const svg = await chart.exportSvg(2.0);`
     /// The same borrow and gate rules as [`Self::export_png`]. A chart with a
     /// streamed source is rejected; the `<figgy-chart>` facade rejects it
     /// before calling.
@@ -57,7 +57,7 @@ impl FiggyChart {
     }
 
     /// [`Self::export_svg`] as one-page PDF bytes.
-    /// JS: `const pdf = await chart.export_pdf(2.0);`
+    /// JS: `const pdf = await chart.exportPdf(2.0);`
     #[wasm_bindgen(js_name = exportPdf)]
     pub async fn export_pdf(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
         let source = self.export_source();

@@ -48,60 +48,10 @@ fn failure_kind(kind: renderer::PipelineFailureKind) -> &'static str {
     }
 }
 
-/// TypeScript names the `unchecked_return_type` of the wrappers' methods
-/// use (#315), emitted into the generated `.d.ts`.
+/// The TypeScript types the wrappers' `unchecked_*_type`s name (#499):
+/// `figgy-types.d.ts`, emitted into the generated `.d.ts`.
 #[wasm_bindgen(typescript_custom_section)]
-const FIGGY_RETURN_TYPES: &'static str = r#"
-/**
- * JSON text returned by a figgy method: a `string`, not an object. Parse it
- * with `JSON.parse`; the method's documentation names its shape. Lengths
- * in it follow that method's units: `FiggyChart` geometry is in physical
- * canvas pixels (the canvas's `width`/`height` space) unless the method says
- * document logical pixels; `FiggyBoundedChart` geometry is in document
- * logical pixels.
- */
-export type FiggyJson = string;
-
-/** Background pipeline compiles of one scope (#299). */
-export interface FiggyPipelineCounts {
-    total: number;
-    ready: number;
-    /** Waiting or compiling. */
-    compiling: number;
-    failed: number;
-}
-
-/** `FiggyChart.pipeline_status()`: a plain object, not JSON. */
-export interface FiggyPipelineStatus {
-    /** What the last frame needed. */
-    screen: FiggyPipelineCounts;
-    /** Every compile scheduled so far. */
-    all: FiggyPipelineCounts;
-    /** Whether the last frame drew every series. */
-    frame_complete: boolean;
-}
-
-/** `FiggyReadiness.status()`: a plain object, not JSON (#315). */
-export interface FiggyReadinessStatus {
-    screen: FiggyPipelineCounts;
-    all: FiggyPipelineCounts;
-    /** The chart was freed; the counts are zero then. */
-    disposed: boolean;
-}
-
-/** One failed background compile, from `FiggyChart.pipeline_failures()`. */
-export interface FiggyPipelineFailure {
-    label: string;
-    kind: "validation" | "internal" | "rejected" | "device_lost" | "cancelled";
-    message: string;
-}
-
-/**
- * A theme as a plain object (not JSON): the model `Theme`'s fields, colours
- * as `{ r, g, b, a }`. Edit it and pass it to `apply_custom_theme`.
- */
-export type FiggyThemeObject = Record<string, unknown>;
-"#;
+const FIGGY_TYPES: &'static str = include_str!("../../../figgy-types.d.ts");
 
 /// `{ total, ready, compiling, failed }` for one scope of background
 /// compiles (#299).
@@ -139,13 +89,13 @@ fn readiness_result(result: Result<(), renderer::ReadinessError>) -> Result<JsVa
 
 /// A handle on a chart's background pipeline compiles that does not borrow
 /// the chart (#315), from [`FiggyChart::readiness`]. While one of its waits
-/// is pending the host keeps full use of the chart: `pipeline_status()`,
+/// is pending the host keeps full use of the chart: `pipelineStatus()`,
 /// `frame()`, `resize()` and `free()` all work. It holds the chart's compile
 /// queue weakly and keeps nothing alive. Once the chart is freed a pending
 /// or later wait rejects with an `Error` whose message starts with
 /// `"chart disposed"`, and `status().disposed` is `true`. The handle draws
-/// nothing: after `series_ready()` resolves, the host's next `frame()`
-/// draws the series (or use `chart.series_ready()`, which draws, but
+/// nothing: after `seriesReady()` resolves, the host's next `frame()`
+/// draws the series (or use `chart.seriesReady()`, which draws, but
 /// borrows the chart until it settles). Free the handle with `free()` when
 /// done; freeing it ends nothing.
 ///
@@ -156,7 +106,7 @@ fn readiness_result(result: Result<(), renderer::ReadinessError>) -> Result<JsVa
 /// JS:
 /// ```js
 /// const readiness = chart.readiness();
-/// const ready = readiness.series_ready(); // the chart stays usable
+/// const ready = readiness.seriesReady(); // the chart stays usable
 /// overlay.textContent = `${readiness.status().screen.ready} /
 /// ${readiness.status().screen.total}`;
 /// chart.resize(w, h);
@@ -171,7 +121,7 @@ pub struct FiggyReadiness {
 #[wasm_bindgen]
 impl FiggyReadiness {
     /// Resolves once every background compile the chart's last frame
-    /// needed has ended, like `chart.series_ready()` but without drawing
+    /// needed has ended, like `chart.seriesReady()` but without drawing
     /// and without borrowing the chart. Rejects with an `Error` carrying
     /// `label`, `kind` and `message` when one of them failed, or with a
     /// `"chart disposed"` `Error` once the chart is freed. The promise owns
@@ -185,7 +135,7 @@ impl FiggyReadiness {
     }
 
     /// Resolves once every background compile scheduled so far has ended,
-    /// like `chart.pipelines_ready()` but without borrowing the chart.
+    /// like `chart.pipelinesReady()` but without borrowing the chart.
     /// Rejects like [`Self::series_ready`].
     #[wasm_bindgen(js_name = pipelinesReady, unchecked_return_type = "Promise<void>")]
     pub fn pipelines_ready(&self) -> js_sys::Promise {
@@ -197,8 +147,8 @@ impl FiggyReadiness {
 
     /// The chart's background compiles now, as a plain object (not a JSON
     /// string): `{ screen: { total, ready, compiling, failed }, all: { … },
-    /// disposed }`. `screen` and `all` are as in `chart.pipeline_status()`;
-    /// there is no `frame_complete` (only a frame decides it, so read it on
+    /// disposed }`. `screen` and `all` are as in `chart.pipelineStatus()`;
+    /// there is no `frameComplete` (only a frame decides it, so read it on
     /// the chart). `disposed` is `true` once the chart is freed; the counts
     /// are zero then. Readable at any time, also while a wait is pending.
     #[wasm_bindgen(unchecked_return_type = "FiggyReadinessStatus")]
@@ -280,7 +230,7 @@ pub(in crate::web) fn shader_set_name(set: renderer::ShaderSet) -> &'static str 
     }
 }
 
-/// `FiggyChart.create_with_options`' options, read and checked before
+/// `FiggyChart.createWithOptions`' options, read and checked before
 /// anything is created: `shaders` and `on_progress`, both optional. An
 /// unknown key or a value of the wrong kind is refused.
 pub(in crate::web) fn create_options(

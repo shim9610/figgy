@@ -52,7 +52,7 @@ pub fn rich_text_from_tex(
 /// margins, axis title offsets and tick-label formats chosen so its tick
 /// labels, titles, legend and colourbar do not overlap, as the renderer
 /// draws them. Pure: it reads only the JSON and the text measure and
-/// changes no chart; apply the result with `set_config`. Call it again after
+/// changes no chart; apply the result with `setConfig`. Call it again after
 /// an auto-fit or a zoom, which reset a linear axis to decimal labels.
 /// Errors are JSON errors.
 ///
@@ -84,13 +84,13 @@ pub fn default_config() -> Result<JsValue, JsValue> {
 }
 
 /// The default config for a chart of the series list `series`
-/// (`default::config_for_series`, #357) as an object: `default_config()` in the
+/// (`default::config_for_series`, #357) as an object: `defaultConfig()` in the
 /// frame the series' family draws by default. A chart that draws a Feynman
 /// series has no axes, grid or tick labels (`AxisPreset::Hidden`), one that
 /// draws an energy-level series takes the Grotrian frame, one that draws a
 /// range link series takes the timeline frame (`default_timeline_config`),
-/// and every other list gives `default_config()`. The frame is chosen here, once: an
-/// `apply_axis_preset` or `set_config` afterwards keeps the host's choice.
+/// and every other list gives `defaultConfig()`. The frame is chosen here, once: an
+/// `applyAxisPreset` or `setConfig` afterwards keeps the host's choice.
 /// Throws for a series list that does not parse.
 ///
 /// JS: `const config = defaultConfigForSeries(series);`
@@ -111,10 +111,10 @@ pub fn default_config_for_series(
 /// `"chart"` or `"series"`; `path` names the field (`"bottom_x"`,
 /// `"colorbar.axis"`, `"series[2]"`, or `"config"` / `"series"` for a
 /// value that does not read as one, which adds `line` and `column`); `code` is the
-/// rule's code, as on the `Error`s `set_config` throws (`"json"` for a
+/// rule's code, as on the `Error`s `setConfig` throws (`"json"` for a
 /// parse error). The rules stop at the first refusal, so `errors` holds at
 /// most one. What needs the column pool (registered columns, lengths, GPU
-/// limits) is checked by `set_config` / `set_series` only.
+/// limits) is checked by `setConfig` / `setSeries` only.
 ///
 /// JS: `const { valid, errors } = validateConfig(cfg, series);`
 #[wasm_bindgen(js_name = validateConfig, unchecked_return_type = "FiggyValidationReport")]
@@ -157,16 +157,16 @@ pub fn normalize_config(
 ///
 /// `options` is an optional object `{"chart_area"?: [x, y, width,
 /// height]}` (#334): the chart area in whole logical pixels, as the chart's
-/// `chart_area` (`get_config().chart_area`). The conversion places the
+/// `chart_area` (`getConfig().chart_area`). The conversion places the
 /// config on it and fits an explicit `decorations.data_area` to it, so the
-/// result is the report `set_categorical_document` returns on a chart of
+/// result is the report `setCategoricalDocument` returns on a chart of
 /// that chart area: the same config, series and notes. Without it, the
 /// config keeps the placeholder chart area (1000 x 800) and the data area
 /// is fitted to that. A data area the layout cannot hold is noted as
 /// dropped with the reason. Options that are not such an object, or that
 /// name another field, throw an `Error` with `code` `"invalid_options"`.
 /// Throws the JSON error, or the document rule (an `Error` with a `code`),
-/// as `set_categorical_document` does.
+/// as `setCategoricalDocument` does.
 ///
 /// JS: `const { config, series, notes } = convertCategoricalDocument(doc, { chart_area: chartAreaOfTheChart });`
 #[wasm_bindgen(js_name = convertCategoricalDocument, unchecked_return_type = "FiggyConvertedDocument")]
@@ -177,7 +177,7 @@ pub fn convert_categorical_document(
     convert_document::<renderer::CategoricalChart>(&document, options)
 }
 
-/// [`convert_categorical_document`] for any legacy family: the document
+/// [`convertCategoricalDocument`] for any legacy family: the document
 /// and options objects as text, converted, and the result as an object.
 fn convert_document<D: crate::LegacyDocument>(
     document: &JsValue,
@@ -194,7 +194,7 @@ fn convert_document<D: crate::LegacyDocument>(
 
 /// A legacy box plot document (`BoxPlotChart` JSON) converted without a
 /// chart (`Config::from_boxplot_with_report_in`), in the shape and with the
-/// `options` `convert_categorical_document` takes. A record upload is
+/// `options` `convertCategoricalDocument` takes. A record upload is
 /// `{column, role: "box_record", rows, fields}` and an outlier upload
 /// `{column, role: "box_outliers", len, groups}`.
 ///
@@ -209,7 +209,7 @@ pub fn convert_boxplot_document(
 
 /// A legacy radar document (`RadarChart` JSON) converted without a chart
 /// (`Config::from_radar_with_report_in`), in the shape and with the
-/// `options` `convert_categorical_document` takes.
+/// `options` `convertCategoricalDocument` takes.
 ///
 /// JS: `const converted = convertRadarDocument(doc);`
 #[wasm_bindgen(js_name = convertRadarDocument, unchecked_return_type = "FiggyConvertedDocument")]
