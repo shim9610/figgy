@@ -13,12 +13,15 @@ at the time. The first crates.io publication is recorded below.
 
 <a id="unreleased"></a>
 
-## 0.19.0-beta.3 — renderer 0.19.0-beta.3 / model 0.13.0-beta.3 / figgy 0.16.0-beta.3
+## 0.19.0-beta.4 — renderer 0.19.0-beta.4 / model 0.13.0-beta.4 / figgy 0.16.0-beta.4
 
-The third beta of 0.19 on `master` for feedback, not published to crates.io
+The fourth beta of 0.19 on `master` for feedback, not published to crates.io
 (the latest crates.io release stays renderer 0.18.1 / model 0.12.1). It
-replaces 0.19.0-beta.2 (b058f41) and 0.19.0-beta.1 (f18bdd5); the entries
-below cover all three betas. The
+replaces 0.19.0-beta.3 (6fd5bed), 0.19.0-beta.2 (b058f41) and 0.19.0-beta.1
+(f18bdd5); the entries below cover all four betas. This beta carries the
+public API overhaul (#495: model surface, renderer surface, renderer
+ergonomics, web API) and the frame guard (#494); their breaking changes are
+listed with migrations below. The
 0.19.0 release entry replaces this section.
 Every breaking change below carries its migration. Serialized documents
 written by model 0.12 and earlier parse, read back as the same value after a
