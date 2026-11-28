@@ -89,6 +89,10 @@ test-internals = []
 name = "winit_simple"
 path = "examples/winit_simple.rs"
 
+[[example]]
+name = "winit_pick"
+path = "examples/winit_pick.rs"
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 

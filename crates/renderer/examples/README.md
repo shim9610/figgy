@@ -180,6 +180,7 @@ These open native windows and show host event handling as well as drawing.
 
 ```bash
 cargo run --locked -p figgy-renderer --example winit_simple
+cargo run --locked -p figgy-renderer --example winit_pick
 ```
 
 The others are in the standalone
@@ -192,6 +193,9 @@ from the repository root.
 - **winit_simple** and **egui_embed** draw three panels in a host window and
   handle pointer input. `winit_simple` also selects, drags and resizes chart
   elements.
+- **winit_pick** draws a registered chart (bars and a line) in a window and
+  picks the bar or point under a click with `pick_window_data`, then
+  highlights it: the whole draw-and-pick loop of a native host.
 - **radial_editor** selects, edits and drags the parts of a radial chart.
   `Edit plot area` shows eight resize handles.
 - **ssot_lab** edits four charts live, one per draw style. All four series

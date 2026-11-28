@@ -246,7 +246,7 @@ renderer.chart_mut(id)?.set_config(config)?;
 
 A pick before the chart's first on-screen prepare is refused with
 `FiggyError::NotPrepared` instead of hitting nothing.
-`examples/winit_simple.rs` runs this loop end to end.
+`examples/winit_pick.rs` runs this loop end to end.
 
 ### `ColumnSource` — the data adapter trait
 
@@ -1592,7 +1592,7 @@ renderer.chart_mut(id)?.set_config(config)?;
 ```
 
 차트를 화면용으로 처음 prepare하기 전의 피킹은 아무것도 맞지 않은 것처럼 끝나지 않고
-`FiggyError::NotPrepared`로 거부된다. `examples/winit_simple.rs`가 이 흐름 전체를 실행한다.
+`FiggyError::NotPrepared`로 거부된다. `examples/winit_pick.rs`가 이 흐름 전체를 실행한다.
 
 <a id="columnsource--데이터-어댑터-trait"></a>
 <a id="columnsource--데이터-어댑터-트레이트"></a>
