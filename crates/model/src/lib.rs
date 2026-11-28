@@ -61,8 +61,8 @@ pub use color::Color;
 pub use colormap::ColorMap;
 pub use config::{
     AxisBreak, AxisBreakStyle, AxisBreaks, BarAlign, BreakMark, ColorBarOptions, Config,
-    DataSelectionsConfig, LayoutState, MAX_AXIS_BREAK_GAP_PX, MAX_AXIS_BREAKS, PickedDataRef,
-    PieceSizing,
+    DOCUMENT_VERSION, DataSelectionsConfig, LayoutState, MAX_AXIS_BREAK_GAP_PX, MAX_AXIS_BREAKS,
+    PickedDataRef, PieceSizing,
 };
 pub use data::ColumnId;
 pub use data_config::{
