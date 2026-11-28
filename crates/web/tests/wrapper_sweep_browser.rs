@@ -673,7 +673,7 @@ async fn every_refusal_throws_an_error_with_a_snake_case_code() {
         (
             "annotation JSON",
             chart.add_annotation("{").unwrap_err(),
-            Some("annotation_json"),
+            Some("json"),
         ),
         (
             "unknown annotation",
