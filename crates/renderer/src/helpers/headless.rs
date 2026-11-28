@@ -9,7 +9,7 @@
 //! and adapter are not kept: the device holds what it needs for as long as
 //! the renderer lives.
 
-use crate::{FiggyError, Renderer, RendererDevice, Result};
+use crate::{FiggyError, PowerPreference, Renderer, RendererDevice, Result};
 
 /// What [`Renderer::headless`] asks the GPU for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,30 +21,6 @@ pub struct HeadlessOptions {
     /// The adapter to prefer: [`PowerPreference::None`] takes the first the
     /// system offers.
     pub power_preference: PowerPreference,
-}
-
-/// Which adapter [`Renderer::headless`] prefers (#497).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum PowerPreference {
-    /// The first adapter the system offers.
-    #[default]
-    None,
-    /// An adapter that saves power, such as an integrated GPU.
-    LowPower,
-    /// The fastest adapter, such as a discrete GPU.
-    HighPerformance,
-}
-
-impl PowerPreference {
-    /// The wgpu adapter preference.
-    pub(crate) fn wgpu(self) -> wgpu::PowerPreference {
-        match self {
-            Self::None => wgpu::PowerPreference::None,
-            Self::LowPower => wgpu::PowerPreference::LowPower,
-            Self::HighPerformance => wgpu::PowerPreference::HighPerformance,
-        }
-    }
 }
 
 /// A 16 MiB column pool on whatever adapter the system offers first.

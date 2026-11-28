@@ -161,9 +161,7 @@ pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 #[cfg(feature = "helpers")]
 mod helpers;
 #[cfg(feature = "helpers")]
-pub use helpers::{
-    ExportFormat, HeadlessOptions, PowerPreference, SaveError, check_theme_draw_style,
-};
+pub use helpers::{ExportFormat, HeadlessOptions, SaveError, check_theme_draw_style};
 
 // Public API re-exports.
 pub use annotation::{
@@ -234,9 +232,9 @@ pub use renderer::{
     LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
     MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
     PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
-    PreparationFeature, PreparedFrame, PreparedPipelines, RadialLabelFitTicket, RasterImage,
-    ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer,
-    RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit,
+    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialLabelFitTicket,
+    RasterImage, ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision,
+    Renderer, RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit,
     ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest,
     StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions, WindowedRenderer,
     clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,

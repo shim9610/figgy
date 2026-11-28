@@ -25,6 +25,31 @@ pub struct WindowedRenderer<'w> {
     pub(super) _adapter: wgpu::Adapter,
 }
 
+/// Which adapter a renderer prefers (#497): the window constructors
+/// ([`WindowOptions`]) and the headless one (`HeadlessOptions`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PowerPreference {
+    /// The first adapter the system offers.
+    #[default]
+    None,
+    /// An adapter that saves power, such as an integrated GPU.
+    LowPower,
+    /// The fastest adapter, such as a discrete GPU.
+    HighPerformance,
+}
+
+impl PowerPreference {
+    /// The wgpu adapter preference.
+    pub(crate) fn wgpu(self) -> wgpu::PowerPreference {
+        match self {
+            Self::None => wgpu::PowerPreference::None,
+            Self::LowPower => wgpu::PowerPreference::LowPower,
+            Self::HighPerformance => wgpu::PowerPreference::HighPerformance,
+        }
+    }
+}
+
 /// What [`Renderer::for_window`] and `Renderer::for_window_blocking` build
 /// (#498). [`Self::default`] is a 16 MiB column pool on the basic shader
 /// set, the first adapter the system offers, the browser warmup awaited and
