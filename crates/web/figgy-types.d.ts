@@ -509,7 +509,7 @@ export interface FiggyDataSelectionsConfig {
 
 export interface FiggyRadialChart {
     decorations?: FiggyDecorationLayout;
-    chart_title?: FiggyChartTitleOptions | null;
+    chart_title?: FiggyBoundedTitleOptions | null;
     active_layer?: FiggyLayerRef;
     annotations?: FiggyAnnotationLayer;
     slices: FiggyRadialSlice[];
@@ -680,6 +680,11 @@ export interface FiggyRect {
     height: number;
 }
 
+export interface FiggyBoundedTitleOptions {
+    visible: boolean;
+    text: FiggyRichText;
+}
+
 export interface FiggyAnnotationLayer {
     visible: boolean;
     items?: FiggyAnnotation[];
@@ -815,11 +820,11 @@ export type FiggyDataRenderType =
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; } }
     | { Span: { axis: FiggyAnnotationAxis; from: number; to: number; fill: FiggyColor; } }
-    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align: FiggyNoteAlign; } }
+    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; } }
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
-    | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyShapeStyle; } }
-    | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyShapeStyle; } }
-    | { Polygon: { vertices: FiggyAnchor[]; style: FiggyShapeStyle; } };
+    | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
+    | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
+    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } };
 
 export interface FiggyRichSegment {
     text: string;
@@ -1001,11 +1006,6 @@ export interface FiggyBarSeries {
     values: (number | null)[];
     color: FiggyColor;
     style?: FiggyCategoryBarStyle | null;
-}
-
-export interface FiggyBoundedTitleOptions {
-    visible: boolean;
-    text: FiggyRichText;
 }
 
 export interface FiggyCategory {

@@ -1,0 +1,369 @@
+//! Real outputs the TypeScript declarations are held to (#499).
+//!
+//! `figgy-types.d.ts` is written by hand. This test renders values the
+//! wrapper and the model write — the default config, the config of every
+//! series family, the series of every builder, every released document
+//! read and saved again, themes, rich text, validation reports, document
+//! conversions, picks, layouts and render warnings — as typed constants in
+//! `tests/types/samples.ts`, and fails when the file differs from what the
+//! current source writes. `tests/typescript.test.mjs` type-checks that file
+//! (and `figgy-chart.d.ts`) with `tsc --strict`, so a field the
+//! declarations miss, misname or mistype fails there. Run with
+//! `FIGGY_BLESS_TYPES=1` to rewrite the samples after a change.
+
+use renderer::{Config, SeriesConfig};
+use serde_json::{Value, json};
+
+const RELEASED: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../renderer/tests/fixtures/released"
+);
+const SAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/types/samples.ts");
+
+/// A value as `T` read it and saved it: what a host gets back.
+fn saved<T: serde::Serialize + serde::de::DeserializeOwned>(value: Value) -> Value {
+    let read: T = serde_json::from_value(value).expect("the sample reads");
+    serde_json::to_value(read).expect("the sample saves")
+}
+
+fn text(value: &str) -> Value {
+    serde_json::from_str(value).expect("JSON")
+}
+
+/// One series of every builder (#357 families), with a label.
+fn every_series() -> Vec<SeriesConfig> {
+    use renderer::data_config::{GridLayout, MatrixOrientation, MatrixRef};
+    let matrix = || MatrixRef {
+        columns: vec!["m0".into(), "m1".into()],
+        orientation: MatrixOrientation::ColumnsAreX,
+        grid_layout: GridLayout::Edges,
+    };
+    vec![
+        SeriesConfig::line("line", "x", "y").label("Line $x^2$"),
+        SeriesConfig::scatter("scatter", "x", "y").y_errors("e"),
+        SeriesConfig::scatter_line("scatter_line", "x", "y").x_errors("e"),
+        SeriesConfig::stem("stem", "x", "y"),
+        SeriesConfig::histogram("histogram", "edges", "counts"),
+        SeriesConfig::heatmap("heatmap", "hx", "hy", matrix()),
+        SeriesConfig::contours("contours", "hx", "hy", matrix(), vec![0.5, 1.0]),
+        SeriesConfig::hexbin("hexbin", "hx", "hy", matrix()),
+        SeriesConfig::rgb_image("image", "hx", "hy", matrix(), matrix(), matrix()),
+        SeriesConfig::vectors("vectors", "x", "y", "u", "v"),
+        SeriesConfig::streamlines("streamlines", "x", "y"),
+        SeriesConfig::category_bars("bars", "positions", "values"),
+        SeriesConfig::box_plot("boxes", "positions", "records"),
+        SeriesConfig::range_bars("ranges", "positions", "start", "end"),
+        SeriesConfig::timeline_bars("timeline", "positions", "start", "end").with_progress("p"),
+        SeriesConfig::range_links("links", "timeline", [(0, 1)]),
+        SeriesConfig::radar("radar", "categories", "values"),
+        SeriesConfig::ternary("ternary", "a", "b", "c"),
+        SeriesConfig::parallel("parallel", ["p0", "p1", "p2"]),
+        SeriesConfig::monotonic_line("monotonic", "daq", 0),
+    ]
+}
+
+/// Series given as documents: the families whose builders take records.
+fn document_series() -> Vec<Value> {
+    let label = |text: &str| {
+        serde_json::to_value(renderer::text::RichText::plain(
+            text,
+            renderer::Color::BLACK,
+            14.0,
+            "",
+        ))
+        .unwrap()
+    };
+    vec![json!({
+        "series_id": "levels",
+        "label": null,
+        "x_column": "",
+        "y_column": "",
+        "render_type": {"EnergyLevels": {
+            "levels": [
+                {"id": "a", "column": "S", "energy": 0, "label": label("ground")},
+                {"id": "b", "column": "P", "energy": 3, "label_offset": [4.0, -2.0]}
+            ],
+            "transitions": [{"id": "t", "lower": "a", "upper": "b", "label": label("589 nm")}],
+            "limits": [{"id": "ion", "energy": 5, "label": label("limit")}],
+            "bands": [{"id": "pb", "column": "P", "first": "b", "last": "b"}]
+        }}
+    })]
+}
+
+/// An annotation of every kind.
+fn annotations() -> Vec<Value> {
+    let text = serde_json::to_value(renderer::text::RichText::plain(
+        "note",
+        renderer::Color::BLACK,
+        12.0,
+        "",
+    ))
+    .unwrap();
+    let mut config = renderer::default::default_config();
+    config.annotations.add_corner_note(
+        serde_json::from_value(text.clone()).unwrap(),
+        renderer::NoteAlign::TopLeft,
+    );
+    let mut items: Vec<Value> = config
+        .annotations
+        .items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .collect();
+    let ratio = |x: f64, y: f64| json!({"Ratio": {"x": x, "y": y}});
+    for kind in [
+        json!({"Arrow": {"from": ratio(0.1, 0.1), "to": ratio(0.5, 0.5), "style": {}, "text": text}}),
+        json!({"Rect": {"from": ratio(0.1, 0.1), "to": ratio(0.5, 0.5), "style": {}}}),
+        json!({"Ellipse": {"from": ratio(0.1, 0.1), "to": ratio(0.5, 0.5), "style": {}}}),
+        json!({"Polygon": {"vertices": [ratio(0.1, 0.1), ratio(0.5, 0.1), ratio(0.3, 0.4)], "style": {}}}),
+    ] {
+        items.push(json!({"id": "a", "kind": kind}));
+    }
+    items
+        .into_iter()
+        .filter_map(|item| {
+            serde_json::from_value::<renderer::Annotation>(item)
+                .ok()
+                .map(|item| serde_json::to_value(item).unwrap())
+        })
+        .collect()
+}
+
+/// Every sample: a name, its TypeScript type and the value.
+fn samples() -> Vec<(String, &'static str, Value)> {
+    let mut out: Vec<(String, &'static str, Value)> = Vec::new();
+    let mut push = |name: String, ty: &'static str, value: Value| out.push((name, ty, value));
+
+    push(
+        "default_config".into(),
+        "FiggyConfig",
+        text(&crate::default_config_json().unwrap()),
+    );
+    let mut series = every_series();
+    for (index, item) in document_series().into_iter().enumerate() {
+        series.push(serde_json::from_value(item).unwrap_or_else(|e| panic!("series {index}: {e}")));
+    }
+    for item in &series {
+        let id = item.series_id.clone();
+        push(
+            format!("series_{id}"),
+            "FiggySeriesConfig",
+            serde_json::to_value(item).unwrap(),
+        );
+        let one = serde_json::to_string(std::slice::from_ref(item)).unwrap();
+        push(
+            format!("config_for_{id}"),
+            "FiggyConfig",
+            text(&crate::default_config_for_series_json(&one).unwrap()),
+        );
+    }
+
+    let mut files: Vec<_> = std::fs::read_dir(RELEASED)
+        .expect("the released fixtures")
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".json"))
+        .collect();
+    files.sort();
+    for file in &files {
+        let value = text(&std::fs::read_to_string(format!("{RELEASED}/{file}")).unwrap());
+        let name = file.trim_end_matches(".json").replace(['-', '.'], "_");
+        let (ty, saved) = if file.contains("-config-") {
+            ("FiggyConfig", saved::<Config>(value))
+        } else if file.contains("-series-") {
+            ("FiggySeriesConfig[]", saved::<Vec<SeriesConfig>>(value))
+        } else if file.contains("-draw-styles") {
+            (
+                "FiggyDrawStyle[]",
+                saved::<Vec<renderer::config::DrawStyle>>(value),
+            )
+        } else if file.contains("-radial-") {
+            ("FiggyRadialDocument", saved::<renderer::RadialChart>(value))
+        } else {
+            let converted = match file {
+                f if f.contains("-categorical-") => crate::convert_document_json::<
+                    renderer::CategoricalChart,
+                >(&value.to_string(), None),
+                f if f.contains("-boxplot-") => {
+                    crate::convert_document_json::<renderer::BoxPlotChart>(&value.to_string(), None)
+                }
+                f if f.contains("-radar-") => {
+                    crate::convert_document_json::<renderer::RadarChart>(&value.to_string(), None)
+                }
+                other => panic!("no sample type for the fixture {other}"),
+            };
+            // A default document holds no data and does not convert.
+            let Ok(converted) = converted else {
+                continue;
+            };
+            ("FiggyConvertedDocument", text(&converted))
+        };
+        push(format!("released_{name}"), ty, saved);
+    }
+
+    let config = renderer::default::default_config();
+    for family in renderer::theme::ThemeFamily::NAMES {
+        let theme = renderer::theme::Theme::for_chart(
+            family,
+            &config,
+            &series[..1],
+            renderer::LayerRef::Base,
+        )
+        .unwrap();
+        push(
+            format!("theme_{}", family.replace('-', "_")),
+            "FiggyTheme",
+            serde_json::to_value(&theme).unwrap(),
+        );
+    }
+
+    push(
+        "rich_text_from_tex".into(),
+        "FiggyRichText",
+        text(
+            &crate::rich_text_json_from_tex(
+                "$E = mc^2$ and \\alpha",
+                16.0,
+                "",
+                [0.0, 0.0, 0.0, 1.0],
+            )
+            .unwrap(),
+        ),
+    );
+    for (index, item) in annotations().into_iter().enumerate() {
+        push(format!("annotation_{index}"), "FiggyAnnotation", item);
+    }
+
+    let config_text = crate::default_config_json().unwrap();
+    let mut bad = config.clone();
+    bad.bottom_x.min = 5.0;
+    bad.bottom_x.max = 5.0;
+    let bad = serde_json::to_string(&bad).unwrap();
+    let series_text = serde_json::to_string(&series).unwrap();
+    for (name, config, series) in [
+        ("valid", config_text.as_str(), Some(series_text.as_str())),
+        ("refused", bad.as_str(), None),
+        ("unparsed", "{", None),
+    ] {
+        push(
+            format!("validation_{name}"),
+            "FiggyValidationReport",
+            text(&crate::validate_config_json(config, series).unwrap()),
+        );
+    }
+
+    push(
+        "layout".into(),
+        "FiggyDocumentLayout",
+        crate::fitted_layout_json(&config, (800, 500)),
+    );
+    let picked_point = renderer::PickedPoint {
+        source_id: None,
+        series_id: "line".into(),
+        point_index: 3,
+        distance_px: 1.5,
+    };
+    push(
+        "pick_point".into(),
+        "FiggyPointPick",
+        text(&crate::picked_point_json_string(&picked_point).unwrap()),
+    );
+    push(
+        "pick_point_miss".into(),
+        "FiggyPointPick",
+        text(&crate::picked_point_with_nearest_json_string(None, &[]).unwrap()),
+    );
+    push(
+        "pick_label".into(),
+        "FiggyPointPick",
+        text(&crate::picked_label_json_string(Some("s"), "bars", 2, 0.0).unwrap()),
+    );
+    let picks = [
+        renderer::PickedData::Point {
+            source_id: None,
+            series_id: "line".into(),
+            point_index: 3,
+            distance_px: 1.5,
+        },
+        renderer::PickedData::HistogramBin {
+            source_id: Some("s".into()),
+            series_id: "histogram".into(),
+            bin_index: 1,
+            half: None,
+            extent_px: Some(40.0),
+            distance_px: 0.0,
+        },
+        renderer::PickedData::MatrixCell {
+            source_id: None,
+            series_id: "heatmap".into(),
+            x_index: 1,
+            y_index: 2,
+            distance_px: 0.0,
+        },
+        renderer::PickedData::ContourLevel {
+            source_id: None,
+            series_id: "contours".into(),
+            level_index: 0,
+            x_index: 1,
+            y_index: 2,
+            distance_px: 0.5,
+        },
+        renderer::PickedData::MeshTriangle {
+            source_id: None,
+            series_id: "mesh".into(),
+            triangle_index: 4,
+            vertex_index: 1,
+            distance_px: 0.0,
+        },
+    ];
+    for (index, picked) in picks.iter().enumerate() {
+        push(
+            format!("pick_data_{index}"),
+            "FiggyDataPick",
+            text(&crate::picked_data_json_string(picked).unwrap()),
+        );
+    }
+    out
+}
+
+/// `samples` as the TypeScript module `tests/types/samples.ts`.
+fn render(samples: &[(String, &'static str, Value)]) -> String {
+    let mut types: Vec<&str> = samples
+        .iter()
+        .map(|(_, ty, _)| ty.trim_end_matches("[]"))
+        .collect();
+    types.sort_unstable();
+    types.dedup();
+    let mut text = String::from(
+        "// Written by `typescript_samples` in `src/typescript_samples.rs` (#499):\n\
+         // real outputs of the wrapper and the model, type-checked against\n\
+         // `figgy-types.d.ts` by `tests/typescript.test.mjs`. Do not edit; run\n\
+         // `FIGGY_BLESS_TYPES=1 cargo test -p figgy --lib typescript_samples`.\n\n",
+    );
+    text.push_str(&format!(
+        "import type {{ {} }} from \"../../figgy-types\";\n",
+        types.join(", ")
+    ));
+    for (name, ty, value) in samples {
+        text.push_str(&format!(
+            "\nexport const {name}: {ty} = {};\n",
+            serde_json::to_string(value).unwrap()
+        ));
+    }
+    text
+}
+
+#[test]
+fn typescript_samples() {
+    let text = render(&samples());
+    if std::env::var_os("FIGGY_BLESS_TYPES").is_some() {
+        std::fs::write(SAMPLES, &text).expect("write the samples");
+        return;
+    }
+    let committed = std::fs::read_to_string(SAMPLES).unwrap_or_default();
+    assert!(
+        committed == text,
+        "tests/types/samples.ts is not what the source writes: run \
+         `FIGGY_BLESS_TYPES=1 cargo test -p figgy --lib typescript_samples` and \
+         type-check it (`node --test crates/web/tests/typescript.test.mjs`)"
+    );
+}

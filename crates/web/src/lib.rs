@@ -31,6 +31,9 @@
 #[cfg(any(target_arch = "wasm32", test))]
 mod borrowed_column;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod typescript_samples;
+
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FrameDecision {
