@@ -688,7 +688,7 @@ async fn every_refusal_throws_an_error_with_a_snake_case_code() {
         (
             "no subplot",
             chart.subplot_area(3).unwrap_err(),
-            Some("not_found"),
+            Some("subplot_index"),
         ),
         (
             "no colorbar",
