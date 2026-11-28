@@ -125,7 +125,7 @@ fn a_categorical_document_converts_with_its_notes() {
     let converted = json(&convert_categorical_document(&document, None).unwrap());
     let config: Config = serde_json::from_value(converted["config"].clone()).unwrap();
     let series: Vec<SeriesConfig> = serde_json::from_value(converted["series"].clone()).unwrap();
-    assert_eq!(config.validate_category_bars(&series), Ok(()));
+    assert_eq!(config.validate_series(&series), Ok(()));
     assert_eq!(
         converted["uploads"],
         serde_json::json!([

@@ -10,7 +10,7 @@
 //! values. Values are the host's; the renderer never normalizes a spoke to
 //! its own range. The type is the reader for documents written before 0.13.
 
-#[cfg(test)]
+#[cfg(all(test, feature = "serde"))]
 use crate::legacy::RadarGridShape;
 use crate::legacy::{RadarSeries, RadarStyle, RadarTarget};
 use crate::{Color, categorical::Category};

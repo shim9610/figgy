@@ -352,7 +352,7 @@ impl CategoryBarOverride {
 }
 
 /// The most characters one drawn value label may have.
-pub const MAX_CATEGORY_BAR_LABEL_CHARS: usize = 160;
+pub(crate) const MAX_CATEGORY_BAR_LABEL_CHARS: usize = 160;
 
 /// The value labels of a [`DataRenderType::CategoryBars`] series: where they
 /// go, how a value is written, and the drawn text of every bar.
@@ -495,7 +495,7 @@ impl SeriesConfig {
 /// characters per category, and overrides that name one of the categories
 /// and this series, at most one per bar, with an opaque colour and a valid
 /// style.
-pub fn validate_category_bar_series(
+pub(crate) fn validate_category_bar_series(
     series: &SeriesConfig,
     categories: &[Category],
 ) -> Result<(), crate::RuleKind> {
@@ -583,7 +583,10 @@ impl crate::config::Config {
     /// along the linear radius axis, so the group is vertical. Whether a
     /// column holds one value per category is data: the renderer checks it
     /// against the pool when it prepares.
-    pub fn validate_category_bars(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_category_bars(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         if let Some(groups) = &self.bar_groups {
             groups.validate()?;

@@ -212,7 +212,7 @@ pub fn label_stride(count: usize, font_size: f32, bounds: impl Fn(usize) -> Rect
 /// across or along the screen. Every row is checked, not only the first,
 /// so a long label never overlaps a neighbour on its own row. At most
 /// `count` rows (one label each).
-pub fn stagger_rows(count: usize, font_size: f32, bounds: impl Fn(usize) -> RectF) -> usize {
+pub(crate) fn stagger_rows(count: usize, font_size: f32, bounds: impl Fn(usize) -> RectF) -> usize {
     let gap = font_size * 0.5;
     let apart = |a: (f32, f32), b: (f32, f32)| b.0 >= a.1 + gap || a.0 >= b.1 + gap;
     let clear = |a: RectF, b: RectF| {
@@ -228,7 +228,7 @@ pub fn stagger_rows(count: usize, font_size: f32, bounds: impl Fn(usize) -> Rect
 /// order: `categories[i].label` at category `i`, measured and placed like a
 /// plain numeric label in the axis' label style. Every category is named
 /// (#205): when neighbours crowd, the labels are staggered over the fewest
-/// rows that keep each row clear ([`stagger_rows`]), each row
+/// rows that keep each row clear (`stagger_rows`), each row
 /// one label's extent (plus a quarter em) further from the axis, so the
 /// labels of one row stay clear of each other. Only the categories centred
 /// in the axis' [`AxisOptions::category_window`] are named. An empty label keeps its
@@ -331,7 +331,7 @@ pub struct PlainTickLabel {
 /// The timestamp labels of `axis` on `side` that do not overlap: its
 /// timestamp plan's labels (`plan`, the axis' [`timestamp_tick_plan`] in
 /// this pass, #444), or without one each of `majors` formatted.
-pub fn visible_timestamp_labels(
+pub(crate) fn visible_timestamp_labels(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -372,7 +372,7 @@ pub fn visible_timestamp_labels(
     prune_overlapping_plain_labels(axis, side, plot, measure, labels)
 }
 
-pub fn prune_overlapping_plain_labels(
+pub(crate) fn prune_overlapping_plain_labels(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -402,7 +402,7 @@ pub fn prune_overlapping_plain_labels(
     out
 }
 
-pub fn plain_tick_label_interval(
+pub(crate) fn plain_tick_label_interval(
     text: &str,
     tick_pos: (f32, f32),
     side: Side,
@@ -428,7 +428,10 @@ pub fn plain_tick_label_interval(
 /// How far `axis`' tick labels reach above and below their shared
 /// baseline (#357): the extents of [`crate::layout::TICK_ROW_REFERENCE`] in
 /// the label face.
-pub fn tick_row_extents(axis: &AxisOptions, measure: &dyn MeasureText) -> crate::text::TextExtents {
+pub(crate) fn tick_row_extents(
+    axis: &AxisOptions,
+    measure: &dyn MeasureText,
+) -> crate::text::TextExtents {
     let ls = &axis.label_style;
     measure.measure_plain(
         crate::layout::TICK_ROW_REFERENCE,
@@ -437,7 +440,7 @@ pub fn tick_row_extents(axis: &AxisOptions, measure: &dyn MeasureText) -> crate:
     )
 }
 
-pub fn plain_seg(c: char) -> RichSegment {
+pub(crate) fn plain_seg(c: char) -> RichSegment {
     RichSegment::plain(c)
 }
 
@@ -476,7 +479,7 @@ pub fn tick_label_placement(
 
 /// Place one tick label at its tick, moved by `offset` (the detached-axis
 /// translation), above the data.
-pub fn place_tick_text(
+pub(crate) fn place_tick_text(
     text: &TickText<'_>,
     tick_pos: (f32, f32),
     side: Side,
@@ -507,7 +510,7 @@ pub fn place_tick_text(
 
 /// The colourbar's tick labels along the strip `rect`
 /// (`Element::ColorBarLabel`), moved by the bar axis' detached translation.
-pub fn emit_colorbar_tick_labels(
+pub(crate) fn emit_colorbar_tick_labels(
     axis: &AxisOptions,
     side: Side,
     rect: &RectF,
@@ -525,7 +528,7 @@ pub fn emit_colorbar_tick_labels(
 /// labels reach, in pixels: the outer edge of the farthest label, before the
 /// detached-axis translation (the title is placed before it too). Zero when
 /// no label is drawn. The title keeps clear of this reach (#259).
-pub fn colorbar_labels_reach(
+pub(crate) fn colorbar_labels_reach(
     axis: &AxisOptions,
     side: Side,
     rect: &RectF,
@@ -551,7 +554,7 @@ pub fn colorbar_labels_reach(
 /// Every tick label the axis on `side` draws, with its tick position, in
 /// draw order, before the detached-axis translation. `majors` and `plan`
 /// are the axis' major ticks and timestamp plan in this pass (#444).
-pub fn each_axis_tick_label(
+pub(crate) fn each_axis_tick_label(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -628,7 +631,7 @@ const GROUP_BRACKET_INSET: f32 = 0.15;
 /// bracket along each run when it asks for one and the header centred on
 /// the run, moved by the groups' offset. Nothing for an axis without groups
 /// or without labels drawn.
-pub fn emit_category_groups(
+pub(crate) fn emit_category_groups(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,

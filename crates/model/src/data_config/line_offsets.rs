@@ -194,7 +194,10 @@ impl crate::config::Config {
     /// [`LineFill::ToSeries`] fill between two series of which only one is a
     /// member or that are different members: each member is drawn by a panel
     /// of its own, so such a fill would span two panels.
-    pub fn validate_line_offsets(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_line_offsets(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         self.validate_line_offset_layout()?;
         let charts = std::iter::once(self).chain(self.subplots.iter().map(|s| &s.config));
         for chart in charts {

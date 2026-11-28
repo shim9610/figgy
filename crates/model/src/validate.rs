@@ -360,7 +360,10 @@ impl Config {
     /// on a chart without them. Points, lines, radar series and category
     /// bars (as a rose, #133) are; a polar arc interpolation needs a
     /// linearly interpolated line, since a step draws chords.
-    pub fn validate_series_on_polar(&self, item: &SeriesConfig) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_series_on_polar(
+        &self,
+        item: &SeriesConfig,
+    ) -> Result<(), crate::RuleKind> {
         let Some(polar) = self.polar() else {
             return Ok(());
         };

@@ -354,7 +354,7 @@ pub struct Violin {
 
 impl Violin {
     /// The box takes a quarter of the slot by default.
-    pub const DEFAULT_BOX_WIDTH: f32 = crate::defaults::violin_box_width();
+    pub(crate) const DEFAULT_BOX_WIDTH: f32 = crate::defaults::violin_box_width();
 
     /// A violin of `body` with the default box width.
     pub fn new(body: ViolinBody) -> Self {
@@ -592,7 +592,7 @@ impl BoxPointsStyle {
 }
 
 /// The most characters one drawn box label may have.
-pub const MAX_BOX_PLOT_LABEL_CHARS: usize = 160;
+pub(crate) const MAX_BOX_PLOT_LABEL_CHARS: usize = 160;
 
 /// The value labels of a [`DataRenderType::BoxPlot`] series: which labels
 /// its boxes show, how a value is written, and the drawn text of every box.
@@ -784,7 +784,7 @@ impl SeriesConfig {
 /// category, a record id, an outlier column id that is not empty when set,
 /// and overrides that name one of the categories and this series, at most
 /// one per box, with an opaque colour and a valid style.
-pub fn validate_box_plot_series(
+pub(crate) fn validate_box_plot_series(
     series: &SeriesConfig,
     categories: &[Category],
 ) -> Result<(), crate::RuleKind> {
@@ -890,7 +890,10 @@ impl crate::config::Config {
     /// Horizontal boxes cannot sit on an overlay layer, and a polar chart
     /// draws no box plots. Whether the record holds one row per category is
     /// data: the renderer checks it against the pool when it prepares.
-    pub fn validate_box_plots(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_box_plots(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let boxes = || series.iter().filter(|s| s.render_type.box_plot().is_some());
         if boxes().next().is_none() {

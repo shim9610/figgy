@@ -61,19 +61,19 @@ struct DateTimeParts {
     nanosecond: u32,
 }
 
-pub fn timestamp_format(axis: &AxisOptions) -> Option<&TimestampLabelFormat> {
+pub(crate) fn timestamp_format(axis: &AxisOptions) -> Option<&TimestampLabelFormat> {
     match &axis.label_style.format {
         LabelFormat::Timestamp(cfg) => Some(cfg),
         _ => None,
     }
 }
 
-pub fn uses_calendar_ticks(axis: &AxisOptions, cfg: &TimestampLabelFormat) -> bool {
+pub(crate) fn uses_calendar_ticks(axis: &AxisOptions, cfg: &TimestampLabelFormat) -> bool {
     matches!(axis.scale, AxisScale::Linear)
         && matches!(cfg.tick_policy, TimestampTickPolicy::AutoCalendar)
 }
 
-pub fn build_timestamp_tick_plan<F>(
+pub(crate) fn build_timestamp_tick_plan<F>(
     axis: &AxisOptions,
     axis_len_px: f32,
     min_gap_px: f32,
@@ -283,7 +283,7 @@ fn finest_pattern_field(pattern: &str) -> Option<u8> {
     finest
 }
 
-pub fn format_timestamp_numeric_tick(
+pub(crate) fn format_timestamp_numeric_tick(
     value: f64,
     cfg: &TimestampLabelFormat,
     axis_min: f64,

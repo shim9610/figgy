@@ -41,7 +41,7 @@ impl MonotonicLineSeries {
     /// The rules one monotonic series is held to on its own: a named group,
     /// a linear line without a fill, and two distinct, named envelope
     /// columns. The chart rules (the x axis, the chart kind) are checked
-    /// with the chart ([`crate::config::Config::validate_monotonic_series`]).
+    /// with the chart (`crate::config::Config::validate_monotonic_series`).
     pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::RuleKind> {
         if self.group.is_empty() {
             return Err(crate::RuleKind::MonotonicGroupEmpty);
@@ -99,7 +99,7 @@ impl crate::config::Config {
     /// chart (not ternary, parallel or 3D; polar is refused by
     /// [`Self::validate_series_on_polar`]). A subplot's series is checked
     /// against the subplot's x axis.
-    pub fn validate_monotonic_series(
+    pub(crate) fn validate_monotonic_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {

@@ -2,11 +2,6 @@
 
 pub mod bounded_sources;
 pub mod categorical;
-/// Where the chart's chrome goes: the grid, axes, ticks and tick labels,
-/// placed through a [`sink::Sink`] (#160). The renderer's machinery, not a
-/// host API.
-#[doc(hidden)]
-pub mod chrome;
 pub mod color;
 pub mod colormap;
 pub mod config;
@@ -25,14 +20,6 @@ pub use helpers::theme;
 pub mod drag;
 pub use decoration::{DecorationElement, DecorationId, DecorationLayout, DecorationOffset};
 pub mod annotation;
-/// How a document expands into the panels the renderer draws (overlays,
-/// subplots, line offsets). Public because the renderer crate reads it; it
-/// is the renderer's machinery, not a host API, and carries no
-/// compatibility promise (#160).
-#[doc(hidden)]
-pub mod expand;
-#[doc(hidden)]
-pub use expand::{ExpandedPanel, Expansion};
 pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
@@ -47,6 +34,8 @@ pub mod format;
 /// The renderer's machinery, not a host API (#496).
 #[doc(hidden)]
 pub mod internal;
+// The crate's own paths to the machinery `internal` holds.
+pub(crate) use internal::{chrome, sink};
 pub mod layout;
 pub mod legend;
 pub mod line;
@@ -57,7 +46,6 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
-pub mod sink;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;
@@ -70,7 +58,7 @@ pub use bounded_sources::{
     ConvertedDocument, SeriesUpload, UploadValues,
 };
 pub use color::Color;
-pub use colormap::{ColorMap, LUT_LEN};
+pub use colormap::ColorMap;
 pub use config::{
     AxisBreak, AxisBreakStyle, AxisBreaks, BarAlign, BreakMark, ColorBarOptions, Config,
     DataSelectionsConfig, LayoutState, MAX_AXIS_BREAK_GAP_PX, MAX_AXIS_BREAKS, PickedDataRef,
@@ -99,7 +87,6 @@ pub use select::{
     OverlayLegendElement, OverlayXAxisElement, OverlayXAxisLabelElement, OverlayXAxisTitleElement,
     Selectable, SelectionBox, SelectionGeometry, SelectionOutline, SubplotElement,
 };
-pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 pub use text::{MeasureText, TextAlign, TextExtents};
 
 pub mod material;

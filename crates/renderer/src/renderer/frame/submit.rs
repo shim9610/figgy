@@ -347,13 +347,12 @@ impl Renderer {
                     continue;
                 }
                 validate_contour_level_count(&series.series_id, &series.render_type)?;
-                state
-                    .config
-                    .validate_series_on_polar(series)
-                    .map_err(|reason| FiggyError::InvalidSeriesConfig {
+                model::internal::validate::series_on_polar(&state.config, series).map_err(
+                    |reason| FiggyError::InvalidSeriesConfig {
                         series_id: series.series_id.clone(),
                         kind: reason,
-                    })?;
+                    },
+                )?;
                 preflight_contour_label_spacing(
                     &series.series_id,
                     &series.render_type,

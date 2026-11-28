@@ -147,7 +147,7 @@ impl RangeLink {
 
 /// How close to the default exit, in logical pixels, a dragged exit snaps
 /// back to it ([`RangeLinkSeries::drag_link_exit`]).
-pub const RANGE_LINK_EXIT_SNAP: f32 = 3.0;
+pub(crate) const RANGE_LINK_EXIT_SNAP: f32 = 3.0;
 
 /// The fields of a [`DataRenderType::RangeLinks`] series (#357): the
 /// dependency links between the bars of the range bar series `bars`, drawn
@@ -164,7 +164,7 @@ pub struct RangeLinkSeries {
     pub bars: String,
     /// The stroke and head colour; channels in `0..=1`.
     pub color: Color,
-    /// The stroke width in logical pixels, `0..=`[`MAX_RANGE_STROKE_WIDTH`].
+    /// The stroke width in logical pixels, `0..=``MAX_RANGE_STROKE_WIDTH`.
     pub width: f32,
     /// The open chevron's length in logical pixels, `0..=32`.
     pub head: f32,
@@ -203,7 +203,7 @@ impl RangeLinkSeries {
     /// fraction by `along / length`, between 0 (the bar's start) and 1 (its
     /// end). Every link that leaves the same bar at the same exit moves
     /// with it, so a shared trunk moves as one; an exit dragged within
-    /// [`RANGE_LINK_EXIT_SNAP`] pixels of `inset` snaps back to `None`,
+    /// `RANGE_LINK_EXIT_SNAP` pixels of `inset` snaps back to `None`,
     /// which the next layout chooses again.
     ///
     /// The renderer holds no row values on the CPU, so the length comes
@@ -405,9 +405,9 @@ impl DataRenderType {
 }
 
 /// The most a range link's arrowhead is long and wide, in logical pixels.
-pub const MAX_RANGE_LINK_HEAD: f32 = 32.0;
+pub(crate) const MAX_RANGE_LINK_HEAD: f32 = 32.0;
 /// The largest exit inset of a range link, in logical pixels.
-pub const MAX_RANGE_LINK_INSET: f32 = 64.0;
+pub(crate) const MAX_RANGE_LINK_INSET: f32 = 64.0;
 
 /// The rules one range link series is held to among the chart's `series`
 /// (#357): its bars series is a range bar series of the same layer, it
@@ -415,7 +415,7 @@ pub const MAX_RANGE_LINK_INSET: f32 = 64.0;
 /// channels in `0..=1`, and every exit is a fraction in `0..=1`.
 /// A link's rows are checked against the bars when drawn: one past them
 /// draws nothing, and `series_draw_info` reports it as `truncated`.
-pub fn validate_range_link_series(
+pub(crate) fn validate_range_link_series(
     config: &crate::config::Config,
     series: &[SeriesConfig],
     item: &SeriesConfig,
@@ -468,7 +468,7 @@ impl RangeBarSeries {
 }
 
 /// The most a range bar's whisker or connector is wide, in logical pixels.
-pub const MAX_RANGE_STROKE_WIDTH: f32 = 24.0;
+pub(crate) const MAX_RANGE_STROKE_WIDTH: f32 = 24.0;
 
 /// The rules one range bar series is held to: an opaque colour and valid
 /// style, every column id not empty and distinct, whisker and connector
@@ -479,7 +479,7 @@ pub const MAX_RANGE_STROKE_WIDTH: f32 = 24.0;
 /// of at most [`MAX_CATEGORY_BAR_LABEL_CHARS`] characters, and
 /// `labels.offsets` empty or one per string of `labels.text`, and opaque
 /// `labels.contrast_ink` colours.
-pub fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), crate::RuleKind> {
+pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), crate::RuleKind> {
     let Some(bars) = series.render_type.range_bars() else {
         return Ok(());
     };
@@ -576,7 +576,10 @@ impl crate::config::Config {
     /// overlay layer, and a polar chart draws no range bars. Whether every
     /// column holds one value per row is data: the renderer checks it
     /// against the pool when it prepares.
-    pub fn validate_range_bars(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_range_bars(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let ranges = || {
             series
@@ -657,7 +660,10 @@ impl crate::config::Config {
 impl crate::config::Config {
     /// The rules the range link series of a chart are held to, with the
     /// series list it draws: each passes [`validate_range_link_series`].
-    pub fn validate_range_links(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_range_links(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             validate_range_link_series(self, series, item)?;
         }

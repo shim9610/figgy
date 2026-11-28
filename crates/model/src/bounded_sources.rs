@@ -48,37 +48,37 @@ use crate::text::RichText;
 
 /// The id of the column holding the category positions of a converted
 /// categorical chart.
-pub const CATEGORY_POSITIONS_COLUMN: &str = "categorical.positions";
+pub(crate) const CATEGORY_POSITIONS_COLUMN: &str = "categorical.positions";
 
 /// The id of the column holding the values of the converted series
 /// `series_id`.
-pub fn category_values_column(series_id: &str) -> ColumnId {
+pub(crate) fn category_values_column(series_id: &str) -> ColumnId {
     format!("categorical.values.{series_id}")
 }
 
 /// The id of the column holding the category positions of a converted box
 /// plot document.
-pub const BOX_PLOT_POSITIONS_COLUMN: &str = "boxplot.positions";
+pub(crate) const BOX_PLOT_POSITIONS_COLUMN: &str = "boxplot.positions";
 
 /// The id of the record holding the box statistics of the converted series
 /// `series_id`.
-pub fn box_plot_record(series_id: &str) -> ColumnId {
+pub(crate) fn box_plot_record(series_id: &str) -> ColumnId {
     format!("boxplot.record.{series_id}")
 }
 
 /// The id of the ragged column holding the outliers of the converted series
 /// `series_id`.
-pub fn box_plot_outliers(series_id: &str) -> ColumnId {
+pub(crate) fn box_plot_outliers(series_id: &str) -> ColumnId {
     format!("boxplot.outliers.{series_id}")
 }
 
 /// The id of the column holding the category indices of a converted radar
 /// document.
-pub const RADAR_POSITIONS_COLUMN: &str = "radar.positions";
+pub(crate) const RADAR_POSITIONS_COLUMN: &str = "radar.positions";
 
 /// The id of the column holding the values of the converted radar series
 /// `series_id`.
-pub fn radar_values_column(series_id: &str) -> ColumnId {
+pub(crate) fn radar_values_column(series_id: &str) -> ColumnId {
     format!("radar.values.{series_id}")
 }
 
@@ -774,7 +774,7 @@ impl Config {
     /// categories, `bar_groups` from `mode`, `direction`, `group_width` and
     /// `bar_gap`, and one [`DataRenderType::CategoryBars`] series per
     /// document series in document order, reading the shared
-    /// [`CATEGORY_POSITIONS_COLUMN`] and its own [`category_values_column`].
+    /// `CATEGORY_POSITIONS_COLUMN` and its own `category_values_column`.
     /// Each series takes its colour, its style (or the chart's), the chart's
     /// label settings, its overrides, and the label text [`format_labels`]
     /// writes from the document's values.
@@ -1218,9 +1218,9 @@ impl Config {
     /// chart drew them) holding the document's categories, a grouped
     /// `bar_groups` from `direction`, `group_width` and `box_gap`, and one
     /// [`DataRenderType::BoxPlot`] series per document series in document
-    /// order. Each reads the shared [`BOX_PLOT_POSITIONS_COLUMN`] as its
-    /// `x_column`, its own [`box_plot_record`] as its `y_column` and, when
-    /// any of its boxes has an outlier, its own [`box_plot_outliers`], and
+    /// order. Each reads the shared `BOX_PLOT_POSITIONS_COLUMN` as its
+    /// `x_column`, its own `box_plot_record` as its `y_column` and, when
+    /// any of its boxes has an outlier, its own `box_plot_outliers`, and
     /// takes its colour, its style (or the chart's), the chart's label
     /// settings, its overrides, and the label text
     /// [`format_box_plot_labels`] writes from the document's medians and
@@ -1446,8 +1446,8 @@ impl Config {
     /// (`bottom_x`) holds the document's categories, so category `i` sits
     /// at `i / n` of the turn, and one [`DataRenderType::Radar`] series per
     /// document series in document order, reading the shared
-    /// [`RADAR_POSITIONS_COLUMN`] (the category indices `0..n`) and its own
-    /// [`radar_values_column`]. Each series takes its colour, its style with
+    /// `RADAR_POSITIONS_COLUMN` (the category indices `0..n`) and its own
+    /// `radar_values_column`. Each series takes its colour, its style with
     /// every unset field read from the chart style
     /// ([`RadarSeriesStyle::resolved_from`](crate::data_config::RadarSeriesStyle::resolved_from)), the chart's label settings
     /// and the label text [`format_radar_labels`] writes from the document's

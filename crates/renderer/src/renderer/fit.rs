@@ -1855,12 +1855,12 @@ impl Renderer {
                 kind,
             })?;
         require_layer_series(config, series)?;
-        config
-            .validate_line_offsets(series)
-            .map_err(|kind| FiggyError::InvalidConfig {
+        model::internal::validate::line_offsets(config, series).map_err(|kind| {
+            FiggyError::InvalidConfig {
                 field: "line_offsets",
                 kind,
-            })?;
+            }
+        })?;
         self.require_fit_series(series)
     }
 

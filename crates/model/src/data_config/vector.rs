@@ -19,7 +19,7 @@ pub struct StreamlineArrows {
 
 impl StreamlineArrows {
     /// The validation reason for a bad arrow size or spacing.
-    pub const INVALID_REASON: crate::RuleKind = crate::RuleKind::StreamlineArrows;
+    pub(crate) const INVALID_REASON: crate::RuleKind = crate::RuleKind::StreamlineArrows;
 
     /// Validate invariants owned by the arrows themselves: finite sizes, a
     /// positive spacing and no head longer than the spacing, so two heads
@@ -307,7 +307,7 @@ impl VectorStyle {
     /// The fraction of the spacing between arrows that an auto-scaled
     /// field's longest vector draws ([`Self::auto_scale_target_px`]): a
     /// little short of the spacing, so neighbouring arrows do not touch.
-    pub const AUTO_SCALE_SPACING: f64 = 0.9;
+    pub(crate) const AUTO_SCALE_SPACING: f64 = 0.9;
 
     /// The validation reason for a non-finite or negative pixel size.
     pub const INVALID_PIXELS_REASON: crate::RuleKind = crate::RuleKind::VectorPixels;
@@ -328,7 +328,7 @@ impl VectorStyle {
     /// longest vector to (#357): the mean spacing between `arrows` anchors
     /// spread over a `width` × `height` logical-pixel data area,
     /// `sqrt(width * height / arrows)`, times
-    /// [`Self::AUTO_SCALE_SPACING`], and never shorter than the head
+    /// `Self::AUTO_SCALE_SPACING`, and never shorter than the head
     /// (`head_length_px`), so the smallest fitted arrow still shows one.
     /// A display parameter chosen from the column statistics (rule 1): the
     /// arrow count is the component columns' registered length. `None` for

@@ -33,8 +33,8 @@ pub use model::annotation::{
     AxisSpace, BoxStyle, MeasuredText, PixelSpace, emit_annotation,
 };
 use model::drag::DragConfig;
+use model::internal::sink::{Sink, Slot};
 use model::select::SelectionGeometry;
-use model::sink::{Sink, Slot};
 use model::{AnnotationLayer, DecorationId, LayerRef, layout::NudgeResult};
 
 /// The anchor space of a Cartesian chart: the document area is the panel,
@@ -535,7 +535,7 @@ impl LayerSink {
 }
 
 impl Sink for LayerSink {
-    fn text(&mut self, slot: Slot, text: &model::sink::PlacedText<'_>) {
+    fn text(&mut self, slot: Slot, text: &model::internal::sink::PlacedText<'_>) {
         self.ensure(slot);
         if self.text_error.is_some() {
             return;
@@ -555,7 +555,7 @@ impl Sink for LayerSink {
         slot: Slot,
         a: [f32; 2],
         b: [f32; 2],
-        style: &model::sink::StrokeStyle<'_>,
+        style: &model::internal::sink::StrokeStyle<'_>,
     ) {
         self.ensure(slot);
         self.canvas_sink().stroke(slot, a, b, style);
@@ -566,7 +566,7 @@ impl Sink for LayerSink {
         slot: Slot,
         rect: RectF,
         fill: Option<model::Color>,
-        border: Option<model::sink::Border<'_>>,
+        border: Option<model::internal::sink::Border<'_>>,
     ) {
         if fill.is_none() && border.is_none() {
             return;
@@ -583,8 +583,8 @@ impl Sink for LayerSink {
     fn path(
         &mut self,
         slot: Slot,
-        segments: &[model::sink::PathSegment],
-        style: &model::sink::StrokeStyle<'_>,
+        segments: &[model::internal::sink::PathSegment],
+        style: &model::internal::sink::StrokeStyle<'_>,
     ) {
         self.ensure(slot);
         self.canvas_sink().path(slot, segments, style);
@@ -595,7 +595,7 @@ impl Sink for LayerSink {
         slot: Slot,
         points: &[[f32; 2]],
         fill: Option<model::Color>,
-        border: Option<&model::sink::StrokeStyle<'_>>,
+        border: Option<&model::internal::sink::StrokeStyle<'_>>,
     ) {
         if fill.is_none() && border.is_none() {
             return;

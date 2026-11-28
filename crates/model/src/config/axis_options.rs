@@ -251,7 +251,7 @@ pub struct LabelStyle {
 ///
 /// Where two axes meet, one of them yields: a y axis to the x axis, an x
 /// axis only to a categorical y axis
-/// ([`crate::chrome::yields_corner`]). The yielding axis' setting decides:
+/// (`crate::chrome::yields_corner`). The yielding axis' setting decides:
 /// `Auto` drops its labels whose box overlaps the other axis' label
 /// nearest the corner, `Keep` drops none.
 ///
@@ -817,7 +817,7 @@ impl CategoryGroups {
 }
 
 /// The most characters a category id or label may have.
-pub const MAX_CATEGORY_TEXT_CHARS: usize = 80;
+pub(crate) const MAX_CATEGORY_TEXT_CHARS: usize = 80;
 
 /// Whether `text` is one line of at most [`MAX_CATEGORY_TEXT_CHARS`]
 /// characters.
@@ -992,7 +992,7 @@ impl AxisOptions {
     /// The rules a categorical axis is held to; a numeric axis always passes.
     /// At least one category, with no upper count, ids non-empty and
     /// unique, ids and labels single-line and at most
-    /// [`MAX_CATEGORY_TEXT_CHARS`] characters, and a linear scale. An
+    /// `MAX_CATEGORY_TEXT_CHARS` characters, and a linear scale. An
     /// inverted categorical axis is valid.
     pub fn validate_categories(&self) -> Result<(), crate::RuleKind> {
         let Some(categories) = &self.categories else {

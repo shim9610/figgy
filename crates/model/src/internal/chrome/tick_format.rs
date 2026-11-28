@@ -21,7 +21,11 @@ pub fn decimals_from_spacing(spacing: f64) -> usize {
 /// mixing a different precision at every tick. The largest magnitude in the
 /// label set chooses one shared decimal count; spacing may raise it further so
 /// adjacent values can never collapse to the same string.
-pub fn decimals_from_significant_digits(sig_digits: u8, range_min: f64, range_max: f64) -> usize {
+pub(crate) fn decimals_from_significant_digits(
+    sig_digits: u8,
+    range_min: f64,
+    range_max: f64,
+) -> usize {
     let sig = sig_digits.clamp(1, 15) as i32;
     let max_abs = range_min.abs().max(range_max.abs());
     if !max_abs.is_finite() || max_abs == 0.0 {
@@ -142,7 +146,7 @@ pub fn format_tick_value(
 /// decimals the step needs, on a logarithmic one at `sig_digits`, and on a
 /// probability axis as [`LabelFormat::Decimal`] writes it, with the digits
 /// each tail needs.
-pub fn format_tick_auto(
+pub(crate) fn format_tick_auto(
     value: f64,
     auto: &AutoNumberFormat,
     sig_digits: u8,
@@ -206,7 +210,7 @@ fn format_probability_tick(value: f64, format: &LabelFormat, sig: usize) -> Stri
 /// `value` as a multiple of π: `0`, `π`, `-π`, `π/2`, `3π/2`, `0.4π`. Halves
 /// and quarters use the fraction form; other multiples a decimal factor
 /// rounded to `sig` significant digits.
-pub fn format_radians(value: f64, sig: usize) -> String {
+pub(crate) fn format_radians(value: f64, sig: usize) -> String {
     let factor = value / std::f64::consts::PI;
     if factor == 0.0 {
         return "0".into();
@@ -242,7 +246,7 @@ pub fn format_radians(value: f64, sig: usize) -> String {
 
 // Power format (RichText with superscript exponent).
 
-pub fn trim_trailing_fraction_zeros(s: &str) -> String {
+pub(crate) fn trim_trailing_fraction_zeros(s: &str) -> String {
     if !s.contains('.') {
         return s.to_string();
     }
@@ -282,7 +286,7 @@ pub fn format_tick_power(value: f64, sig_digits: u8, ls: &LabelStyle) -> RichTex
 /// A [`LabelFormat::Auto`] tick in its typographic exponent form (#357):
 /// `2×10⁹`, `1.5×10⁻⁶`, and `10⁹` for a mantissa that prints `1`. A plain
 /// number keeps its text.
-pub fn format_tick_auto_power(text: &AutoTickText, ls: &LabelStyle) -> RichText {
+pub(crate) fn format_tick_auto_power(text: &AutoTickText, ls: &LabelStyle) -> RichText {
     let Some(exponent) = text.exponent else {
         return power_label(text.mantissa.chars().map(plain_seg).collect(), ls);
     };

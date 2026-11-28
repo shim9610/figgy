@@ -43,7 +43,7 @@ impl<C: DragConfig> HitMap<C> {
     ///   one that reaches it only with its padding; among those that reach
     ///   it only with their padding, the one whose geometry is nearest wins
     ///   ([`SelectionGeometry::hit_distance`]). A point within
-    ///   [`INK_FRINGE`] (1 px) of an element's geometry counts as on it:
+    ///   `INK_FRINGE` (1 px) of an element's geometry counts as on it:
     ///   its antialiased edge reaches that far.
     /// - Ties keep the topmost: entries are tested in reverse registration
     ///   order and a later one is taken only when it is strictly nearer.

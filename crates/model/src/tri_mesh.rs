@@ -167,7 +167,10 @@ impl Config {
     /// columns, and is drawn on a rectangular or 3D chart, not on polar,
     /// ternary or parallel axes. On a 3D chart it names its height column
     /// (`z_column`) and its fill is continuous, not banded.
-    pub fn validate_tri_mesh_series(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_tri_mesh_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             let Some(mesh) = item.render_type.tri_mesh() else {
                 continue;

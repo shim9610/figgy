@@ -207,7 +207,7 @@ pub struct PolarGeometry {
 impl PolarGeometry {
     /// The unit direction from the centre to `at`, or `None` within a pixel
     /// of the centre.
-    pub fn spoke_direction(&self, at: [f32; 2]) -> Option<[f32; 2]> {
+    pub(crate) fn spoke_direction(&self, at: [f32; 2]) -> Option<[f32; 2]> {
         let (dx, dy) = (at[0] - self.center[0], at[1] - self.center[1]);
         let len = dx.hypot(dy);
         (len >= 1.0).then(|| [dx / len, dy / len])
@@ -216,7 +216,7 @@ impl PolarGeometry {
     /// The screen angle of `at` around the centre in radians, counter-
     /// clockwise from the right with y up, or `None` within a pixel of the
     /// centre.
-    pub fn screen_angle_of(&self, at: [f32; 2]) -> Option<f64> {
+    pub(crate) fn screen_angle_of(&self, at: [f32; 2]) -> Option<f64> {
         let d = self.spoke_direction(at)?;
         Some(f64::from(-d[1]).atan2(f64::from(d[0])))
     }

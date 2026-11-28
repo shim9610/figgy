@@ -13,7 +13,7 @@ pub use crate::tick::{
 
 /// The major tick values of `axis` on `side`: its timestamp plan's majors
 /// ([`timestamp_tick_plan`]), or the numeric walker's. A pass drawing more
-/// than the ticks plans the axis once and reads [`major_tick_values_of`].
+/// than the ticks plans the axis once and reads `major_tick_values_of`.
 pub fn major_tick_values_for_axis(
     axis: &AxisOptions,
     side: Side,
@@ -29,7 +29,7 @@ pub fn major_tick_values_for_axis(
 /// The major tick values of `axis` whose timestamp plan in this pass is
 /// `plan` ([`timestamp_tick_plan`] of the same axis, side, plot and
 /// measure, #444): the plan's majors, or the numeric walker's without one.
-pub fn major_tick_values_of(
+pub(crate) fn major_tick_values_of(
     axis: &AxisOptions,
     plan: Option<&crate::chrome::time::TimestampTickPlan>,
 ) -> Vec<f64> {
@@ -59,7 +59,7 @@ pub fn minor_tick_values_for_axis(
 
 /// The minor tick values of `axis` whose timestamp plan in this pass is
 /// `plan` ([`major_tick_values_of`], #444).
-pub fn minor_tick_values_of(
+pub(crate) fn minor_tick_values_of(
     axis: &AxisOptions,
     plan: Option<&crate::chrome::time::TimestampTickPlan>,
 ) -> Vec<f64> {
@@ -71,7 +71,7 @@ pub fn minor_tick_values_of(
     values
 }
 
-pub const LABEL_COLLISION_GAP: f32 = 8.0;
+pub(crate) const LABEL_COLLISION_GAP: f32 = 8.0;
 
 /// The timestamp tick plan of `axis` on `side` of `plot`, its labels
 /// measured with `measure`; `None` for an axis without one.
@@ -208,7 +208,7 @@ impl PlanInput {
 /// ones planning afresh gives.
 ///
 /// It measures text exactly as the measure it wraps: every
-/// [`MeasureText`] method is handed through.
+/// [`MeasureText`](crate::MeasureText) method is handed through.
 pub struct TickPlanCache<'m> {
     measure: &'m dyn MeasureText,
     /// The plans made so far in the call, each with its input. A layout
@@ -309,7 +309,7 @@ pub fn major_tick_values(axis: &AxisOptions) -> Vec<f64> {
 
 /// The minor tick values on the majors' absolute grid, including the partial
 /// intervals before the first and after the last major:
-/// [`crate::tick::minor_ticks`].
+/// `crate::tick::minor_ticks`.
 pub fn minor_tick_values(axis: &AxisOptions) -> Vec<f64> {
     crate::tick::minor_ticks(axis).collect()
 }

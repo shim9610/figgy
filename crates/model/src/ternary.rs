@@ -135,7 +135,7 @@ impl TernaryGeometry {
 }
 
 /// The side of component `k`'s axis: x `Bottom`, y `Left`, c `Right`.
-pub fn component_side(k: usize) -> Side {
+pub(crate) fn component_side(k: usize) -> Side {
     match k {
         0 => Side::Bottom,
         1 => Side::Left,
@@ -324,7 +324,10 @@ impl Config {
     /// ternary series needs a ternary chart. A ternary series names three
     /// distinct component columns and draws markers, a line or both; its
     /// line is linear (no step modes) and has no fill.
-    pub fn validate_ternary_series(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_ternary_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             let chart = self.series_chart(&item.series_id);
             match (&item.render_type, chart.ternary().is_some()) {

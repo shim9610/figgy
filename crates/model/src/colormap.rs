@@ -19,7 +19,7 @@ use crate::color::Color;
 
 /// Entries in the baked lookup table. Matches the GPU texture width the
 /// renderer uploads, so the CPU strip and the shader sample the same steps.
-pub const LUT_LEN: usize = 256;
+pub(crate) const LUT_LEN: usize = 256;
 
 const fn rgb8(r: u8, g: u8, b: u8) -> Color {
     Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
@@ -131,7 +131,7 @@ impl ColorMap {
         sample(self, t)
     }
 
-    /// The ramp baked to [`LUT_LEN`] entries.
+    /// The ramp baked to `LUT_LEN` entries.
     ///
     /// A convenience for callers that want the ramp as a table — a legend image,
     /// a texture upload of their own. figgy's own paths do **not** use it: the
@@ -175,7 +175,7 @@ pub fn sample(map: &ColorMap, t: f32) -> Color {
     }
 }
 
-/// The ramp baked to [`LUT_LEN`] entries — see [`ColorMap::lut`].
+/// The ramp baked to `LUT_LEN` entries — see [`ColorMap::lut`].
 ///
 /// A fixed array, not a `Vec`: baking the ramp is not allowed to allocate. The
 /// caller decides where the 4 KiB lives — straight into a `write_texture` for

@@ -6,7 +6,7 @@
 //! address ([`LayerRef`]), the annotation container ([`AnnotationLayer`]),
 //! the overlay layer ([`OverlayLayer`]) and the subplot ([`Subplot`], whose
 //! axis links name a chart by [`CellRef`]). Expansion into internal panels
-//! lives in [`crate::expand`], hit-map routing in
+//! lives in `crate::expand`, hit-map routing in
 //! [`crate::select::HitMap::for_active_layer`], and the annotation item kinds
 //! in [`crate::annotation`]. Every chart family carries the same
 //! `active_layer` / `annotations` pair so one selection API covers all of them.

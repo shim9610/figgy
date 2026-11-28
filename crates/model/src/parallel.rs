@@ -257,7 +257,10 @@ impl Config {
     /// being its first two (so every reader of a series' coordinate
     /// columns sees registered columns); its line is solid and linear
     /// without a fill; a colour column maps through `Config.colorbar`.
-    pub fn validate_parallel_series(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_parallel_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             let chart = self.series_chart(&item.series_id);
             match (&item.render_type, chart.parallel()) {

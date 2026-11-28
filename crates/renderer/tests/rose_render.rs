@@ -759,12 +759,13 @@ fn a_horizontal_group_on_a_polar_chart_is_refused() {
     let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
     let series = [bars("one", RED), bars("two", BLUE)];
     let mut chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
-    assert_eq!(chart.config().validate_category_bars(&series), Ok(()));
+    assert_eq!(chart.config().validate_series(&series), Ok(()));
     chart.config_mut().bar_groups_mut().direction = CategoryBarDirection::Horizontal;
     let reason = chart
         .config()
-        .validate_category_bars(&series)
-        .expect_err("a horizontal rose is refused");
+        .validate_series(&series)
+        .expect_err("a horizontal rose is refused")
+        .kind;
     assert!(
         matches!(reason, renderer::RuleKind::RoseDirection),
         "{reason}"

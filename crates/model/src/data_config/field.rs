@@ -85,7 +85,7 @@ pub enum GridLayout {
     /// the grid it is given, shaded flat, as a `Heatmap` on linear axes of a
     /// flat chart: a contour, an interpolated fill, a grid vector and a 3D
     /// view read a rectangular lattice and are rejected
-    /// ([`Config::validate_hexagonal_series`](crate::config::Config::validate_hexagonal_series)).
+    /// (`Config::validate_hexagonal_series`).
     Hexagonal,
 }
 

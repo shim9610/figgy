@@ -3,7 +3,7 @@
 //! A `Config` with overlay layers is one public SSOT. The renderer draws it
 //! as several panels composited on top of each other, one per layer, each a
 //! plain single-layer `Config` sharing the parent's chart area and data area.
-//! [`Config::expand`] is that pure derivation. The panels it returns are never
+//! [`Config::expand`](crate::Config::expand) is that pure derivation. The panels it returns are never
 //! serialized or exposed as document state; they reference the same column
 //! ids as the public series declarations and copy only configuration.
 //!
@@ -50,7 +50,7 @@
 //!   owner's layer, which is what receives the pointer for it.
 //!
 //! Subplots (`Config::subplots`) are charts of their own. Each expands by
-//! the same rules from its resolved config ([`Config::subplot_config`]: the
+//! the same rules from its resolved config ([`Config::subplot_config`](crate::Config::subplot_config): the
 //! subplot's `config` with its linked axes following their targets), after
 //! the parent's panels and in subplot order, so its panels share its own
 //! chart area and data area, not the parent's. The document's picked
@@ -1151,11 +1151,11 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
 
 /// The smallest factor a subplot's text is drawn with
 /// ([`subplot_text_factor`]).
-pub const SUBPLOT_TEXT_SCALE_MIN: f32 = 0.5;
+pub(crate) const SUBPLOT_TEXT_SCALE_MIN: f32 = 0.5;
 
 /// The text factor of a cell whose smaller side is the share `r` of the
 /// parent chart's (#292): the cube root of `r`, held to
-/// [`SUBPLOT_TEXT_SCALE_MIN`]`..=1`.
+/// `SUBPLOT_TEXT_SCALE_MIN..=1`.
 ///
 /// Text shrinks more slowly than its cell: a cell half the parent's size
 /// draws its text at 0.79, a quarter at 0.63, and an eighth or less at 0.5.

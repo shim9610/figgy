@@ -202,7 +202,7 @@ impl MathKind {
 /// or [`MathKind::Sized`] node may stretch: parentheses, brackets, braces,
 /// bars, angle brackets, floors, ceilings, slashes, white brackets, and `.`
 /// for no delimiter.
-pub fn is_delimiter(c: char) -> bool {
+pub(crate) fn is_delimiter(c: char) -> bool {
     matches!(
         c,
         '.' | '('

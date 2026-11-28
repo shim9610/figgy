@@ -27,7 +27,7 @@ pub enum RadarLabels {
 }
 
 /// The look of a radar series. Every field is optional: an unset field
-/// takes its default ([`Self::DEFAULT_LINE_WIDTH_PX`] and the other
+/// takes its default (`Self::DEFAULT_LINE_WIDTH_PX` and the other
 /// `DEFAULT_*` constants), and a legacy [`RadarChart`](crate::radar::RadarChart)
 /// series reads an unset field from its chart style
 /// ([`Self::resolved_from`]).
@@ -96,13 +96,13 @@ impl RadarSeriesStyle {
 
 impl RadarSeriesStyle {
     /// The outline width when `line_width_px` is unset.
-    pub const DEFAULT_LINE_WIDTH_PX: f32 = 2.0;
+    pub(crate) const DEFAULT_LINE_WIDTH_PX: f32 = 2.0;
     /// The fill opacity when `fill_opacity` is unset.
     pub const DEFAULT_FILL_OPACITY: f32 = 0.25;
     /// The marker when `marker` is unset.
-    pub const DEFAULT_MARKER: RadarMarker = RadarMarker::Circle;
+    pub(crate) const DEFAULT_MARKER: RadarMarker = RadarMarker::Circle;
     /// The marker size when `marker_size_px` is unset.
-    pub const DEFAULT_MARKER_SIZE_PX: f32 = 7.0;
+    pub(crate) const DEFAULT_MARKER_SIZE_PX: f32 = 7.0;
 
     /// The outline width in logical pixels.
     pub fn line_width(&self) -> f32 {
@@ -190,13 +190,13 @@ pub struct RadarSeriesLabels {
 }
 
 /// The most characters of one radar value label.
-pub const MAX_RADAR_LABEL_CHARS: usize = 160;
+pub(crate) const MAX_RADAR_LABEL_CHARS: usize = 160;
 
 /// The baseline a radar fill reaches: a value below every radius axis, which
 /// the polar projection puts on the inner ring (the centre when
 /// `inner_radius_fraction` is zero). Finite in both lanes of its `(hi, lo)`
 /// pair, so the fill's sample check keeps it.
-pub const RADAR_FILL_BASELINE: f64 = -(f32::MAX as f64);
+pub(crate) const RADAR_FILL_BASELINE: f64 = -(f32::MAX as f64);
 
 /// The fields of a [`DataRenderType::Radar`] series.
 #[derive(Debug, Clone, PartialEq)]
@@ -225,7 +225,7 @@ impl RadarPolygonSeries {
     /// The polar line a radar series' outline and fill are drawn as: a
     /// solid, linearly interpolated line in the series colour at the
     /// outline width (transparent at width zero) whose fill reaches the
-    /// inner ring ([`RADAR_FILL_BASELINE`]) in the fill colour, or no fill
+    /// inner ring (`RADAR_FILL_BASELINE`) in the fill colour, or no fill
     /// when that colour is transparent. The renderer draws it closed.
     pub fn line_style(&self) -> DataLineStyleConfig {
         let width = self.style.line_width();
@@ -291,7 +291,7 @@ impl DataRenderType {
 /// angle axis: a colour with channels in `0..=1`, a valid style, label
 /// decimals `0..=6`, a one-line value suffix of at most 24 characters,
 /// `labels.text` empty or one one-line string of at most
-/// [`MAX_RADAR_LABEL_CHARS`] characters per category, and named category
+/// `MAX_RADAR_LABEL_CHARS` characters per category, and named category
 /// index and value columns.
 pub fn validate_radar_series(
     series: &SeriesConfig,
@@ -344,7 +344,7 @@ impl crate::config::Config {
     /// flat chart (no `view_3d`) whose x and y axes are linear, so the
     /// lattice is uniform on screen as it is in data. The coordinate
     /// columns' uniformity is the renderer's check, from their statistics.
-    pub fn validate_hexagonal_series(
+    pub(crate) fn validate_hexagonal_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
@@ -421,7 +421,7 @@ impl crate::config::Config {
     /// `view_3d`). Polar charts reject every field series (the renderer's
     /// rule), and a hexagonal lattice follows
     /// [`validate_hexagonal_series`](Self::validate_hexagonal_series).
-    pub fn validate_rgb_image_series(
+    pub(crate) fn validate_rgb_image_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
@@ -460,7 +460,7 @@ impl crate::config::Config {
         Ok(())
     }
 
-    pub fn validate_radar(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_radar(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let radars = || series.iter().filter(|s| s.render_type.radar().is_some());
         if radars().next().is_none() {

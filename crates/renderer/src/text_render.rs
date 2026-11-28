@@ -1385,7 +1385,7 @@ pub(crate) fn draw_rich_text_outline_at(
     origin: (f32, f32),
     policy: FontPolicy,
     pixel_scale: f32,
-    outline: model::sink::TextOutline,
+    outline: model::internal::sink::TextOutline,
 ) -> crate::Result<()> {
     let mut sink = OutlineCanvasSink(
         canvas,
@@ -1414,7 +1414,7 @@ pub(crate) fn draw_plain_text_outline_at(
     italic: bool,
     policy: FontPolicy,
     pixel_scale: f32,
-    outline: model::sink::TextOutline,
+    outline: model::internal::sink::TextOutline,
 ) -> crate::Result<()> {
     let mut sink = OutlineCanvasSink(
         canvas,

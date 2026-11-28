@@ -467,7 +467,7 @@ const AUTO_LAYOUT_PASSES: usize = 8;
 ///   second line does) plus a padding above and below it of 0.3 em of the
 ///   title's font size, at least the edge padding, rounded up to a whole
 ///   pixel. The placement centres the line in the band
-///   ([`chart_title_placement`]), so the first baseline sits that padding
+///   (`chart_title_placement`), so the first baseline sits that padding
 ///   and the ascent below the band's top, and titles of one font and size
 ///   share a baseline whatever their letters. A hidden or empty title gets
 ///   a band of 0, and the top axis band then holds the padding at the top

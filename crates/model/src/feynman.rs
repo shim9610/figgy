@@ -1070,7 +1070,7 @@ fn spread_coincident(
 
 impl FeynmanSeries {
     /// The rules a series is held to on its own; the chart's rules are
-    /// [`Config::validate_feynman`](crate::config::Config::validate_feynman)'s.
+    /// `Config::validate_feynman`'s.
     ///
     /// Ids are unique per list; every propagator names vertices of the
     /// series; positions are finite; bends lie in `-170..=170` degrees;
@@ -2773,7 +2773,7 @@ impl crate::config::Config {
     /// ([`FeynmanSeries::validate`]), reads no column (`x_column` and
     /// `y_column` empty) and is drawn on a rectangular chart with numeric
     /// x and y axes, not on polar, ternary, parallel or 3D axes.
-    pub fn validate_feynman(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_feynman(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
         for item in series {
             let Some(diagram) = item.render_type.feynman() else {
                 continue;

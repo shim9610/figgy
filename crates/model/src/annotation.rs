@@ -27,7 +27,7 @@ use crate::sink::{Border, DrawnPart, Parts, PlacedText, Sink, Slot, StrokeStyle,
 use crate::text::{MeasureText, RichText, TextExtents};
 
 /// The most items one annotation layer accepts.
-pub const MAX_ANNOTATIONS: usize = 1024;
+pub(crate) const MAX_ANNOTATIONS: usize = 1024;
 
 /// A document axis. `X` is horizontal on screen and `Y` vertical in every
 /// chart family: rectangular Cartesian charts map them to `bottom_x` /
@@ -939,10 +939,10 @@ pub struct AnnotationElement {
 }
 
 /// Gap between an arrow's shaft and its label, in em of the label's font.
-pub const ARROW_LABEL_GAP_EM: f32 = 0.5;
+pub(crate) const ARROW_LABEL_GAP_EM: f32 = 0.5;
 /// Inset of a reference-line label from the plot edge and the line, in em
 /// of the label's font.
-pub const LINE_LABEL_INSET_EM: f32 = 1.0 / 3.0;
+pub(crate) const LINE_LABEL_INSET_EM: f32 = 1.0 / 3.0;
 
 /// Screen-space geometry of one item under a layer state, shared by the
 /// hit bounds and the raster so they cannot disagree.
@@ -1205,7 +1205,7 @@ fn handle_square(center: [f32; 2]) -> RectF {
 
 /// The label of a reference line: inset by `inset` from the line's top
 /// (vertical) or left (horizontal) end, on the line's right or upper side.
-pub fn line_label_rect(a: [f32; 2], b: [f32; 2], size: [f32; 2], inset: f32) -> RectF {
+pub(crate) fn line_label_rect(a: [f32; 2], b: [f32; 2], size: [f32; 2], inset: f32) -> RectF {
     if a[0] == b[0] {
         RectF {
             x: a[0] + inset,
@@ -1225,7 +1225,7 @@ pub fn line_label_rect(a: [f32; 2], b: [f32; 2], size: [f32; 2], inset: f32) -> 
 
 /// The label of an arrow: centred on the shaft's midpoint, pushed off the
 /// shaft towards the top of the screen by `gap`.
-pub fn arrow_label_rect(from: [f32; 2], to: [f32; 2], size: [f32; 2], gap: f32) -> RectF {
+pub(crate) fn arrow_label_rect(from: [f32; 2], to: [f32; 2], size: [f32; 2], gap: f32) -> RectF {
     let mid = [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5];
     let d = [to[0] - from[0], to[1] - from[1]];
     let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
@@ -1369,7 +1369,7 @@ fn shape_geometry(points: Vec<[f32; 2]>, plot: RectF) -> Option<AnnotationGeomet
 
 /// `points` clipped to `rect` (Sutherland–Hodgman against its four edges),
 /// consecutive duplicates dropped. A polygon entirely outside is empty.
-pub fn clip_polygon(points: Vec<[f32; 2]>, rect: RectF) -> Vec<[f32; 2]> {
+pub(crate) fn clip_polygon(points: Vec<[f32; 2]>, rect: RectF) -> Vec<[f32; 2]> {
     let (x0, y0) = (rect.x, rect.y);
     let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
     // Each edge as (inside test, intersection with the edge line).
@@ -1441,7 +1441,7 @@ fn cross_y(a: [f32; 2], b: [f32; 2], v: f32) -> [f32; 2] {
 
 /// The signed area of a closed polygon (the shoelace sum), positive when
 /// its vertices turn clockwise on screen (y down).
-pub fn polygon_area(points: &[[f32; 2]]) -> f32 {
+pub(crate) fn polygon_area(points: &[[f32; 2]]) -> f32 {
     let mut twice = 0.0;
     for i in 0..points.len() {
         let (a, b) = (points[i], points[(i + 1) % points.len()]);
