@@ -30,7 +30,7 @@ impl FiggyChart {
             .iter()
             .find(|series| series.series_id == reference.series_id())
             .cloned()
-            .ok_or_else(|| js_err("selected series no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected series no longer exists"))?;
         let mut result = serde_json::json!({"identity": reference, "series_id": series.series_id});
         match &reference {
             // An energy-level series is DataLess (#321): its pick names a
@@ -174,7 +174,7 @@ impl FiggyChart {
         let level = records
             .levels
             .get(*bin_index)
-            .ok_or_else(|| js_err("selected level no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected level no longer exists"))?;
         result["index"] = serde_json::json!(bin_index);
         result["part"] = serde_json::json!("level");
         result["id"] = serde_json::json!(level.id);
@@ -192,7 +192,7 @@ impl FiggyChart {
         let transition = records
             .transitions
             .get(*point_index)
-            .ok_or_else(|| js_err("selected transition no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected transition no longer exists"))?;
         result["index"] = serde_json::json!(point_index);
         result["part"] = serde_json::json!("transition");
         result["id"] = serde_json::json!(transition.id);
@@ -227,7 +227,10 @@ impl FiggyChart {
             .box_plot()
             .and_then(|b| b.points.as_ref())
         else {
-            return Err(js_err("internal: the guard matched a box plot with points"));
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a box plot with points",
+            ));
         };
         let samples = [
             (points.positions.clone(), *point_index),
@@ -361,7 +364,7 @@ impl FiggyChart {
                 .categories
                 .as_deref()
                 .and_then(|categories| categories.get(*point_index))
-                .ok_or_else(|| js_err("selected category no longer exists"))?;
+                .ok_or_else(|| web_error("stale", "selected category no longer exists"))?;
             result["category_id"] = serde_json::json!(category.id);
             result["category_label"] = serde_json::json!(category.label);
         }
@@ -456,7 +459,7 @@ impl FiggyChart {
         let category = categories
             .as_deref()
             .and_then(|categories| categories.get(*bin_index))
-            .ok_or_else(|| js_err("selected category no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected category no longer exists"))?;
         result["category_id"] = serde_json::json!(category.id);
         result["category_label"] = serde_json::json!(category.label);
         let (_, record_id) = series.box_plot_columns();
@@ -466,11 +469,10 @@ impl FiggyChart {
         let mut samples: [(String, usize); renderer::MAX_RECORD_FIELDS] = Default::default();
         let mut count = 0;
         if !record_id.is_empty() {
-            let record = self
-                .renderer
-                .pool()
-                .record(record_id)
-                .ok_or_else(|| js_err("the selected box's record no longer exists"))?;
+            let record =
+                self.renderer.pool().record(record_id).ok_or_else(|| {
+                    web_error("stale", "the selected box's record no longer exists")
+                })?;
             for (k, (name, _)) in renderer::BOX_PLOT_RECORD.iter().enumerate() {
                 if let Some(member) = record.slot().fields[k].as_ref() {
                     names[count] = name;
@@ -497,7 +499,10 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         use renderer::data_config::RangeColor;
         let Some(bars) = series.render_type.range_bars() else {
-            return Err(js_err("internal: the guard matched a range bar series"));
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a range bar series",
+            ));
         };
         let colour = match &bars.color_by {
             RangeColor::Single => None,
@@ -608,7 +613,7 @@ impl FiggyChart {
         let category = categories
             .as_deref()
             .and_then(|categories| categories.get(*bin_index))
-            .ok_or_else(|| js_err("selected category no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected category no longer exists"))?;
         result["category_id"] = serde_json::json!(category.id);
         result["category_label"] = serde_json::json!(category.label);
         let (_, values) = series.category_bar_columns(groups.direction);
@@ -631,7 +636,10 @@ impl FiggyChart {
         let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar }) =
             &series.render_type
         else {
-            return Err(js_err("selected series is not a histogram"));
+            return Err(web_error(
+                "wrong_kind",
+                "selected series is not a histogram",
+            ));
         };
         let (edges, heights) = match bar.orientation {
             renderer::data_config::BarOrientation::Vertical => (&series.x_column, &series.y_column),
@@ -674,7 +682,7 @@ impl FiggyChart {
             DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
             rt => match vector_columns(rt) {
                 Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
-                _ => return Err(js_err("selected series is not a grid")),
+                _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
             },
         };
         let across_x = matches!(matrix.orientation, MatrixOrientation::ColumnsAreY);
@@ -684,7 +692,7 @@ impl FiggyChart {
             grid.columns
                 .get(column_index)
                 .cloned()
-                .ok_or_else(|| js_err("selected cell no longer exists"))
+                .ok_or_else(|| web_error("stale", "selected cell no longer exists"))
         };
         let mut samples = vec![
             (series.x_column.clone(), *x_index),
@@ -773,7 +781,8 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         use renderer::energy_levels::LabelPart;
         let levels = self.energy_records(&series)?;
-        let part = part.ok_or_else(|| js_err("an energy-level label names its part"))?;
+        let part =
+            part.ok_or_else(|| web_error("internal", "an energy-level label names its part"))?;
         let index = *category_index;
         let (id, label) = match part {
             LabelPart::Level => levels.levels.get(index).map(|r| (&r.id, &r.label)),
@@ -781,10 +790,10 @@ impl FiggyChart {
             LabelPart::Limit => levels.limits.get(index).map(|r| (&r.id, &r.label)),
             LabelPart::Band => levels.bands.get(index).map(|r| (&r.id, &r.label)),
         }
-        .ok_or_else(|| js_err("selected label no longer exists"))?;
+        .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
         let offset = levels
             .label_offset(part, index)
-            .ok_or_else(|| js_err("selected label no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
         result["index"] = serde_json::json!(index);
         result["part"] = serde_json::to_value(part).map_err(js_err)?;
         result["id"] = serde_json::json!(id);
@@ -841,11 +850,11 @@ impl FiggyChart {
         let category = categories
             .as_deref()
             .and_then(|categories| categories.get(*category_index))
-            .ok_or_else(|| js_err("selected category no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected category no longer exists"))?;
         let text = series
             .value_label_text()
             .and_then(|text| text.get(*category_index))
-            .ok_or_else(|| js_err("selected label no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
         result["index"] = serde_json::json!(category_index);
         result["category_id"] = serde_json::json!(category.id);
         result["category_label"] = serde_json::json!(category.label);
@@ -867,11 +876,11 @@ impl FiggyChart {
         let diagram = series
             .render_type
             .feynman()
-            .ok_or_else(|| js_err("selected series is not a Feynman diagram"))?;
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
         let vertex = diagram
             .vertices
             .get(*vertex_index)
-            .ok_or_else(|| js_err("selected vertex no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected vertex no longer exists"))?;
         // The wrapper commits every layout on registration, so this
         // reads `at` without allocating; a host-built document
         // without it lays the diagram out once.
@@ -896,11 +905,11 @@ impl FiggyChart {
         let diagram = series
             .render_type
             .feynman()
-            .ok_or_else(|| js_err("selected series is not a Feynman diagram"))?;
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
         let propagator = diagram
             .propagators
             .get(*propagator_index)
-            .ok_or_else(|| js_err("selected propagator no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected propagator no longer exists"))?;
         result["index"] = serde_json::json!(propagator_index);
         result["id"] = serde_json::json!(propagator.id);
         result["from"] = serde_json::json!(propagator.from);
@@ -920,10 +929,10 @@ impl FiggyChart {
         let diagram = series
             .render_type
             .feynman()
-            .ok_or_else(|| js_err("selected series is not a Feynman diagram"))?;
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
         let offset = diagram
             .label_offset(*part, *index)
-            .ok_or_else(|| js_err("selected label no longer exists"))?;
+            .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
         result["index"] = serde_json::json!(index);
         result["part"] = serde_json::to_value(part).map_err(js_err)?;
         result["offset"] = serde_json::json!(offset);
@@ -939,16 +948,16 @@ impl FiggyChart {
         let mesh = series
             .render_type
             .tri_mesh()
-            .ok_or_else(|| js_err("selected series is not a triangle mesh"))?;
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a triangle mesh"))?;
         let member = self
             .renderer
             .pool()
             .triangles(&mesh.triangles)
             .map(|triangles| triangles.slot().indices.clone())
-            .ok_or_else(|| js_err("selected triangles no longer exist"))?;
+            .ok_or_else(|| web_error("stale", "selected triangles no longer exist"))?;
         let first = triangle_index
             .checked_mul(3)
-            .ok_or_else(|| js_err("selected triangle is outside the mesh"))?;
+            .ok_or_else(|| web_error("stale", "selected triangle is outside the mesh"))?;
         let corners = self
             .read_selection_indices(&[
                 (member.clone(), first),

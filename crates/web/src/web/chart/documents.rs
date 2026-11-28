@@ -463,15 +463,11 @@ pub(in crate::web) fn document_stage_error(family: &str, stage: &str, error: JsV
         }
         Err(_) => js_sys::Error::new(&message),
     };
-    match js_sys::Reflect::set(
-        object.as_ref(),
-        &JsValue::from_str("stage"),
-        &JsValue::from_str(stage),
-    ) {
-        Ok(true) => object.into(),
-        // The message names the stage either way.
-        Ok(false) | Err(_) => JsValue::from_str(&message),
-    }
+    with_stage_fields(
+        object,
+        "document_failed",
+        [("stage", JsValue::from_str(stage))],
+    )
 }
 
 /// The legacy document of a `set_*_document` call and its loss policy
@@ -619,7 +615,7 @@ impl FiggyChart {
             .map_err(|e| validate(js_err(e)))?;
         for upload in uploads {
             if let Some(conflict) = self.document_id_conflict(&upload.column, &upload.values) {
-                return Err(validate(js_err(conflict)));
+                return Err(validate(web_error("duplicate_id", conflict)));
             }
         }
         // The previous document's columns the new one does not reuse: every
@@ -673,17 +669,18 @@ impl FiggyChart {
             .map_err(|e| validate(js_err(e)))?;
         for upload in uploads {
             adapters.push(match &upload.values {
-                UploadValues::BoxRecord(_) => DocumentAdapters::Record(
-                    upload
-                        .values
-                        .box_fields()
-                        .ok_or_else(|| validate(js_err("a box plot record upload has fields")))?,
-                ),
+                UploadValues::BoxRecord(_) => {
+                    DocumentAdapters::Record(upload.values.box_fields().ok_or_else(|| {
+                        validate(web_error("internal", "a box plot record upload has fields"))
+                    })?)
+                }
                 UploadValues::BoxOutliers(_) => {
-                    let (values, offsets) = upload
-                        .values
-                        .box_outliers()
-                        .ok_or_else(|| validate(js_err("a box plot outlier upload has values")))?;
+                    let (values, offsets) = upload.values.box_outliers().ok_or_else(|| {
+                        validate(web_error(
+                            "internal",
+                            "a box plot outlier upload has values",
+                        ))
+                    })?;
                     DocumentAdapters::Outliers([values, offsets])
                 }
                 _ => DocumentAdapters::Column,
@@ -720,9 +717,9 @@ impl FiggyChart {
                 DocumentAdapters::Column => BatchSource::Column(&upload.values),
                 DocumentAdapters::Record(_) => BatchSource::Record(renderer::RecordSource {
                     schema: renderer::BOX_PLOT_RECORD,
-                    fields: records
-                        .next()
-                        .ok_or_else(|| validate(js_err("a box plot record has its fields")))?,
+                    fields: records.next().ok_or_else(|| {
+                        validate(web_error("internal", "a box plot record has its fields"))
+                    })?,
                 }),
                 DocumentAdapters::Outliers([values, offsets]) => {
                     BatchSource::Ragged(renderer::RaggedSource { values, offsets })
@@ -785,14 +782,17 @@ impl FiggyChart {
         // wrote. Such a failure is reported as an internal error, not as a
         // stage: the new document is shown by then.
         let internal = |what: &str, error: JsValue| {
-            js_err(format!(
-                "internal error after the {family} document was committed: {what}: {}",
-                error
-                    .dyn_ref::<js_sys::Error>()
-                    .map(|error| String::from(error.message()))
-                    .or_else(|| error.as_string())
-                    .unwrap_or_default()
-            ))
+            web_error(
+                "internal",
+                format!(
+                    "internal error after the {family} document was committed: {what}: {}",
+                    error
+                        .dyn_ref::<js_sys::Error>()
+                        .map(|error| String::from(error.message()))
+                        .or_else(|| error.as_string())
+                        .unwrap_or_default()
+                ),
+            )
         };
         // A monotonic document shown instead of the general chart ends: the
         // document replaces what the chart shows (#271).

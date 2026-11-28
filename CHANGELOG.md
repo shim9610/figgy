@@ -54,6 +54,31 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 `color` and the transition arrows' `color_by_wavelength` and
 `label_knockout`) are additive.
 
+- **Frame boundary: a frame guard, and a missed boundary no longer leaks**
+  ([#494](https://github.com/shim9610/figgy/issues/494)).
+  - `Renderer::begin_frame()` returns a `FrameGuard` that derefs to the
+    renderer for `prepare*` and `paint_prepared` and ends the frame when
+    dropped, as `end_gpu_frame` does. Inside it, `prepare*` retires nothing.
+  - A `prepare`, `prepare_registered` or `prepare_monotonic` outside a frame
+    first retires the batch earlier calls left. A host that never ends a
+    frame keeps about one frame of retired resources: over 200 paced frames
+    that each redraw a raster, the retired bytes stay at about one raster
+    (1.7 MB on lavapipe), where they grew by every frame (over 300 MB).
+  - `end_gpu_frame` stays as the explicit boundary, idempotent and no
+    longer needed to avoid the leak.
+  - `Renderer::frame_held_prepares()` reports how many prepares inside the
+    open frame found retired resources still waiting, so a guard kept open
+    across frames shows as a growing count. Every boundary resets it; it
+    refuses nothing.
+  - The egui examples built on `Renderer` prepare each panel inside a frame
+    guard instead of calling `end_gpu_frame` at the first prepare of an egui
+    frame.
+  - Migration: nothing is required. A host that already calls
+    `end_gpu_frame` after its submit keeps working. A host that records one
+    panel's token and prepares the next panel before submitting, without a
+    guard, keeps each token alive until the submit or opens a guard for the
+    whole frame.
+
 - **Host wrapper fixes from the pre-release sweep**
   ([#469](https://github.com/shim9610/figgy/issues/469), items 4–7 and
   9–13).
@@ -75,8 +100,8 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     `apply_custom_theme_to` keep a `Fixed` layout, as every other chart
     edit does; a `Fitted` layout is still fitted.
   - Every egui example built on `Renderer` (`egui_embed`, `ssot_lab`,
-    `streaming_capacity_demo`, `constellation_lab`) calls `end_gpu_frame`
-    once per frame, so the bytes a redraw retires are released;
+    `streaming_capacity_demo`, `constellation_lab`) ends each frame (now
+    with a frame guard, #494), so the bytes a redraw retires are released;
     `radial_editor` already ended its frames with
     `RadialRenderer::end_frame`.
   - `winit_simple` handles each acquire failure and recovers its renderer
@@ -2651,6 +2676,8 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 
 ### Renderer (`figgy-renderer` 0.19.0)
 
+- **Energy-level series fit their value axis** ([#500](https://github.com/shim9610/figgy/issues/500)). An energy-level series reads no column, and every fit skipped it, so `fit_config`, `fit_y_axes_config`, `fit_config_scoped`, `Chart::auto_fit_layer_union` and the whole-chart auto-fit (`begin_auto_fit_all` / `commit_auto_fit_all`, the browser's `auto_fit_all`) left its Y range as it was. They now fit the axis to the energies of the levels the series draws, read from its SSOT (rule 1, a display parameter, as a Feynman diagram fits its vertices): its own records or its `source`'s, in its view (`show`), in a column on its panel's categories, so an inset fits its window's components. Ionization limits do not widen the fit, as reference lines do not; the categorical X axis and a configured break are kept. `fit_ranges`, the registration fit, keeps the energy range the host chose (and derived its break from), so the level-slot fit (#357) still holds on a second fit. No API or wire change.
+  Tests: `tests/energy_levels_render.rs` (`every_fit_covers_the_drawn_levels_and_keeps_the_break`: the He I scene from a −100..100 range through every fit path, with the break kept and a 1x/2x export; `an_inset_fit_covers_only_its_window`), and `crates/web/tests/auto_fit_all_browser.rs` (`energy_levels_fit_their_drawn_levels_and_keep_the_break`: `fit_config`, `fit_y_axes_config` and `auto_fit_all` in Chromium).
 - **A registered chart's view reports mismatched legend symbols** ([#483](https://github.com/shim9610/figgy/issues/483)). `RenderWarning` gains `LegendSymbolMismatch { layer, entry, series_id, reason }`, from `Config::legend_warnings` of the chart's config and series. It is derived when `prepare_registered` redraws a registered chart's view (a config or series edit does) and listed after the tick and annotation warnings in `ChartView::render_warnings`. A view of a held `Chart` has no series and never reports it; such a host calls `Config::legend_warnings`. `LegendMismatch` is re-exported at the crate root. Drawing, picks and exports are unchanged.
   - **Migration:** an exhaustive match on `RenderWarning` outside the crate already needs a wildcard arm (`non_exhaustive`); nothing else.
   Tests: `tests/legend_warnings.rs` (a recoloured symbol, a removed series and a fixed legend on a registered chart; no warning on a held chart's view; 600 entries and series).
@@ -4217,6 +4244,15 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 
 ### Browser product (`figgy` 0.16.0)
 
+- **Web API overhaul, part 1** ([#499](https://github.com/shim9610/figgy/issues/499), items 1, 3, 4 and 5; part of [#495](https://github.com/shim9610/figgy/issues/495)).
+  - Every value `FiggyChart`, `FiggyBoundedChart`, the column upload handles, the free functions and `<figgy-chart>` throw or reject with is an `Error` with a stable snake_case `code`. A rule refusal's code is its `RuleKind::code` variant name in snake case (`AxisBoundsOrder` is `axis_bounds_order`), on a thrown `Error` and in a `validate_config` report alike; JSON that does not parse is `json`; the wrapper's own checks name the kind of refusal (`invalid_argument`, `not_found`, `stale`, `wrong_kind`, `internal`, ...); renderer errors take a code per `FiggyError` variant. [WASM.md](crates/renderer/WASM.md#error-codes) lists them. Extra error fields are snake_case.
+    - **Migration:** a host that read a thrown string (`typeof error === "string"`, `String(error)`) reads `error.message` and branches on `error.code`. A host that compared a rule's code with its Rust name compares the snake_case form: `error.code === "AxisBoundsOrder"` → `error.code === "axis_bounds_order"`, `"MonotonicGeneralChart"` → `"monotonic_general_chart"`, and the same for `validate_config`'s `errors[i].code`. The byte fields of a memory refusal are renamed: `requestedBytes` → `requested_bytes`, `limitBytes` → `limit_bytes`, `largestFreeBytes` → `largest_free_bytes`, `totalFreeBytes` → `total_free_bytes`; a column transaction error's `requested` / `limit` are gone (read `requested_bytes` / `limit_bytes`). An annotation refusal's `rule` field is the rule's snake_case code. `<figgy-chart>`'s own errors carry `busy`, `not_ready` and the other codes, and a cancelled operation rejects with an `Error` whose `name` is `"AbortError"` and `code` `"aborted"` instead of a `DOMException` (`error.name === "AbortError"` still holds).
+  - `<figgy-chart>` takes and returns objects. Every config, series, annotation, document, option, layer, scope and picked-data argument is a plain value, and JSON text is refused with `code` `invalid_argument`; every result the kernel hands back as JSON text comes back parsed. The raw `FiggyChart` keeps its JSON text.
+    - **Migration:** `element.set_config(JSON.stringify(config))` → `element.set_config(config)`, `JSON.parse(element.get_config())` → `element.get_config()`, and the same for `set_series` / `get_series`, `set_picked_data`, `set_colorbar_axis`, `set_active_layer`, `set_monotonic_document` (which accepted both), `fit_config` / `fit_y_axes_config` / `fit_config_scoped`, `inspect_streaming_capabilities`, `inspect_document_layout`, `annotation_preview`, `convert_annotation_anchor` and a column transaction's `set_state`. `panel_at`, `data_area_rect`, `legend_entry`, `render_warnings` and `await selection_details()` return objects: drop the `JSON.parse`.
+  - `<figgy-chart>` forwards what hosts reached through `element.kernel`, through its busy gate and mutation path: the annotation layer (`annotations`, `add_annotation`, `set_annotation`, `remove_annotation`, `drag_annotation`, `hit_annotation`, `annotation_handle`, `annotation_vertex`, `add_corner_note`, `select_annotation`, `selected_annotation`, `set_annotations_visible`, `annotation_warnings`, `pointer_to_anchor`), `set_categorical_document` / `set_boxplot_document` / `set_radar_document`, `register_record` / `register_ragged` / `register_triangles` / `remove_triangles`, `set_snap_modifier`, `decoration_bounds`, `auto_fit_subplot`, `zoom_view`, `press_feynman`, `press_range_link`, `press_energy_label` and `set_link_exit_offset`. The element holds the snap modifier while Alt (Option) is down on a pointer event; `set_snap_modifier(true)` holds it regardless of the key until the host passes `false`.
+    - **Migration:** `element.kernel.add_annotation(JSON.stringify(item))` → `element.add_annotation(item)`, `JSON.parse(element.kernel.set_radar_document(JSON.stringify(doc)))` → `element.set_radar_document(doc)`, and likewise for the other calls. A host that called `element.kernel.set_snap_modifier(event.altKey)` from its pointer handlers drops the call.
+  - The streaming protocol between `figgy-chart.js` and the kernel is internal. Its 22 kernel methods have underscore-prefixed JS names (`request_auto_streaming_chart` → `_request_auto_streaming_chart`, `auto_stream_chart_step`, `request_resident_stream_handoff`, `auto_stream_chart_request_ranges`, `auto_stream_chart_submit_ranges`, `begin_streaming`, `stream_step`, `cancel_streaming`, `cancel_streaming_and_wait`, the selection and operation range calls, the chunk budgets, `streaming_gpu_ready`, `request_stream_auto_fit`, `begin_stream_export` and `finish_stream_export`), and the element no longer exposes `request_auto_streaming_chart`, `auto_stream_chart_step`, `request_resident_stream_handoff`, `auto_stream_chart_request_ranges`, `auto_stream_chart_submit_ranges`, `begin_streaming`, `stream_step` or `cancel_streaming`. Streaming behaves as before. The never-read `pending_latest` getters of the streaming step and request results are removed. `load_demo` and `wait_submitted_work` are built only with the new `debug-api` feature, and the element no longer has `load_demo`.
+    - **Migration:** stream with `render_chart` / `render_streaming_chart`. A raw `FiggyChart` host that drove the protocol itself calls the underscore names, which may change without notice. Build with `wasm-pack build crates/web -- --features debug-api` for `load_demo` and `wait_submitted_work`.
 - **`render_warnings()` reports mismatched legend symbols** ([#483](https://github.com/shim9610/figgy/issues/483)): `{ kind: "LegendSymbolMismatch", legend, entry, series_id, reason, message }`, with `legend` the legend's `Config` path (`"legend"`, `"overlays[0].legend"`, `"subplots[1].config.legend"`) and `reason` one of `UnknownSeries`, `ColorDiffers` and `MarkDiffers`. Tests: `render_warnings_are_structured` (`src/lib.rs`).
 - **Web wrapper fixes before the release** ([#468](https://github.com/shim9610/figgy/issues/468)).
   - `remove_column` edits the chart the kernel shows. On a monotonic chart it used to write the monotonic document onto the hidden general chart; now the monotonic chart's document loses the legend rows of the removed series through its editor, and the general chart keeps its own document, its legend following its own cascade. `load_demo` refuses a monotonic chart (call `clear_monotonic_document` first).

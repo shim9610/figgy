@@ -25,6 +25,7 @@ pub(super) use pipeline_kinds::*;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
 pub(super) use prewarm::*;
+pub use target::FrameGuard;
 pub(super) use target::*;
 pub(super) use target_pipelines::*;
 

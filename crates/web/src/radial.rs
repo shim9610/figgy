@@ -7,7 +7,7 @@
 //! through `FiggyChart::set_categorical_document`,
 //! `FiggyChart::set_boxplot_document` and `FiggyChart::set_radar_document`,
 //! and their family names are errors naming those methods.
-use crate::web::convert::js_err;
+use crate::web::convert::{js_err, web_error};
 use renderer::{
     AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RendererDevice,
     radial::*,
@@ -55,16 +55,20 @@ fn parse_chart(family: &str, value: &str) -> Result<RadialChart, JsValue> {
             chart.regenerate_labels();
             Ok(chart)
         }
-        "categorical" => Err(js_err(
+        "categorical" => Err(web_error(
+            "wrong_family",
             "categorical bar charts are Cartesian charts: open the document with FiggyChart.set_categorical_document",
         )),
-        "boxplot" => Err(js_err(
+        "boxplot" => Err(web_error(
+            "wrong_family",
             "box plots are Cartesian charts: open the document with FiggyChart.set_boxplot_document",
         )),
-        "radar" => Err(js_err(
+        "radar" => Err(web_error(
+            "wrong_family",
             "radar charts are polar charts: open the document with FiggyChart.set_radar_document",
         )),
-        _ => Err(js_err(
+        _ => Err(web_error(
+            "wrong_family",
             "unknown chart family: FiggyBoundedChart opens \"radial\" documents",
         )),
     }
@@ -72,7 +76,8 @@ fn parse_chart(family: &str, value: &str) -> Result<RadialChart, JsValue> {
 /// Validate a radial document for a logical canvas of `size`.
 fn validate(chart: &RadialChart, size: (u32, u32)) -> Result<(), JsValue> {
     if size.0 < 160 || size.1 < 160 {
-        return Err(js_err(
+        return Err(web_error(
+            "invalid_chart_area",
             "radial chart canvas must be at least 160x160 pixels",
         ));
     }
@@ -318,7 +323,12 @@ impl FiggyRadialChart {
                     .configure(self.gpu.device(), &self.surface_config);
                 return Ok(());
             }
-            e => return Err(js_err(format!("surface acquisition: {e:?}"))),
+            e => {
+                return Err(web_error(
+                    "surface_acquire_failed",
+                    format!("surface acquisition: {e:?}"),
+                ));
+            }
         };
         let view = surface.texture.create_view(&Default::default());
         let mut encoder = self
@@ -356,7 +366,7 @@ impl FiggyRadialChart {
         self.frame()?;
         renderer::init::wait_browser_submitted_work(self.gpu.queue())
             .await
-            .map_err(js_err)
+            .map_err(|error| web_error("gpu_wait", error))
     }
 
     pub async fn export_png(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
@@ -486,7 +496,7 @@ impl FiggyRadialChart {
                             .find(|(_, id)| id.element_id() == name)
                             .map(|(_, id)| id)
                     })
-                    .ok_or_else(|| js_err("unknown decoration"))?,
+                    .ok_or_else(|| web_error("not_found", "unknown decoration"))?,
             ),
             None => None,
         };
@@ -511,7 +521,8 @@ impl FiggyRadialChart {
     /// position of its own, not an offset), throw.
     pub fn reset_decoration_position(&mut self, id: &str) -> Result<bool, JsValue> {
         if self.drawn_annotation(id).is_some() {
-            return Err(js_err(
+            return Err(web_error(
+                "wrong_kind",
                 "an annotation has no decoration offset: move it with drag_annotation",
             ));
         }
@@ -520,7 +531,7 @@ impl FiggyRadialChart {
             .decoration_ids(&self.chart)
             .find(|(_, key)| key.element_id() == id)
             .map(|(_, key)| key)
-            .ok_or_else(|| js_err("unknown decoration"))?;
+            .ok_or_else(|| web_error("not_found", "unknown decoration"))?;
         let mut next = self.chart.clone();
         next.decorations.reset(&key);
         if next == self.chart {
@@ -563,7 +574,7 @@ impl FiggyRadialChart {
         handle: Option<String>,
     ) -> Result<bool, JsValue> {
         if !dx.is_finite() || !dy.is_finite() {
-            return Err(js_err("drag must be finite"));
+            return Err(web_error("invalid_argument", "drag must be finite"));
         }
         if let Some(index) = self.drawn_annotation(target) {
             return self.drag_annotation(index as u32, dx, dy, handle);
@@ -573,13 +584,13 @@ impl FiggyRadialChart {
             .frame
             .decorations()
             .find(target)
-            .ok_or_else(|| js_err("unknown decoration"))?;
+            .ok_or_else(|| web_error("not_found", "unknown decoration"))?;
         let handle = handle
             .map(|name| {
                 [N, S, W, E, NW, NE, SW, SE]
                     .into_iter()
                     .find(|h| format!("{h:?}") == name)
-                    .ok_or_else(|| js_err("unknown resize handle"))
+                    .ok_or_else(|| web_error("invalid_argument", "unknown resize handle"))
             })
             .transpose()?;
         // The radial decorations edit the chart they are placed from.
@@ -738,7 +749,7 @@ impl FiggyRadialChart {
         self.annotations
             .annotations()
             .find(index)
-            .ok_or_else(|| js_err("annotation is not drawn in the current frame"))
+            .ok_or_else(|| web_error("stale", "annotation is not drawn in the current frame"))
     }
 
     // Annotation layer. Coordinates are document logical pixels like the
@@ -790,7 +801,7 @@ impl FiggyRadialChart {
             Some(i) if (i as usize) < self.chart.annotations.items.len() => {
                 Some(DecorationId::Annotation(i as usize))
             }
-            Some(_) => return Err(js_err("unknown annotation")),
+            Some(_) => return Err(web_error("not_found", "unknown annotation")),
             None => None,
         };
         let mut next = self.chart.clone();
@@ -825,7 +836,7 @@ impl FiggyRadialChart {
     /// no annotation or more than one has it, or `id` is empty.
     pub fn select_annotation_by_id(&mut self, id: &str) -> Result<(), JsValue> {
         let index = crate::annotation_index_of(&self.chart.annotations.items, id)?
-            .ok_or_else(|| js_err(format!("no annotation has the id {id:?}")))?;
+            .ok_or_else(|| web_error("not_found", format!("no annotation has the id {id:?}")))?;
         self.select_annotation(Some(index))
     }
     /// The compass name of the annotation's live handle under a point.
@@ -861,7 +872,7 @@ impl FiggyRadialChart {
         handle: Option<String>,
     ) -> Result<bool, JsValue> {
         if !dx.is_finite() || !dy.is_finite() {
-            return Err(js_err("drag must be finite"));
+            return Err(web_error("invalid_argument", "drag must be finite"));
         }
         use renderer::resize::ResizeHandle::*;
         let id = self.annotation_hit_id(index as usize)?;
@@ -874,7 +885,7 @@ impl FiggyRadialChart {
                 let h = [N, S, W, E, NW, NE, SW, SE]
                     .into_iter()
                     .find(|h| format!("{h:?}") == name)
-                    .ok_or_else(|| js_err("unknown resize handle"))?;
+                    .ok_or_else(|| web_error("invalid_argument", "unknown resize handle"))?;
                 map.resize_by(&mut next.annotations, id, h, dx, dy)
             } else {
                 // Snapped inside a gesture (`begin_drag`, #440): a text box
@@ -907,7 +918,7 @@ impl FiggyRadialChart {
         let text: renderer::text::RichText = serde_json::from_str(text).map_err(js_err)?;
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
-                .map_err(|_| js_err("unknown note corner"))?;
+                .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
         let mut next = self.chart.clone();
         let index = next.annotations.add_corner_note(text, corner);
         self.adopt(next)?;
@@ -921,7 +932,7 @@ impl FiggyRadialChart {
             .annotations
             .items
             .get_mut(index as usize)
-            .ok_or_else(|| js_err("unknown annotation"))?;
+            .ok_or_else(|| web_error("not_found", "unknown annotation"))?;
         *slot = item;
         self.adopt(next)
     }
@@ -931,7 +942,7 @@ impl FiggyRadialChart {
         let index = index as usize;
         let mut next = self.chart.clone();
         if index >= next.annotations.items.len() {
-            return Err(js_err("unknown annotation"));
+            return Err(web_error("not_found", "unknown annotation"));
         }
         next.annotations.items.remove(index);
         next.decorations.selected = match next.decorations.selected.take() {
@@ -958,7 +969,12 @@ impl FiggyRadialChart {
         let kind = match kind {
             "Data" => renderer::AnchorKind::Data,
             "Ratio" => renderer::AnchorKind::Ratio,
-            _ => return Err(js_err("anchor kind must be \"Data\" or \"Ratio\"")),
+            _ => {
+                return Err(web_error(
+                    "invalid_argument",
+                    "anchor kind must be \"Data\" or \"Ratio\"",
+                ));
+            }
         };
         use renderer::AnnotationSpace;
         let anchor = self

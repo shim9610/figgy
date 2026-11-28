@@ -20,7 +20,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 const COLOR: &str = r#"{"r": 0.25, "g": 0.5, "b": 0.75, "a": 1.0}"#;
 
-/// The `code` of a thrown `Error`, `None` for a thrown string.
+/// The `code` of a thrown `Error`, `None` for anything else.
 fn code(error: &JsValue) -> Option<String> {
     let error = error.dyn_ref::<js_sys::Error>()?;
     js_sys::Reflect::get(error, &JsValue::from_str("code"))
@@ -64,7 +64,7 @@ fn validate_config_returns_the_refused_field_without_throwing() {
     assert_eq!(report["valid"], false);
     assert_eq!(report["errors"][0]["stage"], "chart");
     assert_eq!(report["errors"][0]["path"], "bottom_x");
-    assert_eq!(report["errors"][0]["code"], "AxisBoundsOrder");
+    assert_eq!(report["errors"][0]["code"], "axis_bounds_order");
 
     let config = default_config().unwrap();
     let series = serde_json::to_string(&[
@@ -74,7 +74,7 @@ fn validate_config_returns_the_refused_field_without_throwing() {
     .unwrap();
     let report = json(&validate_config(&config, Some(series)).unwrap());
     assert_eq!(report["errors"][0]["stage"], "series");
-    assert_eq!(report["errors"][0]["code"], "SeriesIdEmpty");
+    assert_eq!(report["errors"][0]["code"], "series_id_empty");
     assert_eq!(report["errors"][0]["path"], "series[1]");
 
     let report = json(&validate_config("{", None).unwrap());
@@ -98,10 +98,12 @@ fn normalize_config_keeps_every_bit_and_throws_on_bad_json() {
     assert_eq!(back.left_y.max.to_bits(), 2.0_f64.sqrt().to_bits());
 
     let error = normalize_config("not json").unwrap_err();
-    assert!(
-        error.as_string().is_some(),
-        "a JSON error throws its message"
+    assert_eq!(
+        code(&error).as_deref(),
+        Some("json"),
+        "a JSON error throws an Error with code json"
     );
+    assert!(error.as_string().is_none(), "nothing throws a bare string");
     // A non-finite number is `null` in JSON, which an f64 field refuses.
     let mut value = serde_json::to_value(&config).unwrap();
     value["left_y"]["max"] = serde_json::Value::Null;
@@ -146,13 +148,13 @@ fn a_categorical_document_converts_with_its_notes() {
     );
 
     // A document rule throws an `Error` with the rule's code; text that
-    // does not parse as a document throws its message.
+    // does not parse as a document throws an `Error` with code `json`.
     let refused = document.replace("\"hovered\"", "\"bar_gap\": -1, \"hovered\"");
     let error = convert_categorical_document(&refused, None).unwrap_err();
     assert!(code(&error).is_some(), "{error:?}");
     let error = convert_categorical_document("{\"categories\":", None).unwrap_err();
-    assert_eq!(code(&error), None);
-    assert!(error.as_string().is_some());
+    assert_eq!(code(&error).as_deref(), Some("json"));
+    assert!(error.as_string().is_none());
 }
 
 #[wasm_bindgen_test]

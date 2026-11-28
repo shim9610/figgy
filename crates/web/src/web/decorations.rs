@@ -43,15 +43,19 @@ pub(crate) fn annotation_index_of(
     id: &str,
 ) -> Result<Option<u32>, JsValue> {
     if id.is_empty() {
-        return Err(js_err("an annotation id must not be empty"));
+        return Err(web_error(
+            "invalid_argument",
+            "an annotation id must not be empty",
+        ));
     }
     let mut found = None;
     for (index, item) in items.iter().enumerate() {
         if item.id == id {
             if found.is_some() {
-                return Err(js_err(format!(
-                    "more than one annotation has the id {id:?}"
-                )));
+                return Err(web_error(
+                    "duplicate_id",
+                    format!("more than one annotation has the id {id:?}"),
+                ));
             }
             found = Some(index as u32);
         }
@@ -194,7 +198,10 @@ impl FiggyChart {
         padding: f64,
     ) -> Result<(), JsValue> {
         if layer >= self.chart_config()?.overlays.len() {
-            return Err(js_err("overlay layer index is out of range"));
+            return Err(web_error(
+                "not_found",
+                "overlay layer index is out of range",
+            ));
         }
         let mut chart = Chart::new(self.chart_config()?.clone());
         chart
@@ -217,7 +224,10 @@ impl FiggyChart {
         padding: f64,
     ) -> Result<(), JsValue> {
         if layer >= self.chart_config()?.overlays.len() {
-            return Err(js_err("overlay layer index is out of range"));
+            return Err(web_error(
+                "not_found",
+                "overlay layer index is out of range",
+            ));
         }
         let mut chart = Chart::new(self.chart_config()?.clone());
         chart
@@ -240,14 +250,14 @@ impl FiggyChart {
         padding: f64,
     ) -> Result<(), JsValue> {
         if index >= self.chart_config()?.subplots.len() {
-            return Err(js_err("subplot index is out of range"));
+            return Err(web_error("not_found", "subplot index is out of range"));
         }
         let ids: Vec<&str> = columns.iter().map(String::as_str).collect();
         let mut chart = Chart::new(self.chart_config()?.clone());
         match axis {
             "x" => chart.auto_fit_subplot_x_union(self.renderer.pool(), index, &ids, padding),
             "y" => chart.auto_fit_subplot_y_union(self.renderer.pool(), index, &ids, padding),
-            _ => return Err(js_err("axis must be \"x\" or \"y\"")),
+            _ => return Err(web_error("invalid_argument", "axis must be \"x\" or \"y\"")),
         }
         .map_err(js_err)?;
         self.replace_chart_config(chart.config().clone())?;
@@ -373,7 +383,8 @@ impl FiggyChart {
         padding: f64,
     ) -> Result<String, JsValue> {
         let candidate: renderer::Config = serde_json::from_str(config_json).map_err(js_err)?;
-        let scope = crate::fit_scope_from_json(scope_json).map_err(js_err)?;
+        let scope = crate::fit_scope_from_json(scope_json)
+            .map_err(|error| web_error("invalid_argument", error))?;
         let fitted = self
             .renderer
             .fit_config_scoped(&candidate, self.chart_series()?, padding, &scope.scope())
@@ -394,7 +405,7 @@ impl FiggyChart {
         let item = series
             .iter_mut()
             .find(|item| item.series_id == series_id)
-            .ok_or_else(|| js_err("no series with this id in the chart"))?;
+            .ok_or_else(|| web_error("not_found", "no series with this id in the chart"))?;
         self.renderer.fit_point_size_domain(item).map_err(js_err)?;
         let config = self.chart_config()?.clone();
         self.replace_chart_state(config, series)?;
@@ -420,7 +431,7 @@ impl FiggyChart {
         let item = series
             .iter_mut()
             .find(|item| item.series_id == series_id)
-            .ok_or_else(|| js_err("no series with this id in the chart"))?;
+            .ok_or_else(|| web_error("not_found", "no series with this id in the chart"))?;
         self.renderer
             .fit_vector_scale(&config, item, target)
             .map_err(js_err)?;
@@ -470,7 +481,8 @@ impl FiggyChart {
     pub async fn auto_fit_all(&mut self, padding: f64) -> Result<(), JsValue> {
         // A monotonic chart is auto-scaled by its full call (#271).
         if self.monotonic.is_some() {
-            return Err(js_err(
+            return Err(web_error(
+                "monotonic_chart",
                 "a monotonic chart auto-scales with set_monotonic(..., \"autoscale\")",
             ));
         }
@@ -637,7 +649,7 @@ impl FiggyChart {
         let bar = config
             .colorbar
             .as_mut()
-            .ok_or_else(|| js_err("colorbar title needs Config.colorbar"))?;
+            .ok_or_else(|| web_error("no_colorbar", "colorbar title needs Config.colorbar"))?;
         bar.axis.title_option.text.segments = rich_segments_from_label(text);
         bar.axis.title_option.visible = !text.is_empty();
         self.replace_chart_config(config)
@@ -652,7 +664,7 @@ impl FiggyChart {
         let bar = config
             .colorbar
             .as_mut()
-            .ok_or_else(|| js_err("colorbar axis needs Config.colorbar"))?;
+            .ok_or_else(|| web_error("no_colorbar", "colorbar axis needs Config.colorbar"))?;
         bar.axis = axis;
         self.replace_chart_config(config)
     }
@@ -735,7 +747,7 @@ impl FiggyChart {
         self.view
             .annotation_map()
             .find(index)
-            .ok_or_else(|| js_err("annotation is not drawn in the current frame"))
+            .ok_or_else(|| web_error("stale", "annotation is not drawn in the current frame"))
     }
 
     /// Move an annotation or one of its handles by a delta in physical
@@ -818,7 +830,7 @@ impl FiggyChart {
         if let Some(i) = index
             && i >= self.chart_config()?.annotations.items.len()
         {
-            return Err(js_err("unknown annotation"));
+            return Err(web_error("not_found", "unknown annotation"));
         }
         if index.is_some() && self.chart_selection()?.is_some() {
             self.set_chart_selection(None)?;
@@ -867,7 +879,7 @@ impl FiggyChart {
     /// JS: `chart.select_annotation_by_id("peak");`
     pub fn select_annotation_by_id(&mut self, id: &str) -> Result<(), JsValue> {
         let index = annotation_index_of(&self.chart_config()?.annotations.items, id)?
-            .ok_or_else(|| js_err(format!("no annotation has the id {id:?}")))?;
+            .ok_or_else(|| web_error("not_found", format!("no annotation has the id {id:?}")))?;
         self.select_annotation(Some(index))
     }
 
@@ -913,7 +925,7 @@ impl FiggyChart {
         handle: Option<String>,
     ) -> Result<bool, JsValue> {
         if !dx.is_finite() || !dy.is_finite() {
-            return Err(js_err("drag must be finite"));
+            return Err(web_error("invalid_argument", "drag must be finite"));
         }
         if let Some(vertex) = handle.as_deref().and_then(vertex_handle_index) {
             let id = self.annotation_hit_id(index as usize)?;
@@ -932,7 +944,7 @@ impl FiggyChart {
                 [N, S, W, E, NW, NE, SW, SE]
                     .into_iter()
                     .find(|h| format!("{h:?}") == name)
-                    .ok_or_else(|| js_err("unknown resize handle"))
+                    .ok_or_else(|| web_error("invalid_argument", "unknown resize handle"))
             })
             .transpose()?;
         self.move_annotation(index as usize, dx, dy, handle)
@@ -960,7 +972,7 @@ impl FiggyChart {
         let text: renderer::text::RichText = serde_json::from_str(text).map_err(js_err)?;
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
-                .map_err(|_| js_err("unknown note corner"))?;
+                .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
         let mut config = self.chart_config()?.clone();
         let index = config.annotations.add_corner_note(text, corner);
         self.replace_chart_config(config)?;
@@ -975,7 +987,7 @@ impl FiggyChart {
             .annotations
             .items
             .get_mut(index as usize)
-            .ok_or_else(|| js_err("unknown annotation"))?;
+            .ok_or_else(|| web_error("not_found", "unknown annotation"))?;
         *slot = item;
         self.replace_chart_config(config)
     }
@@ -986,7 +998,7 @@ impl FiggyChart {
         let index = index as usize;
         let mut config = self.chart_config()?.clone();
         if index >= config.annotations.items.len() {
-            return Err(js_err("unknown annotation"));
+            return Err(web_error("not_found", "unknown annotation"));
         }
         config.annotations.items.remove(index);
         self.replace_chart_config(config)?;
@@ -1019,7 +1031,12 @@ impl FiggyChart {
         let kind = match kind {
             "Data" => renderer::AnchorKind::Data,
             "Ratio" => renderer::AnchorKind::Ratio,
-            _ => return Err(js_err("anchor kind must be \"Data\" or \"Ratio\"")),
+            _ => {
+                return Err(web_error(
+                    "invalid_argument",
+                    "anchor kind must be \"Data\" or \"Ratio\"",
+                ));
+            }
         };
         use renderer::AnnotationSpace;
         let anchor = self
@@ -1151,7 +1168,7 @@ impl FiggyChart {
         check_subplot(index, subplots.len())?;
         let subplot = subplots
             .get(index)
-            .ok_or_else(|| js_err(format!("no subplot {index}")))?;
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
         serde_json::to_string(&subplot.config.chart_area.0).map_err(js_err)
     }
 
@@ -1358,7 +1375,7 @@ impl FiggyChart {
         let subplot = config
             .subplots
             .get_mut(index)
-            .ok_or_else(|| js_err(format!("no subplot {index}")))?;
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
         subplot.config.plot_background = color;
         self.replace_chart_config(config)
     }
@@ -1386,7 +1403,7 @@ impl FiggyChart {
         let subplot = config
             .subplots
             .get_mut(index)
-            .ok_or_else(|| js_err(format!("no subplot {index}")))?;
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
         subplot.text_scale = text_scale;
         self.replace_chart_config(config)
     }
@@ -1401,7 +1418,7 @@ impl FiggyChart {
         check_subplot(index, subplots.len())?;
         let subplot = subplots
             .get(index)
-            .ok_or_else(|| js_err(format!("no subplot {index}")))?;
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
         Ok(match subplot.text_scale {
             renderer::SubplotTextScale::Auto => "Auto",
             renderer::SubplotTextScale::Fixed => "Fixed",
@@ -1474,9 +1491,9 @@ impl FiggyChart {
         })?;
         item.validate().map_err(|kind| {
             coded_error(
-                &format!("annotation is not valid: {kind:?}"),
+                &format!("annotation is not valid: {kind}"),
                 "annotation_invalid",
-                [("rule", JsValue::from_str(&format!("{kind:?}")))],
+                [("rule", JsValue::from_str(&super::convert::rule_code(&kind)))],
             )
         })?;
         Ok(item)

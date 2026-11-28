@@ -71,6 +71,7 @@ impl FiggyChart {
 
     /// Begin an independent replay of the completed stream. The facade
     /// supplies only renderer-requested ranges between these calls.
+    #[wasm_bindgen(js_name = "_begin_stream_export")]
     pub fn begin_stream_export(
         &mut self,
         scale: f32,
@@ -94,6 +95,7 @@ impl FiggyChart {
         })
     }
 
+    #[wasm_bindgen(js_name = "_finish_stream_export")]
     pub async fn finish_stream_export(
         &mut self,
         handle: &StreamingOperationHandle,

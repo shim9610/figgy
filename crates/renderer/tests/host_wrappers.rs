@@ -203,3 +203,297 @@ fn an_egui_style_loop_with_end_gpu_frame_keeps_retired_bytes_bounded() {
     r.add_column("big", &big)
         .expect("a column that fits the budget is taken");
 }
+
+/// A renderer with one marker series and a chart view, for the frame
+/// boundary tests (#494).
+struct FrameFixture {
+    r: Renderer,
+    series_cfg: renderer::SeriesConfig,
+    style: renderer::ChartStyle,
+    chart: Chart,
+    view: renderer::ChartView,
+}
+
+impl FrameFixture {
+    fn new() -> Self {
+        let mut r = renderer_on(harness::gpu());
+        harness::upload(&mut r, "ex", vec![1.0, 2.0, 3.0]);
+        harness::upload(&mut r, "ey", vec![1.0, 2.0, 3.0]);
+        let series_cfg = harness::markers("m", "ex", "ey", harness::RED);
+        let style = r.create_style_for_series(&series_cfg).unwrap();
+        let chart = Chart::new(bare(400, 300));
+        let view = r
+            .create_chart_view(&chart, chart.config().chart_area.0)
+            .unwrap();
+        Self {
+            r,
+            series_cfg,
+            style,
+            chart,
+            view,
+        }
+    }
+
+    /// Prepare at width `400 + step * 10`: a moved area redraws the raster
+    /// and retires the previous one.
+    fn prepare_at(r: &mut Renderer, fixture: &mut FrameParts<'_>, step: u32) -> PreparedFrame {
+        fixture.chart.set_area(0, 0, 400 + step * 10, 300);
+        let series = [Series {
+            config: fixture.series_cfg,
+            style: fixture.style,
+        }];
+        r.prepare(&mut [ChartDrawItem {
+            view: fixture.view,
+            chart: fixture.chart,
+            series: &series,
+        }])
+        .unwrap()
+    }
+
+    fn split(&mut self) -> (&mut Renderer, FrameParts<'_>) {
+        (
+            &mut self.r,
+            FrameParts {
+                series_cfg: &self.series_cfg,
+                style: &self.style,
+                chart: &mut self.chart,
+                view: &mut self.view,
+            },
+        )
+    }
+}
+
+struct FrameParts<'a> {
+    series_cfg: &'a renderer::SeriesConfig,
+    style: &'a renderer::ChartStyle,
+    chart: &'a mut Chart,
+    view: &'a mut renderer::ChartView,
+}
+
+use renderer::PreparedFrame;
+
+/// Wait for the GPU and run the completion callbacks, as a presenting host
+/// does between frames; the retired bytes left.
+///
+/// The device is shared with the tests running in parallel and with the
+/// renderer's poll thread, so a completion callback may run on a thread
+/// that polled just before this one, shortly after this poll returns. The
+/// reading is taken once two in a row agree, a millisecond apart.
+fn settled_retired(r: &Renderer) -> u64 {
+    let mut last = None;
+    for _ in 0..1000 {
+        r.wait_idle().unwrap();
+        r.service_gpu_completions().unwrap();
+        let retired = r.gpu_memory_usage().retired_bytes();
+        if last == Some(retired) {
+            return retired;
+        }
+        last = Some(retired);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    last.unwrap_or(0)
+}
+
+/// #494: the loop of `an_egui_style_loop_with_end_gpu_frame_…`, paced the
+/// same way, without any `end_gpu_frame` call or frame guard. Each
+/// `prepare` outside a frame retires the batch earlier frames left, so
+/// once the GPU is idle the ledger holds only the raster the latest
+/// prepare retired: about one frame's rasters, where before every frame's
+/// raster stayed (over 300 MB on lavapipe).
+///
+/// Before the host submits, the ledger also counts the batch the prepare
+/// handed to the queue's completion: at most the previous frame's raster
+/// beside this frame's, until the GPU finishes the previous frame.
+#[test]
+fn a_loop_without_end_gpu_frame_keeps_retired_bytes_within_one_frame() {
+    let mut fixture = FrameFixture::new();
+    let (r, mut parts) = fixture.split();
+    let live = r.gpu_memory_usage().total_bytes();
+    assert_eq!(r.set_memory_budget(Some(live + 32 * 1024 * 1024)), None);
+    // The largest single raster retired, the peak after the GPU is idle,
+    // and the peak counted right after a prepare (before submit).
+    let (mut raster, mut settled_peak, mut before_submit) = (0, 0, 0);
+    let mut last = 0;
+    for frame in 0..200u32 {
+        let prepared = FrameFixture::prepare_at(r, &mut parts, frame % 7);
+        before_submit = before_submit.max(r.gpu_memory_usage().retired_bytes());
+        drop(prepared);
+        let retired = settled_retired(r);
+        raster = raster.max(
+            retired
+                .saturating_sub(last)
+                .max(if frame == 0 { retired } else { 0 }),
+        );
+        last = retired;
+        settled_peak = settled_peak.max(retired);
+    }
+    assert!(raster > 0, "a moved area retires its raster");
+    assert!(
+        settled_peak <= 2 * raster,
+        "retired bytes reached {settled_peak} without end_gpu_frame \
+         ({raster} per raster at most)"
+    );
+    assert!(
+        before_submit <= 3 * raster,
+        "before submit the ledger counted {before_submit} retired bytes \
+         ({raster} per raster at most)"
+    );
+    // A later boundary releases the rest.
+    r.end_gpu_frame();
+    assert_eq!(settled_retired(r), 0);
+    let big: Vec<f64> = (0..1_000_000).map(f64::from).collect();
+    r.add_column("big", &big)
+        .expect("a column that fits the budget is taken");
+}
+
+/// #494: inside a frame, `prepare` retires nothing, so what a moved area
+/// retired stays counted even once the GPU is idle; dropping the guard ends
+/// the frame and the bytes are released.
+#[test]
+fn dropping_the_frame_guard_ends_the_frame() {
+    let mut fixture = FrameFixture::new();
+    let (r, mut parts) = fixture.split();
+    let mut frame = r.begin_frame();
+    for step in 1..4 {
+        drop(FrameFixture::prepare_at(&mut frame, &mut parts, step));
+    }
+    assert!(
+        settled_retired(&frame) > 0,
+        "a frame holds what its prepares retired until it ends"
+    );
+    drop(frame);
+    assert_eq!(settled_retired(r), 0);
+    // `end_gpu_frame` is idempotent: a second boundary with nothing
+    // retired since changes nothing.
+    r.end_gpu_frame();
+    r.end_gpu_frame();
+    assert_eq!(settled_retired(r), 0);
+}
+
+/// #494: a guard opened through an open frame's guard ends nothing; the
+/// outer guard ends the frame.
+#[test]
+fn a_nested_frame_guard_leaves_the_outer_frame_open() {
+    let mut fixture = FrameFixture::new();
+    let (r, mut parts) = fixture.split();
+    let mut outer = r.begin_frame();
+    {
+        let mut inner = outer.begin_frame();
+        drop(FrameFixture::prepare_at(&mut inner, &mut parts, 1));
+    }
+    drop(FrameFixture::prepare_at(&mut outer, &mut parts, 2));
+    assert!(settled_retired(&outer) > 0, "the outer frame is still open");
+    drop(outer);
+    assert_eq!(settled_retired(r), 0);
+}
+
+/// Record `prepared` into a pass on a fresh target and submit it. A
+/// validation error reaches the renderer's uncaptured-error handler, which
+/// the next renderer call reports.
+fn paint_and_submit(r: &Renderer, prepared: &PreparedFrame) {
+    let device = r.device();
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("frame guard test target"),
+        size: wgpu::Extent3d {
+            width: 600,
+            height: 300,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        r.paint_prepared(&mut pass, (600, 300), prepared).unwrap();
+    }
+    r.queue().submit(std::iter::once(encoder.finish()));
+}
+
+/// #494: a guard dropped without a submit is harmless. Its prepares'
+/// commands were never recorded, so destroying what the frame retired
+/// breaks nothing: the next frame records and submits without a
+/// validation error, and every retired byte is released.
+#[test]
+fn a_frame_guard_dropped_without_a_submit_is_harmless() {
+    let mut fixture = FrameFixture::new();
+    let (r, mut parts) = fixture.split();
+    {
+        let mut frame = r.begin_frame();
+        drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
+        // Dropped here: nothing was recorded or submitted.
+    }
+    assert_eq!(settled_retired(r), 0);
+    {
+        let mut frame = r.begin_frame();
+        let prepared = FrameFixture::prepare_at(&mut frame, &mut parts, 2);
+        paint_and_submit(&frame, &prepared);
+        // A second panel's prepare inside the frame, after the first one's
+        // commands were recorded and submitted.
+        let second = FrameFixture::prepare_at(&mut frame, &mut parts, 3);
+        paint_and_submit(&frame, &second);
+    }
+    assert_eq!(settled_retired(r), 0);
+    // Any validation error of those submits is reported here.
+    drop(FrameFixture::prepare_at(r, &mut parts, 4));
+}
+
+/// #494: `frame_held_prepares` counts the prepares inside an open frame
+/// that found retired resources waiting, so a guard kept open across frames
+/// shows as a growing count; every boundary resets it, and nothing is
+/// refused at any count.
+#[test]
+fn frame_held_prepares_reports_a_frame_held_open() {
+    let mut fixture = FrameFixture::new();
+    let (r, mut parts) = fixture.split();
+    // Outside a frame the count stays 0, retired resources or not.
+    drop(FrameFixture::prepare_at(r, &mut parts, 1));
+    drop(FrameFixture::prepare_at(r, &mut parts, 2));
+    assert_eq!(r.frame_held_prepares(), 0);
+    let mut frame = r.begin_frame();
+    // The first prepare finds nothing waiting (opening the frame retired
+    // it) and retires the previous raster.
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 3));
+    assert_eq!(frame.frame_held_prepares(), 0);
+    // A guard kept open across "frames": each later redraw finds the
+    // earlier rasters still waiting, and is still drawn.
+    for step in 0..300u32 {
+        drop(FrameFixture::prepare_at(
+            &mut frame,
+            &mut parts,
+            4 + step % 7,
+        ));
+    }
+    assert_eq!(frame.frame_held_prepares(), 300);
+    assert!(settled_retired(&frame) > 0, "the open frame holds them");
+    drop(frame);
+    assert_eq!(r.frame_held_prepares(), 0);
+    assert_eq!(settled_retired(r), 0);
+    // `end_gpu_frame` resets it too.
+    let mut frame = r.begin_frame();
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 2));
+    assert_eq!(frame.frame_held_prepares(), 1);
+    frame.end_gpu_frame();
+    assert_eq!(frame.frame_held_prepares(), 0);
+}

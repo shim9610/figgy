@@ -540,6 +540,9 @@ pub struct Renderer {
     /// this cap decides whether one complete chart-column closure belongs in
     /// the resident representation.
     auto_resident_working_set_limit: Option<u64>,
+
+    /// The frame a [`FrameGuard`] holds open, if any (#494).
+    frame: FrameState,
 }
 
 /// In the browser a dropped renderer cannot wait for its submitted work, so

@@ -132,6 +132,7 @@ impl Renderer {
         &mut self,
         items: &mut [MonotonicChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let mut registered = Vec::new();
         let result = registered
             .try_reserve_exact(items.len())

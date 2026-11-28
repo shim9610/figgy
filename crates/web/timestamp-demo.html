@@ -317,7 +317,7 @@
     }
 
     function updateConfig(startValue, endValue) {
-      const cfg = JSON.parse(chart.get_config());
+      const cfg = chart.get_config();
       cfg.bottom_x.min = startValue;
       cfg.bottom_x.max = endValue;
       cfg.bottom_x.scale = "Linear";
@@ -332,7 +332,7 @@
       cfg.left_y.major_spacing = 0.5;
       cfg.left_y.minor_count = 1;
       cfg.left_y.label_style.font_size = 15;
-      chart.set_config(JSON.stringify(cfg));
+      chart.set_config(cfg);
     }
 
     function update() {

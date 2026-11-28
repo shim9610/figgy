@@ -4067,3 +4067,145 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
         assert_eq!(a.rgba, b.rgba, "{scale}x");
     }
 }
+
+// #500: every candidate fit, the layer fit and the whole-chart auto-fit
+// cover the levels an energy-level series draws, read from its SSOT (its
+// X and Y column ids stay empty), with the requested padding,
+// and keep the configured break. The fitted chart exports at 1x and 2x
+// with its lowest and highest level inside the plot.
+#[test]
+fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
+    let mut r = renderer();
+    let scene = scenes::build(&mut r, scenes::SceneKind::EnergyLevels, 1_000).expect("scene");
+    let series = scene.series.clone();
+    let levels = series[0]
+        .render_type
+        .energy_levels()
+        .expect("energy levels");
+    assert!(series[0].x_column.is_empty() && series[0].y_column.is_empty());
+    let categories = scene.config.bottom_x.categories.as_deref().unwrap();
+    let drawn: Vec<f64> = levels
+        .levels
+        .iter()
+        .filter(|l| l.role.drawn_in(levels.show) && categories.iter().any(|c| c.id == l.column))
+        .map(|l| l.energy)
+        .collect();
+    let lowest = drawn.iter().copied().fold(f64::INFINITY, f64::min);
+    let highest = drawn.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let breaks = scene.config.left_y.breaks.clone();
+    assert!(breaks.is_some(), "the scene has a break");
+    let mut wide = scene.config.clone();
+    wide.left_y.min = -100.0;
+    wide.left_y.max = 100.0;
+    let padding = 0.05;
+    let check = |name: &str, config: &renderer::Config| {
+        let (min, max) = (config.left_y.min, config.left_y.max);
+        assert!((min, max) != (-100.0, 100.0), "{name}: the range moved");
+        assert!(min <= lowest && max >= highest, "{name}: {min}..{max}");
+        let pad = padding * (highest - lowest);
+        assert!(
+            min >= lowest - 2.0 * pad && max <= highest + 2.0 * pad,
+            "{name}: {min}..{max}"
+        );
+        assert_eq!(config.left_y.breaks, breaks, "{name}: the break is kept");
+        assert_eq!(
+            config.bottom_x.categories, wide.bottom_x.categories,
+            "{name}"
+        );
+    };
+
+    check(
+        "fit_config",
+        &r.fit_config(&wide, &series, padding).unwrap(),
+    );
+    check(
+        "fit_y_axes_config",
+        &r.fit_y_axes_config(&wide, &series, padding).unwrap(),
+    );
+    let mut chart = Chart::as_given(wide.clone());
+    chart
+        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, padding)
+        .unwrap();
+    check("auto_fit_layer_union", chart.config());
+
+    // `fit_ranges`, the registration fit, keeps the range the host chose
+    // (and derived its break from), so its level-slot fit is kept on a
+    // second fit.
+    let mut held = Chart::as_given(wide.clone());
+    r.fit_ranges(&mut held, &mut series.clone()).unwrap();
+    let kept = &held.config().left_y;
+    assert_eq!((kept.min, kept.max), (-100.0, 100.0), "fit_ranges");
+
+    r.ensure_errorbar_extent_engine_blocking().unwrap();
+    let id = r
+        .register_chart_as_given(wide.clone(), series.clone())
+        .unwrap();
+    let resolved = r
+        .begin_auto_fit_all(id, padding)
+        .unwrap()
+        .resolve_blocking()
+        .unwrap();
+    r.commit_auto_fit_all(resolved).unwrap();
+    let fitted = r.chart_config(id).unwrap().clone();
+    check("auto_fit_all", &fitted);
+
+    // The fitted chart draws: its lowest and highest levels lie inside the
+    // plot at 1x and 2x.
+    use renderer::AnnotationSpace as _;
+    for scale in [1.0f32, 2.0] {
+        let options = renderer::ExportOptions::panel(scale).with_clear(Color::WHITE);
+        let img = r
+            .export_rgba_blocking(renderer::ExportSource::Registered(id), options)
+            .unwrap();
+        assert_eq!(img.width, (fitted.chart_area.0.width as f32 * scale) as u32);
+        let space = renderer::annotation::pixel_space_for_config(&fitted.scaled(scale));
+        let plot = fitted.scaled(scale).data_area().unwrap().0;
+        for energy in [lowest, highest] {
+            let y = space
+                .value_to_px(renderer::AnnotationAxis::Y, energy)
+                .unwrap();
+            assert!(
+                y >= plot.y as f32 && y <= (plot.y + plot.height) as f32,
+                "{scale}x: {energy} at {y}"
+            );
+        }
+    }
+    r.remove_chart(id).unwrap();
+}
+
+// #500: an inset subplot over a category window in the components view
+// fits the components it draws, read from its source, not the source's
+// other levels; the parent fits its own main view.
+#[test]
+fn an_inset_fit_covers_only_its_window() {
+    let r = renderer();
+    let mut parent = records();
+    parent.levels.push(EnergyLevel {
+        role: LevelRole::Component {
+            multiplet: "mid".into(),
+        },
+        ..level("mid2", "b", 47.0)
+    });
+    let list = vec![series("he", parent), inset_series()];
+    let mut config = chart_with_inset().config().clone();
+    config.left_y.min = -100.0;
+    config.left_y.max = 100.0;
+    config.subplots[0].config.left_y.min = -100.0;
+    config.subplots[0].config.left_y.max = 100.0;
+    let fitted = r.fit_config(&config, &list, 0.0).unwrap();
+    // The parent's main view: 20 (a), the centroid 40 (b) and 60 (c). The
+    // tick plan may round outward.
+    let (min, max) = (fitted.left_y.min, fitted.left_y.max);
+    assert!(
+        min <= 20.0 && max >= 60.0 && min > 0.0 && max < 80.0,
+        "{min}..{max}"
+    );
+    // The inset: b's components at 45 and 47; b's centroid is not drawn in
+    // the components view and a and c are off its window.
+    let inset = &fitted.subplots[0].config.left_y;
+    let (min, max) = (inset.min, inset.max);
+    assert!(
+        min <= 45.0 && max >= 47.0 && min > 40.0 && max < 60.0,
+        "{min}..{max}"
+    );
+}

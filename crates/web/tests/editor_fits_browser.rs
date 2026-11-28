@@ -205,7 +205,7 @@ async fn fit_config_scoped_moves_only_the_scope() {
     let error = chart
         .fit_config_scoped(&json, r#"{"layer": {"Overlay": 4}, "axes": ["x"]}"#, 0.05)
         .unwrap_err();
-    assert_eq!(code(&error), "FitScopeLayer");
+    assert_eq!(code(&error), "fit_scope_layer");
     let error = chart
         .fit_config_scoped(
             &json,
@@ -213,11 +213,11 @@ async fn fit_config_scoped_moves_only_the_scope() {
             0.05,
         )
         .unwrap_err();
-    assert_eq!(code(&error), "FitScopeLayer");
+    assert_eq!(code(&error), "fit_scope_layer");
     let error = chart
         .fit_config_scoped(&json, r#"{"layer": "Base", "axes": ["x"]}"#, -1.0)
         .unwrap_err();
-    assert_eq!(code(&error), "FitPadding");
+    assert_eq!(code(&error), "fit_padding");
     assert!(
         chart
             .fit_config_scoped(&json, r#"{"layer": "Base", "axes": ["w"]}"#, 0.05)
@@ -242,20 +242,20 @@ async fn candidate_fits_refuse_what_they_cannot_fit() {
     let installed = chart.get_config().unwrap();
     for padding in [-0.1, f64::NAN] {
         let error = chart.fit_config(&installed, padding).unwrap_err();
-        assert_eq!(code(&error), "FitPadding");
+        assert_eq!(code(&error), "fit_padding");
         let error = chart.fit_y_axes_config(&installed, padding).unwrap_err();
-        assert_eq!(code(&error), "FitPadding");
+        assert_eq!(code(&error), "fit_padding");
     }
     let mut ghost = config_of(&chart);
     ghost.overlays[0].series.push("ghost".into());
     let ghost = serde_json::to_string(&ghost).unwrap();
     assert_eq!(
         code(&chart.fit_config(&ghost, 0.05).unwrap_err()),
-        "LayerSeriesUnknown"
+        "layer_series_unknown"
     );
     assert_eq!(
         code(&chart.fit_y_axes_config(&ghost, 0.05).unwrap_err()),
-        "LayerSeriesUnknown"
+        "layer_series_unknown"
     );
     assert!(chart.fit_config("{ not json", 0.05).is_err());
     assert_eq!(chart.get_config().unwrap(), installed);
@@ -293,8 +293,8 @@ async fn fit_point_size_domain_takes_the_column_extent() {
     assert_eq!(after[3], before[3]);
 
     for (id, expected) in [
-        ("f", "PointSizeFitExtent"),
-        ("a", "PointSizeFitNoMap"),
+        ("f", "point_size_fit_extent"),
+        ("a", "point_size_fit_no_map"),
         ("missing", ""),
     ] {
         let error = chart.fit_point_size_domain(id).unwrap_err();
@@ -354,10 +354,10 @@ async fn fit_vector_scale_fits_points_and_grids() {
     assert_ne!(chart.export_png(1.0).await.unwrap().to_vec(), before_png);
 
     for (id, target, expected) in [
-        ("p", 0.0, "VectorFitTarget"),
-        ("p", f64::NAN, "VectorFitTarget"),
-        ("a", 10.0, "VectorFitNotVector"),
-        ("z", 10.0, "VectorFitExtent"),
+        ("p", 0.0, "vector_fit_target"),
+        ("p", f64::NAN, "vector_fit_target"),
+        ("a", 10.0, "vector_fit_not_vector"),
+        ("z", 10.0, "vector_fit_extent"),
         ("missing", 10.0, ""),
     ] {
         let error = chart.fit_vector_scale(id, target).unwrap_err();

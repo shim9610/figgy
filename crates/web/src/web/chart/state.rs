@@ -342,10 +342,13 @@ impl FiggyChart {
         }
         for id in referenced_columns(cfg) {
             if !self.column_registered(id) {
-                return Err(js_err(format!(
-                    "series '{}' references unregistered column '{id}'",
-                    cfg.series_id
-                )));
+                return Err(web_error(
+                    "unknown_column",
+                    format!(
+                        "series '{}' references unregistered column '{id}'",
+                        cfg.series_id
+                    ),
+                ));
             }
         }
         Ok(())
@@ -390,7 +393,7 @@ impl FiggyChart {
         let next_color_seq = if existing.is_none() {
             self.color_seq
                 .checked_add(1)
-                .ok_or_else(|| js_err("series color sequence exhausted"))?
+                .ok_or_else(|| web_error("counter_exhausted", "series color sequence exhausted"))?
         } else {
             self.color_seq
         };
@@ -564,22 +567,27 @@ impl FiggyChart {
             .chart_config()?
             .colorbar
             .clone()
-            .ok_or_else(|| js_err("contour levels need Config.colorbar"))?;
+            .ok_or_else(|| web_error("no_colorbar", "contour levels need Config.colorbar"))?;
         let mut series = self.chart_series()?.to_vec();
         let cfg = series
             .iter_mut()
             .find(|cfg| cfg.series_id == series_id)
-            .ok_or_else(|| js_err("no series with this id in the chart"))?;
+            .ok_or_else(|| web_error("not_found", "no series with this id in the chart"))?;
         let contour = match &mut cfg.render_type {
             DataRenderType::Field(renderer::data_config::FieldSeries {
                 contour: Some(contour),
                 ..
             }) => contour,
-            _ => return Err(js_err("series does not have contour levels")),
+            _ => {
+                return Err(web_error(
+                    "wrong_kind",
+                    "series does not have contour levels",
+                ));
+            }
         };
         contour
             .set_nice_levels(&colorbar.axis, target_count)
-            .map_err(|error| js_err(format!("{error:?}")))?;
+            .map_err(|error| web_error("invalid_argument", format!("{error:?}")))?;
         if use_colormap_colors {
             contour.set_colormap_colors(&colorbar);
         }

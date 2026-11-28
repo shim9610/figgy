@@ -76,17 +76,20 @@ impl HiLoColumnSource for BorrowedF32Column<'_> {
 /// This exists for internally generated f64 demo data: it avoids constructing
 /// a second f32 value vector while preserving the exact bytes previously
 /// produced by converting each f64 value to f32.
+#[cfg(any(feature = "debug-api", test))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedCastF32Column<'a> {
     data: &'a [f64],
 }
 
+#[cfg(any(feature = "debug-api", test))]
 impl<'a> BorrowedCastF32Column<'a> {
     pub(crate) fn new(data: &'a [f64]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(any(feature = "debug-api", test))]
 impl ColumnSource for BorrowedCastF32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
