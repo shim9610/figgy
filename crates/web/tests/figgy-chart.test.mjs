@@ -23,6 +23,11 @@ const RAW_STARTUP_STAGES = [
   ["web.create", "first frame"],
 ];
 
+// A value from the facade's realm as a plain value of this one.
+function plain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
 function deferred() {
   let resolve;
   let reject;
@@ -641,10 +646,10 @@ test("selection-only mutations do not replay a completed stream", async () => {
   };
   kernel.set_picked_data = () => {};
   for (let index = 0; index < 10; index += 1) {
-    element.set_picked_data(String(index));
+    element.set_picked_data(index);
     runFacadeFrame(state);
   }
-  element.set_picked_data("null");
+  element.set_picked_data(null);
   runFacadeFrame(state);
   await flushTasks();
   assert.equal(replayRequests, 0);
@@ -671,7 +676,7 @@ test("selection replacement keeps old overlay until the newest bounded range res
   runFacadeFrame(state);
   assert.equal(reads.length, 1, "unchanged pending selection must not re-read");
   assert.equal(committed, 1);
-  element.set_picked_data("5");
+  element.set_picked_data(5);
   runFacadeFrame(state);
   await flushTasks();
   assert.deepEqual(reads.map((r) => r.offset), [3, 5]);
@@ -704,7 +709,7 @@ test("a superseded selection rejection cannot swallow a newer selection mutation
   runFacadeFrame(state);
   old.reject(new Error("old selection failed"));
   await flushTasks();
-  element.set_picked_data("5");
+  element.set_picked_data(5);
   runFacadeFrame(state);
   await flushTasks();
   runFacadeFrame(state);
@@ -1455,8 +1460,8 @@ test("new synchronous facade APIs forward values and preserve raw failures", asy
     JSON.parse(JSON.stringify(element.series_draw_info("contour"))),
     { drawn_count: 12, cols: 4, rows: 3, truncated: false },
   );
-  assert.equal(element.set_picked_data("null"), "picked-data-updated");
-  assert.equal(element.set_colorbar_axis('{"tick":"Both"}'), "colorbar-axis-updated");
+  assert.equal(element.set_picked_data(null), "picked-data-updated");
+  assert.equal(element.set_colorbar_axis({ tick: "Both" }), "colorbar-axis-updated");
   assert.equal(element.set_colorbar_title("intensity"), "colorbar-title-updated");
   assert.deepEqual(kernel.calls.filter(([name]) => (
     name === "auto_fit_colorbar"
@@ -2220,7 +2225,7 @@ test("range configuration edits replace pending reads but decorations preserve t
   element.set_title("Decoration only");
   frame();
   assert.equal(readCount, 1, "a title change must not discard the pending range");
-  element.set_config("new transform");
+  element.set_config({ transform: "new" });
   frame();
   assert.equal(readCount, 2);
   assert.equal(job.revision, "2");
@@ -3171,8 +3176,13 @@ test("the candidate fits and the style domain fits forward (#312)", async () => 
   await element.ready;
   await waitForIdle(element);
 
-  assert.equal(element.fit_config("{}", 0.1), '{"fitted":"fit_config"}');
-  assert.equal(element.fit_y_axes_config("{}", 0), '{"fitted":"fit_y_axes_config"}');
+  assert.deepEqual(plain(element.fit_config({}, 0.1)), { fitted: "fit_config" });
+  assert.deepEqual(plain(element.fit_y_axes_config({}, 0)), { fitted: "fit_y_axes_config" });
+  assert.throws(
+    () => element.fit_config("{}", 0.1),
+    (error) => error.name === "TypeError" && error.code === "invalid_argument",
+    "the element takes objects, not JSON text",
+  );
   element.fit_point_size_domain("bubbles");
   element.fit_vector_scale("wind", 24);
   const wanted = new Set(names);
@@ -3221,14 +3231,20 @@ test("the edit-safety, editor-query and annotation-id calls forward (#311, #312,
 
   element.clear_selection();
   element.column_revision("y");
-  element.inspect_streaming_capabilities("{}", "[]");
-  assert.equal(element.annotation_preview("{}"), '{"from":"annotation_preview"}');
-  element.convert_annotation_anchor("{}", "Ratio");
-  element.inspect_document_layout();
-  element.panel_at(1, 2);
-  element.data_area_rect();
-  element.legend_entry("a");
-  element.render_warnings();
+  assert.deepEqual(
+    plain(element.inspect_streaming_capabilities({}, [])),
+    { from: "inspect_streaming_capabilities" },
+  );
+  assert.deepEqual(plain(element.annotation_preview({})), { from: "annotation_preview" });
+  assert.deepEqual(
+    plain(element.convert_annotation_anchor({}, "Ratio")),
+    { from: "convert_annotation_anchor" },
+  );
+  assert.deepEqual(plain(element.inspect_document_layout()), { from: "inspect_document_layout" });
+  assert.deepEqual(plain(element.panel_at(1, 2)), { from: "panel_at" });
+  assert.deepEqual(plain(element.data_area_rect()), { from: "data_area_rect" });
+  assert.deepEqual(plain(element.legend_entry("a")), { from: "legend_entry" });
+  assert.deepEqual(plain(element.render_warnings()), { from: "render_warnings" });
   element.annotation_ids();
   element.annotation_index("note");
   element.select_annotation_by_id("note");
@@ -3422,7 +3438,7 @@ test("selection_details holds the operation gate and step_selection forwards (#4
   element.canvas.emit("pointerdown", { pointerId: 1, clientX: 10, clientY: 20 });
   assert.deepEqual(kernel.calls.filter(([name]) => name === "press"), []);
   details.resolve('{"series_id":"s"}');
-  assert.equal(await pending, '{"series_id":"s"}');
+  assert.deepEqual(plain(await pending), { series_id: "s" });
   assert.equal(element.busy, false);
 });
 
@@ -3469,4 +3485,198 @@ test("the upload and transaction wrappers forward free() (#468)", async () => {
   element.begin_column_upload("y", 4, "f32", undefined, 1024).free();
   element.begin_columns_transaction(1024).free();
   assert.deepEqual(freed, ["upload", "transaction"]);
+});
+
+test("the element forwards what hosts reached through element.kernel (#499)", async () => {
+  const exported = deferred();
+  const kernel = makeKernel("forward-499", { exportImpl: () => exported.promise });
+  const json = {
+    annotations: '[{"id":"a"}]',
+    decoration_bounds: '{"x":1}',
+    annotation_warnings: "[]",
+    pointer_to_anchor: '{"Data":[1,2]}',
+    set_categorical_document: '{"report":"categorical"}',
+    set_boxplot_document: '{"report":"boxplot"}',
+    set_radar_document: '{"report":"radar"}',
+  };
+  const values = {
+    add_annotation: 3, hit_annotation: undefined, annotation_handle: "Right",
+    annotation_vertex: undefined, add_corner_note: 4, selected_annotation: undefined,
+    drag_annotation: true, zoom_view: true, press_feynman: true, press_range_link: true,
+    press_energy_label: true, set_link_exit_offset: true, remove_triangles: true,
+  };
+  const names = [
+    "annotations", "add_annotation", "set_annotation", "remove_annotation", "drag_annotation",
+    "hit_annotation", "annotation_handle", "annotation_vertex", "add_corner_note",
+    "select_annotation", "selected_annotation", "set_annotations_visible",
+    "annotation_warnings", "pointer_to_anchor", "set_categorical_document",
+    "set_boxplot_document", "set_radar_document", "register_record", "register_ragged",
+    "register_triangles", "remove_triangles", "set_snap_modifier", "decoration_bounds",
+    "auto_fit_subplot", "zoom_view", "press_feynman", "press_range_link",
+    "press_energy_label", "set_link_exit_offset",
+  ];
+  for (const name of names) {
+    kernel[name] = (...args) => {
+      kernel.calls.push([name, ...args]);
+      return name in json ? json[name] : values[name];
+    };
+  }
+  const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
+  const element = new Element();
+  connect(element);
+  await element.ready;
+  await waitForIdle(element);
+  kernel.calls.length = 0;
+
+  const fields = { median: new Float64Array([1]) };
+  const values64 = new Float64Array([1, 2]);
+  const offsets = new Float64Array([0, 2]);
+  const indices = new Uint32Array([0, 1, 2]);
+  assert.deepEqual(plain(element.annotations()), [{ id: "a" }]);
+  assert.equal(element.add_annotation({ id: "n" }), 3);
+  element.set_annotation(0, { id: "m" });
+  element.remove_annotation(0);
+  assert.equal(element.drag_annotation(1, 2, 3), true);
+  assert.equal(element.hit_annotation(4, 5), null);
+  assert.equal(element.annotation_handle(0, 1, 2), "Right");
+  assert.equal(element.annotation_vertex(0, 1, 2), null);
+  assert.equal(element.add_corner_note({ segments: [] }, "TopLeft"), 4);
+  element.select_annotation(null);
+  assert.equal(element.selected_annotation(), null);
+  element.set_annotations_visible(false);
+  assert.deepEqual(plain(element.annotation_warnings()), []);
+  assert.deepEqual(plain(element.pointer_to_anchor(1, 2, "Data")), { Data: [1, 2] });
+  assert.deepEqual(plain(element.set_categorical_document({ kind: "c" })), { report: "categorical" });
+  assert.deepEqual(
+    plain(element.set_boxplot_document({ kind: "b" }, { refuse: "any" })),
+    { report: "boxplot" },
+  );
+  assert.deepEqual(plain(element.set_radar_document({ kind: "r" })), { report: "radar" });
+  element.register_record("r", fields);
+  element.register_ragged("g", values64, offsets);
+  element.register_triangles("t", indices);
+  assert.equal(element.remove_triangles("t"), true);
+  element.set_snap_modifier(true);
+  assert.deepEqual(plain(element.decoration_bounds("title")), { x: 1 });
+  element.auto_fit_subplot(1, "y", ["a"], 0.05);
+  assert.equal(element.zoom_view(2), true);
+  assert.equal(element.press_feynman("d", "vertex", 1), true);
+  assert.equal(element.press_range_link("l", 0, 40), true);
+  assert.equal(element.press_energy_label("e", "level", 2), true);
+  assert.equal(element.set_link_exit_offset("l", 0, null), true);
+  const calls = kernel.calls.filter(([name]) => names.includes(name));
+  assert.deepEqual(plain(calls), [
+    ["annotations"],
+    ["add_annotation", '{"id":"n"}'],
+    ["set_annotation", 0, '{"id":"m"}'],
+    ["remove_annotation", 0],
+    ["drag_annotation", 1, 2, 3, null],
+    ["hit_annotation", 4, 5],
+    ["annotation_handle", 0, 1, 2],
+    ["annotation_vertex", 0, 1, 2],
+    ["add_corner_note", '{"segments":[]}', "TopLeft"],
+    ["select_annotation", null],
+    ["selected_annotation"],
+    ["set_annotations_visible", false],
+    ["annotation_warnings"],
+    ["pointer_to_anchor", 1, 2, "Data"],
+    ["set_categorical_document", '{"kind":"c"}', null],
+    ["set_boxplot_document", '{"kind":"b"}', '{"refuse":"any"}'],
+    ["set_radar_document", '{"kind":"r"}', null],
+    ["register_record", "r", { median: { 0: 1 } }],
+    ["register_ragged", "g", { 0: 1, 1: 2 }, { 0: 0, 1: 2 }],
+    ["register_triangles", "t", { 0: 0, 1: 1, 2: 2 }],
+    ["remove_triangles", "t"],
+    ["set_snap_modifier", true],
+    ["decoration_bounds", "title"],
+    ["auto_fit_subplot", 1, "y", ["a"], 0.05],
+    ["zoom_view", 2],
+    ["press_feynman", "d", "vertex", 1, null],
+    ["press_range_link", "l", 0, 40],
+    ["press_energy_label", "e", "level", 2],
+    ["set_link_exit_offset", "l", 0, null],
+  ]);
+  // Typed arrays reach the kernel as they were passed, not copied.
+  assert.equal(calls.find(([name]) => name === "register_record")[2], fields);
+  assert.equal(calls.find(([name]) => name === "register_ragged")[2], values64);
+  assert.equal(calls.find(([name]) => name === "register_triangles")[2], indices);
+  // Objects only: JSON text is refused before the kernel is called.
+  kernel.calls.length = 0;
+  for (const call of [
+    () => element.add_annotation('{"id":"n"}'),
+    () => element.set_annotation(0, "{}"),
+    () => element.set_radar_document("{}"),
+    () => element.set_categorical_document({}, '{"refuse":"any"}'),
+  ]) {
+    assert.throws(call, (error) => error.name === "TypeError" && error.code === "invalid_argument");
+  }
+  assert.deepEqual(kernel.calls, []);
+
+  // Every call waits behind the element's busy gate.
+  const pending = element.export_png(1);
+  assert.equal(element.busy, true);
+  for (const name of names) {
+    assert.throws(
+      () => element[name](...(name === "set_snap_modifier" ? [true] : [0, 0, 0])),
+      (error) => error.code === "busy" && /busy/.test(error.message),
+      `${name} must refuse while the chart is busy`,
+    );
+  }
+  exported.resolve(new Uint8Array([1]));
+  await pending;
+});
+
+test("the element drives the snap modifier from Alt on pointer events (#499)", async () => {
+  const kernel = makeKernel("snap-499");
+  kernel.set_snap_modifier = (held) => kernel.calls.push(["snap", held]);
+  const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
+  const element = new Element();
+  connect(element);
+  await element.ready;
+  await waitForIdle(element);
+  kernel.calls.length = 0;
+
+  const relevant = () => kernel.calls.filter(([name]) => ["snap", "press", "move"].includes(name));
+  element.canvas.emit("pointerdown", { pointerId: 1, clientX: 10, clientY: 20, altKey: true });
+  element.canvas.emit("pointermove", { pointerId: 1, clientX: 12, clientY: 20, altKey: false });
+  assert.deepEqual(relevant().map(([name, value]) => [name, name === "snap" ? value : "-"]), [
+    ["snap", true],
+    ["press", "-"],
+    ["snap", false],
+    ["move", "-"],
+  ]);
+  // A host that holds the modifier keeps it held whatever the key says.
+  kernel.calls.length = 0;
+  element.set_snap_modifier(true);
+  element.canvas.emit("pointermove", { pointerId: 1, clientX: 14, clientY: 20, altKey: false });
+  element.set_snap_modifier(false);
+  element.canvas.emit("pointermove", { pointerId: 1, clientX: 16, clientY: 20, altKey: false });
+  assert.deepEqual(
+    relevant().filter(([name]) => name === "snap").map(([, held]) => held),
+    [true, true, false, false],
+  );
+  assert.throws(
+    () => element.set_snap_modifier("yes"),
+    (error) => error.name === "TypeError" && error.code === "invalid_argument",
+  );
+});
+
+test("the element's own errors carry a snake_case code (#499)", async () => {
+  const kernel = makeKernel("codes-499");
+  const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
+  const element = new Element();
+  assert.throws(() => element.kernel, (error) => error.code === "not_ready");
+  connect(element);
+  const ready = element.ready;
+  disconnect(element);
+  await assert.rejects(
+    ready,
+    (error) => error.name === "AbortError" && error.code === "aborted",
+  );
+  for (const call of [
+    () => element.set_pool_auto_growth("on"),
+    () => element.inspect_column_admission({}),
+  ]) {
+    assert.throws(call, (error) => typeof error.code === "string" && /^[a-z]+(_[a-z0-9]+)*$/.test(error.code));
+  }
 });

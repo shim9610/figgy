@@ -35,6 +35,27 @@ function abortError(message) {
   return error;
 }
 
+// The element takes and returns objects (#499): a document, series list,
+// annotation or option argument is a plain value, never JSON text, and a
+// result the kernel hands back as JSON text comes back parsed.
+function objectArg(value, name) {
+  if (typeof value === "string") {
+    throw coded(
+      new TypeError(`${name} must be an object or array, not JSON text`),
+      "invalid_argument",
+    );
+  }
+  return JSON.stringify(value);
+}
+
+function optionalObjectArg(value, name) {
+  return value === undefined || value === null ? null : objectArg(value, name);
+}
+
+function parsed(text) {
+  return text === undefined || text === null ? null : JSON.parse(text);
+}
+
 function dispatchFiggyEvent(target, type, detail = {}) {
   target.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
 }
@@ -109,6 +130,7 @@ export class FiggyChartElement extends HTMLElement {
   #streamRefreshRequested = false;
   #streamSelection = null;
   #selectionDirty = false;
+  #snapHeld = false;
 
   constructor() {
     super();
@@ -1253,6 +1275,7 @@ export class FiggyChartElement extends HTMLElement {
       this.#canvas.setPointerCapture(event.pointerId);
       const [x, y] = this.#eventPoint(event);
       this.#lastPoint = [x, y];
+      this.#applySnapModifier(event);
       const selected = this.#kernel.on_press(x, y);
       this.#notifyStreamingMutation();
       dispatchFiggyEvent(this, "figgy-select", { selected, x, y, originalEvent: event });
@@ -1264,6 +1287,7 @@ export class FiggyChartElement extends HTMLElement {
       }
       const [x, y] = this.#eventPoint(event);
       const [lastX, lastY] = this.#lastPoint;
+      this.#applySnapModifier(event);
       this.#kernel.on_move(x - lastX, y - lastY);
       this.#notifyStreamingMutation();
       this.#lastPoint = [x, y];
@@ -1302,6 +1326,13 @@ export class FiggyChartElement extends HTMLElement {
       plotArea: JSON.parse(request),
       monotonic: true,
     });
+  }
+
+  // The snap modifier (#440, #499): a drag snaps unless Alt / Option is
+  // held on the pointer event or the host holds it with
+  // `set_snap_modifier(true)`.
+  #applySnapModifier(event) {
+    this.#kernel.set_snap_modifier?.(Boolean(event.altKey) || this.#snapHeld);
   }
 
   #eventPoint(event) {
@@ -2446,7 +2477,9 @@ export class FiggyChartElement extends HTMLElement {
   auto_fit_overlay_x(layer, column, padding) {
     return this.#mutateChart("auto_fit_overlay_x", layer, column, padding);
   }
-  set_active_layer(json) { return JSON.parse(this.#mutateChart("set_active_layer", json)); }
+  set_active_layer(layer) {
+    return JSON.parse(this.#mutateChart("set_active_layer", objectArg(layer, "layer")));
+  }
   active_layer() { return JSON.parse(this.#kernelForCall().active_layer()); }
   auto_fit_colorbar(padding) { return this.#mutateChart("auto_fit_colorbar", padding); }
   // Every axis the series use, from their registered columns, in one call
@@ -2456,12 +2489,16 @@ export class FiggyChartElement extends HTMLElement {
   // A candidate config fitted without installing it (#312): JSON in, JSON
   // out; the chart is untouched. The Y variant keeps every X axis; the
   // scoped one (#334) moves only the axes its scope JSON selects.
-  fit_config(json, padding) { return this.#kernelForCall().fit_config(json, padding); }
-  fit_y_axes_config(json, padding) {
-    return this.#kernelForCall().fit_y_axes_config(json, padding);
+  fit_config(config, padding) {
+    return JSON.parse(this.#kernelForCall().fit_config(objectArg(config, "config"), padding));
   }
-  fit_config_scoped(json, scope, padding) {
-    return this.#kernelForCall().fit_config_scoped(json, scope, padding);
+  fit_y_axes_config(config, padding) {
+    return JSON.parse(
+      this.#kernelForCall().fit_y_axes_config(objectArg(config, "config"), padding));
+  }
+  fit_config_scoped(config, scope, padding) {
+    return JSON.parse(this.#kernelForCall().fit_config_scoped(
+      objectArg(config, "config"), objectArg(scope, "scope"), padding));
   }
   // One series' style domain from its columns' statistics (#312).
   fit_point_size_domain(seriesId) { return this.#mutateChart("fit_point_size_domain", seriesId); }
@@ -2476,12 +2513,14 @@ export class FiggyChartElement extends HTMLElement {
   // The selected point's details (#447) await GPU readbacks, so the read
   // holds the operation gate: frames and pointer edits wait for it.
   async selection_details() {
-    return this.#runKernelOperation("selection-details", (kernel) => kernel.selection_details());
+    return parsed(await this.#runKernelOperation(
+      "selection-details", (kernel) => kernel.selection_details()));
   }
   step_selection(dx, dy) { return this.#mutateChart("step_selection", dx, dy); }
   column_revision(id) { return this.#kernelForCall().column_revision(id); }
-  inspect_streaming_capabilities(configJson, seriesJson) {
-    return this.#kernelForCall().inspect_streaming_capabilities(configJson, seriesJson);
+  inspect_streaming_capabilities(config, series) {
+    return JSON.parse(this.#kernelForCall().inspect_streaming_capabilities(
+      objectArg(config, "config"), objectArg(series, "series")));
   }
   begin_column_upload(id, length, encoding, sourceRevision, maxChunkBytes) {
     const handle = this.#kernelForCall().begin_column_upload(
@@ -2511,7 +2550,8 @@ export class FiggyChartElement extends HTMLElement {
       stage: (id, length, encoding, sourceRevision) =>
         tx.stage(this.#kernelForCall(), id, length, encoding, sourceRevision ?? null),
       push: (id, offset, chunk) => tx.push(id, offset, chunk),
-      set_state: (configJson, seriesJson) => tx.set_state(configJson, seriesJson ?? null),
+      set_state: (config, series) =>
+        tx.set_state(objectArg(config, "config"), optionalObjectArg(series, "series")),
       commit: () => {
         const result = tx.commit(this.#kernelForCall());
         this.#notifyStreamingMutation();
@@ -2526,24 +2566,27 @@ export class FiggyChartElement extends HTMLElement {
       free: () => tx.free(),
     };
   }
-  // Editor queries (#312): JSON text, as the kernel returns it; nothing on
-  // the chart changes.
-  annotation_preview(json) { return this.#kernelForCall().annotation_preview(json); }
-  convert_annotation_anchor(json, kind) {
-    return this.#kernelForCall().convert_annotation_anchor(json, kind);
+  // Editor queries (#312): objects in and out; nothing on the chart
+  // changes.
+  annotation_preview(item) {
+    return JSON.parse(this.#kernelForCall().annotation_preview(objectArg(item, "annotation")));
+  }
+  convert_annotation_anchor(item, kind) {
+    return JSON.parse(this.#kernelForCall().convert_annotation_anchor(
+      objectArg(item, "annotation"), kind));
   }
   // Optional physical surface dimensions (#334): both or neither.
-  inspect_document_layout(configJson, surfaceWidth, surfaceHeight) {
-    return this.#kernelForCall().inspect_document_layout(
-      configJson ?? null,
+  inspect_document_layout(config, surfaceWidth, surfaceHeight) {
+    return JSON.parse(this.#kernelForCall().inspect_document_layout(
+      optionalObjectArg(config, "config"),
       surfaceWidth ?? null,
       surfaceHeight ?? null,
-    );
+    ));
   }
-  panel_at(x, y) { return this.#kernelForCall().panel_at(x, y); }
-  data_area_rect() { return this.#kernelForCall().data_area_rect(); }
-  legend_entry(seriesId) { return this.#kernelForCall().legend_entry(seriesId); }
-  render_warnings() { return this.#kernelForCall().render_warnings(); }
+  panel_at(x, y) { return JSON.parse(this.#kernelForCall().panel_at(x, y)); }
+  data_area_rect() { return JSON.parse(this.#kernelForCall().data_area_rect()); }
+  legend_entry(seriesId) { return JSON.parse(this.#kernelForCall().legend_entry(seriesId)); }
+  render_warnings() { return JSON.parse(this.#kernelForCall().render_warnings()); }
   // Annotations by id, and a readiness handle that does not borrow the
   // chart (#315).
   annotation_ids() { return this.#kernelForCall().annotation_ids(); }
@@ -2622,8 +2665,7 @@ export class FiggyChartElement extends HTMLElement {
   // A monotonic chart (#271): the only chart that holds monotonic series.
   set_monotonic_document(config, series) {
     return this.#mutateChart("set_monotonic_document",
-      typeof config === "string" ? config : JSON.stringify(config),
-      typeof series === "string" ? series : JSON.stringify(series));
+      objectArg(config, "config"), objectArg(series, "series"));
   }
   clear_monotonic_document() { return this.#mutateChart("clear_monotonic_document"); }
   // `sources`: `[{ group, start, interval, data, stride?, columns? }]`.
@@ -2643,7 +2685,9 @@ export class FiggyChartElement extends HTMLElement {
   set_x_title(text) { return this.#mutateChart("set_x_title", text); }
   set_y_title(text) { return this.#mutateChart("set_y_title", text); }
   set_colorbar_title(text) { return this.#mutateChart("set_colorbar_title", text); }
-  set_colorbar_axis(json) { return this.#mutateChart("set_colorbar_axis", json); }
+  set_colorbar_axis(axis) {
+    return this.#mutateChart("set_colorbar_axis", objectArg(axis, "axis"));
+  }
   set_subplot_area(index, x, y, width, height) {
     return this.#mutateChart("set_subplot_area", index, x, y, width, height);
   }
@@ -2681,10 +2725,10 @@ export class FiggyChartElement extends HTMLElement {
   insets() { return JSON.parse(this.#kernelForCall().insets()); }
   apply_axis_preset(preset) { return this.#mutateChart("apply_axis_preset", preset); }
   apply_color_cycle(cycle) { return this.#mutateChart("apply_color_cycle", cycle); }
-  get_config() { return this.#kernelForCall().get_config(); }
-  set_config(json) { return this.#mutateChart("set_config", json); }
-  get_series() { return this.#kernelForCall().get_series(); }
-  set_series(json) { return this.#mutateChart("set_series", json); }
+  get_config() { return JSON.parse(this.#kernelForCall().get_config()); }
+  set_config(config) { return this.#mutateChart("set_config", objectArg(config, "config")); }
+  get_series() { return JSON.parse(this.#kernelForCall().get_series()); }
+  set_series(series) { return this.#mutateChart("set_series", objectArg(series, "series")); }
   reset_legend_from_series_labels() { return this.#mutateChart("reset_legend_from_series_labels"); }
   hit_test(x, y) {
     const hit = this.#kernelForCall().hit_test(x, y);
@@ -2710,9 +2754,10 @@ export class FiggyChartElement extends HTMLElement {
     const index = this.#kernelForCall().next_view_point_index(sourceId ?? undefined, seriesId, current, forward);
     return index === undefined ? null : index;
   }
-  set_picked_data(json) { return this.#mutateSelection("set_picked_data", json); }
+  set_picked_data(picked) {
+    return this.#mutateSelection("set_picked_data", objectArg(picked, "picked"));
+  }
   set_clear_color(r, g, b, a) { return this.#mutateChart("set_clear_color", r, g, b, a); }
-  load_demo() { return this.#kernelForCall().load_demo(); }
   on_press(x, y) { return this.#mutateChart("on_press", x, y); }
   // A value label a pick reported (`hit.label_id`): selects it and starts
   // its drag; the pointer's moves then move it.
@@ -2725,6 +2770,121 @@ export class FiggyChartElement extends HTMLElement {
   place_feynman_vertices(seriesId) {
     return this.#mutateChart("place_feynman_vertices", seriesId);
   }
+  // A Feynman vertex, propagator or label (`kind`, `index`, `part`), a
+  // range link (`extentPx`: the bar's drawn length, or undefined) or an
+  // energy-level label a pick reported: selects it and starts its drag.
+  press_feynman(seriesId, kind, index, part) {
+    return this.#mutateChart("press_feynman", seriesId, kind, index, part ?? undefined);
+  }
+  press_range_link(seriesId, index, extentPx) {
+    return this.#mutateChart("press_range_link", seriesId, index, extentPx ?? undefined);
+  }
+  // A range link's exit (`offset`: a fraction 0..=1 of its predecessor's
+  // drawn length, or null to let the layout choose).
+  set_link_exit_offset(seriesId, index, offset) {
+    return this.#mutateChart("set_link_exit_offset", seriesId, index, offset ?? undefined);
+  }
+  press_energy_label(seriesId, part, index) {
+    return this.#mutateChart("press_energy_label", seriesId, part, index);
+  }
+
+  // The snap modifier (#440): while held, a decoration or annotation drag
+  // follows the pointer exactly. The element already holds it while Alt /
+  // Option is down on a pointer event; a host holds it from elsewhere (a
+  // toolbar toggle) with `set_snap_modifier(true)` until it passes false.
+  set_snap_modifier(held) {
+    if (typeof held !== "boolean") {
+      throw coded(new TypeError("held must be a boolean"), "invalid_argument");
+    }
+    this.#mutateChart("set_snap_modifier", held);
+    this.#snapHeld = held;
+  }
+
+  // The annotation layer (#312, #315): `annotations()` is the item list,
+  // `add_annotation(item)` returns the new item's index, and the index
+  // forms address the item at that place in `annotations()`.
+  annotations() { return JSON.parse(this.#kernelForCall().annotations()); }
+  add_annotation(item) {
+    return this.#mutateChart("add_annotation", objectArg(item, "annotation"));
+  }
+  set_annotation(index, item) {
+    return this.#mutateChart("set_annotation", index, objectArg(item, "annotation"));
+  }
+  remove_annotation(index) { return this.#mutateChart("remove_annotation", index); }
+  // `handle`: a resize handle name from `annotation_handle`, or undefined
+  // to move the item.
+  drag_annotation(index, dx, dy, handle) {
+    return this.#mutateChart("drag_annotation", index, dx, dy, handle ?? undefined);
+  }
+  hit_annotation(x, y) {
+    const index = this.#kernelForCall().hit_annotation(x, y);
+    return index === undefined ? null : index;
+  }
+  // The resize handle or vertex of item `index` under (x, y), or null.
+  annotation_handle(index, x, y) {
+    return this.#kernelForCall().annotation_handle(index, x, y) ?? null;
+  }
+  annotation_vertex(index, x, y) {
+    return this.#kernelForCall().annotation_vertex(index, x, y) ?? null;
+  }
+  // `text`: a RichText object; `corner`: a NoteAlign name ("TopLeft",
+  // "Top", ..., "BottomRight").
+  add_corner_note(text, corner) {
+    return this.#mutateChart("add_corner_note", objectArg(text, "text"), corner);
+  }
+  // `index`: an item index, or null to clear the annotation selection.
+  select_annotation(index) {
+    return this.#mutateChart("select_annotation", index ?? undefined);
+  }
+  selected_annotation() { return this.#kernelForCall().selected_annotation() ?? null; }
+  set_annotations_visible(visible) {
+    return this.#mutateChart("set_annotations_visible", visible);
+  }
+  annotation_warnings() { return JSON.parse(this.#kernelForCall().annotation_warnings()); }
+  // An anchor (`kind`: "Data" or "Ratio") at canvas point (x, y).
+  pointer_to_anchor(x, y, kind) {
+    return JSON.parse(this.#kernelForCall().pointer_to_anchor(x, y, kind));
+  }
+
+  // A decoration's drawn rectangle (`target`: a hit id such as "title").
+  decoration_bounds(target) {
+    return JSON.parse(this.#kernelForCall().decoration_bounds(target));
+  }
+  // Fit subplot `index`'s `axis` ("x" or "y") to `columns`.
+  auto_fit_subplot(index, axis, columns, padding) {
+    return this.#mutateChart("auto_fit_subplot", index, axis, columns, padding);
+  }
+  // Zoom the view about its centre by `factor`; returns whether it moved.
+  zoom_view(factor) { return this.#mutateChart("zoom_view", factor); }
+
+  // Legacy bounded documents opened as Cartesian charts (#334): the
+  // document and the loss policy (`{ refuse: [path, ...] | "any" }`,
+  // optional) are objects, and the conversion report comes back parsed.
+  set_categorical_document(document, options) {
+    return JSON.parse(this.#mutateChart("set_categorical_document",
+      objectArg(document, "document"), optionalObjectArg(options, "options") ?? undefined));
+  }
+  set_boxplot_document(document, options) {
+    return JSON.parse(this.#mutateChart("set_boxplot_document",
+      objectArg(document, "document"), optionalObjectArg(options, "options") ?? undefined));
+  }
+  set_radar_document(document, options) {
+    return JSON.parse(this.#mutateChart("set_radar_document",
+      objectArg(document, "document"), optionalObjectArg(options, "options") ?? undefined));
+  }
+
+  // Columns of other shapes: a box plot record (`fields`: an object of
+  // typed arrays keyed by field name), a ragged column (`values` and
+  // `offsets`, Float64Arrays) and a triangle index column (`indices`, a
+  // Uint32Array).
+  register_record(id, fields) { return this.#mutateChart("register_record", id, fields); }
+  register_ragged(id, values, offsets) {
+    return this.#mutateChart("register_ragged", id, values, offsets);
+  }
+  register_triangles(id, indices) {
+    return this.#mutateChart("register_triangles", id, indices);
+  }
+  remove_triangles(id) { return this.#mutateChart("remove_triangles", id); }
 }
 
 if (!customElements.get("figgy-chart")) {
