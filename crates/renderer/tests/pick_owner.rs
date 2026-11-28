@@ -163,17 +163,17 @@ fn placed(r: &Renderer, id: ChartId, x: f64, y: f64) -> (f32, f32) {
 fn request(r: &Renderer, id: ChartId, at: (f32, f32), reach: f32) -> GpuPickRequest {
     let (_, panel, scale) = r.chart_display_config(id).unwrap();
     let document = r.chart_config(id).unwrap().document_area();
-    GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: panel.x,
             y: panel.y,
             width: ((document.x + document.width) as f32 * scale) as u32,
             height: ((document.y + document.height) as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: reach,
-    }
+        scale,
+        reach,
+    )
 }
 
 /// The typed data pick at base-axis `(x, y)`: the selection and the owner
@@ -188,11 +188,9 @@ fn pick(r: &mut Renderer, id: ChartId, (x, y): (f64, f64), reach: f32) -> DataPi
 }
 
 fn owner(result: &DataPickResult) -> Option<&str> {
-    result
-        .point
-        .owner
-        .as_ref()
-        .map(|owner| owner.series_id.as_str())
+    // The owner's type is named at the crate root (#497).
+    let owner: Option<&renderer::InkOwner> = result.point.owner.as_ref();
+    owner.map(|owner| owner.series_id.as_str())
 }
 
 fn point(result: &DataPickResult) -> Option<(&str, usize)> {

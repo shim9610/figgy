@@ -8,6 +8,7 @@ use crate::{ExportOptions, ExportSource, FiggyError, Renderer};
 
 /// The file formats an export writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ExportFormat {
     /// A raster image ([`Renderer::export_png`]).
     Png,
@@ -40,6 +41,7 @@ impl ExportFormat {
 
 /// Why a save failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum SaveError {
     /// The renderer could not export the chart.
     Export(FiggyError),
@@ -82,9 +84,15 @@ impl std::error::Error for SaveError {
     }
 }
 
+/// A renderer error as a save error: the file errors keep their own
+/// variants.
 impl From<FiggyError> for SaveError {
     fn from(error: FiggyError) -> Self {
-        Self::Export(error)
+        match error {
+            FiggyError::UnknownExportFormat { path } => Self::UnknownFormat(path),
+            FiggyError::WriteFailed { path, source } => Self::Write { path, source },
+            error => Self::Export(error),
+        }
     }
 }
 
@@ -95,13 +103,15 @@ impl From<RadialError> for SaveError {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn format_of(path: &std::path::Path) -> Result<ExportFormat, SaveError> {
-    ExportFormat::from_path(path).ok_or_else(|| SaveError::UnknownFormat(path.to_path_buf()))
+fn format_of(path: &std::path::Path) -> crate::Result<ExportFormat> {
+    ExportFormat::from_path(path).ok_or_else(|| FiggyError::UnknownExportFormat {
+        path: path.to_path_buf(),
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write(path: &std::path::Path, bytes: &[u8]) -> Result<(), SaveError> {
-    std::fs::write(path, bytes).map_err(|source| SaveError::Write {
+fn write(path: &std::path::Path, bytes: &[u8]) -> crate::Result<()> {
+    std::fs::write(path, bytes).map_err(|source| FiggyError::WriteFailed {
         path: path.to_path_buf(),
         source,
     })
@@ -151,7 +161,7 @@ impl Renderer {
         source: ExportSource<'_>,
         options: ExportOptions,
         path: impl AsRef<std::path::Path>,
-    ) -> Result<(), SaveError> {
+    ) -> crate::Result<()> {
         let path = path.as_ref();
         let format = format_of(path)?;
         self.save_as_blocking(source, options, path, format)
@@ -166,7 +176,7 @@ impl Renderer {
         options: ExportOptions,
         path: impl AsRef<std::path::Path>,
         format: ExportFormat,
-    ) -> Result<(), SaveError> {
+    ) -> crate::Result<()> {
         let bytes = self.export_bytes_blocking(source, options, format)?;
         write(path.as_ref(), &bytes)
     }
@@ -178,7 +188,7 @@ impl crate::RasterImage {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save_png(&self, path: impl AsRef<std::path::Path>) -> Result<(), SaveError> {
         let bytes = crate::encode_png(self)?;
-        write(path.as_ref(), &bytes)
+        Ok(write(path.as_ref(), &bytes)?)
     }
 }
 
@@ -247,7 +257,7 @@ impl RadialRenderer {
         format: ExportFormat,
     ) -> Result<(), SaveError> {
         let bytes = self.export_bytes_blocking(chart, size, options, format)?;
-        write(path.as_ref(), &bytes)
+        Ok(write(path.as_ref(), &bytes)?)
     }
 }
 

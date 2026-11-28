@@ -5,11 +5,11 @@
 #[path = "support/gpu.rs"]
 mod test_gpu;
 
-use renderer::radial::{RadialChart, RadialLabels, RadialRenderer, RadialSlice};
 use renderer::{
     Chart, Color, ExportFormat, ExportOptions, ExportSource, Renderer, RendererDevice, SaveError,
     SeriesConfig,
 };
+use renderer::{RadialChart, RadialLabels, RadialRenderer, RadialSlice};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let directory = std::env::temp_dir().join(format!("figgy-helpers-{}", std::process::id()));
@@ -69,11 +69,11 @@ fn a_headless_renderer_saves_each_format() {
     assert!(std::fs::read(&named).unwrap().starts_with(b"\x89PNG"));
     assert!(matches!(
         renderer.save_blocking(source(), options, scratch("sine.jpeg")),
-        Err(SaveError::UnknownFormat(_))
+        Err(renderer::FiggyError::UnknownExportFormat { .. })
     ));
     assert!(matches!(
         renderer.save_blocking(source(), options, scratch("missing/dir/sine.png")),
-        Err(SaveError::Write { .. })
+        Err(renderer::FiggyError::WriteFailed { .. })
     ));
 }
 
@@ -180,7 +180,7 @@ fn fit_ranges_fits_the_base_chart_and_marks_it_changed() {
     let mut by_layer = Chart::sized(480, 320);
     by_layer
         .auto_fit_layer_union(
-            renderer.pool(),
+            &renderer,
             renderer::LayerRef::Base,
             &series,
             renderer::FIT_RANGES_PADDING,

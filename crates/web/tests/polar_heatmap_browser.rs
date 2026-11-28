@@ -7,11 +7,11 @@
 //! the angle and the radius, and the chart exports.
 
 use figgy::FiggyChart;
+use renderer::PolarOptions;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
 use renderer::data_config::{
     FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
-use renderer::polar::PolarOptions;
 use renderer::{Config, DataRenderType, SeriesConfig};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;

@@ -785,7 +785,7 @@ impl Renderer {
     /// still draws its series, creating the pipeline, which reports the
     /// error through the usual path. Natively, and with nothing pending, it
     /// resolves at once.
-    pub async fn series_ready(&self) -> std::result::Result<(), PipelineFailure> {
+    pub async fn series_ready(&self) -> Result<()> {
         #[cfg(target_arch = "wasm32")]
         if let Some(queue) = &self.compile_queue {
             return queue
@@ -794,7 +794,7 @@ impl Renderer {
                     crate::compile_schedule::Scope::Screen,
                 )
                 .await
-                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome));
+                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome).into());
         }
         Ok(())
     }
@@ -802,7 +802,7 @@ impl Renderer {
     /// Resolves once every background compile scheduled so far has ended
     /// (#299). `Err` is the first that ended other than compiled; see
     /// [`Self::pipeline_failures`] for all of them. It always ends.
-    pub async fn pipelines_ready(&self) -> std::result::Result<(), PipelineFailure> {
+    pub async fn pipelines_ready(&self) -> Result<()> {
         #[cfg(target_arch = "wasm32")]
         if let Some(queue) = &self.compile_queue {
             return queue
@@ -811,7 +811,7 @@ impl Renderer {
                     crate::compile_schedule::Scope::All,
                 )
                 .await
-                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome));
+                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome).into());
         }
         Ok(())
     }

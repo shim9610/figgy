@@ -140,6 +140,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
 /// (from W6) a matrix' grid extent all come out of the same query, so no
 /// primitive ends up without a reporting path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SeriesDrawInfo {
     /// Primitive instances the paint phase issues for this series: points,
     /// line segments, errorbars, or bars.
@@ -343,7 +344,7 @@ pub(super) fn series_draw_info_from_pool(
         // the draw then drops every triangle that names a vertex past the
         // end, which this does not count (no index is read on the CPU).
         DataRenderType::TriMesh(mesh) => {
-            let faces = mesh.values.at == crate::tri_mesh::MeshValueLocation::Faces;
+            let faces = mesh.values.at == crate::MeshValueLocation::Faces;
             let stats = pool.triangle_stats(&mesh.triangles);
             let triangles = stats.map_or(0, |stats| u64::from(stats.triangles));
             let values = len(&mesh.values.column);

@@ -292,7 +292,7 @@ impl MonotonicChart<'_> {
     pub fn pick(
         &mut self,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<crate::gpu_pick::GpuPickTicket> {
         self.renderer.pick_chart(self.id, request)
     }
 
@@ -303,14 +303,13 @@ impl MonotonicChart<'_> {
     pub fn pick_nearest(
         &mut self,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::NearestPickTicket, crate::gpu_pick::GpuPickError>
-    {
+    ) -> crate::Result<crate::gpu_pick::NearestPickTicket> {
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
     /// Builds the chart's GPU picker
     /// ([`Renderer::prepare_gpu_picking_for_chart`]).
-    pub fn prepare_picking(&mut self) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    pub fn prepare_picking(&mut self) -> crate::Result<()> {
         self.renderer.prepare_gpu_picking_for_chart(self.id)
     }
 

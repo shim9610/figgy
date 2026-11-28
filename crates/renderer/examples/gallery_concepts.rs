@@ -18,11 +18,10 @@ mod styled;
 use gallery::{Result, looks};
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Color, Renderer, SeriesConfig,
+    Color, RadialChart, RadialKind, RadialRenderer, RadialSlice, Renderer, SeriesConfig,
     categorical::*,
     data_config::{MatrixRef, Shading},
     legacy::*,
-    radial::*,
     theme::ChartKind,
 };
 use std::path::Path;

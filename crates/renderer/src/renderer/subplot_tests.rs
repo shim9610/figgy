@@ -1779,9 +1779,9 @@ fn a_layered_document_with_a_tiny_inset_draws_every_panel() {
         assert_ne!(document, pdf(&mut r, &without_inset), "{scale}x PDF");
         assert_ne!(document, pdf(&mut r, &without_note), "{scale}x PDF");
         // The vector parts: text in the lower subplots' areas. The parts
-        // walk is cpu-twin test support; the GPU failure checks build
+        // walk is test-internals test support; the GPU failure checks build
         // the lib tests without it.
-        #[cfg(feature = "cpu-twin")]
+        #[cfg(feature = "test-internals")]
         {
             let mut origins = Vec::new();
             crate::written_document_parts(

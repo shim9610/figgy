@@ -27,7 +27,7 @@ pub struct RendererColumnUpsert<'a> {
 /// [`Renderer::begin_column_upload`] and installed by
 /// [`Renderer::commit_column_upload`].
 ///
-/// It owns its mapped staging buffer ([`data_render::ColumnStaging`]) and
+/// It owns its mapped staging buffer (a `ColumnStaging`) and
 /// borrows nothing, so a host can keep it across calls. Chunks are written
 /// in index order with [`Self::write_range`]; a refused chunk changes
 /// nothing. Dropping the upload cancels it and releases the staging buffer.
@@ -192,15 +192,13 @@ impl RendererColumnUpsert<'_> {
         value_id: &str,
         lower_id: &str,
         upper_id: &str,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuErrorbarExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuErrorbarExtentTicket> {
         for id in [value_id, lower_id, upper_id] {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
         let engine = prepared_errorbar_extent_engine(self.errorbar_extent_engine)?;
@@ -228,10 +226,7 @@ impl RendererColumnUpsert<'_> {
         &self,
         mode: crate::gpu_extent::GpuSeriesExtentMode,
         columns: crate::gpu_extent::GpuSeriesExtentColumnIds<'_>,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuSeriesExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuSeriesExtentTicket> {
         for id in [
             Some(columns.x),
             Some(columns.y),
@@ -246,7 +241,8 @@ impl RendererColumnUpsert<'_> {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
         let engine = prepared_errorbar_extent_engine(self.errorbar_extent_engine)?;
@@ -271,14 +267,11 @@ impl RendererColumnUpsert<'_> {
     pub fn begin_series_fit_extent(
         &self,
         series: &SeriesConfig,
-    ) -> std::result::Result<
-        Option<crate::gpu_extent::GpuSeriesExtentTicket>,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<Option<crate::gpu_extent::GpuSeriesExtentTicket>> {
         if let Err(FiggyError::ColumnNotResident { id }) =
             require_resident_sources(self.streaming_sources, series)
         {
-            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id });
+            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id }.into());
         }
         let engine = prepared_errorbar_extent_engine(self.errorbar_extent_engine)?;
         let ticket = begin_series_fit_extent_from_pool(

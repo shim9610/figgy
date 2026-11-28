@@ -13,12 +13,38 @@ use crate::{FiggyError, Renderer, RendererDevice, Result};
 
 /// What [`Renderer::headless`] asks the GPU for.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HeadlessOptions {
     /// The initial GPU column pool in bytes; it grows on demand, as
     /// [`Renderer::try_new`] documents.
     pub column_pool_bytes: u64,
-    /// The adapter to prefer: `None` takes the first the system offers.
-    pub power_preference: wgpu::PowerPreference,
+    /// The adapter to prefer: [`PowerPreference::None`] takes the first the
+    /// system offers.
+    pub power_preference: PowerPreference,
+}
+
+/// Which adapter [`Renderer::headless`] prefers (#497).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PowerPreference {
+    /// The first adapter the system offers.
+    #[default]
+    None,
+    /// An adapter that saves power, such as an integrated GPU.
+    LowPower,
+    /// The fastest adapter, such as a discrete GPU.
+    HighPerformance,
+}
+
+impl PowerPreference {
+    /// The wgpu adapter preference.
+    pub(crate) fn wgpu(self) -> wgpu::PowerPreference {
+        match self {
+            Self::None => wgpu::PowerPreference::None,
+            Self::LowPower => wgpu::PowerPreference::LowPower,
+            Self::HighPerformance => wgpu::PowerPreference::HighPerformance,
+        }
+    }
 }
 
 /// A 16 MiB column pool on whatever adapter the system offers first.
@@ -26,7 +52,31 @@ impl Default for HeadlessOptions {
     fn default() -> Self {
         Self {
             column_pool_bytes: 16 * 1024 * 1024,
-            power_preference: wgpu::PowerPreference::None,
+            power_preference: PowerPreference::None,
+        }
+    }
+}
+
+impl HeadlessOptions {
+    /// The default options: a 16 MiB column pool on whatever adapter the
+    /// system offers first.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options with an initial column pool of `column_pool_bytes`.
+    pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
+        Self {
+            column_pool_bytes,
+            ..self
+        }
+    }
+
+    /// These options preferring `power_preference`.
+    pub fn with_power_preference(self, power_preference: PowerPreference) -> Self {
+        Self {
+            power_preference,
+            ..self
         }
     }
 }
@@ -41,7 +91,7 @@ async fn headless_device(options: HeadlessOptions) -> Result<(wgpu::Device, wgpu
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: options.power_preference,
+            power_preference: options.power_preference.wgpu(),
             force_fallback_adapter: false,
             compatible_surface: None,
             apply_limit_buckets: false,

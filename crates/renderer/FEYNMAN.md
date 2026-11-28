@@ -14,10 +14,8 @@ layout puts it.
 
 ```rust,no_run
 use renderer::{
-    Chart, Renderer, SeriesConfig,
-    data_config::DataRenderType,
-    default,
-    feynman::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole},
+    Chart, FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, Renderer, SeriesConfig,
+    VertexRole, data_config::DataRenderType, default,
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {

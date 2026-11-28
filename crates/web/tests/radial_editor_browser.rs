@@ -9,7 +9,7 @@
 
 use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::Color;
-use renderer::radial::{RadialChart, RadialLabelFormat, RadialLabels, RadialSlice};
+use renderer::{RadialChart, RadialLabelFormat, RadialLabels, RadialSlice};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;

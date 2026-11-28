@@ -394,24 +394,6 @@ impl Renderer {
         self.reported(result)
     }
 
-    /// [`Self::refresh_axis_with_selection`] for a `chart` whose pixel
-    /// values carry the display or export `scale` (#205), which the view
-    /// then keeps: a host that shows a document scaled to its surface passes
-    /// the placement's scale with the placed chart, so a broken axis' piece
-    /// frames snap to whole logical pixels and 2x stays 1x doubled.
-    pub fn refresh_axis_with_selection_at(
-        &mut self,
-        view: &mut ChartView,
-        chart: &Chart,
-        panel_rect: Rect,
-        selected: Option<&str>,
-        scale: f32,
-    ) -> Result<()> {
-        let result =
-            self.refresh_axis_with_selection_unreported(view, chart, panel_rect, selected, scale);
-        self.reported(result)
-    }
-
     pub(super) fn refresh_axis_with_selection_unreported(
         &mut self,
         view: &mut ChartView,

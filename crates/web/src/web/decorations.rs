@@ -234,7 +234,7 @@ impl FiggyChart {
     pub fn auto_fit_x(&mut self, column: &str, padding: f64) -> Result<(), JsValue> {
         let mut chart = Chart::new(self.chart_config()?.clone());
         chart
-            .auto_fit_x(self.renderer.pool(), column, padding)
+            .auto_fit_x(&self.renderer, column, padding)
             .map_err(js_err)?;
         self.replace_chart_config(chart.config().clone())?;
         Ok(())
@@ -244,7 +244,7 @@ impl FiggyChart {
     pub fn auto_fit_y(&mut self, column: &str, padding: f64) -> Result<(), JsValue> {
         let mut chart = Chart::new(self.chart_config()?.clone());
         chart
-            .auto_fit_y(self.renderer.pool(), column, padding)
+            .auto_fit_y(&self.renderer, column, padding)
             .map_err(js_err)?;
         self.replace_chart_config(chart.config().clone())?;
         Ok(())
@@ -270,7 +270,7 @@ impl FiggyChart {
         }
         let mut chart = Chart::new(self.chart_config()?.clone());
         chart
-            .auto_fit_overlay_y_union(self.renderer.pool(), layer, &[column], padding)
+            .auto_fit_overlay_y_union(&self.renderer, layer, &[column], padding)
             .map_err(js_err)?;
         self.replace_chart_config(chart.config().clone())?;
         Ok(())
@@ -297,7 +297,7 @@ impl FiggyChart {
         }
         let mut chart = Chart::new(self.chart_config()?.clone());
         chart
-            .auto_fit_overlay_x_union(self.renderer.pool(), layer, &[column], padding)
+            .auto_fit_overlay_x_union(&self.renderer, layer, &[column], padding)
             .map_err(js_err)?;
         self.replace_chart_config(chart.config().clone())?;
         Ok(())
@@ -322,8 +322,8 @@ impl FiggyChart {
         let ids: Vec<&str> = columns.iter().map(String::as_str).collect();
         let mut chart = Chart::new(self.chart_config()?.clone());
         match axis {
-            "x" => chart.auto_fit_subplot_x_union(self.renderer.pool(), index, &ids, padding),
-            "y" => chart.auto_fit_subplot_y_union(self.renderer.pool(), index, &ids, padding),
+            "x" => chart.auto_fit_subplot_x_union(&self.renderer, index, &ids, padding),
+            "y" => chart.auto_fit_subplot_y_union(&self.renderer, index, &ids, padding),
             _ => return Err(web_error("invalid_argument", "axis must be \"x\" or \"y\"")),
         }
         .map_err(js_err)?;
@@ -586,7 +586,7 @@ impl FiggyChart {
             return Ok(());
         }
         let ticket = match self.renderer.begin_auto_fit_all(self.chart_id, padding) {
-            Err(renderer::GpuExtentError::EngineNotReady) => {
+            Err(renderer::FiggyError::GpuExtent(renderer::GpuExtentError::EngineNotReady)) => {
                 // The first fit that needs a reduction compiles the engine.
                 self.renderer
                     .ensure_errorbar_extent_engine()
@@ -614,7 +614,7 @@ impl FiggyChart {
         let mut z_extent = FitExtent::EMPTY;
         for cfg in self.chart_series()? {
             let mut union = |id: &str| -> Result<(), JsValue> {
-                z_extent.union(&Chart::slot_extent(self.renderer.pool(), id).map_err(js_err)?);
+                z_extent.union(&Chart::slot_extent(&self.renderer, id).map_err(js_err)?);
                 Ok(())
             };
             match &cfg.render_type {
@@ -1449,7 +1449,7 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         let theme = theme_from_js(&theme)?;
         self.write_theme(&theme_scope_text(&scope)?, |config, series, scope| {
-            renderer::helpers::check_theme_draw_style(&theme, config, series, scope)?;
+            renderer::check_theme_draw_style(&theme, config, series, scope)?;
             theme.apply(config, series, scope)
         })
     }

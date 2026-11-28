@@ -210,13 +210,13 @@ fn mixed_axes(r: &mut Renderer, out: &Path) -> Result {
 
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 24.0);
-    chart.auto_fit_y(r.pool(), "air_temperature", 0.1)?;
+    chart.auto_fit_y(&r, "air_temperature", 0.1)?;
     // Subplot 0's X follows the parent; its Y is its own.
-    chart.auto_fit_subplot_y_union(r.pool(), 0, &["pressure"], 0.1)?;
-    chart.auto_fit_subplot_x_union(r.pool(), 1, &["air_temperature"], 0.05)?;
-    chart.auto_fit_subplot_y_union(r.pool(), 1, &["air_humidity"], 0.1)?;
+    chart.auto_fit_subplot_y_union(&r, 0, &["pressure"], 0.1)?;
+    chart.auto_fit_subplot_x_union(&r, 1, &["air_temperature"], 0.05)?;
+    chart.auto_fit_subplot_y_union(&r, 1, &["air_humidity"], 0.1)?;
     chart.set_subplot_x_range(2, 6.0, 18.0);
-    chart.auto_fit_subplot_y_union(r.pool(), 2, &["pressure"], 0.1)?;
+    chart.auto_fit_subplot_y_union(&r, 2, &["pressure"], 0.1)?;
     chart.with_axis_range_change(|config| {
         let overlay = &mut config.subplots[2].config.overlays[0].y_axis;
         overlay.min = 30.0;

@@ -139,18 +139,6 @@ impl FiggyChart {
         .await
     }
 
-    // The selected entries of a triangle index column (#210): each index is
-    // the first `u32` lane of its pair (SHADER_COMMON.md §5.14).
-    pub(super) async fn read_selection_indices(
-        &self,
-        samples: &[(String, usize)],
-    ) -> Result<Vec<u32>, JsValue> {
-        self.read_selection_lanes(samples, |[i0, i1, i2, i3, ..]| {
-            u32::from_le_bytes([i0, i1, i2, i3])
-        })
-        .await
-    }
-
     // Copy the selected 8-byte pairs out of the resident GPU pool and decode
     // each with `decode`.
     async fn read_selection_lanes<T>(
@@ -158,12 +146,7 @@ impl FiggyChart {
         samples: &[(String, usize)],
         decode: fn([u8; 8]) -> T,
     ) -> Result<Vec<T>, JsValue> {
-        // Nothing to read (a violin without boxes names no record field): a
-        // zero-sized buffer cannot be mapped, so no GPU work is submitted.
-        if samples.is_empty() {
-            return Ok(Vec::new());
-        }
-        let offsets = samples
+        let reads = samples
             .iter()
             .map(|(column, index)| {
                 let handle = self
@@ -171,49 +154,58 @@ impl FiggyChart {
                     .pool()
                     .handle_for(column)
                     .ok_or_else(|| web_error("stale", "selected column no longer exists"))?;
-                if *index >= handle.len_values {
-                    return Err(web_error("stale", "selected index is outside the column"));
-                }
-                Ok(handle.offset + *index as u64 * 8)
+                Ok((handle, *index))
             })
             .collect::<Result<Vec<_>, JsValue>>()?;
-        let buffer = self
-            .renderer
-            .device()
-            .create_buffer(&wgpu::BufferDescriptor {
-                label: Some("figgy selected values"),
-                size: offsets.len() as u64 * 8,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-        let mut encoder = self
-            .renderer
-            .device()
-            .create_command_encoder(&Default::default());
-        for (index, offset) in offsets.iter().enumerate() {
-            encoder.copy_buffer_to_buffer(
-                self.renderer.pool().buffer(),
-                *offset,
-                &buffer,
-                index as u64 * 8,
-                8,
-            );
+        self.read_handle_lanes(&reads, decode).await
+    }
+
+    // The selected values of columns named by their handles, as
+    // [`Self::read_selection_samples`] decodes them.
+    pub(super) async fn read_handle_samples(
+        &self,
+        reads: &[(renderer::ColumnHandle, usize)],
+    ) -> Result<Vec<f64>, JsValue> {
+        self.read_handle_lanes(reads, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
+            f32::from_le_bytes([h0, h1, h2, h3]) as f64
+                + f32::from_le_bytes([l0, l1, l2, l3]) as f64
+        })
+        .await
+    }
+
+    // The selected entries of a triangle index column named by its handle
+    // (#210): each index is the first `u32` lane of its pair
+    // (SHADER_COMMON.md §5.14).
+    pub(super) async fn read_handle_indices(
+        &self,
+        reads: &[(renderer::ColumnHandle, usize)],
+    ) -> Result<Vec<u32>, JsValue> {
+        self.read_handle_lanes(reads, |[i0, i1, i2, i3, ..]| {
+            u32::from_le_bytes([i0, i1, i2, i3])
+        })
+        .await
+    }
+
+    // Read the selected value words through the renderer (#497), which
+    // copies only them out of the resident pool, and decode each with
+    // `decode`. An index outside its column is the selection gone stale.
+    async fn read_handle_lanes<T>(
+        &self,
+        reads: &[(renderer::ColumnHandle, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue> {
+        if reads
+            .iter()
+            .any(|(handle, index)| *index >= handle.len_values())
+        {
+            return Err(web_error("stale", "selected index is outside the column"));
         }
-        self.renderer.queue().submit([encoder.finish()]);
-        let slice = buffer.slice(..);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            if sender.send(result).is_err() {
-                // Receiver dropped: the waiting call was cancelled.
-            }
-        });
-        receiver.await.map_err(js_err)?.map_err(js_err)?;
-        let mapped = slice.get_mapped_range().map_err(js_err)?;
-        let (pairs, _) = mapped.as_chunks::<8>();
-        let values = pairs.iter().map(|&pair| decode(pair)).collect();
-        drop(mapped);
-        buffer.unmap();
-        Ok(values)
+        let words = self
+            .renderer
+            .read_column_words(reads)
+            .await
+            .map_err(js_err)?;
+        Ok(words.into_iter().map(decode).collect())
     }
 
     /// Move the resident typed data selection using source indices
@@ -328,12 +320,12 @@ impl FiggyChart {
             .document_area();
         let (display_scale, display_panel_px) =
             renderer::fit_display_panel((document.width, document.height), self.surface_size);
-        Ok(renderer::GpuPickRequest {
-            canvas_position_px: at,
+        Ok(renderer::GpuPickRequest::new(
+            at,
             display_panel_px,
             display_scale,
             max_distance_px,
-        })
+        ))
     }
 
     /// A typed data pick on the shown chart.
@@ -751,7 +743,7 @@ impl FiggyChart {
         part: &str,
         index: usize,
     ) -> Result<bool, JsValue> {
-        use renderer::energy_levels::LabelPart;
+        use renderer::LabelPart;
         let part = match part {
             "level" => LabelPart::Level,
             "transition" => LabelPart::Transition,
@@ -1371,7 +1363,7 @@ impl FiggyChart {
     fn energy_records<'s>(
         &'s self,
         series: &'s renderer::SeriesConfig,
-    ) -> Result<&'s renderer::energy_levels::EnergyLevelSeries, JsValue> {
+    ) -> Result<&'s renderer::EnergyLevelSeries, JsValue> {
         let levels = series.render_type.energy_levels().ok_or_else(|| {
             web_error(
                 "wrong_kind",

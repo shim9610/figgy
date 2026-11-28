@@ -286,7 +286,7 @@ upload angle and radius columns in place of the sine and set up the chart like
 this:
 
 ```rust,ignore
-use renderer::{format::LabelFormat, polar::PolarOptions};
+use renderer::{format::LabelFormat, PolarOptions};
 
 chart.config_mut().set_polar(Some(PolarOptions::default())); // 0° right, counter-clockwise
 chart.set_x_range(0.0, 360.0); // which angle ticks and spokes are drawn
@@ -303,7 +303,7 @@ upload, borrowed from the document:
 
 ```rust,ignore
 use renderer::legacy::RadarSeries;
-use renderer::radar::RadarChart;
+use renderer::RadarChart;
 use renderer::{Category, Chart, Color, config::Config, encode_png};
 
 let mut chart = RadarChart::default();

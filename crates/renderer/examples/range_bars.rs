@@ -366,7 +366,7 @@ fn gantt(r: &mut Renderer, out: &Path) -> Result {
 // progress, milestones, today line and links. The host computes every
 // value: dates, progress, which rows link and where today is.
 fn timeline(r: &mut Renderer, out: &Path) -> Result {
-    use renderer::annotation::{Annotation, AnnotationAxis, AnnotationKind, AnnotationLineStyle};
+    use renderer::{Annotation, AnnotationAxis, AnnotationKind, AnnotationLineStyle};
     use renderer::{ScatterShape, line::LineStylePreset, text::RichText};
     const T0: f64 = 1_772_409_600.0; // Monday 2026-03-02T00:00:00Z
     // (id, task, start day, days, progress, label); no days is a milestone.

@@ -433,6 +433,7 @@ pub fn draw_selection_box(canvas: &mut Canvas, b: &SelectionBox, origin: [f32; 2
 }
 
 /// Draw selection highlight boxes, each as [`draw_selection_box`].
+#[cfg(any(test, feature = "test-internals"))]
 pub fn draw_selection_boxes(
     canvas: &mut Canvas,
     boxes: &[SelectionBox],

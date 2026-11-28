@@ -14,9 +14,9 @@
 //! kept after the call (M1, M3).
 
 use super::*;
+use renderer::MonotonicGroupRef;
+use renderer::MonotonicRange;
 use renderer::monotonic::{MonotonicElement, MonotonicRun, MonotonicSource};
-use renderer::renderer::MonotonicGroupRef;
-use renderer::renderer::MonotonicRange;
 use renderer::{MonotonicAppend, MonotonicSourceRef, MonotonicUpdate};
 use wasm_bindgen::JsCast;
 

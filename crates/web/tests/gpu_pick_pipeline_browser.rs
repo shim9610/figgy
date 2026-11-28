@@ -385,17 +385,17 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
     let picked = renderer
         .pick_chart(
             chart_id,
-            GpuPickRequest {
-                canvas_position_px: [50.0, 50.0],
-                display_panel_px: Rect {
+            GpuPickRequest::new(
+                [50.0, 50.0],
+                Rect {
                     x: 0,
                     y: 0,
                     width: 100,
                     height: 100,
                 },
-                display_scale: 1.0,
-                max_distance_px: 0.0,
-            },
+                1.0,
+                0.0,
+            ),
         )
         .expect("browser pick submission failed")
         .resolve()

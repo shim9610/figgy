@@ -1,7 +1,7 @@
 //! DataLess preparation (#203, #234): each energy-level or Feynman series is
 //! drawn on the CPU through the model's emit
 //! ([`crate::energy_levels::LevelPlacement`],
-//! [`crate::feynman::FeynmanSeries::emit`]) into one panel-sized raster,
+//! [`crate::FeynmanSeries::emit`]) into one panel-sized raster,
 //! cached by everything the raster reads, and composited in the data slot
 //! after every GPU body and picked highlight of its panel
 //! (`renderer::composite`). The approved exception to "per-point
@@ -9,7 +9,7 @@
 //! appearance is computed at raster time from the SSOT and never stored.
 
 use super::*;
-use crate::energy_levels::{EnergyLevelSeries, LevelPlacement, PickedRow};
+use crate::{EnergyLevelSeries, energy_levels::LevelPlacement, energy_levels::PickedRow};
 
 /// One energy-level series' raster in the scratch cache
 /// ([`ScratchEntry::EnergyLevels`]), keyed by what the raster reads: the
@@ -119,12 +119,9 @@ pub(crate) fn emit_energy_levels(
 }
 
 /// The part of the Feynman series `cfg` the panel's typed selection picks.
-pub(crate) fn feynman_picked(
-    config: &Config,
-    cfg: &SeriesConfig,
-) -> Option<crate::feynman::FeynmanHit> {
+pub(crate) fn feynman_picked(config: &Config, cfg: &SeriesConfig) -> Option<crate::FeynmanHit> {
+    use crate::FeynmanHit;
     use crate::config::PickedDataRef;
-    use crate::feynman::FeynmanHit;
     let selection = config.picked_data.as_ref().filter(|s| s.visible)?;
     let reference = selection.refs.first()?;
     if reference.series_id() != cfg.series_id {
@@ -142,7 +139,7 @@ pub(crate) fn feynman_picked(
 
 /// The anchor space of the panel `config` in logical pixels: the placed
 /// space divided by `scale`.
-fn logical_space(config: &Config, scale: f32) -> crate::annotation::PixelSpace {
+fn logical_space(config: &Config, scale: f32) -> model::annotation::PixelSpace {
     let logical = |r: crate::layout::RectF| crate::layout::RectF {
         x: r.x / scale,
         y: r.y / scale,
@@ -162,7 +159,7 @@ fn logical_space(config: &Config, scale: f32) -> crate::annotation::PixelSpace {
 pub(crate) fn emit_feynman(
     config: &Config,
     cfg: &SeriesConfig,
-    diagram: &crate::feynman::FeynmanSeries,
+    diagram: &crate::FeynmanSeries,
     scale: f32,
     sink: &mut dyn crate::sink::Sink,
 ) -> Result<()> {

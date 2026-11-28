@@ -1,9 +1,12 @@
 //! Axis renderer. Takes a `Config` and places axes, ticks, labels, and
 //! titles through the sink; the raster entry points paint them onto the CPU
-//! raster [`Canvas`] with the canvas sink. No data is drawn here — only axis
+//! raster `Canvas` with the canvas sink. No data is drawn here — only axis
 //! chrome.
 //!
-//! Text rendering is delegated to [`crate::text_render`].
+//! Public for the chrome layer kinds ([`AxisLayerKind`]) and the snap guide
+//! colour, with no compatibility promise; the raster entry points are test
+//! support (`test-internals`, #497). Text rendering is delegated to the
+//! renderer's text module.
 
 use crate::raster::Canvas;
 
@@ -16,8 +19,13 @@ use crate::text_render::{CpuTextMeasure, FontPolicy};
 
 pub(crate) use crate::data_render::{bake_contour_label_atlas, contour_label_texts};
 
+pub use crate::decoration_render::SNAP_GUIDE_COLOR;
 use crate::decoration_render::*;
-pub use crate::decoration_render::{SNAP_GUIDE_COLOR, draw_selection_box, draw_selection_boxes};
+/// The selection box draws on a CPU canvas, for the renderer's own tests
+/// (`test-internals`).
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
+pub use crate::decoration_render::{draw_selection_box, draw_selection_boxes};
 
 mod space;
 pub(crate) use space::*;
@@ -31,6 +39,7 @@ pub(crate) use crate::chrome::*;
 
 /// Which layer of the axis raster to produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AxisLayerKind {
     /// Grid lines + minor ticks only. Should be composited *below* data so
     /// data is not obscured.
@@ -43,6 +52,8 @@ pub enum AxisLayerKind {
     All,
 }
 
+#[cfg(any(test, feature = "test-internals"))]
+#[doc(hidden)]
 /// Rasterize one axis layer of `config` into an RGBA8 premultiplied buffer
 /// matching `config.chart_area` in size: the grid below the GPU data layer,
 /// the decoration above it, or both ([`AxisLayerKind::All`]).
@@ -206,6 +217,8 @@ fn draw_layers(
     Ok(planned)
 }
 
+#[cfg(any(test, feature = "test-internals"))]
+#[doc(hidden)]
 /// Grid layer — only the parts that should sit below the data layer.
 ///
 /// The constellation style repurposes this slot as its deep-space backdrop
@@ -215,6 +228,8 @@ pub fn draw_grid_layer(canvas: &mut Canvas, config: &Config) -> crate::Result<()
     draw_layers(Some(canvas), None, config, 1.0).map(|_| ())
 }
 
+#[cfg(any(test, feature = "test-internals"))]
+#[doc(hidden)]
 /// Decoration layer — axis lines, tick labels, axis titles, chart title,
 /// legend. Drawn above the data so data never overlaps axis chrome.
 pub fn draw_decoration_layer(canvas: &mut Canvas, config: &Config) -> crate::Result<()> {

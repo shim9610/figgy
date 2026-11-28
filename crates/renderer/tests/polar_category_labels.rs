@@ -18,9 +18,9 @@ use harness::measure;
 use renderer::axis_render::{AxisLayerKind, try_raster_chart_layer_to_rgba_with_selection_at};
 use renderer::config::{Category, TickVisibility};
 use renderer::layout::{ChartArea, DrawnPart, Element, NudgeResult, Rect, RectF};
-use renderer::polar::{PolarOptions, screen_to_spoke_offset, spoke_offset_to_screen};
 use renderer::sink::Parts;
 use renderer::{Chart, Config, HitMap, Renderer, RendererDevice, SelectionGeometry};
+use renderer::{PolarOptions, polar::screen_to_spoke_offset, polar::spoke_offset_to_screen};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 420;

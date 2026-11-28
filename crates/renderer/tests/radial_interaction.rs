@@ -679,11 +679,11 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
         kind: RadialKind::Pie,
         labels: RadialLabels::Outside,
         start_angle_degrees: -10.0,
-        slices: (0..::renderer::radial::MAX_RADIAL_SLICES)
+        slices: (0..::renderer::MAX_RADIAL_SLICES)
             .map(|i| {
                 slice(
                     i,
-                    if i + 1 == ::renderer::radial::MAX_RADIAL_SLICES {
+                    if i + 1 == ::renderer::MAX_RADIAL_SLICES {
                         1e4
                     } else {
                         1.0
@@ -699,7 +699,7 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
     for scale in [1.0, 2.0] {
         let f = r.prepare(&full, size, scale).unwrap();
         let mut hit_labels = 0;
-        for index in 0..::renderer::radial::MAX_RADIAL_SLICES {
+        for index in 0..::renderer::MAX_RADIAL_SLICES {
             let key = DecorationId::RadialLabel(RadialTarget::main(index));
             let hit = f.decoration(&key).expect("every label is an element");
             let bounds = f

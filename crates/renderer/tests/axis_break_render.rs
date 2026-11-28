@@ -357,17 +357,17 @@ fn pick_at(
     scale: f32,
 ) -> Option<(String, usize)> {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 6.0 * scale,
-    };
+        scale,
+        6.0 * scale,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)
@@ -1363,7 +1363,7 @@ impl Feature {
         self.on_axis(&mut config.left_y);
         if self == Feature::Polar {
             config.overlays.clear();
-            config.set_polar(Some(renderer::polar::PolarOptions::default()));
+            config.set_polar(Some(renderer::PolarOptions::default()));
         }
     }
 }
@@ -1462,17 +1462,17 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
     let (plain, series) = layered_document_with("none", feature);
     export_document(&mut r, &plain, &series);
     let id = r.register_chart(plain.clone(), series.clone()).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [40.0, 40.0],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [40.0, 40.0],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT * 2,
         },
-        display_scale: 1.0,
-        max_distance_px: 6.0,
-    };
+        1.0,
+        6.0,
+    );
     test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)

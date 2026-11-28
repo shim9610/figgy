@@ -6,9 +6,9 @@
 
 use figgy::FiggyChart;
 use renderer::AnnotationSpace as _;
-use renderer::feynman::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{AnnotationAxis, Chart, DataRenderType, SeriesConfig};
+use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -118,7 +118,7 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     );
     chart.frame().unwrap();
 
-    let space = renderer::annotation::pixel_space_for_config(&config);
+    let space = renderer::pixel_space_for_config(&config);
     let px = |p: [f64; 2]| {
         [
             space.value_to_px(AnnotationAxis::X, p[0]).unwrap(),

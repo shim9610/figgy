@@ -28,12 +28,12 @@ mod test_gpu;
 use harness::renderer_bgra as renderer;
 
 use renderer::layout::{ChartArea, Rect};
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::{
     ChartId, Color, ExportOptions, ExportSource, FiggyError, MappingChange, MonotonicAppend,
     MonotonicChartId, MonotonicInterleaved, MonotonicSlices, MonotonicSource, MonotonicUpdate,
     RasterImage, Renderer, SeriesConfig,
 };
+use renderer::{MonotonicGroupRef, MonotonicRange};
 
 /// A chart with grid and legend off, so the images hold the series and the
 /// axes only.
@@ -810,15 +810,15 @@ fn pick_middle(r: &mut Renderer, id: MonotonicChartId) -> Result<(), FiggyError>
     r.enable_gpu_picking()?;
     let config = r.monotonic_config(id)?.clone();
     let area = config.data_area().expect("area").0;
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [
+    let request = renderer::GpuPickRequest::new(
+        [
             (area.x + area.width / 2) as f32,
             (area.y + area.height / 2) as f32,
         ],
-        display_panel_px: config.chart_area.0,
-        display_scale: 1.0,
-        max_distance_px: 4.0,
-    };
+        config.chart_area.0,
+        1.0,
+        4.0,
+    );
     r.monotonic_chart(id)?.pick_data(request).map(|_| ())
 }
 
@@ -1783,12 +1783,7 @@ fn pick_full(r: &mut Renderer, id: ChartId, at: [f32; 2]) -> Option<renderer::Pi
 }
 
 fn pick_request(config: &renderer::Config, at: [f32; 2]) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: at,
-        display_panel_px: config.chart_area.0,
-        display_scale: 1.0,
-        max_distance_px: 3.0,
-    }
+    renderer::GpuPickRequest::new(at, config.chart_area.0, 1.0, 3.0)
 }
 
 fn picked_index(picked: &Option<renderer::PickedData>) -> Option<usize> {
@@ -2544,7 +2539,7 @@ fn autoscale_keeps_every_group_on_a_shared_y_axis_in_view() {
 /// series replacement refuse one, and the chart keeps its series.
 #[test]
 fn a_monotonic_chart_refuses_a_feynman_series() {
-    use renderer::feynman::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
+    use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
     let diagram = SeriesConfig {
         series_id: "d".into(),
         source_id: None,
@@ -2632,7 +2627,7 @@ fn two_groups(values: &[f64]) -> (Renderer, MonotonicChartId) {
     (r, id)
 }
 
-fn all_needs(r: &Renderer, id: MonotonicChartId) -> Vec<renderer::renderer::MonotonicSourceNeed> {
+fn all_needs(r: &Renderer, id: MonotonicChartId) -> Vec<renderer::MonotonicSourceNeed> {
     r.monotonic_needs_source(id).expect("needs_source")
 }
 

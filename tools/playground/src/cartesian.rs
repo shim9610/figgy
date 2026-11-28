@@ -398,11 +398,11 @@ impl CartesianHost {
             .zip(&views)
             .map(|(group, view)| renderer::MonotonicSlices::new(group.start, group.interval, view))
             .collect();
-        let refs: Vec<renderer::renderer::MonotonicGroupRef<'_>> = self
+        let refs: Vec<renderer::MonotonicGroupRef<'_>> = self
             .monotonic
             .iter()
             .zip(&slices)
-            .map(|(group, source)| renderer::renderer::MonotonicGroupRef::new(&group.group, source))
+            .map(|(group, source)| renderer::MonotonicGroupRef::new(&group.group, source))
             .collect();
         let vp = self.viewport_px;
         let area = self.config(r).chart_area.0;
@@ -431,7 +431,7 @@ impl CartesianHost {
         for (group, source) in self.monotonic.iter().zip(&slices) {
             if needs.iter().any(|need| need.group == group.group) {
                 let (min, max) = range_of(&group.group);
-                let range = renderer::renderer::MonotonicRange::X { min, max };
+                let range = renderer::MonotonicRange::X { min, max };
                 chart.set_monotonic(&group.group, source, range)?;
             }
         }
@@ -828,12 +828,7 @@ impl CartesianHost {
         p: [f32; 2],
         ppp: f32,
     ) -> Option<PickedData> {
-        let request = GpuPickRequest {
-            canvas_position_px: p,
-            display_panel_px: d.document,
-            display_scale: d.scale,
-            max_distance_px: 10.0 * ppp,
-        };
+        let request = GpuPickRequest::new(p, d.document, d.scale, 10.0 * ppp);
         let ticket = match self.id {
             HostChart::General(id) => r.pick_chart_data(id, request),
             HostChart::Monotonic(id) => r
@@ -2005,7 +2000,7 @@ fn scatter_controls(
                 .button("fit")
                 .on_hover_text("Domain from the column's resident statistics")
                 .clicked()
-                && let Ok(ext) = Chart::slot_extent(r.pool(), &map.column)
+                && let Ok(ext) = Chart::slot_extent(&r, &map.column)
             {
                 map.fit_domain(ext.min, ext.max);
             }
@@ -2059,58 +2054,30 @@ fn vector_point_columns(t: &DataRenderType) -> Option<(&String, &String, Option<
 }
 
 /// Read `samples` (column, index) straight from the GPU column pool, the
-/// same values the draw used. The CPU keeps no copy of column data.
+/// same values the draw used (`Renderer::read_column_words`). The CPU keeps
+/// no copy of column data.
 fn read_samples(r: &Renderer, samples: &[(String, usize)]) -> Result<Vec<f64>, String> {
-    let mut offsets = Vec::with_capacity(samples.len());
+    let mut reads = Vec::with_capacity(samples.len());
     for (column, index) in samples {
         let handle = r
             .pool()
             .handle_for(column)
             .ok_or_else(|| format!("column {column} is not resident"))?;
-        if *index >= handle.len_values {
+        if *index >= handle.len_values() {
             return Err(format!("index {index} is outside {column}"));
         }
-        offsets.push(handle.offset + *index as u64 * 8);
+        reads.push((handle, *index));
     }
-    let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("playground picked values"),
-        size: (offsets.len().max(1) * 8) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = r.device().create_command_encoder(&Default::default());
-    for (i, offset) in offsets.iter().enumerate() {
-        encoder.copy_buffer_to_buffer(r.pool().buffer(), *offset, &buffer, i as u64 * 8, 8);
-    }
-    r.queue().submit([encoder.finish()]);
-    let slice = buffer.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    r.device()
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        })
+    let words = r
+        .read_column_words_blocking(&reads)
         .map_err(|e| e.to_string())?;
-    rx.recv()
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    let mapped = slice.get_mapped_range().map_err(|e| e.to_string())?;
-    let values = mapped
-        .as_chunks::<8>()
-        .0
+    Ok(words
         .iter()
-        .take(offsets.len())
-        .map(|pair| {
-            f64::from(f32::from_le_bytes(pair[..4].try_into().unwrap()))
-                + f64::from(f32::from_le_bytes(pair[4..].try_into().unwrap()))
+        .map(|[h0, h1, h2, h3, l0, l1, l2, l3]| {
+            f64::from(f32::from_le_bytes([*h0, *h1, *h2, *h3]))
+                + f64::from(f32::from_le_bytes([*l0, *l1, *l2, *l3]))
         })
-        .collect();
-    drop(mapped);
-    buffer.unmap();
-    Ok(values)
+        .collect())
 }
 
 /// The picked point's coordinates and, when its series maps colour or size,
@@ -2705,7 +2672,7 @@ fn fit_layer(config: &mut Config, series: &[SeriesConfig], r: &Renderer, layer: 
 fn fit_link_group(config: &mut Config, series: &[SeriesConfig], r: &Renderer, layer: LayerRef) {
     let mut chart = Chart::new(config.clone());
     if chart
-        .auto_fit_layer_union(r.pool(), layer, series, PADDING)
+        .auto_fit_layer_union(&r, layer, series, PADDING)
         .is_ok()
     {
         *config = chart.config().clone();

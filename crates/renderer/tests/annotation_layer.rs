@@ -646,7 +646,7 @@ fn radial_data_anchors_are_warnings() {
         .bounds(a.annotations().find(3).unwrap())
         .unwrap();
     assert!(ink(&with, bounds, 1.) > 0);
-    use ::renderer::annotation::AnnotationSpace;
+    use ::renderer::AnnotationSpace;
     assert_eq!(f.annotation_space().value_axes(), [false, false]);
     assert!(
         f.annotation_space()

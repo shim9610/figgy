@@ -4,7 +4,11 @@
 //! `sunburst` builds `gallery-sunburst.png`: a flat sunburst, slices with
 //! `children` drawn as nested rings (source group, source, technology).
 //! cargo run -p figgy-renderer --example radial_gallery -- target/radial-gallery
-use renderer::{Color, ExportOptions, Material, radial::*, theme::RadialTheme};
+use renderer::{
+    Color, ExportOptions, Material, RadialChart, RadialKind, RadialLabelFormat, RadialLabels,
+    RadialOutline, RadialRenderer, RadialSlice, RadialSplit, RadialStyle, RadialTarget,
+    theme::RadialTheme,
+};
 use std::path::PathBuf;
 #[path = "support/looks.rs"]
 mod looks;

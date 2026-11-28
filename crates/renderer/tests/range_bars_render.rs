@@ -273,17 +273,17 @@ fn registered_pick(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: reach,
-    };
+        scale,
+        reach,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     r.remove_chart(id).unwrap();
     match hit {
@@ -803,7 +803,7 @@ fn time_axes_keep_their_precision_and_fit_their_slots() {
     }
     gantt_chart
         .auto_fit_layer_union(
-            r.pool(),
+            &r,
             renderer::LayerRef::Base,
             std::slice::from_ref(&gantt),
             0.0,
@@ -842,7 +842,7 @@ fn time_axes_keep_their_precision_and_fit_their_slots() {
     }
     candles
         .auto_fit_layer_union(
-            r.pool(),
+            &r,
             renderer::LayerRef::Base,
             std::slice::from_ref(&bars),
             0.0,
@@ -1046,17 +1046,17 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, x: u32, y: u32| {
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [x as f32 + 0.5, y as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
+                scale,
+                0.0,
+            );
             match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
                 Some(renderer::PickedData::HistogramBin {
                     series_id,
@@ -1195,17 +1195,17 @@ fn three_thousand_rows_draw_pick_and_highlight() {
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x_of(N - 1), y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x_of(N - 1), y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let started = std::time::Instant::now();
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     eprintln!("range bar pick over {N} rows: {:?}", started.elapsed());
@@ -1361,17 +1361,17 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
         for (k, ink) in [(0, white), (1, beside), (2, dark)] {
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [centre(ink).0, centre(ink).1],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [centre(ink).0, centre(ink).1],
+                Rect {
                     x: 0,
                     y: 0,
                     width: img.width,
                     height: img.height,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
+                scale,
+                0.0,
+            );
             match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
                 Some(renderer::PickedData::ValueLabel {
                     series_id,
@@ -1779,17 +1779,17 @@ fn range_links_route_between_their_bars_and_keep_every_interaction() {
         'scan: for y in ink.1..=ink.3 {
             for x in ink.0..=ink.2 {
                 if is_orange(pixel(&img, x, y)) {
-                    let request = renderer::GpuPickRequest {
-                        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                        display_panel_px: Rect {
+                    let request = renderer::GpuPickRequest::new(
+                        [x as f32 + 0.5, y as f32 + 0.5],
+                        Rect {
                             x: 0,
                             y: 0,
                             width: img.width,
                             height: img.height,
                         },
-                        display_scale: scale,
-                        max_distance_px: 0.0,
-                    };
+                        scale,
+                        0.0,
+                    );
                     if let Some(renderer::PickedData::HistogramBin {
                         series_id,
                         bin_index,
@@ -1957,17 +1957,17 @@ fn range_links_draw_on_overlays_and_subplots() {
                     if !is_orange(pixel(&img, x, y)) {
                         continue;
                     }
-                    let request = renderer::GpuPickRequest {
-                        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                        display_panel_px: Rect {
+                    let request = renderer::GpuPickRequest::new(
+                        [x as f32 + 0.5, y as f32 + 0.5],
+                        Rect {
                             x: 0,
                             y: 0,
                             width: w,
                             height: h,
                         },
-                        display_scale: scale,
-                        max_distance_px: 0.0,
-                    };
+                        scale,
+                        0.0,
+                    );
                     if let Some(renderer::PickedData::HistogramBin { series_id, .. }) =
                         test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve())
                             .unwrap()
@@ -2057,17 +2057,17 @@ fn dragged_link_exits_move_the_trunk_and_snap_back() {
             .flat_map(|y| (0..w).map(move |x| (x, y)))
             .find(|&(x, y)| is_orange(pixel(&after, x, y)) && !is_orange(pixel(&before[k], x, y)))
             .expect("ink of the moved trunk");
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [new_ink.0 as f32 + 0.5, new_ink.1 as f32 + 0.5],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [new_ink.0 as f32 + 0.5, new_ink.1 as f32 + 0.5],
+            Rect {
                 x: 0,
                 y: 0,
                 width: w,
                 height: h,
             },
-            display_scale: scale,
-            max_distance_px: 1.0,
-        };
+            scale,
+            1.0,
+        );
         let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
         assert!(
             matches!(&picked, Some(renderer::PickedData::HistogramBin { series_id, .. }) if series_id == "links"),
@@ -2145,17 +2145,17 @@ fn link_picks_report_the_predecessors_drawn_length_and_the_drag_stops_there() {
             .flat_map(|y| (0..w).map(move |x| (x, y)))
             .filter(|&(x, y)| pred(pixel(img, x, y)))
             .find_map(|(x, y)| {
-                let request = renderer::GpuPickRequest {
-                    canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                    display_panel_px: Rect {
+                let request = renderer::GpuPickRequest::new(
+                    [x as f32 + 0.5, y as f32 + 0.5],
+                    Rect {
                         x: 0,
                         y: 0,
                         width: w,
                         height: h,
                     },
-                    display_scale: scale,
-                    max_distance_px: 0.0,
-                };
+                    scale,
+                    0.0,
+                );
                 match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
                 {
                     Some(renderer::PickedData::HistogramBin {

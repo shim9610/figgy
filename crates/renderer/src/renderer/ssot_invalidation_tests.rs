@@ -454,7 +454,7 @@ fn edits() -> Vec<Edit> {
     // no stream first frame to compare.
     cases.push(Edit {
         name: "polar (None -> Some)",
-        apply: |c| c.set_polar(Some(crate::polar::PolarOptions::default())),
+        apply: |c| c.set_polar(Some(crate::PolarOptions::default())),
         work: Work::Replay,
         differs: true,
         raster: true,
@@ -2450,7 +2450,7 @@ fn edited_stem(s: &mut SeriesConfig) -> &mut Option<crate::data_config::Stem> {
     &mut xy.stem
 }
 
-fn edited_mesh(s: &mut SeriesConfig) -> &mut crate::tri_mesh::TriMeshSeries {
+fn edited_mesh(s: &mut SeriesConfig) -> &mut crate::TriMeshSeries {
     match &mut s.render_type {
         DataRenderType::TriMesh(mesh) => mesh,
         _ => unreachable!(),
@@ -2464,7 +2464,7 @@ fn edited_streamlines(s: &mut SeriesConfig) -> &mut StreamlineSeries {
     }
 }
 
-fn edited_diagram(s: &mut SeriesConfig) -> &mut crate::feynman::FeynmanSeries {
+fn edited_diagram(s: &mut SeriesConfig) -> &mut crate::FeynmanSeries {
     s.render_type.feynman_mut().unwrap()
 }
 
@@ -2617,7 +2617,7 @@ fn polar_heatmap_family() -> EditFamily {
     config.legend.visible = false;
     config.left_y.min = 0.0;
     config.left_y.max = 3.0;
-    config.set_polar(Some(crate::polar::PolarOptions::default()));
+    config.set_polar(Some(crate::PolarOptions::default()));
     let mut series = declaration("field", "gx", "gy");
     series.render_type = DataRenderType::Field(FieldSeries {
         matrix: MatrixRef {
@@ -2644,10 +2644,10 @@ fn polar_heatmap_family() -> EditFamily {
         }),
         ("clockwise", |c| c.polar_mut().unwrap().clockwise = true),
         ("angle_unit", |c| {
-            c.polar_mut().unwrap().angle_unit = crate::polar::AngleUnit::Radians;
+            c.polar_mut().unwrap().angle_unit = crate::AngleUnit::Radians;
         }),
         ("angle_unit back", |c| {
-            c.polar_mut().unwrap().angle_unit = crate::polar::AngleUnit::Degrees;
+            c.polar_mut().unwrap().angle_unit = crate::AngleUnit::Degrees;
         }),
         ("sector", |c| {
             c.polar_mut().unwrap().sector = Some([0.0, 200.0])
@@ -2699,7 +2699,7 @@ fn tri_mesh_family() -> EditFamily {
     use crate::data_config::{
         ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, Shading,
     };
-    use crate::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+    use crate::{MeshValueLocation, MeshValues, TriMeshSeries};
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
     let mut series = declaration("mesh", "mx", "my");
@@ -2835,7 +2835,7 @@ fn streamline_family() -> EditFamily {
 /// edits of the series, and axis, area and selection edits of the chart;
 /// the canvas re-rasters through its signature.
 fn feynman_family() -> EditFamily {
-    use crate::feynman::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
+    use crate::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
     let mut config = baseline();
     config.legend.visible = false;
     let vertex = |id: &str, role, at: [f64; 2]| {
@@ -2910,7 +2910,7 @@ fn feynman_family() -> EditFamily {
                     refs: vec![crate::config::PickedDataRef::FeynmanLabel {
                         source_id: None,
                         series_id: "d".into(),
-                        part: crate::feynman::FeynmanLabelPart::Propagator,
+                        part: crate::FeynmanLabelPart::Propagator,
                         index: 1,
                     }],
                     ..Default::default()
@@ -3026,7 +3026,7 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
         .unwrap();
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
-    config.set_view_3d(Some(crate::view3d::View3d::default()));
+    config.set_view_3d(Some(crate::View3d::default()));
     let mut series = declaration("s", "x", "a");
     series.z_column = Some("zc".into());
     series.render_type = DataRenderType::Vector(VectorSeries {

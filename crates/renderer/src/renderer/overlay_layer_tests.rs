@@ -1291,7 +1291,7 @@ fn auto_fit_includes_member_offsets() {
     let r = offset_renderer();
     let mut chart = Chart::new(offset_config());
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &offset_series(false), 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &offset_series(false), 0.0)
         .unwrap();
     // `s0` draws `c` (-1..1); `m2` draws `a` (0.2..0.8) two steps up.
     assert_eq!(chart.config().left_y.min, -1.0);
@@ -1302,7 +1302,7 @@ fn auto_fit_includes_member_offsets() {
     config.line_offsets.as_mut().unwrap().step_y = 1.0;
     let mut log = Chart::new(config);
     let members = &offset_series(false)[1..];
-    log.auto_fit_layer_union(r.pool(), LayerRef::Base, members, 0.0)
+    log.auto_fit_layer_union(&r, LayerRef::Base, members, 0.0)
         .unwrap();
     let (min, max) = (log.config().left_y.min, log.config().left_y.max);
     assert!(min <= 0.2 + 1e-6 && max >= 80.0 - 1e-4, "{min}..{max}");
@@ -1368,7 +1368,7 @@ fn streamed_series_reject_line_offsets() {
 fn polar_rejects_line_offsets() {
     let mut r = renderer();
     let mut polar = offset_config();
-    polar.set_polar(Some(crate::polar::PolarOptions::default()));
+    polar.set_polar(Some(crate::PolarOptions::default()));
     assert!(matches!(
         r.register_chart(polar, offset_series(false)),
         Err(FiggyError::InvalidConfig { .. })

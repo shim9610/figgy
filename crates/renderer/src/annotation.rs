@@ -26,11 +26,11 @@ use crate::raster::Canvas;
 use crate::render_warning::{AnnotationSkip, RenderWarning};
 use crate::text_render::{FontPolicy, measure_rich_text};
 use crate::{CpuTextMeasure, HitId, HitMap, RendererDevice};
+pub use model::annotation::AnnotationGeometry;
 use model::annotation::geometry;
-pub use model::annotation::{
-    Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationGeometry,
-    AnnotationHandle, AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, MeasuredText, PixelSpace, emit_annotation,
+pub(crate) use model::annotation::{
+    Anchor, Annotation, AnnotationAxis, AnnotationElement, AnnotationKind, AnnotationSpace,
+    AxisMap, AxisSpace, MeasuredText, PixelSpace,
 };
 use model::drag::DragConfig;
 use model::internal::sink::{Sink, Slot};
@@ -663,7 +663,7 @@ pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<Annotation
         let selection = selection.with_snap_guides(request.guides);
         sink.ensure(Slot::Above);
         if let Some(c) = sink.overlay.as_mut() {
-            crate::axis_render::draw_selection_box(c, &selection, origin, scale);
+            crate::decoration_render::draw_selection_box(c, &selection, origin, scale);
         }
     }
     if let Some(error) = sink.text_error {
@@ -1186,6 +1186,7 @@ impl RadialAnnotationCache {
 mod tests {
     use super::*;
     use crate::text::RichText;
+    use crate::{AnnotationLineStyle, BoxStyle};
     use model::Color;
 
     fn space() -> PixelSpace {

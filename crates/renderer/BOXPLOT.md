@@ -80,7 +80,7 @@ let series = [SeriesConfig {
     ..template
 }];
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 # Ok(())
 # }
 ```
@@ -93,7 +93,7 @@ A ragged column can hold as many values as `u32` offsets can index.
 `Vec<f64>` writes each value as an `f32`, which is exact only up to 2^24,
 so a host with more outliers than that in one ragged column writes its
 offsets through a `ColumnSource` that writes the `(hi, lo)` pair of
-`renderer::data::split_f64_to_f32_pair`. The uploads of
+`renderer::split_f64_to_f32_pair`. The uploads of
 `Config::from_boxplot` and the WASM `register_ragged` already do.
 
 ## Box groups and layout
@@ -346,7 +346,7 @@ for upload in &uploads {
 }
 let mut chart = Chart::new(config);
 if document.value_range.is_none() {
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 }
 # Ok(())
 # }

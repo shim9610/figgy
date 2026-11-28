@@ -123,6 +123,7 @@ impl RegionReservation<'_> {
         self.original.offset
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub(super) fn commit(mut self) {
         self.armed = false;
     }
@@ -461,6 +462,8 @@ pub(super) struct DefragmentRollback {
 pub struct ColumnDefragment<'a> {
     pub(super) pool: &'a mut ColumnPool,
     pub(super) rollback: Option<DefragmentRollback>,
+    /// Read by `changed`, which only the tests call.
+    #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub(super) changed: bool,
     pub(super) relocated: bool,
     pub(super) legacy_result: bool,
@@ -476,6 +479,7 @@ impl ColumnDefragment<'_> {
     }
 
     /// Whether any allocator state was normalized or relocated.
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn changed(&self) -> bool {
         self.changed
     }
@@ -534,48 +538,136 @@ impl ColumnPool {
             .unwrap_or(0)
     }
 
-    /// Pack every live column tightly from offset 0 of `primary` (ping-pong).
-    ///
-    /// Algorithm:
-    /// 1. Sort slots by current offset (preserves cache locality).
-    /// 2. Compute new ALIGN-rounded packed offsets.
-    /// 3. If already packed, normalize the free list to one tail region and
-    ///    return false.
-    /// 4. Lazily create `backup` (same capacity / usage as `primary`).
-    /// 5. `copy_buffer_to_buffer` each slot from `primary[old_off..]` into
-    ///    `backup[new_off..]` — all GPU-internal, no PCIe traffic.
-    /// 6. Submit, then swap `primary <-> backup`.
-    /// 7. Bump public and layout generations, invalidating outstanding handles.
-    /// 8. Update slot offsets/generation; free list = single tail region
-    ///    `[next..capacity)`.
-    ///
-    /// Returns true iff something actually moved (caller must re-fetch
-    /// handles via `handle_for`).
-    /// Repack every live column into a buffer of `target_capacity`.
-    /// Equal size defragments; a different size grows or shrinks. Shrinking
-    /// requires enough capacity for all live columns and uses GPU-internal
-    /// copies, never a CPU data mirror.
-    ///
-    /// A size change drops `backup` before allocating, so the peak is the old
-    /// primary plus the candidate rather than three slabs.
-    pub fn begin_relayout(
-        &mut self,
-        ctx: GpuAllocCtx<'_>,
-        target_capacity: u64,
-    ) -> Result<ColumnDefragment<'_>, AllocError> {
-        let (device, queue) = (ctx.device, ctx.queue);
-        let capacity = self.plan_relayout_capacity(ctx, target_capacity)?;
-        let previous_capacity = self.capacity;
-        let resized = capacity != previous_capacity;
-        // Empty pool with no size change: just normalize the free list.
-        if self.slots.is_empty() && !resized {
-            let already =
-                self.free.len() == 1 && self.free[0].offset == 0 && self.free[0].size == capacity;
-            if already {
+    test_internals_pub! {
+        /// Pack every live column tightly from offset 0 of `primary` (ping-pong).
+        ///
+        /// Algorithm:
+        /// 1. Sort slots by current offset (preserves cache locality).
+        /// 2. Compute new ALIGN-rounded packed offsets.
+        /// 3. If already packed, normalize the free list to one tail region and
+        ///    return false.
+        /// 4. Lazily create `backup` (same capacity / usage as `primary`).
+        /// 5. `copy_buffer_to_buffer` each slot from `primary[old_off..]` into
+        ///    `backup[new_off..]` — all GPU-internal, no PCIe traffic.
+        /// 6. Submit, then swap `primary <-> backup`.
+        /// 7. Bump public and layout generations, invalidating outstanding handles.
+        /// 8. Update slot offsets/generation; free list = single tail region
+        ///    `[next..capacity)`.
+        ///
+        /// Returns true iff something actually moved (caller must re-fetch
+        /// handles via `handle_for`).
+        /// Repack every live column into a buffer of `target_capacity`.
+        /// Equal size defragments; a different size grows or shrinks. Shrinking
+        /// requires enough capacity for all live columns and uses GPU-internal
+        /// copies, never a CPU data mirror.
+        ///
+        /// A size change drops `backup` before allocating, so the peak is the old
+        /// primary plus the candidate rather than three slabs.
+        fn begin_relayout(
+            &mut self,
+            ctx: GpuAllocCtx<'_>,
+            target_capacity: u64,
+        ) -> Result<ColumnDefragment<'_>, AllocError> {
+            let (device, queue) = (ctx.device, ctx.queue);
+            let capacity = self.plan_relayout_capacity(ctx, target_capacity)?;
+            let previous_capacity = self.capacity;
+            let resized = capacity != previous_capacity;
+            // Empty pool with no size change: just normalize the free list.
+            if self.slots.is_empty() && !resized {
+                let already =
+                    self.free.len() == 1 && self.free[0].offset == 0 && self.free[0].size == capacity;
+                if already {
+                    return Ok(ColumnDefragment {
+                        pool: self,
+                        rollback: None,
+                        changed: false,
+                        relocated: false,
+                        legacy_result: false,
+                        resized: false,
+                    });
+                }
+                let next_generation = self.checked_generation_successor()?;
+                let next_layout_generation = self.checked_layout_successor()?;
+                let normalized_free = vec![FreeRegion {
+                    offset: 0,
+                    size: capacity,
+                }];
+                let old_free = std::mem::replace(&mut self.free, normalized_free);
+                let old_generation = std::mem::replace(&mut self.generation, next_generation);
+                let old_layout_generation =
+                    std::mem::replace(&mut self.layout_generation, next_layout_generation);
                 return Ok(ColumnDefragment {
                     pool: self,
-                    rollback: None,
-                    changed: false,
+                    rollback: Some(DefragmentRollback {
+                        slots: None,
+                        free: old_free,
+                        generation: old_generation,
+                        layout_generation: old_layout_generation,
+                        swapped_primary: false,
+                        candidate_was_backup: false,
+                        capacity: previous_capacity,
+                    }),
+                    changed: true,
+                    relocated: false,
+                    legacy_result: true,
+                    resized: false,
+                });
+            }
+
+            // Pack in the current offset order.
+            let mut order: Vec<ColumnId> = self.slots.keys().cloned().collect();
+            order.sort_by_key(|id| self.slots[id].offset);
+
+            let mut new_offsets: Vec<u64> = Vec::with_capacity(order.len());
+            let mut next: u64 = 0;
+            for id in &order {
+                new_offsets.push(next);
+                next = align_up(next + self.slots[id].byte_size, ALIGN);
+            }
+
+            // Already packed? Normalize free list and return false.
+            let already_packed = order
+                .iter()
+                .zip(new_offsets.iter())
+                .all(|(id, &n)| self.slots[id].offset == n);
+            if already_packed && !resized {
+                let tail_ok = self.free.len() <= 1
+                    && self
+                        .free
+                        .first()
+                        .is_none_or(|r| r.offset == next && r.offset + r.size == capacity);
+                if tail_ok {
+                    return Ok(ColumnDefragment {
+                        pool: self,
+                        rollback: None,
+                        changed: false,
+                        relocated: false,
+                        legacy_result: false,
+                        resized: false,
+                    });
+                }
+                let mut normalized_free = Vec::with_capacity(usize::from(next < capacity));
+                if next < capacity {
+                    normalized_free.push(FreeRegion {
+                        offset: next,
+                        size: capacity - next,
+                    });
+                }
+                let generation = self.generation;
+                let layout_generation = self.layout_generation;
+                let old_free = std::mem::replace(&mut self.free, normalized_free);
+                return Ok(ColumnDefragment {
+                    pool: self,
+                    rollback: Some(DefragmentRollback {
+                        slots: None,
+                        free: old_free,
+                        generation,
+                        layout_generation,
+                        swapped_primary: false,
+                        candidate_was_backup: false,
+                        capacity: previous_capacity,
+                    }),
+                    changed: true,
                     relocated: false,
                     legacy_result: false,
                     resized: false,
@@ -583,192 +675,106 @@ impl ColumnPool {
             }
             let next_generation = self.checked_generation_successor()?;
             let next_layout_generation = self.checked_layout_successor()?;
-            let normalized_free = vec![FreeRegion {
-                offset: 0,
-                size: capacity,
-            }];
-            let old_free = std::mem::replace(&mut self.free, normalized_free);
-            let old_generation = std::mem::replace(&mut self.generation, next_generation);
-            let old_layout_generation =
-                std::mem::replace(&mut self.layout_generation, next_layout_generation);
-            return Ok(ColumnDefragment {
-                pool: self,
-                rollback: Some(DefragmentRollback {
-                    slots: None,
-                    free: old_free,
-                    generation: old_generation,
-                    layout_generation: old_layout_generation,
-                    swapped_primary: false,
-                    candidate_was_backup: false,
-                    capacity: previous_capacity,
-                }),
-                changed: true,
-                relocated: false,
-                legacy_result: true,
-                resized: false,
-            });
-        }
 
-        // Pack in the current offset order.
-        let mut order: Vec<ColumnId> = self.slots.keys().cloned().collect();
-        order.sort_by_key(|id| self.slots[id].offset);
-
-        let mut new_offsets: Vec<u64> = Vec::with_capacity(order.len());
-        let mut next: u64 = 0;
-        for id in &order {
-            new_offsets.push(next);
-            next = align_up(next + self.slots[id].byte_size, ALIGN);
-        }
-
-        // Already packed? Normalize free list and return false.
-        let already_packed = order
-            .iter()
-            .zip(new_offsets.iter())
-            .all(|(id, &n)| self.slots[id].offset == n);
-        if already_packed && !resized {
-            let tail_ok = self.free.len() <= 1
-                && self
-                    .free
-                    .first()
-                    .is_none_or(|r| r.offset == next && r.offset + r.size == capacity);
-            if tail_ok {
-                return Ok(ColumnDefragment {
-                    pool: self,
-                    rollback: None,
-                    changed: false,
-                    relocated: false,
-                    legacy_result: false,
-                    resized: false,
-                });
+            let mut planned_slots = self.slots.clone();
+            for (id, &new_off) in order.iter().zip(new_offsets.iter()) {
+                if let Some(slot) = planned_slots.get_mut(id) {
+                    slot.offset = new_off;
+                    slot.generation = next_generation;
+                }
             }
-            let mut normalized_free = Vec::with_capacity(usize::from(next < capacity));
+            let mut planned_free = Vec::with_capacity(usize::from(next < capacity));
             if next < capacity {
-                normalized_free.push(FreeRegion {
+                planned_free.push(FreeRegion {
                     offset: next,
                     size: capacity - next,
                 });
             }
-            let generation = self.generation;
-            let layout_generation = self.layout_generation;
-            let old_free = std::mem::replace(&mut self.free, normalized_free);
-            return Ok(ColumnDefragment {
+
+            // A resized pool cannot reuse a backup at the old capacity; dropping
+            // it retires its bytes in the ledger.
+            if resized {
+                self.backup = None;
+            }
+            // Lazily create backup with the same capacity/usage as primary.
+            let candidate_was_backup = self.backup.is_some();
+            if self.backup.is_none() {
+                let backup_desc = BufferDescriptor {
+                    label: Some("figgy column pool backup"),
+                    size: capacity,
+                    usage: BufferUsages::VERTEX
+                        | BufferUsages::STORAGE
+                        | BufferUsages::COPY_DST
+                        | BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                };
+                let fresh_backup =
+                    create_buffer_checked(device, ctx.ledger, &backup_desc, "column pool backup")?;
+                self.backup = Some(fresh_backup);
+            }
+
+            // primary[old_off..] -> backup[new_off..] (GPU-internal copy).
+            // The `is_none` branch above guarantees `backup` is `Some`; the
+            // checked error below exists only to handle invariant violations.
+            {
+                let backup = self
+                    .backup
+                    .as_ref()
+                    .ok_or_else(|| AllocError::AllocationFailed {
+                        resource: "column pool defragmentation",
+                        reason: "backup buffer missing after preparation".into(),
+                    })?;
+                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("figgy column pool defrag"),
+                });
+                for (id, &new_off) in order.iter().zip(new_offsets.iter()) {
+                    let slot = &self.slots[id];
+                    enc.copy_buffer_to_buffer(
+                        &self.primary,
+                        slot.offset,
+                        backup,
+                        new_off,
+                        slot.byte_size,
+                    );
+                }
+                queue.submit(std::iter::once(enc.finish()));
+            }
+
+            // primary <-> backup ping-pong swap.
+            let new_primary = self
+                .backup
+                .take()
+                .ok_or_else(|| AllocError::AllocationFailed {
+                    resource: "column pool defragmentation",
+                    reason: "backup buffer missing before publication".into(),
+                })?;
+            let old_primary = std::mem::replace(&mut self.primary, new_primary);
+            self.backup = Some(old_primary);
+
+            self.capacity = capacity;
+            let old_slots = std::mem::replace(&mut self.slots, planned_slots);
+            let old_free = std::mem::replace(&mut self.free, planned_free);
+            let old_generation = std::mem::replace(&mut self.generation, next_generation);
+            let old_layout_generation =
+                std::mem::replace(&mut self.layout_generation, next_layout_generation);
+
+            Ok(ColumnDefragment {
                 pool: self,
                 rollback: Some(DefragmentRollback {
-                    slots: None,
+                    slots: Some(old_slots),
                     free: old_free,
-                    generation,
-                    layout_generation,
-                    swapped_primary: false,
-                    candidate_was_backup: false,
+                    generation: old_generation,
+                    layout_generation: old_layout_generation,
+                    swapped_primary: true,
+                    candidate_was_backup,
                     capacity: previous_capacity,
                 }),
                 changed: true,
-                relocated: false,
-                legacy_result: false,
-                resized: false,
-            });
+                relocated: true,
+                legacy_result: true,
+                resized,
+            })
         }
-        let next_generation = self.checked_generation_successor()?;
-        let next_layout_generation = self.checked_layout_successor()?;
-
-        let mut planned_slots = self.slots.clone();
-        for (id, &new_off) in order.iter().zip(new_offsets.iter()) {
-            if let Some(slot) = planned_slots.get_mut(id) {
-                slot.offset = new_off;
-                slot.generation = next_generation;
-            }
-        }
-        let mut planned_free = Vec::with_capacity(usize::from(next < capacity));
-        if next < capacity {
-            planned_free.push(FreeRegion {
-                offset: next,
-                size: capacity - next,
-            });
-        }
-
-        // A resized pool cannot reuse a backup at the old capacity; dropping
-        // it retires its bytes in the ledger.
-        if resized {
-            self.backup = None;
-        }
-        // Lazily create backup with the same capacity/usage as primary.
-        let candidate_was_backup = self.backup.is_some();
-        if self.backup.is_none() {
-            let backup_desc = BufferDescriptor {
-                label: Some("figgy column pool backup"),
-                size: capacity,
-                usage: BufferUsages::VERTEX
-                    | BufferUsages::STORAGE
-                    | BufferUsages::COPY_DST
-                    | BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            };
-            let fresh_backup =
-                create_buffer_checked(device, ctx.ledger, &backup_desc, "column pool backup")?;
-            self.backup = Some(fresh_backup);
-        }
-
-        // primary[old_off..] -> backup[new_off..] (GPU-internal copy).
-        // The `is_none` branch above guarantees `backup` is `Some`; the
-        // checked error below exists only to handle invariant violations.
-        {
-            let backup = self
-                .backup
-                .as_ref()
-                .ok_or_else(|| AllocError::AllocationFailed {
-                    resource: "column pool defragmentation",
-                    reason: "backup buffer missing after preparation".into(),
-                })?;
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("figgy column pool defrag"),
-            });
-            for (id, &new_off) in order.iter().zip(new_offsets.iter()) {
-                let slot = &self.slots[id];
-                enc.copy_buffer_to_buffer(
-                    &self.primary,
-                    slot.offset,
-                    backup,
-                    new_off,
-                    slot.byte_size,
-                );
-            }
-            queue.submit(std::iter::once(enc.finish()));
-        }
-
-        // primary <-> backup ping-pong swap.
-        let new_primary = self
-            .backup
-            .take()
-            .ok_or_else(|| AllocError::AllocationFailed {
-                resource: "column pool defragmentation",
-                reason: "backup buffer missing before publication".into(),
-            })?;
-        let old_primary = std::mem::replace(&mut self.primary, new_primary);
-        self.backup = Some(old_primary);
-
-        self.capacity = capacity;
-        let old_slots = std::mem::replace(&mut self.slots, planned_slots);
-        let old_free = std::mem::replace(&mut self.free, planned_free);
-        let old_generation = std::mem::replace(&mut self.generation, next_generation);
-        let old_layout_generation =
-            std::mem::replace(&mut self.layout_generation, next_layout_generation);
-
-        Ok(ColumnDefragment {
-            pool: self,
-            rollback: Some(DefragmentRollback {
-                slots: Some(old_slots),
-                free: old_free,
-                generation: old_generation,
-                layout_generation: old_layout_generation,
-                swapped_primary: true,
-                candidate_was_backup,
-                capacity: previous_capacity,
-            }),
-            changed: true,
-            relocated: true,
-            legacy_result: true,
-            resized,
-        })
     }
 
     /// Enlarge before an upsert that the current layout cannot satisfy.
@@ -901,12 +907,14 @@ impl ColumnPool {
         Ok(target)
     }
 
-    /// Pack every live column tightly at the current capacity.
-    pub fn begin_defragment(
-        &mut self,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnDefragment<'_>, AllocError> {
-        self.begin_relayout(ctx, self.capacity)
+    test_internals_pub! {
+        /// Pack every live column tightly at the current capacity.
+        fn begin_defragment(
+            &mut self,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnDefragment<'_>, AllocError> {
+            self.begin_relayout(ctx, self.capacity)
+        }
     }
 
     /// Sort `free` by offset and merge adjacent regions.

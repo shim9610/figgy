@@ -225,7 +225,7 @@ impl RadialFrame {
     /// The anchor space of this frame for the annotation layer, in logical
     /// pixels: the canvas and the plot area, without value axes (ratio
     /// anchors only).
-    pub fn annotation_space(&self) -> crate::annotation::PixelSpace {
+    pub fn annotation_space(&self) -> model::annotation::PixelSpace {
         self.space
     }
     /// Request the slice drawn under `position` (chart-local logical
@@ -340,7 +340,7 @@ impl RadialFrame {
     }
     /// The CPU twin's pick on this frame's sectors, for the GPU pick's
     /// agreement test only.
-    #[cfg(feature = "cpu-twin")]
+    #[cfg(feature = "test-internals")]
     #[doc(hidden)]
     pub fn cpu_twin_pick(&self, position: [f32; 2], rest: bool) -> Option<RadialTarget> {
         crate::pick::cpu_twin::radial_pick(

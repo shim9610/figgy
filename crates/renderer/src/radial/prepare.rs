@@ -244,7 +244,7 @@ impl RadialRenderer {
             globals,
             sectors,
             _annotations: Arc::clone(&annotations),
-            #[cfg(feature = "cpu-twin")]
+            #[cfg(feature = "test-internals")]
             geometry: l.sectors,
             targets: l.targets,
             scale,

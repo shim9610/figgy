@@ -27,10 +27,10 @@ use harness::{
 };
 use test_gpu::shared_device;
 
+use renderer::PolarOptions;
 use renderer::config::TickVisibility;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode};
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::PolarOptions;
 use renderer::{
     CategoryBarSeries, Chart, Color, ColumnSource, DataRenderType, DataSelectionsConfig,
     PickedDataRef, RasterImage, Renderer, RendererDevice, SeriesConfig, Subplot,
@@ -194,17 +194,17 @@ fn bbox(img: &RasterImage, pred: fn([u8; 4]) -> bool) -> Option<(u32, u32, u32, 
 }
 
 fn pick_request(x: f64, y: f64, w: u32, h: u32, scale: f32) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [x as f32, y as f32],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [x as f32, y as f32],
+        Rect {
             x: 0,
             y: 0,
             width: w,
             height: h,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    }
+        scale,
+        0.0,
+    )
 }
 
 /// Grouped wedges span zero to their value side by side in their

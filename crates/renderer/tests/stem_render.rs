@@ -315,17 +315,17 @@ fn pick_at(
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let rect = chart.config().chart_area.0;
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: rect.width,
             height: rect.height,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let picked = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)
@@ -408,7 +408,7 @@ fn the_baseline_joins_the_auto_fit() {
     )];
     let mut chart = bare_chart(400, 300);
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     assert!(
         chart.config().left_y.min <= -10.0,
@@ -425,7 +425,7 @@ fn the_baseline_joins_the_auto_fit() {
     )];
     let mut chart = bare_chart(400, 300);
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &horizontal, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &horizontal, 0.0)
         .unwrap();
     assert!(
         chart.config().bottom_x.min <= -10.0,

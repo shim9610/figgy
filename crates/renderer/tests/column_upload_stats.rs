@@ -5,11 +5,11 @@ use test_gpu::shared_device;
 use std::cell::Cell;
 use std::time::Duration;
 
-use renderer::data::{COLUMN_VALUE_BYTES, split_f64_to_f32_pair};
 use renderer::data_render::column_pool::ALIGN;
 use renderer::{
     AllocError, ColumnHandle, ColumnPairWriter, ColumnPool, ColumnSource, HiLoColumnSource,
 };
+use renderer::{COLUMN_VALUE_BYTES, split_f64_to_f32_pair};
 use wgpu::{BufferDescriptor, BufferUsages};
 
 fn scalar_upload(
@@ -18,13 +18,16 @@ fn scalar_upload(
     source: &dyn ColumnSource,
 ) -> (Vec<(f32, f32)>, Option<f64>) {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-    let mut pool =
-        ColumnPool::new(renderer::GpuAllocCtx::new(device, queue, &ledger), ALIGN).unwrap();
+    let mut pool = ColumnPool::new(
+        renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
+        ALIGN,
+    )
+    .unwrap();
     let handle = pool
         .add_column(
             "matrix".into(),
             source,
-            renderer::GpuAllocCtx::new(device, queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
         )
         .unwrap();
     let min_positive = pool.slot("matrix").unwrap().min_positive;
@@ -37,13 +40,16 @@ fn hilo_upload(
     source: &dyn HiLoColumnSource,
 ) -> (Vec<(f32, f32)>, Option<f64>) {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-    let mut pool =
-        ColumnPool::new(renderer::GpuAllocCtx::new(device, queue, &ledger), ALIGN).unwrap();
+    let mut pool = ColumnPool::new(
+        renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
+        ALIGN,
+    )
+    .unwrap();
     let handle = pool
         .add_hilo_column(
             "matrix".into(),
             source,
-            renderer::GpuAllocCtx::new(device, queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
         )
         .unwrap();
     let min_positive = pool.slot("matrix").unwrap().min_positive;
@@ -227,14 +233,17 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
 
     let empty: Vec<Option<f64>> = Vec::new();
     let empty_f64 = Vec::<f64>::new();
-    let mut empty_pool =
-        ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
+    let mut empty_pool = ColumnPool::new(
+        renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
+        ALIGN,
+    )
+    .unwrap();
     assert_eq!(
         empty_pool
             .add_column(
                 "empty-option".into(),
                 &empty,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger)
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger)
             )
             .unwrap_err(),
         AllocError::EmptySource
@@ -244,7 +253,7 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
             .add_column(
                 "empty-f64".into(),
                 &empty_f64,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger)
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger)
             )
             .unwrap_err(),
         AllocError::EmptySource
@@ -254,7 +263,7 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
             .add_hilo_column(
                 "empty-hilo".into(),
                 &empty_f64,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger)
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger)
             )
             .unwrap_err(),
         AllocError::EmptySource
@@ -344,10 +353,10 @@ fn snapshot(pool: &ColumnPool, id: &str) -> PoolSnapshot {
             min_positive_bits: slot.min_positive.map(f64::to_bits),
         }),
         handle: pool.handle_for(id).map(|handle| HandleSnapshot {
-            generation: handle.generation,
-            offset: handle.offset,
-            byte_size: handle.byte_size,
-            len_values: handle.len_values,
+            generation: handle.generation(),
+            offset: handle.offset(),
+            byte_size: handle.byte_size(),
+            len_values: handle.len_values(),
         }),
     }
 }
@@ -360,19 +369,25 @@ fn read_pairs(
 ) -> Vec<(f32, f32)> {
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("column upload stats test readback"),
-        size: handle.byte_size,
+        size: handle.byte_size(),
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("column upload stats test encoder"),
     });
-    encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset, &readback, 0, handle.byte_size);
+    encoder.copy_buffer_to_buffer(
+        pool.buffer(),
+        handle.offset(),
+        &readback,
+        0,
+        handle.byte_size(),
+    );
     let (sender, receiver) = std::sync::mpsc::channel();
     encoder.map_buffer_on_submit(
         &readback,
         wgpu::MapMode::Read,
-        0..handle.byte_size,
+        0..handle.byte_size(),
         move |result| {
             let _ = sender.send(result);
         },
@@ -389,10 +404,10 @@ fn read_pairs(
         .expect("readback callback")
         .expect("readback map");
     let mapped = readback
-        .slice(..handle.byte_size)
+        .slice(..handle.byte_size())
         .get_mapped_range()
         .expect("readback is mapped");
-    let pairs = decode_pairs(&mapped[..handle.len_values * COLUMN_VALUE_BYTES]);
+    let pairs = decode_pairs(&mapped[..handle.len_values() * COLUMN_VALUE_BYTES]);
     drop(mapped);
     readback.unmap();
     pairs
@@ -403,7 +418,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
     let (device, queue) = shared_device();
     let mut pool = ColumnPool::new(
-        renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+        renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         3 * ALIGN,
     )
     .unwrap();
@@ -415,7 +430,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
         .add_column(
             "x".into(),
             &add_source,
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
     assert_eq!(add_source.calls.get(), 1);
@@ -432,7 +447,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
             .begin_upsert_hilo_column(
                 "x".into(),
                 &replacement,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
             )
             .unwrap();
         assert_eq!(replacement.calls.get(), 1);
@@ -449,7 +464,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
         let _ = pool.add_column(
             "panic".into(),
             &panic_add,
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         );
     }));
     assert!(add_result.is_err());
@@ -464,7 +479,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
         let _ = pool.begin_upsert_column(
             "x".into(),
             &panic_upsert,
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         );
     }));
     assert!(upsert_result.is_err());
@@ -481,7 +496,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
 fn pool_statistics_are_measured_from_the_written_values() {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
     let (device, queue) = shared_device();
-    let ctx = || renderer::GpuAllocCtx::new(&device, &queue, &ledger);
+    let ctx = || renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger);
     let mut pool = ColumnPool::new(ctx(), ALIGN).unwrap();
     pool.add_column(
         "scalar".into(),

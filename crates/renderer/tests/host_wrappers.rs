@@ -44,12 +44,7 @@ const STORED: Rect = Rect {
 
 /// The request of a pick at the chart's centre, drawn as stored.
 fn centre_request() -> GpuPickRequest {
-    GpuPickRequest {
-        canvas_position_px: [200.0, 150.0],
-        display_panel_px: STORED,
-        display_scale: 1.0,
-        max_distance_px: 4.0,
-    }
+    GpuPickRequest::new([200.0, 150.0], STORED, 1.0, 4.0)
 }
 
 fn registered(r: &mut Renderer) -> ChartId {
@@ -109,9 +104,10 @@ fn a_pick_on_a_lost_device_reports_device_lost() {
     assert!(done_or_lost(&tried), "try_resolve: {tried:?}");
     let resolved = pending_resolve.resolve_blocking().map(|_| ());
     assert!(done_or_lost(&resolved), "resolve_blocking: {resolved:?}");
+    // A renderer call reports the loss as every other call does.
     let picked = r.pick_chart(id, centre_request());
     assert!(
-        picked.as_ref().is_err_and(lost),
+        matches!(picked, Err(FiggyError::DeviceLost { .. })),
         "pick_chart: {:?}",
         picked.err()
     );

@@ -37,8 +37,8 @@ fn series_extent(r: &mut Renderer, series: &SeriesConfig) -> SeriesExtent {
         } else {
             (&series.y_column, &series.x_column)
         };
-        let edge = Chart::slot_extent(r.pool(), edges).ok()?;
-        let mut count = Chart::slot_extent(r.pool(), counts).ok()?;
+        let edge = Chart::slot_extent(&r, edges).ok()?;
+        let mut count = Chart::slot_extent(&r, counts).ok()?;
         count.union(&FitExtent {
             min: bar.baseline,
             max: bar.baseline,
@@ -81,8 +81,8 @@ fn series_extent(r: &mut Renderer, series: &SeriesConfig) -> SeriesExtent {
     // A triangle mesh fits from its vertex columns' statistics (#210).
     if series.render_type.tri_mesh().is_some() {
         return Some((
-            Chart::slot_extent(r.pool(), &series.x_column).ok()?,
-            Chart::slot_extent(r.pool(), &series.y_column).ok()?,
+            Chart::slot_extent(&r, &series.x_column).ok()?,
+            Chart::slot_extent(&r, &series.y_column).ok()?,
         ));
     }
     crate::test_gpu::block_on(r.ensure_errorbar_extent_engine()).unwrap();

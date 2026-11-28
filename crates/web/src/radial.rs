@@ -9,8 +9,9 @@
 //! and their family names are errors naming those methods.
 use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
 use renderer::{
-    AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RendererDevice,
-    radial::*,
+    AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RadialChart,
+    RadialError, RadialExportBackground, RadialFrame, RadialPickTicket, RadialRenderer,
+    RadialTarget, RendererDevice,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -381,7 +382,7 @@ impl FiggyRadialChart {
     #[wasm_bindgen(js_name = firstFrameReady)]
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.frame()?;
-        renderer::init::wait_browser_submitted_work(self.gpu.queue())
+        renderer::wait_browser_submitted_work(self.gpu.queue())
             .await
             .map_err(|error| web_error("gpu_wait", error))
     }

@@ -1490,8 +1490,8 @@ pub(crate) fn document_file_blocking<F: VectorFile>(
 
 /// One part of a vector export, in writing order and output pixels: what
 /// [`written_document_parts`] records from the same passes the writers run,
-/// for the read-back tests of the SVG and PDF (`cpu-twin` only).
-#[cfg(feature = "cpu-twin")]
+/// for the read-back tests of the SVG and PDF (`test-internals` only).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum WrittenPart {
@@ -1515,7 +1515,7 @@ pub enum WrittenPart {
 
 /// The recording sink of [`WrittenPart`]s: the parts a [`VectorSink`]
 /// writes, in the same order and mapping, through [`crate::sink::Parts`].
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) struct PartsTwin<'a> {
     out: &'a mut dyn FnMut(WrittenPart),
     policy: FontPolicy,
@@ -1525,7 +1525,7 @@ pub(crate) struct PartsTwin<'a> {
     text_origin: [f32; 2],
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl<'a> PartsTwin<'a> {
     pub(crate) fn new(
         out: &'a mut dyn FnMut(WrittenPart),
@@ -1587,7 +1587,7 @@ impl<'a> PartsTwin<'a> {
     }
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl Sink for PartsTwin<'_> {
     fn text(&mut self, _slot: Slot, text: &PlacedText<'_>) {
         let origin = self.map([text.origin.0, text.origin.1]);
@@ -1704,7 +1704,7 @@ impl Sink for PartsTwin<'_> {
     }
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl GlyphSink for PartsTwin<'_> {
     fn paints(&self) -> bool {
         true
@@ -1743,8 +1743,8 @@ impl GlyphSink for PartsTwin<'_> {
 /// the same passes over the same scaled, placed document, recorded through
 /// [`crate::sink::Parts`] instead of written, with the DataLess series
 /// between the data images of their group (#234). Test support
-/// (`cpu-twin`).
-#[cfg(feature = "cpu-twin")]
+/// (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub fn written_document_parts(
     chart: &crate::chart::Chart,
@@ -2212,7 +2212,7 @@ mod tests {
                     assert!(svg.finish().ends_with("</svg>\n"));
                     pdf.finish().unwrap();
                 }
-                #[cfg(feature = "cpu-twin")]
+                #[cfg(feature = "test-internals")]
                 {
                     let chart = crate::chart::Chart::stored(document.clone());
                     let mut parts = 0usize;

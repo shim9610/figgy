@@ -43,7 +43,7 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = firstFrameReady)]
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
-        renderer::init::wait_browser_submitted_work(self.renderer.queue())
+        renderer::wait_browser_submitted_work(self.renderer.queue())
             .await
             .map_err(|error| web_error("gpu_wait", error))?;
         Ok(())
@@ -84,10 +84,7 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = seriesReady)]
     pub async fn series_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
-        self.renderer
-            .series_ready()
-            .await
-            .map_err(|failure| failure_error(&failure))
+        self.renderer.series_ready().await.map_err(readiness_error)
     }
 
     /// Resolves once every background compile scheduled so far has ended
@@ -100,7 +97,7 @@ impl FiggyChart {
         self.renderer
             .pipelines_ready()
             .await
-            .map_err(|failure| failure_error(&failure))
+            .map_err(readiness_error)
     }
 
     /// Whether the last frame drew every series of the chart (#299): false

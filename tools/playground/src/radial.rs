@@ -9,13 +9,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use renderer::annotation::BoundedAnnotationFrame;
+use renderer::BoundedAnnotationFrame;
 use renderer::layout::NudgeResult;
-use renderer::radial::*;
 use renderer::text::RichText;
 use renderer::{
     Anchor, Annotation, AnnotationAxis, AnnotationKind, Color, DecorationId, LayerHit, LayerRef,
     Material, RendererDevice, ResizeHandle,
+};
+use renderer::{
+    RadialChart, RadialFrame, RadialKind, RadialLabelFormat, RadialLabels, RadialRenderer,
+    RadialSlice, RadialTarget,
 };
 
 use crate::HostCtx;

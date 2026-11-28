@@ -16,11 +16,11 @@ mod test_gpu;
 use harness::{BLUE, RED, markers, upload};
 use test_gpu::shared_device;
 
+use renderer::MonotonicRange;
+use renderer::View3d;
 use renderer::config::AxisOptions;
 use renderer::layout::{ChartArea, Rect};
 use renderer::monotonic::MonotonicSlices;
-use renderer::renderer::MonotonicRange;
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Config, GpuPickError, GpuPickRequest, LayerRef, NearestPick, OverlayLayer, RasterImage,
     Renderer, RendererDevice, SeriesConfig,
@@ -137,17 +137,17 @@ fn overlay_axes(c: &Config) -> (AxisOptions, AxisOptions) {
 
 fn request(config: &Config, at: (f32, f32), scale: f32) -> GpuPickRequest {
     let document = config.document_area();
-    GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: ((document.x + document.width) as f32 * scale) as u32,
             height: ((document.y + document.height) as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    }
+        scale,
+        0.0,
+    )
 }
 
 fn pick(
@@ -480,7 +480,9 @@ fn a_streamed_source_is_refused() {
     let at = placed(&config, base_axes, 5.0, 50.0, 1.0);
     assert!(matches!(
         r.pick_chart_nearest(id, request(&config, at, 1.0)),
-        Err(GpuPickError::ColumnNotResident(_))
+        Err(renderer::FiggyError::GpuPick(
+            GpuPickError::ColumnNotResident(_)
+        ))
     ));
 }
 

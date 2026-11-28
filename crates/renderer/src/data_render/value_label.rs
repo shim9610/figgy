@@ -495,7 +495,7 @@ pub struct ValueLabelData {
     pub count: u32,
     pub charge: crate::gpu_memory::SharedCharge,
     /// Keeps the atlas texture's ledger charge alive with the bind group.
-    pub atlas_charge: crate::gpu_memory::SharedCharge,
+    pub _atlas_charge: crate::gpu_memory::SharedCharge,
 }
 
 /// Upload `params` and the series' label cells and bind them with `atlas`
@@ -610,7 +610,7 @@ pub(crate) fn create_value_label_data(
         cells,
         count: params.shape[1],
         charge,
-        atlas_charge: atlas.texture.shared_charge(),
+        _atlas_charge: atlas.texture.shared_charge(),
     })
 }
 

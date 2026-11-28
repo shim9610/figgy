@@ -20,14 +20,9 @@ use VertexRole::{Incoming, Internal, Outgoing};
 use gallery::Result;
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Anchor, Annotation, AnnotationKind, AnnotationLineStyle, Chart, Color, Renderer, SeriesConfig,
-    ShapeStyle, default,
-    feynman::{
-        FeynmanSeries, FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator,
-        VertexRole,
-    },
-    text::RichText,
-    theme::ChartKind,
+    Anchor, Annotation, AnnotationKind, AnnotationLineStyle, Chart, Color, FeynmanSeries,
+    FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, Renderer, SeriesConfig,
+    ShapeStyle, VertexRole, default, text::RichText, theme::ChartKind,
 };
 use std::path::Path;
 use styled::{SIZE, background, export, save, themed};

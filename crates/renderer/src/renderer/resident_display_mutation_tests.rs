@@ -403,10 +403,10 @@ fn radar_config() -> Config {
     );
     c.left_y.min = 0.0;
     c.left_y.max = 1.0;
-    c.set_polar(Some(crate::polar::PolarOptions {
+    c.set_polar(Some(crate::PolarOptions {
         zero_angle_degrees: 90.0,
         clockwise: true,
-        grid_shape: Some(crate::polar::GridShape::Polygon),
+        grid_shape: Some(crate::GridShape::Polygon),
         ..Default::default()
     }));
     c
@@ -457,11 +457,11 @@ fn tri_mesh_series() -> Vec<SeriesConfig> {
         "mesh",
         "tmx",
         "tmy",
-        DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries {
+        DataRenderType::TriMesh(crate::TriMeshSeries {
             triangles: "tmt".into(),
-            values: crate::tri_mesh::MeshValues {
+            values: crate::MeshValues {
                 column: "tmv".into(),
-                at: crate::tri_mesh::MeshValueLocation::Vertices,
+                at: crate::MeshValueLocation::Vertices,
             },
             fill: Some(crate::data_config::FieldFillConfig {
                 mode: crate::data_config::FillMode::Continuous,
@@ -484,7 +484,7 @@ fn tri_mesh_series() -> Vec<SeriesConfig> {
 /// momentum arrow, its style and layout) is walked; the line keeps the
 /// panel's bodies cached.
 fn feynman_series() -> Vec<SeriesConfig> {
-    use crate::feynman::{
+    use crate::{
         FeynmanSeries, FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator,
         VertexRole,
     };
@@ -530,7 +530,7 @@ fn feynman_series() -> Vec<SeriesConfig> {
 /// A polar panel holding the panel's heatmap and its contours (#208).
 fn polar_field_config() -> Config {
     let mut c = chart_config();
-    c.set_polar(Some(crate::polar::PolarOptions {
+    c.set_polar(Some(crate::PolarOptions {
         zero_angle_degrees: 90.0,
         clockwise: true,
         inner_radius_fraction: 0.1,

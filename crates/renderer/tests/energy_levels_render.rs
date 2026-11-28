@@ -13,14 +13,12 @@ use harness::{
 };
 
 use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark, Category};
-use renderer::energy_levels::{
-    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, LevelView, Transition,
-};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     Chart, Color, DataRenderType, DataSelectionsConfig, PickedDataRef, RasterImage, Renderer,
     SeriesConfig,
 };
+use renderer::{EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, LevelView, Transition};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -317,7 +315,7 @@ fn a_continuous_break_moves_the_levels_with_the_axis_and_draws_none_in_the_gap()
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &chart, &list, scale);
         // Every level is still drawn, on the broken axis' map.
-        let space = renderer::annotation::pixel_space_for_config(&chart.config().scaled(scale));
+        let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
         use renderer::AnnotationSpace as _;
         for (x, y) in [(0.0, 20.0), (1.0, 40.0), (2.0, 60.0)] {
             let px = space
@@ -412,17 +410,17 @@ fn pick(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 4.0 * scale,
-    };
+        scale,
+        4.0 * scale,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     r.remove_chart(id).unwrap();
     hit
@@ -490,7 +488,7 @@ fn levels_transitions_and_labels_pick_with_their_rows() {
                 ..
             }) => assert_eq!(
                 (category_index, part),
-                (3, Some(renderer::energy_levels::LabelPart::Level)),
+                (3, Some(renderer::LabelPart::Level)),
                 "{scale}x"
             ),
             other => panic!("{scale}x a label: {other:?}"),
@@ -528,7 +526,7 @@ fn a_pick_inside_a_break_gap_answers_nothing() {
     });
     let list = [series("he", records())];
     for scale in [1.0f32, 2.0] {
-        let space = renderer::annotation::pixel_space_for_config(&chart.config().scaled(scale));
+        let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
         use renderer::AnnotationSpace as _;
         let y25 = space
             .value_to_px(renderer::AnnotationAxis::Y, 24.99)
@@ -754,7 +752,7 @@ fn an_inset_covers_its_parent_and_takes_the_pointer() {
     // document's annotation overlay, it lies over the inset (#414).
     {
         use renderer::AnnotationSpace as _;
-        let parent = renderer::annotation::pixel_space_for_config(chart.config());
+        let parent = renderer::pixel_space_for_config(chart.config());
         let probe_y = inset_area.y as f32 + inset_area.height as f32 * 0.75;
         let value = parent
             .px_to_value(renderer::AnnotationAxis::Y, probe_y)
@@ -763,13 +761,13 @@ fn an_inset_covers_its_parent_and_takes_the_pointer() {
             .config_mut()
             .annotations
             .items
-            .push(renderer::annotation::Annotation {
+            .push(renderer::Annotation {
                 id: "through".into(),
                 visible: true,
-                kind: renderer::annotation::AnnotationKind::ReferenceLine {
+                kind: renderer::AnnotationKind::ReferenceLine {
                     axis: renderer::AnnotationAxis::Y,
                     value,
-                    style: renderer::annotation::AnnotationLineStyle {
+                    style: renderer::AnnotationLineStyle {
                         color: BLUE,
                         width: 6.0,
                         style: renderer::line::LineStylePreset::Solid,
@@ -821,7 +819,7 @@ fn an_inset_covers_its_parent_and_takes_the_pointer() {
             "{scale}x inset fill {fill:?}"
         );
         // The component at 45 is drawn in the inset's own axes.
-        let space = renderer::annotation::pixel_space_for_config(&inset.scaled(scale));
+        let space = renderer::pixel_space_for_config(&inset.scaled(scale));
         use renderer::AnnotationSpace as _;
         let px = space
             .value_to_px(renderer::AnnotationAxis::X, -0.25)
@@ -965,7 +963,7 @@ fn a_category_window_draws_and_picks_only_its_slots() {
     };
     {
         use renderer::AnnotationSpace as _;
-        let space = renderer::annotation::pixel_space_for_config(chart.config());
+        let space = renderer::pixel_space_for_config(chart.config());
         let px = space.value_to_px(renderer::AnnotationAxis::X, 2.0).unwrap();
         assert!(
             (px - at(2.0, 0.0, 1.0).0 as f32).abs() <= 1.0,
@@ -1015,7 +1013,7 @@ fn the_inset_marker_is_drawn_and_follows_the_inset() {
     chart.config_mut().subplots[0].config.chart_area =
         ChartArea(place(plot.x + plot.width * 2 / 3 + 8));
     chart.config_mut().subplots[0].marker = Some(renderer::InsetMarker {
-        line: renderer::annotation::AnnotationLineStyle {
+        line: renderer::AnnotationLineStyle {
             color: Color::from_rgb8(255, 0, 255),
             width: 2.0,
             style: renderer::line::LineStylePreset::Solid,
@@ -1091,7 +1089,7 @@ fn an_inset_marker_lands_in_its_parent_subplot() {
     };
     let magenta = renderer::InsetMarker {
         window: Some([[0.1, 0.3], [0.2, 0.4]]),
-        line: renderer::annotation::AnnotationLineStyle {
+        line: renderer::AnnotationLineStyle {
             color: Color::from_rgb8(255, 0, 255),
             width: 2.0,
             style: renderer::line::LineStylePreset::Solid,
@@ -1160,10 +1158,10 @@ fn an_inset_marker_lands_in_its_parent_subplot() {
 fn layout_of(
     chart: &Chart,
     _levels: &EnergyLevelSeries,
-) -> (renderer::annotation::PixelSpace, renderer::CpuTextMeasure) {
+) -> (renderer::PixelSpace, renderer::CpuTextMeasure) {
     let config = chart.config();
     (
-        renderer::annotation::pixel_space_for_config(config),
+        renderer::pixel_space_for_config(config),
         renderer::CpuTextMeasure::for_style(&config.draw_style),
     )
 }
@@ -1204,7 +1202,7 @@ fn a_crowd_collapses_instead_of_fanning_out() {
             &levels,
             &levels.style,
             &layout,
-            renderer::energy_levels::LabelPart::Level,
+            renderer::LabelPart::Level,
             i,
             &measure,
         )
@@ -1270,7 +1268,7 @@ fn crowded_labels_stack_apart_and_dense_runs_collapse() {
             &levels,
             &levels.style,
             &layout,
-            renderer::energy_levels::LabelPart::Level,
+            renderer::LabelPart::Level,
             i,
             &measure,
         )
@@ -1354,7 +1352,7 @@ fn a_band_fills_its_run_and_answers_picks() {
                 ..
             }) => assert_eq!(
                 (category_index, part),
-                (0, Some(renderer::energy_levels::LabelPart::Band)),
+                (0, Some(renderer::LabelPart::Band)),
                 "{scale}x band label"
             ),
             other => panic!("{scale}x band label: {other:?}"),
@@ -1506,7 +1504,7 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
             "{scale}x parent"
         );
         // The subplot's component at 45 draws in its own axes at the new place.
-        let space = renderer::annotation::pixel_space_for_config(&inset.scaled(scale));
+        let space = renderer::pixel_space_for_config(&inset.scaled(scale));
         use renderer::AnnotationSpace as _;
         let px = space
             .value_to_px(renderer::AnnotationAxis::X, -0.25)
@@ -1520,17 +1518,17 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
             "{scale}x the moved subplot's component"
         );
         // A base-layer pick there answers the subplot's series.
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [at_inset.0 as f32, at_inset.1 as f32],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [at_inset.0 as f32, at_inset.1 as f32],
+            Rect {
                 x: 0,
                 y: 0,
                 width: s(document.width),
                 height: s(document.height),
             },
-            display_scale: scale,
-            max_distance_px: 4.0 * scale,
-        };
+            scale,
+            4.0 * scale,
+        );
         match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
             Some(renderer::PickedData::HistogramBin {
                 series_id,
@@ -1733,10 +1731,10 @@ fn rects_overlap(a: renderer::layout::RectF, b: renderer::layout::RectF) -> bool
 fn labels_on_other_columns(
     placement: &renderer::energy_levels::LevelPlacement<'_>,
     records: &EnergyLevelSeries,
-    style: &renderer::energy_levels::EnergyLevelStyle,
+    style: &renderer::EnergyLevelStyle,
     measure: &renderer::CpuTextMeasure,
 ) -> Vec<String> {
-    use renderer::energy_levels::LabelPart;
+    use renderer::LabelPart;
     use renderer::layout::RectF;
     let layout = placement.layout(records, style, measure);
     let half = style.level.width / 2.0;
@@ -1854,7 +1852,7 @@ fn each_level_panel(
         let Some(categories) = panel.bottom_x.categories.as_deref() else {
             continue;
         };
-        let space = renderer::annotation::pixel_space_for_config(panel);
+        let space = renderer::pixel_space_for_config(panel);
         let measure = renderer::CpuTextMeasure::for_style(&panel.draw_style);
         for cfg in series {
             let Some(levels) = cfg.render_type.energy_levels() else {
@@ -1888,7 +1886,7 @@ fn each_level_panel(
 // side.
 #[test]
 fn a_label_on_the_next_column_moves_to_its_other_side() {
-    use renderer::energy_levels::{LabelPart, LevelBand};
+    use renderer::{LabelPart, energy_levels::LevelBand};
     let chart = chart();
     let long = |id: &str, column: &str, energy: f64| EnergyLevel {
         label: Some(renderer::text::RichText::plain(
@@ -2282,10 +2280,10 @@ fn a_left_arrival_takes_the_left_end_beside_a_right_bundle_in_any_order() {
     let chart = issue_413_chart(&offset);
     let moved = arrows_by_id(&chart, &offset, &ids);
     use renderer::AnnotationSpace as _;
-    let space = renderer::annotation::pixel_space_for_config(chart.config());
+    let space = renderer::pixel_space_for_config(chart.config());
     let column = |x: f64| {
         space
-            .value_to_px(renderer::annotation::AnnotationAxis::X, x)
+            .value_to_px(renderer::AnnotationAxis::X, x)
             .expect("on the axis")
     };
     let shift = column(1.0 - 0.14) - column(1.0);
@@ -2624,8 +2622,8 @@ fn centre_px(rect: renderer::layout::RectF, scale: f32) -> (u32, u32) {
 
 /// Labels written from the wavelengths: one decimal and the labels' own
 /// unit, `nm`, in magenta.
-fn wavelength_labels() -> renderer::energy_levels::WavelengthLabels {
-    renderer::energy_levels::WavelengthLabels {
+fn wavelength_labels() -> renderer::WavelengthLabels {
+    renderer::WavelengthLabels {
         format: renderer::format::PlainNumberFormat {
             decimals: Some(1),
             trim_zeros: false,
@@ -2649,7 +2647,7 @@ fn transition_label(
     chart: &Chart,
     levels: &EnergyLevelSeries,
 ) -> Option<(String, renderer::layout::RectF)> {
-    use renderer::energy_levels::{LabelPart, LevelPlacement};
+    use renderer::{LabelPart, energy_levels::LevelPlacement};
     let (space, measure) = layout_of(chart, levels);
     let placement = LevelPlacement {
         space: &space,
@@ -2679,7 +2677,7 @@ fn transition_label(
 // 2x.
 #[test]
 fn a_wavelength_label_draws_picks_and_drags_like_a_host_label() {
-    use renderer::energy_levels::LabelPart;
+    use renderer::LabelPart;
     let mut r = renderer();
     let chart = chart();
     let mut levels = labelled_records();
@@ -2791,7 +2789,7 @@ fn mean_rgb(img: &RasterImage, p: (u32, u32)) -> [f32; 3] {
 // while unset. At 1x and 2x.
 #[test]
 fn transition_colours_follow_their_precedence_and_labels_knock_out_shafts() {
-    use renderer::energy_levels::{LabelPart, SpectralColors};
+    use renderer::{LabelPart, SpectralColors};
     let mut r = renderer();
     let mut chart = chart();
     chart.config_mut().colorbar = Some(renderer::config::ColorBarOptions::default());
@@ -3134,7 +3132,7 @@ fn transition_colours_follow_their_precedence_and_labels_knock_out_shafts() {
     // The fields round-trip and are omitted while unset.
     let mut all = knocked.clone();
     all.style.transition.color_by_wavelength = Some(SpectralColors {
-        unit: renderer::energy_levels::WavelengthUnit::Angstrom,
+        unit: renderer::WavelengthUnit::Angstrom,
         ..spectral
     });
     all.transitions[0].color = Some(BLUE);
@@ -3167,7 +3165,7 @@ fn transition_colours_follow_their_precedence_and_labels_knock_out_shafts() {
 // its components' labels from the source's wavelengths in its own style.
 #[test]
 fn formatted_labels_follow_the_selection_and_the_inset_view() {
-    use renderer::energy_levels::LabelPart;
+    use renderer::LabelPart;
     let mut r = renderer();
     let mut chart = chart();
     let levels = labelled_records();
@@ -3604,10 +3602,10 @@ fn a_document_with_formatted_labels_and_a_note_round_trips() {
 fn transition_label_faults(
     placement: &renderer::energy_levels::LevelPlacement<'_>,
     records: &EnergyLevelSeries,
-    style: &renderer::energy_levels::EnergyLevelStyle,
+    style: &renderer::EnergyLevelStyle,
     measure: &renderer::CpuTextMeasure,
 ) -> Vec<String> {
-    use renderer::energy_levels::LabelPart;
+    use renderer::LabelPart;
     let layout = placement.layout(records, style, measure);
     let plot = placement.space.plot_rect();
     let inside = |r: renderer::layout::RectF| {
@@ -3683,7 +3681,7 @@ fn transition_labels_stay_inside_the_plot_and_off_other_labels() {
                     let Some(categories) = panel.bottom_x.categories.as_deref() else {
                         continue;
                     };
-                    let mut space = renderer::annotation::pixel_space_for_config(panel);
+                    let mut space = renderer::pixel_space_for_config(panel);
                     let logical = |r: renderer::layout::RectF| renderer::layout::RectF {
                         x: r.x / scale,
                         y: r.y / scale,
@@ -3727,8 +3725,8 @@ fn transition_labels_stay_inside_the_plot_and_off_other_labels() {
 // the column stays.
 #[test]
 fn a_crowded_fan_sets_its_labels_in_a_column_with_leaders() {
-    use renderer::energy_levels::{LabelPart, LevelHit};
     use renderer::sink::{DrawnPart, Parts};
+    use renderer::{LabelPart, energy_levels::LevelHit};
     let mut r = renderer();
     let scene = scenes::build(&mut r, scenes::SceneKind::EnergyLevelsAr, 1_000).expect("scene");
     let mut checked = false;
@@ -4001,7 +3999,7 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
         assert_inset_in_place(chart.config(), placed, 1.5, &context);
         // The inset's component at 45 still picks as the inset's row.
         let inset = chart.config().subplots[0].config.clone();
-        let space = renderer::annotation::pixel_space_for_config(&inset);
+        let space = renderer::pixel_space_for_config(&inset);
         use renderer::AnnotationSpace as _;
         let px = space
             .value_to_px(renderer::AnnotationAxis::X, -0.25)
@@ -4015,17 +4013,17 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
                 .register_chart(chart.config().clone(), list.to_vec())
                 .unwrap();
             r.enable_gpu_picking().unwrap();
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [px * scale, py * scale],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [px * scale, py * scale],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (panel.width as f32 * scale) as u32,
                     height: (panel.height as f32 * scale) as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 4.0 * scale,
-            };
+                scale,
+                4.0 * scale,
+            );
             let hit =
                 test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
             r.remove_chart(id).unwrap();
@@ -4124,7 +4122,7 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
     );
     let mut chart = Chart::as_given(wide.clone());
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, padding)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, padding)
         .unwrap();
     check("auto_fit_layer_union", chart.config());
 
@@ -4158,7 +4156,7 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
             .export_rgba_blocking(renderer::ExportSource::Registered(id), options)
             .unwrap();
         assert_eq!(img.width, (fitted.chart_area.0.width as f32 * scale) as u32);
-        let space = renderer::annotation::pixel_space_for_config(&fitted.scaled(scale));
+        let space = renderer::pixel_space_for_config(&fitted.scaled(scale));
         let plot = fitted.scaled(scale).data_area().unwrap().0;
         for energy in [lowest, highest] {
             let y = space

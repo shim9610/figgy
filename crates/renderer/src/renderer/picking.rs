@@ -24,6 +24,7 @@ pub(super) use plan::*;
 /// chart config. Hosts provide only the physical canvas position and the panel
 /// placement used for the current display.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GpuPickRequest {
     pub canvas_position_px: [f32; 2],
     /// Where the whole document ([`Config::document_area`]) is displayed, as
@@ -38,6 +39,41 @@ pub struct GpuPickRequest {
     /// the typed data picks keep reading it as the reach around the
     /// picked primitive.
     pub max_distance_px: f32,
+}
+
+impl GpuPickRequest {
+    /// A pick at `canvas_position_px` of the document displayed at
+    /// `display_panel_px` and `display_scale`, reaching `max_distance_px`
+    /// around drawn ink (the fields' docs say what each one means).
+    pub const fn new(
+        canvas_position_px: [f32; 2],
+        display_panel_px: Rect,
+        display_scale: f32,
+        max_distance_px: f32,
+    ) -> Self {
+        Self {
+            canvas_position_px,
+            display_panel_px,
+            display_scale,
+            max_distance_px,
+        }
+    }
+
+    /// This request at another canvas position.
+    pub const fn with_canvas_position_px(self, canvas_position_px: [f32; 2]) -> Self {
+        Self {
+            canvas_position_px,
+            ..self
+        }
+    }
+
+    /// This request with another pick reach.
+    pub const fn with_max_distance_px(self, max_distance_px: f32) -> Self {
+        Self {
+            max_distance_px,
+            ..self
+        }
+    }
 }
 
 /// `request` as the pick of `panel` (the active layer's panel as displayed)

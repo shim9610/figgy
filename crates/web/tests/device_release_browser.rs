@@ -22,7 +22,7 @@ use std::future::Future;
 
 use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::RendererDevice;
-use renderer::radial::{RadialChart, RadialRenderer, RadialSlice};
+use renderer::{RadialChart, RadialRenderer, RadialSlice};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;

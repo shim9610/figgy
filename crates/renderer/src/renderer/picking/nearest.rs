@@ -34,10 +34,9 @@ impl Renderer {
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::NearestPickTicket, crate::gpu_pick::GpuPickError>
-    {
+    ) -> crate::Result<crate::gpu_pick::NearestPickTicket> {
         let result = self.pick_chart_nearest_unreported(id, request);
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) fn pick_chart_nearest_unreported(

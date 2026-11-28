@@ -1,7 +1,10 @@
 //! Native SSOT editor. Click a slice, change its color/style/label, or edit the chart.
 //! cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor
 use eframe::egui_wgpu::RenderState;
-use renderer::{Color, Material, RendererDevice, radial::*};
+use renderer::{
+    Color, Material, RadialChart, RadialError, RadialFrame, RadialKind, RadialLabelFormat,
+    RadialLabels, RadialRenderer, RadialSlice, RadialStyle, RadialTarget, RendererDevice,
+};
 use std::sync::Arc;
 const MATERIALS: &[Material] = &[
     Material::Flat,

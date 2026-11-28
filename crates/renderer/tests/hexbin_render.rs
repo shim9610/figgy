@@ -18,15 +18,15 @@ use harness::{
     save_png as save, to8,
 };
 
+use renderer::ColumnSource;
+use renderer::View3d;
 use renderer::config::AxisScale;
-use renderer::data::ColumnSource;
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, DataSelectionsConfig, GpuPickRequest,
     PickedDataRef, RasterImage, Renderer, SeriesConfig,
@@ -473,17 +473,17 @@ fn the_2x_export_doubles_the_lattice() {
 }
 
 fn request(at: (f64, f64)) -> GpuPickRequest {
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    }
+        1.0,
+        0.0,
+    )
 }
 
 /// The pick answers the cell the fill painted: the centre, both sides of
