@@ -25,12 +25,12 @@ A `Radar` series reads two columns, each with one value per category:
 use renderer::config::Category;
 use renderer::polar::{GridShape, PolarOptions};
 use renderer::{
-    Chart, Color, Column, DataRenderType, LayerRef, RadarPolygonSeries, RadarSeriesStyle, Renderer,
+    Chart, Color, DataRenderType, LayerRef, RadarPolygonSeries, RadarSeriesStyle, Renderer,
     SeriesConfig,
 };
 /// A host column (NaN is a missing value); the renderer measures its range.
-fn column(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 # fn draw(r: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
 let mut config = renderer::default::default_config();

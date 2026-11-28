@@ -5,6 +5,7 @@ use super::*;
 /// Bar appearance for [`DataRenderType::Histogram`].
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataBarStyleConfig {
     pub fill_color: Color,
     pub border_color: Color,
@@ -37,12 +38,73 @@ pub struct DataBarStyleConfig {
     pub bar_style_overrides: Option<Vec<DataBarStyleOverride>>,
 }
 
+impl DataBarStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataBarStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_bar_style_config()
+    }
+
+    /// Sets [`Self::fill_color`], for chained construction.
+    pub fn with_fill_color(mut self, fill_color: Color) -> Self {
+        self.fill_color = fill_color;
+        self
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Color) -> Self {
+        self.border_color = border_color;
+        self
+    }
+
+    /// Sets [`Self::border_width`], for chained construction.
+    pub fn with_border_width(mut self, border_width: f32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Sets [`Self::baseline`], for chained construction.
+    pub fn with_baseline(mut self, baseline: f64) -> Self {
+        self.baseline = baseline;
+        self
+    }
+
+    /// Sets [`Self::gap_px`], for chained construction.
+    pub fn with_gap_px(mut self, gap_px: f32) -> Self {
+        self.gap_px = gap_px;
+        self
+    }
+
+    /// Sets [`Self::width_ratio`], for chained construction.
+    pub fn with_width_ratio(mut self, width_ratio: f32) -> Self {
+        self.width_ratio = width_ratio;
+        self
+    }
+
+    /// Sets [`Self::orientation`], for chained construction.
+    pub fn with_orientation(mut self, orientation: BarOrientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+
+    /// Sets [`Self::bar_style_overrides`], for chained construction.
+    pub fn with_bar_style_overrides(
+        mut self,
+        bar_style_overrides: Option<Vec<DataBarStyleOverride>>,
+    ) -> Self {
+        self.bar_style_overrides = bar_style_overrides;
+        self
+    }
+}
+
 /// Partial appearance override for one histogram bin.
 ///
 /// `None` inherits the series-level value. A zero `border_width` removes the
 /// outline for just that bin.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataBarBinStyleConfig {
     #[cfg_attr(
         feature = "serde",
@@ -69,6 +131,45 @@ pub struct DataBarBinStyleConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub width_ratio: Option<f32>,
+}
+
+impl DataBarBinStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataBarBinStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_bar_bin_style_config()
+    }
+
+    /// Sets [`Self::fill_color`], for chained construction.
+    pub fn with_fill_color(mut self, fill_color: Option<Color>) -> Self {
+        self.fill_color = fill_color;
+        self
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Option<Color>) -> Self {
+        self.border_color = border_color;
+        self
+    }
+
+    /// Sets [`Self::border_width`], for chained construction.
+    pub fn with_border_width(mut self, border_width: Option<f32>) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Sets [`Self::gap_px`], for chained construction.
+    pub fn with_gap_px(mut self, gap_px: Option<f32>) -> Self {
+        self.gap_px = gap_px;
+        self
+    }
+
+    /// Sets [`Self::width_ratio`], for chained construction.
+    pub fn with_width_ratio(mut self, width_ratio: Option<f32>) -> Self {
+        self.width_ratio = width_ratio;
+        self
+    }
 }
 
 /// One sparse histogram-bin style override.

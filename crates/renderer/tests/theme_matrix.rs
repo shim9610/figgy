@@ -266,10 +266,7 @@ fn gallery_looks() -> [(&'static str, Theme); 9] {
 /// The custom themes of `kind`: its documented look, then the gallery's
 /// looks of that kind.
 fn custom_themes(kind: ChartKind) -> Vec<(&'static str, Theme)> {
-    let documented = Theme {
-        kind,
-        ..Theme::default()
-    };
+    let documented = Theme::new().with_kind(kind);
     std::iter::once(("documented", documented))
         .chain(
             gallery_looks()

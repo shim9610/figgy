@@ -33,8 +33,8 @@ use renderer::{
     RaggedSource, RecordSource, Renderer, SeriesConfig,
 };
 /// A host column (NaN is a missing value); the renderer measures its range.
-fn column(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 # fn open(r: &mut Renderer, config: renderer::config::Config,
 #         template: SeriesConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -90,7 +90,7 @@ in place; `remove_record` and `remove_ragged` delete one. `record_stats` and
 `ragged_stats` report their statistics.
 
 A ragged column can hold as many values as `u32` offsets can index.
-`Column<f64>` writes each value as an `f32`, which is exact only up to 2^24,
+`Vec<f64>` writes each value as an `f32`, which is exact only up to 2^24,
 so a host with more outliers than that in one ragged column writes its
 offsets through a `ColumnSource` that writes the `(hi, lo)` pair of
 `renderer::data::split_f64_to_f32_pair`. The uploads of
@@ -169,11 +169,9 @@ the `Option` to inherit again.
 let target = BoxPlotTarget::new("control", "response");
 let mut individual = BoxPlotOverride::new(target.clone());
 individual.color = Some(Color::from_rgb8(42, 168, 162));
-individual.style = Some(BoxPlotStyle {
-    material: Material::Matte,
-    outline: false,
-    ..style.clone()
-});
+individual.style = Some(style.clone()
+    .with_material(Material::Matte)
+    .with_outline(false));
 // Replace an existing override with the same target instead of adding a duplicate.
 overrides.retain(|o| o.target != target);
 overrides.push(individual);
@@ -230,11 +228,9 @@ let violin = Violin {
 let points = BoxPoints {
     positions: "sample.category".into(),
     values: "sample.value".into(),
-    style: BoxPointsStyle {
-        offset: -0.5,
-        jitter: 0.35,
-        ..BoxPointsStyle::default()
-    },
+    style: BoxPointsStyle::new()
+        .with_offset(-0.5)
+        .with_jitter(0.35),
 };
 # let _ = (violin, points);
 ```
@@ -314,7 +310,7 @@ is the category index (the first category centred at 0) and `Y` the value.
 ```rust,no_run
 use renderer::{
     BOX_PLOT_RECORD, Chart, ColumnSource, LayerRef, RaggedSource, RecordSource, Renderer,
-    UploadValues, boxplot::BoxPlotChart,
+    UploadValues, box_plot::BoxPlotChart,
 };
 # fn open(r: &mut Renderer, json: &str) -> Result<(), Box<dyn std::error::Error>> {
 let document: BoxPlotChart = serde_json::from_str(json)?;

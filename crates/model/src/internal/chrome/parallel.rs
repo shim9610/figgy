@@ -41,7 +41,7 @@ fn axis_options(config: &Config, i: usize) -> Option<AxisOptions> {
 
 /// The parallel chrome above the data: every axis's line and ticks, then
 /// every axis's tick labels.
-pub fn emit_parallel_axes(
+pub(crate) fn emit_parallel_axes(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -59,7 +59,7 @@ pub fn emit_parallel_axes(
 }
 
 /// Axis `i`'s line and ticks, tagged `paxis_{i}` and `ptick_{i}_{k}`.
-pub fn emit_parallel_axis_strokes(
+pub(crate) fn emit_parallel_axis_strokes(
     config: &Config,
     da: &DataArea,
     i: usize,
@@ -131,7 +131,7 @@ pub(super) fn names_side(config: &Config) -> Side {
 /// its line, as a left axis' are, moved by the axis's `label_offset`, each
 /// over its backdrop box when the chart has a
 /// [`crate::parallel::ParallelOptions::label_backdrop`].
-pub fn emit_parallel_labels(
+pub(crate) fn emit_parallel_labels(
     config: &Config,
     da: &DataArea,
     i: usize,

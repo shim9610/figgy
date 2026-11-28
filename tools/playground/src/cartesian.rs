@@ -1320,7 +1320,8 @@ impl CartesianHost {
             }
             // How the category bar series share a slot. The direction stays:
             // it decides which columns and axes the series read.
-            if let Some(groups) = config.bar_groups.as_mut() {
+            if config.bar_groups().is_some() {
+                let groups = config.bar_groups_mut();
                 choice(
                     ui,
                     "bar mode",
@@ -1488,6 +1489,7 @@ impl CartesianHost {
                             slider(ui, "border width", &mut style.border.width, 0.0..=6.0);
                             ui.checkbox(&mut style.below, "below the data");
                         }
+                        _ => {}
                     }
                     if ui.button("Delete annotation").clicked() {
                         config.annotations.items.remove(i);
@@ -1874,6 +1876,7 @@ fn draw_style_index(style: &DrawStyle) -> usize {
         DrawStyle::Sketch(_) => 1,
         DrawStyle::Milkyway(_) => 2,
         DrawStyle::Constellation(_) => 3,
+        _ => 0,
     }
 }
 
@@ -1912,6 +1915,7 @@ fn render_type_name(t: &DataRenderType) -> &'static str {
         },
         DataRenderType::Feynman(_) => "Feynman diagram",
         DataRenderType::MonotonicLine(_) => "monotonic line",
+        _ => "series",
     }
 }
 
@@ -2459,6 +2463,7 @@ fn series_controls(
                 arrows.spacing_px = arrows.spacing_px.max(arrows.head_length_px);
             }
         }
+        _ => {}
     }
 }
 

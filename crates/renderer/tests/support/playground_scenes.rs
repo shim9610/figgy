@@ -21,7 +21,6 @@ mod grotrian_sets;
 mod nist_csv;
 
 use renderer::config::{Config, append_legend_entry, series_symbol_segments};
-use renderer::data::Column;
 use renderer::data_config::{
     BarOrientation, BoxSeries, CategoryBarSeries, ContourConfig, ContourLabelConfig,
     DataBarStyleConfig, DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType,
@@ -541,7 +540,7 @@ fn upload(r: &mut Renderer, id: &str, data: Vec<f64>) -> Result<(), FiggyError> 
     if r.handle_for(id).is_ok() {
         return Ok(());
     }
-    r.add_column(id, &Column { data }).map(|_| ())
+    r.add_column(id, &data).map(|_| ())
 }
 
 /// Deterministic pseudo-random numbers in [-1, 1] (no rand dependency).
@@ -562,27 +561,25 @@ fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
 }
 
 pub fn line_style(color: Color, width: f32) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: color,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(color)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 pub fn scatter_style(color: Color, shape: ScatterShape, size: f32) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: color,
-        point_shape: shape,
-        point_size: size,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(color)
+        .with_point_shape(shape)
+        .with_point_size(size)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 pub fn series(id: &str, x: &str, y: &str, render_type: DataRenderType) -> SeriesConfig {
@@ -917,15 +914,14 @@ fn scatter(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let red = Color::from_rgb8(214, 39, 40);
     let teal = Color::from_rgb8(23, 190, 207);
     let gray = Color::from_rgb8(90, 90, 90);
-    let err = DataErrorBarStyleConfig {
-        error_bar_color: red,
-        error_bar_width: 1.2,
-        error_bar_cap_size: 6.0,
-        cap_width: 1.2,
-        error_bar_style_table: None,
-        error_bar_style_index_column: None,
-        error_bar_style_overrides: None,
-    };
+    let err = DataErrorBarStyleConfig::new()
+        .with_error_bar_color(red)
+        .with_error_bar_width(1.2)
+        .with_error_bar_cap_size(6.0)
+        .with_cap_width(1.2)
+        .with_error_bar_style_table(None)
+        .with_error_bar_style_index_column(None)
+        .with_error_bar_style_overrides(None);
     let mut fit = line_style(gray, 1.5);
     fit.line_style = LineStylePreset::DashDot;
     let series = vec![
@@ -1491,16 +1487,15 @@ fn histogram(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     upload(r, "hist_edges", edges)?;
     upload(r, "hist_counts", counts)?;
-    let bar = DataBarStyleConfig {
-        fill_color: Color::from_rgb8(86, 140, 200),
-        border_color: Color::from_rgb8(30, 60, 110),
-        border_width: 1.0,
-        baseline: 0.0,
-        gap_px: 1.0,
-        width_ratio: 1.0,
-        orientation: BarOrientation::Vertical,
-        bar_style_overrides: None,
-    };
+    let bar = DataBarStyleConfig::new()
+        .with_fill_color(Color::from_rgb8(86, 140, 200))
+        .with_border_color(Color::from_rgb8(30, 60, 110))
+        .with_border_width(1.0)
+        .with_baseline(0.0)
+        .with_gap_px(1.0)
+        .with_width_ratio(1.0)
+        .with_orientation(BarOrientation::Vertical)
+        .with_bar_style_overrides(None);
     let series = vec![series(
         "samples",
         "hist_edges",
@@ -1531,16 +1526,14 @@ fn field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     };
     let ids: Vec<String> = (0..G).map(|c| format!("fld_z{c}")).collect();
     if r.handle_for("fld_x").is_err() {
-        let grid: Vec<Column<f64>> = coords
+        let grid: Vec<Vec<f64>> = coords
             .iter()
             .map(|x| {
                 let data: Vec<f64> = coords.iter().map(|y| z(*x, *y)).collect();
-                Column { data }
+                data
             })
             .collect();
-        let coord = Column {
-            data: coords.clone(),
-        };
+        let coord = coords.clone();
         let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("fld_x", &coord), ("fld_y", &coord)];
         for (id, column) in ids.iter().zip(&grid) {
             batch.push((id.as_str(), column as &dyn ColumnSource));
@@ -1704,7 +1697,7 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             })
     };
     if r.handle_for("vf_x").is_err() {
-        let column = |data: Vec<f64>| Column { data };
+        let column = |data: Vec<f64>| data;
         let mut grids = Vec::new();
         for x in &xs {
             let samples: Vec<(f64, f64)> = ys.iter().map(|y| flow(*x, *y)).collect();
@@ -1764,31 +1757,29 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 u: grid(&u_ids),
                 v: grid(&v_ids),
             },
-            style: VectorStyle {
-                color: Color::from_rgb8(20, 20, 20),
-                width_px: 1.6,
-                scale: VectorScale::Data { factor: 0.3 },
-                pivot: VectorPivot::Tail,
-                head_length_px: 7.0,
-                head_width_px: 6.0,
-                min_length_px: 2.0,
-                color_map: Some(VectorColorMap::Grid(grid(&s_ids))),
-                auto_scale: false,
-            },
+            style: VectorStyle::new()
+                .with_color(Color::from_rgb8(20, 20, 20))
+                .with_width_px(1.6)
+                .with_scale(VectorScale::Data { factor: 0.3 })
+                .with_pivot(VectorPivot::Tail)
+                .with_head_length_px(7.0)
+                .with_head_width_px(6.0)
+                .with_min_length_px(2.0)
+                .with_color_map(Some(VectorColorMap::Grid(grid(&s_ids))))
+                .with_auto_scale(false),
         }),
     );
     // Probe arrows: pixel-scaled, so they keep their size under zoom.
-    let mut probe_style = VectorStyle {
-        color: Color::from_rgb8(200, 40, 60),
-        width_px: 2.5,
-        scale: VectorScale::Pixels { px_per_unit: 1.0 },
-        pivot: VectorPivot::Middle,
-        head_length_px: 10.0,
-        head_width_px: 9.0,
-        min_length_px: 0.0,
-        color_map: None,
-        auto_scale: false,
-    };
+    let mut probe_style = VectorStyle::new()
+        .with_color(Color::from_rgb8(200, 40, 60))
+        .with_width_px(2.5)
+        .with_scale(VectorScale::Pixels { px_per_unit: 1.0 })
+        .with_pivot(VectorPivot::Middle)
+        .with_head_length_px(10.0)
+        .with_head_width_px(9.0)
+        .with_min_length_px(0.0)
+        .with_color_map(None)
+        .with_auto_scale(false);
     probe_style.fit_scale(bounds(|p| p.0), bounds(|p| p.1), 48.0);
     let probes = series(
         "probes",
@@ -1875,7 +1866,7 @@ fn streamlines(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         if r.handle_for(id).is_ok() {
             continue;
         }
-        r.add_column(id, &Column { data })?;
+        r.add_column(id, &data)?;
     }
     let field_lines = series(
         "field lines",
@@ -2853,35 +2844,35 @@ pub mod big_data {
 /// The legacy categorical document of the categorical scene: quarterly
 /// revenue of three regions, Matte bars.
 pub fn categorical_document() -> renderer::CategoricalChart {
-    let mut chart = renderer::CategoricalChart {
-        title: "Quarterly revenue".into(),
-        categories: ["Q1", "Q2", "Q3", "Q4"]
-            .into_iter()
-            .map(|s| renderer::config::Category::new(s, s))
-            .collect(),
-        series: vec![
-            renderer::BarSeries::new(
+    let mut chart = renderer::CategoricalChart::new()
+        .with_title("Quarterly revenue".into())
+        .with_categories(
+            ["Q1", "Q2", "Q3", "Q4"]
+                .into_iter()
+                .map(|s| renderer::config::Category::new(s, s))
+                .collect(),
+        )
+        .with_series(vec![
+            renderer::legacy::BarSeries::new(
                 "north",
                 "North",
                 [12., 18., 9., 15.].map(Some).into(),
                 Color::from_rgb8(85, 143, 211),
             ),
-            renderer::BarSeries::new(
+            renderer::legacy::BarSeries::new(
                 "south",
                 "South",
                 [18., 24., 14., 21.].map(Some).into(),
                 Color::from_rgb8(255, 166, 105),
             ),
-            renderer::BarSeries::new(
+            renderer::legacy::BarSeries::new(
                 "west",
                 "West",
                 [7., 11., 16., 13.].map(Some).into(),
                 Color::from_rgb8(110, 190, 120),
             ),
-        ],
-        value_title: "Revenue (M$)".into(),
-        ..Default::default()
-    };
+        ])
+        .with_value_title("Revenue (M$)".into());
     chart.style.material = renderer::Material::Matte;
     chart
 }
@@ -2937,14 +2928,16 @@ fn categorical(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// The legacy box plot document of the box plot scene: responses by dose
 /// of two trials, notches, means and outliers.
 pub fn boxplot_document() -> renderer::BoxPlotChart {
-    renderer::BoxPlotChart {
-        title: "Response by dose".into(),
-        categories: ["Control", "Low", "Mid", "High"]
-            .into_iter()
-            .map(|s| renderer::Category::new(s, s))
-            .collect(),
-        series: vec![
-            renderer::BoxPlotSeries::new(
+    renderer::BoxPlotChart::new()
+        .with_title("Response by dose".into())
+        .with_categories(
+            ["Control", "Low", "Mid", "High"]
+                .into_iter()
+                .map(|s| renderer::Category::new(s, s))
+                .collect(),
+        )
+        .with_series(vec![
+            renderer::legacy::BoxPlotSeries::new(
                 "trial_a",
                 "Trial A",
                 vec![
@@ -2955,7 +2948,7 @@ pub fn boxplot_document() -> renderer::BoxPlotChart {
                 ],
                 Color::from_rgb8(65, 144, 208),
             ),
-            renderer::BoxPlotSeries::new(
+            renderer::legacy::BoxPlotSeries::new(
                 "trial_b",
                 "Trial B",
                 vec![
@@ -2966,13 +2959,11 @@ pub fn boxplot_document() -> renderer::BoxPlotChart {
                 ],
                 Color::from_rgb8(230, 169, 64),
             ),
-        ],
-        value_range: Some([0., 100.]),
-        value_title: "Response".into(),
+        ])
+        .with_value_range(Some([0., 100.]))
+        .with_value_title("Response".into())
         // The median above every box: the scene sweeps value labels too.
-        labels: renderer::BoxPlotLabels::Median,
-        ..Default::default()
-    }
+        .with_labels(renderer::BoxPlotLabels::Median)
 }
 
 fn box_summary(
@@ -2982,8 +2973,8 @@ fn box_summary(
     q3: f64,
     high: f64,
     outliers: &[f64],
-) -> Option<renderer::BoxSummary> {
-    let mut v = renderer::BoxSummary::new(low, q1, med, q3, high);
+) -> Option<renderer::legacy::BoxSummary> {
+    let mut v = renderer::legacy::BoxSummary::new(low, q1, med, q3, high);
     v.outliers = outliers.to_vec();
     v.sample_count = Some(80);
     v.median_ci = Some([med - 4.0, med + 4.0]);
@@ -3051,38 +3042,38 @@ fn box_plot(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 /// The radar scene's document: three releases over six categories on a
 /// fixed 0 to 10 axis.
 pub fn radar_document() -> renderer::RadarChart {
-    renderer::RadarChart {
-        title: "Build quality".into(),
-        categories: ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
-            .into_iter()
-            .map(|s| renderer::Category::new(s.to_lowercase(), s))
-            .collect(),
-        series: vec![
-            renderer::RadarSeries::new(
+    renderer::RadarChart::new()
+        .with_title("Build quality".into())
+        .with_categories(
+            ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
+                .into_iter()
+                .map(|s| renderer::Category::new(s.to_lowercase(), s))
+                .collect(),
+        )
+        .with_series(vec![
+            renderer::legacy::RadarSeries::new(
                 "v1",
                 "Release 1",
                 vec![6., 8., 4., 5., 7., 6.5],
                 Color::from_rgb8(65, 144, 208),
             ),
-            renderer::RadarSeries::new(
+            renderer::legacy::RadarSeries::new(
                 "v2",
                 "Release 2",
                 vec![8., 7., 6., 8., 9., 7.],
                 Color::from_rgb8(230, 120, 64),
             ),
-            renderer::RadarSeries::new(
+            renderer::legacy::RadarSeries::new(
                 "v3",
                 "Release 3",
                 vec![9., 8.5, 8., 9., 9.5, 8.],
                 Color::from_rgb8(42, 168, 120),
             ),
-        ],
-        value_range: Some([0., 10.]),
-        ring_spacing: Some(2.5),
+        ])
+        .with_value_range(Some([0., 10.]))
+        .with_ring_spacing(Some(2.5))
         // A value label at every vertex: the scene sweeps value labels too.
-        labels: renderer::RadarLabels::Values,
-        ..Default::default()
-    }
+        .with_labels(renderer::RadarLabels::Values)
 }
 
 fn radar(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
@@ -3289,7 +3280,7 @@ fn upload_distribution(
         }
         offsets.push(values.len() as f64);
     }
-    let column = |data: Vec<f64>| Column { data };
+    let column = |data: Vec<f64>| data;
     let columns = stats.map(column);
     let names = ["median", "q1", "q3", "whisker_low", "whisker_high"];
     let fields: [(&str, &dyn ColumnSource); 5] =
@@ -3350,11 +3341,9 @@ fn violin_box(
         &format!("{id}.record"),
         DataRenderType::BoxPlot(BoxSeries {
             color,
-            style: BoxPlotStyle {
-                caps: false,
-                show_outliers: false,
-                ..BoxPlotStyle::default()
-            },
+            style: BoxPlotStyle::new()
+                .with_caps(false)
+                .with_show_outliers(false),
             labels: BoxPlotSeriesLabels::default(),
             outliers: None,
             overrides: None,
@@ -3376,12 +3365,11 @@ fn violin_half(id: &str, scale: f64, fill: Option<Color>) -> renderer::data_conf
         curve: format!("{id}.curve"),
         density: format!("{id}.density"),
         density_scale: 1.0,
-        style: ViolinStyle {
-            fill,
-            outline: true,
-            outline_width: 1.0,
-            outline_color: Color::from_rgb8(40, 52, 64),
-        },
+        style: ViolinStyle::new()
+            .with_fill(fill)
+            .with_outline(true)
+            .with_outline_width(1.0)
+            .with_outline_color(Color::from_rgb8(40, 52, 64)),
     };
     half.fit_density_scale(scale);
     half
@@ -3419,10 +3407,10 @@ fn violins(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|d| Category::new(d.replace(' ', ""), *d))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.85,
         ..BarGroups::default()
-    });
+    }));
     // One series carries both conditions as the halves of its violins,
     // with no box (no record): a box would summarise one condition only.
     let mut control_series = violin_box(
@@ -3482,10 +3470,10 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|g| Category::new(g.to_lowercase(), *g))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.9,
         ..BarGroups::default()
-    });
+    }));
     let mut cloud = violin_box(
         "rc",
         "Rainfall",
@@ -3503,13 +3491,11 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         *points = Some(BoxPoints {
             positions: "rc.cat".into(),
             values: "rc.value".into(),
-            style: BoxPointsStyle {
-                color: Color::from_rgb8(40, 80, 120),
-                size: 4.0,
-                jitter: 0.35,
-                offset: -0.5,
-                ..BoxPointsStyle::default()
-            },
+            style: BoxPointsStyle::new()
+                .with_color(Color::from_rgb8(40, 80, 120))
+                .with_size(4.0)
+                .with_jitter(0.35)
+                .with_offset(-0.5),
         });
     }
     let series = vec![cloud];
@@ -3703,16 +3689,17 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "sf_tx",
         "sf_ty",
         DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(renderer::data_config::DataScatterStyleConfig {
-                point_color: Color::from_rgb8(220, 60, 40),
-                point_shape: renderer::ScatterShape::CircleFilled,
-                point_size: 3.5,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                renderer::data_config::DataScatterStyleConfig::new()
+                    .with_point_color(Color::from_rgb8(220, 60, 40))
+                    .with_point_shape(renderer::ScatterShape::CircleFilled)
+                    .with_point_size(3.5)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: Some(line_style(Color::from_rgb8(220, 60, 40), 1.5)),
             errors: None,
             stem: None,
@@ -3834,12 +3821,7 @@ fn cylinder_mesh(r: &mut Renderer) -> Result<(), FiggyError> {
     upload(r, "tm_y", ys)?;
     upload(r, "tm_cp", cp)?;
     if r.pool().triangles("tm_tri").is_none() {
-        r.upsert_triangles(
-            "tm_tri",
-            &TriangleSource {
-                indices: &Column { data: tris },
-            },
-        )?;
+        r.upsert_triangles("tm_tri", &TriangleSource { indices: &tris })?;
     }
     Ok(())
 }
@@ -4007,17 +3989,16 @@ fn quiver_3d(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     ] {
         upload(r, id, data)?;
     }
-    let mut style = VectorStyle {
-        color: Color::from_rgb8(40, 40, 40),
-        width_px: 1.6,
-        scale: VectorScale::Data { factor: 1.0 },
-        pivot: VectorPivot::Middle,
-        head_length_px: 7.0,
-        head_width_px: 6.0,
-        min_length_px: 0.0,
-        color_map: Some(VectorColorMap::Column("q3_s".into())),
-        auto_scale: false,
-    };
+    let mut style = VectorStyle::new()
+        .with_color(Color::from_rgb8(40, 40, 40))
+        .with_width_px(1.6)
+        .with_scale(VectorScale::Data { factor: 1.0 })
+        .with_pivot(VectorPivot::Middle)
+        .with_head_length_px(7.0)
+        .with_head_width_px(6.0)
+        .with_min_length_px(0.0)
+        .with_color_map(Some(VectorColorMap::Column("q3_s".into())))
+        .with_auto_scale(false);
     style.fit_scale_3d(bounds(0), bounds(1), bounds(2), 0.8 * spacing);
     let mut arrows = series(
         "flow",
@@ -4072,10 +4053,7 @@ fn range_series(id: &str, positions: &str, start: &str, end: &str, color: Color)
         end,
         DataRenderType::RangeBars(RangeBarSeries {
             color,
-            style: CategoryBarStyle {
-                corner_radius: 2.0,
-                ..CategoryBarStyle::default()
-            },
+            style: CategoryBarStyle::new().with_corner_radius(2.0),
             start: start.into(),
             whiskers: None,
             color_by: RangeColor::Single,
@@ -4134,10 +4112,10 @@ fn waterfall(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|&(id, label, _, _)| Category::new(id, label))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         group_width: 0.7,
         ..BarGroups::default()
-    });
+    }));
     let mut bars = range_series(
         "balance",
         "wf_pos",
@@ -4211,7 +4189,7 @@ fn candles(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut config = base_config("Daily prices", "Date", "Price");
     config.bottom_x.label_style.format =
         LabelFormat::Timestamp(renderer::format::TimestampLabelFormat::default());
-    config.bar_groups = Some(BarGroups::default());
+    config.set_bar_groups(Some(BarGroups::default()));
     let mut candles = range_series(
         "price",
         "cd_t",
@@ -4242,8 +4220,8 @@ fn candles(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         // The bars cover 0.7 of a day; the group takes the whole slot.
         *slot_width = Some(DAY);
     }
-    if let Some(groups) = config.bar_groups.as_mut() {
-        groups.group_width = 0.7;
+    if config.bar_groups().is_some() {
+        config.bar_groups_mut().group_width = 0.7;
     }
     let series = vec![candles];
     let mut chart = Chart::new(config);
@@ -4298,12 +4276,12 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     );
     config.bottom_x.label_style.format =
         LabelFormat::Timestamp(renderer::format::TimestampLabelFormat::default());
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         direction: CategoryBarDirection::Horizontal,
         group_width: 0.75,
         bar_gap: 2.0,
         ..BarGroups::default()
-    });
+    }));
     let planned = range_series(
         "planned",
         "gt_row",
@@ -4406,10 +4384,7 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 id,
                 DataRenderType::CategoryBars(CategoryBarSeries {
                     color,
-                    style: CategoryBarStyle {
-                        corner_radius: 0.0,
-                        ..CategoryBarStyle::default()
-                    },
+                    style: CategoryBarStyle::new().with_corner_radius(0.0),
                     labels: Default::default(),
                     label_format: Default::default(),
                     overrides: None,
@@ -4436,11 +4411,11 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         radial_label_angle_degrees: Some(90.0),
         ..PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Stacked,
         group_width: 0.9,
         ..BarGroups::default()
-    });
+    }));
     let config = with_legend(config, &series);
     let mut chart = Chart::new(config);
     chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.05)?;
@@ -4507,9 +4482,9 @@ fn hexbin(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 counts[best.0 as usize][best.1 as usize] += 1.0;
             }
         }
-        let grid: Vec<Column<f64>> = counts.into_iter().map(|data| Column { data }).collect();
-        let x = Column { data: xs.clone() };
-        let y = Column { data: ys.clone() };
+        let grid: Vec<Vec<f64>> = counts.into_iter().map(|data| data).collect();
+        let x = xs.clone();
+        let y = ys.clone();
         let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("hexbin_x", &x), ("hexbin_y", &y)];
         for (id, column) in ids.iter().zip(&grid) {
             batch.push((id.as_str(), column as &dyn ColumnSource));
@@ -4826,29 +4801,21 @@ fn image(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 [v, v, v]
             }
         };
-        let channel = |k: usize| -> Vec<Column<f64>> {
+        let channel = |k: usize| -> Vec<Vec<f64>> {
             (0..W)
-                .map(|c| Column {
-                    data: (0..H).map(|row| card(c, row)[k]).collect(),
-                })
+                .map(|c| (0..H).map(|row| card(c, row)[k]).collect())
                 .collect()
         };
         let grids = [channel(0), channel(1), channel(2)];
-        let x = Column {
-            data: (0..=W).map(|v| v as f64).collect(),
-        };
-        let y = Column {
-            data: (0..=H).map(|v| v as f64).collect(),
-        };
+        let x: Vec<f64> = (0..=W).map(|v| v as f64).collect();
+        let y: Vec<f64> = (0..=H).map(|v| v as f64).collect();
         // Markers at the centre of each colour bar and along the hue sweep.
-        let mx = Column {
-            data: (0..8).map(|i| (i as f64 + 0.5) * W as f64 / 8.0).collect(),
-        };
-        let my = Column {
-            data: (0..8)
-                .map(|i| H as f64 * (5.0 + (i % 2) as f64) / 6.0 - H as f64 / 12.0)
-                .collect(),
-        };
+        let mx = (0..8)
+            .map(|i| (i as f64 + 0.5) * W as f64 / 8.0)
+            .collect::<Vec<f64>>();
+        let my = (0..8)
+            .map(|i| H as f64 * (5.0 + (i % 2) as f64) / 6.0 - H as f64 / 12.0)
+            .collect::<Vec<f64>>();
         let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![
             ("img_x", &x),
             ("img_y", &y),
@@ -5460,15 +5427,15 @@ fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         };
         let azimuths: Vec<f64> = (0..=AZIMUTHS).map(|a| a as f64 * 2.0).collect();
         let ranges: Vec<f64> = (0..=GATES).map(|g| g as f64 * 2.5).collect();
-        let grid: Vec<Column<f64>> = (0..AZIMUTHS)
-            .map(|a| Column {
-                data: (0..GATES)
+        let grid: Vec<Vec<f64>> = (0..AZIMUTHS)
+            .map(|a| {
+                (0..GATES)
                     .map(|g| dbz(a as f64 * 2.0 + 1.0, g as f64 * 2.5 + 1.25))
-                    .collect(),
+                    .collect()
             })
             .collect();
-        let az = Column { data: azimuths };
-        let range = Column { data: ranges };
+        let az = azimuths;
+        let range = ranges;
         let mut batch: Vec<(&str, &dyn ColumnSource)> =
             vec![("radar_az", &az), ("radar_range", &range)];
         for (id, column) in ids.iter().zip(&grid) {

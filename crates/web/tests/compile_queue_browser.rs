@@ -475,17 +475,16 @@ async fn a_vector_series_waits_for_its_module() {
                 v: "vv".into(),
                 w: None,
             },
-            style: VectorStyle {
-                color: Color::BLACK,
-                width_px: 2.0,
-                scale: VectorScale::Data { factor: 1.0 },
-                pivot: VectorPivot::Tail,
-                head_length_px: 8.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: VectorStyle::new()
+                .with_color(Color::BLACK)
+                .with_width_px(2.0)
+                .with_scale(VectorScale::Data { factor: 1.0 })
+                .with_pivot(VectorPivot::Tail)
+                .with_head_length_px(8.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     );
     chart
@@ -732,16 +731,15 @@ async fn a_histogram_waits_for_its_envelope_scan() {
         "edges",
         "heights",
         DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: renderer::Color::BLACK,
-                border_color: renderer::Color::BLACK,
-                border_width: 0.0,
-                baseline: 0.0,
-                gap_px: 0.0,
-                width_ratio: 1.0,
-                orientation: BarOrientation::Vertical,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(renderer::Color::BLACK)
+                .with_border_color(renderer::Color::BLACK)
+                .with_border_width(0.0)
+                .with_baseline(0.0)
+                .with_gap_px(0.0)
+                .with_width_ratio(1.0)
+                .with_orientation(BarOrientation::Vertical)
+                .with_bar_style_overrides(None),
         }),
     );
     chart

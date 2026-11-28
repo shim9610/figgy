@@ -139,7 +139,7 @@ fn angle_drawn(map: &AngleMap, value: f64, earlier: &[f64]) -> bool {
 
 /// Rings at the radius ticks and spokes at the angle ticks, from the grid
 /// options: `*_y` fields are rings, `*_x` fields are spokes. Below the data.
-pub fn emit_polar_grid(
+pub(crate) fn emit_polar_grid(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -267,7 +267,7 @@ pub fn emit_polar_grid(
 /// and exported with. With a [`AxisOptions::unit`] (#273) it prints the
 /// shown value of the tick at data value `value`
 /// ([`crate::tick::shown_tick_value`]) against the shown range.
-pub fn tick_text(
+pub(crate) fn tick_text(
     axis: &AxisOptions,
     value: f64,
     measure: &dyn MeasureText,
@@ -335,7 +335,7 @@ fn centered_rect(center: (f32, f32), m: TextExtents) -> RectF {
 /// Place `text` centred on `center`: the label offset fields are read in
 /// polar frames (`PolarOptions::angle_label_offset`,
 /// `PolarOptions::radius_label_offset`) by the walks, not as screen x / y.
-pub fn place_centered(
+pub(crate) fn place_centered(
     sink: &mut dyn Sink,
     text: TickText<'_>,
     center: (f32, f32),
@@ -370,7 +370,7 @@ pub(crate) fn label_title_gap(label_font: f32) -> f32 {
 
 /// The outward tick extent of an axis: how far its ticks reach past the
 /// line, which is where its labels start.
-pub fn outward_tick(axis: &AxisOptions) -> f32 {
+pub(crate) fn outward_tick(axis: &AxisOptions) -> f32 {
     match axis.tick {
         TickVisibility::None | TickVisibility::Inside => 0.0,
         TickVisibility::Outside | TickVisibility::Both => axis.major_tick_length.max(0.0),
@@ -380,7 +380,7 @@ pub fn outward_tick(axis: &AxisOptions) -> f32 {
 /// The polar chrome above the data: the angle axis (`bottom_x`) as the outer
 /// ring with its ticks, its labels, then the radius axis (`left_y`) as the
 /// ray at the radial label angle with its ticks and labels.
-pub fn emit_polar_axes(
+pub(crate) fn emit_polar_axes(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -551,7 +551,7 @@ pub(crate) fn polar_title_shift(
 }
 
 /// The angle axis' tick labels (`Element::AxisLabel(Side::Bottom)`).
-pub fn emit_polar_angle_labels(
+pub(crate) fn emit_polar_angle_labels(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -580,7 +580,7 @@ pub fn emit_polar_angle_labels(
 /// [`emit_polar_angle_labels`] places it; nothing when the chart is not
 /// polar or its label is not drawn (hidden, thinned, empty or past the
 /// categories).
-pub fn emit_polar_category_label(
+pub(crate) fn emit_polar_category_label(
     config: &Config,
     da: &DataArea,
     wanted: usize,
@@ -613,7 +613,7 @@ pub fn emit_polar_category_label(
 /// gap and the shared radial offset, where each label's box begins before
 /// its own offset. `None` when the chart is not polar or the angle labels
 /// are hidden.
-pub fn polar_angle_label_ring(config: &Config) -> Option<([f32; 2], f32)> {
+pub(crate) fn polar_angle_label_ring(config: &Config) -> Option<([f32; 2], f32)> {
     let geometry = config.polar_geometry()?;
     let axis = &config.bottom_x;
     let ls = &axis.label_style;
@@ -626,7 +626,7 @@ pub fn polar_angle_label_ring(config: &Config) -> Option<([f32; 2], f32)> {
 
 /// The radius axis' ray and ticks (`Element::Axis(Side::Left)`), from the
 /// walk [`each_radius_axis_stroke`] reports.
-pub fn emit_polar_radius_strokes(
+pub(crate) fn emit_polar_radius_strokes(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -666,7 +666,7 @@ pub fn emit_polar_radius_strokes(
 }
 
 /// The radius axis' tick labels (`Element::AxisLabel(Side::Left)`).
-pub fn emit_polar_radius_labels(
+pub(crate) fn emit_polar_radius_labels(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -1462,7 +1462,7 @@ mod tests {
                 .into_iter()
                 .map(|s| crate::categorical::Category::new(s.to_lowercase(), s))
                 .collect(),
-            series: vec![crate::radar::RadarSeries::new(
+            series: vec![crate::legacy::RadarSeries::new(
                 "v1",
                 "Release 1",
                 vec![6., 8., 4., 5., 7., 6.5],

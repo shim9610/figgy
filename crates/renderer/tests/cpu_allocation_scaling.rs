@@ -22,8 +22,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use renderer::{
-    Chart, ChartDrawItem, Column, ColumnSource, DefragPolicy, GrowthPolicy, Renderer,
-    RendererDevice,
+    Chart, ChartDrawItem, ColumnSource, DefragPolicy, GrowthPolicy, Renderer, RendererDevice,
 };
 
 static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
@@ -199,12 +198,7 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
     };
     renderer.set_defrag_policy(DefragPolicy::OnAllocFailure);
     renderer
-        .add_column(
-            "warm",
-            &Column {
-                data: (0..1024).map(|i| i as f32).collect(),
-            },
-        )
+        .add_column("warm", &(0..1024).map(|i| i as f32).collect::<Vec<f32>>())
         .unwrap();
     renderer.end_gpu_frame();
     settle_gpu(&renderer);
@@ -221,9 +215,7 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
         let values = ((step * STEP_INPUT_BYTES) / 4) as usize;
         // The caller's buffer is built before the baseline: it is the host's
         // own data, and counting it would hide whether the renderer copies it.
-        let column = Column {
-            data: (0..values).map(|i| i as f32).collect(),
-        };
+        let column = (0..values).map(|i| i as f32).collect::<Vec<f32>>();
         settle_gpu(&renderer);
         let bytes_before = reset_peak_live_bytes();
         let calls_before = calls();
@@ -419,12 +411,7 @@ fn prepare_cost_is_independent_of_series_length() {
     let long = 262_144usize;
     for (id, len) in [("x", long), ("y", long), ("sx", short), ("sy", short)] {
         renderer
-            .add_column(
-                id,
-                &Column {
-                    data: (0..len).map(|i| i as f32).collect(),
-                },
-            )
+            .add_column(id, &(0..len).map(|i| i as f32).collect::<Vec<f32>>())
             .unwrap();
     }
     renderer.end_gpu_frame();
@@ -445,14 +432,15 @@ fn prepare_cost_is_independent_of_series_length() {
             z_column: None,
             render_type: renderer::DataRenderType::Xy(renderer::XySeries {
                 scatter: None,
-                line: Some(renderer::DataLineStyleConfig {
-                    line_style: renderer::line::LineStylePreset::Solid,
-                    line_color: renderer::Color::new(0.1, 0.2, 0.3, 1.0),
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    renderer::DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(renderer::Color::new(0.1, 0.2, 0.3, 1.0))
+                        .with_line_width(1.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
@@ -512,26 +500,22 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
         renderer
             .add_column(
                 &format!("{prefix}a"),
-                &Column {
-                    data: (0..=columns).map(|i| i as f32 * 22.5).collect(),
-                },
+                &(0..=columns).map(|i| i as f32 * 22.5).collect::<Vec<f32>>(),
             )
             .unwrap();
         renderer
             .add_column(
                 &format!("{prefix}r"),
-                &Column {
-                    data: (0..=rows).map(|j| j as f32).collect(),
-                },
+                &(0..=rows).map(|j| j as f32).collect::<Vec<f32>>(),
             )
             .unwrap();
         for i in 0..columns {
             renderer
                 .add_column(
                     &format!("{prefix}z{i}"),
-                    &Column {
-                        data: (0..rows).map(|j| ((i + j) % 7) as f32).collect(),
-                    },
+                    &(0..rows)
+                        .map(|j| ((i + j) % 7) as f32)
+                        .collect::<Vec<f32>>(),
                 )
                 .unwrap();
         }
@@ -617,20 +601,13 @@ fn pool_growth_allocates_a_bounded_amount() {
     // Warm-up upload inside the initial capacity, so the measured upload is the
     // one that grows.
     renderer
-        .add_column(
-            "warm",
-            &Column {
-                data: (0..256).map(|i| i as f32).collect(),
-            },
-        )
+        .add_column("warm", &(0..256).map(|i| i as f32).collect::<Vec<f32>>())
         .unwrap();
     renderer.end_gpu_frame();
     settle_gpu(&renderer);
 
     let values = 1 << 18;
-    let column = Column {
-        data: (0..values).map(|i| i as f32).collect(),
-    };
+    let column = (0..values).map(|i| i as f32).collect::<Vec<f32>>();
     let capacity_before = renderer.pool().capacity();
     let before = calls();
     let bytes_before = reset_peak_live_bytes();
@@ -690,12 +667,7 @@ fn a_batch_upload_costs_less_host_heap_per_column_than_one_at_a_time() {
         return;
     };
     renderer
-        .add_column(
-            "warm",
-            &Column {
-                data: (0..1024).map(|i| i as f32).collect(),
-            },
-        )
+        .add_column("warm", &(0..1024).map(|i| i as f32).collect::<Vec<f32>>())
         .unwrap();
     renderer.end_gpu_frame();
     settle_gpu(&renderer);
@@ -709,10 +681,8 @@ fn a_batch_upload_costs_less_host_heap_per_column_than_one_at_a_time() {
     for values in [64usize, 4096] {
         // The caller's data is built before any baseline: it is the host's own
         // buffer, and counting it would hide whether the renderer copies it.
-        let sources: Vec<Column<f32>> = (0..COLUMNS)
-            .map(|c| Column {
-                data: (0..values).map(|i| (i + c) as f32).collect(),
-            })
+        let sources: Vec<Vec<f32>> = (0..COLUMNS)
+            .map(|c| (0..values).map(|i| (i + c) as f32).collect())
             .collect();
         let single_ids: Vec<String> = (0..COLUMNS).map(|c| format!("s{values}_{c}")).collect();
         let batch_ids: Vec<String> = (0..COLUMNS).map(|c| format!("b{values}_{c}")).collect();
@@ -797,12 +767,12 @@ fn categorical_chart(
             .map(|k| Category::new(format!("category-{k}"), format!("Category {k}")))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction: CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 0.0,
-    });
+    }));
     let render_type = match kind {
         CategoricalKind::Bars => {
             renderer::DataRenderType::CategoryBars(renderer::CategoryBarSeries {
@@ -842,9 +812,7 @@ fn categorical_chart(
 fn categorical_renderer(n: usize) -> Renderer {
     let pool = (n as u64) * 3 * COLUMN_VALUE_BYTES + (1 << 20);
     let mut renderer = renderer_with_pool(pool).expect("renderer");
-    let column = |f: &dyn Fn(usize) -> f32| Column {
-        data: (0..n).map(f).collect::<Vec<f32>>(),
-    };
+    let column = |f: &dyn Fn(usize) -> f32| (0..n).map(f).collect::<Vec<f32>>();
     renderer.add_column("pos", &column(&|k| k as f32)).unwrap();
     renderer
         .add_column("value", &column(&|k| 1.0 + (k % 10) as f32))
@@ -1039,7 +1007,7 @@ fn categorical_interactions_do_not_copy_the_categories() {
 /// (#443), on a renderer of its own: its chart and a view of it.
 fn labelled_candles(n: usize) -> (Renderer, renderer::ChartId, renderer::ChartView, Chart) {
     let mut renderer = renderer_with_pool(16 << 20).expect("required GPU test: renderer");
-    let column = |data: Vec<f32>| Column { data };
+    let column = |data: Vec<f32>| data;
     renderer
         .add_column("pos", &column((0..n).map(|i| i as f32).collect()))
         .unwrap();

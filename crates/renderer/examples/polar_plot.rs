@@ -457,11 +457,11 @@ fn wind_rose(r: &mut Renderer, out: &Path) -> gallery::Result {
             hide_first_radius_label: true,
             ..PolarOptions::default()
         }));
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             mode: CategoryBarMode::Stacked,
             group_width: 0.86,
             ..BarGroups::default()
-        });
+        }));
         config.left_y.major_spacing = 0.03;
         config.left_y.label_style.format = LabelFormat::Percent;
         config.left_y.label_style.significant_digits = 2;

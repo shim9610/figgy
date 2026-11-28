@@ -14,9 +14,6 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{col, pixel_at_polar as pixel, renderer_bgra as renderer, save};
-use test_gpu::shared_device;
-
-use renderer::data::Column;
 use renderer::data_config::{
     DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, GridLayout,
     LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape, Shading,
@@ -29,6 +26,7 @@ use renderer::{
     Chart, Color, ColorMap, Config, DataRenderType, DataSelectionsConfig, PickedDataRef,
     RasterImage, Renderer, RendererDevice, SeriesConfig, TriangleSource, VectorSeries,
 };
+use test_gpu::shared_device;
 
 const WIDTH: u32 = 520;
 const HEIGHT: u32 = 440;
@@ -259,14 +257,13 @@ fn the_picked_sample_patch_is_highlighted() {
 fn contour_config(levels: Vec<f64>) -> renderer::data_config::ContourConfig {
     renderer::data_config::ContourConfig {
         levels,
-        line: renderer::DataLineStyleConfig {
-            line_style: renderer::line::LineStylePreset::Solid,
-            line_color: Color::new(1.0, 0.0, 0.0, 1.0),
-            line_width: 2.5,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        },
+        line: renderer::DataLineStyleConfig::new()
+            .with_line_style(renderer::line::LineStylePreset::Solid)
+            .with_line_color(Color::new(1.0, 0.0, 0.0, 1.0))
+            .with_line_width(2.5)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(renderer::data_config::LineInterpolation::Linear),
         per_level_color: None,
         labels: None,
     }
@@ -852,27 +849,25 @@ fn helix_point(n: usize, i: usize) -> [f64; 3] {
 }
 
 fn red_points(size: f32) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: RED,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: size,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(RED)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(size)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn red_line(width: f32, line_style: LineStylePreset) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style,
-        line_color: RED,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(line_style)
+        .with_line_color(RED)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn point_series(id: &str, x: &str, y: &str, z: &str, render_type: DataRenderType) -> SeriesConfig {
@@ -1502,17 +1497,16 @@ fn arrows_3d(
                 v: "vv".into(),
                 w: Some("vw".into()),
             },
-            style: renderer::data_config::VectorStyle {
-                color: RED,
-                width_px: 2.0,
-                scale,
-                pivot,
-                head_length_px: 10.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: renderer::data_config::VectorStyle::new()
+                .with_color(RED)
+                .with_width_px(2.0)
+                .with_scale(scale)
+                .with_pivot(pivot)
+                .with_head_length_px(10.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     )
 }
@@ -2261,13 +2255,8 @@ fn upload_mesh(r: &mut Renderer, n: usize, f: impl Fn(f64, f64) -> f64) {
     r.upsert_column("mx", &col(xs)).unwrap();
     r.upsert_column("my", &col(ys)).unwrap();
     r.upsert_column("mz", &col(zs)).unwrap();
-    r.upsert_triangles(
-        "mtri",
-        &TriangleSource {
-            indices: &Column { data: tris },
-        },
-    )
-    .unwrap();
+    r.upsert_triangles("mtri", &TriangleSource { indices: &tris })
+        .unwrap();
 }
 
 /// The lower triangle `(a, b, d)` of cell `(i, j)` of an `n × n` lattice.

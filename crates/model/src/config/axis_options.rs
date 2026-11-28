@@ -251,7 +251,7 @@ pub struct LabelStyle {
 ///
 /// Where two axes meet, one of them yields: a y axis to the x axis, an x
 /// axis only to a categorical y axis
-/// ([`crate::chrome::yields_corner`]). The yielding axis' setting decides:
+/// (`crate::chrome::yields_corner`). The yielding axis' setting decides:
 /// `Auto` drops its labels whose box overlaps the other axis' label
 /// nearest the corner, `Keep` drops none.
 ///
@@ -290,6 +290,7 @@ impl LabelClearanceMode {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct AxisOptions {
     pub scale: AxisScale,
     pub min: f64,
@@ -459,6 +460,173 @@ pub struct AxisOptions {
     pub category_bands: Option<CategoryBands>,
 }
 
+impl AxisOptions {
+    /// A new chart's x axis (`bottom_x`, `top_x`): the axis line, inside
+    /// ticks, labels and title on, the tick labels in the
+    /// [`LabelFormat::Auto`](crate::format::LabelFormat::Auto) format and a
+    /// `0..1` placeholder range. Built without the `helpers` feature; the
+    /// same value as `default::default_axis_options_x()`.
+    pub fn new_x() -> Self {
+        crate::defaults::host_axis_options_x()
+    }
+
+    /// A new chart's y axis (`left_y`, `right_y`), as [`AxisOptions::new_x`]
+    /// is for x; the same value as `default::default_axis_options_y()`.
+    pub fn new_y() -> Self {
+        crate::defaults::host_axis_options_y()
+    }
+
+    /// Sets [`Self::scale`], for chained construction.
+    pub fn with_scale(mut self, scale: AxisScale) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Sets [`Self::min`], for chained construction.
+    pub fn with_min(mut self, min: f64) -> Self {
+        self.min = min;
+        self
+    }
+
+    /// Sets [`Self::max`], for chained construction.
+    pub fn with_max(mut self, max: f64) -> Self {
+        self.max = max;
+        self
+    }
+
+    /// Sets [`Self::major_spacing`], for chained construction.
+    pub fn with_major_spacing(mut self, major_spacing: f64) -> Self {
+        self.major_spacing = major_spacing;
+        self
+    }
+
+    /// Sets [`Self::minor_count`], for chained construction.
+    pub fn with_minor_count(mut self, minor_count: usize) -> Self {
+        self.minor_count = minor_count;
+        self
+    }
+
+    /// Sets [`Self::inverted`], for chained construction.
+    pub fn with_inverted(mut self, inverted: bool) -> Self {
+        self.inverted = inverted;
+        self
+    }
+
+    /// Sets [`Self::label_style`], for chained construction.
+    pub fn with_label_style(mut self, label_style: LabelStyle) -> Self {
+        self.label_style = label_style;
+        self
+    }
+
+    /// Sets [`Self::tick`], for chained construction.
+    pub fn with_tick(mut self, tick: TickVisibility) -> Self {
+        self.tick = tick;
+        self
+    }
+
+    /// Sets [`Self::title_option`], for chained construction.
+    pub fn with_title_option(mut self, title_option: AxisTitleOptions) -> Self {
+        self.title_option = title_option;
+        self
+    }
+
+    /// Sets [`Self::out_margin`], for chained construction.
+    pub fn with_out_margin(mut self, out_margin: f32) -> Self {
+        self.out_margin = out_margin;
+        self
+    }
+
+    /// Sets [`Self::line_offset`], for chained construction.
+    pub fn with_line_offset(mut self, line_offset: f32) -> Self {
+        self.line_offset = line_offset;
+        self
+    }
+
+    /// Sets [`Self::line_visible`], for chained construction.
+    pub fn with_line_visible(mut self, line_visible: bool) -> Self {
+        self.line_visible = line_visible;
+        self
+    }
+
+    /// Sets [`Self::line_color`], for chained construction.
+    pub fn with_line_color(mut self, line_color: Color) -> Self {
+        self.line_color = line_color;
+        self
+    }
+
+    /// Sets [`Self::line_width`], for chained construction.
+    pub fn with_line_width(mut self, line_width: f32) -> Self {
+        self.line_width = line_width;
+        self
+    }
+
+    /// Sets [`Self::line_style`], for chained construction.
+    pub fn with_line_style(mut self, line_style: LineStylePreset) -> Self {
+        self.line_style = line_style;
+        self
+    }
+
+    /// Sets [`Self::major_tick_length`], for chained construction.
+    pub fn with_major_tick_length(mut self, major_tick_length: f32) -> Self {
+        self.major_tick_length = major_tick_length;
+        self
+    }
+
+    /// Sets [`Self::minor_tick_length`], for chained construction.
+    pub fn with_minor_tick_length(mut self, minor_tick_length: f32) -> Self {
+        self.minor_tick_length = minor_tick_length;
+        self
+    }
+
+    /// Sets [`Self::categories`], for chained construction.
+    pub fn with_categories(mut self, categories: Option<std::sync::Arc<[Category]>>) -> Self {
+        self.categories = categories;
+        self
+    }
+
+    /// Sets [`Self::category_window`], for chained construction.
+    pub fn with_category_window(mut self, category_window: Option<[f64; 2]>) -> Self {
+        self.category_window = category_window;
+        self
+    }
+
+    /// Sets [`Self::category_groups`], for chained construction.
+    pub fn with_category_groups(mut self, category_groups: Option<CategoryGroups>) -> Self {
+        self.category_groups = category_groups;
+        self
+    }
+
+    /// Sets [`Self::cross_at`], for chained construction.
+    pub fn with_cross_at(mut self, cross_at: Option<f64>) -> Self {
+        self.cross_at = cross_at;
+        self
+    }
+
+    /// Sets [`Self::log_ticks`], for chained construction.
+    pub fn with_log_ticks(mut self, log_ticks: LogTickPolicy) -> Self {
+        self.log_ticks = log_ticks;
+        self
+    }
+
+    /// Sets [`Self::breaks`], for chained construction.
+    pub fn with_breaks(mut self, breaks: Option<AxisBreaks>) -> Self {
+        self.breaks = breaks;
+        self
+    }
+
+    /// Sets [`Self::unit`], for chained construction.
+    pub fn with_unit(mut self, unit: Option<AxisUnit>) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Sets [`Self::category_bands`], for chained construction.
+    pub fn with_category_bands(mut self, category_bands: Option<CategoryBands>) -> Self {
+        self.category_bands = category_bands;
+        self
+    }
+}
+
 /// The bands of [`AxisOptions::category_bands`]: a fill across the plot
 /// over the slot of each category `every` picks, one category wide.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -615,7 +783,13 @@ impl CategoryGroups {
     /// every run names categories of the axis, first not after last, the
     /// runs in axis order without overlap, valid rich text headers and a
     /// finite offset within [`crate::data_config::MAX_VALUE_LABEL_OFFSET`].
-    pub fn validate(&self, categories: &[Category]) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self, categories: &[Category]) -> Result<(), crate::ConfigError> {
+        self.validate_rule(categories)
+            .map_err(|kind| crate::ConfigError::chart("category_groups", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self, categories: &[Category]) -> Result<(), crate::RuleKind> {
         let position = |id: &str| categories.iter().position(|c| c.id == id);
         let mut end: Option<usize> = None;
         for group in &self.groups {
@@ -649,7 +823,7 @@ impl CategoryGroups {
 }
 
 /// The most characters a category id or label may have.
-pub const MAX_CATEGORY_TEXT_CHARS: usize = 80;
+pub(crate) const MAX_CATEGORY_TEXT_CHARS: usize = 80;
 
 /// Whether `text` is one line of at most [`MAX_CATEGORY_TEXT_CHARS`]
 /// characters.
@@ -710,7 +884,13 @@ impl AxisOptions {
     /// logarithmic axis offset 0 and a positive scale; and no unit on a
     /// categorical axis, a probability axis or an axis with timestamp
     /// labels.
-    pub fn validate_unit(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_unit(&self) -> Result<(), crate::ConfigError> {
+        self.validate_unit_rule()
+            .map_err(|kind| crate::ConfigError::chart("unit", kind))
+    }
+
+    /// The rule behind [`Self::validate_unit`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_unit_rule(&self) -> Result<(), crate::RuleKind> {
         self.unit_rejection().map_or(Ok(()), Err)
     }
 
@@ -767,7 +947,13 @@ impl AxisOptions {
     /// axis; a gap in `0..=`[`MAX_AXIS_BREAK_GAP_PX`] px; a mark of finite size in
     /// `0..=64` px and width in `0..=16` px with a colour in range; and a
     /// numeric axis, since a categorical axis has no range to cut.
-    pub fn validate_breaks(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_breaks(&self) -> Result<(), crate::ConfigError> {
+        self.validate_breaks_rule()
+            .map_err(|kind| crate::ConfigError::chart("breaks", kind))
+    }
+
+    /// The rule behind [`Self::validate_breaks`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_breaks_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(breaks) = &self.breaks else {
             return Ok(());
         };
@@ -824,9 +1010,15 @@ impl AxisOptions {
     /// The rules a categorical axis is held to; a numeric axis always passes.
     /// At least one category, with no upper count, ids non-empty and
     /// unique, ids and labels single-line and at most
-    /// [`MAX_CATEGORY_TEXT_CHARS`] characters, and a linear scale. An
+    /// `MAX_CATEGORY_TEXT_CHARS` characters, and a linear scale. An
     /// inverted categorical axis is valid.
-    pub fn validate_categories(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_categories(&self) -> Result<(), crate::ConfigError> {
+        self.validate_categories_rule()
+            .map_err(|kind| crate::ConfigError::chart("categories", kind))
+    }
+
+    /// The rule behind [`Self::validate_categories`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_categories_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(categories) = &self.categories else {
             return Ok(());
         };
@@ -856,7 +1048,7 @@ impl AxisOptions {
             }
         }
         if let Some(groups) = &self.category_groups {
-            groups.validate(categories)?;
+            groups.validate_rule(categories)?;
         }
         match self.scale {
             AxisScale::Linear => {}
@@ -901,7 +1093,7 @@ pub(super) mod category_axis_tests {
         axis.max = 7.0;
         axis.scale = AxisScale::Logarithmic;
         axis.inverted = true;
-        assert_eq!(axis.validate_categories(), Ok(()));
+        assert_eq!(axis.validate_categories_rule(), Ok(()));
         assert_eq!(axis.category_count(), None);
         assert_eq!(axis.data_range(), (3.0, 7.0));
     }
@@ -910,10 +1102,10 @@ pub(super) mod category_axis_tests {
     fn any_nonzero_category_count_passes() {
         // No upper count (#107): the old 64-category cap is gone.
         for n in [1, 2, 7, 64, 65, 300, 5000] {
-            assert_eq!(categorical(n).validate_categories(), Ok(()), "{n}");
+            assert_eq!(categorical(n).validate_categories_rule(), Ok(()), "{n}");
         }
         assert_eq!(
-            categorical(0).validate_categories(),
+            categorical(0).validate_categories_rule(),
             Err(crate::RuleKind::CategoriesEmpty)
         );
         // Every category keeps its tick past the numeric tick budget.
@@ -950,7 +1142,7 @@ pub(super) mod category_axis_tests {
             }
         }
         if let Some(groups) = &axis.category_groups {
-            groups.validate(categories)?;
+            groups.validate_rule(categories)?;
         }
         match axis.scale {
             AxisScale::Linear => Ok(()),
@@ -1007,7 +1199,7 @@ pub(super) mod category_axis_tests {
             }
             let mut axis = crate::defaults::axis_options_x();
             axis.categories = Some(categories.into());
-            let (one_pass, pairwise) = (axis.validate_categories(), pairwise_validate(&axis));
+            let (one_pass, pairwise) = (axis.validate_categories_rule(), pairwise_validate(&axis));
             checked[match &pairwise {
                 Ok(()) => 0,
                 Err(crate::RuleKind::CategoryIds) => 1,
@@ -1031,7 +1223,7 @@ pub(super) mod category_axis_tests {
             let mut categories = axis.categories.take().unwrap().to_vec();
             f(&mut categories);
             axis.categories = Some(categories.into());
-            axis.validate_categories()
+            axis.validate_categories_rule()
         };
         assert_eq!(edit(&|c| c[1].id.clear()), Err(ids.clone()));
         assert_eq!(edit(&|c| c[2].id = "c0".into()), Err(ids.clone()));
@@ -1053,12 +1245,12 @@ pub(super) mod category_axis_tests {
         let mut axis = categorical(3);
         axis.scale = AxisScale::Logarithmic;
         assert_eq!(
-            axis.validate_categories(),
+            axis.validate_categories_rule(),
             Err(crate::RuleKind::CategoricalLogAxis)
         );
         let mut axis = categorical(3);
         axis.inverted = true;
-        assert_eq!(axis.validate_categories(), Ok(()));
+        assert_eq!(axis.validate_categories_rule(), Ok(()));
     }
 
     /// An inverted categorical axis walks its categories from the far end:

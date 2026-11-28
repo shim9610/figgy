@@ -81,14 +81,15 @@ fn line_series(id: &str, x: &str, y: &str, color: Color, style: LineStylePreset)
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: style,
-                line_color: color,
-                line_width: 2.0,
-                fill: None,
-                fill_color: None,
-                interpolation: renderer::data_config::LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(style)
+                    .with_line_color(color)
+                    .with_line_width(2.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -104,16 +105,17 @@ fn scatter_series(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: color,
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 7.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(color)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(7.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -132,34 +134,34 @@ fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> Serie
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                },
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 3.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.0,
+                    })
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(3.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: Some(renderer::data_config::ErrorBars {
                 x: None,
                 y: Some(ErrorRef::Symmetric { column: err.into() }),
-                style: DataErrorBarStyleConfig {
-                    error_bar_color: color,
-                    error_bar_width: 2.0,
-                    error_bar_cap_size: 4.0,
-                    cap_width: 2.0,
-                    error_bar_style_table: None,
-                    error_bar_style_index_column: None,
-                    error_bar_style_overrides: None,
-                },
+                style: DataErrorBarStyleConfig::new()
+                    .with_error_bar_color(color)
+                    .with_error_bar_width(2.0)
+                    .with_error_bar_cap_size(4.0)
+                    .with_cap_width(2.0)
+                    .with_error_bar_style_table(None)
+                    .with_error_bar_style_index_column(None)
+                    .with_error_bar_style_overrides(None),
             }),
             stem: None,
         }),

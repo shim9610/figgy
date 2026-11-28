@@ -35,13 +35,13 @@ impl Default for crate::annotation::ShapeStyle {
     }
 }
 
-impl Default for crate::boxplot::BoxPlotChart {
+impl Default for crate::box_plot::BoxPlotChart {
     fn default() -> Self {
         crate::defaults::box_plot_chart()
     }
 }
 
-impl Default for crate::boxplot::BoxPlotDirection {
+impl Default for crate::legacy::BoxPlotDirection {
     fn default() -> Self {
         crate::defaults::box_plot_direction()
     }
@@ -554,13 +554,13 @@ impl Default for crate::radar::RadarChart {
     }
 }
 
-impl Default for crate::radar::RadarGridShape {
+impl Default for crate::legacy::RadarGridShape {
     fn default() -> Self {
         crate::defaults::radar_grid_shape()
     }
 }
 
-impl Default for crate::radar::RadarStyle {
+impl Default for crate::legacy::RadarStyle {
     fn default() -> Self {
         crate::defaults::radar_style()
     }
@@ -757,63 +757,25 @@ impl Default for crate::data_config::Stem {
 
 impl Default for crate::data_config::DataScatterStyleConfig {
     fn default() -> Self {
-        Self {
-            point_color: INK,
-            point_shape: crate::data_config::ScatterShape::CircleFilled,
-            point_size: 6.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }
+        crate::defaults::data_scatter_style_config()
     }
 }
 
 impl Default for crate::data_config::DataErrorBarStyleConfig {
     fn default() -> Self {
-        Self {
-            error_bar_color: INK,
-            error_bar_width: 1.0,
-            error_bar_cap_size: 6.0,
-            cap_width: 1.0,
-            error_bar_style_table: None,
-            error_bar_style_index_column: None,
-            error_bar_style_overrides: None,
-        }
+        crate::defaults::data_error_bar_style_config()
     }
 }
 
 impl Default for crate::data_config::DataBarStyleConfig {
     fn default() -> Self {
-        Self {
-            fill_color: crate::preset::ColorCycle::Balanced.color(0),
-            border_color: INK,
-            border_width: 1.0,
-            baseline: 0.0,
-            gap_px: 0.0,
-            width_ratio: 1.0,
-            orientation: crate::data_config::BarOrientation::Vertical,
-            bar_style_overrides: None,
-        }
+        crate::defaults::data_bar_style_config()
     }
 }
 
 impl Default for crate::data_config::VectorStyle {
     fn default() -> Self {
-        Self {
-            color: INK,
-            width_px: 1.5,
-            scale: crate::defaults::vector_scale(),
-            pivot: crate::defaults::vector_pivot(),
-            head_length_px: 9.0,
-            head_width_px: 8.0,
-            min_length_px: 0.0,
-            color_map: None,
-            // A fit sizes the arrows to their spacing (#357): `|v|` pixels
-            // draws a unit field as specks.
-            auto_scale: true,
-        }
+        crate::defaults::vector_style()
     }
 }
 

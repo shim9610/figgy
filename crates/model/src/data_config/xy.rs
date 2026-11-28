@@ -68,7 +68,13 @@ pub(super) fn is_solid_stem(style: &crate::line::LineStylePreset) -> bool {
 impl Stem {
     /// A stem's own rules: a finite baseline and a finite width of at
     /// least 0.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("stem", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.baseline.is_finite() {
             return Err(crate::RuleKind::StemBaseline);
         }
@@ -93,7 +99,13 @@ impl XySeries {
     /// The combinations a series can draw: markers or a line (or both),
     /// error bars only with markers, along x, y or both, and stems only
     /// with markers.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.scatter.is_none() && self.line.is_none() {
             return Err(crate::RuleKind::XyNothingDrawn);
         }
@@ -109,7 +121,7 @@ impl XySeries {
             if self.scatter.is_none() {
                 return Err(crate::RuleKind::StemsWithoutMarkers);
             }
-            stem.validate()?;
+            stem.validate_rule()?;
         }
         Ok(())
     }
@@ -180,6 +192,7 @@ impl LineInterpolation {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataLineStyleConfig {
     pub line_style: LineStylePreset,
     pub line_color: Color,
@@ -211,6 +224,51 @@ pub struct DataLineStyleConfig {
 }
 
 impl DataLineStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataLineStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_line_style_config()
+    }
+
+    /// Sets [`Self::line_style`], for chained construction.
+    pub fn with_line_style(mut self, line_style: LineStylePreset) -> Self {
+        self.line_style = line_style;
+        self
+    }
+
+    /// Sets [`Self::line_color`], for chained construction.
+    pub fn with_line_color(mut self, line_color: Color) -> Self {
+        self.line_color = line_color;
+        self
+    }
+
+    /// Sets [`Self::line_width`], for chained construction.
+    pub fn with_line_width(mut self, line_width: f32) -> Self {
+        self.line_width = line_width;
+        self
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<LineFill>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::fill_color`], for chained construction.
+    pub fn with_fill_color(mut self, fill_color: Option<Color>) -> Self {
+        self.fill_color = fill_color;
+        self
+    }
+
+    /// Sets [`Self::interpolation`], for chained construction.
+    pub fn with_interpolation(mut self, interpolation: LineInterpolation) -> Self {
+        self.interpolation = interpolation;
+        self
+    }
+}
+
+impl DataLineStyleConfig {
     /// Alpha multiplier applied to `line_color` when `fill_color` is `None`.
     pub const DEFAULT_FILL_ALPHA: f32 = 0.25;
 
@@ -227,6 +285,7 @@ impl DataLineStyleConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataScatterStyleConfig {
     pub point_color: Color,
     pub point_shape: ScatterShape,
@@ -269,6 +328,72 @@ pub struct DataScatterStyleConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub point_size_map: Option<PointSizeMap>,
+}
+
+impl DataScatterStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataScatterStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_scatter_style_config()
+    }
+
+    /// Sets [`Self::point_color`], for chained construction.
+    pub fn with_point_color(mut self, point_color: Color) -> Self {
+        self.point_color = point_color;
+        self
+    }
+
+    /// Sets [`Self::point_shape`], for chained construction.
+    pub fn with_point_shape(mut self, point_shape: ScatterShape) -> Self {
+        self.point_shape = point_shape;
+        self
+    }
+
+    /// Sets [`Self::point_size`], for chained construction.
+    pub fn with_point_size(mut self, point_size: f32) -> Self {
+        self.point_size = point_size;
+        self
+    }
+
+    /// Sets [`Self::point_style_table`], for chained construction.
+    pub fn with_point_style_table(
+        mut self,
+        point_style_table: Option<Vec<DataScatterPointStyleConfig>>,
+    ) -> Self {
+        self.point_style_table = point_style_table;
+        self
+    }
+
+    /// Sets [`Self::point_style_index_column`], for chained construction.
+    pub fn with_point_style_index_column(
+        mut self,
+        point_style_index_column: Option<ColumnId>,
+    ) -> Self {
+        self.point_style_index_column = point_style_index_column;
+        self
+    }
+
+    /// Sets [`Self::point_style_overrides`], for chained construction.
+    pub fn with_point_style_overrides(
+        mut self,
+        point_style_overrides: Option<Vec<DataScatterPointStyleOverride>>,
+    ) -> Self {
+        self.point_style_overrides = point_style_overrides;
+        self
+    }
+
+    /// Sets [`Self::point_color_map`], for chained construction.
+    pub fn with_point_color_map(mut self, point_color_map: Option<PointColorMap>) -> Self {
+        self.point_color_map = point_color_map;
+        self
+    }
+
+    /// Sets [`Self::point_size_map`], for chained construction.
+    pub fn with_point_size_map(mut self, point_size_map: Option<PointSizeMap>) -> Self {
+        self.point_size_map = point_size_map;
+        self
+    }
 }
 
 /// A value column mapped to point color through the chart's colorbar.
@@ -322,7 +447,13 @@ impl PointSizeMap {
     pub const INVALID_PIXELS_REASON: crate::RuleKind = crate::RuleKind::PointSizeMapPixels;
 
     /// Validate invariants owned by the map itself.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("point_size_map", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.domain_min.is_finite()
             || !self.domain_max.is_finite()
             || self.domain_min >= self.domain_max
@@ -373,6 +504,7 @@ impl PointSizeMap {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataScatterPointStyleConfig {
     #[cfg_attr(
         feature = "serde",
@@ -391,6 +523,33 @@ pub struct DataScatterPointStyleConfig {
     pub point_size: Option<f32>,
 }
 
+impl DataScatterPointStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataScatterPointStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_scatter_point_style_config()
+    }
+
+    /// Sets [`Self::point_color`], for chained construction.
+    pub fn with_point_color(mut self, point_color: Option<Color>) -> Self {
+        self.point_color = point_color;
+        self
+    }
+
+    /// Sets [`Self::point_shape`], for chained construction.
+    pub fn with_point_shape(mut self, point_shape: Option<ScatterShape>) -> Self {
+        self.point_shape = point_shape;
+        self
+    }
+
+    /// Sets [`Self::point_size`], for chained construction.
+    pub fn with_point_size(mut self, point_size: Option<f32>) -> Self {
+        self.point_size = point_size;
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DataScatterPointStyleOverride {
@@ -401,6 +560,7 @@ pub struct DataScatterPointStyleOverride {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataErrorBarPointStyleConfig {
     #[cfg_attr(
         feature = "serde",
@@ -424,6 +584,39 @@ pub struct DataErrorBarPointStyleConfig {
     pub cap_width: Option<f32>,
 }
 
+impl DataErrorBarPointStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataErrorBarPointStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_error_bar_point_style_config()
+    }
+
+    /// Sets [`Self::error_bar_color`], for chained construction.
+    pub fn with_error_bar_color(mut self, error_bar_color: Option<Color>) -> Self {
+        self.error_bar_color = error_bar_color;
+        self
+    }
+
+    /// Sets [`Self::error_bar_width`], for chained construction.
+    pub fn with_error_bar_width(mut self, error_bar_width: Option<f32>) -> Self {
+        self.error_bar_width = error_bar_width;
+        self
+    }
+
+    /// Sets [`Self::error_bar_cap_size`], for chained construction.
+    pub fn with_error_bar_cap_size(mut self, error_bar_cap_size: Option<f32>) -> Self {
+        self.error_bar_cap_size = error_bar_cap_size;
+        self
+    }
+
+    /// Sets [`Self::cap_width`], for chained construction.
+    pub fn with_cap_width(mut self, cap_width: Option<f32>) -> Self {
+        self.cap_width = cap_width;
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DataErrorBarPointStyleOverride {
@@ -434,6 +627,7 @@ pub struct DataErrorBarPointStyleOverride {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DataErrorBarStyleConfig {
     pub error_bar_color: Color,
     pub error_bar_width: f32,
@@ -456,8 +650,69 @@ pub struct DataErrorBarStyleConfig {
     pub error_bar_style_overrides: Option<Vec<DataErrorBarPointStyleOverride>>,
 }
 
+impl DataErrorBarStyleConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataErrorBarStyleConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_error_bar_style_config()
+    }
+
+    /// Sets [`Self::error_bar_color`], for chained construction.
+    pub fn with_error_bar_color(mut self, error_bar_color: Color) -> Self {
+        self.error_bar_color = error_bar_color;
+        self
+    }
+
+    /// Sets [`Self::error_bar_width`], for chained construction.
+    pub fn with_error_bar_width(mut self, error_bar_width: f32) -> Self {
+        self.error_bar_width = error_bar_width;
+        self
+    }
+
+    /// Sets [`Self::error_bar_cap_size`], for chained construction.
+    pub fn with_error_bar_cap_size(mut self, error_bar_cap_size: f32) -> Self {
+        self.error_bar_cap_size = error_bar_cap_size;
+        self
+    }
+
+    /// Sets [`Self::cap_width`], for chained construction.
+    pub fn with_cap_width(mut self, cap_width: f32) -> Self {
+        self.cap_width = cap_width;
+        self
+    }
+
+    /// Sets [`Self::error_bar_style_table`], for chained construction.
+    pub fn with_error_bar_style_table(
+        mut self,
+        error_bar_style_table: Option<Vec<DataErrorBarPointStyleConfig>>,
+    ) -> Self {
+        self.error_bar_style_table = error_bar_style_table;
+        self
+    }
+
+    /// Sets [`Self::error_bar_style_index_column`], for chained construction.
+    pub fn with_error_bar_style_index_column(
+        mut self,
+        error_bar_style_index_column: Option<ColumnId>,
+    ) -> Self {
+        self.error_bar_style_index_column = error_bar_style_index_column;
+        self
+    }
+
+    /// Sets [`Self::error_bar_style_overrides`], for chained construction.
+    pub fn with_error_bar_style_overrides(
+        mut self,
+        error_bar_style_overrides: Option<Vec<DataErrorBarPointStyleOverride>>,
+    ) -> Self {
+        self.error_bar_style_overrides = error_bar_style_overrides;
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ScatterShape {
     Circle,
     Square,

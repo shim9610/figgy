@@ -19,11 +19,11 @@ const PANEL: Rect = Rect {
 };
 const POINTS: usize = 200;
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
-fn wave(phase: f32, scale: f32) -> crate::Column<f32> {
+fn wave(phase: f32, scale: f32) -> Vec<f32> {
     column(
         (0..POINTS)
             .map(|i| scale * (0.5 + 0.4 * (i as f32 * 0.07 + phase).sin()))
@@ -88,16 +88,17 @@ fn series(id: &str, y: &str) -> SeriesConfig {
         unreachable!("the declaration is a line")
     };
     s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(crate::data_config::DataScatterStyleConfig {
-            point_color: Color::new(0.1, 0.3, 0.9, 0.8),
-            point_shape: crate::ScatterShape::Circle,
-            point_size: 6.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            crate::data_config::DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.1, 0.3, 0.9, 0.8))
+                .with_point_shape(crate::ScatterShape::Circle)
+                .with_point_size(6.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: Some(line),
         errors: None,
         stem: None,
@@ -523,7 +524,9 @@ fn each_layer_keeps_its_own_bodies() {
         ),
         (
             "active layer",
-            Edit::Config(|c| c.active_layer = LayerRef::Overlay(1)),
+            Edit::Config(|c| {
+                c.set_active_layer(LayerRef::Overlay(1));
+            }),
             [false, false, false],
         ),
         (
@@ -681,9 +684,9 @@ impl Scene {
         Self {
             columns: vec![
                 ("x", x),
-                ("a", wave(0.0, 1.0).data),
-                ("b", wave(1.3, 60.0).data),
-                ("z", wave(2.1, 1.0).data),
+                ("a", wave(0.0, 1.0)),
+                ("b", wave(1.3, 60.0)),
+                ("z", wave(2.1, 1.0)),
             ],
             config,
             series: vec![series("s0", "a"), series("s1", "b")],
@@ -698,7 +701,7 @@ impl Scene {
     }
 }
 
-fn column_of(data: &[f32]) -> crate::Column<f32> {
+fn column_of(data: &[f32]) -> Vec<f32> {
     column(data.to_vec())
 }
 
@@ -809,10 +812,10 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
             ("selection box", [false, false])
         }
         8 => {
-            c.active_layer = match c.active_layer {
+            c.set_active_layer(match c.active_layer() {
                 LayerRef::Base => LayerRef::Overlay(0),
                 _ => LayerRef::Base,
-            };
+            });
             ("active layer", [false, false])
         }
         9 => {
@@ -860,15 +863,15 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
             ("overlay series", [false, true])
         }
         14 => {
-            scene.columns[1].1 = wave(rng.step(0.0, 6.0) as f32, 1.0).data;
+            scene.columns[1].1 = wave(rng.step(0.0, 6.0) as f32, 1.0);
             ("base column", [true, false])
         }
         15 => {
-            scene.columns[2].1 = wave(rng.step(0.0, 6.0) as f32, 60.0).data;
+            scene.columns[2].1 = wave(rng.step(0.0, 6.0) as f32, 60.0);
             ("overlay column", [false, true])
         }
         16 => {
-            scene.columns[3].1 = wave(rng.step(0.0, 6.0) as f32, 1.0).data;
+            scene.columns[3].1 = wave(rng.step(0.0, 6.0) as f32, 1.0);
             ("unread column", [false, false])
         }
         _ => {

@@ -835,7 +835,7 @@ cells, `scatter_columnar.wgsl` for `point_color_map`, the vector shader for
 (`scatter_columnar.wgsl` and `gpu_pick/*.wgsl`). The maths is one function set,
 parameterised on the caller's bounds, so the stop storage binding (which WGSL
 cannot pass as an argument) stays the only per-shader line. CPU twins:
-`ColorBarOptions::normalized_z`, `model::colormap::sample` and
+`ColorBarOptions::normalized_z`, `ColorMap::sample` and
 `PointSizeMap::radius_px`.
 
 The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`), the pick marker modules included.

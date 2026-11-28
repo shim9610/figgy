@@ -19,7 +19,7 @@ use harness::{
 };
 
 use renderer::config::AxisScale;
-use renderer::data::{Column, ColumnSource};
+use renderer::data::ColumnSource;
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
@@ -104,7 +104,7 @@ fn upload(r: &mut Renderer, orientation: &MatrixOrientation) -> Vec<String> {
         MatrixOrientation::ColumnsAreX => (COLS, ROWS, false),
         MatrixOrientation::ColumnsAreY => (ROWS, COLS, true),
     };
-    let grid: Vec<Column<f64>> = (0..count)
+    let grid: Vec<Vec<f64>> = (0..count)
         .map(|k| {
             col_f64(
                 (0..depth)
@@ -361,7 +361,7 @@ fn a_stretched_lattice_draws_stretched_hexagons() {
     let mut r = renderer();
     let x = col_f64(xs());
     let y = col_f64(ys().into_iter().map(|v| v * S).collect());
-    let grid: Vec<Column<f64>> = (0..COLS)
+    let grid: Vec<Vec<f64>> = (0..COLS)
         .map(|c| col_f64((0..ROWS).map(|row| z(c, row)).collect()))
         .collect();
     let ids: Vec<String> = (0..COLS).map(|k| format!("hz{k}")).collect();
@@ -733,14 +733,13 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
             }),
             contour: Some(ContourConfig {
                 levels: vec![5.0],
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: Color::BLACK,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: None,
                 labels: None,
             }),
@@ -786,7 +785,7 @@ fn a_four_million_cell_lattice_draws() {
     let (cols, rows) = (2050usize, 2049usize);
     let x = col_f64((0..cols).map(|c| c as f64).collect());
     let y = col_f64((0..rows).map(|r| r as f64 * py()).collect());
-    let grid: Vec<Column<f64>> = (0..cols)
+    let grid: Vec<Vec<f64>> = (0..cols)
         .map(|c| col_f64((0..rows).map(|r| ((c * 7 + r * 3) % 20) as f64).collect()))
         .collect();
     let ids: Vec<String> = (0..cols).map(|c| format!("big{c}")).collect();

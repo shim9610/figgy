@@ -146,16 +146,17 @@ fn picked_suite() -> (Config, Vec<SeriesConfig>) {
         .unwrap()
         .into_owned();
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::BLACK,
-            point_size: 4.0,
-            point_shape: ScatterShape::CircleFilled,
-            point_style_index_column: None,
-            point_style_table: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::BLACK)
+                .with_point_size(4.0)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_style_index_column(None)
+                .with_point_style_table(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: Some(line),
         errors: None,
         stem: None,
@@ -315,9 +316,7 @@ fn every_annotation_leaf_of_a_loaded_demo_reaches_the_first_frame() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let config = baseline_with_annotations();
     let series = vec![declaration("s", "x", "a")];
-    let demo = |values: [f32; 3]| crate::Column {
-        data: values.to_vec(),
-    };
+    let demo = |values: [f32; 3]| values.to_vec();
     let columns = [
         demo([0.0, 1.0, 2.0]),
         demo([20.0, 50.0, 80.0]),

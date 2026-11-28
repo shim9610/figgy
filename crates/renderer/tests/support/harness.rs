@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 use crate::test_gpu::{self, BlockOn as _};
 use ::renderer::config::{AxisScale, Category};
-use ::renderer::data::Column;
 use ::renderer::data_config::{
     CategoryBarDirection, CategoryBarStyle, DataScatterStyleConfig, ScatterShape, XySeries,
 };
@@ -261,12 +260,12 @@ pub fn measure(cfg: &Config) -> CpuTextMeasure {
 
 // ── Data ────────────────────────────────────────────────────────────────
 
-pub fn col(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+pub fn col(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 pub fn upload(r: &mut Renderer, id: &str, data: Vec<f64>) {
-    r.add_column(id, &Column { data }).unwrap();
+    r.add_column(id, &data).unwrap();
 }
 
 pub fn categories(n: usize) -> Vec<Category> {
@@ -283,12 +282,10 @@ pub const DIRECTIONS: [CategoryBarDirection; 2] = [
 pub const SCALES: [f32; 2] = [1.0, 2.0];
 
 pub fn flat_style() -> CategoryBarStyle {
-    CategoryBarStyle {
-        material: Material::Flat,
-        corner_radius: 0.0,
-        outline: false,
-        ..CategoryBarStyle::default()
-    }
+    CategoryBarStyle::new()
+        .with_material(Material::Flat)
+        .with_corner_radius(0.0)
+        .with_outline(false)
 }
 
 pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
@@ -300,16 +297,17 @@ pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: color,
-                point_shape: ScatterShape::SquareFilled,
-                point_size: 8.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(color)
+                    .with_point_shape(ScatterShape::SquareFilled)
+                    .with_point_size(8.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,

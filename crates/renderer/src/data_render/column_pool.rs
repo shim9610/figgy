@@ -247,7 +247,7 @@ pub struct RecordSource<'a> {
 /// the offsets as `u32` lanes. An offset is the integer its source writes as
 /// `hi + lo`, so a source that writes offsets past 2^24 writes the
 /// `(hi, lo)` split ([`split_f64_to_f32_pair`](crate::data::split_f64_to_f32_pair)),
-/// as the document conversion and the WASM wrapper do; `Column<f64>` writes
+/// as the document conversion and the WASM wrapper do; `Vec<f64>` writes
 /// `(value as f32, 0)`, exact to 2^24 only.
 #[derive(Clone, Copy)]
 pub struct RaggedSource<'a> {
@@ -267,7 +267,7 @@ pub struct RaggedSource<'a> {
 /// columns when the series registers. The pool stores the indices as `u32`
 /// lanes; an index is the integer its source writes as `hi + lo`, so a
 /// source writes indices past 2^24 as the `(hi, lo)` split, as
-/// `Column<u32>` and the WASM wrapper do.
+/// `Vec<u32>` and the WASM wrapper do.
 #[derive(Clone, Copy)]
 pub struct TriangleSource<'a> {
     pub indices: &'a dyn ColumnSource,

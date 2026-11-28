@@ -41,8 +41,14 @@ impl MonotonicLineSeries {
     /// The rules one monotonic series is held to on its own: a named group,
     /// a linear line without a fill, and two distinct, named envelope
     /// columns. The chart rules (the x axis, the chart kind) are checked
-    /// with the chart ([`crate::config::Config::validate_monotonic_series`]).
-    pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::RuleKind> {
+    /// with the chart (`crate::config::Config::validate_monotonic_series`).
+    pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::ConfigError> {
+        self.validate_rule(series)
+            .map_err(|kind| crate::ConfigError::series(&series.series_id, "render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self, series: &SeriesConfig) -> Result<(), crate::RuleKind> {
         if self.group.is_empty() {
             return Err(crate::RuleKind::MonotonicGroupEmpty);
         }
@@ -99,7 +105,7 @@ impl crate::config::Config {
     /// chart (not ternary, parallel or 3D; polar is refused by
     /// [`Self::validate_series_on_polar`]). A subplot's series is checked
     /// against the subplot's x axis.
-    pub fn validate_monotonic_series(
+    pub(crate) fn validate_monotonic_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
@@ -107,7 +113,7 @@ impl crate::config::Config {
             let Some(monotonic) = item.monotonic() else {
                 continue;
             };
-            monotonic.validate(item)?;
+            monotonic.validate_rule(item)?;
             let shared = series.iter().enumerate().any(|(other, s)| {
                 let mut reads = false;
                 if other != index {
@@ -176,7 +182,7 @@ mod tests {
             (item.x_column.to_string(), item.y_column.to_string()),
             SeriesConfig::monotonic_column_ids("a")
         );
-        assert_eq!(monotonic.validate(&item), Ok(()));
+        assert_eq!(monotonic.validate_rule(&item), Ok(()));
         assert!(SeriesConfig::line("b", "x", "y").monotonic().is_none());
     }
 
@@ -185,7 +191,7 @@ mod tests {
         let empty = with(|m| m.group.clear());
         let step = with(|m| m.line.interpolation = LineInterpolation::StepPre);
         let fill = with(|m| m.line.fill = Some(LineFill::ToBaseline(0.0)));
-        let check = |item: &SeriesConfig| item.monotonic().expect("monotonic").validate(item);
+        let check = |item: &SeriesConfig| item.monotonic().expect("monotonic").validate_rule(item);
         assert_eq!(check(&empty), Err(RuleKind::MonotonicGroupEmpty));
         assert_eq!(check(&step), Err(RuleKind::MonotonicInterpolation));
         assert_eq!(check(&fill), Err(RuleKind::MonotonicFill));

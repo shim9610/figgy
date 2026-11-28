@@ -19,7 +19,7 @@ use super::*;
 /// this pass ([`timestamp_tick_plan`] of `axis`, `side`, `plot` and
 /// `measure`), read by the ticks and the labels alike (#444).
 #[allow(clippy::too_many_arguments)]
-pub fn emit_axis(
+pub(crate) fn emit_axis(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -47,7 +47,7 @@ pub fn emit_axis(
 /// shape. `plan` is the axis' timestamp plan in this pass and `scale` the
 /// scale the pixel values carry ([`emit_axis`]).
 #[allow(clippy::too_many_arguments)]
-pub fn emit_axis_strokes(
+pub(crate) fn emit_axis_strokes(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -108,9 +108,9 @@ pub fn emit_axis_strokes(
 }
 
 /// The tick labels of `axis` on `side` (`Element::AxisLabel`): every label
-/// [`each_axis_tick_label`] walks, placed at its tick and moved by the
+/// `each_axis_tick_label` walks, placed at its tick and moved by the
 /// detached-axis translation; a categorical axis' labels come from
-/// [`emit_category_tick_labels`].
+/// `emit_category_tick_labels`.
 pub fn emit_axis_tick_labels(
     axis: &AxisOptions,
     side: Side,
@@ -132,7 +132,7 @@ pub fn emit_axis_tick_labels(
 
 /// An axis across a rectangular chart's axis whose tick labels share one
 /// of its corners (#272): the axis, its side and where its line crosses
-/// ([`crate::layout::axis_cross`]).
+/// (`crate::layout::axis_cross`).
 #[derive(Clone, Copy)]
 pub struct CornerAxis<'a> {
     pub axis: &'a AxisOptions,
@@ -147,7 +147,7 @@ pub struct CornerAxis<'a> {
 /// own break marks, and at its two ends the tick labels of the axes across
 /// it.
 pub struct LabelClearance<'a> {
-    /// Where the axis line crosses ([`crate::layout::axis_cross`]) and the
+    /// Where the axis line crosses (`crate::layout::axis_cross`) and the
     /// scale its break marks snap with: [`each_axis_stroke`]'s.
     pub cross: Option<f32>,
     pub scale: f32,
@@ -160,7 +160,7 @@ pub struct LabelClearance<'a> {
 
 impl LabelClearance<'static> {
     /// An axis with no axes across it, crossing at its edge at scale 1.
-    pub const LONE: LabelClearance<'static> = LabelClearance {
+    pub(crate) const LONE: LabelClearance<'static> = LabelClearance {
         cross: None,
         scale: 1.0,
         corners: [None, None],
@@ -194,7 +194,7 @@ impl LabelClearance<'static> {
 /// Drawing, hit testing, selection and auto layout's measurement all come
 /// through here, so they see the same labels. `plan` is the axis' timestamp
 /// plan in this pass ([`emit_axis`]).
-pub fn emit_axis_tick_labels_clear_of(
+pub(crate) fn emit_axis_tick_labels_clear_of(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -282,7 +282,7 @@ pub fn emit_axis_tick_labels_clear_of(
 /// at rest, so a drag moves the drawn set as one, as it moves the box,
 /// the hit region and the selection with it (#272).
 #[allow(clippy::too_many_arguments)]
-pub fn each_kept_axis_tick_label(
+pub(crate) fn each_kept_axis_tick_label(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
@@ -366,7 +366,7 @@ pub(crate) fn label_decision_height(font: f32) -> f32 {
 /// or neither when both are categorical. Whether the yielding axis drops
 /// a label there is its own [`LabelClearanceMode`]'s call
 /// ([`emit_axis_tick_labels_clear_of`]).
-pub fn yields_corner(axis: &AxisOptions, side: &Side, across: &AxisOptions) -> bool {
+pub(crate) fn yields_corner(axis: &AxisOptions, side: &Side, across: &AxisOptions) -> bool {
     axis.categories.is_none()
         && (matches!(side, Side::Left | Side::Right) || across.categories.is_some())
 }
@@ -439,7 +439,7 @@ pub(crate) const LABEL_VISUAL_GAP: f32 = 2.0;
 /// display or export scale `s` (hit testing reads a config with no display
 /// scale); the fonts are scaled with the config, so read from the fonts
 /// the gap is `s` times the 1x gap wherever the labels are decided, as the
-/// gap past the tick is ([`each_kept_axis_tick_label`]). So a 2x export
+/// gap past the tick is (`each_kept_axis_tick_label`). So a 2x export
 /// keeps the labels the 1x one keeps. The renderer's radar value labels
 /// keep the same gap from each other.
 pub fn visual_gap_for(a_font: f32, b_font: f32) -> f32 {
@@ -471,7 +471,7 @@ pub(crate) fn boxes_within(a: &RectF, b: &RectF, gap: f32) -> bool {
 /// axis' label style and moved by the detached-axis translation, so hover,
 /// hit, selection, both drag offsets and the picked highlight are the
 /// numeric labels'.
-pub fn emit_category_tick_labels(
+pub(crate) fn emit_category_tick_labels(
     axis: &AxisOptions,
     categories: &[crate::config::Category],
     side: Side,
@@ -532,7 +532,7 @@ pub enum AxisStroke {
     Frame(usize, usize),
 }
 
-/// Every segment [`emit_axis_strokes`] places for `axis` on `side`, before
+/// Every segment `emit_axis_strokes` places for `axis` on `side`, before
 /// the detached-axis translation: the line (crossing the perpendicular axis
 /// at `cross`), then the major and minor ticks at the edge. `across` is the
 /// perpendicular axis (`bottom_x` for a y axis, `left_y` for an x axis):
@@ -540,7 +540,7 @@ pub enum AxisStroke {
 /// scale the pixel values carry: a broken axis' piece frames are snapped to
 /// whole logical pixels, then scaled (#205), so a 2x frame is the 1x frame
 /// doubled; nothing else reads it. `plan` is the axis' timestamp plan in
-/// this pass ([`emit_axis`]), whose minors are drawn.
+/// this pass (`emit_axis`), whose minors are drawn.
 #[allow(clippy::too_many_arguments)]
 pub fn each_axis_stroke(
     axis: &AxisOptions,
@@ -893,7 +893,7 @@ fn each_break_slash(
 /// its), before the detached-axis translation: each slash's end points
 /// grown by half its stroke width. Nothing when the axis line is hidden,
 /// unbroken or draws no mark.
-pub fn each_break_mark_box(
+pub(crate) fn each_break_mark_box(
     axis: &AxisOptions,
     side: &Side,
     plot: &RectF,
@@ -939,7 +939,7 @@ pub fn each_break_mark_box(
 
 /// Every segment the colourbar's axis is stroked along the strip `rect`,
 /// before the detached-axis translation: the line, then the ticks.
-pub fn each_colorbar_axis_stroke(
+pub(crate) fn each_colorbar_axis_stroke(
     axis: &AxisOptions,
     side: Side,
     rect: &RectF,

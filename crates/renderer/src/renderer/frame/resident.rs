@@ -134,7 +134,7 @@ impl ResidentDisplayKey {
             && self.polar.as_ref() == probe.chart_config.polar()
             && self.parallel.as_ref() == probe.chart_config.parallel()
             && self.colorbar == probe.chart_config.colorbar
-            && self.bar_groups == probe.chart_config.bar_groups
+            && self.bar_groups.as_ref() == probe.chart_config.bar_groups()
             && match &self.categories {
                 Some([bottom, left]) => {
                     has_category_bars(probe.series)
@@ -203,7 +203,7 @@ impl ResidentDisplayKey {
             polar: probe.chart_config.polar().cloned(),
             parallel: probe.chart_config.parallel().cloned(),
             colorbar: probe.chart_config.colorbar.clone(),
-            bar_groups: probe.chart_config.bar_groups.clone(),
+            bar_groups: probe.chart_config.bar_groups().cloned(),
             categories: categories_now.map(|[bottom, left]| [bottom.clone(), left.clone()]),
             label_font: probe.chart_config.bottom_x.label_style.label_font.clone(),
             series,

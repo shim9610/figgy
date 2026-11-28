@@ -599,7 +599,7 @@ pub trait MeasureText {
     /// letters, as the font states it (`width` is 0). A chart title sits on
     /// a baseline placed from this, so titles of one font and size share a
     /// baseline whether or not their letters descend
-    /// ([`crate::layout::chart_title_placement`]).
+    /// (`crate::layout::chart_title_placement`).
     ///
     /// The default measures a reference string that reaches an accented
     /// capital's top and a descender's bottom (`"ÅÉgj"`) through

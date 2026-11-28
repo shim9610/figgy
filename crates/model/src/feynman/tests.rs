@@ -210,22 +210,22 @@ fn vertices_that_land_on_one_point_are_spread() {
 
 #[test]
 fn validation_refuses_broken_diagrams() {
-    assert_eq!(s_channel().validate(), Ok(()));
+    assert_eq!(s_channel().validate_rule(), Ok(()));
     let mut duplicate = s_channel();
     duplicate.vertices[1].id = "e-".into();
-    assert!(duplicate.validate().is_err());
+    assert!(duplicate.validate_rule().is_err());
     let mut dangling = s_channel();
     dangling.propagators[0].to = "nowhere".into();
-    assert!(dangling.validate().is_err());
+    assert!(dangling.validate_rule().is_err());
     let mut infinite = s_channel();
     infinite.vertices[0].at = Some([f64::NAN, 0.0]);
-    assert!(infinite.validate().is_err());
+    assert!(infinite.validate_rule().is_err());
     let mut bent = s_channel();
     bent.propagators[2].bend = Some(175.0);
-    assert!(bent.validate().is_err());
+    assert!(bent.validate_rule().is_err());
     let mut style = s_channel();
     style.style.wave.wavelength = 0.5;
-    assert!(style.validate().is_err());
+    assert!(style.validate_rule().is_err());
 
     let series = SeriesConfig {
         series_id: "d".into(),
@@ -658,13 +658,13 @@ fn the_label_scale_is_validated() {
     for scale in [0.25, 1.0, 4.0] {
         let mut diagram = s_channel();
         diagram.style.label_scale = scale;
-        assert_eq!(diagram.validate(), Ok(()), "{scale}");
+        assert_eq!(diagram.validate_rule(), Ok(()), "{scale}");
     }
     for scale in [0.2, 4.5, f32::NAN, f32::INFINITY] {
         let mut diagram = s_channel();
         diagram.style.label_scale = scale;
         assert_eq!(
-            diagram.validate(),
+            diagram.validate_rule(),
             Err(crate::RuleKind::FeynmanSizes),
             "{scale}"
         );

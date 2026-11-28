@@ -13,7 +13,9 @@ impl RadialRenderer {
         size: (u32, u32),
         scale: f32,
     ) -> Result<(u32, u32), RadialError> {
-        chart.validate().map_err(RadialError::Invalid)?;
+        chart
+            .validate()
+            .map_err(|error| RadialError::Invalid(error.into_kind()))?;
         if !chart.labels_have_text() {
             return Err(RadialError::Invalid(
                 crate::RuleKind::RadialLabelWithoutText,

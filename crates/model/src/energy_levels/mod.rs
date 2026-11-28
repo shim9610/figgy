@@ -45,7 +45,7 @@ pub use placement::*;
 /// The most characters of one text field of a level, limit or transition
 /// (configuration, term, J, reference, intensity, …): a text-length limit,
 /// not a count.
-pub const MAX_ENERGY_LEVEL_FIELD_CHARS: usize = MAX_CATEGORY_BAR_LABEL_CHARS;
+pub(crate) const MAX_ENERGY_LEVEL_FIELD_CHARS: usize = MAX_CATEGORY_BAR_LABEL_CHARS;
 
 /// An energy-level diagram: its levels, ionization limits and transitions,
 /// and their look. See the [module documentation](self).
@@ -441,7 +441,7 @@ pub struct EnergyLevelStyle {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WavelengthLabels {
     /// The number's form: fixed decimals (at most
-    /// [`MAX_WAVELENGTH_DECIMALS`]) or the automatic form, and whether
+    /// `MAX_WAVELENGTH_DECIMALS`) or the automatic form, and whether
     /// trailing zeros are trimmed.
     #[cfg_attr(
         feature = "serde",
@@ -451,7 +451,7 @@ pub struct WavelengthLabels {
     /// The unit written after each number, as the host writes it: `nm`,
     /// `Å`, `nm (air)`. The labels own it; the renderer converts nothing.
     /// `None` (the default, omitted) or empty writes the number alone. One
-    /// line of at most [`MAX_ENERGY_LEVEL_FIELD_CHARS`] characters.
+    /// line of at most `MAX_ENERGY_LEVEL_FIELD_CHARS` characters.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -465,7 +465,7 @@ pub struct WavelengthLabels {
 
 /// The most fixed decimals a wavelength label prints: past it an `f64`
 /// carries no more digits. A text-length limit, not a count.
-pub const MAX_WAVELENGTH_DECIMALS: u8 = 17;
+pub(crate) const MAX_WAVELENGTH_DECIMALS: u8 = 17;
 
 impl WavelengthLabels {
     fn validate(&self) -> Result<(), crate::RuleKind> {
@@ -608,7 +608,7 @@ impl WavelengthUnit {
 
 impl SpectralColors {
     /// The first and last wavelengths of the visible band, nm.
-    pub const VISIBLE_NM: (f64, f64) = (380.0, 750.0);
+    pub(crate) const VISIBLE_NM: (f64, f64) = (380.0, 750.0);
 
     /// The colour of a line of `wavelength` (in [`Self::unit`]), or `None`
     /// when the wavelength is not finite.
@@ -799,16 +799,22 @@ fn ids_unique<'a>(ids: impl Iterator<Item = &'a str>) -> bool {
 impl EnergyLevelSeries {
     /// The rules a series is held to on its own; the chart's rules (a
     /// categorical `bottom_x`, the `source` reference) are
-    /// [`Config::validate_energy_levels`](crate::config::Config::validate_energy_levels)'s.
+    /// `Config::validate_energy_levels`'s.
     ///
     /// Ids are non-empty and unique per list; energies are finite; an
     /// uncertainty or a statistical weight is finite and not negative;
     /// every transition names two different levels of the series; every
     /// component names a centroid row; text fields are one line of at most
-    /// [`MAX_ENERGY_LEVEL_FIELD_CHARS`] characters and labels are valid rich
+    /// `MAX_ENERGY_LEVEL_FIELD_CHARS` characters and labels are valid rich
     /// text; offsets and styles are in range. A series with a `source`
     /// holds no records. No list has a count limit.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         self.style.validate()?;
         if self.source.is_some() {
             if !self.levels.is_empty()
@@ -986,7 +992,7 @@ impl EnergyLevelSeries {
                 None => next.items.push(item),
             }
         }
-        next.validate()?;
+        next.validate_rule()?;
         *layer = next;
         Ok(())
     }
@@ -1143,12 +1149,15 @@ impl crate::config::Config {
     /// ternary, parallel or 3D axes. A source is resolved against the
     /// document's series when the series is drawn, since an inset's source
     /// is a series of another panel.
-    pub fn validate_energy_levels(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_energy_levels(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             let Some(levels) = item.render_type.energy_levels() else {
                 continue;
             };
-            levels.validate()?;
+            levels.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::EnergyLevelsColumns);
             }
@@ -1869,7 +1878,7 @@ mod tests {
         let check = |edit: &dyn Fn(&mut EnergyLevelSeries)| {
             let mut levels = helium();
             edit(&mut levels);
-            levels.validate()
+            levels.validate_rule()
         };
         assert!(
             check(&|s| s.levels[1].id = "g".into()).is_err(),
@@ -2470,11 +2479,11 @@ mod wavelength_label_tests {
 
     #[test]
     fn the_unit_and_the_labels_validate() {
-        assert_eq!(records().validate(), Ok(()));
+        assert_eq!(records().validate_rule(), Ok(()));
         let check = |edit: &dyn Fn(&mut EnergyLevelSeries)| {
             let mut r = records();
             edit(&mut r);
-            r.validate()
+            r.validate_rule()
         };
         assert_eq!(
             check(&|r| r.style.wavelength_labels.as_mut().unwrap().unit = Some("n\nm".into())),
@@ -2583,22 +2592,22 @@ mod band_tests {
 
     #[test]
     fn a_band_names_two_levels_of_its_column() {
-        assert!(series().validate().is_ok());
+        assert!(series().validate_rule().is_ok());
         let mut other = series();
         other.bands[0].last = "5s".into();
-        assert!(other.validate().is_err(), "a level of another column");
+        assert!(other.validate_rule().is_err(), "a level of another column");
         let mut missing = series();
         missing.bands[0].first = "9p".into();
-        assert!(missing.validate().is_err(), "no such level");
+        assert!(missing.validate_rule().is_err(), "no such level");
         let mut twice = series();
         twice.bands.push(band("5p", "6p"));
-        assert!(twice.validate().is_err(), "ids must be unique");
+        assert!(twice.validate_rule().is_err(), "ids must be unique");
         let mut viewer = EnergyLevelSeries {
             source: Some("he".into()),
             ..crate::defaults::energy_level_series()
         };
         viewer.bands.push(band("6p", "7p"));
-        assert!(viewer.validate().is_err(), "a view holds no records");
+        assert!(viewer.validate_rule().is_err(), "a view holds no records");
     }
 
     #[test]

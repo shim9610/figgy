@@ -81,7 +81,7 @@ fn validate(chart: &RadialChart, size: (u32, u32)) -> Result<(), JsValue> {
             "radial chart canvas must be at least 160x160 pixels",
         ));
     }
-    chart.validate().map_err(js_err)
+    chart.validate().map_err(|error| js_err(error.into_kind()))
 }
 /// What an export draws under the chart (#313): `"document"`,
 /// `"transparent"` or a colour JSON `{"r":..,"g":..,"b":..,"a":..}` with

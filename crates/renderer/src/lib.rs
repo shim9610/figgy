@@ -88,14 +88,15 @@ pub use vector_export::{WrittenPart, written_document_parts};
 // (`chart` and `data` are renderer modules: dirty-flag tracking and the
 // `ColumnSource` upload adapter are render-side machinery.)
 pub use ::model::bounded_sources::{BoxColumn, BoxField};
+/// The model's default builders, behind the `helpers` feature (#266).
+#[cfg(feature = "helpers")]
+pub use ::model::default;
 /// The chart chrome's placement, from the model (#160): where every grid
 /// line, axis, tick and tick label goes. The renderer's machinery, public
 /// for its own tests.
 #[doc(hidden)]
-pub use ::model::chrome;
-/// The model's default builders, behind the `helpers` feature (#266).
-#[cfg(feature = "helpers")]
-pub use ::model::default;
+pub use ::model::internal::chrome;
+pub use ::model::internal::sink;
 pub use ::model::monotonic;
 pub use ::model::monotonic::{
     MappingChange, MonotonicAppend, MonotonicError, MonotonicInterleaved, MonotonicSlices,
@@ -109,8 +110,8 @@ pub use ::model::{
     ConvertedColumnRole, ConvertedDocument, Coordinates, RuleKind, SeriesUpload, UploadValues,
 };
 pub use ::model::{
-    bounded_sources, boxplot, categorical, color, colormap, config, coordinates, data_config, drag,
-    format, layout, legend, line, preset, resize, select, sink, text, tick, validate,
+    bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
+    data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
 };
 #[cfg(feature = "helpers")]
 pub mod helpers;
@@ -123,13 +124,13 @@ pub use annotation::{
 };
 pub use chart::{Chart, FitAxes, FitAxis, FitAxisRef, FitExtent, FitScope, LinkedFitData};
 pub use color::Color;
-pub use colormap::{ColorMap, LUT_LEN};
+pub use colormap::ColorMap;
 pub use config::{
     BarAlign, ColorBarOptions, Config, DataSelectionsConfig, LayoutState, LegendMismatch,
     PickedDataRef,
 };
 pub use data::{
-    Column, ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
+    ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
     StreamColumnSource,
 };
 pub use data_config::{
@@ -163,6 +164,7 @@ pub use gpu_memory::{
 pub use gpu_pick::{GpuPickError, GpuPickTicket, NearestDatum, NearestPick, NearestPickTicket};
 pub use gpu_readback::TryResolve;
 pub use init::{INIT_EVENT_SCHEMA_VERSION, InitEvent, InitPhase};
+pub use model::internal::LUT_LEN;
 pub use pick::{PickResult, PickedData, PickedPoint};
 pub use preset::{AxisPreset, ColorCycle};
 pub use render_warning::{
@@ -202,14 +204,24 @@ pub use text_render::{CpuTextMeasure, FontPolicy};
 
 /// The surface material shared by bars, boxes and sectors.
 pub use model::Material;
-pub use model::categorical::*;
+pub use model::categorical::CategoricalChart;
+/// The series, selection and style types of the legacy chart documents,
+/// kept as readers for documents written before 0.13.
+pub use model::legacy;
+// The current types the legacy document modules also re-export.
+pub use model::{
+    BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,
+    CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
+    CategoryBarOverride, CategoryBarStyle, CategoryBarTarget, RadarLabels, RadarMarker,
+    RadarSeriesStyle,
+};
 pub use radial::{
     InnerLabelFallback, RadialChart, RadialError, RadialFrame, RadialInteraction, RadialKind,
     RadialLabelFormat, RadialLabels, RadialOutline, RadialPickTicket, RadialRenderer, RadialSlice,
     RadialSplit, RadialStyle, RadialTarget,
 };
 
-pub use model::boxplot::*;
+pub use model::box_plot::BoxPlotChart;
 /// Polar coordinates for the Cartesian chart: `PolarOptions` for
 /// `Config.polar`, the angle unit and segment interpolation it reads, and the
 /// `PolarGeometry` circle the chart draws into.
@@ -274,18 +286,20 @@ pub mod radar {
     #![doc = include_str!("../RADAR.md")]
     pub use model::radar::*;
 }
-pub use model::radar::*;
+pub use model::radar::{MIN_RADAR_CATEGORIES, RadarChart};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "../tests/support/gpu.rs"]
 mod test_gpu;
 
 pub use model::decoration::{DecorationId, DecorationLayout, DecorationOffset};
+#[doc(hidden)]
+pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, ExpandedPanel, Expansion, InsetAnchor, InsetMarker, LayerRef,
-    NoteAlign, OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
+    AxisSpace, BoxStyle, CellRef, InsetAnchor, InsetMarker, LayerRef, NoteAlign, OverlayLayer,
+    PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
 };
 pub mod decoration;
 

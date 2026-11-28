@@ -9,14 +9,12 @@ pub(in crate::renderer) fn gpu_pick_vector(
     components: &crate::data_config::VectorComponents,
     style: &crate::data_config::VectorStyle,
 ) -> Option<crate::gpu_pick::GpuPickVector> {
-    use crate::data_config::{
-        VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorStyle,
-    };
+    use crate::data_config::{VectorColorMap, VectorComponents, VectorPivot, VectorScale};
     use data_render::vector as vector_render;
     let VectorComponents::Points { u, v, .. } = components else {
         return None;
     };
-    let VectorStyle {
+    let model::internal::fields::VectorStyleFields {
         // The hit shape does not depend on the arrow colour.
         color: _,
         width_px,
@@ -28,7 +26,7 @@ pub(in crate::renderer) fn gpu_pick_vector(
         color_map,
         // Only a fit reads it; the drawn arrow is `scale`'s.
         auto_scale: _,
-    } = style;
+    } = model::internal::fields::vector_style(style);
     let (scale_pixels, scale) = match scale {
         VectorScale::Data { factor } => (false, *factor as f32),
         VectorScale::Pixels { px_per_unit } => (true, *px_per_unit as f32),

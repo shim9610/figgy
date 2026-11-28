@@ -33,6 +33,7 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
         | DataRenderType::Vector(_) => None,
+        _ => None,
     }
 }
 

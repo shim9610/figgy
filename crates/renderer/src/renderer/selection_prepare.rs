@@ -390,25 +390,22 @@ mod tests {
             y_column: "y".into(),
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::BLACK,
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size: 0.0,
-                    point_style_index_column: Some("index".into()),
-                    point_style_table: Some(vec![DataScatterPointStyleConfig {
-                        point_size: Some(9.0),
-                        ..Default::default()
-                    }]),
-                    point_style_overrides: Some(vec![DataScatterPointStyleOverride {
-                        index: 2,
-                        style: DataScatterPointStyleConfig {
-                            point_size: Some(17.0),
-                            ..Default::default()
-                        },
-                    }]),
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::BLACK)
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(0.0)
+                        .with_point_style_index_column(Some("index".into()))
+                        .with_point_style_table(Some(vec![
+                            DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
+                        ]))
+                        .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                            index: 2,
+                            style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
+                        }]))
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: None,
                 stem: None,
@@ -621,35 +618,30 @@ mod tests {
             ("y", vec![0.22, 0.5, 0.72]),
             ("index", vec![0.0; 3]),
         ] {
-            renderer
-                .add_column(id, &crate::Column { data: values })
-                .unwrap();
+            renderer.add_column(id, &values).unwrap();
         }
         for kind in 0..3 {
             let mut declaration = declaration();
             if kind != 0 {
                 declaration.render_type = DataRenderType::Histogram(HistogramSeries {
-                    bar: DataBarStyleConfig {
-                        fill_color: Color::BLACK,
-                        border_color: Color::BLACK,
-                        border_width: 1.0,
-                        baseline: 0.0,
-                        gap_px: 0.0,
-                        width_ratio: 1.0,
-                        orientation: if kind == 1 {
+                    bar: DataBarStyleConfig::new()
+                        .with_fill_color(Color::BLACK)
+                        .with_border_color(Color::BLACK)
+                        .with_border_width(1.0)
+                        .with_baseline(0.0)
+                        .with_gap_px(0.0)
+                        .with_width_ratio(1.0)
+                        .with_orientation(if kind == 1 {
                             BarOrientation::Vertical
                         } else {
                             BarOrientation::Horizontal
-                        },
-                        bar_style_overrides: Some(vec![DataBarStyleOverride {
+                        })
+                        .with_bar_style_overrides(Some(vec![DataBarStyleOverride {
                             index: 2,
-                            style: DataBarBinStyleConfig {
-                                gap_px: Some(2.0),
-                                width_ratio: Some(0.31),
-                                ..Default::default()
-                            },
-                        }]),
-                    },
+                            style: DataBarBinStyleConfig::new()
+                                .with_gap_px(Some(2.0))
+                                .with_width_ratio(Some(0.31)),
+                        }])),
                 });
                 if kind == 2 {
                     std::mem::swap(&mut declaration.x_column, &mut declaration.y_column);

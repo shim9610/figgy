@@ -76,6 +76,7 @@ pub(crate) fn apply_axis_range(
                 | LabelFormat::Radians
                 | LabelFormat::Percent
                 | LabelFormat::Plain(_) => {}
+                _ => {}
             }
         }
     }

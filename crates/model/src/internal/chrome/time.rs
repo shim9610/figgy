@@ -61,19 +61,19 @@ struct DateTimeParts {
     nanosecond: u32,
 }
 
-pub fn timestamp_format(axis: &AxisOptions) -> Option<&TimestampLabelFormat> {
+pub(crate) fn timestamp_format(axis: &AxisOptions) -> Option<&TimestampLabelFormat> {
     match &axis.label_style.format {
         LabelFormat::Timestamp(cfg) => Some(cfg),
         _ => None,
     }
 }
 
-pub fn uses_calendar_ticks(axis: &AxisOptions, cfg: &TimestampLabelFormat) -> bool {
+pub(crate) fn uses_calendar_ticks(axis: &AxisOptions, cfg: &TimestampLabelFormat) -> bool {
     matches!(axis.scale, AxisScale::Linear)
         && matches!(cfg.tick_policy, TimestampTickPolicy::AutoCalendar)
 }
 
-pub fn build_timestamp_tick_plan<F>(
+pub(crate) fn build_timestamp_tick_plan<F>(
     axis: &AxisOptions,
     axis_len_px: f32,
     min_gap_px: f32,
@@ -283,7 +283,7 @@ fn finest_pattern_field(pattern: &str) -> Option<u8> {
     finest
 }
 
-pub fn format_timestamp_numeric_tick(
+pub(crate) fn format_timestamp_numeric_tick(
     value: f64,
     cfg: &TimestampLabelFormat,
     axis_min: f64,
@@ -1407,27 +1407,30 @@ mod tests {
     fn relative_custom_and_period_labels_need_a_step() {
         use crate::RuleKind;
         let mut format = crate::defaults::timestamp_label_format();
-        assert_eq!(format.validate(), Ok(()));
+        assert_eq!(format.validate_rule(), Ok(()));
         format.period_labels = true;
-        assert_eq!(format.validate(), Err(RuleKind::TimestampStepRequired));
+        assert_eq!(format.validate_rule(), Err(RuleKind::TimestampStepRequired));
         format.period_labels = false;
         format.label = TimestampLabelMode::Relative {
             origin: 0,
             prefix: "Day ".into(),
         };
-        assert_eq!(format.validate(), Err(RuleKind::TimestampStepRequired));
+        assert_eq!(format.validate_rule(), Err(RuleKind::TimestampStepRequired));
         format.step = Some(CalendarStep::Day);
-        assert_eq!(format.validate(), Ok(()));
+        assert_eq!(format.validate_rule(), Ok(()));
         format.label = TimestampLabelMode::Relative {
             origin: 0,
             prefix: "x".repeat(25),
         };
-        assert_eq!(format.validate(), Err(RuleKind::TimestampRelativePrefix));
+        assert_eq!(
+            format.validate_rule(),
+            Err(RuleKind::TimestampRelativePrefix)
+        );
         format.label = TimestampLabelMode::Custom {
             origin: 0,
             labels: vec!["ok".into(), "two\nlines".into()],
         };
-        assert_eq!(format.validate(), Err(RuleKind::TimestampCustomLabel));
+        assert_eq!(format.validate_rule(), Err(RuleKind::TimestampCustomLabel));
         // The chart's validation reads it on every axis.
         let mut config = crate::defaults::config();
         config.top_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {

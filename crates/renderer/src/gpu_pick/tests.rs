@@ -8,7 +8,7 @@ use crate::InitPhase;
 #[cfg(feature = "cpu-twin")]
 use crate::color::Color;
 use crate::config::{AxisScale, Config};
-use crate::data::{Column, split_f64_to_f32_pair};
+use crate::data::split_f64_to_f32_pair;
 use crate::data_config::ScatterShape;
 #[cfg(feature = "cpu-twin")]
 use crate::data_config::{
@@ -49,12 +49,12 @@ impl PointColumnLookup for CpuColumns {
     }
 }
 
-fn f32_column(values: Vec<f32>) -> Column<f32> {
-    Column { data: values }
+fn f32_column(values: Vec<f32>) -> Vec<f32> {
+    values
 }
 
-fn f64_column(values: Vec<f64>) -> Column<f64> {
-    Column { data: values }
+fn f64_column(values: Vec<f64>) -> Vec<f64> {
+    values
 }
 
 fn parity_config(width: u32, height: u32, x: (f64, f64), y: (f64, f64)) -> Config {
@@ -213,14 +213,15 @@ fn line_series(
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: Color::BLACK,
-                line_width,
-                fill: None,
-                fill_color: None,
-                interpolation: crate::data_config::LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(line_width)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -1174,34 +1175,30 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
         .unwrap();
     }
 
-    let scatter = DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: 1.0,
-        point_style_table: Some(vec![
-            DataScatterPointStyleConfig {
-                point_color: None,
-                point_shape: Some(ScatterShape::SquareFilled),
-                point_size: Some(2.0),
-            },
-            DataScatterPointStyleConfig {
-                point_color: None,
-                point_shape: Some(ScatterShape::TriangleFilled),
-                point_size: Some(3.0),
-            },
-        ]),
-        point_style_index_column: Some("parity-si".into()),
-        point_style_overrides: Some(vec![DataScatterPointStyleOverride {
+    let scatter = DataScatterStyleConfig::new()
+        .with_point_color(Color::BLACK)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(1.0)
+        .with_point_style_table(Some(vec![
+            DataScatterPointStyleConfig::new()
+                .with_point_color(None)
+                .with_point_shape(Some(ScatterShape::SquareFilled))
+                .with_point_size(Some(2.0)),
+            DataScatterPointStyleConfig::new()
+                .with_point_color(None)
+                .with_point_shape(Some(ScatterShape::TriangleFilled))
+                .with_point_size(Some(3.0)),
+        ]))
+        .with_point_style_index_column(Some("parity-si".into()))
+        .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
             index: 1,
-            style: DataScatterPointStyleConfig {
-                point_color: None,
-                point_shape: Some(ScatterShape::DiamondFilled),
-                point_size: Some(5.0),
-            },
-        }]),
-        point_color_map: None,
-        point_size_map: None,
-    };
+            style: DataScatterPointStyleConfig::new()
+                .with_point_color(None)
+                .with_point_shape(Some(ScatterShape::DiamondFilled))
+                .with_point_size(Some(5.0)),
+        }]))
+        .with_point_color_map(None)
+        .with_point_size_map(None);
     let cpu_series = [scatter_series(
         "mapped",
         Some("mapped-source"),
@@ -1351,16 +1348,15 @@ fn size_map_radius_parity_between_cpu_and_gpu_pickers() {
         max_px: 5.0,
         scale: crate::data_config::SizeScale::Radius,
     };
-    let scatter = DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: 3.0,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: Some(size_map.clone()),
-    };
+    let scatter = DataScatterStyleConfig::new()
+        .with_point_color(Color::BLACK)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(3.0)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(Some(size_map.clone()));
     let cpu_series = [scatter_series("sized", None, "size-x", "size-y", scatter)];
     let mut engine = GpuPickEngine::new(device, queue).unwrap();
     engine
@@ -2058,16 +2054,15 @@ fn exact_gpu_log_inverted_and_nonfinite_semantics_match_cpu_picker() {
     let xs = [f32::NAN, f32::INFINITY, 0.0, -1.0, 10.0, 100.0];
     let ys = [5.0, 5.0, 5.0, 5.0, 2.0, 8.0];
     let cpu_columns = CpuColumns::new(&[("parity-log-x", &xs), ("parity-log-y", &ys)]);
-    let scatter = DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: 2.0,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    };
+    let scatter = DataScatterStyleConfig::new()
+        .with_point_color(Color::BLACK)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(2.0)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None);
     let cpu_series = [scatter_series(
         "log-inverted",
         None,
@@ -2382,24 +2377,22 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
         ("parity-tie-x1", &later_xs),
         ("parity-tie-y1", &later_ys),
     ]);
-    let scatter = DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: 20.0,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    };
-    let line = DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: Color::BLACK,
-        line_width: 0.0,
-        fill: None,
-        fill_color: None,
-        interpolation: crate::data_config::LineInterpolation::Linear,
-    };
+    let scatter = DataScatterStyleConfig::new()
+        .with_point_color(Color::BLACK)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(20.0)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None);
+    let line = DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::BLACK)
+        .with_line_width(0.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(crate::data_config::LineInterpolation::Linear);
     let first_series = SeriesConfig {
         series_id: "first".into(),
         source_id: Some("first-source".into()),
@@ -2419,16 +2412,15 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
         Some("later-source"),
         "parity-tie-x1",
         "parity-tie-y1",
-        DataScatterStyleConfig {
-            point_color: Color::BLACK,
-            point_shape: ScatterShape::CircleFilled,
-            point_size: 1.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        },
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::BLACK)
+            .with_point_shape(ScatterShape::CircleFilled)
+            .with_point_size(1.0)
+            .with_point_style_table(None)
+            .with_point_style_index_column(None)
+            .with_point_style_overrides(None)
+            .with_point_color_map(None)
+            .with_point_size_map(None),
     );
 
     let mut pool = ColumnPool::new(

@@ -25,6 +25,7 @@ use renderer::theme::ThemeFamily;
 use renderer::{
     Category, Chart, Color, LayerRef, Renderer, SeriesConfig,
     config::Config,
+    legacy::*,
     radar::*,
     theme::{ChartKind, Theme},
 };
@@ -99,13 +100,15 @@ fn render(r: &mut Renderer, dir: &Path) -> Result {
     let mut theme = ThemeFamily::Gallery.theme(ChartKind::Radar);
     let keep = |_: &mut [SeriesConfig]| {};
     // The theme colours the series: series `k` takes its colour `k`.
-    let mut c = RadarChart {
-        title: "Build quality".into(),
-        categories: ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
-            .into_iter()
-            .map(|s| Category::new(s.to_lowercase(), s))
-            .collect(),
-        series: vec![
+    let mut c = RadarChart::new()
+        .with_title("Build quality".into())
+        .with_categories(
+            ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
+                .into_iter()
+                .map(|s| Category::new(s.to_lowercase(), s))
+                .collect(),
+        )
+        .with_series(vec![
             RadarSeries::new(
                 "v1",
                 "Release 1",
@@ -118,9 +121,7 @@ fn render(r: &mut Renderer, dir: &Path) -> Result {
                 vec![8., 7., 6., 8., 9., 7.],
                 Color::BLACK,
             ),
-        ],
-        ..Default::default()
-    };
+        ]);
     save(r, &c, &theme, keep, dir, "01-spider-web")?;
     c.title = "Circular grid, value labels".into();
     c.style.grid_shape = RadarGridShape::Circle;
@@ -158,11 +159,11 @@ fn render(r: &mut Renderer, dir: &Path) -> Result {
         Color::BLACK,
     );
     // The baseline is an outline alone, in the theme's fourth colour.
-    muted.style = Some(RadarSeriesStyle {
-        fill: Some(Color::new(0., 0., 0., 0.)),
-        marker: Some(RadarMarker::None),
-        ..Default::default()
-    });
+    muted.style = Some(
+        RadarSeriesStyle::new()
+            .with_fill(Some(Color::new(0., 0., 0., 0.)))
+            .with_marker(Some(RadarMarker::None)),
+    );
     c.series.push(muted);
     // It is drawn thinner than the releases: the theme with a hairline
     // outline, applied to that series alone.

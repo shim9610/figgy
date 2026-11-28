@@ -2,7 +2,6 @@
 
 use renderer::{
     Chart, Color, DataRenderType, RegisteredChartDrawItem, Renderer, RendererDevice, SeriesConfig,
-    data::Column,
     data_config::{
         DataErrorBarPointStyleConfig, DataErrorBarPointStyleOverride, DataErrorBarStyleConfig,
         DataScatterPointStyleConfig, DataScatterPointStyleOverride, DataScatterStyleConfig,
@@ -67,7 +66,7 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
         ("error-index", vec![1.0, 0.0, 1.0, 0.0]),
     ] {
         renderer
-            .add_column(id, &Column { data: values })
+            .add_column(id, &values)
             .expect("browser column upload failed");
     }
     let mut config = default::default_config();
@@ -85,35 +84,35 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
         y_column: "y".into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::BLACK,
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 7.0,
-                point_style_table: Some(vec![DataScatterPointStyleConfig::default()]),
-                point_style_index_column: Some("scatter-index".into()),
-                point_style_overrides: Some(vec![DataScatterPointStyleOverride {
-                    index: 2,
-                    style: DataScatterPointStyleConfig::default(),
-                }]),
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(7.0)
+                    .with_point_style_table(Some(vec![DataScatterPointStyleConfig::default()]))
+                    .with_point_style_index_column(Some("scatter-index".into()))
+                    .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                        index: 2,
+                        style: DataScatterPointStyleConfig::default(),
+                    }]))
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: Some(renderer::data_config::ErrorBars {
                 x: Some(ErrorRef::Symmetric { column: "e".into() }),
                 y: None,
-                style: DataErrorBarStyleConfig {
-                    error_bar_color: Color::BLACK,
-                    error_bar_width: 2.0,
-                    error_bar_cap_size: 5.0,
-                    cap_width: 2.0,
-                    error_bar_style_table: Some(vec![DataErrorBarPointStyleConfig::default()]),
-                    error_bar_style_index_column: Some("error-index".into()),
-                    error_bar_style_overrides: Some(vec![DataErrorBarPointStyleOverride {
+                style: DataErrorBarStyleConfig::new()
+                    .with_error_bar_color(Color::BLACK)
+                    .with_error_bar_width(2.0)
+                    .with_error_bar_cap_size(5.0)
+                    .with_cap_width(2.0)
+                    .with_error_bar_style_table(Some(vec![DataErrorBarPointStyleConfig::default()]))
+                    .with_error_bar_style_index_column(Some("error-index".into()))
+                    .with_error_bar_style_overrides(Some(vec![DataErrorBarPointStyleOverride {
                         index: 2,
                         style: DataErrorBarPointStyleConfig::default(),
-                    }]),
-                },
+                    }])),
             }),
             stem: None,
         }),

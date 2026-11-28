@@ -72,6 +72,7 @@ pub(crate) fn annotation_kind_name(kind: &renderer::AnnotationKind) -> &'static 
         renderer::AnnotationKind::Rect { .. } => "Rect",
         renderer::AnnotationKind::Ellipse { .. } => "Ellipse",
         renderer::AnnotationKind::Polygon { .. } => "Polygon",
+        _ => "Annotation",
     }
 }
 
@@ -600,6 +601,7 @@ impl FiggyChart {
                 | DataRenderType::RangeLinks(_)
                 | DataRenderType::Radar(_)
                 | DataRenderType::Ternary(TernarySeries { scatter: None, .. }) => {}
+                _ => {}
             }
         }
         let mut chart = Chart::new(self.chart_config()?.clone());
@@ -1487,7 +1489,8 @@ impl FiggyChart {
                 [],
             )
         })?;
-        item.validate().map_err(|kind| {
+        item.validate().map_err(|error| {
+            let kind = error.into_kind();
             coded_error(
                 &format!("annotation is not valid: {kind}"),
                 "annotation_invalid",

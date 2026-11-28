@@ -128,12 +128,12 @@ fn wind_rose_config(categories: usize) -> Config {
         zero_angle_degrees: 90.0,
         ..PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         direction: CategoryBarDirection::Vertical,
         mode: CategoryBarMode::Stacked,
         group_width: 0.75,
         bar_gap: 0.0,
-    });
+    }));
     config
 }
 

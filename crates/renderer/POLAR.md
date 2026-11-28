@@ -24,7 +24,6 @@ categories and draw `Radar` series: a
 ```rust,no_run
 use renderer::{
     Chart, Color, Renderer, SeriesConfig,
-    data::Column,
     data_config::{DataLineStyleConfig, DataRenderType, LineFill, LineInterpolation},
     default,
     format::LabelFormat,
@@ -40,8 +39,8 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|d| 0.15 + 0.85 * (2.0 * d.to_radians()).cos().abs())
         .collect();
-    renderer.add_column("deg", &Column { data: degrees })?;
-    renderer.add_column("gain", &Column { data: gain })?;
+    renderer.add_column("deg", &degrees)?;
+    renderer.add_column("gain", &gain)?;
 
     let mut config = default::default_config();
     config.chart_area = ChartArea(Rect { x: 0, y: 0, width: 960, height: 640 });
@@ -62,14 +61,13 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
         x_column: "deg".into(),
         y_column: "gain".into(),
         z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: Color::from_rgb8(30, 110, 210),
-                line_width: 2.5,
-                fill: Some(LineFill::ToBaseline(0.0)), 
-                fill_color: Some(Color::new(0.12, 0.43, 0.82, 0.25)),
-                interpolation: LineInterpolation::Linear,
-            }), errors: None, stem: None }),
+        render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(Color::from_rgb8(30, 110, 210))
+            .with_line_width(2.5)
+            .with_fill(Some(LineFill::ToBaseline(0.0)))
+            .with_fill_color(Some(Color::new(0.12, 0.43, 0.82, 0.25)))
+            .with_interpolation(LineInterpolation::Linear)), errors: None, stem: None }),
     }];
     // The background stays transparent; `export_rgba` fills it.
     let image = renderer.export_rgba_blocking(renderer::ExportSource::chart(&chart, &series), renderer::ExportOptions::panel(1.0))?;

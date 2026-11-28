@@ -21,6 +21,7 @@ use renderer::{
     Color, Renderer, SeriesConfig,
     categorical::*,
     data_config::{MatrixRef, Shading},
+    legacy::*,
     radial::*,
     theme::ChartKind,
 };
@@ -95,14 +96,16 @@ fn editorial(r: &mut Renderer, out: &Path) -> Result {
 fn revenue(r: &mut Renderer, out: &Path) -> Result {
     let theme = looks::revenue();
     let bg = background(&theme);
-    let chart = CategoricalChart {
-        title: "Revenue mix / by region".into(),
-        categories: ["North America", "Europe", "Asia Pacific", "Latin America"]
-            .iter()
-            .enumerate()
-            .map(|(i, name)| Category::new(format!("region-{i}"), *name))
-            .collect(),
-        series: vec![
+    let chart = CategoricalChart::new()
+        .with_title("Revenue mix / by region".into())
+        .with_categories(
+            ["North America", "Europe", "Asia Pacific", "Latin America"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| Category::new(format!("region-{i}"), *name))
+                .collect(),
+        )
+        .with_series(vec![
             BarSeries::new(
                 "team",
                 "Team",
@@ -121,15 +124,13 @@ fn revenue(r: &mut Renderer, out: &Path) -> Result {
                 vec![Some(19.), Some(17.), Some(12.), Some(9.)],
                 Color::BLACK,
             ),
-        ],
-        direction: CategoryBarDirection::Horizontal,
-        mode: CategoryBarMode::Stacked,
-        labels: CategoryBarLabels::Inside,
-        label_decimals: 0,
-        value_title: "Monthly revenue (USD thousands)".into(),
-        group_width: 0.55,
-        ..Default::default()
-    };
+        ])
+        .with_direction(CategoryBarDirection::Horizontal)
+        .with_mode(CategoryBarMode::Stacked)
+        .with_labels(CategoryBarLabels::Inside)
+        .with_label_decimals(0)
+        .with_value_title("Monthly revenue (USD thousands)".into())
+        .with_group_width(0.55);
     let (config, mut specs, uploads) = renderer::config::Config::from_categorical(&chart);
     // The positions, then the value columns as one batch.
     let (positions, values) = uploads.split_first().expect("the positions column");

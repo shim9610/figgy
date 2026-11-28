@@ -8,7 +8,7 @@
 //! cell colour can be confused with the black deco ink or the background, and
 //! every assertion names the colour `ColorBarOptions::color_for_z` computes on
 //! the CPU. That is the point of most of these tests — the shader reimplements
-//! `colormap::sample` over the same stops, and the CPU-drawn colourbar strip
+//! `ColorMap::sample` over the same stops, and the CPU-drawn colourbar strip
 //! walks the same ramp, so a divergence between the two paths is the bug this
 //! file exists to catch.
 
@@ -142,14 +142,13 @@ fn heatmap(
                 fill: Some(fill),
                 contour: Some(ContourConfig {
                     levels,
-                    line: DataLineStyleConfig {
-                        line_style: LineStylePreset::Solid,
-                        line_color: Color::new(0.0, 0.0, 0.0, 0.0),
-                        line_width: 0.0,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: renderer::data_config::LineInterpolation::Linear,
-                    },
+                    line: DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
+                        .with_line_width(0.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                     per_level_color: None,
                     labels: None,
                 }),

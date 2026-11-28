@@ -15,11 +15,11 @@ const PANEL: Rect = Rect {
     height: 240,
 };
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
-fn columns() -> [(&'static str, crate::Column<f32>); 4] {
+fn columns() -> [(&'static str, Vec<f32>); 4] {
     [
         ("x", column(vec![0.1, 0.3, 0.5, 0.7, 0.9])),
         ("a", column(vec![0.2, 0.6, 0.3, 0.8, 0.4])),
@@ -346,7 +346,7 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
     );
     assert_eq!(r.active_layer(id).unwrap(), LayerRef::Overlay(1));
     assert_eq!(
-        r.chart_config(id).unwrap().active_layer,
+        r.chart_config(id).unwrap().active_layer(),
         LayerRef::Overlay(1)
     );
     assert_eq!(r.chart_selection(id).unwrap(), None);
@@ -376,7 +376,7 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
         r.set_active_layer(id, LayerRef::Overlay(2)).unwrap(),
         LayerRef::Base
     );
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
 
     // Deleting the active overlay through a config replacement recovers to
     // Base, both in the answer and in the stored document.
@@ -385,17 +385,20 @@ fn the_active_layer_api_round_trips_clears_selection_and_recovers_out_of_range()
     without.overlays.clear();
     r.set_chart_config(id, without).unwrap();
     assert_eq!(r.active_layer(id).unwrap(), LayerRef::Base);
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
 
     // A config written with a dangling index is stored as Base too, through
     // every registry entry point.
     let mut dangling = config.clone();
-    dangling.active_layer = LayerRef::Overlay(5);
+    dangling = dangling.with_active_layer(LayerRef::Overlay(5));
     r.set_chart_state(id, dangling.clone(), three_series())
         .unwrap();
-    assert_eq!(r.chart_config(id).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(r.chart_config(id).unwrap().active_layer(), LayerRef::Base);
     let other = r.register_chart(dangling, three_series()).unwrap();
-    assert_eq!(r.chart_config(other).unwrap().active_layer, LayerRef::Base);
+    assert_eq!(
+        r.chart_config(other).unwrap().active_layer(),
+        LayerRef::Base
+    );
 
     // Overlay series must be resident; the base series may still stream.
     r.register_streamed_columns(vec![source("sx", 1), source("sy", 1)])
@@ -1387,16 +1390,17 @@ fn polar_rejects_line_offsets() {
     }));
     assert!(rejected(&mut r, |_, s| {
         s[1].render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::BLACK,
-                point_shape: ScatterShape::Circle,
-                point_size: 4.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_shape(ScatterShape::Circle)
+                    .with_point_size(4.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,

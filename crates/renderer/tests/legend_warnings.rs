@@ -19,7 +19,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::text::RichSegment;
 use renderer::{
-    Chart, ChartId, ChartView, Color, Column, Config, DataRenderType, LayerRef, LegendMismatch,
+    Chart, ChartId, ChartView, Color, Config, DataRenderType, LayerRef, LegendMismatch,
     RegisteredChartDrawItem, RenderWarning, Renderer, RendererDevice, SeriesConfig,
 };
 
@@ -34,20 +34,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.add_column(
-        "x",
-        &Column {
-            data: vec![0.0, 1.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "y",
-        &Column {
-            data: vec![0.0, 1.0],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0, 1.0]).unwrap();
+    r.add_column("y", &vec![0.0, 1.0]).unwrap();
     r
 }
 
@@ -61,14 +49,15 @@ fn line(id: &str, color: Color) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: color,
-                line_width: 2.0,
-                fill: None,
-                fill_color: None,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(color)
+                    .with_line_width(2.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),

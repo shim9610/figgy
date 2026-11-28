@@ -28,7 +28,6 @@ use harness::{
 use test_gpu::shared_device;
 
 use renderer::config::TickVisibility;
-use renderer::data::Column;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode};
 use renderer::layout::{ChartArea, Rect};
 use renderer::polar::PolarOptions;
@@ -58,7 +57,7 @@ fn renderer(columns: &[(&str, &[f64])]) -> Renderer {
     let n = columns[0].1.len();
     r.add_column("pos", &col((0..n).map(|i| i as f64).collect()))
         .unwrap();
-    let values: Vec<Column<f64>> = columns.iter().map(|(_, v)| col(v.to_vec())).collect();
+    let values: Vec<Vec<f64>> = columns.iter().map(|(_, v)| col(v.to_vec())).collect();
     let batch: Vec<(&str, &dyn ColumnSource)> = columns
         .iter()
         .zip(&values)
@@ -116,12 +115,12 @@ fn chart(mode: CategoryBarMode, n: usize, value: (f64, f64)) -> Chart {
         clockwise: true,
         ..PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction: CategoryBarDirection::Vertical,
         group_width: GROUP_WIDTH,
         bar_gap: BAR_GAP,
-    });
+    }));
     let mut chart = Chart::new(config);
     chart.set_y_range(value.0, value.1);
     chart
@@ -759,12 +758,13 @@ fn a_horizontal_group_on_a_polar_chart_is_refused() {
     let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
     let series = [bars("one", RED), bars("two", BLUE)];
     let mut chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
-    assert_eq!(chart.config().validate_category_bars(&series), Ok(()));
-    chart.config_mut().bar_groups.as_mut().unwrap().direction = CategoryBarDirection::Horizontal;
+    assert_eq!(chart.config().validate_series(&series), Ok(()));
+    chart.config_mut().bar_groups_mut().direction = CategoryBarDirection::Horizontal;
     let reason = chart
         .config()
-        .validate_category_bars(&series)
-        .expect_err("a horizontal rose is refused");
+        .validate_series(&series)
+        .expect_err("a horizontal rose is refused")
+        .kind;
     assert!(
         matches!(reason, renderer::RuleKind::RoseDirection),
         "{reason}"
@@ -820,7 +820,7 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
             height: SIDE,
         });
         config.bottom_x.label_style.visible = false;
-        let groups = config.bar_groups.as_mut().unwrap();
+        let groups = config.bar_groups_mut();
         groups.group_width = 0.95;
         groups.bar_gap = 0.0;
     }

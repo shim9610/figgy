@@ -81,16 +81,17 @@ fn scatter(id: &str, size: f32) -> SeriesConfig {
         y_column: "r".into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: RED,
-                point_shape: ScatterShape::CircleFilled,
-                point_size: size,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(RED)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(size)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -99,14 +100,13 @@ fn scatter(id: &str, size: f32) -> SeriesConfig {
 }
 
 fn line_style(width: f32) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: RED,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(RED)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn line(id: &str, line: DataLineStyleConfig) -> SeriesConfig {
@@ -658,16 +658,15 @@ fn unsupported_series_and_overlays_are_explicit_errors() {
         y_column: "r".into(),
         z_column: None,
         render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: RED,
-                border_color: Color::BLACK,
-                border_width: 1.0,
-                baseline: 0.0,
-                gap_px: 2.0,
-                width_ratio: 0.75,
-                orientation: BarOrientation::Vertical,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(RED)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_baseline(0.0)
+                .with_gap_px(2.0)
+                .with_width_ratio(0.75)
+                .with_orientation(BarOrientation::Vertical)
+                .with_bar_style_overrides(None),
         }),
     };
     match renderer

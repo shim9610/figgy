@@ -798,7 +798,11 @@ pub(super) struct EnvelopeRows<'a> {
 
 impl EnvelopeRows<'_> {
     /// The value a row holds for point `(index, value)`.
-    fn coordinate(&self, grid: &crate::monotonic::MonotonicGrid, point: (usize, f64)) -> f64 {
+    fn coordinate(
+        &self,
+        grid: &model::internal::monotonic::MonotonicGrid,
+        point: (usize, f64),
+    ) -> f64 {
         if self.x { grid.x(point.0) } else { point.1 }
     }
 }

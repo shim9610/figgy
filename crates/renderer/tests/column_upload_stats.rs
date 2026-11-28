@@ -8,7 +8,7 @@ use std::time::Duration;
 use renderer::data::{COLUMN_VALUE_BYTES, split_f64_to_f32_pair};
 use renderer::data_render::column_pool::ALIGN;
 use renderer::{
-    AllocError, Column, ColumnHandle, ColumnPairWriter, ColumnPool, ColumnSource, HiLoColumnSource,
+    AllocError, ColumnHandle, ColumnPairWriter, ColumnPool, ColumnSource, HiLoColumnSource,
 };
 use wgpu::{BufferDescriptor, BufferUsages};
 
@@ -184,59 +184,49 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
     let (device, queue) = shared_device();
     let min_subnormal = f32::from_bits(1);
-    let f32_column = Column {
-        data: vec![
-            f32::NAN,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            0.0,
-            -0.0,
-            -min_subnormal,
-            min_subnormal,
-        ],
-    };
+    let f32_column = vec![
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -0.0,
+        -min_subnormal,
+        min_subnormal,
+    ];
     let (pairs, min_positive) = scalar_upload(&device, &queue, &f32_column);
-    let expected_pairs: Vec<_> = f32_column.data.iter().map(|&value| (value, 0.0)).collect();
+    let expected_pairs: Vec<_> = f32_column.iter().map(|&value| (value, 0.0)).collect();
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, Some(min_subnormal as f64));
 
-    let f64_column = Column {
-        data: vec![
-            f64::from_bits(1),
-            f64::MAX,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            0.0,
-            -0.0,
-            min_subnormal as f64,
-        ],
-    };
+    let f64_column = vec![
+        f64::from_bits(1),
+        f64::MAX,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        min_subnormal as f64,
+    ];
     let (pairs, min_positive) = scalar_upload(&device, &queue, &f64_column);
     let expected_pairs: Vec<_> = f64_column
-        .data
         .iter()
         .map(|&value| (value as f32, 0.0))
         .collect();
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, Some(min_subnormal as f64));
 
-    let optional = Column {
-        data: vec![None, Some(f64::NAN), Some(-0.0), Some(0.0)],
-    };
+    let optional = vec![None, Some(f64::NAN), Some(-0.0), Some(0.0)];
     let (pairs, min_positive) = scalar_upload(&device, &queue, &optional);
     let expected_pairs: Vec<_> = optional
-        .data
         .iter()
         .map(|value| (value.map(|value| value as f32).unwrap_or(f32::NAN), 0.0))
         .collect();
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, None);
 
-    let empty: Column<Option<f64>> = Column { data: Vec::new() };
-    let empty_f64 = Column {
-        data: Vec::<f64>::new(),
-    };
+    let empty: Vec<Option<f64>> = Vec::new();
+    let empty_f64 = Vec::<f64>::new();
     let mut empty_pool =
         ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
     assert_eq!(
@@ -277,16 +267,9 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     let cancellation = 16_777_215.5_f64;
     let epoch_a = 1_700_000_000_000.125_f64;
     let epoch_b = epoch_a + 0.75;
-    let column = Column {
-        data: vec![cancellation, epoch_a, epoch_b],
-    };
+    let column = vec![cancellation, epoch_a, epoch_b];
     let (pairs, min_positive) = hilo_upload(&device, &queue, &column);
-    let expected_pairs: Vec<_> = column
-        .data
-        .iter()
-        .copied()
-        .map(split_f64_to_f32_pair)
-        .collect();
+    let expected_pairs: Vec<_> = column.iter().copied().map(split_f64_to_f32_pair).collect();
     assert_pair_bits(&pairs, &expected_pairs);
     let (cancel_hi, cancel_lo) = split_f64_to_f32_pair(cancellation);
     assert!(cancel_lo < 0.0);
@@ -294,20 +277,17 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     let epoch_delta = (pairs[2].0 - pairs[1].0) + (pairs[2].1 - pairs[1].1);
     assert!((epoch_delta as f64 - 0.75).abs() < 1.0e-3);
 
-    let extremes = Column {
-        data: vec![
-            f64::from_bits(1),
-            f64::MAX,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            0.0,
-            -0.0,
-        ],
-    };
+    let extremes = vec![
+        f64::from_bits(1),
+        f64::MAX,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+    ];
     let (pairs, min_positive) = hilo_upload(&device, &queue, &extremes);
     let expected_pairs: Vec<_> = extremes
-        .data
         .iter()
         .copied()
         .map(split_f64_to_f32_pair)
@@ -315,9 +295,7 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, None);
 
-    let optional = Column {
-        data: vec![None, Some(cancellation)],
-    };
+    let optional = vec![None, Some(cancellation)];
     let (pairs, min_positive) = hilo_upload(&device, &queue, &optional);
     assert_pair_bits(&pairs, &[(f32::NAN, 0.0), (cancel_hi, cancel_lo)]);
     assert_eq!(min_positive, Some(cancel_hi as f64 + cancel_lo as f64));

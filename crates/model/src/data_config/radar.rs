@@ -27,7 +27,7 @@ pub enum RadarLabels {
 }
 
 /// The look of a radar series. Every field is optional: an unset field
-/// takes its default ([`Self::DEFAULT_LINE_WIDTH_PX`] and the other
+/// takes its default (`Self::DEFAULT_LINE_WIDTH_PX` and the other
 /// `DEFAULT_*` constants), and a legacy [`RadarChart`](crate::radar::RadarChart)
 /// series reads an unset field from its chart style
 /// ([`Self::resolved_from`]).
@@ -37,6 +37,7 @@ pub enum RadarLabels {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::radar_series_style")
 )]
+#[non_exhaustive]
 pub struct RadarSeriesStyle {
     /// Outline width in logical pixels, `0..=12`; zero draws no outline.
     pub line_width_px: Option<f32>,
@@ -55,14 +56,53 @@ pub struct RadarSeriesStyle {
 }
 
 impl RadarSeriesStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadarSeriesStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::radar_series_style()
+    }
+
+    /// Sets [`Self::line_width_px`], for chained construction.
+    pub fn with_line_width_px(mut self, line_width_px: Option<f32>) -> Self {
+        self.line_width_px = line_width_px;
+        self
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<Color>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::marker`], for chained construction.
+    pub fn with_marker(mut self, marker: Option<RadarMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// Sets [`Self::marker_size_px`], for chained construction.
+    pub fn with_marker_size_px(mut self, marker_size_px: Option<f32>) -> Self {
+        self.marker_size_px = marker_size_px;
+        self
+    }
+
+    /// Sets [`Self::fill_opacity`], for chained construction.
+    pub fn with_fill_opacity(mut self, fill_opacity: Option<f32>) -> Self {
+        self.fill_opacity = fill_opacity;
+        self
+    }
+}
+
+impl RadarSeriesStyle {
     /// The outline width when `line_width_px` is unset.
-    pub const DEFAULT_LINE_WIDTH_PX: f32 = 2.0;
+    pub(crate) const DEFAULT_LINE_WIDTH_PX: f32 = 2.0;
     /// The fill opacity when `fill_opacity` is unset.
     pub const DEFAULT_FILL_OPACITY: f32 = 0.25;
     /// The marker when `marker` is unset.
-    pub const DEFAULT_MARKER: RadarMarker = RadarMarker::Circle;
+    pub(crate) const DEFAULT_MARKER: RadarMarker = RadarMarker::Circle;
     /// The marker size when `marker_size_px` is unset.
-    pub const DEFAULT_MARKER_SIZE_PX: f32 = 7.0;
+    pub(crate) const DEFAULT_MARKER_SIZE_PX: f32 = 7.0;
 
     /// The outline width in logical pixels.
     pub fn line_width(&self) -> f32 {
@@ -93,7 +133,7 @@ impl RadarSeriesStyle {
     /// `emphasis_brightness` has no counterpart: the picked ring
     /// (`Config.picked_data`) is the highlight of a picked vertex, as on
     /// every polar line or marker, and no series is brightened.
-    pub fn resolved_from(&self, chart: &crate::radar::RadarStyle) -> RadarSeriesStyle {
+    pub fn resolved_from(&self, chart: &crate::legacy::RadarStyle) -> RadarSeriesStyle {
         RadarSeriesStyle {
             line_width_px: Some(self.line_width_px.unwrap_or(chart.line_width_px)),
             fill: self.fill,
@@ -106,7 +146,13 @@ impl RadarSeriesStyle {
     /// The ranges a set field is held to: an outline width in `0..=12`, a
     /// fill colour with channels in `0..=1`, a marker size in `1..=24` and
     /// a fill opacity in `0..=1`.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if self.line_width_px.is_some_and(|v| !finite_in(v, 0.0, 12.0))
             || self.fill.is_some_and(|c| !valid_bar_color(c, false))
             || self
@@ -150,13 +196,13 @@ pub struct RadarSeriesLabels {
 }
 
 /// The most characters of one radar value label.
-pub const MAX_RADAR_LABEL_CHARS: usize = 160;
+pub(crate) const MAX_RADAR_LABEL_CHARS: usize = 160;
 
 /// The baseline a radar fill reaches: a value below every radius axis, which
 /// the polar projection puts on the inner ring (the centre when
 /// `inner_radius_fraction` is zero). Finite in both lanes of its `(hi, lo)`
 /// pair, so the fill's sample check keeps it.
-pub const RADAR_FILL_BASELINE: f64 = -(f32::MAX as f64);
+pub(crate) const RADAR_FILL_BASELINE: f64 = -(f32::MAX as f64);
 
 /// The fields of a [`DataRenderType::Radar`] series.
 #[derive(Debug, Clone, PartialEq)]
@@ -185,7 +231,7 @@ impl RadarPolygonSeries {
     /// The polar line a radar series' outline and fill are drawn as: a
     /// solid, linearly interpolated line in the series colour at the
     /// outline width (transparent at width zero) whose fill reaches the
-    /// inner ring ([`RADAR_FILL_BASELINE`]) in the fill colour, or no fill
+    /// inner ring (`RADAR_FILL_BASELINE`) in the fill colour, or no fill
     /// when that colour is transparent. The renderer draws it closed.
     pub fn line_style(&self) -> DataLineStyleConfig {
         let width = self.style.line_width();
@@ -251,9 +297,18 @@ impl DataRenderType {
 /// angle axis: a colour with channels in `0..=1`, a valid style, label
 /// decimals `0..=6`, a one-line value suffix of at most 24 characters,
 /// `labels.text` empty or one one-line string of at most
-/// [`MAX_RADAR_LABEL_CHARS`] characters per category, and named category
+/// `MAX_RADAR_LABEL_CHARS` characters per category, and named category
 /// index and value columns.
 pub fn validate_radar_series(
+    series: &SeriesConfig,
+    categories: &[Category],
+) -> Result<(), crate::ConfigError> {
+    validate_radar_series_rule(series, categories)
+        .map_err(|kind| crate::ConfigError::series(&series.series_id, "render_type", kind))
+}
+
+/// The rule behind [`validate_radar_series`], as a bare [`crate::RuleKind`].
+pub(crate) fn validate_radar_series_rule(
     series: &SeriesConfig,
     categories: &[Category],
 ) -> Result<(), crate::RuleKind> {
@@ -263,7 +318,7 @@ pub fn validate_radar_series(
     if !valid_bar_color(radar.color, false) {
         return Err(crate::RuleKind::RadarColor);
     }
-    radar.style.validate()?;
+    radar.style.validate_rule()?;
     if radar.labels.decimals > 6 || !single_line_within(&radar.labels.value_suffix, 24) {
         return Err(crate::RuleKind::RadarLabelFormat);
     }
@@ -304,7 +359,7 @@ impl crate::config::Config {
     /// flat chart (no `view_3d`) whose x and y axes are linear, so the
     /// lattice is uniform on screen as it is in data. The coordinate
     /// columns' uniformity is the renderer's check, from their statistics.
-    pub fn validate_hexagonal_series(
+    pub(crate) fn validate_hexagonal_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
@@ -381,7 +436,7 @@ impl crate::config::Config {
     /// `view_3d`). Polar charts reject every field series (the renderer's
     /// rule), and a hexagonal lattice follows
     /// [`validate_hexagonal_series`](Self::validate_hexagonal_series).
-    pub fn validate_rgb_image_series(
+    pub(crate) fn validate_rgb_image_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
@@ -420,7 +475,7 @@ impl crate::config::Config {
         Ok(())
     }
 
-    pub fn validate_radar(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_radar(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let radars = || series.iter().filter(|s| s.render_type.radar().is_some());
         if radars().next().is_none() {
@@ -448,7 +503,7 @@ impl crate::config::Config {
                 return Err(crate::RuleKind::RadarInterpolation);
             }
             for item in members() {
-                validate_radar_series(item, categories)?;
+                validate_radar_series_rule(item, categories)?;
             }
         }
         Ok(())

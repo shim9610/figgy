@@ -119,10 +119,14 @@ impl PrepareContext<'_> {
             kind: reason,
         };
         if let Some((_, style)) = vector {
-            style.validate().map_err(|reason| invalid(reason))?;
+            style
+                .validate()
+                .map_err(|reason| invalid(reason.into_kind()))?;
         }
         if let Some((_, arrows)) = streamline {
-            arrows.validate().map_err(|reason| invalid(reason))?;
+            arrows
+                .validate()
+                .map_err(|reason| invalid(reason.into_kind()))?;
         }
         let alloc = |resource: &'static str| {
             move |error: std::collections::TryReserveError| FiggyError::StateAllocationFailed {

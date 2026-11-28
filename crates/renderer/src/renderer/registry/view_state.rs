@@ -39,7 +39,7 @@ pub struct AxisViewState {
 
 impl AxisViewState {
     pub(in crate::renderer) fn from_axis(axis: &AxisOptions) -> Self {
-        let AxisOptions {
+        let model::internal::fields::AxisOptionsFields {
             scale,
             min,
             max,
@@ -75,7 +75,7 @@ impl AxisViewState {
             unit: _,
             // Row striping: style, not how data maps (#357).
             category_bands: _,
-        } = axis;
+        } = model::internal::fields::axis_options(axis);
         let (min, max) = match axis.categories {
             Some(_) => axis.data_range(),
             None => (*min, *max),
@@ -103,7 +103,7 @@ impl AxisViewState {
 
 impl ChartViewState {
     pub(in crate::renderer) fn from_config(config: &Config) -> Self {
-        let Config {
+        let model::internal::fields::ConfigFields {
             chart_area,
             top_x,
             bottom_x,
@@ -136,7 +136,7 @@ impl ChartViewState {
             layout_state: _,
             // An interaction option (#440): no raster, no view state.
             snap_to_guides: _,
-        } = config;
+        } = model::internal::fields::config(config);
         Self {
             chart_area: chart_area.0,
             top_x: AxisViewState::from_axis(top_x),
@@ -182,7 +182,7 @@ impl ChartViewState {
             overlay_x,
             subplots,
         } = self;
-        let Config {
+        let model::internal::fields::ConfigFieldsMut {
             chart_area: config_area,
             top_x: config_top_x,
             bottom_x: config_bottom_x,
@@ -208,7 +208,7 @@ impl ChartViewState {
             layout_state: _,
             // An interaction option (#440): no raster, no view state.
             snap_to_guides: _,
-        } = config;
+        } = model::internal::fields::config_mut(config);
         config_area.0 = *chart_area;
         top_x.apply_to(config_top_x);
         bottom_x.apply_to(config_bottom_x);

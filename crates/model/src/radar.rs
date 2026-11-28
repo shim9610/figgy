@@ -10,6 +10,9 @@
 //! values. Values are the host's; the renderer never normalizes a spoke to
 //! its own range. The type is the reader for documents written before 0.13.
 
+#[cfg(all(test, feature = "serde"))]
+use crate::legacy::RadarGridShape;
+use crate::legacy::{RadarSeries, RadarStyle, RadarTarget};
 use crate::{Color, categorical::Category};
 use std::collections::HashSet;
 
@@ -21,125 +24,6 @@ pub use crate::data_config::{RadarLabels, RadarMarker, RadarSeriesStyle};
 /// The fewest categories (spokes) a radar chart draws.
 pub const MIN_RADAR_CATEGORIES: usize = 3;
 
-/// One vertex of one series (`category_id` set) or a whole series polygon
-/// (`category_id` absent): what hover, selection and hit testing address.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct RadarTarget {
-    /// The series the target belongs to.
-    pub series_id: String,
-    /// The category of the vertex; `None` addresses the whole series.
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub category_id: Option<String>,
-}
-impl RadarTarget {
-    /// A whole-series target.
-    pub fn series(series: impl Into<String>) -> Self {
-        Self {
-            series_id: series.into(),
-            category_id: None,
-        }
-    }
-    /// The vertex of `series` on `category`'s spoke.
-    pub fn vertex(series: impl Into<String>, category: impl Into<String>) -> Self {
-        Self {
-            series_id: series.into(),
-            category_id: Some(category.into()),
-        }
-    }
-}
-
-/// The grid behind the series: rings as regular polygons through the spokes
-/// (the classic spider web) or as circles.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum RadarGridShape {
-    /// Rings as regular polygons through the spokes (the default).
-    Polygon,
-    /// Rings as circles.
-    Circle,
-}
-
-/// The chart-wide appearance: spoke layout, grid, and the series defaults a
-/// `RadarSeriesStyle` can override.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(default = "crate::defaults::radar_style")
-)]
-pub struct RadarStyle {
-    /// Where the first category's spoke points, in degrees; -90 is up.
-    pub start_angle_degrees: f32,
-    /// Whether the categories follow clockwise on screen.
-    pub clockwise: bool,
-    /// Polygon or circular rings.
-    pub grid_shape: RadarGridShape,
-    /// Colour of the spokes.
-    pub spoke_color: Color,
-    /// Colour of the rings.
-    pub ring_color: Color,
-    /// Default outline width of a series, in logical pixels.
-    pub line_width_px: f32,
-    /// Alpha of a series' fill when its style names no fill colour.
-    pub fill_opacity: f32,
-    /// Default marker at every vertex.
-    pub marker: RadarMarker,
-    /// Default marker diameter (circle) or side length (square) in logical
-    /// pixels.
-    pub marker_size_px: f32,
-    /// Added to the colour of the hovered or selected series by the former
-    /// renderer. [`Config::from_radar`](crate::config::Config::from_radar)
-    /// does not carry it: a picked vertex takes the picked ring instead.
-    pub emphasis_brightness: f32,
-}
-
-/// One series: a closed polygon with one value per category.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct RadarSeries {
-    /// Stable identity used by targets and the web wrapper.
-    pub id: String,
-    /// Legend text.
-    pub label: String,
-    /// `values[i]` belongs to `categories[i]`. A non-finite value breaks the
-    /// outline at that spoke and drops the series' fill.
-    pub values: Vec<f64>,
-    /// The outline and marker colour; the fill uses it at `fill_opacity`
-    /// unless the series style names a fill.
-    pub color: Color,
-    /// Per-series overrides of the chart style.
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub style: Option<RadarSeriesStyle>,
-}
-impl RadarSeries {
-    /// A series in the chart style, with no overrides.
-    pub fn new(
-        id: impl Into<String>,
-        label: impl Into<String>,
-        values: Vec<f64>,
-        color: Color,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            values,
-            color,
-            style: None,
-        }
-    }
-}
-
 /// The reader for radar chart documents written before 0.13.
 /// [`Self::validate`] checks it, and
 /// `Config::from_radar` opens it as a polar chart of radar series.
@@ -149,6 +33,7 @@ impl RadarSeries {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::radar_chart")
 )]
+#[non_exhaustive]
 pub struct RadarChart {
     /// Editable decoration positions and selection, in logical pixels.
     #[cfg_attr(
@@ -241,6 +126,147 @@ pub struct RadarChart {
 }
 
 impl RadarChart {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadarChart::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::radar_chart()
+    }
+
+    /// Sets [`Self::decorations`], for chained construction.
+    pub fn with_decorations(mut self, decorations: crate::DecorationLayout) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    /// Sets [`Self::title`], for chained construction.
+    pub fn with_title(mut self, title: String) -> Self {
+        self.title = title;
+        self
+    }
+
+    /// Sets [`Self::chart_title`], for chained construction.
+    pub fn with_chart_title(mut self, chart_title: Option<crate::BoundedTitleOptions>) -> Self {
+        self.chart_title = chart_title;
+        self
+    }
+
+    /// Sets [`Self::active_layer`], for chained construction.
+    pub fn with_active_layer(mut self, active_layer: crate::LayerRef) -> Self {
+        self.active_layer = active_layer;
+        self
+    }
+
+    /// Sets [`Self::annotations`], for chained construction.
+    pub fn with_annotations(mut self, annotations: crate::AnnotationLayer) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Sets [`Self::categories`], for chained construction.
+    pub fn with_categories(mut self, categories: Vec<Category>) -> Self {
+        self.categories = categories;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<RadarSeries>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: RadarStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::hovered`], for chained construction.
+    pub fn with_hovered(mut self, hovered: Option<RadarTarget>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+
+    /// Sets [`Self::selected`], for chained construction.
+    pub fn with_selected(mut self, selected: Option<RadarTarget>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: RadarLabels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::label_decimals`], for chained construction.
+    pub fn with_label_decimals(mut self, label_decimals: usize) -> Self {
+        self.label_decimals = label_decimals;
+        self
+    }
+
+    /// Sets [`Self::value_suffix`], for chained construction.
+    pub fn with_value_suffix(mut self, value_suffix: String) -> Self {
+        self.value_suffix = value_suffix;
+        self
+    }
+
+    /// Sets [`Self::value_range`], for chained construction.
+    pub fn with_value_range(mut self, value_range: Option<[f64; 2]>) -> Self {
+        self.value_range = value_range;
+        self
+    }
+
+    /// Sets [`Self::ring_spacing`], for chained construction.
+    pub fn with_ring_spacing(mut self, ring_spacing: Option<f64>) -> Self {
+        self.ring_spacing = ring_spacing;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: bool) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: bool) -> Self {
+        self.legend = legend;
+        self
+    }
+
+    /// Sets [`Self::font_family`], for chained construction.
+    pub fn with_font_family(mut self, font_family: String) -> Self {
+        self.font_family = font_family;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::text_sizes`], for chained construction.
+    pub fn with_text_sizes(mut self, text_sizes: Option<crate::DocumentTextSizes>) -> Self {
+        self.text_sizes = text_sizes;
+        self
+    }
+
+    /// Sets [`Self::text_color`], for chained construction.
+    pub fn with_text_color(mut self, text_color: Color) -> Self {
+        self.text_color = text_color;
+        self
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Color) -> Self {
+        self.background = background;
+        self
+    }
+}
+
+impl RadarChart {
     /// The layer the document's pointer interaction targeted, as the reader
     /// carries it: the document has no overlays or subplots, so an
     /// `Overlay`, `Subplot` or `SubplotOverlay` value reads as `Base`.
@@ -287,10 +313,16 @@ impl RadarChart {
     /// Check the limits and invariants the renderer relies on: category and
     /// series counts, unique ids, one value per category, finite style
     /// numbers, a valid value axis and targets that exist.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
-        self.decorations.validate()?;
-        self.annotations.validate()?;
-        self.resolved_title().validate()?;
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("radar_chart", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        self.decorations.validate_rule()?;
+        self.annotations.validate_rule()?;
+        self.resolved_title().validate_rule()?;
         let (n, m) = (self.categories.len(), self.series.len());
         if n < MIN_RADAR_CATEGORIES || m == 0 {
             return Err(crate::RuleKind::RadarChartLimits);
@@ -313,7 +345,7 @@ impl RadarChart {
                 return Err(crate::RuleKind::BoxPlotChartSeries);
             }
             if let Some(st) = &s.style {
-                st.validate()?;
+                st.validate_rule()?;
             }
         }
         let st = &self.style;
@@ -390,18 +422,21 @@ mod tests {
     #[test]
     fn limits_and_value_counts_are_validated() {
         let mut c = chart();
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.categories.pop();
-        assert!(c.validate().is_err(), "two categories are not a polygon");
+        assert!(
+            c.validate_rule().is_err(),
+            "two categories are not a polygon"
+        );
         c = chart();
         c.series[0].values.pop();
-        assert!(c.validate().is_err(), "one value per category");
+        assert!(c.validate_rule().is_err(), "one value per category");
         c = chart();
         // No category cap (#107): 65 and 100 spokes are accepted.
         for n in [64, 65, 100] {
             c.categories = (0..n).map(|i| Category::new(i.to_string(), "A")).collect();
             c.series[0].values = vec![1.0; n];
-            assert!(c.validate().is_ok(), "{n} categories");
+            assert!(c.validate_rule().is_ok(), "{n} categories");
         }
         c.categories.truncate(64);
         c.series[0].values.truncate(64);
@@ -410,16 +445,16 @@ mod tests {
             c.series = (0..m)
                 .map(|i| RadarSeries::new(i.to_string(), "S", vec![1.0; 64], Color::WHITE))
                 .collect();
-            assert!(c.validate().is_ok(), "{m} series");
+            assert!(c.validate_rule().is_ok(), "{m} series");
         }
         c.series.clear();
-        assert!(c.validate().is_err(), "no series");
+        assert!(c.validate_rule().is_err(), "no series");
     }
     #[test]
     fn non_finite_values_are_allowed_as_gaps() {
         let mut c = chart();
         c.series[0].values[1] = f64::NAN;
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         assert!(c.value(&RadarTarget::vertex("s", "b")).unwrap().is_nan());
     }
     #[test]
@@ -432,26 +467,26 @@ mod tests {
         assert_eq!(c.value(&RadarTarget::vertex("s", "c")), Some(3.0));
         assert_eq!(c.value(&RadarTarget::series("s")), None);
         c.selected = Some(RadarTarget::vertex("s", "nope"));
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.selected = Some(RadarTarget::series("s"));
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
     }
     #[test]
     fn ranges_and_style_are_validated() {
         let mut c = chart();
         c.value_range = Some([1.0, 1.0]);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.value_range = Some([-1.0, 5.0]);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.ring_spacing = Some(0.0);
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c.ring_spacing = Some(0.5);
-        assert!(c.validate().is_ok());
+        assert!(c.validate_rule().is_ok());
         c.style.fill_opacity = 1.5;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
         c = chart();
         c.style.start_angle_degrees = f32::NAN;
-        assert!(c.validate().is_err());
+        assert!(c.validate_rule().is_err());
     }
     #[cfg(feature = "serde")]
     #[test]
@@ -468,7 +503,7 @@ mod tests {
         let json = serde_json::to_string(&c).unwrap();
         let back: RadarChart = serde_json::from_str(&json).unwrap();
         assert_eq!(c, back);
-        back.validate().unwrap();
+        back.validate_rule().unwrap();
         let minimal: RadarChart = serde_json::from_str(
             r#"{"categories":[{"id":"a","label":"A"},{"id":"b","label":"B"},{"id":"c","label":"C"}],
                 "series":[{"id":"s","label":"S","values":[1,2,3],"color":{"r":1,"g":1,"b":1,"a":1}}]}"#,

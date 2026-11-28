@@ -30,16 +30,17 @@ fn markers() -> SeriesConfig {
         y_column: "p".into(),
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::from_rgb8(200, 40, 40),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 8.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::from_rgb8(200, 40, 40))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(8.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,

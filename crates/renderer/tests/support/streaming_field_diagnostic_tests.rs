@@ -237,7 +237,7 @@ fn pump_export(f: &mut Fixture, operation: StreamingOperation) {
                     .map(|range| {
                         let source = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                         column(
-                            source.data[range.offset as usize..(range.offset + range.len) as usize]
+                            source[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
                         )
                     })
@@ -407,7 +407,7 @@ fn heatmap_browser_fixture_backend_diagnostic() {
                     .iter()
                     .map(|(id, v)| crate::StreamColumn {
                         id: (*id).into(),
-                        len: v.data.len() as u64,
+                        len: v.len() as u64,
                         revision: 1,
                         encoding: crate::StreamEncoding::HiLoF32,
                         replay: crate::StreamReplay::RandomAccess,

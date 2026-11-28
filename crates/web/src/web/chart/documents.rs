@@ -180,7 +180,7 @@ impl FiggyChart {
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;
         let (config, series, uploads, _) = converted;
         let horizontal = config
-            .bar_groups
+            .bar_groups()
             .as_ref()
             .is_some_and(|g| g.direction == renderer::CategoryBarDirection::Horizontal);
         self.replace_document(FAMILY, config, series, &uploads, |pool, config, series| {
@@ -263,7 +263,7 @@ impl FiggyChart {
             read_document_call::<renderer::BoxPlotChart>(FAMILY, json, options)?;
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;
         let (config, series, uploads, _) = converted;
-        let horizontal = document.direction == renderer::BoxPlotDirection::Horizontal;
+        let horizontal = document.direction == renderer::legacy::BoxPlotDirection::Horizontal;
         let fit_range = document.value_range.is_none();
         self.replace_document(FAMILY, config, series, &uploads, |pool, config, series| {
             if !fit_range {

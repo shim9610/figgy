@@ -3,15 +3,15 @@
 use super::*;
 
 /// The smallest positive range end a logarithmic axis falls back to.
-pub const LOG_RANGE_FALLBACK_MIN: f64 = 1.0e-12;
+pub(crate) const LOG_RANGE_FALLBACK_MIN: f64 = 1.0e-12;
 
 /// The range a probability axis falls back to where its stored range is not
 /// a probability range (#209): 0.1 % to 99.9 %.
-pub const PROBABILITY_RANGE_FALLBACK: (f64, f64) = (0.001, 0.999);
+pub(crate) const PROBABILITY_RANGE_FALLBACK: (f64, f64) = (0.001, 0.999);
 
 /// A probability axis range the renderer, the ticks and the annotation space
 /// can place values in: both ends strictly inside `(0, 1)` and ordered, else
-/// [`PROBABILITY_RANGE_FALLBACK`]. Validation refuses such a range on a drawn
+/// `PROBABILITY_RANGE_FALLBACK`. Validation refuses such a range on a drawn
 /// chart; this keeps the paths that read an unvalidated range finite.
 pub fn guarded_probability_range(min: f64, max: f64) -> (f64, f64) {
     let inside = |p: f64| p.is_finite() && p > 0.0 && p < 1.0;
@@ -414,7 +414,7 @@ impl BreakMap {
 /// the value has no position: a non-finite value, an empty or non-finite
 /// span, a non-positive value or bound on a logarithmic span, or one outside
 /// `(0, 1)` on a probability span.
-pub fn span_fraction(value: f64, min: f64, max: f64, scale: &AxisScale) -> Option<f64> {
+pub(crate) fn span_fraction(value: f64, min: f64, max: f64, scale: &AxisScale) -> Option<f64> {
     let (value, min, max) = (
         scale.forward(value)?,
         scale.forward(min)?,
@@ -554,17 +554,17 @@ mod break_map_tests {
             axis(0.0, 100.0, &[(10.0, 80.0)], 0.1),
             PieceSizing::Weights(vec![1.0, 2.0]),
         );
-        assert!(ok.validate_breaks().is_ok());
+        assert!(ok.validate_breaks_rule().is_ok());
         for bad in [vec![1.0], vec![1.0, 0.0], vec![1.0, f32::NAN]] {
             let a = sized(
                 axis(0.0, 100.0, &[(10.0, 80.0)], 0.1),
                 PieceSizing::Weights(bad),
             );
-            assert!(a.validate_breaks().is_err());
+            assert!(a.validate_breaks_rule().is_err());
         }
         let mut panels = sized(axis(0.0, 100.0, &[(10.0, 80.0)], 0.1), PieceSizing::Equal);
         panels.breaks.as_mut().unwrap().style = AxisBreakStyle::Panels;
-        assert!(panels.validate_breaks().is_err());
+        assert!(panels.validate_breaks_rule().is_err());
     }
 
     #[cfg(feature = "serde")]

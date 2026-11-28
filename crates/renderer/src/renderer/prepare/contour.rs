@@ -48,7 +48,7 @@ pub(in crate::renderer) fn validate_contour_label_config(
         .validate()
         .map_err(|reason| FiggyError::InvalidSeriesConfig {
             series_id: series_id.to_owned(),
-            kind: reason,
+            kind: reason.into_kind(),
         })
 }
 

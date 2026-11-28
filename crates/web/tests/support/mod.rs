@@ -5,7 +5,6 @@
 
 use figgy::FiggyChart;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
-use renderer::data::Column;
 use renderer::gpu::{create_instance, request_adapter_async, request_device_async};
 use renderer::{Config, DataRenderType, Renderer, RendererDevice, SeriesConfig};
 use wasm_bindgen::{JsCast, JsValue};
@@ -125,8 +124,8 @@ pub fn series(id: &str, x: &str, y: &str, render_type: DataRenderType) -> Series
     }
 }
 
-pub fn column(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+pub fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 pub async fn renderer() -> Renderer {

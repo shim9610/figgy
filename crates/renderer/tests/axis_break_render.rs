@@ -83,14 +83,15 @@ fn line(id: &str, x: &str, y: &str, color: Color, fill: Option<LineFill>) -> Ser
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: color,
-                line_width: 2.0,
-                fill_color: fill.as_ref().map(|_| GREEN),
-                fill,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(color)
+                    .with_line_width(2.0)
+                    .with_fill_color(fill.as_ref().map(|_| GREEN))
+                    .with_fill(fill)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -1190,12 +1191,12 @@ fn category_bars_cross_a_value_axis_cut() {
                     ("val", "pos")
                 }
             };
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 mode: CategoryBarMode::Grouped,
                 direction,
                 group_width: 0.8,
                 bar_gap: 4.0,
-            });
+            }));
             let series = [SeriesConfig {
                 series_id: "bars".into(),
                 source_id: None,
@@ -1205,12 +1206,10 @@ fn category_bars_cross_a_value_axis_cut() {
                 z_column: None,
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                     color: RED,
-                    style: CategoryBarStyle {
-                        material: renderer::Material::Flat,
-                        corner_radius: 0.0,
-                        outline: false,
-                        ..CategoryBarStyle::default()
-                    },
+                    style: CategoryBarStyle::new()
+                        .with_material(renderer::Material::Flat)
+                        .with_corner_radius(0.0)
+                        .with_outline(false),
                     labels: Default::default(),
                     label_format: Default::default(),
                     overrides: None,

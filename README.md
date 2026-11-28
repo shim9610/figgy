@@ -302,7 +302,8 @@ A radar chart is a polar chart whose angle axis is categorical, drawn with
 upload, borrowed from the document:
 
 ```rust,ignore
-use renderer::radar::{RadarChart, RadarSeries};
+use renderer::legacy::RadarSeries;
+use renderer::radar::RadarChart;
 use renderer::{Category, Chart, Color, config::Config, encode_png};
 
 let mut chart = RadarChart::default();

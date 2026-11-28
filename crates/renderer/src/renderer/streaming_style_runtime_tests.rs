@@ -77,58 +77,49 @@ fn styles() -> [DrawStyle; 3] {
 }
 
 fn scatter(color: Color) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: color,
-        point_shape: ScatterShape::DiamondFilled,
-        point_size: 9.0,
-        point_style_index_column: Some("index".into()),
-        point_style_table: Some(vec![DataScatterPointStyleConfig {
-            point_color: Some(Color::new(0.0, 1.0, 0.0, 1.0)),
-            point_size: Some(23.0),
-            point_shape: Some(ScatterShape::SquareFilled),
-        }]),
-        point_style_overrides: Some(vec![
+    DataScatterStyleConfig::new()
+        .with_point_color(color)
+        .with_point_shape(ScatterShape::DiamondFilled)
+        .with_point_size(9.0)
+        .with_point_style_index_column(Some("index".into()))
+        .with_point_style_table(Some(vec![
+            DataScatterPointStyleConfig::new()
+                .with_point_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+                .with_point_size(Some(23.0))
+                .with_point_shape(Some(ScatterShape::SquareFilled)),
+        ]))
+        .with_point_style_overrides(Some(vec![
             DataScatterPointStyleOverride {
                 index: 7,
-                style: DataScatterPointStyleConfig {
-                    point_size: Some(0.0),
-                    ..Default::default()
-                },
+                style: DataScatterPointStyleConfig::new().with_point_size(Some(0.0)),
             },
             DataScatterPointStyleOverride {
                 index: 15,
-                style: DataScatterPointStyleConfig {
-                    point_size: Some(31.0),
-                    ..Default::default()
-                },
+                style: DataScatterPointStyleConfig::new().with_point_size(Some(31.0)),
             },
-        ]),
-        point_color_map: None,
-        point_size_map: None,
-    }
+        ]))
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn error_style(color: Color) -> DataErrorBarStyleConfig {
-    DataErrorBarStyleConfig {
-        error_bar_color: color,
-        error_bar_width: 2.5,
-        error_bar_cap_size: 8.0,
-        cap_width: 2.0,
-        error_bar_style_index_column: Some("index".into()),
-        error_bar_style_table: Some(vec![DataErrorBarPointStyleConfig {
-            error_bar_color: Some(Color::new(1.0, 0.0, 1.0, 1.0)),
-            error_bar_width: Some(9.0),
-            error_bar_cap_size: Some(23.0),
-            cap_width: Some(7.0),
-        }]),
-        error_bar_style_overrides: Some(vec![DataErrorBarPointStyleOverride {
+    DataErrorBarStyleConfig::new()
+        .with_error_bar_color(color)
+        .with_error_bar_width(2.5)
+        .with_error_bar_cap_size(8.0)
+        .with_cap_width(2.0)
+        .with_error_bar_style_index_column(Some("index".into()))
+        .with_error_bar_style_table(Some(vec![
+            DataErrorBarPointStyleConfig::new()
+                .with_error_bar_color(Some(Color::new(1.0, 0.0, 1.0, 1.0)))
+                .with_error_bar_width(Some(9.0))
+                .with_error_bar_cap_size(Some(23.0))
+                .with_cap_width(Some(7.0)),
+        ]))
+        .with_error_bar_style_overrides(Some(vec![DataErrorBarPointStyleOverride {
             index: 12,
-            style: DataErrorBarPointStyleConfig {
-                error_bar_width: Some(0.0),
-                ..Default::default()
-            },
-        }]),
-    }
+            style: DataErrorBarPointStyleConfig::new().with_error_bar_width(Some(0.0)),
+        }]))
 }
 
 fn remap_resident(series: &mut SeriesConfig, remove_maps: bool) {
@@ -172,6 +163,7 @@ fn remap_resident(series: &mut SeriesConfig, remove_maps: bool) {
         | DataRenderType::MonotonicLine(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Vector(_) => unreachable!(),
+        _ => unreachable!(),
     };
     scatter.point_style_index_column = (!remove_maps).then(|| "rindex".into());
     if remove_maps {
@@ -327,7 +319,7 @@ fn stream_mismatch(expected: &[u8], actual: &[u8], label: &str) -> Option<String
 
 fn compare_isolated_stream_chunks(
     resident: &mut Renderer,
-    fixture: &[(&str, crate::Column<f32>)],
+    fixture: &[(&str, Vec<f32>)],
     config: &Config,
     declarations: &[SeriesConfig],
 ) {
@@ -340,7 +332,7 @@ fn compare_isolated_stream_chunks(
     resident
         .ensure_target(wgpu::TextureFormat::Rgba8Unorm, samples)
         .unwrap();
-    let count = fixture[0].1.data.len();
+    let count = fixture[0].1.len();
     let mut streamed = Renderer::try_new_with_sample_count(
         RendererDevice::new(resident.device.clone(), resident.queue.clone())
             .expect("figgy poll thread"),
@@ -425,7 +417,7 @@ fn compare_isolated_stream_chunks(
                     let inputs: Vec<_> = columns
                         .iter()
                         .map(|(id, range)| {
-                            let values = &fixture.iter().find(|(key, _)| key == id).unwrap().1.data;
+                            let values = &fixture.iter().find(|(key, _)| key == id).unwrap().1;
                             StreamInput {
                                 column: id,
                                 bytes: bytemuck::cast_slice(
@@ -452,8 +444,8 @@ fn compare_isolated_stream_chunks(
                     // The ordinary resident path keeps all original instance IDs.
                     // NaN suppresses rows outside this ticket without rebasing seeds.
                     let mut resident_y = original_y.clone();
-                    resident_y.data[..start].fill(f32::NAN);
-                    resident_y.data[end..].fill(f32::NAN);
+                    resident_y[..start].fill(f32::NAN);
+                    resident_y[end..].fill(f32::NAN);
                     resident.upsert_column("y", &resident_y).unwrap();
                     let frame = resident
                         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -522,8 +514,7 @@ fn compare_isolated_stream_chunks(
                         .filter(|p| *p != [255, 255, 255, 255])
                         .count();
                     assert!(
-                        expected_ink > 0
-                            || original_y.data[start..end].iter().all(|v| !v.is_finite()),
+                        expected_ink > 0 || original_y[start..end].iter().all(|v| !v.is_finite()),
                         "{label}: reference must actually draw the requested range"
                     );
                     let mask_diff = expected
@@ -558,7 +549,7 @@ fn compare_isolated_stream_chunks(
 
 fn compare_stream_phase_pairs(
     resident: &mut Renderer,
-    fixture: &[(&str, crate::Column<f32>)],
+    fixture: &[(&str, Vec<f32>)],
     config: &Config,
     declarations: &[SeriesConfig],
 ) {
@@ -570,7 +561,7 @@ fn compare_stream_phase_pairs(
     resident
         .ensure_target(wgpu::TextureFormat::Rgba8Unorm, samples)
         .unwrap();
-    let count = fixture[0].1.data.len();
+    let count = fixture[0].1.len();
     let mut streamed = Renderer::try_new_with_sample_count(
         RendererDevice::new(resident.device.clone(), resident.queue.clone())
             .expect("figgy poll thread"),
@@ -673,7 +664,7 @@ fn compare_stream_phase_pairs(
                 .map(|(id, _)| StreamInput {
                     column: id,
                     bytes: bytemuck::cast_slice(
-                        &fixture.iter().find(|(key, _)| key == id).unwrap().1.data,
+                        &fixture.iter().find(|(key, _)| key == id).unwrap().1,
                     ),
                 })
                 .collect();
@@ -735,7 +726,7 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
                     }) as f32
                 })
                 .collect();
-            (id, crate::Column { data })
+            (id, data)
         })
         .collect();
     let config = test_config(
@@ -1069,11 +1060,8 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
                         .iter()
                         .map(|range| {
                             let values = &fixture.iter().find(|(id, _)| *id == range.id).unwrap().1;
-                            crate::Column {
-                                data: values.data
-                                    [range.offset as usize..(range.offset + range.len) as usize]
-                                    .to_vec(),
-                            }
+                            values[range.offset as usize..(range.offset + range.len) as usize]
+                                .to_vec()
                         })
                         .collect();
                     let bindings: Vec<_> = ranges
@@ -1123,26 +1111,25 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
         .lock()
         .unwrap();
     const N: usize = 19;
-    let fixture: Vec<(&str, crate::Column<f32>)> =
-        ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi", "index"]
-            .into_iter()
-            .map(|id| {
-                let data = (0..N)
-                    .map(|i| match id {
-                        "x" => 0.08 + (i % 9) as f32 * 0.1,
-                        "y" if i == 11 => f32::NAN,
-                        "y" => 0.11 + ((i * 7) % 13) as f32 * 0.055,
-                        "ex_lo" => 0.03,
-                        "ex_hi" => 0.06,
-                        "ey_lo" => 0.045,
-                        "ey_hi" => 0.025,
-                        "index" => 0.0,
-                        _ => unreachable!(),
-                    })
-                    .collect();
-                (id, crate::Column { data })
-            })
-            .collect();
+    let fixture: Vec<(&str, Vec<f32>)> = ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi", "index"]
+        .into_iter()
+        .map(|id| {
+            let data = (0..N)
+                .map(|i| match id {
+                    "x" => 0.08 + (i % 9) as f32 * 0.1,
+                    "y" if i == 11 => f32::NAN,
+                    "y" => 0.11 + ((i * 7) % 13) as f32 * 0.055,
+                    "ex_lo" => 0.03,
+                    "ex_hi" => 0.06,
+                    "ey_lo" => 0.045,
+                    "ey_hi" => 0.025,
+                    "index" => 0.0,
+                    _ => unreachable!(),
+                })
+                .collect();
+            (id, data)
+        })
+        .collect();
     let mut failures = Vec::new();
     for samples in [1, 4] {
         for (mode, style) in styles().into_iter().enumerate() {
@@ -1191,14 +1178,17 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                         series.render_type = if mode == 2 {
                             DataRenderType::Xy(crate::data_config::XySeries {
                                 scatter: Some(scatter(color)),
-                                line: Some(DataLineStyleConfig {
-                                    line_color: color,
-                                    line_width: 2.5,
-                                    line_style: LineStylePreset::Solid,
-                                    fill: None,
-                                    fill_color: None,
-                                    interpolation: crate::data_config::LineInterpolation::Linear,
-                                }),
+                                line: Some(
+                                    DataLineStyleConfig::new()
+                                        .with_line_color(color)
+                                        .with_line_width(2.5)
+                                        .with_line_style(LineStylePreset::Solid)
+                                        .with_fill(None)
+                                        .with_fill_color(None)
+                                        .with_interpolation(
+                                            crate::data_config::LineInterpolation::Linear,
+                                        ),
+                                ),
                                 errors: None,
                                 stem: None,
                             })
@@ -1256,7 +1246,7 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                     let range_sources: Vec<_> = fixture
                         .iter()
                         .map(|(_, column)| RangeOnly {
-                            values: &column.data,
+                            values: &column,
                             calls: Cell::new(0),
                             largest: Cell::new(0),
                             last_start: Cell::new(0),
@@ -1365,7 +1355,7 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
                 ("ry", vec![0.2, 0.8]),
                 ("rz", vec![0.6]),
             ] {
-                r.add_column(id, &crate::Column { data }).unwrap();
+                r.add_column(id, &data).unwrap();
             }
             let mut config = test_config(style);
             config.colorbar = Some(crate::default::default_colorbar_options());
@@ -1387,14 +1377,13 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
                 };
                 let contour = ContourConfig {
                     levels: vec![0.5],
-                    line: DataLineStyleConfig {
-                        line_color: Color::BLACK,
-                        line_width: 2.0,
-                        line_style: LineStylePreset::Solid,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: crate::data_config::LineInterpolation::Linear,
-                    },
+                    line: DataLineStyleConfig::new()
+                        .with_line_color(Color::BLACK)
+                        .with_line_width(2.0)
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
                     per_level_color: None,
                     labels: None,
                 };
@@ -1450,6 +1439,7 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
                     | DataRenderType::MonotonicLine(_)
                     | DataRenderType::Streamlines(_)
                     | DataRenderType::Vector(_) => {}
+                    _ => {}
                 }
                 let resident_id = r.register_chart(config.clone(), vec![resident]).unwrap();
                 let stream_id = r.register_chart(config.clone(), vec![stream]).unwrap();
@@ -1517,14 +1507,15 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
                     point.point_style_overrides = None;
                     point
                 }),
-                line: Some(DataLineStyleConfig {
-                    line_color: Color::BLACK,
-                    line_width: 2.0,
-                    line_style: dash,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: crate::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    DataLineStyleConfig::new()
+                        .with_line_color(Color::BLACK)
+                        .with_line_width(2.0)
+                        .with_line_style(dash)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             });

@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_gpu::BlockOn as _;
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
 fn setup() -> (
@@ -11,8 +11,8 @@ fn setup() -> (
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    crate::Column<f32>,
-    crate::Column<f32>,
+    Vec<f32>,
+    Vec<f32>,
 ) {
     let (device, queue) = data_render::shared_device().expect("stream replay test requires GPU");
     let mut renderer = Renderer::try_new(
@@ -38,7 +38,7 @@ fn setup() -> (
                 .into_iter()
                 .map(|(id, values)| crate::StreamColumn {
                     id: id.into(),
-                    len: values.data.len() as u64,
+                    len: values.len() as u64,
                     revision: 7,
                     encoding: crate::StreamEncoding::ScalarF32,
                     replay: crate::StreamReplay::RandomAccess,
@@ -66,14 +66,15 @@ fn setup() -> (
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_color: Color::new(0.2, 0.6, 0.8, 0.45),
-                line_width: 2.0,
-                line_style: LineStylePreset::Solid,
-                fill: None,
-                fill_color: None,
-                interpolation: crate::data_config::LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_color(Color::new(0.2, 0.6, 0.8, 0.45))
+                    .with_line_width(2.0)
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -142,12 +143,7 @@ fn setup() -> (
     (renderer, id, view, chart, series, x, y)
 }
 
-fn pump(
-    renderer: &mut Renderer,
-    operation: StreamingOperation,
-    x: &crate::Column<f32>,
-    y: &crate::Column<f32>,
-) {
+fn pump(renderer: &mut Renderer, operation: StreamingOperation, x: &Vec<f32>, y: &Vec<f32>) {
     loop {
         match renderer.request_stream_operation_ranges(operation).unwrap() {
             crate::AutoStreamingRangeRequest::Ready { ranges, .. } => {
@@ -156,7 +152,7 @@ fn pump(
                     .map(|range| {
                         let source = if range.id == "x" { x } else { y };
                         column(
-                            source.data[range.offset as usize..(range.offset + range.len) as usize]
+                            source[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
                         )
                     })
@@ -311,7 +307,7 @@ fn streamed_operations_reject_stale_supply_cancel_idempotently_and_keep_display(
         .iter()
         .map(|range| {
             column(
-                (if range.id == "x" { &x } else { &y }).data
+                (if range.id == "x" { &x } else { &y })
                     [range.offset as usize..(range.offset + range.len) as usize]
                     .to_vec(),
             )
@@ -494,7 +490,7 @@ const WIDE_ROWS: usize = 24;
 /// The streamed columns of `wide_stream`: `x`, `y`, the four error columns,
 /// the marker and error bar style indices `ps` / `es`, and `far`, whose
 /// values all lie above the visible range.
-fn wide_values() -> Vec<(&'static str, crate::Column<f32>)> {
+fn wide_values() -> Vec<(&'static str, Vec<f32>)> {
     let n = WIDE_ROWS;
     let ramp = |f: &dyn Fn(usize) -> f32| column((0..n).map(f).collect());
     vec![
@@ -520,25 +516,20 @@ fn styled_scatter(id: &str, x: &str, y: &str) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::new(0.1, 0.1, 0.6, 0.8),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 6.0,
-                point_style_index_column: Some("ps".into()),
-                point_style_table: Some(vec![
-                    DataScatterPointStyleConfig {
-                        point_size: Some(4.0),
-                        ..Default::default()
-                    },
-                    DataScatterPointStyleConfig {
-                        point_size: Some(8.0),
-                        ..Default::default()
-                    },
-                ]),
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::new(0.1, 0.1, 0.6, 0.8))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(6.0)
+                    .with_point_style_index_column(Some("ps".into()))
+                    .with_point_style_table(Some(vec![
+                        DataScatterPointStyleConfig::new().with_point_size(Some(4.0)),
+                        DataScatterPointStyleConfig::new().with_point_size(Some(8.0)),
+                    ]))
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -557,14 +548,15 @@ fn wide_line(id: &str, y: &str) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_color: Color::new(0.2, 0.6, 0.2, 0.7),
-                line_width: 1.5,
-                line_style: LineStylePreset::Solid,
-                fill: None,
-                fill_color: None,
-                interpolation: crate::data_config::LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_color(Color::new(0.2, 0.6, 0.2, 0.7))
+                    .with_line_width(1.5)
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -605,21 +597,18 @@ fn seven_column_series(id: &str) -> SeriesConfig {
                     lower: "ey_lo".into(),
                     upper: "ey_hi".into(),
                 }),
-                style: DataErrorBarStyleConfig {
-                    error_bar_color: Color::new(0.6, 0.1, 0.1, 0.8),
-                    error_bar_width: 1.0,
-                    error_bar_cap_size: 3.0,
-                    cap_width: 1.0,
-                    error_bar_style_table: Some(vec![
+                style: DataErrorBarStyleConfig::new()
+                    .with_error_bar_color(Color::new(0.6, 0.1, 0.1, 0.8))
+                    .with_error_bar_width(1.0)
+                    .with_error_bar_cap_size(3.0)
+                    .with_cap_width(1.0)
+                    .with_error_bar_style_table(Some(vec![
                         Default::default(),
-                        crate::data_config::DataErrorBarPointStyleConfig {
-                            error_bar_width: Some(2.0),
-                            ..Default::default()
-                        },
-                    ]),
-                    error_bar_style_index_column: Some("es".into()),
-                    error_bar_style_overrides: None,
-                },
+                        crate::data_config::DataErrorBarPointStyleConfig::new()
+                            .with_error_bar_width(Some(2.0)),
+                    ]))
+                    .with_error_bar_style_index_column(Some("es".into()))
+                    .with_error_bar_style_overrides(None),
             }),
             stem: None,
         }),
@@ -631,12 +620,7 @@ fn seven_column_series(id: &str) -> SeriesConfig {
 /// with the packed view enabled, run to completion.
 fn wide_stream(
     series: Vec<SeriesConfig>,
-) -> (
-    Renderer,
-    ChartId,
-    ChartView,
-    Vec<(&'static str, crate::Column<f32>)>,
-) {
+) -> (Renderer, ChartId, ChartView, Vec<(&'static str, Vec<f32>)>) {
     let (device, queue) = data_render::shared_device().expect("stream test requires GPU");
     let mut renderer = Renderer::try_new(
         RendererDevice::new(device, queue).expect("figgy poll thread"),
@@ -651,7 +635,7 @@ fn wide_stream(
                 .iter()
                 .map(|(id, values)| crate::StreamColumn {
                     id: (*id).into(),
-                    len: values.data.len() as u64,
+                    len: values.len() as u64,
                     revision: 3,
                     encoding: crate::StreamEncoding::ScalarF32,
                     replay: crate::StreamReplay::RandomAccess,
@@ -710,7 +694,7 @@ fn request_wide_stream(renderer: &mut Renderer, id: ChartId, view: &mut ChartVie
 
 /// The step bindings of every `wide_values` column.
 fn wide_bindings<'a>(
-    values: &'a [(&'static str, crate::Column<f32>)],
+    values: &'a [(&'static str, Vec<f32>)],
 ) -> Vec<crate::StreamSourceBinding<'a>> {
     values
         .iter()
@@ -727,7 +711,7 @@ fn finish_wide_stream(
     renderer: &mut Renderer,
     id: ChartId,
     view: &mut ChartView,
-    values: &[(&'static str, crate::Column<f32>)],
+    values: &[(&'static str, Vec<f32>)],
 ) {
     let bindings = wide_bindings(values);
     loop {
@@ -753,7 +737,7 @@ fn finish_wide_stream(
 fn pump_wide(
     renderer: &mut Renderer,
     operation: StreamingOperation,
-    values: &[(&'static str, crate::Column<f32>)],
+    values: &[(&'static str, Vec<f32>)],
 ) {
     loop {
         match renderer.request_stream_operation_ranges(operation).unwrap() {
@@ -763,7 +747,7 @@ fn pump_wide(
                     .map(|range| {
                         let (_, source) = values.iter().find(|(id, _)| *id == range.id).unwrap();
                         column(
-                            source.data[range.offset as usize..(range.offset + range.len) as usize]
+                            source[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
                         )
                     })
@@ -1065,8 +1049,7 @@ fn a_resident_handoff_snapshot_covers_every_series_column() {
                             let (_, source) =
                                 values.iter().find(|(id, _)| *id == range.id).unwrap();
                             column(
-                                source.data
-                                    [range.offset as usize..(range.offset + range.len) as usize]
+                                source[range.offset as usize..(range.offset + range.len) as usize]
                                     .to_vec(),
                             )
                         })
@@ -1221,8 +1204,7 @@ fn an_auto_stream_walks_its_own_snapshot_through_series_edits() {
                             let (_, source) =
                                 values.iter().find(|(id, _)| *id == range.id).unwrap();
                             column(
-                                source.data
-                                    [range.offset as usize..(range.offset + range.len) as usize]
+                                source[range.offset as usize..(range.offset + range.len) as usize]
                                     .to_vec(),
                             )
                         })

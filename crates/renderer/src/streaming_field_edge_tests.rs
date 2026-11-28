@@ -9,7 +9,7 @@ fn supply(
     let range = &ranges[0];
     let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
     let payload =
-        column(original.data[range.offset as usize..(range.offset + range.len) as usize].to_vec());
+        column(original[range.offset as usize..(range.offset + range.len) as usize].to_vec());
     let bindings = [crate::StreamRangeSourceBinding {
         id: &range.id,
         revision: range.revision,
@@ -155,13 +155,13 @@ fn heatmap_runtime_offscreen_draw_is_empty_but_fit_and_pick_remain_exact() {
 }
 
 struct PartialFailure {
-    values: crate::Column<f64>,
+    values: Vec<f64>,
     fail: std::cell::Cell<bool>,
 }
 
 impl crate::HiLoColumnSource for PartialFailure {
     fn len(&self) -> usize {
-        self.values.data.len()
+        self.values.len()
     }
     fn write_pairs(&self, _: &mut crate::ColumnPairWriter<'_>) {
         panic!("full-column writer forbidden");
@@ -215,7 +215,7 @@ fn heatmap_runtime_fit_and_pick_writer_failure_retire_before_tight_budget_retry(
         let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
         let source = PartialFailure {
             values: column(
-                original.data[range.offset as usize..(range.offset + range.len) as usize].to_vec(),
+                original[range.offset as usize..(range.offset + range.len) as usize].to_vec(),
             ),
             fail: std::cell::Cell::new(true),
         };

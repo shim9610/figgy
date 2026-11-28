@@ -185,6 +185,7 @@ impl JsErrorSource for renderer::theme::ThemeError {
             ThemeError::WrongKind { .. } => "theme_wrong_kind",
             ThemeError::UnsupportedDrawStyle { .. } => "theme_draw_style",
             ThemeError::SubplotIndex(_) => "subplot_index",
+            _ => "theme_error",
         }
         .into()
     }
@@ -288,6 +289,7 @@ pub(crate) fn theme_error(error: renderer::theme::ThemeError) -> JsValue {
             [("series_id", JsValue::from_str(series_id))],
         ),
         ThemeError::SubplotIndex(index) => subplot_index_error(*index),
+        _ => coded_error(&error.to_string(), "theme_error", []),
     }
 }
 

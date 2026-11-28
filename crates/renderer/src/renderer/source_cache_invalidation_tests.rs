@@ -38,16 +38,17 @@ fn bounded_source_cache_updates_styled_and_dashed_first_frame_without_source_rea
                         unreachable!()
                     };
                     s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                        scatter: Some(DataScatterStyleConfig {
-                            point_color: Color::BLACK,
-                            point_shape: ScatterShape::CircleFilled,
-                            point_size: 8.0,
-                            point_style_index_column: None,
-                            point_style_table: None,
-                            point_style_overrides: None,
-                            point_color_map: None,
-                            point_size_map: None,
-                        }),
+                        scatter: Some(
+                            DataScatterStyleConfig::new()
+                                .with_point_color(Color::BLACK)
+                                .with_point_shape(ScatterShape::CircleFilled)
+                                .with_point_size(8.0)
+                                .with_point_style_index_column(None)
+                                .with_point_style_table(None)
+                                .with_point_style_overrides(None)
+                                .with_point_color_map(None)
+                                .with_point_size_map(None),
+                        ),
                         line: Some(line),
                         errors: None,
                         stem: None,
@@ -56,16 +57,17 @@ fn bounded_source_cache_updates_styled_and_dashed_first_frame_without_source_rea
                 "milkyway points" => {
                     c.draw_style = DrawStyle::Milkyway(Default::default());
                     s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                        scatter: Some(DataScatterStyleConfig {
-                            point_color: Color::new(1.0, 0.0, 0.0, 1.0),
-                            point_shape: ScatterShape::CircleFilled,
-                            point_size: 8.0,
-                            point_style_index_column: None,
-                            point_style_table: None,
-                            point_style_overrides: None,
-                            point_color_map: None,
-                            point_size_map: None,
-                        }),
+                        scatter: Some(
+                            DataScatterStyleConfig::new()
+                                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                                .with_point_shape(ScatterShape::CircleFilled)
+                                .with_point_size(8.0)
+                                .with_point_style_index_column(None)
+                                .with_point_style_table(None)
+                                .with_point_style_overrides(None)
+                                .with_point_color_map(None)
+                                .with_point_size_map(None),
+                        ),
                         line: None,
                         errors: None,
                         stem: None,
@@ -153,7 +155,7 @@ fn bounded_source_cache_rejects_new_data_aba_and_series_changes() {
                 revision = 2;
                 r.replace_streamed_columns(vec![source("x", 2), source("a", 2)])
                     .unwrap();
-                for v in &mut y.data {
+                for v in &mut y {
                     *v = 1.0 - *v;
                 }
             }
@@ -161,7 +163,7 @@ fn bounded_source_cache_rejects_new_data_aba_and_series_changes() {
                 r.remove_column("a").unwrap();
                 r.register_streamed_columns(vec![source("a", 1)]).unwrap();
                 r.set_chart_series(id, vec![s.clone()]).unwrap();
-                for v in &mut y.data {
+                for v in &mut y {
                     *v = 1.0 - *v;
                 }
             }
@@ -327,20 +329,18 @@ fn bounded_source_cache_resizes_physical_target_and_dpr_preserving_arc_boundarie
         .lock()
         .unwrap();
     let rows = 519;
-    let x = crate::Column {
-        data: (0..rows).map(|i| i as f32 / (rows - 1) as f32).collect(),
-    };
-    let y = crate::Column {
-        data: (0..rows)
-            .map(|i| {
-                if i == 255 {
-                    f32::NAN
-                } else {
-                    0.5 + (i as f32 * 0.031).sin() * 0.37
-                }
-            })
-            .collect(),
-    };
+    let x = (0..rows)
+        .map(|i| i as f32 / (rows - 1) as f32)
+        .collect::<Vec<f32>>();
+    let y = (0..rows)
+        .map(|i| {
+            if i == 255 {
+                f32::NAN
+            } else {
+                0.5 + (i as f32 * 0.031).sin() * 0.37
+            }
+        })
+        .collect::<Vec<f32>>();
     let bindings = [
         crate::StreamSourceBinding {
             id: "x",

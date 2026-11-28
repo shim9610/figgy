@@ -1972,7 +1972,7 @@ fn render_panels(doc: &Config) -> Vec<(LayerRef, Config)> {
         panel.overlays.clear();
         panel.subplots.clear();
         panel.line_offsets = None;
-        panel.active_layer = LayerRef::Base;
+        panel.set_active_layer(LayerRef::Base);
         vec![(LayerRef::Base, panel)]
     };
     if doc.overlays.is_empty() && doc.subplots.is_empty() && !doc.has_offset_members() {

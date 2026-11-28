@@ -934,14 +934,8 @@ mod tests {
         let bytes: usize = columns.iter().map(|(_, v)| v.len() * 8 + 1024).sum();
         let mut pool = ColumnPool::new(ctx(), bytes as u64).unwrap();
         for (id, values) in columns {
-            pool.add_column(
-                (*id).into(),
-                &crate::data::Column {
-                    data: values.clone(),
-                },
-                ctx(),
-            )
-            .unwrap();
+            pool.add_column((*id).into(), &values.clone(), ctx())
+                .unwrap();
         }
         pool
     }

@@ -12,8 +12,8 @@ use model::color::Color;
 use model::feynman::{
     FeynmanHit, FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole,
 };
+use model::internal::sink::{Border, PathSegment, PlacedText, Sink, Slot, StrokeStyle};
 use model::layout::{BreakMap, RectF};
-use model::sink::{Border, PathSegment, PlacedText, Sink, Slot, StrokeStyle};
 use model::text::{MeasureText, RichText, TextExtents};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

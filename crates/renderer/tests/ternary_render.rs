@@ -88,27 +88,25 @@ fn dressed_config() -> Config {
 }
 
 fn marker_style(size: f32) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: RED,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: size,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(RED)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(size)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn line_style(width: f32, dash: LineStylePreset) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: dash,
-        line_color: RED,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(dash)
+        .with_line_color(RED)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn ternary(

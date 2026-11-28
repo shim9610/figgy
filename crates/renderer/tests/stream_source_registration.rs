@@ -5,9 +5,8 @@ mod test_gpu;
 
 use renderer::default::default_config;
 use renderer::{
-    Column, DataRenderType, DataScatterStyleConfig, FiggyError, LogicalColumn, Renderer,
-    RendererDevice, SeriesConfig, StreamBounds, StreamColumn, StreamEncoding, StreamReplay,
-    StreamStatistics,
+    DataRenderType, DataScatterStyleConfig, FiggyError, LogicalColumn, Renderer, RendererDevice,
+    SeriesConfig, StreamBounds, StreamColumn, StreamEncoding, StreamReplay, StreamStatistics,
 };
 
 fn renderer() -> Renderer {
@@ -62,16 +61,17 @@ fn series(id: &str, x: &str, y: &str) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: renderer::Color::new(0.1, 0.2, 0.8, 1.0),
-                point_shape: renderer::ScatterShape::CircleFilled,
-                point_size: 3.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(renderer::Color::new(0.1, 0.2, 0.8, 1.0))
+                    .with_point_shape(renderer::ScatterShape::CircleFilled)
+                    .with_point_size(3.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -158,9 +158,7 @@ fn batches_reject_invalid_late_members_without_partial_publication() {
 #[test]
 fn resident_and_streamed_ids_cannot_shadow_each_other() {
     let mut renderer = renderer();
-    let values = Column {
-        data: vec![1.0f32, 2.0],
-    };
+    let values = vec![1.0f32, 2.0];
     renderer.add_column("resident", &values).unwrap();
     renderer
         .register_streamed_columns(vec![source("stream", 200)])

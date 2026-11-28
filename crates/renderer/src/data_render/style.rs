@@ -100,7 +100,7 @@ impl PrimitiveStyle {
     /// width (unscaled) and `dash_len` the bin's global index, the key the
     /// mapped entry resolves the bin's overrides by.
     pub fn from_bar(bar: &crate::data_config::DataBarStyleConfig, scale: f32) -> Self {
-        let crate::data_config::DataBarStyleConfig {
+        let model::internal::fields::DataBarStyleConfigFields {
             fill_color,
             border_color,
             border_width,
@@ -111,7 +111,7 @@ impl PrimitiveStyle {
             // Per-bin overrides go to the bar style map, which the mapped
             // draw and selection entries resolve on the GPU.
             bar_style_overrides: _,
-        } = bar;
+        } = model::internal::fields::data_bar_style_config(bar);
         let premul = |c: Color| {
             let a = c.a.clamp(0.0, 1.0);
             [c.r * a, c.g * a, c.b * a, a]
@@ -248,6 +248,8 @@ pub fn shape_id(shape: &ScatterShape) -> u32 {
         ScatterShape::HexagonFilled => 23,
         ScatterShape::OctagonFilled => 24,
         ScatterShape::StarFilled => 25,
+        // A shape this renderer does not know draws as a circle.
+        _ => 0,
     }
 }
 

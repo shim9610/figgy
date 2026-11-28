@@ -18,7 +18,6 @@ use harness::to8;
 use test_gpu::shared_device;
 
 use renderer::config::AxisScale;
-use renderer::data::Column;
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, LineInterpolation, Shading,
 };
@@ -99,14 +98,13 @@ fn chart(bar: Option<ColorBarOptions>) -> Chart {
 }
 
 fn line(color: Color, width: f32) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: color,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(color)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn fill(shading: Shading, mode: FillMode) -> FieldFillConfig {
@@ -155,27 +153,14 @@ fn field(x: f64, y: f64) -> f64 {
 }
 
 fn square(renderer: &mut Renderer, xs: [f64; 4], values: Vec<f64>) {
-    renderer
-        .upsert_column("mx", &Column { data: xs.to_vec() })
-        .unwrap();
-    renderer
-        .upsert_column(
-            "my",
-            &Column {
-                data: SQUARE_Y.to_vec(),
-            },
-        )
-        .unwrap();
-    renderer
-        .upsert_column("mv", &Column { data: values })
-        .unwrap();
+    renderer.upsert_column("mx", &xs.to_vec()).unwrap();
+    renderer.upsert_column("my", &SQUARE_Y.to_vec()).unwrap();
+    renderer.upsert_column("mv", &values).unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: SQUARE_TRIANGLES.to_vec(),
-                },
+                indices: &SQUARE_TRIANGLES.to_vec(),
             },
         )
         .unwrap();
@@ -548,14 +533,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
         )
         .unwrap();
     // A shorter value column leaves vertex 3 without a value.
-    renderer
-        .upsert_column(
-            "mv",
-            &Column {
-                data: vec![0.0, 1.0, 2.0],
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mv", &vec![0.0, 1.0, 2.0]).unwrap();
     let why = reason(renderer.register_chart(
         chart(Some(bar.clone())).config().clone(),
         vec![mesh_series(
@@ -569,9 +547,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
         "{why}"
     );
     // One face value for two triangles.
-    renderer
-        .upsert_column("mv", &Column { data: vec![1.0] })
-        .unwrap();
+    renderer.upsert_column("mv", &vec![1.0]).unwrap();
     let why = reason(renderer.register_chart(
         chart(Some(bar.clone())).config().clone(),
         vec![mesh_series(
@@ -591,14 +567,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
         ),
         "{why}"
     );
-    renderer
-        .upsert_column(
-            "mv",
-            &Column {
-                data: vertex_field(),
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mv", &vertex_field()).unwrap();
     let why = reason(renderer.register_chart(
         chart(None).config().clone(),
         vec![mesh_series(
@@ -627,14 +596,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
     renderer
         .register_chart(three_d.clone(), vec![lifted.clone()])
         .unwrap();
-    renderer
-        .upsert_column(
-            "mh",
-            &Column {
-                data: vec![0.0, 1.0, 2.0],
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mh", &vec![0.0, 1.0, 2.0]).unwrap();
     lifted.z_column = Some("mh".into());
     let why = reason(renderer.register_chart(three_d, vec![lifted]));
     assert!(
@@ -665,14 +627,7 @@ fn a_shortened_vertex_column_truncates_and_reports() {
     let info = renderer.series_draw_info(id, "mesh").unwrap();
     assert_eq!(info.drawn_count, 2);
     assert!(!info.truncated);
-    renderer
-        .upsert_column(
-            "mx",
-            &Column {
-                data: vec![0.0, 2.0, 2.0],
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mx", &vec![0.0, 2.0, 2.0]).unwrap();
     let info = renderer.series_draw_info(id, "mesh").unwrap();
     assert!(info.truncated, "vertex 3 has no x any more");
     let img = export(&mut renderer, &chart, &series, 1.0);
@@ -696,36 +651,19 @@ fn log_axes_place_the_vertices() {
         return;
     };
     renderer
-        .upsert_column(
-            "mx",
-            &Column {
-                data: vec![1.0, 100.0, 100.0, 1.0],
-            },
-        )
+        .upsert_column("mx", &vec![1.0, 100.0, 100.0, 1.0])
         .unwrap();
     renderer
-        .upsert_column(
-            "my",
-            &Column {
-                data: vec![1.0, 1.0, 100.0, 100.0],
-            },
-        )
+        .upsert_column("my", &vec![1.0, 1.0, 100.0, 100.0])
         .unwrap();
     renderer
-        .upsert_column(
-            "mv",
-            &Column {
-                data: vec![1.0, 1.0, 1.0, 5.0],
-            },
-        )
+        .upsert_column("mv", &vec![1.0, 1.0, 1.0, 5.0])
         .unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: SQUARE_TRIANGLES.to_vec(),
-                },
+                indices: &SQUARE_TRIANGLES.to_vec(),
             },
         )
         .unwrap();
@@ -797,16 +735,11 @@ fn a_million_triangles_draw_to_the_last() {
     }
     let triangles = indices.len() / 3;
     assert!(triangles > 1_000_000, "{triangles}");
-    renderer.upsert_column("mx", &Column { data: xs }).unwrap();
-    renderer.upsert_column("my", &Column { data: ys }).unwrap();
-    renderer.upsert_column("mv", &Column { data: vs }).unwrap();
+    renderer.upsert_column("mx", &xs).unwrap();
+    renderer.upsert_column("my", &ys).unwrap();
+    renderer.upsert_column("mv", &vs).unwrap();
     renderer
-        .upsert_triangles(
-            "tris",
-            &TriangleSource {
-                indices: &Column { data: indices },
-            },
-        )
+        .upsert_triangles("tris", &TriangleSource { indices: &indices })
         .unwrap();
     let bar = colorbar(0.0, 6.0);
     let chart = chart(Some(bar.clone()));
@@ -905,12 +838,7 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         // A device that cannot hold the column refuses it at registration,
         // the one failure rule 10 allows.
         let error = renderer
-            .upsert_column(
-                "mx",
-                &Column {
-                    data: vec![0.0; vertices],
-                },
-            )
+            .upsert_column("mx", &vec![0.0; vertices])
             .expect_err("a column past the device's buffer limit is refused");
         println!("{vertices} vertices: refused on this device: {error}");
         return;
@@ -927,9 +855,9 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         vs[i] = field(x, y);
     }
     let start = std::time::Instant::now();
-    renderer.upsert_column("mx", &Column { data: xs }).unwrap();
-    renderer.upsert_column("my", &Column { data: ys }).unwrap();
-    renderer.upsert_column("mv", &Column { data: vs }).unwrap();
+    renderer.upsert_column("mx", &xs).unwrap();
+    renderer.upsert_column("my", &ys).unwrap();
+    renderer.upsert_column("mv", &vs).unwrap();
     // Triangle 0 names low vertices only (all at the same off-plot point,
     // so it paints nothing); triangle 1 is the high one.
     let high = [HIGH as u32 - 1, HIGH as u32, HIGH as u32 + 1];
@@ -937,9 +865,7 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0, 1, 2, high[0], high[1], high[2]],
-                },
+                indices: &vec![0, 1, 2, high[0], high[1], high[2]],
             },
         )
         .unwrap();
@@ -1030,16 +956,11 @@ fn a_broken_axis_shades_each_piece_and_leaves_the_gap_empty() {
         let (a, b, c, d) = (i, i + 1, i + 5, i + 4);
         indices.extend_from_slice(&[a, b, c, a, c, d]);
     }
-    renderer.upsert_column("mx", &Column { data: mx }).unwrap();
-    renderer.upsert_column("my", &Column { data: my }).unwrap();
-    renderer.upsert_column("mv", &Column { data: mv }).unwrap();
+    renderer.upsert_column("mx", &mx).unwrap();
+    renderer.upsert_column("my", &my).unwrap();
+    renderer.upsert_column("mv", &mv).unwrap();
     renderer
-        .upsert_triangles(
-            "tris",
-            &TriangleSource {
-                indices: &Column { data: indices },
-            },
-        )
+        .upsert_triangles("tris", &TriangleSource { indices: &indices })
         .unwrap();
     let bar = colorbar(0.0, 6.0);
     let series = [mesh_series(
@@ -1305,9 +1226,7 @@ fn hover_answers_the_triangle_its_nearest_vertex_and_the_stroke_over_it() {
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0u32, 1, 2, 0, 2, 3, 0, 1, 2],
-                },
+                indices: &vec![0u32, 1, 2, 0, 2, 3, 0, 1, 2],
             },
         )
         .unwrap();
@@ -1346,31 +1265,18 @@ fn triangles_and_strokes_pick_where_they_paint() {
     // The square, and a third triangle off to the right.
     let xs = vec![0.0, 2.0, 2.0, 0.0, 2.3, 2.9, 2.6];
     let ys = vec![0.0, 0.0, 2.0, 2.0, 0.2, 0.2, 1.7];
-    renderer
-        .upsert_column("mx", &Column { data: xs.clone() })
-        .unwrap();
-    renderer
-        .upsert_column("my", &Column { data: ys.clone() })
-        .unwrap();
+    renderer.upsert_column("mx", &xs.clone()).unwrap();
+    renderer.upsert_column("my", &ys.clone()).unwrap();
     let values: Vec<f64> = xs.iter().zip(&ys).map(|(x, y)| field(*x, *y)).collect();
+    renderer.upsert_column("mv", &values).unwrap();
     renderer
-        .upsert_column("mv", &Column { data: values })
-        .unwrap();
-    renderer
-        .upsert_column(
-            "mf",
-            &Column {
-                data: vec![1.0, 4.0, f64::NAN],
-            },
-        )
+        .upsert_column("mf", &vec![1.0, 4.0, f64::NAN])
         .unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0u32, 1, 2, 0, 2, 3, 4, 5, 6],
-                },
+                indices: &vec![0u32, 1, 2, 0, 2, 3, 4, 5, 6],
             },
         )
         .unwrap();

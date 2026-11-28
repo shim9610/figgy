@@ -173,16 +173,15 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
                 "edges",
                 "heights",
                 DataRenderType::Histogram(HistogramSeries {
-                    bar: DataBarStyleConfig {
-                        fill_color: Color::BLACK,
-                        border_color: Color::BLACK,
-                        border_width: 0.0,
-                        baseline: 0.0,
-                        gap_px: 0.0,
-                        width_ratio: 1.0,
-                        orientation: BarOrientation::Vertical,
-                        bar_style_overrides: None,
-                    },
+                    bar: DataBarStyleConfig::new()
+                        .with_fill_color(Color::BLACK)
+                        .with_border_color(Color::BLACK)
+                        .with_border_width(0.0)
+                        .with_baseline(0.0)
+                        .with_gap_px(0.0)
+                        .with_width_ratio(1.0)
+                        .with_orientation(BarOrientation::Vertical)
+                        .with_bar_style_overrides(None),
                 }),
             );
             chart

@@ -32,7 +32,7 @@ fn chart(r: &mut Renderer, links_first: bool) -> ChartId {
         ("end", vec![2.0, 8.0]),
     ] {
         if r.pool.handle_for(id).is_none() {
-            r.add_column(id, &crate::Column { data }).unwrap();
+            r.add_column(id, &data).unwrap();
         }
     }
     let mut config = crate::default::default_config();
@@ -44,12 +44,12 @@ fn chart(r: &mut Renderer, links_first: bool) -> ChartId {
     });
     config.legend.visible = false;
     config.chart_title.visible = false;
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction: CategoryBarDirection::Horizontal,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     config.bottom_x.min = -1.0;
     config.bottom_x.max = 9.0;
     config.left_y.min = -0.5;

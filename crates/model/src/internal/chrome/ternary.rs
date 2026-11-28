@@ -10,8 +10,9 @@
 
 use super::*;
 use crate::sink::{Sink, Slot, StrokeStyle};
+pub(crate) use crate::ternary::component_side;
+pub use crate::ternary::side_component;
 use crate::ternary::{TernaryGeometry, ternary_axis};
-pub use crate::ternary::{component_side, side_component};
 
 /// The fraction of the triangle value `value` of `axis` stands for.
 fn fraction(axis: &AxisOptions, value: f64) -> Option<f32> {
@@ -67,7 +68,7 @@ pub(crate) fn ternary_label_reach(
 /// value at each tick of its axis, from edge to edge (minor ticks first, so
 /// major lines paint over them). The x family takes the grid's x styles, y
 /// and c its y styles.
-pub fn emit_ternary_grid(
+pub(crate) fn emit_ternary_grid(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -157,7 +158,7 @@ pub fn emit_ternary_grid(
 
 /// The ternary chrome above the data: each edge with its ticks, then each
 /// edge's tick labels.
-pub fn emit_ternary_axes(
+pub(crate) fn emit_ternary_axes(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -174,7 +175,7 @@ pub fn emit_ternary_axes(
 /// Edge `k` and its ticks (`Element::Axis` of its side): the edge moved out
 /// by the axis' `line_offset` along its outward normal, the ticks along the
 /// normal (outside, inside or both).
-pub fn emit_ternary_axis_strokes(
+pub(crate) fn emit_ternary_axis_strokes(
     config: &Config,
     da: &DataArea,
     k: usize,
@@ -207,7 +208,7 @@ pub fn emit_ternary_axis_strokes(
 /// outside the tick ends along the edge's outward normal, upright, moved by
 /// the label offsets read along the edge (`label_offset_x`) and along the
 /// normal (`label_offset_y`).
-pub fn emit_ternary_labels(
+pub(crate) fn emit_ternary_labels(
     config: &Config,
     da: &DataArea,
     k: usize,

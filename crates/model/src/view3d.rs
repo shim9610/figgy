@@ -26,24 +26,24 @@ use crate::material::Material;
 use crate::{Color, ColumnId};
 
 /// Degrees of camera turn per pixel of a data-area drag on a 3D chart.
-pub const ORBIT_DEGREES_PER_PX: f64 = 0.5;
+pub(crate) const ORBIT_DEGREES_PER_PX: f64 = 0.5;
 
 /// The eye distance the box is fitted at, in half-diagonals of the box:
 /// [`View3d::distance`] above it shrinks the box. A distance below it
 /// never enlarges the box past the fit, so the box axes' ticks, labels
 /// and titles stay inside the chart area; in perspective it still
 /// foreshortens more.
-pub const REFERENCE_DISTANCE: f64 = 3.0;
+pub(crate) const REFERENCE_DISTANCE: f64 = 3.0;
 
 /// The allowed eye distances, in half-diagonals of the box.
-pub const DISTANCE_RANGE: std::ops::RangeInclusive<f64> = 1.2..=100.0;
+pub(crate) const DISTANCE_RANGE: std::ops::RangeInclusive<f64> = 1.2..=100.0;
 
 /// The allowed relative box lengths.
-pub const BOX_ASPECT_RANGE: std::ops::RangeInclusive<f64> = 0.05..=20.0;
+pub(crate) const BOX_ASPECT_RANGE: std::ops::RangeInclusive<f64> = 0.05..=20.0;
 
 /// The box's relative x : y : z lengths when [`View3d::box_aspect`] is
 /// `None`.
-pub const DEFAULT_BOX_ASPECT: [f64; 3] = [1.0, 1.0, 0.75];
+pub(crate) const DEFAULT_BOX_ASPECT: [f64; 3] = [1.0, 1.0, 0.75];
 
 /// How the box is projected onto the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +53,7 @@ pub enum Projection3d {
     Orthographic,
     /// A pinhole at [`View3d::distance`]: nearer parts are larger, and a
     /// shorter distance foreshortens more. The box is fitted to the data
-    /// area at [`REFERENCE_DISTANCE`], or at the distance itself when it is
+    /// area at `REFERENCE_DISTANCE`, or at the distance itself when it is
     /// shorter, so the distance alone sets the perspective.
     Perspective,
 }
@@ -70,15 +70,15 @@ pub struct View3d {
     /// The camera's height above the floor plane, in degrees, `-90..=90`.
     pub elevation_degrees: f64,
     /// The eye distance in half-diagonals of the box,
-    /// [`DISTANCE_RANGE`]; [`REFERENCE_DISTANCE`] (the default) fits the
+    /// `DISTANCE_RANGE`; `REFERENCE_DISTANCE` (the default) fits the
     /// box in the data area. A larger distance shrinks the box; a smaller
     /// one keeps the fitted size (an orthographic view looks as at the
     /// reference distance, a perspective one foreshortens more), so the
     /// box axes never leave the chart area.
     pub distance: f64,
     pub projection: Projection3d,
-    /// The relative x : y : z box lengths, each in [`BOX_ASPECT_RANGE`].
-    /// `None` (the default, omitted from JSON) is [`DEFAULT_BOX_ASPECT`].
+    /// The relative x : y : z box lengths, each in `BOX_ASPECT_RANGE`.
+    /// `None` (the default, omitted from JSON) is `DEFAULT_BOX_ASPECT`.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -253,7 +253,13 @@ impl View3d {
     }
 
     /// Validate the camera's values.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("view_3d", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.azimuth_degrees.is_finite() {
             return Err(crate::RuleKind::View3dAzimuthNotFinite);
         }
@@ -350,7 +356,7 @@ pub use crate::ternary::ternary_axis as box_axis;
 impl Config {
     /// The camera matrix of this 3D chart, when it is one and has a data
     /// area: box coordinates to chart pixels and depth. The box is fitted
-    /// at [`REFERENCE_DISTANCE`] so its eight corners sit inside the data
+    /// at `REFERENCE_DISTANCE` so its eight corners sit inside the data
     /// area less a band for the axes' ticks, labels and titles, centred; a
     /// longer camera distance then zooms out. A shorter one is fitted at
     /// that distance itself: it never enlarges the box into the band,
@@ -516,9 +522,9 @@ impl Config {
     }
 
     /// Zoom the camera of a 3D chart: the eye distance is divided by
-    /// `factor` and clamped to [`DISTANCE_RANGE`]. Returns whether it
+    /// `factor` and clamped to `DISTANCE_RANGE`. Returns whether it
     /// changed. Zooming out shrinks the box; zooming in below
-    /// [`REFERENCE_DISTANCE`] keeps it at its fitted size (a perspective
+    /// `REFERENCE_DISTANCE` keeps it at its fitted size (a perspective
     /// view foreshortens more), so the box axes stay on the chart.
     pub fn zoom_view(&mut self, factor: f64) -> bool {
         let Some(view) = self.view_3d_mut() else {
@@ -534,11 +540,17 @@ impl Config {
     }
 
     /// Validate `view_3d` against the axes it reads; `None` always passes.
-    pub fn validate_view_3d(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_view_3d(&self) -> Result<(), crate::ConfigError> {
+        self.validate_view_3d_rule()
+            .map_err(|kind| crate::ConfigError::chart("view_3d", kind))
+    }
+
+    /// The rule behind [`Self::validate_view_3d`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_view_3d_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(view) = self.view_3d() else {
             return Ok(());
         };
-        view.validate()?;
+        view.validate_rule()?;
         for k in 0..3 {
             let axis = box_axis(self, k);
             if axis.categories.is_some() {
@@ -599,7 +611,10 @@ impl Config {
     /// labels, and a 3D line is linear without an area fill. A heatmap's
     /// `surface` style and a series' `z_column` on a flat chart are kept
     /// and unused, so a chart switches between 2D and 3D by its view alone.
-    pub fn validate_view3d_series(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_view3d_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             let (surface, matrix, fill, contour) = match &item.render_type {
                 DataRenderType::Xy(crate::data_config::XySeries { stem: Some(_), .. })
@@ -897,11 +912,11 @@ mod tests {
 
     #[test]
     fn validation_names_each_rejection() {
-        assert_eq!(chart().validate_view_3d(), Ok(()));
+        assert_eq!(chart().validate_view_3d_rule(), Ok(()));
         let reject = |edit: &dyn Fn(&mut Config)| {
             let mut config = chart();
             edit(&mut config);
-            config.validate_view_3d().unwrap_err()
+            config.validate_view_3d_rule().unwrap_err()
         };
         assert!(matches!(
             reject(&|c| c.view_3d_mut().unwrap().elevation_degrees = 91.0),
@@ -940,7 +955,7 @@ mod tests {
         log.right_y.scale = AxisScale::Logarithmic;
         log.right_y.min = 1.0;
         assert_eq!(
-            log.validate_view_3d(),
+            log.validate_view_3d_rule(),
             Ok(()),
             "a logarithmic axis is drawn"
         );

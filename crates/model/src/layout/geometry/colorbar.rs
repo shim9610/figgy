@@ -5,7 +5,7 @@ use super::*;
 /// The colourbar and its strip rect when it is drawn: present, visible and
 /// not degenerate. The renderer draws the bar, its chrome and its title only
 /// then, and the strip, axis, label and title elements exist only then.
-pub fn visible_colorbar_rect(cfg: &Config) -> Option<(&ColorBarOptions, RectF)> {
+pub(crate) fn visible_colorbar_rect(cfg: &Config) -> Option<(&ColorBarOptions, RectF)> {
     let bar = cfg.colorbar.as_ref()?;
     if !bar.visible {
         return None;
@@ -35,7 +35,7 @@ pub(super) fn colorbar_title_gaps(axis: &AxisOptions) -> (f32, f32) {
 /// the same rectangle that the renderer paints and the hit map selects.
 ///
 /// `labels_reach` is how far past the strip's outer edge the tick labels
-/// reach ([`colorbar_labels_reach`](crate::chrome::colorbar_labels_reach),
+/// reach (`colorbar_labels_reach`,
 /// zero without labels). A title that the band's centre would put over the
 /// labels sits a small gap past them instead, as far as the band reaches
 /// (#259).

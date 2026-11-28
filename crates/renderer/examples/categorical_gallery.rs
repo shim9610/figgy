@@ -14,6 +14,7 @@ use renderer::{
     Chart, Color, ColumnSource, ExportOptions, ExportSource, LayerRef, Material, Renderer,
     categorical::*,
     config::Config,
+    legacy::*,
     theme::{ChartKind, Theme},
 };
 use std::path::Path;
@@ -105,13 +106,15 @@ fn main() -> Result {
 
 fn render(renderer: &mut Renderer, directory: &Path) -> Result {
     let document = ThemeFamily::Gallery.theme(ChartKind::CategoryBars);
-    let mut chart = CategoricalChart {
-        title: "Grouped · Matte".into(),
-        categories: ["A", "B", "C", "D"]
-            .into_iter()
-            .map(|x| Category::new(x, x))
-            .collect(),
-        series: vec![
+    let mut chart = CategoricalChart::new()
+        .with_title("Grouped · Matte".into())
+        .with_categories(
+            ["A", "B", "C", "D"]
+                .into_iter()
+                .map(|x| Category::new(x, x))
+                .collect(),
+        )
+        .with_series(vec![
             BarSeries::new(
                 "before",
                 "Before",
@@ -124,10 +127,8 @@ fn render(renderer: &mut Renderer, directory: &Path) -> Result {
                 [18., 24., 14., 21.].map(Some).into(),
                 Color::BLACK,
             ),
-        ],
-        value_title: "Value".into(),
-        ..Default::default()
-    };
+        ])
+        .with_value_title("Value".into());
     save(renderer, &chart, &document, directory, "grouped-matte")?;
     chart.title = "Horizontal · Satin".into();
     chart.direction = CategoryBarDirection::Horizontal;
@@ -154,13 +155,15 @@ fn render(renderer: &mut Renderer, directory: &Path) -> Result {
     satin.series.bars.material = Material::SatinMetal;
     satin.series.bars.gloss = 0.65;
     save(renderer, &chart, &satin, directory, "horizontal-satin")?;
-    chart = CategoricalChart {
-        title: "Stacked · Enamel".into(),
-        categories: ["A", "B", "C"]
-            .into_iter()
-            .map(|x| Category::new(x, x))
-            .collect(),
-        series: vec![
+    chart = CategoricalChart::new()
+        .with_title("Stacked · Enamel".into())
+        .with_categories(
+            ["A", "B", "C"]
+                .into_iter()
+                .map(|x| Category::new(x, x))
+                .collect(),
+        )
+        .with_series(vec![
             BarSeries::new(
                 "core",
                 "Core",
@@ -179,11 +182,9 @@ fn render(renderer: &mut Renderer, directory: &Path) -> Result {
                 [5., 6., 4.].map(Some).into(),
                 Color::BLACK,
             ),
-        ],
-        mode: CategoryBarMode::Stacked,
-        value_title: "Value".into(),
-        ..Default::default()
-    };
+        ])
+        .with_mode(CategoryBarMode::Stacked)
+        .with_value_title("Value".into());
     // The stacks' three parts: blue, teal and orange.
     let stack = vec![
         Color::from_rgb8(66, 133, 208),

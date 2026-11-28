@@ -23,9 +23,9 @@ pub use titles::*;
 pub const LABEL_GAP: f32 = 4.0;
 
 /// Width of the legend box border, stroked centred on the box edge.
-pub const LEGEND_BORDER_WIDTH: f32 = 1.0;
+pub(crate) const LEGEND_BORDER_WIDTH: f32 = 1.0;
 /// Inset between a legend box and its data-area corner, in pixels.
-pub const LEGEND_INSET: f32 = 6.0;
+pub(crate) const LEGEND_INSET: f32 = 6.0;
 
 /// Axis-line endpoints on pixel centers of the plot rectangle `plot`.
 /// Top/left use the first inside pixel; bottom/right use the last inside
@@ -34,7 +34,7 @@ pub const LEGEND_INSET: f32 = 6.0;
 /// half-pixel insets.
 ///
 /// `cross` is where the line crosses the perpendicular axis, as that axis'
-/// fraction ([`axis_cross`]): the line then runs through the pixel centre
+/// fraction (`axis_cross`): the line then runs through the pixel centre
 /// under that fraction, clamped between the two edge lines. `None` keeps it
 /// on its own edge.
 pub fn axis_anchor(side: Side, plot: &RectF, cross: Option<f32>) -> ((f32, f32), (f32, f32)) {
@@ -67,7 +67,7 @@ pub fn axis_anchor(side: Side, plot: &RectF, cross: Option<f32>) -> ((f32, f32),
 /// [`AxisOptions::cross_at`] on `left_y` for the top and bottom axes, on
 /// `bottom_x` for the left and right ones. `None` without a crossing, for a
 /// value with no position on that axis, and on a polar chart.
-pub fn axis_cross(config: &Config, side: &Side) -> Option<f32> {
+pub(crate) fn axis_cross(config: &Config, side: &Side) -> Option<f32> {
     if config.polar().is_some() {
         return None;
     }
@@ -89,7 +89,7 @@ pub fn axis_cross(config: &Config, side: &Side) -> Option<f32> {
 }
 
 /// Perpendicular screen translation for a detached axis.
-pub fn axis_offset(side: Side, line_offset: f32) -> (f32, f32) {
+pub(crate) fn axis_offset(side: Side, line_offset: f32) -> (f32, f32) {
     match side {
         Side::Left | Side::Right => (line_offset, 0.0),
         Side::Top | Side::Bottom => (0.0, line_offset),

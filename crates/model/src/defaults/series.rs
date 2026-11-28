@@ -335,3 +335,73 @@ pub(crate) fn image_shading() -> Shading {
 pub(crate) fn image_opacity() -> f32 {
     1.0
 }
+
+// Series styles a document always spells out (#265): no document omits
+// them, so these values exist for hosts (`new` and `Default`). Strokes take
+// the ink of the documented line default (black, 1 px); a bar fills with the
+// first colour of the balanced palette. A theme recolours them.
+
+/// Ink for the stroke-only host defaults below.
+const HOST_INK: Color = Color::BLACK;
+
+/// The host default of [`DataScatterStyleConfig`], for `DataScatterStyleConfig::new` and `Default`: a
+/// document always spells it out.
+pub(crate) fn data_scatter_style_config() -> DataScatterStyleConfig {
+    DataScatterStyleConfig {
+        point_color: HOST_INK,
+        point_shape: crate::data_config::ScatterShape::CircleFilled,
+        point_size: 6.0,
+        point_style_table: None,
+        point_style_index_column: None,
+        point_style_overrides: None,
+        point_color_map: None,
+        point_size_map: None,
+    }
+}
+
+/// The host default of [`DataErrorBarStyleConfig`], for `DataErrorBarStyleConfig::new` and `Default`: a
+/// document always spells it out.
+pub(crate) fn data_error_bar_style_config() -> DataErrorBarStyleConfig {
+    DataErrorBarStyleConfig {
+        error_bar_color: HOST_INK,
+        error_bar_width: 1.0,
+        error_bar_cap_size: 6.0,
+        cap_width: 1.0,
+        error_bar_style_table: None,
+        error_bar_style_index_column: None,
+        error_bar_style_overrides: None,
+    }
+}
+
+/// The host default of [`DataBarStyleConfig`], for `DataBarStyleConfig::new` and `Default`: a
+/// document always spells it out.
+pub(crate) fn data_bar_style_config() -> DataBarStyleConfig {
+    DataBarStyleConfig {
+        fill_color: crate::preset::ColorCycle::Balanced.color(0),
+        border_color: HOST_INK,
+        border_width: 1.0,
+        baseline: 0.0,
+        gap_px: 0.0,
+        width_ratio: 1.0,
+        orientation: crate::data_config::BarOrientation::Vertical,
+        bar_style_overrides: None,
+    }
+}
+
+/// The host default of [`VectorStyle`], for `VectorStyle::new` and `Default`: a
+/// document always spells it out.
+pub(crate) fn vector_style() -> VectorStyle {
+    VectorStyle {
+        color: HOST_INK,
+        width_px: 1.5,
+        scale: crate::defaults::vector_scale(),
+        pivot: crate::defaults::vector_pivot(),
+        head_length_px: 9.0,
+        head_width_px: 8.0,
+        min_length_px: 0.0,
+        color_map: None,
+        // A fit sizes the arrows to their spacing (#357): `|v|` pixels
+        // draws a unit field as specks.
+        auto_scale: true,
+    }
+}

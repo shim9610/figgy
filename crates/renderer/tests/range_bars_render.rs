@@ -149,12 +149,12 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -1155,8 +1155,8 @@ fn three_thousand_rows_draw_pick_and_highlight() {
     config.bottom_x.categories = None;
     config.bottom_x.min = -0.5;
     config.bottom_x.max = N as f64 - 0.5;
-    config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
-    config.bar_groups.as_mut().unwrap().group_width = 0.95;
+    config.bar_groups_mut().bar_gap = 0.0;
+    config.bar_groups_mut().group_width = 0.95;
     // Seven row colours cycle over every row: no row is left uncoloured.
     let mut bars = ranges("one", BLUE);
     *fields(&mut bars).1 = RangeColor::ByRow {
@@ -2533,7 +2533,7 @@ fn the_layout_stores_each_links_exit_toward_its_predecessors_end() {
     let config = chart.config();
     assert!(config.left_y.inverted && !config.left_y.line_visible);
     assert_eq!(config.left_y.category_bands, frame.left_y.category_bands);
-    assert_eq!(config.bar_groups, frame.bar_groups);
+    assert_eq!(config.bar_groups(), frame.bar_groups());
     assert_eq!(
         exits(&series),
         vec![None; 5],

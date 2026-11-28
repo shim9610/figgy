@@ -187,7 +187,7 @@ impl Renderer {
         validate_renderer_series(&(&self.pool, &self.streaming_sources), &config, &series)?;
         self.monotonic.refuse_envelope_readers(&series)?;
         self.require_resident_overlay_series(&config, &series)?;
-        config.set_active_layer(config.active_layer);
+        config.set_active_layer(config.active_layer());
         // Linked subplot axes are stored equal to their targets.
         config.sync_subplot_links(None);
         // The chart is created with its fitted values (#357): a new chart's
@@ -368,7 +368,7 @@ impl Renderer {
         self.require_resident_overlay_series(&config, &state.series)?;
         // The registry never holds a layer address past the overlay list: an
         // out-of-range `Overlay(i)` recovers to `Base` here, as the setter does.
-        config.set_active_layer(config.active_layer);
+        config.set_active_layer(config.active_layer());
         // A linked subplot axis edited in this call moves its whole link
         // group here, inside this one `&mut self` call: no frame can show one
         // member moved and another not.

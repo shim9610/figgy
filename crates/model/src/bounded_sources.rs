@@ -25,7 +25,7 @@
 //! The three document types are the readers for documents written before
 //! 0.13.
 
-use crate::boxplot::{BoxPlotChart, BoxPlotDirection, BoxSummary};
+use crate::box_plot::BoxPlotChart;
 use crate::categorical::CategoricalChart;
 use crate::color::Color;
 use crate::config::{
@@ -41,43 +41,44 @@ use crate::data_config::{
 use crate::decoration::DecorationId;
 use crate::format::{LabelFormat, PlainNumberFormat};
 use crate::layout::{ChartArea, DataArea, FitStrategy, LayoutError, Rect, RectF, Side, axis_mut};
+use crate::legacy::{BoxPlotDirection, BoxSummary, RadarGridShape};
 use crate::polar::{AngleUnit, GridShape, PolarInterpolation, PolarOptions};
-use crate::radar::{RadarChart, RadarGridShape};
+use crate::radar::RadarChart;
 use crate::text::RichText;
 
 /// The id of the column holding the category positions of a converted
 /// categorical chart.
-pub const CATEGORY_POSITIONS_COLUMN: &str = "categorical.positions";
+pub(crate) const CATEGORY_POSITIONS_COLUMN: &str = "categorical.positions";
 
 /// The id of the column holding the values of the converted series
 /// `series_id`.
-pub fn category_values_column(series_id: &str) -> ColumnId {
+pub(crate) fn category_values_column(series_id: &str) -> ColumnId {
     format!("categorical.values.{series_id}")
 }
 
 /// The id of the column holding the category positions of a converted box
 /// plot document.
-pub const BOX_PLOT_POSITIONS_COLUMN: &str = "boxplot.positions";
+pub(crate) const BOX_PLOT_POSITIONS_COLUMN: &str = "boxplot.positions";
 
 /// The id of the record holding the box statistics of the converted series
 /// `series_id`.
-pub fn box_plot_record(series_id: &str) -> ColumnId {
+pub(crate) fn box_plot_record(series_id: &str) -> ColumnId {
     format!("boxplot.record.{series_id}")
 }
 
 /// The id of the ragged column holding the outliers of the converted series
 /// `series_id`.
-pub fn box_plot_outliers(series_id: &str) -> ColumnId {
+pub(crate) fn box_plot_outliers(series_id: &str) -> ColumnId {
     format!("boxplot.outliers.{series_id}")
 }
 
 /// The id of the column holding the category indices of a converted radar
 /// document.
-pub const RADAR_POSITIONS_COLUMN: &str = "radar.positions";
+pub(crate) const RADAR_POSITIONS_COLUMN: &str = "radar.positions";
 
 /// The id of the column holding the values of the converted radar series
 /// `series_id`.
-pub fn radar_values_column(series_id: &str) -> ColumnId {
+pub(crate) fn radar_values_column(series_id: &str) -> ColumnId {
     format!("radar.values.{series_id}")
 }
 
@@ -773,7 +774,7 @@ impl Config {
     /// categories, `bar_groups` from `mode`, `direction`, `group_width` and
     /// `bar_gap`, and one [`DataRenderType::CategoryBars`] series per
     /// document series in document order, reading the shared
-    /// [`CATEGORY_POSITIONS_COLUMN`] and its own [`category_values_column`].
+    /// `CATEGORY_POSITIONS_COLUMN` and its own `category_values_column`.
     /// Each series takes its colour, its style (or the chart's), the chart's
     /// label settings, its overrides, and the label text [`format_labels`]
     /// writes from the document's values.
@@ -1217,9 +1218,9 @@ impl Config {
     /// chart drew them) holding the document's categories, a grouped
     /// `bar_groups` from `direction`, `group_width` and `box_gap`, and one
     /// [`DataRenderType::BoxPlot`] series per document series in document
-    /// order. Each reads the shared [`BOX_PLOT_POSITIONS_COLUMN`] as its
-    /// `x_column`, its own [`box_plot_record`] as its `y_column` and, when
-    /// any of its boxes has an outlier, its own [`box_plot_outliers`], and
+    /// order. Each reads the shared `BOX_PLOT_POSITIONS_COLUMN` as its
+    /// `x_column`, its own `box_plot_record` as its `y_column` and, when
+    /// any of its boxes has an outlier, its own `box_plot_outliers`, and
     /// takes its colour, its style (or the chart's), the chart's label
     /// settings, its overrides, and the label text
     /// [`format_box_plot_labels`] writes from the document's medians and
@@ -1445,8 +1446,8 @@ impl Config {
     /// (`bottom_x`) holds the document's categories, so category `i` sits
     /// at `i / n` of the turn, and one [`DataRenderType::Radar`] series per
     /// document series in document order, reading the shared
-    /// [`RADAR_POSITIONS_COLUMN`] (the category indices `0..n`) and its own
-    /// [`radar_values_column`]. Each series takes its colour, its style with
+    /// `RADAR_POSITIONS_COLUMN` (the category indices `0..n`) and its own
+    /// `radar_values_column`. Each series takes its colour, its style with
     /// every unset field read from the chart style
     /// ([`RadarSeriesStyle::resolved_from`](crate::data_config::RadarSeriesStyle::resolved_from)), the chart's label settings
     /// and the label text [`format_radar_labels`] writes from the document's
@@ -1877,11 +1878,12 @@ fn check_legacy_data_area<C>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::categorical::{BarSeries, CategoryBarMode, CategoryBarOverride, CategoryBarTarget};
+    use crate::categorical::{CategoryBarMode, CategoryBarOverride, CategoryBarTarget};
     use crate::config::Category;
     use crate::data_config::{CategoryBarLabelFormat, CategoryBarLabels, CategoryBarStyle};
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
+    use crate::legacy::BarSeries;
     use crate::{CategoricalChart, Material};
 
     /// The finite extent of an upload's values.
@@ -1936,7 +1938,7 @@ mod tests {
         assert_eq!(config.bottom_x.categories, None);
         // Top-down, as the legacy chart drew them.
         assert!(config.left_y.inverted);
-        assert_eq!(config.left_y.validate_categories(), Ok(()));
+        assert_eq!(config.left_y.validate_categories_rule(), Ok(()));
         assert_eq!(series[0].y_column, CATEGORY_POSITIONS_COLUMN);
         assert_eq!(series[0].x_column, category_values_column("s"));
         assert_eq!(config.validate_category_bars(&series), Ok(()));
@@ -2141,7 +2143,7 @@ mod tests {
             title: 80.0,
             ..DocumentTextSizes::CARTESIAN
         });
-        assert!(wrong.validate().is_err());
+        assert!(wrong.validate_rule().is_err());
     }
 
     #[cfg(feature = "serde")]
@@ -2348,12 +2350,13 @@ mod tests {
 #[cfg(test)]
 mod box_tests {
     use super::*;
-    use crate::boxplot::{
-        BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotSeries, BoxPlotStyle, BoxPlotTarget,
+    use crate::box_plot::{
+        BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget,
     };
     use crate::config::Category;
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
+    use crate::legacy::BoxPlotSeries;
     use crate::{BoxSeries, Material};
 
     fn summary(low: f64, q1: f64, med: f64, q3: f64, high: f64) -> BoxSummary {
@@ -2728,7 +2731,7 @@ mod radar_tests {
     use crate::data_config::{RadarLabels, RadarMarker, RadarPolygonSeries, RadarSeriesStyle};
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
-    use crate::radar::{RadarSeries, RadarTarget};
+    use crate::legacy::{RadarSeries, RadarTarget};
     use tests::extent;
 
     fn chart() -> RadarChart {
@@ -2770,8 +2773,8 @@ mod radar_tests {
         );
         assert_eq!(config.left_y.categories, None);
         assert!(config.polar().is_some());
-        assert_eq!(config.validate_polar(), Ok(()));
-        assert_eq!(config.bottom_x.validate_categories(), Ok(()));
+        assert_eq!(config.validate_polar_rule(), Ok(()));
+        assert_eq!(config.bottom_x.validate_categories_rule(), Ok(()));
         assert_eq!(config.validate_radar(&series), Ok(()));
         assert_eq!(series[0].x_column, RADAR_POSITIONS_COLUMN);
         assert_eq!(series[0].y_column, radar_values_column("a"));
@@ -3088,13 +3091,14 @@ mod radar_tests {
 #[cfg(test)]
 mod report_tests {
     use super::*;
-    use crate::boxplot::{BoxPlotOverride, BoxPlotSeries, BoxPlotTarget};
-    use crate::categorical::{BarSeries, CategoryBarOverride, CategoryBarTarget};
+    use crate::box_plot::{BoxPlotOverride, BoxPlotTarget};
+    use crate::categorical::{CategoryBarOverride, CategoryBarTarget};
     use crate::config::Category;
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
     use crate::layout::RectF;
-    use crate::radar::{RadarSeries, RadarTarget};
+    use crate::legacy::{BarSeries, BoxPlotSeries};
+    use crate::legacy::{RadarSeries, RadarTarget};
 
     fn offset(element: DecorationId, offset: [f32; 2]) -> DecorationOffset {
         DecorationOffset { element, offset }
@@ -3374,8 +3378,8 @@ mod report_tests {
 #[cfg(all(test, feature = "serde"))]
 mod json_number_tests {
     use super::*;
-    use crate::categorical::BarSeries;
-    use crate::radar::RadarSeries;
+    use crate::legacy::BarSeries;
+    use crate::legacy::RadarSeries;
 
     /// `count` finite `f64` values spread over every exponent, from a fixed
     /// xorshift sequence of bit patterns.

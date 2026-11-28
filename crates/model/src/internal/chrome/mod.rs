@@ -2,7 +2,7 @@
 //! ticks and labels, the colourbar's axis and labels, and the titles and
 //! legend through [`crate::select::emit_element`], placed into a
 //! [`Sink`] in the chart frame. Tick planning, formatting and label pruning
-//! live here, measured through [`MeasureText`]; a renderer paints what the
+//! live here, measured through [`MeasureText`](crate::MeasureText); a renderer paints what the
 //! sink receives, and selection, hit testing and drag containment read the
 //! same placement under any measure.
 //!
@@ -34,12 +34,13 @@ pub use tick_labels::*;
 mod tick_format;
 pub use tick_format::*;
 mod side_tag;
-pub use side_tag::*;
+pub(crate) use side_tag::*;
 mod box3d;
 pub(crate) use box3d::box_label_reach as box3d_label_reach;
 mod parallel;
 mod polar;
-pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray, polar_angle_label_ring};
+pub(crate) use polar::polar_angle_label_ring;
+pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray};
 pub(crate) use polar::{label_title_gap, polar_title_shift};
 mod ternary;
 pub(crate) use ternary::ternary_label_reach;
@@ -488,7 +489,7 @@ fn emit_edge_axis_strokes(
 ///
 /// A no-op when there is no colourbar or it is hidden — and `colorbar_parts`
 /// has then reserved no band for it, so there is nothing to leave blank.
-pub fn emit_colorbar(
+pub(crate) fn emit_colorbar(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -507,7 +508,7 @@ pub fn emit_colorbar(
 /// (`Element::ColorBarAxis`). Like a chart axis, the colourbar axis chrome
 /// may detach perpendicular to its direction; the strip and title stay put,
 /// and the labels share the same translation.
-pub fn emit_colorbar_axis_strokes(
+pub(crate) fn emit_colorbar_axis_strokes(
     axis: &AxisOptions,
     side: Side,
     rect: &RectF,
@@ -540,7 +541,7 @@ pub fn emit_colorbar_axis_strokes(
 }
 
 /// The colourbar and its strip rect when it is drawn
-/// ([`crate::layout::visible_colorbar_rect`]). The renderer's
+/// (`crate::layout::visible_colorbar_rect`). The renderer's
 /// `tick_warnings` reports the bar's axis only then.
 pub fn drawn_colorbar<'a>(
     config: &'a Config,

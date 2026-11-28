@@ -4,7 +4,6 @@ use renderer::{
     Color, DataRenderType, DataScatterStyleConfig, GpuPickRequest, Renderer, RendererDevice,
     ScatterShape, SeriesConfig, StreamlineSeries,
     config::DrawStyle,
-    data::Column,
     default,
     gpu::{create_instance, request_adapter_async, request_device_async},
     layout::{ChartArea, Rect},
@@ -183,10 +182,7 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
         y_column: "sl-y".into(),
         z_column: None,
         render_type: DataRenderType::Streamlines(StreamlineSeries {
-            line: renderer::DataLineStyleConfig {
-                line_width: 2.0,
-                ..renderer::DataLineStyleConfig::default()
-            },
+            line: renderer::DataLineStyleConfig::default().with_line_width(2.0),
             arrows: Some(renderer::StreamlineArrows::default()),
             color_map: None,
         }),
@@ -262,42 +258,33 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
     let point_count = 65_537usize;
     for id in ["browser-direct-x", "browser-direct-y"] {
         renderer
-            .add_column(
-                id,
-                &Column {
-                    data: vec![0.0_f32],
-                },
-            )
+            .add_column(id, &vec![0.0_f32])
             .expect("browser direct-scan column upload failed");
     }
     renderer
         .add_column(
             "browser-pick-x",
-            &Column {
-                data: (0..point_count).map(|index| index as f32).collect(),
-            },
+            &(0..point_count)
+                .map(|index| index as f32)
+                .collect::<Vec<f32>>(),
         )
         .expect("browser pick x-column upload failed");
     renderer
-        .add_column(
-            "browser-pick-y",
-            &Column {
-                data: vec![5.0_f32; point_count],
-            },
-        )
+        .add_column("browser-pick-y", &vec![5.0_f32; point_count])
         .expect("browser pick y-column upload failed");
 
-    let scatter = || DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        // The 65,537 points span 100 px. Keep the radius below neighbour
-        // spacing so only the exact centre point joins the zero-distance tie.
-        point_size: 0.0002,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
+    let scatter = || {
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::BLACK)
+            .with_point_shape(ScatterShape::CircleFilled)
+            // The 65,537 points span 100 px. Keep the radius below neighbour
+            // spacing so only the exact centre point joins the zero-distance tie.
+            .with_point_size(0.0002)
+            .with_point_style_table(None)
+            .with_point_style_index_column(None)
+            .with_point_style_overrides(None)
+            .with_point_color_map(None)
+            .with_point_size_map(None)
     };
     let series = vec![
         SeriesConfig {

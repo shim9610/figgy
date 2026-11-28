@@ -10,10 +10,10 @@ use crate::decoration_render::CanvasSink;
 use crate::raster::Canvas;
 use crate::sketch::DecoStroker;
 use crate::text_render::{FontPolicy, font_line_metrics, measure_plain_text, measure_rich_text};
+use model::internal::sink::{DrawnPart, Parts, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use model::layout::{NudgeReject, NudgeResult, RectF};
 use model::resize::{Resizable, ResizeHandle};
 use model::select::{Selectable, SelectionGeometry};
-use model::sink::{DrawnPart, Parts, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use model::{Color, DecorationElement, DecorationId, Draggable, HitMap, MeasureText, TextExtents};
 use std::f32::consts::TAU;
 
@@ -1197,7 +1197,7 @@ impl RadialDecoration {
                     &self.id,
                     &mut Parts(&mut |part| {
                         if let DrawnPart::Text(r) = part {
-                            text = Some(text.map_or(r, |u| model::sink::union(u, r)));
+                            text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
                         }
                     }),
                 );
@@ -1558,7 +1558,7 @@ mod title_tests {
             &crate::CpuTextMeasure::default(),
             &mut Parts(&mut |part| {
                 if let DrawnPart::Text(r) = part {
-                    text = Some(text.map_or(r, |u| model::sink::union(u, r)));
+                    text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
                 }
             }),
         );
