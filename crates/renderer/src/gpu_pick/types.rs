@@ -67,7 +67,8 @@ pub enum GpuPickError {
         count: usize,
     },
     /// Retained for source compatibility with the former traversal picker.
-    /// The streaming gate implementation never emits this error.
+    /// No pick emits it: a candidate the shaders did not write (any
+    /// `valid` other than 0 or 1) is [`Self::InvalidGpuResult`].
     TraversalOverflow,
     MapChannelClosed,
     MapFailed(wgpu::BufferAsyncError),

@@ -44,7 +44,7 @@ pub struct PickedPoint {
 pub struct PickResult {
     pub hit: Option<PickedPoint>,
     pub nearest: Vec<crate::gpu_pick::NearestDatum>,
-    pub owner: Option<crate::gpu_pick::InkOwner>,
+    pub owner: Option<crate::InkOwner>,
 }
 
 impl PickedPoint {

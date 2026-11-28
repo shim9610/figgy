@@ -255,19 +255,20 @@ impl GpuPickTicket {
             // 0) is what the user sees there; the final candidate's tie
             // rule cannot say so, since a later member's fill covers an
             // earlier member's line. With no member painted there, the
-            // nearest hit of any series answers.
+            // nearest hit of any series answers. The shaders write `valid`
+            // 0 or 1 only; a member candidate with any other value is a
+            // corrupt result, kept so the match below reports it.
             (1..=members)
                 .rev()
                 .map(candidate_at)
                 .find(|candidate| {
-                    candidate.valid == 2 || (candidate.valid == 1 && candidate.distance_px == 0.0)
+                    candidate.valid > 1 || (candidate.valid == 1 && candidate.distance_px == 0.0)
                 })
                 .unwrap_or_else(|| candidate_at(0))
         })?;
 
         match candidate.valid {
             0 => Ok(None),
-            2 => Err(GpuPickError::TraversalOverflow),
             1 => {
                 let identity = identities
                     .get(candidate.series_order as usize)

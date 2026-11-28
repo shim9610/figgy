@@ -161,7 +161,9 @@ pub use gpu_memory::{
     GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
     ResidentAdmissionStatus,
 };
-pub use gpu_pick::{GpuPickError, GpuPickTicket, NearestDatum, NearestPick, NearestPickTicket};
+pub use gpu_pick::{
+    GpuPickError, GpuPickTicket, InkOwner, NearestDatum, NearestPick, NearestPickTicket,
+};
 pub use gpu_readback::TryResolve;
 pub use init::{INIT_EVENT_SCHEMA_VERSION, InitEvent, InitPhase};
 pub use model::internal::LUT_LEN;

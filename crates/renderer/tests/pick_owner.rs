@@ -188,11 +188,9 @@ fn pick(r: &mut Renderer, id: ChartId, (x, y): (f64, f64), reach: f32) -> DataPi
 }
 
 fn owner(result: &DataPickResult) -> Option<&str> {
-    result
-        .point
-        .owner
-        .as_ref()
-        .map(|owner| owner.series_id.as_str())
+    // The owner's type is named at the crate root (#497).
+    let owner: Option<&renderer::InkOwner> = result.point.owner.as_ref();
+    owner.map(|owner| owner.series_id.as_str())
 }
 
 fn point(result: &DataPickResult) -> Option<(&str, usize)> {
