@@ -974,11 +974,11 @@ fn automatic_stream_builds_chart_local_packed_rows_without_promoting_global_colu
         "GPU pick must return the original source row"
     );
     assert_eq!(
-        r.next_view_point_index(chart_id, None, "s", 4, true),
+        r.next_view_point_index(chart_id, None, "s", 4, crate::StepDirection::Forward),
         Some(5)
     );
     assert_eq!(
-        r.next_view_point_index(chart_id, None, "s", 4, false),
+        r.next_view_point_index(chart_id, None, "s", 4, crate::StepDirection::Backward),
         Some(3)
     );
     let mut selected = narrowed;

@@ -264,10 +264,7 @@ fn streamed_promotion_freezes_len_and_contains_source_failures() {
                 revision: 1,
                 source: crate::StreamColumnSource::Scalar(&source),
             }],
-            0,
-            &[],
-            0,
-            u64::MAX,
+            crate::StreamedAdmission::new(u64::MAX),
         )
     }));
     let report = result
@@ -306,10 +303,7 @@ fn streamed_promotion_freezes_len_and_contains_source_failures() {
                 revision: 1,
                 source: crate::StreamColumnSource::HiLo(&PanickingPromotionSource),
             }],
-            0,
-            &[],
-            0,
-            u64::MAX,
+            crate::StreamedAdmission::new(u64::MAX),
         )
     }));
     assert!(matches!(
@@ -345,10 +339,7 @@ fn streamed_promotion_freezes_len_and_contains_source_failures() {
                 revision: 1,
                 source: crate::StreamColumnSource::Scalar(&PartialWritePromotionSource),
             }],
-            0,
-            &[],
-            0,
-            u64::MAX,
+            crate::StreamedAdmission::new(u64::MAX),
         )
     }));
     assert!(matches!(
@@ -591,12 +582,18 @@ fn streamed_fit_token_uses_live_source_revision_and_registration_epoch() {
         min_positive: bounds.min_positive,
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&before_statistics, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &before_statistics,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
     let known = renderer.begin_fit_commit(chart).unwrap();
     renderer
-        .commit_auto_fit_all_if_current(&known, &extent, &extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &known,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0),
+        )
         .unwrap();
     assert_eq!(renderer.chart_config(chart).unwrap().bottom_x.min, 1.0);
     assert_eq!(renderer.chart_config(chart).unwrap().bottom_x.max, 3.0);
@@ -605,7 +602,10 @@ fn streamed_fit_token_uses_live_source_revision_and_registration_epoch() {
         .replace_streamed_columns(vec![state_test_stream("s", 2)])
         .unwrap();
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&current, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &current,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 
@@ -619,7 +619,10 @@ fn streamed_fit_token_uses_live_source_revision_and_registration_epoch() {
         .set_chart_state(chart, config, vec![series])
         .unwrap();
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&before_reuse, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &before_reuse,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 }
@@ -698,9 +701,8 @@ fn streamed_source_replacement_and_removal_touch_only_the_dependent_chart() {
     assert!(matches!(
         renderer.commit_auto_fit_all_if_current(
             &fit_token,
-            &crate::FitExtent::EMPTY,
-            &crate::FitExtent::EMPTY,
-            0.0,
+            crate::AutoFitCommit::new(&crate::FitExtent::EMPTY, &crate::FitExtent::EMPTY)
+                .with_padding(0.0)
         ),
         Err(FiggyError::StaleStateToken { .. })
     ));
@@ -4838,7 +4840,10 @@ fn fit_token_survives_defrag_only() {
         min_positive: Some(5.0),
     };
     renderer
-        .commit_auto_fit_all_if_current(&token, &x_extent, &y_extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&x_extent, &y_extent).with_padding(0.0),
+        )
         .unwrap();
     let config = renderer.chart_config(chart).unwrap();
     assert_eq!((config.bottom_x.min, config.bottom_x.max), (10.0, 20.0));
@@ -4868,7 +4873,10 @@ fn resident_fit_token_survives_source_identity_only_edit() {
         min_positive: Some(10.0),
     };
     renderer
-        .commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0),
+        )
         .unwrap();
     assert_eq!(
         renderer.chart_series(chart).unwrap()[0]
@@ -4905,7 +4913,10 @@ fn stale_fit_token_rejects_without_partially_updating_axes() {
         min_positive: Some(100.0),
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
     assert_eq!(renderer.chart_config(chart).unwrap(), &changed);
@@ -4935,7 +4946,10 @@ fn fit_token_tracks_referenced_column_content() {
         min_positive: Some(10.0),
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 }
@@ -4969,7 +4983,10 @@ fn fit_token_tracks_normalized_series_extent_mode() {
         min_positive: Some(10.0),
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&line_token, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &line_token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 }
@@ -4999,7 +5016,10 @@ fn fit_token_ignores_title_only_config_change_and_preserves_it_on_commit() {
         min_positive: Some(10.0),
     };
     renderer
-        .commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0),
+        )
         .unwrap();
     let committed = renderer.chart_config(chart).unwrap();
     assert_eq!(
@@ -5049,13 +5069,19 @@ fn foreign_or_removed_fit_token_is_stale_not_an_unknown_chart_alias() {
         min_positive: Some(10.0),
     };
     assert!(matches!(
-        second.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        second.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 
     first.remove_chart(first_chart).unwrap();
     assert!(matches!(
-        first.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        first.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
     assert!(second.chart_config(second_chart).is_ok());
@@ -13567,7 +13593,7 @@ fn streamed_promotion_commits_mixed_encodings_and_only_invalidates_dependents() 
     ];
 
     let report = renderer
-        .promote_streamed_columns_to_resident(&sources, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(&sources, crate::StreamedAdmission::new(u64::MAX))
         .unwrap();
     assert!(report.is_admissible(), "{report:?}");
     assert!(matches!(
@@ -13597,9 +13623,11 @@ fn streamed_promotion_commits_mixed_encodings_and_only_invalidates_dependents() 
     assert!(matches!(
         renderer.commit_auto_fit_all_if_current(
             &fit_before,
-            &crate::chart::FitExtent::EMPTY,
-            &crate::chart::FitExtent::EMPTY,
-            0.0,
+            crate::AutoFitCommit::new(
+                &crate::chart::FitExtent::EMPTY,
+                &crate::chart::FitExtent::EMPTY
+            )
+            .with_padding(0.0)
         ),
         Err(FiggyError::StaleStateToken { .. })
     ));
@@ -13640,7 +13668,10 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
         source: crate::data::StreamColumnSource::Scalar(&source),
     }];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&stale, 0, &[], 0, u64::MAX),
+        renderer.resident_admission_for_streamed_columns(
+            &stale,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     let short = FailingPromotionSource { len: 2 };
@@ -13650,7 +13681,10 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
         source: crate::data::StreamColumnSource::Scalar(&short),
     }];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&wrong_len, 0, &[], 0, u64::MAX),
+        renderer.resident_admission_for_streamed_columns(
+            &wrong_len,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     let wrong_encoding_values = col_f64(vec![1.0, 2.0, 3.0]);
@@ -13660,7 +13694,10 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
         source: crate::data::StreamColumnSource::HiLo(&wrong_encoding_values),
     }];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&wrong_encoding, 0, &[], 0, u64::MAX,),
+        renderer.resident_admission_for_streamed_columns(
+            &wrong_encoding,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
 
@@ -13672,11 +13709,14 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
     }];
     let duplicate = [exact[0], exact[0]];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&duplicate, 0, &[], 0, u64::MAX),
+        renderer.resident_admission_for_streamed_columns(
+            &duplicate,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     let rejected = renderer
-        .promote_streamed_columns_to_resident(&exact, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(&exact, crate::StreamedAdmission::new(u64::MAX))
         .unwrap();
     assert_eq!(
         rejected.status,
@@ -13684,7 +13724,8 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
     );
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     assert!(matches!(
-        renderer.promote_streamed_columns_to_resident(&exact, 0, &[], 0, u64::MAX),
+        renderer
+            .promote_streamed_columns_to_resident(&exact, crate::StreamedAdmission::new(u64::MAX)),
         Err(FiggyError::Pool(
             data_render::AllocError::AllocationFailed {
                 resource: "streamed promotion source",
@@ -13821,9 +13862,8 @@ fn resident_demotion_commits_mixed_metadata_and_preserves_chart_authority() {
     assert!(matches!(
         renderer.commit_auto_fit_all_if_current(
             &fit_before,
-            &crate::FitExtent::EMPTY,
-            &crate::FitExtent::EMPTY,
-            0.0,
+            crate::AutoFitCommit::new(&crate::FitExtent::EMPTY, &crate::FitExtent::EMPTY)
+                .with_padding(0.0)
         ),
         Err(FiggyError::StaleStateToken { .. })
     ));
@@ -14084,7 +14124,10 @@ fn resident_demotion_closes_over_shared_charts_and_accepts_new_root_length() {
     let shared_demoted = revision_snapshot(&renderer, shared);
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     assert!(matches!(
-        renderer.promote_streamed_columns_to_resident(&sources[..1], 0, &[], 0, u64::MAX,),
+        renderer.promote_streamed_columns_to_resident(
+            &sources[..1],
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     for id in ["closure-a", "closure-b", "closure-c"] {
@@ -14092,7 +14135,7 @@ fn resident_demotion_closes_over_shared_charts_and_accepts_new_root_length() {
         assert!(renderer.streaming_sources.contains_key(id));
     }
     let report = renderer
-        .promote_streamed_columns_to_resident(&sources, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(&sources, crate::StreamedAdmission::new(u64::MAX))
         .unwrap();
     assert!(report.is_admissible(), "{report:?}");
     for id in ["closure-a", "closure-b", "closure-c"] {
@@ -14140,7 +14183,10 @@ fn stream_revision_lineage_survives_promotion_and_true_remove_clears_it() {
     };
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     renderer
-        .promote_streamed_columns_to_resident(&[binding(5)], 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(
+            &[binding(5)],
+            crate::StreamedAdmission::new(u64::MAX),
+        )
         .unwrap();
     assert_eq!(renderer.stream_revision_lineage["lineage"], 5);
     assert!(matches!(
@@ -14505,7 +14551,10 @@ fn mixed_normalize_promote_and_length_change_demote_preserve_lineage_monotonicit
 
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     let report = renderer
-        .promote_streamed_columns_to_resident(&initial_bindings, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(
+            &initial_bindings,
+            crate::StreamedAdmission::new(u64::MAX),
+        )
         .unwrap();
     assert!(report.is_admissible(), "{report:?}");
     assert!(renderer.pool.slot("round-x").is_some());

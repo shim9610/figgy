@@ -90,10 +90,10 @@ impl WindowedRenderer<'_> {
         source_id: Option<&str>,
         series_id: &str,
         current: usize,
-        forward: bool,
+        direction: crate::StepDirection,
     ) -> Option<usize> {
         self.inner
-            .next_view_point_index(chart, source_id, series_id, current, forward)
+            .next_view_point_index(chart, source_id, series_id, current, direction)
     }
 
     pub fn begin_stream_export(
@@ -189,8 +189,9 @@ impl Renderer {
         source_id: Option<&str>,
         series_id: &str,
         current: usize,
-        forward: bool,
+        direction: crate::StepDirection,
     ) -> Option<usize> {
+        let forward = matches!(direction, crate::StepDirection::Forward);
         let draw = self
             .stream_runtime
             .as_ref()?

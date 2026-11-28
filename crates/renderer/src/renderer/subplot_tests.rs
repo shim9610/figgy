@@ -1207,7 +1207,7 @@ fn a_base_auto_fit_moves_the_subplots_linked_to_the_parent() {
         max: 3.0,
         min_positive: Some(3.0),
     };
-    r.commit_auto_fit_all_if_current(&token, &x, &y, 0.0)
+    r.commit_auto_fit_all_if_current(&token, crate::AutoFitCommit::new(&x, &y).with_padding(0.0))
         .unwrap();
     let config = r.chart_config(id).unwrap();
     assert_eq!((config.bottom_x.min, config.bottom_x.max), (2.0, 4.0));

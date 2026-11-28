@@ -779,15 +779,21 @@ impl Renderer {
         Ok(())
     }
 
+    /// Commits extents a host measured itself to the chart `token` was taken
+    /// from ([`ChartRef::begin_fit_commit`]), padded by `commit.padding`,
+    /// only while the chart's axes, fit geometry and source columns are the
+    /// ones the token saw: otherwise refused with `StaleStateToken`.
     pub fn commit_auto_fit_all_if_current(
         &mut self,
         token: &FitCommitToken,
-        x_extent: &crate::chart::FitExtent,
-        y_extent: &crate::chart::FitExtent,
-        padding: f64,
+        commit: AutoFitCommit<'_>,
     ) -> Result<()> {
-        let result =
-            self.commit_auto_fit_all_if_current_unreported(token, x_extent, y_extent, padding);
+        let result = self.commit_auto_fit_all_if_current_unreported(
+            token,
+            commit.x_extent,
+            commit.y_extent,
+            commit.padding,
+        );
         self.reported(result)
     }
 
@@ -1536,6 +1542,39 @@ impl Renderer {
 /// The padding [`Renderer::fit_ranges`] leaves on each side of the fitted
 /// data: 5% of the span, the padding the guides' `auto_fit_*` calls use.
 pub const FIT_RANGES_PADDING: f64 = 0.05;
+
+/// The extents [`Renderer::commit_auto_fit_all_if_current`] commits (#498):
+/// the x and y extents and the padding. [`Self::new`] pads by
+/// [`FIT_RANGES_PADDING`].
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct AutoFitCommit<'a> {
+    /// The extent of the x axis.
+    pub x_extent: &'a crate::chart::FitExtent,
+    /// The extent of the y axis.
+    pub y_extent: &'a crate::chart::FitExtent,
+    /// The padding, as a fraction of each extent's span.
+    pub padding: f64,
+}
+
+impl<'a> AutoFitCommit<'a> {
+    /// `x_extent` and `y_extent`, padded by [`FIT_RANGES_PADDING`].
+    pub fn new(
+        x_extent: &'a crate::chart::FitExtent,
+        y_extent: &'a crate::chart::FitExtent,
+    ) -> Self {
+        Self {
+            x_extent,
+            y_extent,
+            padding: FIT_RANGES_PADDING,
+        }
+    }
+
+    /// These extents padded by `padding`.
+    pub fn with_padding(self, padding: f64) -> Self {
+        Self { padding, ..self }
+    }
+}
 
 impl Renderer {
     /// Fit every axis `series` use to their registered columns, in one

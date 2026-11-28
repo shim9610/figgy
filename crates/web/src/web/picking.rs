@@ -902,7 +902,11 @@ impl FiggyChart {
                 source_id.as_deref(),
                 &series_id,
                 current,
-                forward,
+                if forward {
+                    renderer::StepDirection::Forward
+                } else {
+                    renderer::StepDirection::Backward
+                },
             )
             .map_or(JsValue::UNDEFINED, |index| JsValue::from_f64(index as f64)))
     }

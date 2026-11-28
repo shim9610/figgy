@@ -211,7 +211,7 @@ pub use gpu_extent::{
 };
 pub use gpu_memory::{
     GpuLedger, GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
-    ResidentAdmissionStatus,
+    ResidentAdmissionStatus, StreamedAdmission,
 };
 pub use gpu_pick::{
     GpuPickError, GpuPickTicket, InkOwner, NearestDatum, NearestPick, NearestPickTicket,
@@ -226,21 +226,21 @@ pub use render_warning::{
     AnnotationSkip, RenderWarning, SpacingRejection, SubplotAxis, WarningAxis,
 };
 pub use renderer::{
-    AnnotationRefresh, AutoFitAllTicket, AxisRefresh, AxisViewState, ChartColumnsReplacement,
-    ChartDrawItem, ChartId, ChartMut, ChartRef, ChartRenderStamp, ChartSourcesReplacement,
-    ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState, ColumnUpload, DisplayHold,
-    ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING, FirstFrame, FitCommitToken,
-    FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket, LinkExitWrite, MIN_EXPORT_SCALE,
-    MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef, MonotonicGroupRef,
-    MonotonicRange, MonotonicSourceNeed, PipelineCounts, PipelineFailure, PipelineFailureKind,
-    PipelinePreparation, PipelineReadiness, PipelineStatus, PreparationFeature, PreparedFrame,
-    PreparedPipelines, RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus,
-    RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert, RendererDevice,
-    ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
-    StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions,
-    ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale, display_config_for_surface,
-    dpi_to_scale, draw_style_supports, encode_png, energy_level_records, fit_display_panel,
-    place_document,
+    AnnotationRefresh, AutoFitAllTicket, AutoFitCommit, AxisRefresh, AxisViewState,
+    ChartColumnsReplacement, ChartDrawItem, ChartId, ChartMut, ChartRef, ChartRenderStamp,
+    ChartSourcesReplacement, ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState,
+    ColumnUpload, DisplayHold, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING,
+    FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket,
+    LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
+    MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
+    PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
+    PreparationFeature, PreparedFrame, PreparedPipelines, RadialLabelFitTicket, RasterImage,
+    ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer,
+    RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit,
+    ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest,
+    StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions, WindowedRenderer,
+    clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
+    energy_level_records, fit_display_panel, place_document,
 };
 pub use resize::{Resizable, ResizeHandle};
 pub use select::{
@@ -252,10 +252,10 @@ pub use select::{
 };
 pub use streaming_source::{
     AutoStreamRange, AutoStreamSourceVersion, AutoStreamingProgress, AutoStreamingRangeRequest,
-    AutoStreamingRequest, LogicalColumn, RenderInterruptStatus, StreamBounds, StreamColumn,
-    StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding, StreamStatistics,
-    StreamingChartOptions, StreamingLimits, StreamingProgress, StreamingState, StreamingStatus,
-    StreamingUsage, ViewResidencyStatus,
+    AutoStreamingRequest, LogicalColumn, RenderInterruptStatus, StepDirection, StreamBounds,
+    StreamColumn, StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding,
+    StreamStatistics, StreamingChartOptions, StreamingLimits, StreamingProgress, StreamingState,
+    StreamingStatus, StreamingUsage, ViewResidencyStatus,
 };
 pub use text::{MeasureText, TextAlign};
 pub use text_render::{
