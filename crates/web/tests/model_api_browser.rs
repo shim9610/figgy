@@ -46,13 +46,18 @@ fn note_paths(converted: &serde_json::Value) -> Vec<(String, String)> {
 #[wasm_bindgen_test]
 fn the_default_config_is_valid_and_already_normalized() {
     let text = default_config().unwrap();
-    let config: Config = serde_json::from_str(&text).unwrap();
+    let config: Config = serde_json::from_str(&support::text_of(&text)).unwrap();
     assert_eq!(config, renderer::default::default_config());
     assert_eq!(
-        json(&validate_config(&text, None).unwrap()),
+        json(&support::text_of(
+            &validate_config(support::js_text(&support::text_of(&text)), None).unwrap()
+        )),
         serde_json::json!({ "valid": true, "errors": [] })
     );
-    assert_eq!(normalize_config(&text).unwrap(), text);
+    assert_eq!(
+        normalize_config(support::js_text(&support::text_of(&text))).unwrap(),
+        text
+    );
 }
 
 #[wasm_bindgen_test]
@@ -60,7 +65,13 @@ fn validate_config_returns_the_refused_field_without_throwing() {
     let mut config = renderer::default::default_config();
     config.bottom_x.min = 5.0;
     config.bottom_x.max = 5.0;
-    let report = json(&validate_config(&serde_json::to_string(&config).unwrap(), None).unwrap());
+    let report = json(&support::text_of(
+        &validate_config(
+            support::js_text(&serde_json::to_string(&config).unwrap()),
+            None,
+        )
+        .unwrap(),
+    ));
     assert_eq!(report["valid"], false);
     assert_eq!(report["errors"][0]["stage"], "chart");
     assert_eq!(report["errors"][0]["path"], "bottom_x");
@@ -72,16 +83,30 @@ fn validate_config_returns_the_refused_field_without_throwing() {
         SeriesConfig::line("", "x", "y"),
     ])
     .unwrap();
-    let report = json(&validate_config(&config, Some(series)).unwrap());
+    let report = json(&support::text_of(
+        &validate_config(
+            support::js_text(&support::text_of(&config)),
+            Some(support::js_text(&series)),
+        )
+        .unwrap(),
+    ));
     assert_eq!(report["errors"][0]["stage"], "series");
     assert_eq!(report["errors"][0]["code"], "series_id_empty");
     assert_eq!(report["errors"][0]["path"], "series[1]");
 
-    let report = json(&validate_config("{", None).unwrap());
+    let report = json(&support::text_of(
+        &validate_config(support::js_text("42"), None).unwrap(),
+    ));
     assert_eq!(report["errors"][0]["stage"], "parse");
     assert_eq!(report["errors"][0]["code"], "json");
     assert!(report["errors"][0]["line"].is_u64());
-    let report = json(&validate_config(&config, Some("{}".into())).unwrap());
+    let report = json(&support::text_of(
+        &validate_config(
+            support::js_text(&support::text_of(&config)),
+            Some("{}".into()),
+        )
+        .unwrap(),
+    ));
     assert_eq!(report["errors"][0]["path"], "series");
 }
 
@@ -91,13 +116,13 @@ fn normalize_config_keeps_every_bit_and_throws_on_bad_json() {
     config.left_y.min = 0.1 + 0.2;
     config.left_y.max = 2.0_f64.sqrt();
     let pretty = serde_json::to_string_pretty(&config).unwrap();
-    let normalized = normalize_config(&pretty).unwrap();
+    let normalized = normalize_config(support::js_text(&pretty)).unwrap();
     assert_eq!(normalized, serde_json::to_string(&config).unwrap());
-    let back: Config = serde_json::from_str(&normalized).unwrap();
+    let back: Config = serde_json::from_str(&support::text_of(&normalized)).unwrap();
     assert_eq!(back.left_y.min.to_bits(), (0.1_f64 + 0.2).to_bits());
     assert_eq!(back.left_y.max.to_bits(), 2.0_f64.sqrt().to_bits());
 
-    let error = normalize_config("not json").unwrap_err();
+    let error = normalize_config(support::js_text("42")).unwrap_err();
     assert_eq!(
         code(&error).as_deref(),
         Some("json"),
@@ -107,7 +132,7 @@ fn normalize_config_keeps_every_bit_and_throws_on_bad_json() {
     // A non-finite number is `null` in JSON, which an f64 field refuses.
     let mut value = serde_json::to_value(&config).unwrap();
     value["left_y"]["max"] = serde_json::Value::Null;
-    assert!(normalize_config(&value.to_string()).is_err());
+    assert!(normalize_config(support::js_text(&value.to_string())).is_err());
 }
 
 #[wasm_bindgen_test]
@@ -124,7 +149,9 @@ fn a_categorical_document_converts_with_its_notes() {
             }}
         }}"#
     );
-    let converted = json(&convert_categorical_document(&document, None).unwrap());
+    let converted = json(&support::text_of(
+        &convert_categorical_document(support::js_text(&document), None).unwrap(),
+    ));
     let config: Config = serde_json::from_value(converted["config"].clone()).unwrap();
     let series: Vec<SeriesConfig> = serde_json::from_value(converted["series"].clone()).unwrap();
     assert_eq!(config.validate_series(&series), Ok(()));
@@ -150,9 +177,9 @@ fn a_categorical_document_converts_with_its_notes() {
     // A document rule throws an `Error` with the rule's code; text that
     // does not parse as a document throws an `Error` with code `json`.
     let refused = document.replace("\"hovered\"", "\"bar_gap\": -1, \"hovered\"");
-    let error = convert_categorical_document(&refused, None).unwrap_err();
+    let error = convert_categorical_document(support::js_text(&refused), None).unwrap_err();
     assert!(code(&error).is_some(), "{error:?}");
-    let error = convert_categorical_document("{\"categories\":", None).unwrap_err();
+    let error = convert_categorical_document(support::js_text("42"), None).unwrap_err();
     assert_eq!(code(&error).as_deref(), Some("json"));
     assert!(error.as_string().is_none());
 }
@@ -170,7 +197,9 @@ fn a_box_plot_document_converts_with_its_record_and_outliers() {
             "background": {{"r": 0, "g": 0, "b": 0, "a": 1}}
         }}"#
     );
-    let converted = json(&convert_boxplot_document(&document, None).unwrap());
+    let converted = json(&support::text_of(
+        &convert_boxplot_document(support::js_text(&document), None).unwrap(),
+    ));
     let roles: Vec<_> = converted["uploads"]
         .as_array()
         .unwrap()
@@ -189,7 +218,7 @@ fn a_box_plot_document_converts_with_its_record_and_outliers() {
         note_paths(&converted),
         [("background".to_owned(), "dropped".to_owned())]
     );
-    assert!(convert_boxplot_document("{\"series\": 3}", None).is_err());
+    assert!(convert_boxplot_document(support::js_text("{\"series\": 3}"), None).is_err());
 }
 
 #[wasm_bindgen_test]
@@ -207,7 +236,9 @@ fn a_radar_document_converts_with_its_notes() {
             }}
         }}"#
     );
-    let converted = json(&convert_radar_document(&document, None).unwrap());
+    let converted = json(&support::text_of(
+        &convert_radar_document(support::js_text(&document), None).unwrap(),
+    ));
     let config: Config = serde_json::from_value(converted["config"].clone()).unwrap();
     assert!(config.polar().is_some());
     assert_eq!(converted["uploads"][1]["len"], 3);
@@ -227,5 +258,5 @@ fn a_radar_document_converts_with_its_notes() {
     );
     // A non-finite value cannot be written in JSON: `null` is refused.
     let refused = document.replace("[1, 2, 3]", "[1, null, 3]");
-    assert!(convert_radar_document(&refused, None).is_err());
+    assert!(convert_radar_document(support::js_text(&refused), None).is_err());
 }

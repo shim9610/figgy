@@ -44,8 +44,8 @@ async fn load_demo_publishes_complete_repeatable_state_and_recreates_extents_laz
         .expect("ensure_extent_engine");
 
     chart.load_demo().expect("first load_demo");
-    let first_config_text = chart.get_config().expect("first config");
-    let first_series_text = chart.get_series().expect("first series");
+    let first_config_text = chart.get_config_json().expect("first config");
+    let first_series_text = chart.get_series_json().expect("first series");
     let config: serde_json::Value = serde_json::from_str(&first_config_text).expect("config json");
     let series: serde_json::Value = serde_json::from_str(&first_series_text).expect("series json");
 
@@ -94,11 +94,11 @@ async fn load_demo_publishes_complete_repeatable_state_and_recreates_extents_laz
 
     chart.load_demo().expect("repeated load_demo");
     assert_eq!(
-        chart.get_config().expect("repeated config"),
+        chart.get_config_json().expect("repeated config"),
         first_config_text
     );
     assert_eq!(
-        chart.get_series().expect("repeated series"),
+        chart.get_series_json().expect("repeated series"),
         first_series_text
     );
 

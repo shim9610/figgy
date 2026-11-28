@@ -1,5 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
+mod support;
+
 use std::sync::Arc;
 
 use ::renderer::FiggyError;

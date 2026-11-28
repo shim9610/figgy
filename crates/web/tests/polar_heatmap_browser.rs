@@ -69,7 +69,7 @@ fn z(i: usize, j: usize) -> f64 {
 }
 
 fn select(chart: &mut FiggyChart, x_index: usize, y_index: usize) {
-    let mut config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data = Some(DataSelectionsConfig {
         refs: vec![PickedDataRef::MatrixCell {
             source_id: None,
@@ -80,7 +80,7 @@ fn select(chart: &mut FiggyChart, x_index: usize, y_index: usize) {
         ..Default::default()
     });
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
 }
 
@@ -97,7 +97,7 @@ async fn a_polar_heatmap_picks_selects_steps_and_exports() {
             .register_column_f64(&format!("z{i}"), &values)
             .unwrap();
     }
-    let mut config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.set_polar(Some(PolarOptions {
         zero_angle_degrees: 90.0,
         clockwise: true,
@@ -113,15 +113,15 @@ async fn a_polar_heatmap_picks_selects_steps_and_exports() {
     bar.axis.major_spacing = 3.0;
     config.colorbar = Some(bar);
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     chart
-        .set_series(&serde_json::to_string(&vec![field()]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![field()]).unwrap())
         .unwrap();
     chart.frame().unwrap();
 
     // The cell under the cursor, in (angle, radius) indices.
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let geometry = config.polar_geometry().unwrap();
     let map = config.polar_angle_map().unwrap();
     let (cx, cy) = (f64::from(geometry.center[0]), f64::from(geometry.center[1]));
@@ -166,6 +166,7 @@ async fn a_polar_heatmap_picks_selects_steps_and_exports() {
     assert!(png.length() > 0);
 
     // The series JSON round-trips unchanged.
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     assert_eq!(series, vec![field()]);
 }

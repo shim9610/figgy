@@ -26,9 +26,7 @@ async fn auto_fit_all_commits_ranges_without_a_pending_frame() {
     chart
         .register_column_f32("y", &[0.0, 1.0, 4.0, 9.0, 16.0, 25.0])
         .expect("register y");
-    chart
-        .add_line_series("s", "x", "y", 2.0, "")
-        .expect("add line series");
+    support::add_line(&mut chart, "s", "x", "y", 2.0, "").expect("add line series");
     chart
         .ensure_extent_engine()
         .await
@@ -36,7 +34,7 @@ async fn auto_fit_all_commits_ranges_without_a_pending_frame() {
     chart.auto_fit_all(0.05).await.expect("auto_fit_all");
 
     let cfg: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     assert_close(
         cfg["bottom_x"]["min"].as_f64().unwrap(),
         -0.25,
@@ -63,7 +61,8 @@ async fn fit_ranges_fits_the_axes_from_the_registered_columns() {
         .expect("FiggyChart.create");
     let ranges = |chart: &FiggyChart| -> [f64; 4] {
         let cfg: serde_json::Value =
-            serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+            serde_json::from_str(&chart.get_config_json().expect("get_config"))
+                .expect("config json");
         [
             cfg["bottom_x"]["min"].as_f64().unwrap(),
             cfg["bottom_x"]["max"].as_f64().unwrap(),
@@ -82,9 +81,7 @@ async fn fit_ranges_fits_the_axes_from_the_registered_columns() {
     chart
         .register_column_f32("y", &[0.0, 1.0, 4.0, 9.0, 16.0, 25.0])
         .expect("register y");
-    chart
-        .add_line_series("s", "x", "y", 2.0, "")
-        .expect("add line series");
+    support::add_line(&mut chart, "s", "x", "y", 2.0, "").expect("add line series");
     chart.fit_ranges().expect("fit_ranges");
     let fitted = ranges(&chart);
     for (actual, expected, field) in [
@@ -122,7 +119,7 @@ async fn contour_auto_fit_uses_the_exact_rendered_sample_lattice() {
         .expect("register 3x3 contour matrix");
 
     let mut config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     let mut z_axis = config["left_y"].clone();
     z_axis["min"] = serde_json::json!(0.0);
     z_axis["max"] = serde_json::json!(4.0);
@@ -143,7 +140,7 @@ async fn contour_auto_fit_uses_the_exact_rendered_sample_lattice() {
         "axis": z_axis,
     });
     chart
-        .set_config(&config.to_string())
+        .set_config_json(&config.to_string())
         .expect("set contour colorbar");
     let series = serde_json::json!([{
         "series_id": "contour-fit",
@@ -168,7 +165,7 @@ async fn contour_auto_fit_uses_the_exact_rendered_sample_lattice() {
         }
     }]);
     chart
-        .set_series(&series.to_string())
+        .set_series_json(&series.to_string())
         .expect("set contour series");
     chart
         .ensure_extent_engine()
@@ -177,7 +174,8 @@ async fn contour_auto_fit_uses_the_exact_rendered_sample_lattice() {
     chart.auto_fit_all(0.0).await.expect("fit contour lattice");
 
     let fitted: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("fitted config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("fitted config"))
+            .expect("config json");
     // Edges describe the three cells, but contours interpolate the three sample
     // points at adjacent-edge midpoints. The fit must stop at those same points.
     assert_close(
@@ -217,29 +215,23 @@ async fn auto_fit_all_fits_only_the_active_layer() {
             .register_column_f32(id, &values)
             .expect("register column");
     }
-    chart
-        .add_line_series("base", "x", "small", 1.0, "")
-        .expect("base series");
-    chart
-        .add_line_series("right", "x", "large", 1.0, "")
-        .expect("overlay series");
-    chart
-        .add_line_series("cell", "far", "large", 1.0, "")
-        .expect("subplot series");
+    support::add_line(&mut chart, "base", "x", "small", 1.0, "").expect("base series");
+    support::add_line(&mut chart, "right", "x", "large", 1.0, "").expect("overlay series");
+    support::add_line(&mut chart, "cell", "far", "large", 1.0, "").expect("subplot series");
     let mut config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     let cell = config.clone();
     config["overlays"] = serde_json::json!([{ "series": ["right"] }]);
     config["subplots"] = serde_json::json!([{ "config": cell, "series": ["cell"] }]);
     chart
-        .set_config(&config.to_string())
+        .set_config_json(&config.to_string())
         .expect("add an overlay and a subplot");
     chart
         .ensure_extent_engine()
         .await
         .expect("ensure_extent_engine");
     let fitted = |chart: &FiggyChart| -> serde_json::Value {
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json")
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json")
     };
 
     // Base: the overlay's and the subplot's series do not widen the base axes.
@@ -253,7 +245,9 @@ async fn auto_fit_all_fits_only_the_active_layer() {
 
     // Overlay: only its Y axis moves.
     chart
-        .set_active_layer(&serde_json::json!({ "Overlay": 0 }).to_string())
+        .set_active_layer(support::js_text(
+            &serde_json::json!({ "Overlay": 0 }).to_string(),
+        ))
         .expect("activate the overlay");
     chart
         .auto_fit_all(0.0)
@@ -270,7 +264,9 @@ async fn auto_fit_all_fits_only_the_active_layer() {
 
     // Subplot: its own X and Y axes, from its own series.
     chart
-        .set_active_layer(&serde_json::json!({ "Subplot": 0 }).to_string())
+        .set_active_layer(support::js_text(
+            &serde_json::json!({ "Subplot": 0 }).to_string(),
+        ))
         .expect("activate the subplot");
     chart
         .auto_fit_all(0.0)
@@ -305,27 +301,23 @@ async fn auto_fit_all_fits_a_linked_axis_to_its_whole_link_group() {
             .register_column_f32(id, &values)
             .expect("register column");
     }
-    chart
-        .add_line_series("base", "x", "small", 1.0, "")
-        .expect("base series");
-    chart
-        .add_line_series("cell", "far", "large", 1.0, "")
-        .expect("subplot series");
+    support::add_line(&mut chart, "base", "x", "small", 1.0, "").expect("base series");
+    support::add_line(&mut chart, "cell", "far", "large", 1.0, "").expect("subplot series");
     let mut config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     let cell = config.clone();
     // The subplot's X axis follows the parent's; its Y axis is its own.
     config["subplots"] =
         serde_json::json!([{ "config": cell, "series": ["cell"], "link_x": "Parent" }]);
     chart
-        .set_config(&config.to_string())
+        .set_config_json(&config.to_string())
         .expect("add a linked subplot");
     chart
         .ensure_extent_engine()
         .await
         .expect("ensure_extent_engine");
     let fitted = |chart: &FiggyChart| -> serde_json::Value {
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json")
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json")
     };
 
     for layer in [
@@ -333,7 +325,7 @@ async fn auto_fit_all_fits_a_linked_axis_to_its_whole_link_group() {
         serde_json::json!({ "Subplot": 0 }),
     ] {
         chart
-            .set_active_layer(&layer.to_string())
+            .set_active_layer(support::js_text(&layer.to_string()))
             .expect("activate the layer");
         chart.auto_fit_all(0.0).await.expect("fit the layer");
         let config = fitted(&chart);
@@ -377,11 +369,12 @@ async fn auto_fit_all_fits_stacked_bars_to_their_actual_stacks() {
         .await
         .expect("FiggyChart.create");
     chart
-        .set_categorical_document(DOCUMENT, None)
+        .set_categorical_document(support::js_text(DOCUMENT), None)
         .expect("set_categorical_document");
     let value_axis = |chart: &FiggyChart| -> (f64, f64) {
         let cfg: serde_json::Value =
-            serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+            serde_json::from_str(&chart.get_config_json().expect("get_config"))
+                .expect("config json");
         (
             cfg["left_y"]["min"].as_f64().unwrap(),
             cfg["left_y"]["max"].as_f64().unwrap(),
@@ -412,7 +405,8 @@ async fn auto_fit_all_fits_stacked_bars_to_their_actual_stacks() {
 async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
         {"id": "S", "label": "S"},
         {"id": "P", "label": "P"}
@@ -428,9 +422,9 @@ async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
         sizing: Default::default(),
     })
     .unwrap();
-    chart.set_config(&config.to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
     chart
-        .set_series(
+        .set_series_json(
             &serde_json::json!([{
                 "series_id": "he",
                 "x_column": "",
@@ -452,7 +446,8 @@ async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
     chart.frame().unwrap();
     chart.first_frame_ready().await.unwrap();
 
-    let mut wide: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut wide: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let breaks = wide["left_y"]["breaks"].clone();
     assert!(breaks.is_object(), "{breaks}");
     wide["left_y"]["min"] = serde_json::json!(-100.0);
@@ -470,14 +465,21 @@ async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
             "{name}: the break is kept"
         );
     };
-    check("fit_config", &chart.fit_config(&wide, 0.05).unwrap());
+    check(
+        "fit_config",
+        &support::text_of(&chart.fit_config(support::js_text(&wide), 0.05).unwrap()),
+    );
     check(
         "fit_y_axes_config",
-        &chart.fit_y_axes_config(&wide, 0.05).unwrap(),
+        &support::text_of(
+            &chart
+                .fit_y_axes_config(support::js_text(&wide), 0.05)
+                .unwrap(),
+        ),
     );
-    chart.set_config(&wide).unwrap();
+    chart.set_config_json(&wide).unwrap();
     chart.ensure_extent_engine().await.unwrap();
     chart.auto_fit_all(0.05).await.unwrap();
-    check("auto_fit_all", &chart.get_config().unwrap());
+    check("auto_fit_all", &chart.get_config_json().unwrap());
     chart.frame().unwrap();
 }

@@ -90,7 +90,7 @@ fn config() -> renderer::Config {
 }
 
 fn series(chart: &FiggyChart) -> FeynmanSeries {
-    let list: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let list: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     list[0].render_type.feynman().unwrap().clone()
 }
 
@@ -106,10 +106,10 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     let config = config();
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     chart
-        .set_series(&serde_json::to_string(&vec![s_channel()]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![s_channel()]).unwrap())
         .unwrap();
     // Registration commits the layout: every vertex is placed.
     let diagram = series(&chart);
@@ -261,10 +261,10 @@ async fn literal_unicode_charges_draw_without_the_notdef_box() {
     for series in &variants {
         let mut chart = FiggyChart::create(canvas()).await.unwrap();
         chart
-            .set_config(&serde_json::to_string(&config).unwrap())
+            .set_config_json(&serde_json::to_string(&config).unwrap())
             .unwrap();
         chart
-            .set_series(&serde_json::to_string(&vec![series.clone()]).unwrap())
+            .set_series_json(&serde_json::to_string(&vec![series.clone()]).unwrap())
             .unwrap();
         // The canvas draws every series without an error.
         chart.first_frame_ready().await.unwrap();
@@ -275,7 +275,8 @@ async fn literal_unicode_charges_draw_without_the_notdef_box() {
         }
         pngs.push(at_scales);
         // The series keeps the characters it was given.
-        let kept: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+        let kept: Vec<SeriesConfig> =
+            serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
         let label = |s: &SeriesConfig| s.render_type.feynman().unwrap().vertices[0].label.clone();
         assert_eq!(label(&kept[0]), label(series));
     }

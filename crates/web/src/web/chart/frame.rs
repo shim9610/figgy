@@ -316,14 +316,30 @@ impl FiggyChart {
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyColor")] color: JsValue,
     ) -> Result<(), JsValue> {
-        let Some(Color { r, g, b, a }) =
-            super::super::decorations::color_arg(&color, "clear_color")?
-        else {
-            return Err(web_error(
+        // Read as numbers, not through JSON, so a non-finite component
+        // reaches the clamp below instead of failing as `null`.
+        let refused = || {
+            web_error(
                 "clear_color",
-                "the clear colour must be an { r, g, b, a } object",
-            ));
+                "the clear colour must be an { r, g, b, a } object of numbers",
+            )
         };
+        if !color.is_object() {
+            return Err(refused());
+        }
+        let component = |name: &str| -> Result<f32, JsValue> {
+            js_sys::Reflect::get(&color, &JsValue::from_str(name))
+                .ok()
+                .and_then(|value| value.as_f64())
+                .map(|value| value as f32)
+                .ok_or_else(refused)
+        };
+        let (r, g, b, a) = (
+            component("r")?,
+            component("g")?,
+            component("b")?,
+            component("a")?,
+        );
         let unit = |c: f32| {
             if c.is_finite() {
                 c.clamp(0.0, 1.0)

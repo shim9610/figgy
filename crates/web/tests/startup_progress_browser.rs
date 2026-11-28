@@ -185,7 +185,7 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
                 }),
             );
             chart
-                .set_series(&serde_json::to_string(&vec![bars]).unwrap())
+                .set_series_json(&serde_json::to_string(&vec![bars]).unwrap())
                 .unwrap();
             chart.fit_ranges().unwrap();
         }
@@ -200,7 +200,7 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
                     .unwrap();
             }
             let mut config: renderer::Config =
-                serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+                serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 3.0;
             config.left_y.min = 0.0;
@@ -211,7 +211,7 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
             bar.axis.major_spacing = 1.0;
             config.colorbar = Some(bar);
             chart
-                .set_config(&serde_json::to_string(&config).unwrap())
+                .set_config_json(&serde_json::to_string(&config).unwrap())
                 .unwrap();
             let field = series(
                 "field",
@@ -233,7 +233,7 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
                 }),
             );
             chart
-                .set_series(&serde_json::to_string(&vec![field]).unwrap())
+                .set_series_json(&serde_json::to_string(&vec![field]).unwrap())
                 .unwrap();
         }
         other => panic!("unknown chart kind {other}"),

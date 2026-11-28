@@ -28,9 +28,7 @@
 //!   loss policy (`refuse`) that a note matches refuses the document before
 //!   anything changes (#334).
 
-use figgy::{
-    FiggyChart, convert_boxplot_document, convert_categorical_document, convert_radar_document,
-};
+use figgy::FiggyChart;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
 use renderer::{Config, OverlayLayer, SeriesConfig};
 use wasm_bindgen::{JsCast, JsValue};
@@ -98,16 +96,17 @@ fn canvas() -> HtmlCanvasElement {
 }
 
 fn config(chart: &FiggyChart) -> Config {
-    serde_json::from_str(&chart.get_config().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_config_json().unwrap()).unwrap()
 }
 
 fn series(chart: &FiggyChart) -> Vec<SeriesConfig> {
-    serde_json::from_str(&chart.get_series().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_series_json().unwrap()).unwrap()
 }
 
 /// The ids of every registered column, sorted.
 fn column_ids(chart: &FiggyChart) -> Vec<String> {
-    let status: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
     let mut ids: Vec<String> = status["sources"]
         .as_array()
         .unwrap()
@@ -119,7 +118,8 @@ fn column_ids(chart: &FiggyChart) -> Vec<String> {
 }
 
 fn total_bytes(chart: &FiggyChart) -> f64 {
-    let status: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
     status["total_bytes"].as_f64().unwrap()
 }
 
@@ -149,8 +149,8 @@ struct Snapshot {
 
 async fn snapshot(chart: &mut FiggyChart) -> Snapshot {
     Snapshot {
-        config: chart.get_config().unwrap(),
-        series: chart.get_series().unwrap(),
+        config: chart.get_config_json().unwrap(),
+        series: chart.get_series_json().unwrap(),
         columns: column_ids(chart),
         has_selection: chart.has_selection().unwrap(),
         png: chart.export_png(1.0).await.unwrap().to_vec(),
@@ -158,8 +158,16 @@ async fn snapshot(chart: &mut FiggyChart) -> Snapshot {
 }
 
 async fn assert_unchanged(chart: &mut FiggyChart, before: &Snapshot, what: &str) {
-    assert_eq!(chart.get_config().unwrap(), before.config, "{what}: config");
-    assert_eq!(chart.get_series().unwrap(), before.series, "{what}: series");
+    assert_eq!(
+        chart.get_config_json().unwrap(),
+        before.config,
+        "{what}: config"
+    );
+    assert_eq!(
+        chart.get_series_json().unwrap(),
+        before.series,
+        "{what}: series"
+    );
     assert_eq!(column_ids(chart), before.columns, "{what}: columns");
     assert_eq!(
         chart.has_selection().unwrap(),
@@ -194,7 +202,7 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
         ..Default::default()
     });
     chart
-        .set_config(&serde_json::to_string(&with_pick).unwrap())
+        .set_config_json(&serde_json::to_string(&with_pick).unwrap())
         .unwrap();
 
     // Press the title: it is selected and drags.
@@ -205,15 +213,18 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
     );
     assert!(chart.on_press(title.0, title.1).unwrap());
     assert!(chart.has_selection().unwrap());
-    let before = (chart.get_config().unwrap(), chart.get_series().unwrap());
+    let before = (
+        chart.get_config_json().unwrap(),
+        chart.get_series_json().unwrap(),
+    );
     let layer = config(&chart).active_layer();
 
     chart.clear_selection().unwrap();
     assert!(!chart.has_selection().unwrap());
     // The drag ended with it: a move changes nothing.
     chart.on_move(20.0, 10.0).unwrap();
-    assert_eq!(chart.get_config().unwrap(), before.0);
-    assert_eq!(chart.get_series().unwrap(), before.1);
+    assert_eq!(chart.get_config_json().unwrap(), before.0);
+    assert_eq!(chart.get_series_json().unwrap(), before.1);
     let after = config(&chart);
     assert_eq!(after.active_layer(), layer);
     assert_eq!(after.picked_data, with_pick.picked_data);
@@ -226,12 +237,12 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
         align: Default::default(),
     });
     let index = chart
-        .add_annotation(&serde_json::to_string(&item).unwrap())
+        .add_annotation(support::js_text(&serde_json::to_string(&item).unwrap()))
         .unwrap();
-    chart.select_annotation(Some(index)).unwrap();
-    assert_eq!(chart.selected_annotation(), Some(index));
+    chart.select_annotation(Some(index.clone())).unwrap();
+    assert_eq!(chart.selected_annotation().unwrap(), Some(index));
     chart.clear_selection().unwrap();
-    assert_eq!(chart.selected_annotation(), None);
+    assert_eq!(chart.selected_annotation().unwrap(), None);
     assert!(!chart.has_selection().unwrap());
     // It redraws, and a second call is harmless.
     chart.frame().unwrap();
@@ -244,17 +255,28 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
 #[wasm_bindgen_test(async)]
 async fn a_document_that_does_not_validate_changes_nothing_and_names_the_stage() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_radar_document(RADAR, None).unwrap();
+    chart
+        .set_radar_document(support::js_text(RADAR), None)
+        .unwrap();
     let before = snapshot(&mut chart).await;
     for (call, error) in [
-        ("radar", chart.set_radar_document("{", None).unwrap_err()),
+        (
+            "radar",
+            chart
+                .set_radar_document(support::js_text("42"), None)
+                .unwrap_err(),
+        ),
         (
             "categorical",
-            chart.set_categorical_document("{", None).unwrap_err(),
+            chart
+                .set_categorical_document(support::js_text("42"), None)
+                .unwrap_err(),
         ),
         (
             "boxplot",
-            chart.set_boxplot_document("[]", None).unwrap_err(),
+            chart
+                .set_boxplot_document(support::js_text("[]"), None)
+                .unwrap_err(),
         ),
     ] {
         assert_eq!(
@@ -277,7 +299,9 @@ async fn a_document_that_does_not_validate_changes_nothing_and_names_the_stage()
         .register_column_f64("boxplot.record.a", &[0.0, 1.0])
         .unwrap();
     let before = snapshot(&mut fresh).await;
-    let error = fresh.set_boxplot_document(BOXPLOT, None).unwrap_err();
+    let error = fresh
+        .set_boxplot_document(support::js_text(BOXPLOT), None)
+        .unwrap_err();
     assert_eq!(error_field(&error, "stage").as_deref(), Some("validate"));
     assert!(
         error_message(&error).contains("boxplot.record.a"),
@@ -291,7 +315,8 @@ async fn a_document_that_does_not_validate_changes_nothing_and_names_the_stage()
     let mut host = FiggyChart::create(canvas()).await.unwrap();
     host.register_column_f64("radar.positions", &[7.0, 8.0])
         .unwrap();
-    host.set_radar_document(RADAR, None).unwrap();
+    host.set_radar_document(support::js_text(RADAR), None)
+        .unwrap();
     assert_eq!(series(&host)[0].x_column, "radar.positions");
     assert_eq!(column_ids(&host), ["radar.positions", "radar.values.a"]);
 }
@@ -299,7 +324,9 @@ async fn a_document_that_does_not_validate_changes_nothing_and_names_the_stage()
 #[wasm_bindgen_test(async)]
 async fn a_document_whose_columns_do_not_fit_the_budget_changes_nothing() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_boxplot_document(BOXPLOT, None).unwrap();
+    chart
+        .set_boxplot_document(support::js_text(BOXPLOT), None)
+        .unwrap();
     // A point highlight and an element selection the failure must keep.
     chart.on_press(240.0, 16.0).unwrap();
     let before = snapshot(&mut chart).await;
@@ -319,7 +346,9 @@ async fn a_document_whose_columns_do_not_fit_the_budget_changes_nothing() {
     chart
         .configure_auto_residency(total + margin, total + margin)
         .unwrap();
-    let error = chart.set_boxplot_document(&large, None).unwrap_err();
+    let error = chart
+        .set_boxplot_document(support::js_text(&large), None)
+        .unwrap_err();
     assert_eq!(
         error_field(&error, "stage").as_deref(),
         Some("upload"),
@@ -339,13 +368,17 @@ async fn a_document_whose_columns_do_not_fit_the_budget_changes_nothing() {
 
     // With room again the same document opens.
     chart.configure_auto_residency(1e12, 1e12).unwrap();
-    chart.set_boxplot_document(&large, None).unwrap();
+    chart
+        .set_boxplot_document(support::js_text(&large), None)
+        .unwrap();
 }
 
 #[wasm_bindgen_test(async)]
 async fn a_failed_fit_changes_nothing() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_categorical_document(CATEGORICAL, None).unwrap();
+    chart
+        .set_categorical_document(support::js_text(CATEGORICAL), None)
+        .unwrap();
     let before = snapshot(&mut chart).await;
     // Every value missing: the value axis has nothing to fit. Whether the
     // fit refuses it or keeps a default range, a failure must change
@@ -353,7 +386,7 @@ async fn a_failed_fit_changes_nothing() {
     let empty = CATEGORICAL
         .replace("[12.0, 18.0]", "[null, null]")
         .replace("[18.0, 14.0]", "[null, null]");
-    match chart.set_categorical_document(&empty, None) {
+    match chart.set_categorical_document(support::js_text(&empty), None) {
         Ok(_) => assert_eq!(series(&chart).len(), 2),
         Err(error) => {
             assert!(
@@ -374,7 +407,9 @@ async fn replaced_documents_keep_the_documented_ids_and_remove_the_stale_columns
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart.register_column_f64("host", &[1.0, 2.0]).unwrap();
 
-    chart.set_radar_document(RADAR, None).unwrap();
+    chart
+        .set_radar_document(support::js_text(RADAR), None)
+        .unwrap();
     assert_eq!(series(&chart)[0].x_column, "radar.positions");
     assert_eq!(series(&chart)[0].y_column, "radar.values.a");
     assert_eq!(
@@ -398,7 +433,9 @@ async fn replaced_documents_keep_the_documented_ids_and_remove_the_stale_columns
              "color": {"r": 0.82, "g": 0.36, "b": 0.25, "a": 1.0}}
         ]
     }"#;
-    chart.set_radar_document(wide, None).unwrap();
+    chart
+        .set_radar_document(support::js_text(wide), None)
+        .unwrap();
     let radar = series(&chart);
     assert_eq!(radar.len(), 2);
     assert_eq!(radar[0].x_column, "radar.positions");
@@ -414,7 +451,9 @@ async fn replaced_documents_keep_the_documented_ids_and_remove_the_stale_columns
     );
 
     // A document of another family: the radar columns go with its series.
-    chart.set_categorical_document(CATEGORICAL, None).unwrap();
+    chart
+        .set_categorical_document(support::js_text(CATEGORICAL), None)
+        .unwrap();
     let categorical = series(&chart);
     assert_eq!(categorical[0].x_column, "categorical.positions");
     assert_eq!(categorical[1].y_column, "categorical.values.south");
@@ -430,17 +469,23 @@ async fn replaced_documents_keep_the_documented_ids_and_remove_the_stale_columns
 
     // A box plot: its record and ragged outlier column take the documented
     // ids, and the categorical columns go.
-    chart.set_boxplot_document(BOXPLOT, None).unwrap();
+    chart
+        .set_boxplot_document(support::js_text(BOXPLOT), None)
+        .unwrap();
     let boxes = series(&chart);
     assert_eq!(boxes[0].x_column, "boxplot.positions");
     assert_eq!(boxes[0].y_column, "boxplot.record.a");
     assert_eq!(column_ids(&chart), ["boxplot.positions", "host"]);
-    chart.set_boxplot_document(BOXPLOT, None).unwrap();
+    chart
+        .set_boxplot_document(support::js_text(BOXPLOT), None)
+        .unwrap();
     assert_eq!(series(&chart)[0].y_column, "boxplot.record.a");
 
     // Back to a smaller radar: the box plot's record and outliers are gone,
     // so their ids take plain columns again.
-    chart.set_radar_document(RADAR, None).unwrap();
+    chart
+        .set_radar_document(support::js_text(RADAR), None)
+        .unwrap();
     assert_eq!(
         column_ids(&chart),
         ["host", "radar.positions", "radar.values.a"]
@@ -463,21 +508,23 @@ async fn monotonic_chart() -> FiggyChart {
     config.set_y_range(-1.0, 1.0);
     let series = vec![SeriesConfig::monotonic_line("a", "daq", 0)];
     chart
-        .set_monotonic_document(
-            &serde_json::to_string(config.config()).unwrap(),
-            &serde_json::to_string(&series).unwrap(),
-        )
+        .set_monotonic_document(support::js(config.config()), support::js(&series))
         .unwrap();
-    assert_eq!(chart.monotonic_groups().unwrap(), r#"["daq"]"#);
+    assert_eq!(
+        support::text_of(&chart.monotonic_groups().unwrap()),
+        r#"["daq"]"#
+    );
     chart
 }
 
 #[wasm_bindgen_test(async)]
 async fn a_document_replaces_a_shown_monotonic_document_under_the_documented_ids() {
     let mut chart = monotonic_chart().await;
-    chart.set_categorical_document(CATEGORICAL, None).unwrap();
+    chart
+        .set_categorical_document(support::js_text(CATEGORICAL), None)
+        .unwrap();
     // The monotonic chart ended with the commit; the document is shown.
-    assert_eq!(chart.monotonic_groups().unwrap(), "[]");
+    assert_eq!(support::text_of(&chart.monotonic_groups().unwrap()), "[]");
     let shown = series(&chart);
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].x_column, "categorical.positions");
@@ -500,8 +547,8 @@ async fn a_failed_document_replace_leaves_a_shown_monotonic_document_as_it_was()
     let mut chart = monotonic_chart().await;
     let state = |chart: &FiggyChart| {
         (
-            chart.get_config().unwrap(),
-            chart.get_series().unwrap(),
+            chart.get_config_json().unwrap(),
+            chart.get_series_json().unwrap(),
             column_ids(chart),
             chart.monotonic_groups().unwrap(),
         )
@@ -510,14 +557,18 @@ async fn a_failed_document_replace_leaves_a_shown_monotonic_document_as_it_was()
 
     // Validate: a malformed document, and a documented id held by another
     // kind of source.
-    let error = chart.set_radar_document("{", None).unwrap_err();
+    let error = chart
+        .set_radar_document(support::js_text("42"), None)
+        .unwrap_err();
     assert_eq!(error_field(&error, "stage").as_deref(), Some("validate"));
     assert_eq!(state(&chart), before, "malformed document");
     chart
         .register_column_f64("boxplot.record.a", &[0.0, 1.0])
         .unwrap();
     let before = state(&chart);
-    let error = chart.set_boxplot_document(BOXPLOT, None).unwrap_err();
+    let error = chart
+        .set_boxplot_document(support::js_text(BOXPLOT), None)
+        .unwrap_err();
     assert_eq!(error_field(&error, "stage").as_deref(), Some("validate"));
     assert_eq!(state(&chart), before, "held id");
 
@@ -539,7 +590,9 @@ async fn a_failed_document_replace_leaves_a_shown_monotonic_document_as_it_was()
             &format!("\"outliers\": [{outliers}]"),
         )
         .replace("\"id\": \"a\"", "\"id\": \"b\"");
-    let error = chart.set_boxplot_document(&large_boxes, None).unwrap_err();
+    let error = chart
+        .set_boxplot_document(support::js_text(&large_boxes), None)
+        .unwrap_err();
     assert_eq!(
         error_field(&error, "stage").as_deref(),
         Some("upload"),
@@ -550,8 +603,10 @@ async fn a_failed_document_replace_leaves_a_shown_monotonic_document_as_it_was()
 
     // With room again a document replaces it.
     chart.configure_auto_residency(1e12, 1e12).unwrap();
-    chart.set_radar_document(RADAR, None).unwrap();
-    assert_eq!(chart.monotonic_groups().unwrap(), "[]");
+    chart
+        .set_radar_document(support::js_text(RADAR), None)
+        .unwrap();
+    assert_eq!(support::text_of(&chart.monotonic_groups().unwrap()), "[]");
     assert_eq!(series(&chart)[0].x_column, "radar.positions");
 }
 
@@ -564,7 +619,9 @@ async fn a_chunked_upload_installs_the_column_on_commit() {
     let n = 200_000usize;
     let values: Vec<f64> = (0..n).map(|i| (i as f64 * 0.001).sin()).collect();
     let mut upload = chart
-        .begin_column_upload("wave", n as f64, "f64", None, 131_072.0)
+        .begin_column_upload(support::upload_spec(
+            "wave", n as f64, "f64", None, 131_072.0,
+        ))
         .unwrap();
     assert!(upload.is_open());
     assert_eq!(upload.length(), n as f64);
@@ -591,10 +648,11 @@ async fn a_chunked_upload_installs_the_column_on_commit() {
     chart.register_column_f64("x", &x).unwrap();
     let line = SeriesConfig::line("wave", "x", "wave");
     chart
-        .set_series(&serde_json::to_string(&[line]).unwrap())
+        .set_series_json(&serde_json::to_string(&[line]).unwrap())
         .unwrap();
     chart.frame().unwrap();
-    let status: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
     let wave = status["sources"]
         .as_array()
         .unwrap()
@@ -606,7 +664,7 @@ async fn a_chunked_upload_installs_the_column_on_commit() {
 
     // A replacement names the revision it replaces; f32 chunks work too.
     let mut again = chart
-        .begin_column_upload("wave", 4.0, "f32", revision, 64.0)
+        .begin_column_upload(support::upload_spec("wave", 4.0, "f32", revision, 64.0))
         .unwrap();
     again
         .push(0.0, js_sys::Float32Array::from(&[1.0f32, 2.0][..]).into())
@@ -626,7 +684,7 @@ async fn refused_chunks_and_commits_change_nothing() {
     let code = |error: JsValue| error_field(&error, "code");
 
     let mut upload = chart
-        .begin_column_upload("v", 6.0, "f64", None, 32.0)
+        .begin_column_upload(support::upload_spec("v", 6.0, "f64", None, 32.0))
         .unwrap();
     upload.push(0.0, chunk(&[0.0; 4])).unwrap();
     // Overlap, gap, past the end, the other array type, too many bytes, and
@@ -666,24 +724,24 @@ async fn refused_chunks_and_commits_change_nothing() {
     chart.register_column_f64("v", &[1.0, 2.0]).unwrap();
     let revision = chart.column_revision("v");
     let error = chart
-        .begin_column_upload("v", 2.0, "f64", None, 64.0)
+        .begin_column_upload(support::upload_spec("v", 2.0, "f64", None, 64.0))
         .err()
         .unwrap();
     assert_eq!(code(error).as_deref(), Some("stale"));
     let error = chart
-        .begin_column_upload("w", 2.0, "f64", Some(7.0), 64.0)
+        .begin_column_upload(support::upload_spec("w", 2.0, "f64", Some(7.0), 64.0))
         .err()
         .unwrap();
     assert_eq!(code(error).as_deref(), Some("stale"));
     assert!(
         chart
-            .begin_column_upload("w", 2.0, "f16", None, 64.0)
+            .begin_column_upload(support::upload_spec("w", 2.0, "f16", None, 64.0))
             .is_err()
     );
 
     // Stale at commit: the column changed while the upload was open.
     let mut upload = chart
-        .begin_column_upload("v", 2.0, "f64", revision, 64.0)
+        .begin_column_upload(support::upload_spec("v", 2.0, "f64", revision, 64.0))
         .unwrap();
     upload.push(0.0, chunk(&[7.0, 8.0])).unwrap();
     chart.update_register_column_f64("v", &[3.0, 4.0]).unwrap();
@@ -695,7 +753,7 @@ async fn refused_chunks_and_commits_change_nothing() {
     // Another chart refuses it.
     let mut other = FiggyChart::create(canvas()).await.unwrap();
     let mut upload = chart
-        .begin_column_upload("n", 1.0, "f64", None, 64.0)
+        .begin_column_upload(support::upload_spec("n", 1.0, "f64", None, 64.0))
         .unwrap();
     upload.push(0.0, chunk(&[1.0])).unwrap();
     let error = upload.commit(&mut other).unwrap_err();
@@ -706,7 +764,7 @@ async fn refused_chunks_and_commits_change_nothing() {
     // Cancel releases the staging buffer.
     let before = total_bytes(&chart);
     let mut upload = chart
-        .begin_column_upload("c", 100_000.0, "f64", None, 1e6)
+        .begin_column_upload(support::upload_spec("c", 100_000.0, "f64", None, 1e6))
         .unwrap();
     assert!(total_bytes(&chart) > before);
     upload.cancel();
@@ -720,7 +778,7 @@ async fn a_budget_that_cannot_hold_the_upload_refuses_it_with_a_structured_error
     let total = total_bytes(&chart);
     chart.configure_auto_residency(total, total).unwrap();
     let error = chart
-        .begin_column_upload("big", 1_000_000.0, "f64", None, 1e6)
+        .begin_column_upload(support::upload_spec("big", 1_000_000.0, "f64", None, 1e6))
         .err()
         .unwrap();
     assert_eq!(
@@ -746,7 +804,7 @@ async fn two_column_chart() -> FiggyChart {
     chart.register_column_f64("y", &[0.0, 1.0]).unwrap();
     let line = SeriesConfig::line("xy", "x", "y");
     chart
-        .set_series(&serde_json::to_string(&[line]).unwrap())
+        .set_series_json(&serde_json::to_string(&[line]).unwrap())
         .unwrap();
     chart.fit_ranges().unwrap();
     chart.set_title("Transaction").unwrap();
@@ -783,8 +841,10 @@ async fn a_column_transaction_refuses_a_gapped_chunk_then_commits_columns_and_st
     // chunk allowance, x written whole, y pushed at 1 without 0.
     let mut tx = chart.begin_columns_transaction(16.0).unwrap();
     assert!(tx.is_open());
-    tx.stage(&chart, "x", 2.0, "f64", x_revision).unwrap();
-    tx.stage(&chart, "y", 2.0, "f64", y_revision).unwrap();
+    tx.stage(&chart, support::stage_spec("x", 2.0, "f64", x_revision))
+        .unwrap();
+    tx.stage(&chart, support::stage_spec("y", 2.0, "f64", y_revision))
+        .unwrap();
     assert_eq!(tx.staged_count(), 2.0);
     tx.push("x", 0.0, f64s(&[10.0, 20.0])).unwrap();
     let error = tx.push("y", 1.0, f64s(&[7.0])).unwrap_err();
@@ -807,7 +867,9 @@ async fn a_column_transaction_refuses_a_gapped_chunk_then_commits_columns_and_st
     let error = tx.push("z", 0.0, f64s(&[1.0])).unwrap_err();
     assert_eq!(scoped(&error).2.as_deref(), Some("z"));
     // The same id twice is refused at stage.
-    let error = tx.stage(&chart, "x", 2.0, "f64", x_revision).unwrap_err();
+    let error = tx
+        .stage(&chart, support::stage_spec("x", 2.0, "f64", x_revision))
+        .unwrap_err();
     assert_eq!(scoped(&error).1.as_deref(), Some("stage"));
     assert_eq!(scoped(&error).2.as_deref(), Some("x"));
     assert!(tx.is_open());
@@ -825,8 +887,8 @@ async fn a_column_transaction_refuses_a_gapped_chunk_then_commits_columns_and_st
     next.left_y.max = 50.0;
     let line = SeriesConfig::line("next", "x", "y");
     tx.set_state(
-        &serde_json::to_string(&next).unwrap(),
-        Some(serde_json::to_string(&[line]).unwrap()),
+        support::js_text(&serde_json::to_string(&next).unwrap()),
+        Some(support::js_text(&serde_json::to_string(&[line]).unwrap())),
     )
     .unwrap();
     assert!(tx.has_state());
@@ -846,16 +908,22 @@ async fn a_column_transaction_refuses_a_gapped_chunk_then_commits_columns_and_st
         error_field(&error, "code").as_deref(),
         Some("upload_closed")
     );
-    let error = tx.stage(&chart, "w", 1.0, "f64", None).unwrap_err();
+    let error = tx
+        .stage(&chart, support::stage_spec("w", 1.0, "f64", None))
+        .unwrap_err();
     assert_eq!(
         error_field(&error, "code").as_deref(),
         Some("upload_closed")
     );
 
     // Without a state the chart keeps its Config and Series.
-    let kept = (chart.get_config().unwrap(), chart.get_series().unwrap());
+    let kept = (
+        chart.get_config_json().unwrap(),
+        chart.get_series_json().unwrap(),
+    );
     let mut tx = chart.begin_columns_transaction(64.0).unwrap();
-    tx.stage(&chart, "y", 2.0, "f32", y_after).unwrap();
+    tx.stage(&chart, support::stage_spec("y", 2.0, "f32", y_after))
+        .unwrap();
     tx.push(
         "y",
         0.0,
@@ -866,7 +934,10 @@ async fn a_column_transaction_refuses_a_gapped_chunk_then_commits_columns_and_st
     assert_ne!(chart.column_revision("y"), y_after);
     assert_eq!(chart.column_revision("x"), x_after);
     assert_eq!(
-        (chart.get_config().unwrap(), chart.get_series().unwrap()),
+        (
+            chart.get_config_json().unwrap(),
+            chart.get_series_json().unwrap()
+        ),
         kept
     );
 }
@@ -876,8 +947,10 @@ async fn a_stale_column_or_a_state_that_does_not_hold_refuses_the_whole_commit()
     let mut chart = two_column_chart().await;
     let [x_revision, y_revision] = revisions(&chart);
     let mut tx = chart.begin_columns_transaction(64.0).unwrap();
-    tx.stage(&chart, "x", 2.0, "f64", x_revision).unwrap();
-    tx.stage(&chart, "y", 2.0, "f64", y_revision).unwrap();
+    tx.stage(&chart, support::stage_spec("x", 2.0, "f64", x_revision))
+        .unwrap();
+    tx.stage(&chart, support::stage_spec("y", 2.0, "f64", y_revision))
+        .unwrap();
     tx.push("x", 0.0, f64s(&[5.0, 6.0])).unwrap();
     tx.push("y", 0.0, f64s(&[7.0, 8.0])).unwrap();
     // y changes while the transaction is open.
@@ -903,12 +976,13 @@ async fn a_stale_column_or_a_state_that_does_not_hold_refuses_the_whole_commit()
 
     // A state whose series reads a column nothing registers.
     let mut tx = chart.begin_columns_transaction(64.0).unwrap();
-    tx.stage(&chart, "x", 2.0, "f64", current[0]).unwrap();
+    tx.stage(&chart, support::stage_spec("x", 2.0, "f64", current[0]))
+        .unwrap();
     tx.push("x", 0.0, f64s(&[5.0, 6.0])).unwrap();
     let line = SeriesConfig::line("next", "x", "nope");
     tx.set_state(
-        &chart.get_config().unwrap(),
-        Some(serde_json::to_string(&[line]).unwrap()),
+        support::js_text(&chart.get_config_json().unwrap()),
+        Some(support::js_text(&serde_json::to_string(&[line]).unwrap())),
     )
     .unwrap();
     let error = tx.commit(&mut chart).unwrap_err();
@@ -924,7 +998,7 @@ async fn a_stale_column_or_a_state_that_does_not_hold_refuses_the_whole_commit()
     // JSON that does not parse is refused at set_state; the
     // transaction stays open.
     let mut tx = chart.begin_columns_transaction(64.0).unwrap();
-    let error = tx.set_state("{", None).unwrap_err();
+    let error = tx.set_state(support::js_text("42"), None).unwrap_err();
     assert_eq!(error_field(&error, "stage").as_deref(), Some("state"));
     assert!(tx.is_open());
     assert!(!tx.has_state());
@@ -936,8 +1010,10 @@ async fn a_budget_that_cannot_hold_the_commit_refuses_it_and_cancel_releases_the
     let mut chart = two_column_chart().await;
     let [x_revision, y_revision] = revisions(&chart);
     let mut tx = chart.begin_columns_transaction(1e6).unwrap();
-    tx.stage(&chart, "x", 1_000.0, "f64", x_revision).unwrap();
-    tx.stage(&chart, "y", 1_000.0, "f64", y_revision).unwrap();
+    tx.stage(&chart, support::stage_spec("x", 1_000.0, "f64", x_revision))
+        .unwrap();
+    tx.stage(&chart, support::stage_spec("y", 1_000.0, "f64", y_revision))
+        .unwrap();
     let values: Vec<f64> = (0..1_000).map(f64::from).collect();
     tx.push("x", 0.0, f64s(&values)).unwrap();
     tx.push("y", 0.0, f64s(&values)).unwrap();
@@ -974,8 +1050,10 @@ async fn a_budget_that_cannot_hold_the_commit_refuses_it_and_cancel_releases_the
     let before = snapshot(&mut chart).await;
     let idle = total_bytes(&chart);
     let mut tx = chart.begin_columns_transaction(1e6).unwrap();
-    tx.stage(&chart, "big", 100_000.0, "f64", None).unwrap();
-    tx.stage(&chart, "x", 2.0, "f64", x_revision).unwrap();
+    tx.stage(&chart, support::stage_spec("big", 100_000.0, "f64", None))
+        .unwrap();
+    tx.stage(&chart, support::stage_spec("x", 2.0, "f64", x_revision))
+        .unwrap();
     tx.push("x", 0.0, f64s(&[1.0, 2.0])).unwrap();
     assert!(total_bytes(&chart) > idle);
     tx.cancel();
@@ -997,8 +1075,8 @@ async fn a_budget_that_cannot_hold_the_commit_refuses_it_and_cancel_releases_the
 async fn a_candidate_streaming_check_changes_nothing() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart.load_demo().unwrap();
-    let config_json = chart.get_config().unwrap();
-    let series_json = chart.get_series().unwrap();
+    let config_json = chart.get_config_json().unwrap();
+    let series_json = chart.get_series_json().unwrap();
 
     let current: serde_json::Value = serde_json::from_str(&chart.streaming_capabilities()).unwrap();
     let same: serde_json::Value = serde_json::from_str(
@@ -1037,8 +1115,8 @@ async fn a_candidate_streaming_check_changes_nothing() {
             .inspect_streaming_capabilities("{", &series_json)
             .is_err()
     );
-    assert_eq!(chart.get_config().unwrap(), config_json);
-    assert_eq!(chart.get_series().unwrap(), series_json);
+    assert_eq!(chart.get_config_json().unwrap(), config_json);
+    assert_eq!(chart.get_series_json().unwrap(), series_json);
 }
 
 // ---- explicit data area (#334) ----
@@ -1110,14 +1188,14 @@ async fn blue_bounds(png: &js_sys::Uint8Array) -> serde_json::Value {
 async fn an_explicit_data_area_is_the_data_area_at_each_dpr_and_in_png() {
     type Convert = fn(&str, Option<String>) -> Result<String, JsValue>;
     let families: [(&str, &str, Convert); 3] = [
-        ("categorical", CATEGORICAL, convert_categorical_document),
-        ("boxplot", BOXPLOT, convert_boxplot_document),
-        ("radar", RADAR, convert_radar_document),
+        ("categorical", CATEGORICAL, support::convert_categorical),
+        ("boxplot", BOXPLOT, support::convert_boxplot),
+        ("radar", RADAR, support::convert_radar),
     ];
     let open = |chart: &mut FiggyChart, family: &str, document: &str| match family {
-        "categorical" => chart.set_categorical_document(document, None),
-        "boxplot" => chart.set_boxplot_document(document, None),
-        _ => chart.set_radar_document(document, None),
+        "categorical" => chart.set_categorical_document(support::js_text(document), None),
+        "boxplot" => chart.set_boxplot_document(support::js_text(document), None),
+        _ => chart.set_radar_document(support::js_text(document), None),
     };
     for (family, plain, convert) in families {
         let document = with_data_area(plain, LEGACY_AREA);
@@ -1136,7 +1214,7 @@ async fn an_explicit_data_area_is_the_data_area_at_each_dpr_and_in_png() {
             open(&mut chart, family, &document).unwrap();
             chart.frame().unwrap();
             let area: serde_json::Value =
-                serde_json::from_str(&chart.data_area_rect().unwrap()).unwrap();
+                serde_json::from_str(&support::text_of(&chart.data_area_rect().unwrap())).unwrap();
             assert_eq!(
                 rect(&area["document"]),
                 LEGACY_AREA,
@@ -1169,10 +1247,14 @@ async fn an_explicit_data_area_is_the_data_area_at_each_dpr_and_in_png() {
         canvas.set_height(LEGACY_DOC.1);
         let mut chart = FiggyChart::create(canvas).await.unwrap();
         open(&mut chart, family, plain).unwrap();
-        let automatic = chart.data_area_rect().unwrap();
+        let automatic = support::text_of(&chart.data_area_rect().unwrap());
         let outside = with_data_area(plain, [600.0, 400.0, 300.0, 200.0]);
         open(&mut chart, family, &outside).unwrap();
-        assert_eq!(chart.data_area_rect().unwrap(), automatic, "{family}");
+        assert_eq!(
+            support::text_of(&chart.data_area_rect().unwrap()),
+            automatic,
+            "{family}"
+        );
         // On the converter's placeholder (1000 x 800) the same rectangle
         // fits; one past it is noted.
         let past = with_data_area(plain, [900.0, 700.0, 300.0, 200.0]);
@@ -1221,21 +1303,16 @@ async fn a_previewed_loss_is_the_applied_loss_and_a_refused_one_changes_nothing(
         (
             "categorical",
             CATEGORICAL,
-            convert_categorical_document,
-            FiggyChart::set_categorical_document,
+            support::convert_categorical,
+            support::set_categorical,
         ),
         (
             "boxplot",
             BOXPLOT,
-            convert_boxplot_document,
-            FiggyChart::set_boxplot_document,
+            support::convert_boxplot,
+            support::set_boxplot,
         ),
-        (
-            "radar",
-            RADAR,
-            convert_radar_document,
-            FiggyChart::set_radar_document,
-        ),
+        ("radar", RADAR, support::convert_radar, support::set_radar),
     ];
     for (family, plain, convert, set) in families {
         let canvas = canvas();
@@ -1375,7 +1452,7 @@ async fn a_transaction_installs_a_colour_mapped_ternary_subplot_with_its_own_col
     }
     let root_line = SeriesConfig::line("root", "a", "b");
     chart
-        .set_series(&serde_json::to_string(&[root_line.clone()]).unwrap())
+        .set_series_json(&serde_json::to_string(&[root_line.clone()]).unwrap())
         .unwrap();
     chart.fit_ranges().unwrap();
     chart.frame().unwrap();
@@ -1429,8 +1506,8 @@ async fn a_transaction_installs_a_colour_mapped_ternary_subplot_with_its_own_col
     converse.subplots[0].config.colorbar = None;
     let mut tx = chart.begin_columns_transaction(64.0).unwrap();
     tx.set_state(
-        &serde_json::to_string(&converse).unwrap(),
-        Some(series_json.clone()),
+        support::js_text(&serde_json::to_string(&converse).unwrap()),
+        Some(support::js_text(&series_json.clone())),
     )
     .unwrap();
     let error = tx.commit(&mut chart).unwrap_err();
@@ -1449,8 +1526,11 @@ async fn a_transaction_installs_a_colour_mapped_ternary_subplot_with_its_own_col
 
     // The issue's document installs and draws.
     let mut tx = chart.begin_columns_transaction(64.0).unwrap();
-    tx.set_state(&serde_json::to_string(&root).unwrap(), Some(series_json))
-        .unwrap();
+    tx.set_state(
+        support::js_text(&serde_json::to_string(&root).unwrap()),
+        Some(support::js_text(&series_json)),
+    )
+    .unwrap();
     tx.commit(&mut chart)
         .unwrap_or_else(|error| panic!("{}", error_message(&error)));
     let installed = config(&chart);

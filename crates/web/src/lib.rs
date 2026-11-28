@@ -4049,6 +4049,45 @@ mod web {
 
         wasm_bindgen_test_configure!(run_in_browser);
 
+        /// The JSON text `text` as the object a call takes (#499).
+        fn js_text(text: &str) -> JsValue {
+            js_sys::JSON::parse(text).unwrap()
+        }
+
+        /// A value a call returned as JSON text.
+        fn text_of(value: &JsValue) -> String {
+            js_sys::JSON::stringify(value).unwrap().as_string().unwrap()
+        }
+
+        /// A line series of `width` over two registered columns, labelled
+        /// `label` when it is not empty, through `setSeries`: what the
+        /// removed `add_line_series` registered (#499).
+        fn add_line(
+            chart: &mut FiggyChart,
+            id: &str,
+            x: &str,
+            y: &str,
+            width: f32,
+            label: &str,
+        ) -> Result<(), JsValue> {
+            let mut series = chart.chart_series()?.to_vec();
+            let color = renderer::ColorCycle::Balanced.colors()[series.len() % 10];
+            let line = SeriesConfig::line(id, x, y)
+                .width(width.max(0.5))
+                .color(color);
+            match series.iter().position(|s| s.series_id == id) {
+                Some(index) => series[index] = line,
+                None => series.push(line),
+            }
+            chart.set_series_value(series)?;
+            if !label.is_empty() {
+                chart.set_series_label(id, label)?;
+            }
+            Ok(())
+        }
+
+        use renderer::DataLineStyleConfig;
+
         #[derive(Debug, PartialEq)]
         struct PoolAuthority {
             buffer: u64,
@@ -4155,9 +4194,7 @@ mod web {
             chart
                 .register_column_f64("stable-y", &[2.0, 3.0, 4.0])
                 .unwrap();
-            chart
-                .add_line_series("stable", "stable-x", "stable-y", 2.0, "stable")
-                .unwrap();
+            add_line(&mut chart, "stable", "stable-x", "stable-y", 2.0, "stable").unwrap();
             chart.ensure_extent_engine().await.unwrap();
             chart.auto_fit_all(0.0).await.unwrap();
             chart
@@ -4928,10 +4965,12 @@ mod web {
             let mut config = chart.chart_config().unwrap().clone();
             (scene.edit)(&mut config);
             chart
-                .set_config(&serde_json::to_string(&config).unwrap())
+                .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                 .unwrap_or_else(|e| panic!("{}: config: {e:?}", scene.name));
             chart
-                .set_series(&serde_json::to_string(&[scene.series.clone()]).unwrap())
+                .set_series(js_text(
+                    &serde_json::to_string(&[scene.series.clone()]).unwrap(),
+                ))
                 .unwrap_or_else(|e| panic!("{}: series: {e:?}", scene.name));
             chart
         }
@@ -4994,13 +5033,13 @@ mod web {
                     ..Default::default()
                 });
                 chart
-                    .set_config(&serde_json::to_string(&config).unwrap())
+                    .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                     .unwrap_or_else(|e| panic!("{}: pick: {e:?}", scene.name));
                 let json = chart
                     .selection_details()
                     .await
                     .unwrap_or_else(|e| panic!("{}: details: {e:?}", scene.name));
-                let details: serde_json::Value = serde_json::from_str(&json).unwrap();
+                let details: serde_json::Value = serde_json::from_str(&text_of(&json)).unwrap();
                 for key in &scene.keys {
                     assert!(
                         details.get(key).is_some(),
@@ -5137,14 +5176,10 @@ mod web {
             let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
             chart.register_column_f64("lx", &[0.0, 1.0, 2.0]).unwrap();
             chart.register_column_f64("ly", &[2.0, 3.0, 4.0]).unwrap();
-            chart.add_line_series("a", "lx", "ly", 2.0, "A").unwrap();
-            chart.add_line_series("a", "lx", "ly", 3.0, "").unwrap();
-            chart.add_line_series("b", "lx", "ly", 2.0, "B").unwrap();
-            assert!(
-                chart
-                    .add_line_series("c", "lx", "missing", 2.0, "C")
-                    .is_err()
-            );
+            add_line(&mut chart, "a", "lx", "ly", 2.0, "A").unwrap();
+            add_line(&mut chart, "a", "lx", "ly", 3.0, "").unwrap();
+            add_line(&mut chart, "b", "lx", "ly", 2.0, "B").unwrap();
+            assert!(add_line(&mut chart, "c", "lx", "missing", 2.0, "C").is_err());
             assert!(chart.set_series_label("a", "Alpha").unwrap());
             assert!(chart.set_series_label("a", "").unwrap());
             assert!(!chart.set_series_label("nope", "x").unwrap());
@@ -5172,24 +5207,24 @@ mod web {
             };
             for count in [0usize, 1, 200] {
                 chart
-                    .set_series(&lines(&mut (0..count).map(|i| format!("s{i}"))))
+                    .set_series(js_text(&lines(&mut (0..count).map(|i| format!("s{i}")))))
                     .unwrap();
             }
             // Survivors keep their labels, new ids join.
             chart
-                .set_series(&lines(
+                .set_series(js_text(&lines(
                     &mut (0..100)
                         .map(|i| format!("s{i}"))
                         .chain((0..10).map(|i| format!("t{i}"))),
-                ))
+                )))
                 .unwrap();
-            assert!(chart.set_series("not json").is_err());
+            assert!(chart.set_series_json("not json").is_err());
             let mut unknown: Vec<SeriesConfig> =
-                serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+                serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
             unknown[0].y_column = "missing".into();
             assert!(
                 chart
-                    .set_series(&serde_json::to_string(&unknown).unwrap())
+                    .set_series(js_text(&serde_json::to_string(&unknown).unwrap()))
                     .is_err()
             );
             for _ in 0..2 {
@@ -5197,15 +5232,19 @@ mod web {
             }
 
             chart
-                .set_categorical_document(CATEGORICAL_DOCUMENT, None)
+                .set_categorical_document(js_text(CATEGORICAL_DOCUMENT), None)
                 .unwrap();
-            assert!(chart.set_categorical_document("{", None).is_err());
+            assert!(chart.set_categorical_document(js_text("42"), None).is_err());
             remove_every_column(&mut chart, "categorical document");
-            chart.set_boxplot_document(BOXPLOT_DOCUMENT, None).unwrap();
-            assert!(chart.set_boxplot_document("{", None).is_err());
+            chart
+                .set_boxplot_document(js_text(BOXPLOT_DOCUMENT), None)
+                .unwrap();
+            assert!(chart.set_boxplot_document(js_text("42"), None).is_err());
             remove_every_column(&mut chart, "box plot document");
-            chart.set_radar_document(RADAR_DOCUMENT, None).unwrap();
-            assert!(chart.set_radar_document("{", None).is_err());
+            chart
+                .set_radar_document(js_text(RADAR_DOCUMENT), None)
+                .unwrap();
+            assert!(chart.set_radar_document(js_text("42"), None).is_err());
             remove_every_column(&mut chart, "radar document");
             assert!(!chart.remove_column("missing").unwrap());
 
@@ -5222,7 +5261,7 @@ mod web {
                         scene.name
                     );
                     chart.register_column_f64(id, data).unwrap();
-                    chart.set_series(&series_json).unwrap();
+                    chart.set_series_json(&series_json).unwrap();
                 }
                 let composites = scene
                     .record

@@ -1,5 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
+mod support;
+
 use figgy::FiggyChart;
 use renderer::CpuTextMeasure;
 use renderer::config::TickVisibility;
@@ -30,7 +32,7 @@ fn canvas() -> web_sys::HtmlCanvasElement {
 
 fn title_offsets(chart: &FiggyChart) -> (f64, f64) {
     let config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     (
         config["chart_title"]["offset_x"].as_f64().unwrap(),
         config["chart_title"]["offset_y"].as_f64().unwrap(),
@@ -38,7 +40,7 @@ fn title_offsets(chart: &FiggyChart) -> (f64, f64) {
 }
 
 fn chart_config(chart: &FiggyChart) -> renderer::Config {
-    serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json")
+    serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json")
 }
 
 #[wasm_bindgen_test(async)]
@@ -86,7 +88,7 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
         .expect("FiggyChart.create");
 
     let mut config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     // Match the canvas exactly so pointer deltas and document offsets are 1:1.
     config.chart_area = ChartArea(Rect {
         x: 0,
@@ -99,21 +101,22 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
     bar.length_frac = 0.5;
     config.colorbar = Some(bar);
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("set colorbar config");
 
     chart
         .set_colorbar_title("intensity")
         .expect("set colorbar title");
     let mut axis = {
-        let config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+        let config: renderer::Config =
+            serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
         config.colorbar.unwrap().axis
     };
     axis.tick = TickVisibility::Both;
     axis.line_style = LineStylePreset::ShortDot;
     axis.inverted = true;
     chart
-        .set_colorbar_axis(&serde_json::to_string(&axis).unwrap())
+        .set_colorbar_axis(support::js_text(&serde_json::to_string(&axis).unwrap()))
         .expect("set colorbar axis");
 
     let cfg = chart_config(&chart);
@@ -208,7 +211,7 @@ async fn annotation_layer_routes_press_and_drag_by_active_layer() {
         height: 640,
     });
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("set config");
     let item = renderer::Annotation::new(renderer::AnnotationKind::Text {
         anchor: renderer::Anchor::Ratio { x: 0.4, y: 0.4 },
@@ -218,12 +221,13 @@ async fn annotation_layer_routes_press_and_drag_by_active_layer() {
     });
     assert_eq!(
         chart
-            .add_annotation(&serde_json::to_string(&item).unwrap())
+            .add_annotation(support::js_text(&serde_json::to_string(&item).unwrap()))
             .expect("add annotation"),
-        0
+        "annotation-1"
     );
     chart.frame().expect("frame");
-    let drawn: serde_json::Value = serde_json::from_str(&chart.annotations().unwrap()).unwrap();
+    let drawn: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.annotations().unwrap())).unwrap();
     let rect = &drawn[0]["rect"];
     let point = (
         (rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() * 0.5) as f32,
@@ -237,20 +241,27 @@ async fn annotation_layer_routes_press_and_drag_by_active_layer() {
     );
     chart.on_press(point.0, point.1).unwrap();
     chart.on_release().unwrap();
-    assert_eq!(chart.selected_annotation(), None);
+    assert_eq!(chart.selected_annotation().unwrap(), None);
 
     // Annotations: the item answers on top, a press selects it and a move
     // drags it, keeping its ratio anchor.
     assert_eq!(
-        chart.set_active_layer(r#""Annotations""#).unwrap(),
-        r#""Annotations""#
+        support::value(
+            &chart
+                .set_active_layer(support::js_text(r#""Annotations""#))
+                .unwrap()
+        ),
+        serde_json::json!("Annotations")
     );
     assert_eq!(
         chart.hit_test(point.0, point.1).unwrap().as_deref(),
         Some("annotation_0")
     );
     assert!(chart.on_press(point.0, point.1).unwrap());
-    assert_eq!(chart.selected_annotation(), Some(0));
+    assert_eq!(
+        chart.selected_annotation().unwrap().as_deref(),
+        Some("annotation-1")
+    );
     assert!(chart.has_selection().unwrap());
     chart.on_move(24.0, 16.0).unwrap();
     chart.on_release().unwrap();
@@ -264,8 +275,10 @@ async fn annotation_layer_routes_press_and_drag_by_active_layer() {
     assert!(x > 0.4 && y > 0.4, "{moved:?}");
 
     // Leaving the layer clears the annotation selection.
-    chart.set_active_layer(r#""Base""#).unwrap();
-    assert_eq!(chart.selected_annotation(), None);
+    chart
+        .set_active_layer(support::js_text(r#""Base""#))
+        .unwrap();
+    assert_eq!(chart.selected_annotation().unwrap(), None);
 }
 
 /// The drawn box of the first tick label whose text starts with `lead`.
@@ -352,7 +365,7 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
         .await
         .expect("FiggyChart.create");
     let mut json: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     assert!(json["left_y"].get("log_ticks").is_none());
     json["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 960, "height": 640 });
     json["left_y"]["scale"] = "Logarithmic".into();
@@ -362,10 +375,10 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
     json["left_y"]["label_style"]["format"] = "Power".into();
     json["left_y"]["label_style"]["significant_digits"] = 1.into();
     chart
-        .set_config(&json.to_string())
+        .set_config_json(&json.to_string())
         .expect("set adaptive config");
     let written: serde_json::Value =
-        serde_json::from_str(&chart.get_config().unwrap()).expect("config json");
+        serde_json::from_str(&chart.get_config_json().unwrap()).expect("config json");
     assert_eq!(written["left_y"]["log_ticks"], "Adaptive");
     assert!(written["bottom_x"].get("log_ticks").is_none());
     let cfg = chart_config(&chart);
@@ -385,8 +398,10 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
         chart.hit_test(cx, cy).unwrap().as_deref(),
         Some("tick_labels_left")
     );
-    let bounds: serde_json::Value =
-        serde_json::from_str(&chart.decoration_bounds("tick_labels_left").unwrap()).unwrap();
+    let bounds: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart.decoration_bounds("tick_labels_left").unwrap(),
+    ))
+    .unwrap();
     let rect: Vec<f32> = bounds["rect"]
         .as_array()
         .expect("bounds rect")
@@ -418,7 +433,7 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
     let mut config = chart_config(&chart);
     config.colorbar = Some(renderer::default::default_colorbar_options());
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("set colorbar config");
     let mut axis = serde_json::to_value(&chart_config(&chart).colorbar.unwrap().axis).unwrap();
     assert!(axis.get("log_ticks").is_none());
@@ -427,9 +442,10 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
     axis["max"] = 100.0.into();
     axis["log_ticks"] = "Adaptive".into();
     chart
-        .set_colorbar_axis(&axis.to_string())
+        .set_colorbar_axis(support::js_text(&axis.to_string()))
         .expect("set colorbar axis");
-    let written: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert_eq!(written["colorbar"]["axis"]["log_ticks"], "Adaptive");
 }
 
@@ -443,7 +459,7 @@ async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
         .await
         .expect("FiggyChart.create");
     let mut json: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     assert!(json["left_y"].get("breaks").is_none());
     json["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 960, "height": 640 });
     json["left_y"]["min"] = 0.0.into();
@@ -455,10 +471,10 @@ async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
         "gap": 0.05,
     });
     chart
-        .set_config(&json.to_string())
+        .set_config_json(&json.to_string())
         .expect("set broken config");
     let written: serde_json::Value =
-        serde_json::from_str(&chart.get_config().unwrap()).expect("config json");
+        serde_json::from_str(&chart.get_config_json().unwrap()).expect("config json");
     assert_eq!(written["left_y"]["breaks"]["style"], "Panels");
     assert_eq!(written["left_y"]["breaks"]["ranges"][0]["to"], 85.0);
     assert!(written["bottom_x"].get("breaks").is_none());
@@ -495,22 +511,25 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         .await
         .expect("FiggyChart.create");
     let mut json: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     json["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 960, "height": 640 });
     let mut inset = json.clone();
     inset["chart_area"] = serde_json::json!({ "x": 560, "y": 80, "width": 300, "height": 220 });
     inset["plot_background"] = serde_json::json!({ "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 });
     json["subplots"] = serde_json::json!([{ "config": inset, "series": [] }]);
     chart
-        .set_config(&json.to_string())
+        .set_config_json(&json.to_string())
         .expect("a config with an inset");
     let cfg = chart_config(&chart);
     let frame = cfg.subplots[0].config.chart_area.0;
     assert_eq!(
-        chart.subplot_area(0).unwrap(),
+        support::text_of(&chart.subplot_area(0).unwrap()),
         serde_json::to_string(&frame).unwrap()
     );
-    assert_eq!(chart.insets().unwrap(), "[0]");
+    assert_eq!(
+        support::value(&chart.insets().unwrap().into()),
+        serde_json::json!([0])
+    );
     // The canvas is the document's size, so display and document pixels agree.
     let plot = cfg.subplot_config(0).unwrap().data_area().unwrap().0;
     let (cx, cy) = (
@@ -535,8 +554,10 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         (frame.x + 30, frame.y + 20, frame.width, frame.height)
     );
     // The south-east handle resizes it inward.
-    let bounds: serde_json::Value =
-        serde_json::from_str(&chart.decoration_bounds("subplot_0:frame").unwrap()).unwrap();
+    let bounds: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart.decoration_bounds("subplot_0:frame").unwrap(),
+    ))
+    .unwrap();
     let handles = bounds["handles"].as_array().expect("handles");
     assert_eq!(handles.len(), 8);
     let centre = |h: &serde_json::Value| {
@@ -561,13 +582,16 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     // The API places the frame anywhere, here beyond the parent's right
     // edge, where the subplot is a panel of its own.
     chart
-        .set_subplot_area(0, 1000, 40, 300, 220)
+        .set_subplot_area(0, support::area(1000, 40, 300, 220))
         .expect("place the frame outside the parent");
     assert_eq!(
-        chart.subplot_area(0).unwrap(),
+        support::text_of(&chart.subplot_area(0).unwrap()),
         r#"{"x":1000,"y":40,"width":300,"height":220}"#
     );
-    assert_eq!(chart.insets().unwrap(), "[]");
+    assert_eq!(
+        support::value(&chart.insets().unwrap().into()),
+        serde_json::json!([])
+    );
     // The subplot's text follows its cell (#292): the factor is the cube
     // root of the cell's smaller share of the 960x640 parent chart, the
     // resolved chart draws the stored sizes times it and the stored sizes
@@ -590,7 +614,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     assert!((small - (300.0f32 / 960.0).cbrt()).abs() < 1e-6, "{small}");
     assert_eq!(drawn_size(&chart), stored_size * small);
     chart
-        .set_subplot_area(0, 1000, 40, 600, 440)
+        .set_subplot_area(0, support::area(1000, 40, 600, 440))
         .expect("a larger frame");
     let large = chart.subplot_text_factor(0).unwrap();
     assert!((large - (600.0f32 / 960.0).cbrt()).abs() < 1e-6, "{large}");
@@ -634,10 +658,12 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         stored_size
     );
     chart
-        .set_subplot_area(0, 1000, 40, 300, 220)
+        .set_subplot_area(0, support::area(1000, 40, 300, 220))
         .expect("the small frame again");
     // A frame too small for its plot is refused and nothing changes.
-    let small = chart.set_subplot_area(0, 0, 0, 4, 4).unwrap_err();
+    let small = chart
+        .set_subplot_area(0, support::area(0, 0, 4, 4))
+        .unwrap_err();
     assert_eq!(
         js_sys::Reflect::get(&small, &JsValue::from_str("code"))
             .unwrap()
@@ -645,7 +671,9 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
             .as_deref(),
         Some("subplot_area")
     );
-    let past = chart.set_subplot_area(7, 0, 0, 400, 400).unwrap_err();
+    let past = chart
+        .set_subplot_area(7, support::area(0, 0, 400, 400))
+        .unwrap_err();
     assert_eq!(
         js_sys::Reflect::get(&past, &JsValue::from_str("code"))
             .unwrap()
@@ -654,11 +682,11 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         Some("subplot_index")
     );
     assert_eq!(
-        chart.subplot_area(0).unwrap(),
+        support::text_of(&chart.subplot_area(0).unwrap()),
         r#"{"x":1000,"y":40,"width":300,"height":220}"#
     );
     chart
-        .set_subplot_background(0, "null")
+        .set_subplot_background(0, support::arg("null"))
         .expect("clear the plot background");
     assert!(
         chart_config(&chart).subplots[0]
@@ -668,13 +696,15 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     );
     // The chart's own fill (#265) is set and cleared the same way.
     chart
-        .set_background(r#"{"r":1.0,"g":0.98,"b":0.94,"a":1.0}"#)
+        .set_background(support::arg(r#"{"r":1.0,"g":0.98,"b":0.94,"a":1.0}"#))
         .expect("fill the chart area");
     assert_eq!(
         chart_config(&chart).background,
         Some(renderer::Color::new(1.0, 0.98, 0.94, 1.0))
     );
-    chart.set_background("null").expect("clear the chart fill");
+    chart
+        .set_background(support::arg("null"))
+        .expect("clear the chart fill");
     assert!(chart_config(&chart).background.is_none());
     // A theme is a family by name (#291, #295): the chart draws a line, so
     // it takes the family's line member. It writes the look into the chart
@@ -687,9 +717,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     chart
         .register_column_f32("y", &[0.0, 1.0, 4.0])
         .expect("register y");
-    chart
-        .add_line_series("line", "x", "y", 2.0, "")
-        .expect("add a line series");
+    support::add_line(&mut chart, "line", "x", "y", 2.0, "").expect("add a line series");
     let names: Vec<String> = chart
         .theme_names()
         .iter()
@@ -697,15 +725,19 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         .collect();
     assert_eq!(names, ThemeFamily::NAMES);
     let before = chart_config(&chart);
-    let series_before = chart.get_series().expect("get_series");
+    let series_before = chart.get_series_json().expect("get_series");
     assert!(chart.apply_theme("neon").is_err());
-    assert!(chart.apply_theme_to("midnight", "[nope").is_err());
+    assert!(
+        chart
+            .apply_theme_to("midnight", support::arg("[nope"))
+            .is_err()
+    );
     // A look that is not a family is no name.
     assert!(chart.apply_theme("parchment").is_err());
     assert_eq!(chart_config(&chart), before);
-    assert_eq!(chart.get_series().expect("get_series"), series_before);
+    assert_eq!(chart.get_series_json().expect("get_series"), series_before);
     chart
-        .apply_theme_to("midnight", "base")
+        .apply_theme_to("midnight", support::arg("base"))
         .expect("apply the midnight theme");
     let themed = chart_config(&chart);
     let dark = ThemeFamily::Midnight.theme(ChartKind::Line);
@@ -717,7 +749,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         (before.bottom_x.min, before.bottom_x.max)
     );
     chart
-        .apply_theme_to("midnight", "[0]")
+        .apply_theme_to("midnight", support::arg("[0]"))
         .expect("theme the subplot alone");
     assert_eq!(
         chart_config(&chart).subplots[0].config.background,
@@ -727,22 +759,22 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     // holds "base": the same document as the two calls above.
     let both = chart_config(&chart);
     chart
-        .apply_theme_to("midnight", "[\"base\", 0]")
+        .apply_theme_to("midnight", support::arg("[\"base\", 0]"))
         .expect("the base chart and the subplot");
     assert_eq!(chart_config(&chart), both);
     // A family (#295) themes a chart whose subplot is of another kind in
     // one call: the line chart takes the family's line member, the scatter
     // inset its scatter member.
     let mut series: Vec<renderer::SeriesConfig> =
-        serde_json::from_str(&chart.get_series().expect("get_series")).expect("series json");
+        serde_json::from_str(&chart.get_series_json().expect("get_series")).expect("series json");
     series.push(renderer::SeriesConfig::scatter("dots", "x", "y"));
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .expect("add a scatter series");
     let mut config = chart_config(&chart);
     config.subplots[0].series = vec!["dots".into()];
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("draw the scatter series in the inset");
     let config = chart_config(&chart);
     let base = ChartKind::of(&config, &series, renderer::LayerRef::Base);
@@ -768,7 +800,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         scatter.chrome.grid.major_x.show
     );
     let styled: Vec<renderer::SeriesConfig> =
-        serde_json::from_str(&chart.get_series().expect("get_series")).expect("series json");
+        serde_json::from_str(&chart.get_series_json().expect("get_series")).expect("series json");
     let dots = styled.iter().find(|item| item.series_id == "dots").unwrap();
     let renderer::DataRenderType::Xy(xy) = &dots.render_type else {
         panic!("an x-y series");
@@ -795,7 +827,9 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         code(&chart.apply_theme("editorial").unwrap_err()),
         "theme_unknown_name"
     );
-    let index = chart.apply_theme_to("gallery", "[4]").unwrap_err();
+    let index = chart
+        .apply_theme_to("gallery", support::arg("[4]"))
+        .unwrap_err();
     assert_eq!(code(&index), "subplot_index");
     assert_eq!(field(&index, "index").as_f64(), Some(4.0));
     assert_eq!(field(&index, "count").as_f64(), Some(1.0));
@@ -804,7 +838,9 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         chart.subplot_text_factor(4).unwrap_err(),
         chart.set_subplot_text_scale(4, "Auto").unwrap_err(),
         chart.subplot_area(4).unwrap_err(),
-        chart.set_subplot_background(4, "null").unwrap_err(),
+        chart
+            .set_subplot_background(4, support::arg("null"))
+            .unwrap_err(),
     ] {
         assert_eq!(code(&error), "subplot_index");
     }
@@ -819,7 +855,9 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     // A scope of another form, the removed "none" among them, is refused
     // with the forms that work.
     for scope in ["[nope", "none", "[\"inset\"]", "[-1]", "{}"] {
-        let refused = chart.apply_theme_to("gallery", scope).unwrap_err();
+        let refused = chart
+            .apply_theme_to("gallery", support::arg(scope))
+            .unwrap_err();
         assert_eq!(code(&refused), "subplot_scope", "{scope}");
         let accepted: Vec<String> = js_sys::Array::from(&field(&refused, "accepted"))
             .iter()
@@ -832,11 +870,15 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         );
     }
     assert_eq!(
-        code(&chart.set_subplot_background(0, "{\"red\":1}").unwrap_err()),
+        code(
+            &chart
+                .set_subplot_background(0, support::arg("{\"red\":1}"))
+                .unwrap_err()
+        ),
         "subplot_background"
     );
     assert_eq!(
-        code(&chart.set_background("blue").unwrap_err()),
+        code(&chart.set_background(support::arg("blue")).unwrap_err()),
         "background"
     );
     // The inset's theme, as an object: its own kind's member.
@@ -876,7 +918,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     assert_eq!(
         code(
             &chart
-                .apply_custom_theme_to(object.clone(), "all")
+                .apply_custom_theme_to(object.clone(), support::arg("all"))
                 .unwrap_err()
         ),
         "theme_wrong_kind"
@@ -891,9 +933,9 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         js_sys::JSON::parse(&serde_json::to_string(&recoloured).unwrap()).expect("a theme object");
     let before = chart_config(&chart);
     let series_before: Vec<renderer::SeriesConfig> =
-        serde_json::from_str(&chart.get_series().expect("get_series")).expect("series json");
+        serde_json::from_str(&chart.get_series_json().expect("get_series")).expect("series json");
     chart
-        .apply_custom_theme_to(object.clone(), "[0]")
+        .apply_custom_theme_to(object.clone(), support::arg("[0]"))
         .expect("the inset alone");
     let themed = chart_config(&chart);
     assert_eq!(
@@ -908,7 +950,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         "the base title stays"
     );
     let series_after: Vec<renderer::SeriesConfig> =
-        serde_json::from_str(&chart.get_series().expect("get_series")).expect("series json");
+        serde_json::from_str(&chart.get_series_json().expect("get_series")).expect("series json");
     let of = |list: &[renderer::SeriesConfig], id: &str| {
         list.iter().find(|item| item.series_id == id).cloned()
     };
@@ -921,7 +963,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     // the text names a scope that works.
     let before = chart_config(&chart);
     let refused = chart
-        .apply_custom_theme_to(object, "[\"base\", 0]")
+        .apply_custom_theme_to(object, support::arg("[\"base\", 0]"))
         .unwrap_err();
     assert_eq!(code(&refused), "theme_wrong_kind");
     let text = field(&refused, "message").as_string().unwrap_or_default();
@@ -952,7 +994,9 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     .expect("a partial theme parses");
     assert_eq!(partial.series, renderer::theme::Theme::default().series);
     let before = chart_config(&chart);
-    let error = chart.apply_custom_theme_to(night, "base").unwrap_err();
+    let error = chart
+        .apply_custom_theme_to(night, support::arg("base"))
+        .unwrap_err();
     assert_eq!(code(&error), "theme_draw_style");
     assert_eq!(
         field(&error, "series_id").as_string().as_deref(),
@@ -972,9 +1016,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
         .expect("FiggyChart.create");
     chart.register_column_f32("px", &[0.0, 1.0]).unwrap();
     chart.register_column_f32("py", &[0.0, 0.0]).unwrap();
-    chart
-        .add_line_series("line", "px", "py", 2.0, "line")
-        .unwrap();
+    support::add_line(&mut chart, "line", "px", "py", 2.0, "line").unwrap();
     let mut config = chart_config(&chart);
     for axis in [&mut config.bottom_x, &mut config.top_x] {
         axis.min = 0.0;
@@ -985,12 +1027,14 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
         axis.max = 1.0;
     }
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     chart.series_ready().await.expect("the line draws");
     let canvas_rect = |chart: &FiggyChart| -> [f64; 4] {
-        let area: serde_json::Value =
-            serde_json::from_str(&chart.data_area_rect().expect("data area")).unwrap();
+        let area: serde_json::Value = serde_json::from_str(&support::text_of(
+            &chart.data_area_rect().expect("data area"),
+        ))
+        .unwrap();
         let rect = &area["canvas"];
         [0, 1, 2, 3].map(|i| rect[i].as_f64().unwrap())
     };
@@ -1003,7 +1047,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
     );
     assert!(chart.on_press(px, py).expect("press the plot"));
     assert!(chart.has_selection().unwrap());
-    let before = chart.get_config().unwrap();
+    let before = chart.get_config_json().unwrap();
 
     let missed = chart.pick_point(px, py, 2.0).await.expect("pick");
     let missed: serde_json::Value =
@@ -1015,7 +1059,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
         "the miss kept the selection"
     );
     assert_eq!(
-        chart.get_config().unwrap(),
+        chart.get_config_json().unwrap(),
         before,
         "the miss changed nothing"
     );

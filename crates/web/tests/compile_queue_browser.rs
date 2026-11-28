@@ -193,7 +193,8 @@ fn show_heatmap(chart: &mut FiggyChart) {
             .register_column_f32(&format!("z{i}"), &[i as f32, 1.0 + i as f32])
             .unwrap();
     }
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["min"] = 0.0.into();
     config["bottom_x"]["max"] = 3.0.into();
     config["left_y"]["min"] = 0.0.into();
@@ -203,7 +204,7 @@ fn show_heatmap(chart: &mut FiggyChart) {
     bar.axis.max = 3.0;
     bar.axis.major_spacing = 1.0;
     config["colorbar"] = serde_json::to_value(&bar).unwrap();
-    chart.set_config(&config.to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
     let field = series(
         "field",
         "fx",
@@ -224,7 +225,7 @@ fn show_heatmap(chart: &mut FiggyChart) {
         }),
     );
     chart
-        .set_series(&serde_json::to_string(&vec![field]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![field]).unwrap())
         .unwrap();
 }
 
@@ -488,7 +489,7 @@ async fn a_vector_series_waits_for_its_module() {
         }),
     );
     chart
-        .set_series(&serde_json::to_string(&vec![arrows]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![arrows]).unwrap())
         .unwrap();
     waits_for_its_on_demand_module(&mut chart, "figgy vector points pipeline", "vector").await;
 }
@@ -500,13 +501,15 @@ async fn a_3d_surface_waits_for_its_module() {
     hook(Some(4));
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
-    let mut series: serde_json::Value = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let mut series: serde_json::Value =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     series[0]["render_type"]["Heatmap"]["surface"] = serde_json::json!({});
-    chart.set_series(&series.to_string()).unwrap();
-    let mut config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    chart.set_series_json(&series.to_string()).unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.set_view_3d(Some(renderer::view3d::View3d::default()));
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     waits_for_its_on_demand_module(&mut chart, "figgy surface pipeline", "3D surface").await;
 }
@@ -523,10 +526,11 @@ async fn a_ternary_region_waits_for_its_module() {
     ] {
         chart.register_column_f32(id, &values).unwrap();
     }
-    let mut config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.set_ternary(Some(renderer::TernaryOptions {}));
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     let region = series(
         "region",
@@ -543,7 +547,7 @@ async fn a_ternary_region_waits_for_its_module() {
         }),
     );
     chart
-        .set_series(&serde_json::to_string(&vec![region]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![region]).unwrap())
         .unwrap();
     waits_for_its_on_demand_module(
         &mut chart,
@@ -635,7 +639,7 @@ async fn an_export_compiles_its_pipelines_in_the_background() {
         "the export's heatmap pipeline was not created cold"
     );
     // The export drew the heatmap: it differs from an export without it.
-    chart.set_series("[]").unwrap();
+    chart.set_series_json("[]").unwrap();
     let empty = chart.export_png(1.0).await.unwrap();
     assert_ne!(png.to_vec(), empty.to_vec());
 }
@@ -652,15 +656,14 @@ async fn a_drawn_charts_first_pick_compiles_each_pipeline_once() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart.register_column_f32("px", &[0.0, 1.0, 2.0]).unwrap();
     chart.register_column_f32("py", &[0.0, 1.0, 2.0]).unwrap();
-    chart
-        .add_line_series("line", "px", "py", 2.0, "line")
-        .unwrap();
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    support::add_line(&mut chart, "line", "px", "py", 2.0, "line").unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     for axis in ["bottom_x", "left_y"] {
         config[axis]["min"] = 0.0.into();
         config[axis]["max"] = 2.0.into();
     }
-    chart.set_config(&config.to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
     complete_within(&mut chart, 120.0, "the line chart").await;
     // The frames issued pick compiles before any pick: the warm-up, ahead
     // of the draw compiles still waiting.
@@ -705,12 +708,11 @@ async fn a_dashed_line_waits_for_its_arc_scan() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart.register_column_f32("lx", &[0.0, 1.0, 2.0]).unwrap();
     chart.register_column_f32("ly", &[0.0, 2.0, 1.0]).unwrap();
-    chart
-        .add_line_series("dashed", "lx", "ly", 2.0, "dashed")
-        .unwrap();
-    let mut series: serde_json::Value = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    support::add_line(&mut chart, "dashed", "lx", "ly", 2.0, "dashed").unwrap();
+    let mut series: serde_json::Value =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     series[0]["render_type"]["Line"]["line"]["line_style"] = "Dash".into();
-    chart.set_series(&series.to_string()).unwrap();
+    chart.set_series_json(&series.to_string()).unwrap();
     waits_for_its_on_demand_module(&mut chart, "figgy arc scan pipeline", "dashed line").await;
 }
 
@@ -743,7 +745,7 @@ async fn a_histogram_waits_for_its_envelope_scan() {
         }),
     );
     chart
-        .set_series(&serde_json::to_string(&vec![bars]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![bars]).unwrap())
         .unwrap();
     chart.fit_ranges().unwrap();
     waits_for_its_on_demand_module(&mut chart, "histogram pixel maxima", "histogram").await;
@@ -764,7 +766,8 @@ async fn contour_labels_wait_for_their_anchor_scan() {
     ] {
         chart.register_column_f32(id, &values).unwrap();
     }
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     for axis in ["bottom_x", "left_y"] {
         config[axis]["min"] = 0.0.into();
         config[axis]["max"] = 2.0.into();
@@ -774,7 +777,7 @@ async fn contour_labels_wait_for_their_anchor_scan() {
     bar.axis.max = 4.0;
     bar.axis.major_spacing = 1.0;
     config["colorbar"] = serde_json::to_value(&bar).unwrap();
-    chart.set_config(&config.to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
     let contour = serde_json::json!([{
         "series_id": "contour",
         "x_column": "gx",
@@ -805,7 +808,7 @@ async fn contour_labels_wait_for_their_anchor_scan() {
             }
         }
     }]);
-    chart.set_series(&contour.to_string()).unwrap();
+    chart.set_series_json(&contour.to_string()).unwrap();
     waits_for_its_on_demand_module(
         &mut chart,
         "figgy contour anchor seed pipeline",
@@ -851,9 +854,7 @@ async fn a_data_pick_compiles_only_its_charts_kernels() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart.register_column_f32("lx", &[0.0, 1.0, 2.0]).unwrap();
     chart.register_column_f32("ly", &[0.0, 1.0, 2.0]).unwrap();
-    chart
-        .add_line_series("line", "lx", "ly", 2.0, "line")
-        .unwrap();
+    support::add_line(&mut chart, "line", "lx", "ly", 2.0, "line").unwrap();
     chart.pick_data(160.0, 120.0, 4.0).await.unwrap();
     for label in DATA_PICK_KERNELS {
         assert!(

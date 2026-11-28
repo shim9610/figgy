@@ -71,7 +71,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     chart
         .register_triangles("tris", &[0, 1, 2, 0, 2, 3])
         .unwrap();
-    let mut config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.bottom_x.min = -1.0;
     config.bottom_x.max = 3.0;
     config.left_y.min = -1.0;
@@ -85,16 +85,18 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     config.colorbar = Some(bar);
     config.picked_data = None;
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     chart
-        .set_series(&serde_json::to_string(&vec![mesh(MeshValueLocation::Vertices, "mv")]).unwrap())
+        .set_series_json(
+            &serde_json::to_string(&vec![mesh(MeshValueLocation::Vertices, "mv")]).unwrap(),
+        )
         .unwrap();
     chart.frame().unwrap();
 
     // The typed pick answers each triangle and its vertex nearest the
     // cursor; off the mesh, nothing.
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     for ((x, y), triangle, vertex) in [((1.5, 0.25), 0, 1), ((0.25, 1.5), 1, 3)] {
         let (px, py) = at(&config, x, y);
         let picked = chart.pick_data(px, py, 4.0).await.unwrap();
@@ -121,7 +123,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
         ..Default::default()
     });
     chart
-        .set_config(&serde_json::to_string(&selected).unwrap())
+        .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();
     chart.frame().unwrap();
     let selected = details(&chart).await;
@@ -143,7 +145,9 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
 
     // Face values: one value per triangle.
     chart
-        .set_series(&serde_json::to_string(&vec![mesh(MeshValueLocation::Faces, "mf")]).unwrap())
+        .set_series_json(
+            &serde_json::to_string(&vec![mesh(MeshValueLocation::Faces, "mf")]).unwrap(),
+        )
         .unwrap();
     let faces = details(&chart).await;
     assert_eq!(faces["index"], 1);
@@ -156,14 +160,14 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     let mut lifted = mesh(MeshValueLocation::Vertices, "mv");
     lifted.z_column = Some("mv".into());
     chart
-        .set_series(&serde_json::to_string(&vec![lifted]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![lifted]).unwrap())
         .unwrap();
-    let mut three_d: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut three_d: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     three_d.set_view_3d(Some(renderer::view3d::View3d::default()));
     three_d.right_y.min = 0.0;
     three_d.right_y.max = 6.0;
     chart
-        .set_config(&serde_json::to_string(&three_d).unwrap())
+        .set_config_json(&serde_json::to_string(&three_d).unwrap())
         .unwrap();
     chart.frame().unwrap();
     let surface = details(&chart).await;

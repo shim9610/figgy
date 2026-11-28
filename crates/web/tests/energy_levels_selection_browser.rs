@@ -48,24 +48,25 @@ fn levels() -> serde_json::Value {
 
 fn select(chart: &mut FiggyChart, index: usize, part: &str) {
     chart
-        .set_picked_data(
+        .set_picked_data(support::js_text(
             &serde_json::json!({"refs": [{"kind": "value_label", "series_id": "levels",
                 "category_index": index, "part": part}]})
             .to_string(),
-        )
+        ))
         .unwrap();
 }
 
 #[wasm_bindgen_test(async)]
 async fn an_energy_level_label_reports_its_row_for_every_part() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
         {"id": "S", "label": "S"},
         {"id": "P", "label": "P"}
     ]);
-    chart.set_config(&config.to_string()).unwrap();
-    chart.set_series(&levels().to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
+    chart.set_series_json(&levels().to_string()).unwrap();
     chart.frame().unwrap();
     chart.first_frame_ready().await.unwrap();
 
@@ -101,20 +102,23 @@ async fn an_energy_level_label_reports_its_row_for_every_part() {
 
 fn select_ref(chart: &mut FiggyChart, reference: serde_json::Value) {
     chart
-        .set_picked_data(&serde_json::json!({ "refs": [reference] }).to_string())
+        .set_picked_data(support::js_text(
+            &serde_json::json!({ "refs": [reference] }).to_string(),
+        ))
         .unwrap();
 }
 
 #[wasm_bindgen_test(async)]
 async fn an_energy_level_stroke_and_transition_report_their_records() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
         {"id": "S", "label": "S"},
         {"id": "P", "label": "P"}
     ]);
-    chart.set_config(&config.to_string()).unwrap();
-    chart.set_series(&levels().to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
+    chart.set_series_json(&levels().to_string()).unwrap();
     chart.frame().unwrap();
     chart.first_frame_ready().await.unwrap();
 
@@ -157,12 +161,13 @@ async fn an_energy_level_stroke_and_transition_report_their_records() {
 #[wasm_bindgen_test(async)]
 async fn an_inset_reports_the_rows_of_its_source() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
         {"id": "S", "label": "S"},
         {"id": "P", "label": "P"}
     ]);
-    chart.set_config(&config.to_string()).unwrap();
+    chart.set_config_json(&config.to_string()).unwrap();
     // A second series draws the first one's records through `source`.
     let mut series = levels();
     series.as_array_mut().unwrap().push(serde_json::json!({
@@ -171,7 +176,7 @@ async fn an_inset_reports_the_rows_of_its_source() {
         "y_column": "",
         "render_type": {"EnergyLevels": {"source": "levels"}}
     }));
-    chart.set_series(&series.to_string()).unwrap();
+    chart.set_series_json(&series.to_string()).unwrap();
     chart.frame().unwrap();
     chart.first_frame_ready().await.unwrap();
 
