@@ -42,7 +42,7 @@ renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figg
 
 예제의 흐름은 다음과 같습니다.
 
-1. `Renderer::headless_blocking()`으로 GPU 장치와 `Renderer`를 만듭니다.
+1. `Renderer::headless_blocking(renderer::HeadlessOptions::new())`으로 GPU 장치와 `Renderer`를 만듭니다.
 2. `x`와 `y` 컬럼을 등록합니다.
 3. 차트 제목과 선 스타일을 정하고 `fit_ranges`로 축 범위를 데이터에 맞춥니다.
    y축 제목의 `$…$`는 수식으로 그려집니다.

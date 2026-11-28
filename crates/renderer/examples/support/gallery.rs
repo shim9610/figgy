@@ -96,7 +96,7 @@ pub fn save(r: &mut Renderer, chart: &mut Chart, series: &[SeriesConfig], path: 
 
 pub fn with_renderer(render: impl FnOnce(&mut Renderer) -> Result) -> Result {
     // Software GPU selection belongs to the environment, not the example.
-    let mut renderer = Renderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let result = render(&mut renderer);
     renderer.wait_idle()?;
     result

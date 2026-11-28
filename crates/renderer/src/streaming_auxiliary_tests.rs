@@ -94,7 +94,11 @@ fn setup() -> (
     // Deliberately use a smaller display: export must retain document dimensions.
     let (display, panel, _) = display_config_for_surface(chart.config(), (160, 120));
     let mut view = renderer
-        .create_chart_view(&Chart::new(display.clone()), panel)
+        .create_chart_view(
+            &Chart::new(display.clone()),
+            panel,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     renderer
         .request_auto_streaming_chart_with_config(
@@ -360,7 +364,7 @@ fn streamed_pick_matches_resident_and_preserves_display() {
     let resident_id = resident
         .register_chart(snapshot.config.clone(), series)
         .unwrap();
-    resident.enable_gpu_picking().unwrap();
+    resident.enable_gpu_picking_now().unwrap();
     let panel = snapshot.config.chart_area.0;
     drop(snapshot);
     // The resident pick hits drawn ink and answers the nearest datum (#381);
@@ -670,7 +674,11 @@ fn wide_stream(
     let _ = renderer.set_memory_budget(Some(budget));
     let _ = renderer.set_auto_resident_working_set_limit(Some(500_000_000));
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     request_wide_stream(&mut renderer, id, &mut view);
     finish_wide_stream(&mut renderer, id, &mut view, &values);
@@ -986,7 +994,11 @@ fn a_resident_handoff_snapshot_covers_every_series_column() {
             })
             .unwrap();
         let mut view = renderer
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let metadata = |ids: &[&str]| -> Vec<crate::StreamColumn> {
             ids.iter()

@@ -155,7 +155,7 @@ impl Playground {
         // The large-data scene uploads up to 1.6 GB; the pool grows to fit, up
         // to the device's buffer limit.
         cartesian.set_pool_growth_policy(renderer::GrowthPolicy::OnAllocFailure);
-        if let Err(e) = cartesian.enable_gpu_picking() {
+        if let Err(e) = cartesian.enable_gpu_picking_blocking(renderer::PickingOptions::new()) {
             eprintln!("[pick] GPU picking unavailable: {e}");
         }
         let kind = SceneKind::Lines;

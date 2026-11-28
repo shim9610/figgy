@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("target/math-gallery"));
     std::fs::create_dir_all(&output)?;
-    let mut renderer = Renderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     for (name, sketch) in [("math-gallery", false), ("math-gallery-sketch", true)] {
         let mut chart = gallery(sketch)?;
         chart.fit_layout();

@@ -101,7 +101,11 @@ fn links_whose_bars_are_not_in_the_pass_draw_nothing_until_the_bars_draw() {
         let id = chart(&mut r, links_first);
         let config = r.chart_config(id).unwrap().clone();
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
 
         // The bars wait for their pipelines: the links are in the pass,

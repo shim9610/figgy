@@ -94,7 +94,8 @@ fn bars(band: usize) -> SeriesConfig {
 
 /// A headless renderer holding the wind rose's columns, and its series.
 fn wind_rose_renderer() -> (Renderer, Vec<SeriesConfig>) {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let directions: Vec<f64> = (0..WIND_ROSE.len()).map(|i| i as f64).collect();
     renderer.add_column("directions", &directions).unwrap();
     for band in 0..4 {
@@ -300,7 +301,7 @@ fn registration_fits_the_ray() {
     let mut fitted = wind_rose_config(16);
     fitted.layout_state = renderer::LayoutState::Fitted;
     let id = renderer.register_chart(fitted, series.clone()).unwrap();
-    let polar = renderer.chart_config(id).unwrap().polar().unwrap();
+    let polar = renderer.chart(id).unwrap().config().polar().unwrap();
     assert!(polar.radial_label_angle_degrees.is_some());
     assert!(polar.radius_labels_skipped.is_some());
 
@@ -364,7 +365,8 @@ fn a_streamed_source_is_refused() {
 // of the categories and is printed here.
 #[test]
 fn a_two_thousand_category_rose_is_fitted() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let n = 2000usize;
     renderer
         .add_column("directions", &(0..n).map(|i| i as f64).collect::<Vec<_>>())

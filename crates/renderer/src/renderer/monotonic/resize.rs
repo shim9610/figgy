@@ -51,7 +51,7 @@ impl Renderer {
     /// `chart_area`, its plot (data area, in document pixels) to `plot_area`
     /// (`None` keeps the margins: the plot follows the chart area), and the
     /// display surface it is shown on to `surface` (`None`: no display, as
-    /// [`Self::set_chart_display`] takes it). The resize call of a chart with
+    /// [`ChartMut::set_display`] takes it). The resize call of a chart with
     /// monotonic series, for a canvas or chart-area resize and for a
     /// plot-area resize alike: each monotonic group whose series this moves
     /// to another plot width is reduced again from its source in `monotonic`

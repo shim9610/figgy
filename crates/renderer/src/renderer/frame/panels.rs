@@ -105,7 +105,7 @@ pub fn display_config_for_surface(
 
 /// `config` scaled by `scale` and moved so its parent's `chart_area` starts
 /// at `origin` on the surface: a held display placement
-/// ([`Renderer::hold_chart_display`], #205). Areas moved off the surface's
+/// ([`ChartMut::hold_display`], #205). Areas moved off the surface's
 /// top or left edge stop at it.
 pub(in crate::renderer) fn held_display_config(
     config: &Config,

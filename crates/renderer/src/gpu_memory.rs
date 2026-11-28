@@ -59,6 +59,64 @@ pub struct ResidentAdmissionRequest<'a> {
     pub working_set_limit_bytes: u64,
 }
 
+/// The budget of a promotion of streamed columns into the resident pool
+/// (#498), for [`crate::Renderer::resident_admission_for_streamed_columns`]
+/// and [`crate::Renderer::promote_streamed_columns_to_resident`]: a
+/// [`ResidentAdmissionRequest`] whose column lengths the bindings give.
+/// [`Self::new`] sets the working-set cap; every other field starts at zero
+/// or empty.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct StreamedAdmission<'a> {
+    /// Bytes in the requested working set that are already resident and
+    /// therefore count against its policy cap but not as a new allocation.
+    pub already_resident_working_set_bytes: u64,
+    /// Persistent non-column buffers that the resident representation
+    /// still has to allocate.
+    pub derived_buffer_sizes: &'a [u64],
+    /// Temporary bytes, other than the upload staging and pool relayout
+    /// that figgy calculates itself, which coexist during the transition.
+    pub transition_headroom_bytes: u64,
+    /// Policy cap for the resident working set.
+    pub working_set_limit_bytes: u64,
+}
+
+impl<'a> StreamedAdmission<'a> {
+    /// A promotion capped at `working_set_limit_bytes`.
+    pub fn new(working_set_limit_bytes: u64) -> Self {
+        Self {
+            already_resident_working_set_bytes: 0,
+            derived_buffer_sizes: &[],
+            transition_headroom_bytes: 0,
+            working_set_limit_bytes,
+        }
+    }
+
+    /// The bytes of the working set already resident.
+    pub fn with_already_resident_working_set_bytes(self, bytes: u64) -> Self {
+        Self {
+            already_resident_working_set_bytes: bytes,
+            ..self
+        }
+    }
+
+    /// The derived buffers the resident form allocates.
+    pub fn with_derived_buffer_sizes(self, sizes: &'a [u64]) -> Self {
+        Self {
+            derived_buffer_sizes: sizes,
+            ..self
+        }
+    }
+
+    /// The temporary bytes of the transition.
+    pub fn with_transition_headroom_bytes(self, bytes: u64) -> Self {
+        Self {
+            transition_headroom_bytes: bytes,
+            ..self
+        }
+    }
+}
+
 /// Why a resident resource request is or is not statically admissible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

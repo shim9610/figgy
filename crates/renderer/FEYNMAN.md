@@ -54,8 +54,8 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     // would fit the new chart's ranges to the diagram once (#357).
     let id = renderer.register_chart_as_given(chart.config().clone(), vec![series])?;
     // Fix the diagram where it is drawn, and read the positions back.
-    renderer.place_feynman_vertices(id, "s-channel")?;
-    let placed = renderer.chart_series(id)?[0].render_type.feynman().unwrap().clone();
+    renderer.chart_mut(id)?.place_feynman_vertices("s-channel")?;
+    let placed = renderer.chart(id)?.series()[0].render_type.feynman().unwrap().clone();
     assert!(placed.vertices.iter().all(|v| v.at.is_some()));
     Ok(())
 }
@@ -112,7 +112,7 @@ sets the same frame (`FeynmanTheme::axis_preset`). In the browser,
 Committing the layout works like an auto-fit: the renderer writes the
 positions into the registered series, and the host reads them back
 (`Renderer::chart_series`).
-`Renderer::place_feynman_vertices(chart, series_id)` commits a registered
+`chart_mut(chart).place_feynman_vertices(series_id)` commits a registered
 series; a host that owns its `SeriesConfig` calls
 `FeynmanSeries::place_vertices`. The
 first vertex drag commits the whole layout before it moves the vertex, so
@@ -177,7 +177,7 @@ size, so labels the host adds after the theme draw at the same scale.
 | Hover, click | The data pick answers `PickedData::FeynmanVertex`, `FeynmanPropagator` or `FeynmanLabel { part, index }` where the part is drawn. A vertex answers within the pick distance of its marker and there wins over its own lines (within a third of a line between the markers), so a leg end without a marker picks and a short line still picks in its middle; other parts compete by distance, a tie going to labels over markers over lines. If the layout fails, the pick returns that error |
 | Picked highlight | The picked vertex or line is drawn in `style.picked.color`, `style.picked.width_extra_px` wider; a picked leg end shows a dot; a picked label is boxed in that colour |
 | `step_selection` | `dx` steps the vertices or the propagators, `dy` the Feynman series of the chart; a label does not step |
-| Drag | `Renderer::drag_feynman(chart, series_id, FeynmanHit, dx, dy)`: `Vertex(i)` moves a vertex through the axes, `Propagator(i)` sets a line's bend to the arc through its moved middle. A label moves in logical pixels through the value-label drag: `FeynmanSeries::drag_label` on the host's series, which `drag_feynman` refuses. The web wrapper's `press_feynman` starts the vertex and bend drags, and a label's through the value-label pointer |
+| Drag | `chart_mut(chart).drag_feynman(series_id, FeynmanHit, dx, dy)`: `Vertex(i)` moves a vertex through the axes, `Propagator(i)` sets a line's bend to the arc through its moved middle. A label moves in logical pixels through the value-label drag: `FeynmanSeries::drag_label` on the host's series, which `drag_feynman` refuses. The web wrapper's `press_feynman` starts the vertex and bend drags, and a label's through the value-label pointer |
 | Picks in a break gap or outside the plot | Answer nothing: the series is drawn clipped to the plot |
 | Decorations, plot area, annotations | As on any Cartesian chart: the series draws in the data area, under the annotations |
 | Export | PNG at any scale; SVG and PDF write the series as vector curves, over the other data and under the value labels |

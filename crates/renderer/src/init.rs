@@ -35,6 +35,62 @@ impl InitEvent {
     }
 }
 
+/// Options of a call that only reports its stages (#498): the observer
+/// that receives them. `$name::default()` reports to no one.
+macro_rules! observed_options {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Default)]
+        #[non_exhaustive]
+        pub struct $name<'o> {
+            /// Receives the timestamp-free stage boundaries.
+            pub observer: Option<&'o mut dyn FnMut(InitEvent)>,
+        }
+
+        impl std::fmt::Debug for $name<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field("observer", &self.observer.is_some())
+                    .finish()
+            }
+        }
+
+        impl<'o> $name<'o> {
+            /// The default options: no observer.
+            pub fn new() -> Self {
+                Self::default()
+            }
+
+            /// These options reporting stages to `observer`.
+            pub fn with_observer(self, observer: &'o mut dyn FnMut(InitEvent)) -> Self {
+                Self {
+                    observer: Some(observer),
+                }
+            }
+
+            /// The observer, or one that ignores every event.
+            pub(crate) fn observer_or<'a>(
+                &'a mut self,
+                noop: &'a mut dyn FnMut(InitEvent),
+            ) -> &'a mut dyn FnMut(InitEvent) {
+                match &mut self.observer {
+                    Some(observer) => *observer,
+                    None => noop,
+                }
+            }
+        }
+    };
+}
+
+observed_options!(
+    /// What [`crate::Renderer::prewarm_all`] reports to (#498).
+    PrewarmOptions
+);
+observed_options!(
+    /// What [`crate::Renderer::enable_gpu_picking`] reports to (#498).
+    PickingOptions
+);
+
 pub(crate) fn started(
     observer: &mut dyn FnMut(InitEvent),
     scope: &'static str,

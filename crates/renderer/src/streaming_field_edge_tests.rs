@@ -42,7 +42,11 @@ fn heatmap_runtime_offscreen_draw_is_empty_but_fit_and_pick_remain_exact() {
         f.renderer.set_chart_config(f.id, config).unwrap();
         f.view = f
             .renderer
-            .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+            .create_chart_view(
+                &f.chart,
+                f.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         f.renderer
             .request_auto_streaming_chart(
@@ -120,7 +124,7 @@ fn heatmap_runtime_offscreen_draw_is_empty_but_fit_and_pick_remain_exact() {
         let resident_id = resident
             .register_chart(displayed.clone(), f.series.clone())
             .unwrap();
-        resident.enable_gpu_picking().unwrap();
+        resident.enable_gpu_picking_now().unwrap();
         let area = displayed.data_area().unwrap().0;
         let position = [
             area.x as f32 + area.width as f32 * 0.44,

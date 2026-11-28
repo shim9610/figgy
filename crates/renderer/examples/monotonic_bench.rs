@@ -204,13 +204,25 @@ impl Bench {
             (SIZE.0 as f32 * o.scale) as u32,
             (SIZE.1 as f32 * o.scale) as u32,
         );
-        let area = r.monotonic_config(id).expect("config").chart_area.0;
+        let area = r
+            .monotonic_chart_ref(id)
+            .expect("config")
+            .config()
+            .chart_area
+            .0;
         r.monotonic_chart(id)
             .and_then(|mut chart| chart.resize(area, None, Some(surface), &[]))
             .expect("display");
-        let (display, rect, scale) = r.monotonic_display_config(id).expect("display config");
+        let (display, rect, scale) = r
+            .monotonic_chart_ref(id)
+            .expect("display config")
+            .display_config();
         let view = r
-            .create_chart_view_at(&Chart::new(display.into_owned()), rect, scale)
+            .create_chart_view(
+                &Chart::new(display.into_owned()),
+                rect,
+                renderer::ViewOptions::new().with_display_scale(scale),
+            )
             .expect("view");
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("monotonic bench target"),
@@ -398,7 +410,11 @@ fn check(data: &[i16], o: &Options) {
     );
     let mut b = Bench::new(o);
     let update = b.set(data);
-    let config = b.r.monotonic_config(b.id).expect("config").clone();
+    let config =
+        b.r.monotonic_chart_ref(b.id)
+            .expect("config")
+            .config()
+            .clone();
     let area = config.data_area().expect("data area").0;
     let (y_min, y_max) = (config.left_y.min, config.left_y.max);
     let image =
@@ -457,7 +473,10 @@ fn check(data: &[i16], o: &Options) {
         let kept = spikes
             .iter()
             .filter(|&&i| {
-                b.r.monotonic_kept_point(b.id, "m", i).expect("kept point")
+                b.r.monotonic_chart_ref(b.id)
+                    .expect("kept point")
+                    .kept_point("m", i)
+                    .expect("kept point")
                     == Some((i as f64, f64::from(data[i])))
             })
             .count();

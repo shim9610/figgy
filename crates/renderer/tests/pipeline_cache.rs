@@ -5,7 +5,7 @@
 //! `RendererDevice::pipeline_cache_data`. The cache changes how fast a
 //! pipeline is created, never what it draws.
 //!
-//! The device is opened by figgy's own `request_device_async`, which asks
+//! The device is opened by figgy's own `gpu::request_device`, which asks
 //! for `Features::PIPELINE_CACHE` where the adapter has it (wgpu: Vulkan).
 //! Elsewhere there is no cache and every variant is the no-cache renderer.
 #![cfg(not(target_arch = "wasm32"))]
@@ -43,7 +43,7 @@ const SCENES: [SceneKind; 10] = [
 fn bundle() -> RendererDevice {
     let instance = test_gpu::instance();
     let adapter = test_gpu::adapter(&instance);
-    let (device, queue) = renderer::gpu::request_device_async(&adapter)
+    let (device, queue) = renderer::gpu::request_device(&adapter)
         .block_on()
         .expect("required GPU test: device initialization failed");
     RendererDevice::new(device, queue).expect("figgy poll thread")

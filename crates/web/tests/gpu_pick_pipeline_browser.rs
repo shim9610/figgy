@@ -5,7 +5,7 @@ use renderer::{
     ScatterShape, SeriesConfig, StreamlineSeries,
     config::DrawStyle,
     default,
-    gpu::{create_instance, request_adapter_async, request_device_async},
+    gpu::{create_instance, request_adapter, request_device},
     layout::{ChartArea, Rect},
 };
 use wasm_bindgen::{JsCast, JsValue};
@@ -248,10 +248,10 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
 #[wasm_bindgen_test(async)]
 async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_error() {
     let instance = create_instance();
-    let adapter = request_adapter_async(&instance)
+    let adapter = request_adapter(&instance)
         .await
         .expect("Chrome/Dawn must expose a WebGPU adapter");
-    let (device, queue) = request_device_async(&adapter)
+    let (device, queue) = request_device(&adapter)
         .await
         .expect("Chrome/Dawn must create a WebGPU device");
     let mut renderer = Renderer::try_new(
@@ -357,9 +357,13 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
         .register_chart(config, series)
         .expect("chart registration failed");
     // A pick hits the ink the chart's on-screen prepare drew (#381).
-    let stored = renderer.chart_config(chart_id).expect("stored").clone();
+    let stored = renderer.chart(chart_id).expect("stored").config().clone();
     let mut view = renderer
-        .create_chart_view(&renderer::Chart::new(stored.clone()), stored.chart_area.0)
+        .create_chart_view(
+            &renderer::Chart::new(stored.clone()),
+            stored.chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .expect("chart view");
     renderer
         .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
@@ -370,7 +374,8 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 
     push_validation_scope(&device);
     renderer
-        .enable_gpu_picking()
+        .enable_gpu_picking(renderer::PickingOptions::new())
+        .await
         .expect("GPU picker pipeline preparation failed");
     let validation_error = pop_error_scope(&device).await;
     assert!(
@@ -380,23 +385,24 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 
     push_validation_scope(&device);
     renderer
-        .prepare_gpu_picking_for_chart(chart_id)
+        .chart_mut(chart_id)
+        .expect("browser chart pick registry preparation failed")
+        .prepare_picking()
         .expect("browser chart pick registry preparation failed");
     let picked = renderer
-        .pick_chart(
-            chart_id,
-            GpuPickRequest::new(
-                [50.0, 50.0],
-                Rect {
-                    x: 0,
-                    y: 0,
-                    width: 100,
-                    height: 100,
-                },
-                1.0,
-                0.0,
-            ),
-        )
+        .chart_mut(chart_id)
+        .expect("browser pick submission failed")
+        .pick(GpuPickRequest::new(
+            [50.0, 50.0],
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+            1.0,
+            0.0,
+        ))
         .expect("browser pick submission failed")
         .resolve()
         .await

@@ -164,7 +164,11 @@ fn parity_with_samples(
         })
         .unwrap();
     let mut view = streamed
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     streamed
         .request_auto_streaming_chart_with_config(

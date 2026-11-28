@@ -275,7 +275,7 @@ impl Renderer {
     ///
     /// Each stale view's raster is redrawn first, as for [`Self::prepare`],
     /// from the stored chart, its display placement and its selection
-    /// ([`Self::set_chart_selection`]). Mutating or removing a captured chart
+    /// ([`ChartMut::set_selection`]). Mutating or removing a captured chart
     /// makes its token stale. Changes to unrelated charts do not invalidate
     /// the captured chart stamps.
     pub fn prepare_registered(
@@ -495,6 +495,13 @@ impl Renderer {
         preparation.label_sources = &label_sources;
         let mut frame = preparation.prepare(&draws)?;
         frame.registered_charts = stamps;
+        // The prepare drew each chart's ink masks: an inked pick may read
+        // them now (#498).
+        for id in &charts {
+            if let Some(state) = self.chart_states.get_mut(id) {
+                state.inked = true;
+            }
+        }
         self.frame_residency = drawn;
         Ok(frame)
     }

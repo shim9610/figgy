@@ -2676,6 +2676,60 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 
 ### Renderer (`figgy-renderer` 0.19.0)
 
+- **Renderer ergonomics: options structs, chart handles, lazy picking** ([#498](https://github.com/shim9610/figgy/issues/498), part of [#495](https://github.com/shim9610/figgy/issues/495)). No wire form changes and no rendered image changes. Behaviour is unchanged except for the two pick fixes below.
+  - **One constructor per job, configured by an options struct.** Each call that had positional twins (`_async`, `_observed`, `_with_shader_set`, `_with`, `_at`, `_scaled`, `_with_selection`, `_with_guides`) is one call that takes an options struct; each options struct is `#[non_exhaustive]` and built with `new()` and `with_*` setters. `WindowOptions` holds the column pool size, the shader set, the adapter preference, `FirstFrame` (whether a browser renderer returns after the pipeline warmup or at once, compiling in the background) and the startup observer. `PrewarmOptions` and `PickingOptions` hold an observer; `ViewOptions` and `StyleOptions` a display scale; `AxisRefresh` the selected element; `AnnotationRefresh` the selected item and the snap guides.
+  - **One `_blocking` rule.** A call that waits for the GPU is an `async fn` on every target, and native has one `_blocking` twin of it where a host needs one. No call has an `_async` or `_observed` suffix. API.md documents the rule and lists the twins.
+  - **Chart handles.** `Renderer::chart(id)` returns a `ChartRef` with a registered chart's reads and `Renderer::chart_mut(id)` a `ChartMut` with its edits, fits, picks, column replacements and removal, the way `MonotonicChart` groups a monotonic chart's calls. A handle exists only for a chart the renderer holds, so a read that could fail only for an unknown chart returns its value: `renderer.chart(id)?.config()` is a `&Config`. `Renderer::monotonic_chart_ref(id)` returns a `MonotonicChartRef`, the read-only twin of `MonotonicChart`. The streaming calls stay on `Renderer` (rule 8).
+  - **Pick fixes.** Picking is enabled lazily by the first pick (and by `ChartMut::prepare_picking`), so a host that never called `enable_gpu_picking` no longer gets `GpuPickError::PickerDisabled`; `enable_gpu_picking` is a warm-up. A point pick (`ChartMut::pick`, `WindowedRenderer::pick_window_point`, `MonotonicChart::pick`) before the chart's first on-screen prepare, and a typed pick (`pick_data`, `pick_window_data`) of a chart with a line or scatter series before it, are refused with the new `FiggyError::NotPrepared { id }` (browser code `not_prepared`) instead of hitting nothing: the ink those picks read is drawn by the prepare. A typed pick of a chart of bars, boxes, fields and meshes answers before the first prepare, as before.
+  - **Named parameters for streaming calls.** The signatures change and the behaviour does not (rule 8): `resident_admission_for_streamed_columns` and `promote_streamed_columns_to_resident` take a `StreamedAdmission`, `next_view_point_index` a `StepDirection`, `commit_auto_fit_all_if_current` an `AutoFitCommit`, and `ChartMut::hold_display` a `DisplayHold`.
+  - **A native example picks.** `examples/winit_simple.rs` registers its panels, draws them with `draw_registered`, picks the point or bar under a click with `pick_window_data` and highlights it.
+
+  Migration (old → new):
+
+  | Before | After |
+  | --- | --- |
+  | `Renderer::for_window_async(t, size, pool)` | `Renderer::for_window(t, size, WindowOptions::new().with_column_pool_bytes(pool)).await` |
+  | `for_window_async_observed(t, size, pool, &mut obs)` | `for_window(t, size, WindowOptions::new().with_column_pool_bytes(pool).with_observer(&mut obs)).await` |
+  | `for_window_with_shader_set_async_observed(t, size, pool, set, &mut obs)` | `for_window(t, size, WindowOptions::new().with_column_pool_bytes(pool).with_shader_set(set).with_first_frame(FirstFrame::Immediately).with_observer(&mut obs)).await` |
+  | `for_window_blocking(t, size, pool)` / `for_window_blocking_observed(.., &mut obs)` | `for_window_blocking(t, size, WindowOptions::new().with_column_pool_bytes(pool))` (`.with_observer(&mut obs)`) |
+  | `Renderer::headless_blocking()` / `headless_blocking_with(options)` | `Renderer::headless_blocking(HeadlessOptions::new())` / `headless_blocking(options)`; the same for `RadialRenderer` |
+  | `prewarm_all()` / `prewarm_all_observed(&mut obs)` | `prewarm_all(PrewarmOptions::new())` / `prewarm_all(PrewarmOptions::new().with_observer(&mut obs))` |
+  | `prewarm_all_blocking()` / `prewarm_all_observed_blocking(&mut obs)` | `prewarm_all_blocking(PrewarmOptions::new())` (`.with_observer(&mut obs)`) |
+  | `enable_gpu_picking()` (sync) | `enable_gpu_picking_blocking(PickingOptions::new())` on native, or nothing: the first pick enables picking |
+  | `enable_gpu_picking_async()` / `enable_gpu_picking_observed_async(&mut obs)` | `enable_gpu_picking(PickingOptions::new()).await` (`.with_observer(&mut obs)`) |
+  | `RendererDevice::request_async(&adapter)` | `RendererDevice::request(&adapter).await` |
+  | `gpu::request_adapter_async`, `gpu::request_adapter_for_surface_async`, `gpu::request_device_async` | `gpu::request_adapter`, `gpu::request_adapter_for_surface`, `gpu::request_device` |
+  | `create_chart_view(chart, rect)` / `create_chart_view_at(chart, rect, scale)` | `create_chart_view(chart, rect, ViewOptions::new())` / `ViewOptions::new().with_display_scale(scale)` |
+  | `create_style_for_series(s)` / `create_style_for_series_scaled(s, scale)` | `create_style_for_series(s, StyleOptions::new())` / `StyleOptions::new().with_display_scale(scale)` |
+  | `refresh_axis(view, chart, rect)` / `refresh_axis_with_selection(view, chart, rect, sel)` | `refresh_axis(view, chart, rect, AxisRefresh::new())` / `AxisRefresh::new().with_selected(sel)` |
+  | `refresh_annotations(view, chart, rect, sel)` / `refresh_annotations_with_guides(.., sel, guides)` | `refresh_annotations(view, chart, rect, AnnotationRefresh::new().with_selected(sel))` (`.with_guides(guides)`) |
+  | `WindowedRenderer::pick_chart_at(id, p, d)` / `pick_chart_data_at(id, p, d)` | `pick_window_point(id, p, d)` / `pick_window_data(id, p, d)` |
+  | `compile_pick_pipelines_at(id, p, d)` / `compile_data_pick_pipelines_at(id, p, d)` | `compile_window_pick_pipelines(id, p, d)` / `compile_window_data_pick_pipelines(id, p, d)` |
+  | `chart_config(id)?` / `chart_series(id)?` / `chart_selection(id)?` | `chart(id)?.config()` / `.series()` / `.selection()` |
+  | `chart_render_stamp(id)?` / `chart_view_state(id)?` / `chart_display_config(id)?` | `chart(id)?.render_stamp()` / `.view_state()` / `.display_config()` |
+  | `series_draw_info(id, s)` / `active_layer(id)` | `chart(id)?.series_draw_info(s)` / `.active_layer()` |
+  | `begin_fit_commit(id)` / `begin_auto_fit_all(id, padding)` | `chart(id)?.begin_fit_commit()` / `.begin_auto_fit_all(padding)` |
+  | `set_chart_config(id, c)` / `set_chart_series(id, s)` / `set_chart_state(id, c, s)` | `chart_mut(id)?.set_config(c)` / `.set_series(s)` / `.set_state(c, s)` |
+  | `set_chart_display(id, surface)` / `hold_chart_display(id, true / false)` | `chart_mut(id)?.set_display(surface)` / `.hold_display(DisplayHold::Held / Released)` |
+  | `set_chart_view_state(id, v)` / `set_chart_selection(id, s)` / `set_chart_snap_guides(id, g)` | `chart_mut(id)?.set_view_state(v)` / `.set_selection(s)` / `.set_snap_guides(g)` |
+  | `step_chart_selection(id, dx, dy)` / `set_active_layer(id, l)` | `chart_mut(id)?.step_selection(dx, dy)` / `.set_active_layer(l)` |
+  | `place_feynman_vertices(id, s)` / `drag_feynman(id, s, hit, dx, dy)` | `chart_mut(id)?.place_feynman_vertices(s)` / `.drag_feynman(s, hit, dx, dy)` |
+  | `fit_chart_link_exits(id)` / `fit_chart_radial_labels(id)` | `chart_mut(id)?.fit_link_exits()` / `.fit_radial_labels()` |
+  | `prepare_gpu_picking_for_chart(id)` | `chart_mut(id)?.prepare_picking()` |
+  | `pick_chart(id, r)` / `pick_chart_nearest(id, r)` / `pick_chart_data(id, r)` | `chart_mut(id)?.pick(r)` / `.pick_nearest(r)` / `.pick_data(r)` |
+  | `compile_pick_pipelines_async(id, r)` / `compile_data_pick_pipelines_async(id, r)` (browser) | `chart_mut(id)?.compile_pick_pipelines(r).await` / `.compile_data_pick_pipelines(r).await` |
+  | `remove_column_with_chart_config(col, id, c)` | `chart_mut(id)?.remove_column_with_config(col, c)` |
+  | `begin_replace_chart_columns(id, cols, f)` / `begin_replace_chart_sources(id, up, rm, f)` | `chart_mut(id)?.begin_replace_columns(cols, f)` / `.begin_replace_sources(up, rm, f)` |
+  | `commit_column_uploads(id, uploads, state)` | `chart_mut(id)?.commit_column_uploads(uploads, state)` |
+  | `remove_chart(id)` | `chart_mut(id)?.remove()` |
+  | `monotonic_config(id)?` / `monotonic_series(id)?` / `monotonic_selection(id)?` | `monotonic_chart_ref(id)?.config()` / `.series()` / `.selection()` |
+  | `monotonic_needs_source(id)` / `monotonic_kept_point(id, s, i)` / `monotonic_series_draw_info(id, s)` | `monotonic_chart_ref(id)?.needs_source()` / `.kept_point(s, i)` / `.series_draw_info(s)` |
+  | `monotonic_display_config(id)?` / `monotonic_render_stamp(id)?` | `monotonic_chart_ref(id)?.display_config()` / `.render_stamp()` |
+  | `resident_admission_for_streamed_columns(src, resident, derived, headroom, limit)` | `resident_admission_for_streamed_columns(src, StreamedAdmission::new(limit).with_already_resident_working_set_bytes(resident).with_derived_buffer_sizes(derived).with_transition_headroom_bytes(headroom))`; the same for `promote_streamed_columns_to_resident` |
+  | `next_view_point_index(chart, source, series, i, true / false)` | `next_view_point_index(chart, source, series, i, StepDirection::Forward / Backward)` |
+  | `commit_auto_fit_all_if_current(&token, &x, &y, padding)` | `commit_auto_fit_all_if_current(&token, AutoFitCommit::new(&x, &y).with_padding(padding))` |
+
+  A host that branched on `GpuPickError::PickerDisabled` for a forgotten enable drops that branch; `FiggyError` is `#[non_exhaustive]` already, so the new `NotPrepared` needs no new arm. `FitScope::new(layer)` and `FitAxisRef::new(layer, axis)` are new constructors; their literals keep working. API.md's "Input structs: constructors and literals" lists the structs that stay literals and why.
 - **The renderer's public surface is sealed for growth** ([#497](https://github.com/shim9610/figgy/issues/497), part of [#495](https://github.com/shim9610/figgy/issues/495)). No wire form changes and no rendered image changes: every document parses, re-serializes and exports as before.
   - **Enums that grow are `#[non_exhaustive]`**: `FiggyError`, `GpuPickError`, `PickedData`, `SurfaceAcquireKind`, `GpuExtentError`, `RadialError`, `SaveError`, `ExportFormat`, `ExportScope`, `ExportSource`, `AllocError`, `ReadinessError`, `PipelineFailureKind`, `MonotonicRange`, `ResidentAdmissionStatus`, `GpuResourceKind`, `FitAxis`, `LinkedFitData`, `ShaderSet`, `AxisLayerKind` and `InitPhase`.
     Migration: a `match` on one of these outside `figgy-renderer` adds a wildcard arm (`_ => ...`); constructing and matching single variants is unchanged.
@@ -4268,6 +4322,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 
 ### Browser product (`figgy` 0.16.0)
 
+- **Renderer ergonomics** ([#498](https://github.com/shim9610/figgy/issues/498)). The wrapper moves to the renderer's chart handles and options structs; no JS method, wire form or existing error `code` changes. A renderer refusal of a pick before the chart's first frame throws `code` `not_prepared`; the element and `FiggyChart` draw before they pick, so a page does not see it.
 - **Web API overhaul, part 1** ([#499](https://github.com/shim9610/figgy/issues/499), items 1, 3, 4 and 5; part of [#495](https://github.com/shim9610/figgy/issues/495)).
   - Every value `FiggyChart`, `FiggyBoundedChart`, the column upload handles, the free functions and `<figgy-chart>` throw or reject with is an `Error` with a stable snake_case `code`. A rule refusal's code is its `RuleKind::code` variant name in snake case (`AxisBoundsOrder` is `axis_bounds_order`), on a thrown `Error` and in a `validate_config` report alike; JSON that does not parse is `json`; the wrapper's own checks name the kind of refusal (`invalid_argument`, `not_found`, `stale`, `wrong_kind`, `internal`, ...); renderer errors take a code per `FiggyError` variant. [WASM.md](crates/renderer/WASM.md#error-codes) lists them. Extra error fields are snake_case.
     - **Migration:** a host that read a thrown string (`typeof error === "string"`, `String(error)`) reads `error.message` and branches on `error.code`. A host that compared a rule's code with its Rust name compares the snake_case form: `error.code === "AxisBoundsOrder"` → `error.code === "axis_bounds_order"`, `"MonotonicGeneralChart"` → `"monotonic_general_chart"`, and the same for `validate_config`'s `errors[i].code`. The byte fields of a memory refusal are renamed: `requestedBytes` → `requested_bytes`, `limitBytes` → `limit_bytes`, `largestFreeBytes` → `largest_free_bytes`, `totalFreeBytes` → `total_free_bytes`; a column transaction error's `requested` / `limit` are gone (read `requested_bytes` / `limit_bytes`). An annotation refusal's `rule` field is the rule's snake_case code. `<figgy-chart>`'s own errors carry `busy`, `not_ready` and the other codes, and a cancelled operation rejects with an `Error` whose `name` is `"AbortError"` and `code` `"aborted"` instead of a `DOMException` (`error.name === "AbortError"` still holds).

@@ -8,7 +8,7 @@
 //! `inspect_streaming_candidate` checks a candidate with the rules
 //! `inspect_streaming_capability` applies to a registered chart.
 //!
-//! `begin_replace_chart_sources` (#311) uploads plain columns, records and
+//! `ChartMut::begin_replace_sources` (#311) uploads plain columns, records and
 //! ragged columns, removes ids and replaces a chart in one transaction:
 //! the commit installs everything, a failure in a late upload or a budget
 //! below the peak rolls everything back, removed ids stay until the commit,
@@ -47,7 +47,8 @@ fn write_all(upload: &mut renderer::ColumnUpload, values: &[f64], chunk: usize) 
 
 #[test]
 fn a_chunked_upload_installs_the_column_a_single_upload_would() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     // Past any size a fixed staging chunk would hold.
     let n = 300_000;
     let (x, y) = wave(n);
@@ -86,7 +87,14 @@ fn a_chunked_upload_installs_the_column_a_single_upload_would() {
     let id = renderer
         .register_chart(chart.config().clone(), series)
         .expect("register");
-    assert!(!renderer.series_draw_info(id, "wave").unwrap().truncated);
+    assert!(
+        !renderer
+            .chart(id)
+            .unwrap()
+            .series_draw_info("wave")
+            .unwrap()
+            .truncated
+    );
 
     // Replacing it takes the revision it holds; the replacement renews it.
     let revision = renderer.column_revision("y");
@@ -104,7 +112,8 @@ fn a_chunked_upload_installs_the_column_a_single_upload_would() {
 
 #[test]
 fn refused_chunks_change_nothing() {
-    let renderer = Renderer::headless_blocking().expect("headless renderer");
+    let renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let mut upload = renderer
         .begin_column_upload("v", 10, StreamEncoding::HiLoF32, None)
         .expect("begin");
@@ -140,8 +149,10 @@ fn refused_chunks_change_nothing() {
 
 #[test]
 fn incomplete_stale_and_foreign_uploads_are_refused_at_commit() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
-    let mut other = Renderer::headless_blocking().expect("second renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
+    let mut other =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("second renderer");
 
     // Incomplete: nothing is registered.
     let mut upload = renderer
@@ -195,7 +206,8 @@ fn incomplete_stale_and_foreign_uploads_are_refused_at_commit() {
 
 #[test]
 fn a_budget_that_cannot_hold_the_staging_buffer_refuses_the_upload() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let current = renderer.gpu_memory_usage().total_bytes();
     assert!(renderer.set_memory_budget(Some(current)).is_none());
     assert!(matches!(
@@ -208,7 +220,8 @@ fn a_budget_that_cannot_hold_the_staging_buffer_refuses_the_upload() {
 
 #[test]
 fn a_candidate_streaming_check_applies_the_registered_chart_rules() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = wave(16);
     renderer.upsert_column("x", &x).unwrap();
     renderer.upsert_column("y", &y).unwrap();
@@ -217,7 +230,7 @@ fn a_candidate_streaming_check_applies_the_registered_chart_rules() {
     let id = renderer
         .register_chart(config.clone(), series.clone())
         .unwrap();
-    let registered = renderer.chart_config(id).unwrap().clone();
+    let registered = renderer.chart(id).unwrap().config().clone();
     assert_eq!(
         Renderer::inspect_streaming_candidate(&config, &series).is_ok(),
         renderer.inspect_streaming_capability(id).is_ok()
@@ -238,7 +251,7 @@ fn a_candidate_streaming_check_applies_the_registered_chart_rules() {
         ),
         "{refused:?}"
     );
-    assert_eq!(renderer.chart_config(id).unwrap(), &registered);
+    assert_eq!(renderer.chart(id).unwrap().config(), &registered);
 }
 
 // ---- one transaction for columns, records, ragged columns and removals ----
@@ -267,7 +280,8 @@ fn named<'a>(fields: &'a [Vec<f64>; 5]) -> [(&'a str, &'a dyn ColumnSource); 5] 
 /// A renderer holding a previous "document": columns `x` and `y` a chart
 /// reads, a column, a record and a ragged column to remove.
 fn previous_document() -> (Renderer, ChartId, Config) {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = wave(64);
     renderer.upsert_column("x", &x).unwrap();
     renderer.upsert_column("y", &y).unwrap();
@@ -320,7 +334,7 @@ fn pool_state(renderer: &Renderer, chart: ChartId) -> PoolState {
         capacity: pool.capacity(),
         record: pool.record_stats("old_rec").map(|stats| stats.len),
         ragged: pool.ragged_stats("old_rag").map(|stats| stats.groups),
-        series: renderer.chart_series(chart).unwrap().to_vec(),
+        series: renderer.chart(chart).unwrap().series().to_vec(),
     }
 }
 
@@ -352,21 +366,18 @@ fn a_mixed_transaction_installs_every_upload_and_removes_the_given_ids_at_commit
         SeriesConfig::line("steps", "x", "z"),
     ];
     let guard = renderer
-        .begin_replace_chart_sources(
-            chart,
-            &uploads,
-            &["old_col", "old_rec", "old_rag"],
-            |pool| {
-                // The candidate holds the uploads and none of the removals.
-                assert_eq!(pool.slot("x").unwrap().len_values, n);
-                assert!(pool.record("rec").is_some());
-                assert!(pool.slot("old_col").is_none());
-                assert!(pool.record("old_rec").is_none());
-                let mut fitted = Chart::new(config);
-                fitted.auto_fit_x(pool, "x", 0.0)?;
-                Ok((fitted.config().clone(), series.clone()))
-            },
-        )
+        .chart_mut(chart)
+        .expect("begin")
+        .begin_replace_sources(&uploads, &["old_col", "old_rec", "old_rag"], |pool| {
+            // The candidate holds the uploads and none of the removals.
+            assert_eq!(pool.slot("x").unwrap().len_values, n);
+            assert!(pool.record("rec").is_some());
+            assert!(pool.slot("old_col").is_none());
+            assert!(pool.record("old_rec").is_none());
+            let mut fitted = Chart::new(config);
+            fitted.auto_fit_x(pool, "x", 0.0)?;
+            Ok((fitted.config().clone(), series.clone()))
+        })
         .expect("begin");
     assert_eq!(guard.pool().slot("z").unwrap().len_values, n);
     guard.commit();
@@ -384,12 +395,19 @@ fn a_mixed_transaction_installs_every_upload_and_removes_the_given_ids_at_commit
     assert!(pool.slot("old_col").is_none());
     assert!(pool.record("old_rec").is_none());
     assert!(pool.ragged("old_rag").is_none());
-    assert_eq!(renderer.chart_series(chart).unwrap(), &series[..]);
+    assert_eq!(renderer.chart(chart).unwrap().series(), &series[..]);
     assert_eq!(
-        renderer.chart_config(chart).unwrap().bottom_x.max,
+        renderer.chart(chart).unwrap().config().bottom_x.max,
         (n - 1) as f64
     );
-    assert!(!renderer.series_draw_info(chart, "steps").unwrap().truncated);
+    assert!(
+        !renderer
+            .chart(chart)
+            .unwrap()
+            .series_draw_info("steps")
+            .unwrap()
+            .truncated
+    );
 }
 
 #[test]
@@ -417,15 +435,12 @@ fn a_failure_in_a_late_upload_rolls_back_every_upload_and_keeps_the_removals() {
         ),
     ];
     let mut prepared = false;
-    let result = renderer.begin_replace_chart_sources(
-        chart,
-        &uploads,
-        &["old_col", "old_rec", "old_rag"],
-        |_| {
+    let result = renderer.chart_mut(chart).and_then(|chart| {
+        chart.begin_replace_sources(&uploads, &["old_col", "old_rec", "old_rag"], |_| {
             prepared = true;
             Ok((config.clone(), vec![SeriesConfig::line("wave", "x", "new")]))
-        },
-    );
+        })
+    });
     assert!(
         matches!(result, Err(FiggyError::InvalidSeriesConfig { ref series_id, .. }) if series_id == "rag"),
         "{:?}",
@@ -438,9 +453,11 @@ fn a_failure_in_a_late_upload_rolls_back_every_upload_and_keeps_the_removals() {
     assert_eq!(renderer.gpu_memory_usage().live_bytes(), total);
 
     // A failing fit also leaves everything as it was.
-    let result = renderer.begin_replace_chart_sources(chart, &uploads[..3], &["old_col"], |_| {
-        Err(FiggyError::Internal {
-            invariant: "test fit",
+    let result = renderer.chart_mut(chart).and_then(|chart| {
+        chart.begin_replace_sources(&uploads[..3], &["old_col"], |_| {
+            Err(FiggyError::Internal {
+                invariant: "test fit",
+            })
         })
     });
     assert!(matches!(result, Err(FiggyError::Internal { .. })));
@@ -448,11 +465,13 @@ fn a_failure_in_a_late_upload_rolls_back_every_upload_and_keeps_the_removals() {
     assert_eq!(renderer.gpu_memory_usage().live_bytes(), total);
 
     // So do series the candidate cannot hold: a removed column is read.
-    let result = renderer.begin_replace_chart_sources(chart, &uploads[..3], &["old_col"], |_| {
-        Ok((
-            config.clone(),
-            vec![SeriesConfig::line("wave", "x", "old_col")],
-        ))
+    let result = renderer.chart_mut(chart).and_then(|chart| {
+        chart.begin_replace_sources(&uploads[..3], &["old_col"], |_| {
+            Ok((
+                config.clone(),
+                vec![SeriesConfig::line("wave", "x", "old_col")],
+            ))
+        })
     });
     assert!(result.is_err());
     assert_eq!(pool_state(&renderer, chart), before);
@@ -472,8 +491,10 @@ fn a_budget_below_the_transaction_peak_refuses_it_before_any_buffer() {
         ("y", BatchSource::Column(&y)),
         ("rec", BatchSource::Record(record_source(&names))),
     ];
-    let result = renderer.begin_replace_chart_sources(chart, &uploads, &["old_col"], |_| {
-        Ok((config.clone(), vec![SeriesConfig::line("wave", "x", "y")]))
+    let result = renderer.chart_mut(chart).and_then(|chart| {
+        chart.begin_replace_sources(&uploads, &["old_col"], |_| {
+            Ok((config.clone(), vec![SeriesConfig::line("wave", "x", "y")]))
+        })
     });
     assert!(
         matches!(
@@ -521,7 +542,8 @@ fn the_transaction_refuses_streamed_ids_and_ids_twice() {
     ] {
         assert!(
             renderer
-                .begin_replace_chart_sources(chart, uploads, removals, |_| state())
+                .chart_mut(chart)
+                .and_then(|chart| chart.begin_replace_sources(uploads, removals, |_| state()))
                 .is_err()
         );
         assert_eq!(pool_state(&renderer, chart), before);
@@ -553,7 +575,9 @@ fn a_transaction_carries_any_number_of_uploads() {
         .map(|id| SeriesConfig::line(format!("s{id}"), "c0", id.as_str()))
         .collect();
     renderer
-        .begin_replace_chart_sources(chart, &uploads, &["old_col"], |_| {
+        .chart_mut(chart)
+        .expect("begin")
+        .begin_replace_sources(&uploads, &["old_col"], |_| {
             Ok((config.clone(), series.clone()))
         })
         .expect("begin")
@@ -565,9 +589,16 @@ fn a_transaction_carries_any_number_of_uploads() {
     for id in &records {
         assert_eq!(pool.record_stats(id).unwrap().len, 3);
     }
-    assert_eq!(renderer.chart_series(chart).unwrap().len(), count);
+    assert_eq!(renderer.chart(chart).unwrap().series().len(), count);
     let last = format!("sc{}", count - 1);
-    assert!(!renderer.series_draw_info(chart, &last).unwrap().truncated);
+    assert!(
+        !renderer
+            .chart(chart)
+            .unwrap()
+            .series_draw_info(&last)
+            .unwrap()
+            .truncated
+    );
 }
 
 // ---- several chunked uploads and the chart state in one commit (#334) ----
@@ -600,7 +631,7 @@ fn chart_state(renderer: &Renderer, chart: ChartId) -> ChartState {
     ChartState {
         pool: pool_state(renderer, chart),
         revisions: [renderer.column_revision("x"), renderer.column_revision("y")],
-        config: renderer.chart_config(chart).unwrap().clone(),
+        config: renderer.chart(chart).unwrap().config().clone(),
         maxima: [pool.slot("x").unwrap().max, pool.slot("y").unwrap().max],
     }
 }
@@ -621,11 +652,9 @@ fn staged_columns_and_the_chart_state_commit_together() {
     next.set_y_range(-60.0, 60.0);
     let series = vec![SeriesConfig::line("next", "x", "y")];
     renderer
-        .commit_column_uploads(
-            chart,
-            uploads,
-            Some((next.config().clone(), series.clone())),
-        )
+        .chart_mut(chart)
+        .expect("commit")
+        .commit_column_uploads(uploads, Some((next.config().clone(), series.clone())))
         .expect("commit");
 
     let after = [renderer.column_revision("x"), renderer.column_revision("y")];
@@ -634,20 +663,29 @@ fn staged_columns_and_the_chart_state_commit_together() {
     assert_eq!(pool.slot("x").unwrap().len_values, n);
     assert_eq!(pool.slot("x").unwrap().max, 198.0);
     assert_eq!(pool.slot("y").unwrap().min, -49.0);
-    assert_eq!(renderer.chart_series(chart).unwrap(), series.as_slice());
-    assert_eq!(renderer.chart_config(chart).unwrap().bottom_x.max, 200.0);
-    assert!(!renderer.series_draw_info(chart, "next").unwrap().truncated);
+    assert_eq!(renderer.chart(chart).unwrap().series(), series.as_slice());
+    assert_eq!(renderer.chart(chart).unwrap().config().bottom_x.max, 200.0);
+    assert!(
+        !renderer
+            .chart(chart)
+            .unwrap()
+            .series_draw_info("next")
+            .unwrap()
+            .truncated
+    );
 
     // Without a state the chart keeps its own: only the columns move.
-    let kept = renderer.chart_config(chart).unwrap().clone();
+    let kept = renderer.chart(chart).unwrap().config().clone();
     let again = vec![staged(&renderer, "y", &[1.0, 2.0, 3.0], after[1])];
     renderer
-        .commit_column_uploads(chart, again, None)
+        .chart_mut(chart)
+        .expect("commit without a state")
+        .commit_column_uploads(again, None)
         .expect("commit without a state");
     assert_ne!(renderer.column_revision("y"), after[1]);
     assert_eq!(renderer.column_revision("x"), after[0]);
-    assert_eq!(renderer.chart_config(chart).unwrap(), &kept);
-    assert_eq!(renderer.chart_series(chart).unwrap(), series.as_slice());
+    assert_eq!(renderer.chart(chart).unwrap().config(), &kept);
+    assert_eq!(renderer.chart(chart).unwrap().series(), series.as_slice());
     assert_eq!(renderer.pool().slot("y").unwrap().len_values, 3);
 }
 
@@ -663,11 +701,12 @@ fn a_stale_revision_on_one_column_refuses_every_column() {
     // y changes while the transaction is open.
     renderer.upsert_column("y", &vec![5.0f64, 6.0]).unwrap();
     let before = chart_state(&renderer, chart);
-    let result = renderer.commit_column_uploads(
-        chart,
-        uploads,
-        Some((config, vec![SeriesConfig::line("next", "x", "y")])),
-    );
+    let result = renderer.chart_mut(chart).and_then(|mut chart| {
+        chart.commit_column_uploads(
+            uploads,
+            Some((config, vec![SeriesConfig::line("next", "x", "y")])),
+        )
+    });
     assert!(
         matches!(result, Err(FiggyError::StaleStateToken { ref reason }) if reason.contains("y")),
         "{result:?}"
@@ -694,11 +733,12 @@ fn a_budget_below_the_peak_refuses_the_staged_columns_at_commit() {
     // The staging fits; the candidate slab on top of it does not.
     assert!(renderer.set_memory_budget(Some(held)).is_none());
     let before = chart_state(&renderer, chart);
-    let result = renderer.commit_column_uploads(
-        chart,
-        uploads,
-        Some((config, vec![SeriesConfig::line("wave", "x", "y")])),
-    );
+    let result = renderer.chart_mut(chart).and_then(|mut chart| {
+        chart.commit_column_uploads(
+            uploads,
+            Some((config, vec![SeriesConfig::line("wave", "x", "y")])),
+        )
+    });
     assert!(
         matches!(
             result,
@@ -733,7 +773,9 @@ fn a_dropped_transaction_changes_nothing_and_leaves_its_uploads_usable() {
     let upload = staged(&renderer, "y", &[3.0, 4.0, 5.0], revision);
     {
         let guard = renderer
-            .begin_replace_chart_sources(chart, &[("y", BatchSource::Staged(&upload))], &[], |_| {
+            .chart_mut(chart)
+            .expect("begin")
+            .begin_replace_sources(&[("y", BatchSource::Staged(&upload))], &[], |_| {
                 Ok((config.clone(), vec![SeriesConfig::line("wave", "x", "y")]))
             })
             .expect("begin");
@@ -749,12 +791,13 @@ fn a_dropped_transaction_changes_nothing_and_leaves_its_uploads_usable() {
     let upload = staged(&renderer, "x", &[1.0], renderer.column_revision("x"));
     let state = chart_state(&renderer, chart);
     assert!(matches!(
-        renderer.begin_replace_chart_sources(
-            chart,
-            &[("y", BatchSource::Staged(&upload))],
-            &[],
-            |_| Ok((config.clone(), vec![SeriesConfig::line("wave", "x", "y")])),
-        ),
+        renderer
+            .chart_mut(chart)
+            .and_then(|chart| chart.begin_replace_sources(
+                &[("y", BatchSource::Staged(&upload))],
+                &[],
+                |_| Ok((config.clone(), vec![SeriesConfig::line("wave", "x", "y")]))
+            )),
         Err(FiggyError::InvalidColumnUpload { .. })
     ));
     assert_eq!(chart_state(&renderer, chart), state);
@@ -772,14 +815,15 @@ fn a_state_that_does_not_hold_against_the_staged_columns_changes_nothing() {
         &[1.0, 2.0],
         renderer.column_revision("x"),
     )];
-    let result = renderer.commit_column_uploads(
-        chart,
-        uploads,
-        Some((
-            config.clone(),
-            vec![SeriesConfig::line("next", "x", "nope")],
-        )),
-    );
+    let result = renderer.chart_mut(chart).and_then(|mut chart| {
+        chart.commit_column_uploads(
+            uploads,
+            Some((
+                config.clone(),
+                vec![SeriesConfig::line("next", "x", "nope")],
+            )),
+        )
+    });
     assert!(
         matches!(result, Err(FiggyError::UnknownColumn { ref id }) if id == "nope"),
         "{result:?}"
@@ -796,7 +840,9 @@ fn a_state_that_does_not_hold_against_the_staged_columns_changes_nothing() {
         )
         .unwrap();
     put(&mut short, 0, &[1.0, 2.0]).unwrap();
-    let result = renderer.commit_column_uploads(chart, vec![short], None);
+    let result = renderer
+        .chart_mut(chart)
+        .and_then(|mut chart| chart.commit_column_uploads(vec![short], None));
     assert!(
         matches!(result, Err(FiggyError::InvalidColumnUpload { ref id, .. }) if id == "x"),
         "{result:?}"
@@ -808,7 +854,12 @@ fn a_state_that_does_not_hold_against_the_staged_columns_changes_nothing() {
         staged(&renderer, "x", &[1.0], renderer.column_revision("x")),
         staged(&renderer, "x", &[2.0], renderer.column_revision("x")),
     ];
-    assert!(renderer.commit_column_uploads(chart, twice, None).is_err());
+    assert!(
+        renderer
+            .chart_mut(chart)
+            .and_then(|mut chart| chart.commit_column_uploads(twice, None))
+            .is_err()
+    );
     assert_eq!(chart_state(&renderer, chart), before);
 }
 
@@ -817,7 +868,8 @@ fn without_a_state_the_kept_series_must_hold_against_the_new_columns() {
     use renderer::data_config::{
         FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
     };
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     renderer
         .upsert_column("hx", &vec![1.0f64, 2.0, 3.0])
         .unwrap();
@@ -856,24 +908,28 @@ fn without_a_state_the_kept_series_must_hold_against_the_new_columns() {
     };
     let chart = renderer.register_chart(config, vec![hex]).unwrap();
     let revision = renderer.column_revision("hx");
-    let series = renderer.chart_series(chart).unwrap().to_vec();
+    let series = renderer.chart(chart).unwrap().series().to_vec();
 
     // A hexagonal lattice needs uniform coordinates: the kept series
     // refuses the new hx, and nothing changes.
     let uploads = vec![staged(&renderer, "hx", &[1.0, 2.0, 4.0], revision)];
-    let result = renderer.commit_column_uploads(chart, uploads, None);
+    let result = renderer
+        .chart_mut(chart)
+        .and_then(|mut chart| chart.commit_column_uploads(uploads, None));
     assert!(
         matches!(result, Err(FiggyError::InvalidSeriesConfig { ref series_id, .. }) if series_id == "hex"),
         "{result:?}"
     );
     assert_eq!(renderer.column_revision("hx"), revision);
     assert_eq!(renderer.pool().slot("hx").unwrap().max, 3.0);
-    assert_eq!(renderer.chart_series(chart).unwrap(), series.as_slice());
+    assert_eq!(renderer.chart(chart).unwrap().series(), series.as_slice());
 
     // A uniform one holds.
     let uploads = vec![staged(&renderer, "hx", &[2.0, 4.0, 6.0], revision)];
     renderer
-        .commit_column_uploads(chart, uploads, None)
+        .chart_mut(chart)
+        .expect("a uniform lattice")
+        .commit_column_uploads(uploads, None)
         .expect("a uniform lattice");
     assert_eq!(renderer.pool().slot("hx").unwrap().max, 6.0);
 }
@@ -894,13 +950,22 @@ fn a_column_transaction_stages_any_number_of_columns() {
         .map(|id| SeriesConfig::line(format!("s{id}"), "t0", id.as_str()))
         .collect();
     renderer
-        .commit_column_uploads(chart, uploads, Some((config, series)))
+        .chart_mut(chart)
+        .expect("commit")
+        .commit_column_uploads(uploads, Some((config, series)))
         .expect("commit");
     let pool = renderer.pool();
     for (k, id) in ids.iter().enumerate() {
         assert_eq!(pool.slot(id).unwrap().max, (k as f64 + 0.5).max(1.0));
     }
-    assert_eq!(renderer.chart_series(chart).unwrap().len(), count);
+    assert_eq!(renderer.chart(chart).unwrap().series().len(), count);
     let last = format!("st{}", count - 1);
-    assert!(!renderer.series_draw_info(chart, &last).unwrap().truncated);
+    assert!(
+        !renderer
+            .chart(chart)
+            .unwrap()
+            .series_draw_info(&last)
+            .unwrap()
+            .truncated
+    );
 }

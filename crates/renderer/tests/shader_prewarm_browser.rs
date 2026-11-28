@@ -56,20 +56,20 @@ async fn real_prewarm_reuses_pipelines_and_draws_contour_labels() {
     begin_compile_count();
     let _counting = Counting;
     let start = now_ms();
-    let mut renderer = Renderer::for_window_async(
+    let mut renderer = Renderer::for_window(
         wgpu::SurfaceTarget::Canvas(chart_canvas().unchecked_into()),
         (384, 256),
-        64 * 1024,
+        renderer::WindowOptions::new().with_column_pool_bytes(64 * 1024),
     )
     .await
     .expect("actual browser renderer initialization");
     let mut stages = Vec::new();
     renderer
-        .prewarm_all_observed(&mut |event| {
+        .prewarm_all(renderer::PrewarmOptions::new().with_observer(&mut |event| {
             if event.scope == "contour.label.async" {
                 stages.push((event.stage, event.phase));
             }
-        })
+        }))
         .await
         .expect("complete prewarm");
     assert_eq!(
@@ -85,7 +85,10 @@ async fn real_prewarm_reuses_pipelines_and_draws_contour_labels() {
     console_log!("SHADER_PREWARM total_ms={}", now_ms() - start);
     let calls = compile_count();
     assert!(calls > 50, "must exercise the real pipeline constructors");
-    renderer.prewarm_all().await.unwrap();
+    renderer
+        .prewarm_all(renderer::PrewarmOptions::new())
+        .await
+        .unwrap();
     assert_eq!(
         compile_count(),
         calls,

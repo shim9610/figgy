@@ -182,14 +182,12 @@ impl FiggyRadialChart {
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(js_err)?;
-        let adapter = renderer::gpu::request_adapter_for_surface_async(&instance, &surface)
+        let adapter = renderer::gpu::request_adapter_for_surface(&instance, &surface)
             .await
             .map_err(js_err)?;
         // figgy requests this device, so it is destroyed once the last
         // chart drawing on it is disposed (#322).
-        let gpu = RendererDevice::request_async(&adapter)
-            .await
-            .map_err(js_err)?;
+        let gpu = RendererDevice::request(&adapter).await.map_err(js_err)?;
         Self::create_with(
             canvas,
             surface,

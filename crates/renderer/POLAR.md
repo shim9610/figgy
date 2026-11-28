@@ -186,7 +186,7 @@ to 90 on a tie), and how many of the innermost labels to skip over the
 bars. The fits that do it are `Renderer::fit_ranges`, the first fit of a
 `Fitted` chart's `register_chart`, `commit_auto_fit_all`,
 `Renderer::fit_radial_labels(&mut config, &series)` (native; call it after
-`Chart::fit_layout`) and `Renderer::fit_chart_radial_labels(chart)` for a
+`Chart::fit_layout`) and `chart_mut(chart).fit_radial_labels()` for a
 registered chart. In the browser the frame that finds the GPU gather
 complete writes the result. A stored value, from an earlier release or a
 dragged ray, is kept; at a stored ray only the skip count is chosen. A
@@ -241,7 +241,7 @@ over 180 azimuths and 60 range gates with labelled 30 and 45 dBZ contours.
 
 ## Picking and selection
 
-Picking (`pick_chart`, `pick_chart_data`) finds markers, chords and arc pieces
+Picking (`ChartMut::pick`, `ChartMut::pick_data`) finds markers, chords and arc pieces
 where they are drawn. A marker outside the sector is not
 picked; a line's pieces are pickable where they draw. Hover, click selection
 and the browser wrapper's `FiggyChart.step_selection` work as on a
@@ -404,7 +404,7 @@ draws an antenna-like pattern and a three-leaf rose interactively
 놓이는 가장 안쪽 라벨을 몇 개 건너뛸지 정한다. 이 맞춤을 하는 호출은 `Renderer::fit_ranges`,
 `Fitted` 차트의 `register_chart` 첫 맞춤, `commit_auto_fit_all`,
 `Renderer::fit_radial_labels(&mut config, &series)`(네이티브, `Chart::fit_layout` 뒤에 호출),
-등록된 차트의 `Renderer::fit_chart_radial_labels(chart)`다. 브라우저에서는 GPU 수집이 끝난 것을
+등록된 차트의 `chart_mut(chart).fit_radial_labels()`다. 브라우저에서는 GPU 수집이 끝난 것을
 확인한 프레임이 결과를 쓴다. 이전 릴리스가 저장했거나 드래그한 값은 그대로 두며, 저장된 반직선에서는
 건너뛸 수만 고른다. 스트리밍 막대 컬럼은 `ColumnNotResident`로 거부한다. 맞춤 전에는 반직선을
 90(위)에 그린다.
@@ -444,7 +444,7 @@ draws an antenna-like pattern and a three-leaf rose interactively
 
 ### 피킹과 선택
 
-피킹(`pick_chart`, `pick_chart_data`)은 마커·현·호 조각을 화면에 그려진 자리에서 고른다. 섹터 밖 마커는 고르지 않고, 선 조각은
+피킹(`ChartMut::pick`, `ChartMut::pick_data`)은 마커·현·호 조각을 화면에 그려진 자리에서 고른다. 섹터 밖 마커는 고르지 않고, 선 조각은
 그려진 곳에서 고를 수 있다. 호버·클릭 선택과 브라우저 래퍼의 `FiggyChart.step_selection`은 직교
 차트와 같다.
 

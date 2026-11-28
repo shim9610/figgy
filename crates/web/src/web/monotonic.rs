@@ -595,7 +595,8 @@ impl FiggyChart {
         let series: Vec<SeriesConfig> = from_js(&series_json, "series_json")?;
         config.chart_area = self
             .renderer
-            .chart_config(self.chart_id)
+            .chart(self.chart_id)
+            .map(|chart| chart.config())
             .map_err(js_err)?
             .chart_area
             .clone();
@@ -605,7 +606,8 @@ impl FiggyChart {
             .map_err(js_err)?;
         let area = self
             .renderer
-            .monotonic_config(id)
+            .monotonic_chart_ref(id)
+            .map(|chart| chart.config())
             .map_err(js_err)?
             .chart_area
             .0;
@@ -643,7 +645,8 @@ impl FiggyChart {
             // A resize made while the monotonic chart was shown moved only
             // that chart: the general one is placed on the surface again.
             self.renderer
-                .set_chart_display(self.chart_id, Some(self.surface_size))
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_display(Some(self.surface_size)))
                 .map_err(js_err)?;
             self.set_selected_annotation(None);
             self.sync_hitmap()?;
@@ -747,12 +750,14 @@ impl FiggyChart {
                 let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
                 let laid_out = renderer::layout::auto_layout(config, &measure);
                 self.renderer
-                    .set_chart_config(self.chart_id, laid_out)
+                    .chart_mut(self.chart_id)
+                    .and_then(|mut chart| chart.set_config(laid_out))
                     .map_err(js_err)?;
                 // The links' exits in the new layout (#357): written by
                 // the frame that finds their gather complete.
                 self.renderer
-                    .fit_chart_link_exits(self.chart_id)
+                    .chart_mut(self.chart_id)
+                    .and_then(|mut chart| chart.fit_link_exits())
                     .map_err(js_err)?;
                 self.request_host_redraw();
             }
@@ -786,7 +791,11 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = needsSource, unchecked_return_type = "FiggyMonotonicNeed[]")]
     pub fn needs_source(&self) -> Result<JsValue, JsValue> {
         let needs = match self.monotonic {
-            Some(id) => self.renderer.monotonic_needs_source(id).map_err(js_err)?,
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .and_then(|chart| chart.needs_source())
+                .map_err(js_err)?,
             None => Vec::new(),
         };
         let list: Vec<serde_json::Value> = needs

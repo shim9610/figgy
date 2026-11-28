@@ -535,7 +535,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         let id = renderer
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        renderer.enable_gpu_picking().unwrap();
+        renderer
+            .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         // A pick hits the ink its on-screen prepare drew (#381).
         harness::show_for_pick(&mut renderer, id, &pick_request(&chart, (0.0, 0.0), 0.0));
         let config = chart.config();
@@ -554,7 +556,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         let mut gpu = |at: (f64, f64), max: f32| {
             test_gpu::block_on(
                 renderer
-                    .pick_chart(id, pick_request(&chart, at, max))
+                    .chart_mut(id)
+                    .unwrap()
+                    .pick(pick_request(&chart, at, max))
                     .unwrap()
                     .resolve(),
             )
@@ -595,7 +599,7 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
             "arc {on_arc}: the other path (cpu)"
         );
         // A sample inside a sector picks; one outside no longer exists.
-        renderer.remove_chart(id).unwrap();
+        renderer.chart_mut(id).unwrap().remove().unwrap();
     }
     let chart = bare_chart(PolarOptions {
         sector: Some([0.0, 100.0]),
@@ -611,7 +615,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     let outside = polar_px(config, 200.0, 0.5);
     let hit = test_gpu::block_on(
         renderer
-            .pick_chart(id, pick_request(&chart, inside, 2.0))
+            .chart_mut(id)
+            .unwrap()
+            .pick(pick_request(&chart, inside, 2.0))
             .unwrap()
             .resolve(),
     )
@@ -619,7 +625,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     assert_eq!(hit.map(|h| h.point_index), Some(1));
     let miss = test_gpu::block_on(
         renderer
-            .pick_chart(id, pick_request(&chart, outside, 2.0))
+            .chart_mut(id)
+            .unwrap()
+            .pick(pick_request(&chart, outside, 2.0))
             .unwrap()
             .resolve(),
     )

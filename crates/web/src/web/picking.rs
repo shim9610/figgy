@@ -66,7 +66,8 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .set_active_layer(self.chart_id, layer)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_active_layer(layer))
                 .map_err(js_err)?,
         };
         self.sync_hitmap()?;
@@ -80,7 +81,11 @@ impl FiggyChart {
     pub fn active_layer(&self) -> Result<JsValue, JsValue> {
         let layer = match self.monotonic {
             Some(_) => self.chart_config()?.active_layer(),
-            None => self.renderer.active_layer(self.chart_id).map_err(js_err)?,
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .and_then(|chart| chart.active_layer())
+                .map_err(js_err)?,
         };
         to_js(&layer)
     }
@@ -209,7 +214,7 @@ impl FiggyChart {
     }
 
     /// Move the resident typed data selection using source indices
-    /// (`Renderer::step_chart_selection`): `Config::step_selection` over
+    /// (`ChartMut::step_selection`): `Config::step_selection` over
     /// the chart's series and the registered column lengths, and a
     /// monotonic series' point over the points its envelope keeps (#271).
     #[wasm_bindgen(js_name = stepSelection)]
@@ -219,7 +224,10 @@ impl FiggyChart {
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.step_selection(dx, dy)),
-            None => self.renderer.step_chart_selection(self.chart_id, dx, dy),
+            None => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.step_selection(dx, dy)),
         };
         if !stepped.map_err(js_err)? {
             return Ok(false);
@@ -243,7 +251,7 @@ impl FiggyChart {
 
     pub(super) async fn prepare_gpu_picking(&mut self) -> Result<(), JsValue> {
         self.renderer
-            .enable_gpu_picking_async()
+            .enable_gpu_picking(renderer::PickingOptions::new())
             .await
             .map_err(js_err)?;
         match self.monotonic {
@@ -255,7 +263,8 @@ impl FiggyChart {
                 .map_err(js_err),
             None => self
                 .renderer
-                .prepare_gpu_picking_for_chart(self.chart_id)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.prepare_picking())
                 .map_err(js_err),
         }
     }
@@ -275,7 +284,7 @@ impl FiggyChart {
             return Ok(());
         }
         self.renderer
-            .compile_pick_pipelines_at(self.chart_id, at, max_distance_px)
+            .compile_window_pick_pipelines(self.chart_id, at, max_distance_px)
             .await
             .map_err(js_err)
     }
@@ -293,7 +302,7 @@ impl FiggyChart {
             return Ok(());
         }
         self.renderer
-            .compile_data_pick_pipelines_at(self.chart_id, at, max_distance_px)
+            .compile_window_data_pick_pipelines(self.chart_id, at, max_distance_px)
             .await
             .map_err(js_err)
     }
@@ -315,7 +324,8 @@ impl FiggyChart {
     ) -> Result<renderer::GpuPickRequest, JsValue> {
         let document = self
             .renderer
-            .monotonic_config(id)
+            .monotonic_chart_ref(id)
+            .map(|chart| chart.config())
             .map_err(js_err)?
             .document_area();
         let (display_scale, display_panel_px) =
@@ -344,7 +354,7 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .pick_chart_data_at(self.chart_id, at, max_distance_px)
+                .pick_window_data(self.chart_id, at, max_distance_px)
                 .map_err(js_err),
         }
     }
@@ -453,7 +463,7 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .pick_chart_at(self.chart_id, [x, y], max_distance_px)
+                .pick_window_point(self.chart_id, [x, y], max_distance_px)
                 .map_err(js_err)?,
         };
         // The hit, with every series' nearest datum (#381).
@@ -620,7 +630,7 @@ impl FiggyChart {
     /// `"feynman_label"` (with `part` `"vertex"`, `"propagator"` or
     /// `"momentum"`), `index` its row. The part becomes the typed selection
     /// and the drag starts: `onMove` moves a vertex (the first drag commits
-    /// the layout) or bends a propagator through `Renderer::drag_feynman`,
+    /// the layout) or bends a propagator through `ChartMut::drag_feynman`,
     /// and moves a label through the value-label drag, as
     /// `pressValueLabel` does. Returns `false` and changes nothing for a
     /// row that does not exist.
@@ -721,7 +731,8 @@ impl FiggyChart {
     ) -> Result<bool, JsValue> {
         let laid_out = self
             .renderer
-            .place_feynman_vertices(self.chart_id, series_id)
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.place_feynman_vertices(series_id))
             .map_err(js_err)?;
         if laid_out {
             self.request_host_redraw();
@@ -903,7 +914,11 @@ impl FiggyChart {
                 source_id.as_deref(),
                 &series_id,
                 current,
-                forward,
+                if forward {
+                    renderer::StepDirection::Forward
+                } else {
+                    renderer::StepDirection::Backward
+                },
             )
             .map_or(JsValue::UNDEFINED, |index| JsValue::from_f64(index as f64)))
     }
@@ -991,8 +1006,14 @@ impl FiggyChart {
         // Borrow the renderer field alone, so the pointer state below stays
         // assignable while the placed config is in use.
         let (display_config, _, _) = match self.monotonic {
-            Some(id) => self.renderer.monotonic_display_config(id),
-            None => self.renderer.chart_display_config(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.display_config()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.display_config()),
         }
         .map_err(js_err)?;
         let routes_annotations = renderer::AnnotationMap::receives_pointer(
@@ -1090,7 +1111,8 @@ impl FiggyChart {
                 let (dx, dy) = self.display_delta_to_document(dx, dy)?;
                 let moved = self
                     .renderer
-                    .drag_feynman(self.chart_id, series_id, *drag, dx, dy)
+                    .chart_mut(self.chart_id)
+                    .and_then(|mut chart| chart.drag_feynman(series_id, *drag, dx, dy))
                     .map_err(js_err)?;
                 if moved == NudgeResult::Moved {
                     self.request_host_redraw();
@@ -1222,7 +1244,10 @@ impl FiggyChart {
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_snap_guides(guides)),
-            None => self.renderer.set_chart_snap_guides(self.chart_id, guides),
+            None => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_snap_guides(guides)),
         }
         .map_err(js_err)
     }
@@ -1262,7 +1287,8 @@ impl FiggyChart {
         if self.display_held {
             self.display_held = false;
             self.renderer
-                .hold_chart_display(self.chart_id, false)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.hold_display(renderer::DisplayHold::Released))
                 .map_err(js_err)?;
         }
         Ok(())
@@ -1297,7 +1323,8 @@ impl FiggyChart {
     fn hold_display(&mut self) -> Result<(), JsValue> {
         if !self.display_held && !self.has_monotonic()? {
             self.renderer
-                .hold_chart_display(self.chart_id, true)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.hold_display(renderer::DisplayHold::Held))
                 .map_err(js_err)?;
             self.display_held = true;
         }
@@ -1332,7 +1359,8 @@ impl FiggyChart {
         if self.display_held {
             self.display_held = false;
             self.renderer
-                .hold_chart_display(self.chart_id, false)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.hold_display(renderer::DisplayHold::Released))
                 .map_err(js_err)?;
         }
         self.request_host_redraw();

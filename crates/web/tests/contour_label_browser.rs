@@ -191,13 +191,19 @@ async fn chrome_webgpu_keeps_all_1024_automatic_contour_labels() {
         .map(|index| 0.1 + 3.8 * index as f64 / (renderer::MAX_CONTOUR_LEVELS - 1) as f64)
         .collect();
     let config = automatic_series(all_levels);
-    let style = renderer.create_style_for_series(&config).unwrap();
+    let style = renderer
+        .create_style_for_series(&config, renderer::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &config,
         style: &style,
     }];
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .expect("1024-label browser view");
     let mut items = [ChartDrawItem {
         view: &mut view,

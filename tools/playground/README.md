@@ -37,7 +37,7 @@ It writes its output to `target/playground/selftest/` under the working
 directory:
 
 - the lines scene registered as a chart, through a sequence of overlay and
-  subplot edits committed with `Renderer::set_chart_config`, a PNG after each
+  subplot edits committed with `ChartMut::set_config`, a PNG after each
   step;
 - the heatmap scene without its contour label boxes and level 0, as a PNG at
   2x;

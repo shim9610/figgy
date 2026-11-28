@@ -270,7 +270,7 @@ the data and the pick are clipped to the plot.
 
 ## Picking, selection and interaction
 
-`pick_chart_data` answers a box with `PickedData::HistogramBin`, its category
+`ChartMut::pick_data` answers a box with `PickedData::HistogramBin`, its category
 row as `bin_index`. Every drawn part answers its box: the body, the whiskers
 and caps, the median, the mean and each outlier marker. Select a box through
 `Config.picked_data` with `PickedDataRef::HistogramBin`; the selected box
@@ -432,7 +432,7 @@ document in `FiggyChart`.
 평균·이상치·신뢰구간까지 포함해 값 축을 맞추므로 표시 옵션을 켜고 끄는 것만으로 축이 바뀌지 않는다.
 직접 범위를 지정하면 영역 밖의 도형과 선택 판정을 함께 자른다.
 
-상자는 `pick_chart_data`가 `PickedData::HistogramBin`(범주 행이 `bin_index`)으로 고른다. 상자 몸통,
+상자는 `ChartMut::pick_data`가 `PickedData::HistogramBin`(범주 행이 `bin_index`)으로 고른다. 상자 몸통,
 수염, 캡, 중앙값, 평균, 이상치 모두 자기 상자를 가리킨다. `Config.picked_data`의
 `PickedDataRef::HistogramBin`으로 선택하면 그린 모양 안쪽에 강조 테두리를 그린다. 값 라벨 문자열은
 `labels.text`에 두며, 렌더러는 상자 꼭대기(높은 수염·평균·노치·이상치 중 가장 높은 곳)에서 10px 위에

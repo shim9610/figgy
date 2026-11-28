@@ -205,7 +205,8 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         let point = self
             .renderer
-            .monotonic_kept_point(self.monotonic_id()?, &series.series_id, *point_index)
+            .monotonic_chart_ref(self.monotonic_id()?)
+            .and_then(|chart| chart.kept_point(&series.series_id, *point_index))
             .map_err(js_err)?;
         result["index"] = serde_json::json!(point_index);
         result["x"] = serde_json::json!(point.map(|(x, _)| x));

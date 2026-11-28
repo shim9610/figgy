@@ -22,7 +22,7 @@ use super::*;
 // `ensure_precise_variants_for_items` and `build_series_layers` read this same
 // predicate, so they agree, compile the scatter pipeline, and draw a
 // `ColumnScatterLayer` for the series. With no scatter config to read,
-// `create_style_for_series_scaled` falls back to
+// `create_style_for_series` at a display scale falls back to
 // `PrimitiveStyle::from_color(BLACK)` — a 4 px filled circle — so the new series
 // silently gains black dots at every data point instead of crashing.
 pub(super) fn has_line(rt: &DataRenderType) -> bool {
@@ -380,7 +380,7 @@ pub(super) fn series_draw_info_from_pool(
         // A monotonic series draws its envelope (#271): one segment
         // between adjacent rows of its two envelope columns, sized by the
         // plot width, never by the sample count. Its group's own
-        // truncation is reported by `Renderer::series_draw_info`.
+        // truncation is reported by `ChartRef::series_draw_info`.
         DataRenderType::MonotonicLine(_) => SeriesDrawInfo {
             drawn_count: x.min(y).saturating_sub(1),
             cols: None,

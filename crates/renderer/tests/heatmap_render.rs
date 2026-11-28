@@ -963,7 +963,11 @@ fn a_short_grid_draws_less_and_reports_it() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(whole, "field").unwrap();
+    let info = renderer
+        .chart(whole)
+        .unwrap()
+        .series_draw_info("field")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(3), Some(2)));
     assert_eq!(info.drawn_count, 6);
     assert!(!info.truncated, "a well-formed grid is not truncated");
@@ -981,7 +985,11 @@ fn a_short_grid_draws_less_and_reports_it() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(short, "field").unwrap();
+    let info = renderer
+        .chart(short)
+        .unwrap()
+        .series_draw_info("field")
+        .unwrap();
     assert_eq!(
         (info.cols, info.rows),
         (Some(3), Some(1)),
@@ -1004,7 +1012,11 @@ fn a_short_grid_draws_less_and_reports_it() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(extra, "field").unwrap();
+    let info = renderer
+        .chart(extra)
+        .unwrap()
+        .series_draw_info("field")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(3), Some(2)));
     assert!(info.truncated, "the fourth column is surplus");
 }

@@ -494,10 +494,20 @@ fn the_pick_answers_the_painted_cell() {
     let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
     let chart = chart();
     let series = vec![hexbin(&ids, MatrixOrientation::ColumnsAreX)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let mut pick = |at: (f64, f64)| {
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        cell(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for c in 0..COLS {
         for row in 0..ROWS {

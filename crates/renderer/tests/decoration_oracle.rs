@@ -4371,8 +4371,12 @@ fn export_annotations(
 
 /// The annotation map of `cfg` (already at its scale), from a chart view.
 fn annotation_view(r: &Renderer, cfg: &Config) -> Result<renderer::ChartView, String> {
-    r.create_chart_view(&Chart::new(cfg.clone()), cfg.chart_area.0)
-        .map_err(|e| e.to_string())
+    r.create_chart_view(
+        &Chart::new(cfg.clone()),
+        cfg.chart_area.0,
+        renderer::ViewOptions::new(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The ink of every item as a one-panel [`SceneInk`]: item `k` owns the
@@ -4645,9 +4649,16 @@ fn paint_view(
     let e = |e: renderer::FiggyError| e.to_string();
     let chart = Chart::new(cfg.clone());
     let rect = cfg.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).map_err(e)?;
-    r.refresh_annotations(&mut view, &chart, rect, selected)
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
         .map_err(e)?;
+    r.refresh_annotations(
+        &mut view,
+        &chart,
+        rect,
+        renderer::AnnotationRefresh::new().with_selected(selected),
+    )
+    .map_err(e)?;
     let mut items = [renderer::ChartDrawItem {
         view: &mut view,
         chart: &chart,

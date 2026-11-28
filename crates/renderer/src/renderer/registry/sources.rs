@@ -319,7 +319,7 @@ impl Renderer {
     /// series cascade. A missing column returns `false` without validating or
     /// publishing `next_config`. All fallible validation, revision, pool, and
     /// picker preparation completes before either authority is published.
-    pub fn remove_column_with_chart_config(
+    pub(crate) fn remove_column_with_chart_config(
         &mut self,
         id: &str,
         chart_id: ChartId,

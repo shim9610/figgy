@@ -320,6 +320,41 @@ pub struct FitScope<'a> {
     pub keep: &'a [FitAxisRef],
 }
 
+impl FitAxisRef {
+    /// Axis `axis` of layer `layer`.
+    pub fn new(layer: LayerRef, axis: FitAxis) -> Self {
+        Self { layer, axis }
+    }
+}
+
+impl<'a> FitScope<'a> {
+    /// Every axis of `layer` ([`FitAxes::ALL`]), each linked axis reading
+    /// its whole link group ([`LinkedFitData::Group`]), none kept (#498).
+    pub fn new(layer: LayerRef) -> Self {
+        Self {
+            layer,
+            axes: FitAxes::ALL,
+            linked: LinkedFitData::Group,
+            keep: &[],
+        }
+    }
+
+    /// This scope fitting only `axes`.
+    pub fn with_axes(self, axes: FitAxes) -> Self {
+        Self { axes, ..self }
+    }
+
+    /// This scope reading `linked` for a linked axis.
+    pub fn with_linked(self, linked: LinkedFitData) -> Self {
+        Self { linked, ..self }
+    }
+
+    /// This scope holding the axes `keep` names.
+    pub fn with_keep(self, keep: &'a [FitAxisRef]) -> Self {
+        Self { keep, ..self }
+    }
+}
+
 /// Validate the invariants required before a `Config` becomes renderer-owned.
 ///
 /// Raster helpers remain defensive against invalid ad-hoc values, but the
@@ -479,7 +514,7 @@ fn partner_mirrors(config: &Config) -> bool {
 /// stacks reach 101). This function has no device, so it reads no value
 /// back; the renderer's fits measure the actual stacks on the GPU instead
 /// (#466): `Renderer::fit_ranges`, `Renderer::fit_config` and its scoped
-/// and Y-only forms on native, and `Renderer::begin_auto_fit_all` on every
+/// and Y-only forms on native, and `crate::ChartRef::begin_auto_fit_all` on every
 /// target. A layer without category bars gives the empty extent.
 ///
 pub fn category_bar_value_extent(
@@ -905,7 +940,7 @@ impl Chart {
     /// Select the element `element_id` names (`Selectable::element_id`:
     /// `"axis_bottom"`, `"legend"`, `"overlay_0:legend"`, ...), or none.
     /// The next [`Renderer::prepare`](crate::Renderer::prepare) draws its
-    /// selection box, as [`Renderer::refresh_axis_with_selection`](crate::Renderer::refresh_axis_with_selection)
+    /// selection box, as [`Renderer::refresh_axis`](crate::Renderer::refresh_axis) with [`AxisRefresh::with_selected`](crate::AxisRefresh::with_selected)
     /// does. An id no element of the active layer has draws nothing.
     pub fn select(&mut self, element_id: Option<&str>) {
         if self.selected.as_deref() != element_id {

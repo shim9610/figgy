@@ -287,7 +287,11 @@ fn bounded_source_cache_never_publishes_discarded_gpu_copies() {
     c.draw_style = DrawStyle::Sketch(Default::default());
     let (mut r, id) = fixture(&c, false, true);
     let view = r
-        .create_chart_view(&Chart::new(c.clone()), c.chart_area.0)
+        .create_chart_view(
+            &Chart::new(c.clone()),
+            c.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     r.request_auto_streaming_chart(id, &view, options())
         .unwrap();
@@ -369,7 +373,11 @@ fn bounded_source_cache_resizes_physical_target_and_dpr_preserving_arc_boundarie
     let render = |r: &mut Renderer, id, document: &Config, size| {
         let (config, panel, scale) = display_config_for_surface(document, size);
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), panel)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                panel,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         r.request_auto_streaming_chart_with_display_scale(
             id,

@@ -35,7 +35,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 
@@ -120,24 +121,29 @@ fn bars(id: &str, edges: &str, heights: &str) -> SeriesConfig {
 fn register(r: &mut Renderer, config: &Config, series: &[SeriesConfig], scale: f32) -> ChartId {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     if scale != 1.0 {
-        let document = r.chart_config(id).unwrap().document_area();
-        r.set_chart_display(
-            id,
-            Some((
+        let document = r.chart(id).unwrap().config().document_area();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((
                 ((document.x + document.width) as f32 * scale) as u32,
                 ((document.y + document.height) as f32 * scale) as u32,
-            )),
-        )
-        .unwrap();
+            )))
+            .unwrap();
     }
     id
 }
 
 /// One on-screen prepare of chart `id`, as a host's frame runs it.
 fn draw(r: &mut Renderer, id: ChartId) {
-    let (config, panel, scale) = r.chart_display_config(id).unwrap();
+    let (config, panel, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, panel, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            panel,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,
@@ -147,7 +153,7 @@ fn draw(r: &mut Renderer, id: ChartId) {
 
 /// Where base-axis `(x, y)` lands on chart `id` as drawn.
 fn placed(r: &Renderer, id: ChartId, x: f64, y: f64) -> (f32, f32) {
-    let (config, _, _) = r.chart_display_config(id).unwrap();
+    let (config, _, _) = r.chart(id).unwrap().display_config();
     let area = config.data_area().unwrap().0;
     let (ax, ay, aw, ah) = (
         area.x as f32,
@@ -161,8 +167,8 @@ fn placed(r: &Renderer, id: ChartId, x: f64, y: f64) -> (f32, f32) {
 }
 
 fn request(r: &Renderer, id: ChartId, at: (f32, f32), reach: f32) -> GpuPickRequest {
-    let (_, panel, scale) = r.chart_display_config(id).unwrap();
-    let document = r.chart_config(id).unwrap().document_area();
+    let (_, panel, scale) = r.chart(id).unwrap().display_config();
+    let document = r.chart(id).unwrap().config().document_area();
     GpuPickRequest::new(
         [at.0, at.1],
         Rect {
@@ -181,7 +187,9 @@ fn request(r: &Renderer, id: ChartId, at: (f32, f32), reach: f32) -> GpuPickRequ
 fn pick(r: &mut Renderer, id: ChartId, (x, y): (f64, f64), reach: f32) -> DataPickResult {
     let at = placed(r, id, x, y);
     let request = request(r, id, at, reach);
-    r.pick_chart_data(id, request)
+    r.chart_mut(id)
+        .unwrap()
+        .pick_data(request)
         .unwrap()
         .resolve_full_blocking()
         .unwrap()
@@ -286,9 +294,9 @@ fn a_bar_under_a_line_picks_the_bar_and_the_line_picks_its_point() {
             // where the line crosses a bar the tie now goes to the line's
             // active layer.
             if overlay {
-                let mut active = r.chart_config(id).unwrap().clone();
+                let mut active = r.chart(id).unwrap().config().clone();
                 active.set_active_layer(LayerRef::Overlay(0));
-                r.set_chart_config(id, active).unwrap();
+                r.chart_mut(id).unwrap().set_config(active).unwrap();
                 draw(&mut r, id);
                 let result = pick(&mut r, id, (5.0, 10.0), 2.0 * scale);
                 assert_eq!(owner(&result), Some("hist"), "{what}");
@@ -397,7 +405,7 @@ fn the_last_of_many_series_owns_the_ink() {
         let result = pick(&mut r, id, (5.0, 50.0), 0.0);
         assert_eq!(owner(&result), Some(last.as_str()), "{count} series");
         assert_eq!(point(&result), Some((last.as_str(), 0)), "{count} series");
-        let (_, panel, _) = r.chart_display_config(id).unwrap();
+        let (_, panel, _) = r.chart(id).unwrap().display_config();
         let mask = 4 * u64::from(panel.width) * u64::from(panel.height);
         assert!(after >= before + mask, "the mask is charged");
         eprintln!(
@@ -407,5 +415,68 @@ fn the_last_of_many_series_owns_the_ink() {
             plain.as_millis(),
             recorded.as_millis()
         );
+    }
+}
+
+/// The pick footguns (#498): a renderer that never enabled picking picks on
+/// its first pick, and a pick that reads the ink before the chart's first
+/// on-screen prepare is refused with `NotPrepared` instead of hitting
+/// nothing, at 1x and 2x. After a prepare the same pick hits.
+#[test]
+fn picking_enables_itself_and_refuses_a_pick_before_the_first_prepare() {
+    for scale in [1.0, 2.0] {
+        let (device, queue) = shared_device();
+        let mut r = Renderer::try_new(
+            RendererDevice::new(device, queue).expect("figgy poll thread"),
+            wgpu::TextureFormat::Rgba8Unorm,
+            4 * 1024 * 1024,
+        )
+        .expect("renderer init");
+        bars_and_line(&mut r);
+        let config = bare(480, 360);
+        // Bars alone answer their typed hit before any prepare: it reads
+        // no ink. This is also the renderer's first pick.
+        let only_bars = register(&mut r, &config, &[bars("bars", "edges", "heights")], scale);
+        let at = placed(&r, only_bars, 3.0, 20.0);
+        let early_request = request(&r, only_bars, at, 4.0);
+        let early = r
+            .chart_mut(only_bars)
+            .unwrap()
+            .pick_data(early_request)
+            .unwrap()
+            .resolve_full_blocking()
+            .unwrap();
+        assert_eq!(bin(&early), Some(("bars", 1)), "scale {scale}");
+        // With a line, both picks read the ink, so both are refused.
+        let id = register(
+            &mut r,
+            &config,
+            &[
+                bars("bars", "edges", "heights"),
+                line("line", "lx", "ly", 2.0),
+            ],
+            scale,
+        );
+        let request = request(&r, id, at, 4.0);
+        for result in [
+            r.chart_mut(id).unwrap().pick_data(request).err(),
+            r.chart_mut(id).unwrap().pick(request).err(),
+        ] {
+            assert!(
+                matches!(result, Some(renderer::FiggyError::NotPrepared { id: refused }) if refused == id),
+                "{result:?}"
+            );
+        }
+        // The nearest-datum pick reads no ink: it enables picking and
+        // answers before any prepare.
+        r.chart_mut(id)
+            .unwrap()
+            .pick_nearest(request)
+            .unwrap()
+            .resolve_blocking()
+            .unwrap();
+        draw(&mut r, id);
+        let result = pick(&mut r, id, (3.0, 20.0), 4.0);
+        assert_eq!(bin(&result), Some(("bars", 1)), "scale {scale}");
     }
 }

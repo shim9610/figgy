@@ -61,6 +61,7 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::InvalidColumnUpload { .. } => "invalid_column_upload",
         E::ReservedColumnId { .. } => "reserved_column_id",
         E::UnknownChart { .. } => "unknown_chart",
+        E::NotPrepared { .. } => "not_prepared",
         E::CounterExhausted { .. } => "counter_exhausted",
         E::StaleStateToken { .. } => "stale_state_token",
         E::StaleHandle { .. } => "stale_handle",

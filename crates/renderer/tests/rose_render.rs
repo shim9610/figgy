@@ -432,14 +432,23 @@ fn the_pick_answers_the_wedge_and_the_selection_steps_the_categories() {
     let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
     let series = [bars("one", RED), bars("two", BLUE)];
     let chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let (centre, _, _) = geometry(&chart, 1.0);
     let pick = |r: &mut Renderer, (x, y): (f64, f64)| {
         let request = pick_request(x, y, WIDTH, HEIGHT, 1.0);
-        match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+        match test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
+        {
             Some(renderer::PickedData::HistogramBin {
                 series_id,
                 bin_index,
@@ -852,13 +861,16 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
         is_blue(pixel(&img, p)),
         "the last category's top segment at {p:?}"
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     let started = std::time::Instant::now();
     let hit = test_gpu::block_on(
-        r.pick_chart_data(id, pick_request(p.0, p.1, SIDE, SIDE, 1.0))
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request(p.0, p.1, SIDE, SIDE, 1.0))
             .unwrap()
             .resolve(),
     )

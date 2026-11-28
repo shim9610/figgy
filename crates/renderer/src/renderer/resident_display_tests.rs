@@ -221,8 +221,13 @@ fn painted_like_direct(r: &Renderer, mut frame: PreparedFrame, samples: u32) -> 
 /// (`None` clears the selection).
 fn refresh(r: &mut Renderer, id: ChartId, view: &mut ChartView, selected: Option<&str>) {
     let config = r.chart_config(id).unwrap().clone();
-    r.refresh_axis_with_selection(view, &Chart::new(config), PANEL, selected)
-        .unwrap();
+    r.refresh_axis(
+        view,
+        &Chart::new(config),
+        PANEL,
+        crate::AxisRefresh::new().with_selected(selected),
+    )
+    .unwrap();
 }
 
 fn edit(r: &mut Renderer, id: ChartId, view: &mut ChartView, apply: impl FnOnce(&mut Config)) {
@@ -254,7 +259,7 @@ fn an_unchanged_repaint_never_draws_the_bodies_again() {
                 .register_chart(base_config(), vec![series("s0", "a")])
                 .unwrap();
             let mut view = r
-                .create_chart_view(&Chart::new(base_config()), PANEL)
+                .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
                 .unwrap();
             let frame = prepare(&mut r, id, &mut view);
             let drawn = r.resident_display_serial(&view);
@@ -287,7 +292,7 @@ fn chrome_annotation_selection_and_pick_edits_never_draw_the_bodies_again() {
         .register_chart(base_config(), vec![series("s0", "a")])
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     let drawn = r.resident_display_serial(&view).unwrap();
@@ -388,7 +393,7 @@ fn data_edits_draw_the_bodies_exactly_once() {
         .register_chart(base_config(), vec![series("s0", "a")])
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     let mut previous = painted_like_direct(&r, frame, 1);
@@ -488,7 +493,11 @@ fn each_layer_keeps_its_own_bodies() {
         )
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     assert_eq!(r.resident_display_count(), 3, "one entry per panel");
@@ -578,7 +587,7 @@ fn clipped_styled_stale_and_dropped_panels() {
         .register_chart(base_config(), vec![series("s0", "a")])
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
 
     // Clipped by a smaller target: the cached frame paints what the direct
@@ -621,7 +630,7 @@ fn clipped_styled_stale_and_dropped_panels() {
         "the bodies' texture is no longer charged as live"
     );
     let mut other = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
     prepare(&mut r, id, &mut other);
     assert_eq!(r.resident_display_count(), 1);
@@ -632,7 +641,9 @@ fn clipped_styled_stale_and_dropped_panels() {
     let styled = r
         .register_chart(sketch.clone(), vec![series("s9", "a")])
         .unwrap();
-    let mut styled_view = r.create_chart_view(&Chart::new(sketch), PANEL).unwrap();
+    let mut styled_view = r
+        .create_chart_view(&Chart::new(sketch), PANEL, crate::ViewOptions::new())
+        .unwrap();
     let frame = prepare(&mut r, styled, &mut styled_view);
     assert!(
         frame
@@ -713,13 +724,17 @@ fn fresh_pixels(scene: &Scene, format: wgpu::TextureFormat, samples: u32) -> Vec
         .register_chart(scene.config.clone(), scene.series.clone())
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(scene.config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(scene.config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
-    r.refresh_axis_with_selection(
+    r.refresh_axis(
         &mut view,
         &Chart::new(scene.config.clone()),
         PANEL,
-        scene.selection,
+        crate::AxisRefresh::new().with_selected(scene.selection),
     )
     .unwrap();
     let frame = prepare(&mut r, id, &mut view);
@@ -906,7 +921,11 @@ fn random_edit_sequences_match_a_render_from_nothing_bit_for_bit() {
             .register_chart(scene.config.clone(), scene.series.clone())
             .unwrap();
         let mut view = r
-            .create_chart_view(&Chart::new(scene.config.clone()), PANEL)
+            .create_chart_view(
+                &Chart::new(scene.config.clone()),
+                PANEL,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         prepare(&mut r, id, &mut view);
         let serials = |r: &Renderer, view: &ChartView| {
@@ -925,11 +944,11 @@ fn random_edit_sequences_match_a_render_from_nothing_bit_for_bit() {
             }
             r.set_chart_series(id, scene.series.clone()).unwrap();
             r.set_chart_config(id, scene.config.clone()).unwrap();
-            r.refresh_axis_with_selection(
+            r.refresh_axis(
                 &mut view,
                 &Chart::new(scene.config.clone()),
                 PANEL,
-                scene.selection,
+                crate::AxisRefresh::new().with_selected(scene.selection),
             )
             .unwrap();
             let frame = prepare(&mut r, id, &mut view);
@@ -982,13 +1001,18 @@ fn a_registered_display_paints_the_placed_document_at_its_scale() {
         assert_eq!((display_rect, display_scale), (panel_rect, scale));
 
         let chart = Chart::new(placed.clone());
-        let mut view = r.create_chart_view(&chart, panel_rect).unwrap();
+        let mut view = r
+            .create_chart_view(&chart, panel_rect, crate::ViewOptions::new())
+            .unwrap();
         let registered = prepare(&mut r, id, &mut view);
         let registered = try_paint(&r, &registered, 1, surface).unwrap();
 
         let styles: Vec<ChartStyle> = declarations
             .iter()
-            .map(|s| r.create_style_for_series_scaled(s, scale).unwrap())
+            .map(|s| {
+                r.create_style_for_series(s, crate::StyleOptions::new().with_display_scale(scale))
+                    .unwrap()
+            })
             .collect();
         let direct_series: Vec<Series<'_>> = declarations
             .iter()
@@ -999,7 +1023,13 @@ fn a_registered_display_paints_the_placed_document_at_its_scale() {
         // draw passes it to its view, as a host showing a placed document
         // does: the rasters snap at that scale and text is hinted only at
         // 1x (#357).
-        let mut direct_view = r.create_chart_view_at(&chart, panel_rect, scale).unwrap();
+        let mut direct_view = r
+            .create_chart_view(
+                &chart,
+                panel_rect,
+                crate::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
         let direct = r
             .prepare(&mut [ChartDrawItem {
                 view: &mut direct_view,
@@ -1065,7 +1095,9 @@ fn a_registered_draw_skips_a_series_without_a_resident_source() {
         .unwrap();
     r.set_chart_display(id, Some((320, 240))).unwrap();
     let chart = Chart::new(r.chart_config(id).unwrap().clone());
-    let mut view = r.create_chart_view(&chart, PANEL).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, PANEL, crate::ViewOptions::new())
+        .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     assert_eq!(frame.items.len(), 1);
     assert_eq!(

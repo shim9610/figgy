@@ -412,9 +412,15 @@ impl LabApp {
             // Fit the margins to the labels and titles.
             chart.fit_layout();
             let view = renderer
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    renderer::ViewOptions::new(),
+                )
                 .map_err(|e| format!("create_chart_view failed: {e}"))?;
-            let style = renderer.create_style_for_series(&series).unwrap();
+            let style = renderer
+                .create_style_for_series(&series, renderer::StyleOptions::new())
+                .unwrap();
             panels.push(PanelEntry {
                 chart,
                 view,

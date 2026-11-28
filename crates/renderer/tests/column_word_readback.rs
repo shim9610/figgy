@@ -26,7 +26,7 @@ fn index(word: [u8; 8]) -> u32 {
 }
 
 fn renderer() -> Renderer {
-    Renderer::headless_blocking().expect("headless renderer")
+    Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer")
 }
 
 #[test]

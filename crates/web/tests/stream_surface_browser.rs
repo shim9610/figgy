@@ -5,7 +5,7 @@ mod support;
 use std::sync::Arc;
 
 use ::renderer::FiggyError;
-use ::renderer::gpu::{create_instance, request_adapter_async, request_device_async};
+use ::renderer::gpu::{create_instance, request_adapter, request_device};
 use ::renderer::gpu_memory;
 use wasm_bindgen_test::*;
 
@@ -196,10 +196,10 @@ async fn read_pixels(buffer: &wgpu::Buffer) -> Vec<u8> {
 #[wasm_bindgen_test(async)]
 async fn chrome_stream_surface_matches_direct_render_all_formats_and_samples() {
     let instance = create_instance();
-    let adapter = request_adapter_async(&instance)
+    let adapter = request_adapter(&instance)
         .await
         .expect("WebGPU adapter required; unavailable is not a passing test");
-    let (device, queue) = request_device_async(&adapter).await.expect("WebGPU device");
+    let (device, queue) = request_device(&adapter).await.expect("WebGPU device");
     let ledger = Arc::new(gpu_memory::GpuLedger::new());
     let mut tested = 0;
     for format in [

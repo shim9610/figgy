@@ -179,7 +179,7 @@ impl FiggyChart {
         let mut observer = |event| observe_init_progress(Some(&on_event), event, &mut failed);
         let prewarmed = self
             .renderer
-            .prewarm_all_observed(&mut observer)
+            .prewarm_all(renderer::PrewarmOptions::new().with_observer(&mut observer))
             .await
             .map_err(js_err);
         if let Some(error) = failed {
@@ -195,7 +195,10 @@ impl FiggyChart {
     /// kernel until the Promise settles; wasm-bindgen does not queue them.
     #[wasm_bindgen(js_name = prewarmAll)]
     pub async fn prewarm_all(&mut self) -> Result<(), JsValue> {
-        self.renderer.prewarm_all().await.map_err(js_err)?;
+        self.renderer
+            .prewarm_all(renderer::PrewarmOptions::new())
+            .await
+            .map_err(js_err)?;
         self.request_host_redraw();
         Ok(())
     }
@@ -262,18 +265,19 @@ impl FiggyChart {
             let (display_config, panel_rect, _) = self.display_config()?;
             let display_chart = Chart::new(display_config.into_owned());
             self.renderer
-                .refresh_annotations_with_guides(
+                .refresh_annotations(
                     &mut self.view,
                     &display_chart,
                     panel_rect,
-                    self.selected_annotation,
-                    self.annotation_guides,
+                    renderer::AnnotationRefresh::new()
+                        .with_selected(self.selected_annotation)
+                        .with_guides(self.annotation_guides),
                 )
                 .map_err(js_err)?;
         }
 
         // The renderer draws the chart at the display placement set by
-        // `set_chart_display`, skipping a series whose source is not
+        // `ChartMut::set_display`, skipping a series whose source is not
         // resident (#160).
         match self.monotonic {
             Some(chart) => self.renderer.draw_monotonic(
@@ -377,12 +381,14 @@ impl FiggyChart {
         }
         self.check_surface_size(w, h)?;
         self.renderer
-            .set_chart_display(self.chart_id, Some((w, h)))
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.set_display(Some((w, h))))
             .map_err(js_err)?;
         if let Err(error) = self.renderer.resize(w, h) {
             // Atomic: the display goes back to the surface it still has.
             self.renderer
-                .set_chart_display(self.chart_id, Some(self.surface_size))
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_display(Some(self.surface_size)))
                 .map_err(js_err)?;
             return Err(js_err(error));
         }

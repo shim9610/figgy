@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    let mut r = Renderer::headless_blocking()?;
+    let mut r = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     // The night-sky Constellation look: pale ink on deep space at the style
     // row's text sizes, no grid, pastel lines joining star-like samples.
     let theme = looks::constellation();

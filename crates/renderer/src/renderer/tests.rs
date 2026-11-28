@@ -264,10 +264,7 @@ fn streamed_promotion_freezes_len_and_contains_source_failures() {
                 revision: 1,
                 source: crate::StreamColumnSource::Scalar(&source),
             }],
-            0,
-            &[],
-            0,
-            u64::MAX,
+            crate::StreamedAdmission::new(u64::MAX),
         )
     }));
     let report = result
@@ -306,10 +303,7 @@ fn streamed_promotion_freezes_len_and_contains_source_failures() {
                 revision: 1,
                 source: crate::StreamColumnSource::HiLo(&PanickingPromotionSource),
             }],
-            0,
-            &[],
-            0,
-            u64::MAX,
+            crate::StreamedAdmission::new(u64::MAX),
         )
     }));
     assert!(matches!(
@@ -345,10 +339,7 @@ fn streamed_promotion_freezes_len_and_contains_source_failures() {
                 revision: 1,
                 source: crate::StreamColumnSource::Scalar(&PartialWritePromotionSource),
             }],
-            0,
-            &[],
-            0,
-            u64::MAX,
+            crate::StreamedAdmission::new(u64::MAX),
         )
     }));
     assert!(matches!(
@@ -591,12 +582,18 @@ fn streamed_fit_token_uses_live_source_revision_and_registration_epoch() {
         min_positive: bounds.min_positive,
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&before_statistics, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &before_statistics,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
     let known = renderer.begin_fit_commit(chart).unwrap();
     renderer
-        .commit_auto_fit_all_if_current(&known, &extent, &extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &known,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0),
+        )
         .unwrap();
     assert_eq!(renderer.chart_config(chart).unwrap().bottom_x.min, 1.0);
     assert_eq!(renderer.chart_config(chart).unwrap().bottom_x.max, 3.0);
@@ -605,7 +602,10 @@ fn streamed_fit_token_uses_live_source_revision_and_registration_epoch() {
         .replace_streamed_columns(vec![state_test_stream("s", 2)])
         .unwrap();
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&current, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &current,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 
@@ -619,7 +619,10 @@ fn streamed_fit_token_uses_live_source_revision_and_registration_epoch() {
         .set_chart_state(chart, config, vec![series])
         .unwrap();
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&before_reuse, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &before_reuse,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 }
@@ -698,9 +701,8 @@ fn streamed_source_replacement_and_removal_touch_only_the_dependent_chart() {
     assert!(matches!(
         renderer.commit_auto_fit_all_if_current(
             &fit_token,
-            &crate::FitExtent::EMPTY,
-            &crate::FitExtent::EMPTY,
-            0.0,
+            crate::AutoFitCommit::new(&crate::FitExtent::EMPTY, &crate::FitExtent::EMPTY)
+                .with_padding(0.0)
         ),
         Err(FiggyError::StaleStateToken { .. })
     ));
@@ -722,7 +724,7 @@ fn streamed_series_set_detaches_only_affected_picker_after_success() {
             vec![state_test_line("resident", "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let unrelated = renderer
         .register_chart(crate::default::default_config(), vec![])
@@ -1053,7 +1055,7 @@ fn a_data_pick_compiles_only_the_kernels_its_chart_dispatches() {
         )
         .unwrap();
 
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     assert!(
         created_data_kernels(&capture::snapshot_pipelines()).is_empty(),
         "enabling picking creates no data pick kernel"
@@ -1071,6 +1073,9 @@ fn a_data_pick_compiles_only_the_kernels_its_chart_dispatches() {
             renderer.data_pick_kernels_for(chart, request).unwrap(),
             DataPickKernelSet::EMPTY
         );
+        // The kernels are what this test reads, not the ink a prepare draws
+        // (#498): the chart counts as prepared on screen.
+        renderer.chart_states.get_mut(&chart).unwrap().inked = true;
         crate::test_gpu::block_on(renderer.pick_chart_data(chart, request).unwrap().resolve())
             .unwrap();
     }
@@ -1271,7 +1276,7 @@ fn typed_gpu_pick_returns_histogram_bin_without_cpu_bar_bounds() {
     let chart = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let picked = crate::test_gpu::block_on(
         renderer
             .pick_chart_data(chart, typed_pick_request(&config, position))
@@ -1330,7 +1335,7 @@ fn typed_gpu_pick_uses_the_overridden_histogram_width() {
     let chart = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
 
     // Raw bin 1 spans x=1..2, but its overridden bar spans x=1.4..1.6.
     let outside = crate::test_gpu::block_on(
@@ -1406,7 +1411,7 @@ fn typed_gpu_pick_returns_canonical_heatmap_cell_indices() {
     let chart = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let picked = crate::test_gpu::block_on(
         renderer
             .pick_chart_data(chart, typed_pick_request(&config, position))
@@ -1479,7 +1484,7 @@ fn typed_gpu_pick_prefers_heatmap_contour_level_over_containing_cell() {
     let chart = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let picked = crate::test_gpu::block_on(
         renderer
             .pick_chart_data(chart, typed_pick_request(&config, position))
@@ -1557,7 +1562,7 @@ fn active_picker_ignores_unrelated_mutations_and_reuses_source_only_changes() {
             vec![state_test_scatter_line("other", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer
         .prepare_gpu_picking_for_chart(active_chart)
         .unwrap();
@@ -1635,7 +1640,7 @@ fn precise_mode_without_point_mapping_reuses_stylized_picker_resources() {
     let chart = renderer
         .register_chart(config, vec![state_test_scatter("scatter", None, "x", "y")])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let generation = active_picker(&renderer).engine.registry_generation();
     let query_buffer = active_picker(&renderer)
@@ -1733,7 +1738,7 @@ fn colour_only_edits_reuse_the_pick_slot() {
             vec![styled(red, green, blue, 9.0)],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let generation = active_picker(&renderer).engine.registry_generation();
     let query_buffer = active_picker(&renderer)
@@ -1795,7 +1800,7 @@ fn constellation_picker_support_matches_rendered_scatter_line_only() {
             ],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let active = active_picker(&renderer);
@@ -1828,7 +1833,7 @@ fn picker_switches_charts_without_recreating_equal_series_resources() {
             vec![state_test_scatter("same", Some("second"), "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(first).unwrap();
     let first_buffer = active_picker(&renderer)
         .engine
@@ -1873,7 +1878,7 @@ fn picker_reorder_reuses_gpu_slots_and_publishes_new_identity_order() {
     let chart = renderer
         .register_chart(crate::default::default_config(), initial)
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let a_buffer = active_picker(&renderer)
         .engine
@@ -1925,7 +1930,7 @@ fn composite_picker_prepare_failure_preserves_all_state_and_retry_succeeds() {
     let chart = renderer
         .register_chart(initial_config.clone(), initial_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let generation = active_picker(&renderer).engine.registry_generation();
     let descriptors = active_picker(&renderer).descriptors.clone();
@@ -2006,7 +2011,7 @@ fn picker_ticket_resolves_after_chart_registry_pool_and_renderer_drop() {
             vec![state_test_scatter("point", Some("source"), "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let (display, panel, scale) = display_config_for_surface(&config, (320, 240));
     let area = display.data_area().unwrap().0;
     let request = GpuPickRequest {
@@ -2472,13 +2477,19 @@ fn prepare_preflights_hidden_invalid_spacing_before_gpu_mutation() {
     );
     let mut config = state_test_labelled_contour(0.0, Vec::new());
     state_test_contour_labels_mut(&mut config).visible = false;
-    let style = renderer.create_style_for_series(&config).unwrap();
+    let style = renderer
+        .create_style_for_series(&config, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &config,
         style: &style,
     }];
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items = [ChartDrawItem {
         view: &mut view,
@@ -2590,13 +2601,19 @@ fn contour_label_font_generation_drift_forces_an_atlas_cache_miss() {
         (0.0, 1.0),
     );
     let config = state_test_labelled_contour(90.0, Vec::new());
-    let style = renderer.create_style_for_series(&config).unwrap();
+    let style = renderer
+        .create_style_for_series(&config, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &config,
         style: &style,
     }];
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items = [ChartDrawItem {
         view: &mut view,
@@ -2768,7 +2785,11 @@ fn direct_prepare_covers_both_contour_variants_at_the_level_boundary() {
             return;
         };
         let mut view = renderer
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let accepted = state_test_contour_variant(
             heatmap,
@@ -2778,7 +2799,9 @@ fn direct_prepare_covers_both_contour_variants_at_the_level_boundary() {
             &["fz0", "fz1"],
             crate::data_config::MAX_CONTOUR_LEVELS,
         );
-        let style = renderer.create_style_for_series(&accepted).unwrap();
+        let style = renderer
+            .create_style_for_series(&accepted, crate::StyleOptions::new())
+            .unwrap();
         let series = [Series {
             config: &accepted,
             style: &style,
@@ -2803,7 +2826,9 @@ fn direct_prepare_covers_both_contour_variants_at_the_level_boundary() {
             &["fz0", "fz1"],
             crate::data_config::MAX_CONTOUR_LEVELS + 1,
         );
-        let style = renderer.create_style_for_series(&rejected).unwrap();
+        let style = renderer
+            .create_style_for_series(&rejected, crate::StyleOptions::new())
+            .unwrap();
         let series = [Series {
             config: &rejected,
             style: &style,
@@ -3590,7 +3615,7 @@ fn style_map_and_uniforms_are_admitted_and_charged_together() {
     let before = renderer.gpu_memory_usage();
     let _ = renderer.set_memory_budget(Some(before.total_bytes() + bytes - 1));
     assert!(matches!(
-        renderer.create_style_for_series(&series),
+        renderer.create_style_for_series(&series, crate::StyleOptions::new()),
         Err(FiggyError::GpuResourceLimit {
             resource: "chart style budget",
             ..
@@ -3604,7 +3629,9 @@ fn style_map_and_uniforms_are_admitted_and_charged_together() {
     );
 
     let _ = renderer.set_memory_budget(Some(before.total_bytes() + bytes));
-    let style = renderer.create_style_for_series(&series).unwrap();
+    let style = renderer
+        .create_style_for_series(&series, crate::StyleOptions::new())
+        .unwrap();
     assert!(style.scatter_map.is_some());
     assert_eq!(
         renderer
@@ -3630,10 +3657,16 @@ fn prepared_frame_keeps_style_charge_after_style_owner_is_dropped() {
     let cfg = state_test_scatter("point", None, "x", "y");
     let chart = Chart::new(crate::default::default_config());
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let style_bytes = renderer.style_allocation_bytes(&cfg).unwrap();
-    let style = renderer.create_style_for_series(&cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&cfg, crate::StyleOptions::new())
+        .unwrap();
     let frame = {
         let series = [Series {
             config: &cfg,
@@ -3911,7 +3944,7 @@ fn load_demo_guard_drop_preserves_renderer_authority_and_retry_commits() {
     let chart = renderer
         .register_chart(initial_config.clone(), initial_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let revisions = revision_snapshot(&renderer, chart);
@@ -4019,7 +4052,7 @@ fn load_demo_rebuilds_changed_slots_for_a_different_active_chart() {
     let other = renderer
         .register_chart(crate::default::default_config(), other_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(other).unwrap();
     let changed_buffer = active_picker(&renderer)
         .engine
@@ -4080,7 +4113,7 @@ fn load_demo_picker_failure_preserves_pool_chart_and_picker_then_retries() {
     let chart = renderer
         .register_chart(crate::default::default_config(), initial_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let generation = renderer.pool().generation();
     let layout_generation = renderer.pool().layout_generation();
@@ -4191,7 +4224,7 @@ fn active_picker_upsert_failure_rolls_back_every_authority_and_retry_succeeds() 
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let pool_generation = renderer.pool().generation();
@@ -4259,7 +4292,7 @@ fn active_picker_removal_failure_rolls_back_pool_chart_and_registry() {
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let pool_generation = renderer.pool().generation();
@@ -4304,7 +4337,7 @@ fn column_removal_with_chart_config_picker_failure_preserves_all_authority() {
     let chart = renderer
         .register_chart(initial_config.clone(), initial_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let mut next_config = initial_config.clone();
@@ -4364,7 +4397,7 @@ fn column_removal_with_chart_config_counter_failure_preserves_all_authority() {
     let chart = renderer
         .register_chart(initial_config.clone(), initial_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let renderer_identity = renderer.renderer_identity;
     renderer
@@ -4419,7 +4452,7 @@ fn column_removal_with_invalid_chart_config_preserves_all_authority() {
     let chart = renderer
         .register_chart(initial_config.clone(), initial_series.clone())
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let mut invalid_config = initial_config.clone();
@@ -4512,7 +4545,7 @@ fn removing_errorbar_column_removes_active_scatter_picker_slot() {
     let chart = renderer
         .register_chart(crate::default::default_config(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     assert_eq!(active_picker(&renderer).engine.registered_series_count(), 1);
 
@@ -4536,7 +4569,7 @@ fn active_picker_defrag_failure_rolls_back_and_noop_keeps_registry_generation() 
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     assert!(renderer.remove_column("hole").unwrap());
 
@@ -4599,7 +4632,7 @@ fn on_alloc_failure_compaction_rebinds_active_picker_transactionally() {
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let picker_generation = active_picker(&renderer).engine.registry_generation();
     let picker_buffer = active_picker(&renderer)
@@ -4807,7 +4840,10 @@ fn fit_token_survives_defrag_only() {
         min_positive: Some(5.0),
     };
     renderer
-        .commit_auto_fit_all_if_current(&token, &x_extent, &y_extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&x_extent, &y_extent).with_padding(0.0),
+        )
         .unwrap();
     let config = renderer.chart_config(chart).unwrap();
     assert_eq!((config.bottom_x.min, config.bottom_x.max), (10.0, 20.0));
@@ -4837,7 +4873,10 @@ fn resident_fit_token_survives_source_identity_only_edit() {
         min_positive: Some(10.0),
     };
     renderer
-        .commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0),
+        )
         .unwrap();
     assert_eq!(
         renderer.chart_series(chart).unwrap()[0]
@@ -4874,7 +4913,10 @@ fn stale_fit_token_rejects_without_partially_updating_axes() {
         min_positive: Some(100.0),
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
     assert_eq!(renderer.chart_config(chart).unwrap(), &changed);
@@ -4904,7 +4946,10 @@ fn fit_token_tracks_referenced_column_content() {
         min_positive: Some(10.0),
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 }
@@ -4938,7 +4983,10 @@ fn fit_token_tracks_normalized_series_extent_mode() {
         min_positive: Some(10.0),
     };
     assert!(matches!(
-        renderer.commit_auto_fit_all_if_current(&line_token, &extent, &extent, 0.0),
+        renderer.commit_auto_fit_all_if_current(
+            &line_token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 }
@@ -4968,7 +5016,10 @@ fn fit_token_ignores_title_only_config_change_and_preserves_it_on_commit() {
         min_positive: Some(10.0),
     };
     renderer
-        .commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0)
+        .commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0),
+        )
         .unwrap();
     let committed = renderer.chart_config(chart).unwrap();
     assert_eq!(
@@ -5018,13 +5069,19 @@ fn foreign_or_removed_fit_token_is_stale_not_an_unknown_chart_alias() {
         min_positive: Some(10.0),
     };
     assert!(matches!(
-        second.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        second.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
 
     first.remove_chart(first_chart).unwrap();
     assert!(matches!(
-        first.commit_auto_fit_all_if_current(&token, &extent, &extent, 0.0),
+        first.commit_auto_fit_all_if_current(
+            &token,
+            crate::AutoFitCommit::new(&extent, &extent).with_padding(0.0)
+        ),
         Err(FiggyError::StaleStateToken { .. })
     ));
     assert!(second.chart_config(second_chart).is_ok());
@@ -5218,7 +5275,11 @@ fn empty_prepare_compiles_only_axis_and_leaves_extent_engine_idle() {
     });
     let chart = Chart::new(config);
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items = empty_chart_items(&renderer, &chart, &mut view);
     renderer.prepare(&mut items).unwrap();
@@ -5265,8 +5326,12 @@ fn full_prewarm_materializes_every_deferred_pipeline() {
         return;
     };
     let mut events = Vec::new();
-    crate::test_gpu::block_on(renderer.prewarm_all_observed(&mut |event| events.push(event)))
-        .unwrap();
+    crate::test_gpu::block_on(
+        renderer.prewarm_all(
+            crate::PrewarmOptions::new().with_observer(&mut |event| events.push(event)),
+        ),
+    )
+    .unwrap();
 
     assert!(renderer.pipelines.precise(PrecisePipeline::Line).is_some());
     assert!(
@@ -5402,7 +5467,11 @@ fn histogram_prepare_compiles_only_the_bar_pipeline() {
     });
     let chart = Chart::new(config);
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let series_cfg = state_test_histogram(
         "hist",
@@ -5410,7 +5479,9 @@ fn histogram_prepare_compiles_only_the_bar_pipeline() {
         "counts",
         crate::data_config::BarOrientation::Vertical,
     );
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -5589,10 +5660,16 @@ fn line_prepare_compiles_only_the_line_pipeline() {
     });
     let chart = Chart::new(config);
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let series_cfg = state_test_line("line", "lx", "ly");
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -5731,10 +5808,18 @@ fn surface_prepare_renderer(planar: bool) -> Option<Renderer> {
     };
     let chart = Chart::new(config);
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
-    let surface_style = renderer.create_style_for_series(&surface).unwrap();
-    let trajectory_style = renderer.create_style_for_series(&trajectory).unwrap();
+    let surface_style = renderer
+        .create_style_for_series(&surface, crate::StyleOptions::new())
+        .unwrap();
+    let trajectory_style = renderer
+        .create_style_for_series(&trajectory, crate::StyleOptions::new())
+        .unwrap();
     let series = [
         Series {
             config: &surface,
@@ -5774,10 +5859,16 @@ fn a_labelled_contour_compiles_the_plain_pass_only_for_its_fallback() {
         (0.0, 1.0),
     );
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let labelled = state_test_labelled_contour(60.0, Vec::new());
-    let style = renderer.create_style_for_series(&labelled).unwrap();
+    let style = renderer
+        .create_style_for_series(&labelled, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &labelled,
         style: &style,
@@ -5825,7 +5916,9 @@ fn a_labelled_contour_compiles_the_plain_pass_only_for_its_fallback() {
         unreachable!();
     };
     contour.levels.clear();
-    let style = renderer.create_style_for_series(&fallback).unwrap();
+    let style = renderer
+        .create_style_for_series(&fallback, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &fallback,
         style: &style,
@@ -5930,7 +6023,11 @@ fn scatter_prepare_compiles_only_the_scatter_pipeline() {
     });
     let chart = Chart::new(config);
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let series_cfg = SeriesConfig {
         series_id: "scatter".into(),
@@ -5946,7 +6043,9 @@ fn scatter_prepare_compiles_only_the_scatter_pipeline() {
             stem: None,
         }),
     };
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -6008,7 +6107,11 @@ fn errorbar_prepare_compiles_scatter_and_errorbar_pipelines() {
     });
     let chart = Chart::new(config);
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let series_cfg = SeriesConfig {
         series_id: "errorbar".into(),
@@ -6030,7 +6133,9 @@ fn errorbar_prepare_compiles_scatter_and_errorbar_pipelines() {
             stem: None,
         }),
     };
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -6653,13 +6758,21 @@ fn render_mapped_style_case(
 ) -> MappedStyleRender {
     let styles: Vec<ChartStyle> = series_cfgs
         .iter()
-        .map(|cfg| renderer.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            renderer
+                .create_style_for_series(cfg, crate::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let w = chart.config().chart_area.0.width;
     let h = chart.config().chart_area.0.height;
     let (screen, scatter_mapped, errorbar_mapped, pick_ring_mapped) = {
         let mut view = renderer
-            .create_chart_view(chart, chart.config().chart_area.0)
+            .create_chart_view(
+                chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let series: Vec<Series<'_>> = series_cfgs
             .iter()
@@ -7219,9 +7332,15 @@ fn value_map_columns_must_cover_every_point() {
         None,
         Some(("s", SizeScale::Area)),
     )];
-    let style = renderer.create_style_for_series(&series[0]).unwrap();
+    let style = renderer
+        .create_style_for_series(&series[0], crate::StyleOptions::new())
+        .unwrap();
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let drawn = [Series {
         config: &series[0],
@@ -8239,13 +8358,19 @@ fn single_direction_errorbar_needs_no_internal_filler_column() {
     }];
 
     {
-        let style = r.create_style_for_series(&series_configs[0]).unwrap();
+        let style = r
+            .create_style_for_series(&series_configs[0], crate::StyleOptions::new())
+            .unwrap();
         let drawable = [Series {
             config: &series_configs[0],
             style: &style,
         }];
         let mut view = r
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let mut items = [ChartDrawItem {
             view: &mut view,
@@ -8352,8 +8477,12 @@ fn differently_sized_single_direction_panels_keep_both_prepared_frames_valid() {
             stem: None,
         }),
     };
-    let style_a = renderer.create_style_for_series(&config_a).unwrap();
-    let style_b = renderer.create_style_for_series(&config_b).unwrap();
+    let style_a = renderer
+        .create_style_for_series(&config_a, crate::StyleOptions::new())
+        .unwrap();
+    let style_b = renderer
+        .create_style_for_series(&config_b, crate::StyleOptions::new())
+        .unwrap();
     assert_eq!(
         errorbar_direction_flags(&config_a.render_type),
         ERRORBAR_HAS_Y
@@ -8371,10 +8500,18 @@ fn differently_sized_single_direction_panels_keep_both_prepared_frames_valid() {
         style: &style_b,
     }];
     let mut view_a = renderer
-        .create_chart_view(&chart_a, chart_a.config().chart_area.0)
+        .create_chart_view(
+            &chart_a,
+            chart_a.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b = renderer
-        .create_chart_view(&chart_b, chart_b.config().chart_area.0)
+        .create_chart_view(
+            &chart_b,
+            chart_b.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let prepared_a = renderer
         .prepare(&mut [ChartDrawItem {
@@ -8736,16 +8873,20 @@ fn space_background_rebakes_only_on_key_change() {
     chart.set_x_range(0.0, 1.0);
     chart.set_y_range(0.0, 1.0);
 
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, crate::ViewOptions::new())
+        .unwrap();
     assert_eq!(view.grid_space_gen, None, "fresh view starts unstamped");
 
-    r.refresh_axis(&mut view, &chart, rect).unwrap();
+    r.refresh_axis(&mut view, &chart, rect, crate::AxisRefresh::new())
+        .unwrap();
     assert_eq!(r.space_bg.as_ref().map(|s| s.bake_gen), Some(1));
     assert_eq!(view.grid_space_gen, Some(1));
 
     // Range-only change (pan/zoom): cache hit — no rebake, no restamp.
     chart.set_x_range(0.0, 2.0);
-    r.refresh_axis(&mut view, &chart, rect).unwrap();
+    r.refresh_axis(&mut view, &chart, rect, crate::AxisRefresh::new())
+        .unwrap();
     assert_eq!(
         r.space_bg.as_ref().map(|s| s.bake_gen),
         Some(1),
@@ -8757,7 +8898,8 @@ fn space_background_rebakes_only_on_key_change() {
     if let crate::config::DrawStyle::Milkyway(c) = &mut chart.config_mut().draw_style {
         c.seed = 7;
     }
-    r.refresh_axis(&mut view, &chart, rect).unwrap();
+    r.refresh_axis(&mut view, &chart, rect, crate::AxisRefresh::new())
+        .unwrap();
     assert_eq!(
         r.space_bg.as_ref().map(|s| s.bake_gen),
         Some(2),
@@ -8767,7 +8909,8 @@ fn space_background_rebakes_only_on_key_change() {
 
     // Leaving the style un-stamps the view; the slot itself is retained.
     chart.config_mut().draw_style = crate::config::DrawStyle::Precise;
-    r.refresh_axis(&mut view, &chart, rect).unwrap();
+    r.refresh_axis(&mut view, &chart, rect, crate::AxisRefresh::new())
+        .unwrap();
     assert_eq!(view.grid_space_gen, None);
     assert_eq!(r.space_bg.as_ref().map(|s| s.bake_gen), Some(2));
 }
@@ -9359,16 +9502,26 @@ fn arc_results_reuse_only_exact_compute_keys() {
             stem: None,
         }),
     };
-    let style = r.create_style_for_series(&series_cfg).unwrap();
+    let style = r
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
     }];
     let mut view_a = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items_a = [ChartDrawItem {
         view: &mut view_a,
@@ -9586,13 +9739,19 @@ fn contour_projection_matches_fixed_four_step_gpu_oracle() {
             if case == "transposed" {
                 matrix.orientation = crate::data_config::MatrixOrientation::ColumnsAreY;
             }
-            let style = renderer.create_style_for_series(&config).unwrap();
+            let style = renderer
+                .create_style_for_series(&config, crate::StyleOptions::new())
+                .unwrap();
             let series = [Series {
                 config: &config,
                 style: &style,
             }];
             let mut view = renderer
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let mut items = [ChartDrawItem {
                 view: &mut view,
@@ -9675,13 +9834,19 @@ fn render_labelled_contour_for_test(
     contour.levels = levels;
     config.x_column = x.into();
     config.y_column = y.into();
-    let style = renderer.create_style_for_series(&config).unwrap();
+    let style = renderer
+        .create_style_for_series(&config, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &config,
         style: &style,
     }];
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items = [ChartDrawItem {
         view: &mut view,
@@ -9803,8 +9968,12 @@ fn contour_label_placements_reuse_only_exact_dispatch_keys() {
     );
     let automatic_a = state_test_labelled_contour(70.0, Vec::new());
     let automatic_b = state_test_labelled_contour(260.0, Vec::new());
-    let style_a = renderer.create_style_for_series(&automatic_a).unwrap();
-    let style_b = renderer.create_style_for_series(&automatic_b).unwrap();
+    let style_a = renderer
+        .create_style_for_series(&automatic_a, crate::StyleOptions::new())
+        .unwrap();
+    let style_b = renderer
+        .create_style_for_series(&automatic_b, crate::StyleOptions::new())
+        .unwrap();
     let series_a = [Series {
         config: &automatic_a,
         style: &style_a,
@@ -9814,10 +9983,18 @@ fn contour_label_placements_reuse_only_exact_dispatch_keys() {
         style: &style_b,
     }];
     let mut view_a = renderer
-        .create_chart_view(&chart_a, chart_a.config().chart_area.0)
+        .create_chart_view(
+            &chart_a,
+            chart_a.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b = renderer
-        .create_chart_view(&chart_b, chart_b.config().chart_area.0)
+        .create_chart_view(
+            &chart_b,
+            chart_b.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items_a = [ChartDrawItem {
         view: &mut view_a,
@@ -9904,7 +10081,11 @@ fn contour_label_placements_reuse_only_exact_dispatch_keys() {
             (min, 2.0 + f64::from(key) * 0.25),
         );
         let mut view_c = renderer
-            .create_chart_view(&chart_c, chart_c.config().chart_area.0)
+            .create_chart_view(
+                &chart_c,
+                chart_c.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let mut items_c = [ChartDrawItem {
             view: &mut view_c,
@@ -9965,7 +10146,9 @@ fn contour_label_placements_reuse_only_exact_dispatch_keys() {
         ty: -1.0,
     };
     let explicit = state_test_labelled_contour(70.0, vec![explicit_anchor]);
-    let explicit_style = renderer.create_style_for_series(&explicit).unwrap();
+    let explicit_style = renderer
+        .create_style_for_series(&explicit, crate::StyleOptions::new())
+        .unwrap();
     let explicit_series = [Series {
         config: &explicit,
         style: &explicit_style,
@@ -10025,13 +10208,19 @@ fn automatic_contour_label_indirect_count_is_exactly_1024() {
         unreachable!();
     };
     contour.levels = vec![2.0; crate::data_config::MAX_CONTOUR_LEVELS];
-    let style = renderer.create_style_for_series(&config).unwrap();
+    let style = renderer
+        .create_style_for_series(&config, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &config,
         style: &style,
     }];
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items = [ChartDrawItem {
         view: &mut view,
@@ -10063,13 +10252,19 @@ fn contour_label_snapshot_survives_cache_replacement_until_token_drop() {
         (0.0, 1.0),
     );
     let old_config = state_test_labelled_contour(90.0, Vec::new());
-    let old_style = renderer.create_style_for_series(&old_config).unwrap();
+    let old_style = renderer
+        .create_style_for_series(&old_config, crate::StyleOptions::new())
+        .unwrap();
     let old_series = [Series {
         config: &old_config,
         style: &old_style,
     }];
     let mut old_view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut old_items = [ChartDrawItem {
         view: &mut old_view,
@@ -10103,14 +10298,18 @@ fn contour_label_snapshot_survives_cache_replacement_until_token_drop() {
     let mut replacement_config = state_test_labelled_contour(90.0, Vec::new());
     state_test_contour_labels_mut(&mut replacement_config).font_size = 20.0;
     let replacement_style = renderer
-        .create_style_for_series(&replacement_config)
+        .create_style_for_series(&replacement_config, crate::StyleOptions::new())
         .unwrap();
     let replacement_series = [Series {
         config: &replacement_config,
         style: &replacement_style,
     }];
     let mut replacement_view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut replacement_items = [ChartDrawItem {
         view: &mut replacement_view,
@@ -10227,9 +10426,15 @@ fn multi_panel_contour_labels_survive_interleaved_prepare_and_repeat_paint() {
     let config_a = state_test_labelled_contour(70.0, Vec::new());
     let config_b = state_test_labelled_contour(420.0, Vec::new());
     let config_c = state_test_labelled_contour(140.0, Vec::new());
-    let style_a = renderer.create_style_for_series(&config_a).unwrap();
-    let style_b = renderer.create_style_for_series(&config_b).unwrap();
-    let style_c = renderer.create_style_for_series(&config_c).unwrap();
+    let style_a = renderer
+        .create_style_for_series(&config_a, crate::StyleOptions::new())
+        .unwrap();
+    let style_b = renderer
+        .create_style_for_series(&config_b, crate::StyleOptions::new())
+        .unwrap();
+    let style_c = renderer
+        .create_style_for_series(&config_c, crate::StyleOptions::new())
+        .unwrap();
     let series_a = [Series {
         config: &config_a,
         style: &style_a,
@@ -10243,13 +10448,25 @@ fn multi_panel_contour_labels_survive_interleaved_prepare_and_repeat_paint() {
         style: &style_c,
     }];
     let mut view_a = renderer
-        .create_chart_view(&chart_a, chart_a.config().chart_area.0)
+        .create_chart_view(
+            &chart_a,
+            chart_a.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b = renderer
-        .create_chart_view(&chart_b, chart_b.config().chart_area.0)
+        .create_chart_view(
+            &chart_b,
+            chart_b.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_c = renderer
-        .create_chart_view(&chart_c, chart_c.config().chart_area.0)
+        .create_chart_view(
+            &chart_c,
+            chart_c.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut multi_items = [
         ChartDrawItem {
@@ -10394,7 +10611,11 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
         .register_chart(chart.config().clone(), vec![stream_series])
         .unwrap();
     let mut view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut frame = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -10439,7 +10660,9 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
     .unwrap();
     r.queue.submit([encoder.finish()]);
     let cfg = r.chart_series(streamed_id).unwrap()[0].clone();
-    let style = r.create_style_for_series(&cfg).unwrap();
+    let style = r
+        .create_style_for_series(&cfg, crate::StyleOptions::new())
+        .unwrap();
     let stream_packet = {
         let (states, preparation) = r.preparation_parts();
         let state = &states[&streamed_id];
@@ -10641,13 +10864,25 @@ fn registered_prepare_preserves_chart_identity_and_ssot_styles() {
         .register_chart(chart.config().clone(), vec![series.clone()])
         .unwrap();
     let mut view_a = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b_only = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let both = r
         .prepare_registered(&mut [
@@ -10787,7 +11022,11 @@ fn registered_prepare_preflight_failure_preserves_live_token() {
     let removed = r.register_chart(chart.config().clone(), vec![]).unwrap();
     r.remove_chart(removed).unwrap();
     let mut view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let token = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -10797,10 +11036,18 @@ fn registered_prepare_preflight_failure_preserves_live_token() {
         .unwrap();
     let unprepared = r.register_chart(chart.config().clone(), vec![]).unwrap();
     let mut unprepared_view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut removed_view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let unprepared_revision = unprepared_view
         .content_revision
@@ -10899,9 +11146,15 @@ fn prepared_frame_owns_inputs_and_rejects_resource_staleness() {
         }),
     };
     let (cfg_a, cfg_b) = (mk_cfg("st_a"), mk_cfg("st_b"));
-    let style = r.create_style_for_series(&cfg_a).unwrap();
+    let style = r
+        .create_style_for_series(&cfg_a, crate::StyleOptions::new())
+        .unwrap();
     let mut view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let series_ab = [
         Series {
@@ -10949,7 +11202,11 @@ fn prepared_frame_owns_inputs_and_rejects_resource_staleness() {
     ));
 
     let mut view_reuse = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let first_view_token = {
         let mut items = [ChartDrawItem {
@@ -10972,8 +11229,13 @@ fn prepared_frame_owns_inputs_and_rejects_resource_staleness() {
         Err(FiggyError::StalePreparedFrame { .. })
     ));
     assert!(r.validate_prepared(&second_view_token).is_ok());
-    r.refresh_axis(&mut view_reuse, &chart, chart.config().chart_area.0)
-        .unwrap();
+    r.refresh_axis(
+        &mut view_reuse,
+        &chart,
+        chart.config().chart_area.0,
+        crate::AxisRefresh::new(),
+    )
+    .unwrap();
     assert!(matches!(
         r.validate_prepared(&second_view_token),
         Err(FiggyError::StalePreparedFrame { .. })
@@ -11013,7 +11275,9 @@ fn prepared_frame_owns_inputs_and_rejects_resource_staleness() {
             stem: None,
         }),
     };
-    let style_dash = r.create_style_for_series(&cfg_dash).unwrap();
+    let style_dash = r
+        .create_style_for_series(&cfg_dash, crate::StyleOptions::new())
+        .unwrap();
     let series_dash = [Series {
         config: &cfg_dash,
         style: &style_dash,
@@ -11132,16 +11396,26 @@ fn recorded_arc_star_frame_survives_later_compute_before_submit() {
             stem: None,
         }),
     };
-    let style = r.create_style_for_series(&series_cfg).unwrap();
+    let style = r
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
     }];
     let mut view_a = r
-        .create_chart_view(&chart_a, chart_a.config().chart_area.0)
+        .create_chart_view(
+            &chart_a,
+            chart_a.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut view_b = r
-        .create_chart_view(&chart_b, chart_b.config().chart_area.0)
+        .create_chart_view(
+            &chart_b,
+            chart_b.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let mut items_a = [ChartDrawItem {
         view: &mut view_a,
@@ -11175,7 +11449,11 @@ fn recorded_arc_star_frame_survives_later_compute_before_submit() {
         chart.set_x_range(-2.0 - f64::from(key) * 0.25, 2.5 + f64::from(key) * 0.5);
         chart.set_y_range(-1.0 - f64::from(key) * 0.125, 1.75 + f64::from(key) * 0.25);
         let mut view = r
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let mut items = [ChartDrawItem {
             view: &mut view,
@@ -12278,7 +12556,11 @@ fn panel_textures_are_charged_at_exactly_two_rgba_layers() {
     let chart = Chart::new(panel_config(w, h));
     let before = renderer.gpu_memory_usage();
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let after = renderer.gpu_memory_usage();
 
@@ -12332,7 +12614,11 @@ fn idle_nonblocking_service_completes_retirement_without_another_submission() {
     };
     let chart = Chart::new(panel_config(320, 240));
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     drop(view);
     assert!(renderer.gpu_memory_usage().retired_bytes() > 0);
@@ -12402,7 +12688,7 @@ fn pool_cleanup_rebinds_active_picker_to_shrunk_primary() {
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let picker_generation = active_picker(&renderer).engine.registry_generation();
 
@@ -12425,7 +12711,7 @@ fn pool_cleanup_picker_failure_preserves_original_pool() {
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let handle = renderer.handle_for("x").unwrap();
     active_picker(&renderer).engine.fail_next_registry_prepare();
@@ -12450,7 +12736,11 @@ fn prepared_view_keeps_panel_charges_after_chart_view_drop() {
     };
     let chart = Chart::new(panel_config(320, 240));
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let panel_bytes = renderer
         .gpu_memory_usage()
@@ -12505,7 +12795,11 @@ fn panel_resize_charges_the_replacement_before_releasing_the_old_one() {
     };
     let mut chart = Chart::new(panel_config(320, 240));
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let small = renderer
         .gpu_memory_usage()
@@ -12519,7 +12813,9 @@ fn panel_resize_charges_the_replacement_before_releasing_the_old_one() {
         height: 480,
     };
     chart.config_mut().chart_area = crate::layout::ChartArea(big_rect);
-    renderer.refresh_axis(&mut view, &chart, big_rect).unwrap();
+    renderer
+        .refresh_axis(&mut view, &chart, big_rect, crate::AxisRefresh::new())
+        .unwrap();
 
     let during = renderer.gpu_memory_usage();
     let big = 640 * 480 * 4 * 2;
@@ -12731,7 +13027,7 @@ fn a_renderer_batch_that_grows_the_pool_rebinds_the_active_picker() {
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let picker_generation = active_picker(&renderer).engine.registry_generation();
@@ -12787,7 +13083,7 @@ fn a_renderer_batch_rolled_back_by_a_picker_failure_publishes_no_column() {
             vec![state_test_scatter("scatter", None, "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
 
     let picker_generation = active_picker(&renderer).engine.registry_generation();
@@ -12846,9 +13142,15 @@ fn a_steady_field_frame_rebuilds_no_group_two_buffers() {
         return;
     };
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -12902,9 +13204,15 @@ fn a_replaced_grid_column_stales_the_token_and_rebuilds_the_scratch() {
         return;
     };
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -12981,10 +13289,16 @@ fn a_growth_makes_a_live_prepared_frame_stale_and_the_next_one_valid() {
     renderer.add_column("ly", &col_f64(vec![0.0, 1.0])).unwrap();
     let chart = Chart::new(panel_config(320, 240));
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let series_cfg = state_test_line("line", "lx", "ly");
-    let style = renderer.create_style_for_series(&series_cfg).unwrap();
+    let style = renderer
+        .create_style_for_series(&series_cfg, crate::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &series_cfg,
         style: &style,
@@ -13102,7 +13416,11 @@ fn the_pool_context_carries_the_device_ledger_and_its_budget() {
     };
     let chart = Chart::new(panel_config(320, 240));
     let _view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let ctx = pool_alloc_ctx(&renderer.device, &renderer.queue, &renderer.gpu_ledger);
     assert!(Arc::ptr_eq(ctx.ledger, &renderer.gpu_ledger));
@@ -13132,7 +13450,11 @@ fn lowering_the_ceiling_below_the_current_total_reports_it_at_the_call() {
     };
     let chart = Chart::new(panel_config(320, 240));
     let _view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     renderer.end_gpu_frame();
     renderer
@@ -13271,7 +13593,7 @@ fn streamed_promotion_commits_mixed_encodings_and_only_invalidates_dependents() 
     ];
 
     let report = renderer
-        .promote_streamed_columns_to_resident(&sources, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(&sources, crate::StreamedAdmission::new(u64::MAX))
         .unwrap();
     assert!(report.is_admissible(), "{report:?}");
     assert!(matches!(
@@ -13301,9 +13623,11 @@ fn streamed_promotion_commits_mixed_encodings_and_only_invalidates_dependents() 
     assert!(matches!(
         renderer.commit_auto_fit_all_if_current(
             &fit_before,
-            &crate::chart::FitExtent::EMPTY,
-            &crate::chart::FitExtent::EMPTY,
-            0.0,
+            crate::AutoFitCommit::new(
+                &crate::chart::FitExtent::EMPTY,
+                &crate::chart::FitExtent::EMPTY
+            )
+            .with_padding(0.0)
         ),
         Err(FiggyError::StaleStateToken { .. })
     ));
@@ -13344,7 +13668,10 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
         source: crate::data::StreamColumnSource::Scalar(&source),
     }];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&stale, 0, &[], 0, u64::MAX),
+        renderer.resident_admission_for_streamed_columns(
+            &stale,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     let short = FailingPromotionSource { len: 2 };
@@ -13354,7 +13681,10 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
         source: crate::data::StreamColumnSource::Scalar(&short),
     }];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&wrong_len, 0, &[], 0, u64::MAX),
+        renderer.resident_admission_for_streamed_columns(
+            &wrong_len,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     let wrong_encoding_values = col_f64(vec![1.0, 2.0, 3.0]);
@@ -13364,7 +13694,10 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
         source: crate::data::StreamColumnSource::HiLo(&wrong_encoding_values),
     }];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&wrong_encoding, 0, &[], 0, u64::MAX,),
+        renderer.resident_admission_for_streamed_columns(
+            &wrong_encoding,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
 
@@ -13376,11 +13709,14 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
     }];
     let duplicate = [exact[0], exact[0]];
     assert!(matches!(
-        renderer.resident_admission_for_streamed_columns(&duplicate, 0, &[], 0, u64::MAX),
+        renderer.resident_admission_for_streamed_columns(
+            &duplicate,
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     let rejected = renderer
-        .promote_streamed_columns_to_resident(&exact, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(&exact, crate::StreamedAdmission::new(u64::MAX))
         .unwrap();
     assert_eq!(
         rejected.status,
@@ -13388,7 +13724,8 @@ fn streamed_promotion_validation_admission_and_source_failure_leave_stream_autho
     );
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     assert!(matches!(
-        renderer.promote_streamed_columns_to_resident(&exact, 0, &[], 0, u64::MAX),
+        renderer
+            .promote_streamed_columns_to_resident(&exact, crate::StreamedAdmission::new(u64::MAX)),
         Err(FiggyError::Pool(
             data_render::AllocError::AllocationFailed {
                 resource: "streamed promotion source",
@@ -13439,7 +13776,11 @@ fn resident_demotion_commits_mixed_metadata_and_preserves_chart_authority() {
     let fit_before = renderer.begin_fit_commit(dependent).unwrap();
     let chart = Chart::new(config.clone());
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let prepared = renderer
         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -13447,7 +13788,7 @@ fn resident_demotion_commits_mixed_metadata_and_preserves_chart_authority() {
             view: &mut view,
         }])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(dependent).unwrap();
     assert_eq!(active_picker(&renderer).chart_id, dependent);
 
@@ -13521,9 +13862,8 @@ fn resident_demotion_commits_mixed_metadata_and_preserves_chart_authority() {
     assert!(matches!(
         renderer.commit_auto_fit_all_if_current(
             &fit_before,
-            &crate::FitExtent::EMPTY,
-            &crate::FitExtent::EMPTY,
-            0.0,
+            crate::AutoFitCommit::new(&crate::FitExtent::EMPTY, &crate::FitExtent::EMPTY)
+                .with_padding(0.0)
         ),
         Err(FiggyError::StaleStateToken { .. })
     ));
@@ -13544,7 +13884,7 @@ fn resident_demotion_rejects_the_whole_batch_before_any_authority_changes() {
             vec![state_test_line("resident", "resident-a", "resident-b")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let revisions = revision_snapshot(&renderer, chart);
     let generation = renderer.pool.generation();
@@ -13698,7 +14038,7 @@ fn resident_demotion_closes_over_shared_charts_and_accepts_new_root_length() {
             vec![state_test_line("unrelated", "closure-d", "closure-d")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(shared).unwrap();
 
     let metadata = |id: &str, len: u64| crate::StreamColumn {
@@ -13784,7 +14124,10 @@ fn resident_demotion_closes_over_shared_charts_and_accepts_new_root_length() {
     let shared_demoted = revision_snapshot(&renderer, shared);
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     assert!(matches!(
-        renderer.promote_streamed_columns_to_resident(&sources[..1], 0, &[], 0, u64::MAX,),
+        renderer.promote_streamed_columns_to_resident(
+            &sources[..1],
+            crate::StreamedAdmission::new(u64::MAX)
+        ),
         Err(FiggyError::InvalidStreamSource { .. })
     ));
     for id in ["closure-a", "closure-b", "closure-c"] {
@@ -13792,7 +14135,7 @@ fn resident_demotion_closes_over_shared_charts_and_accepts_new_root_length() {
         assert!(renderer.streaming_sources.contains_key(id));
     }
     let report = renderer
-        .promote_streamed_columns_to_resident(&sources, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(&sources, crate::StreamedAdmission::new(u64::MAX))
         .unwrap();
     assert!(report.is_admissible(), "{report:?}");
     for id in ["closure-a", "closure-b", "closure-c"] {
@@ -13840,7 +14183,10 @@ fn stream_revision_lineage_survives_promotion_and_true_remove_clears_it() {
     };
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     renderer
-        .promote_streamed_columns_to_resident(&[binding(5)], 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(
+            &[binding(5)],
+            crate::StreamedAdmission::new(u64::MAX),
+        )
         .unwrap();
     assert_eq!(renderer.stream_revision_lineage["lineage"], 5);
     assert!(matches!(
@@ -14015,7 +14361,7 @@ fn mixed_normalization_closes_three_shared_charts_and_preserves_caches_and_picke
             vec![state_test_line("picker", "graph-picker", "graph-picker")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer
         .prepare_gpu_picking_for_chart(picker_chart)
         .unwrap();
@@ -14205,7 +14551,10 @@ fn mixed_normalize_promote_and_length_change_demote_preserve_lineage_monotonicit
 
     let _ = renderer.set_memory_budget(Some(u64::MAX));
     let report = renderer
-        .promote_streamed_columns_to_resident(&initial_bindings, 0, &[], 0, u64::MAX)
+        .promote_streamed_columns_to_resident(
+            &initial_bindings,
+            crate::StreamedAdmission::new(u64::MAX),
+        )
         .unwrap();
     assert!(report.is_admissible(), "{report:?}");
     assert!(renderer.pool.slot("round-x").is_some());
@@ -14386,7 +14735,7 @@ fn all_streamed_same_revision_normalization_is_a_true_noop() {
             vec![state_test_line("picker", "noop-resident", "noop-resident")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer
         .prepare_gpu_picking_for_chart(picker_chart)
         .unwrap();
@@ -14509,7 +14858,11 @@ fn live_normalization_supersedes_the_active_auto_snapshot_immediately() {
         })
         .unwrap();
     let view = renderer
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let options = crate::StreamingChartOptions {
         size: (config.chart_area.0.width, config.chart_area.0.height),
@@ -14642,7 +14995,7 @@ fn mixed_normalization_validation_failures_preserve_every_authority() {
             )],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer
         .prepare_gpu_picking_for_chart(picker_chart)
         .unwrap();
@@ -15020,7 +15373,7 @@ fn registering_a_pick_series_charges_pick_scratch_and_releases_it() {
         .unwrap();
 
     let before = renderer.gpu_memory_usage();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     let after = renderer.gpu_memory_usage();
     assert!(
@@ -15059,7 +15412,11 @@ fn out_of_pool_bytes_ride_into_the_pool_and_a_budget_refuses_growth() {
     renderer.pool.growth_policy = data_render::GrowthPolicy::OnAllocFailure;
     let chart = Chart::new(panel_config(320, 240));
     let _view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
 
     let usage = renderer.gpu_memory_usage();
@@ -15208,7 +15565,7 @@ fn errorbar_and_fill_pick_keys_follow_what_they_paint() {
             vec![bars(red, 1.0), filled(to_lower(), red), lower.clone()],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     renderer.prepare_gpu_picking_for_chart(chart).unwrap();
     {
         let resource = &active_picker(&renderer).descriptors[0].resource;
@@ -15693,7 +16050,7 @@ fn chart_view_size_mismatch_is_an_error() {
         width: area.width + 16,
         ..area
     };
-    let result = renderer.create_chart_view(&chart, wider);
+    let result = renderer.create_chart_view(&chart, wider, crate::ViewOptions::new());
     assert!(
         matches!(result, Err(FiggyError::InvalidChartArea { width, height })
             if width == wider.width && height == wider.height),
@@ -15701,19 +16058,28 @@ fn chart_view_size_mismatch_is_an_error() {
         result.err()
     );
 
-    let mut view = renderer.create_chart_view(&chart, area).unwrap();
-    let result = renderer.refresh_axis(&mut view, &chart, wider);
+    let mut view = renderer
+        .create_chart_view(&chart, area, crate::ViewOptions::new())
+        .unwrap();
+    let result = renderer.refresh_axis(&mut view, &chart, wider, crate::AxisRefresh::new());
     assert!(
         matches!(result, Err(FiggyError::InvalidChartArea { .. })),
         "a mismatched refresh was accepted: {result:?}"
     );
-    let result = renderer.refresh_annotations(&mut view, &chart, wider, None);
+    let result = renderer.refresh_annotations(
+        &mut view,
+        &chart,
+        wider,
+        crate::AnnotationRefresh::new().with_selected(None),
+    );
     assert!(
         matches!(result, Err(FiggyError::InvalidChartArea { .. })),
         "a mismatched annotation refresh was accepted: {result:?}"
     );
     // The matching size still refreshes.
-    renderer.refresh_axis(&mut view, &chart, area).unwrap();
+    renderer
+        .refresh_axis(&mut view, &chart, area, crate::AxisRefresh::new())
+        .unwrap();
 }
 
 // A lost device is reported by every wait instead of wgpu's fatal poll
@@ -16021,7 +16387,11 @@ fn contour_levels_cover_the_declared_count_at_every_producer() {
         .register_chart(chart.config().clone(), vec![heatmap.clone()])
         .unwrap();
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     for series in variants.iter().chain([&heatmap]) {
         renderer.set_chart_series(id, vec![series.clone()]).unwrap();
@@ -16169,7 +16539,11 @@ fn panel_storage_is_parallel_to_its_source_items() {
             .iter()
             .map(|list| {
                 list.iter()
-                    .map(|s| renderer.create_style_for_series(s).unwrap())
+                    .map(|s| {
+                        renderer
+                            .create_style_for_series(s, crate::StyleOptions::new())
+                            .unwrap()
+                    })
                     .collect()
             })
             .collect();
@@ -16187,7 +16561,11 @@ fn panel_storage_is_parallel_to_its_source_items() {
             .iter()
             .map(|c| {
                 renderer
-                    .create_chart_view(&Chart::new(c.clone()), c.chart_area.0)
+                    .create_chart_view(
+                        &Chart::new(c.clone()),
+                        c.chart_area.0,
+                        crate::ViewOptions::new(),
+                    )
                     .unwrap()
             })
             .collect();
@@ -16497,7 +16875,7 @@ fn pick_style_meta_counts_stay_within_the_style_rows() {
     let chart = renderer
         .register_chart(config.clone(), vec![series.clone()])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let pick = |renderer: &mut Renderer, x: f64| {
         let mut request = typed_pick_request(&config, typed_pick_position(&config, x, 4.0));
         request.max_distance_px = 2.0;
@@ -16752,7 +17130,7 @@ fn wait_test_chart(renderer: &mut Renderer) -> (ChartId, GpuPickRequest, Config)
             vec![state_test_scatter("point", Some("source"), "x", "y")],
         )
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let (display, panel, scale) = display_config_for_surface(&config, (320, 240));
     let area = display.data_area().unwrap().0;
     let request = GpuPickRequest {
@@ -16974,11 +17352,17 @@ fn a_prewarm_runs_the_same_steps_awaited_and_blocking() {
     let mut awaited = wait_test_renderer(shared_bundle());
     let mut blocked = wait_test_renderer(shared_blocking_bundle());
     let mut awaited_events = Vec::new();
-    crate::test_gpu::block_on(awaited.prewarm_all_observed(&mut |e| awaited_events.push(e)))
-        .unwrap();
+    crate::test_gpu::block_on(
+        awaited.prewarm_all(
+            crate::PrewarmOptions::new().with_observer(&mut |e| awaited_events.push(e)),
+        ),
+    )
+    .unwrap();
     let mut blocked_events = Vec::new();
     blocked
-        .prewarm_all_observed_blocking(&mut |e| blocked_events.push(e))
+        .prewarm_all_blocking(
+            crate::PrewarmOptions::new().with_observer(&mut |e| blocked_events.push(e)),
+        )
         .unwrap();
     assert!(!awaited_events.is_empty());
     assert_eq!(blocked_events, awaited_events);
@@ -17109,7 +17493,9 @@ fn the_blocking_adapter_and_device_requests_open_a_device() {
     let (device, queue) = crate::gpu::request_device_blocking(&adapter).unwrap();
     let mut renderer = wait_test_renderer(RendererDevice::blocking(device, queue));
     renderer.wait_submitted_work_blocking().unwrap();
-    renderer.prewarm_all_blocking().unwrap();
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
 }
 
 /// The kinds of typed body the parallel pick tests compare (#445).
@@ -17244,8 +17630,8 @@ fn parallel_typed_picks_answer_as_the_single_workgroup_kernels() {
         return;
     };
     let mut parallel = state_test_renderer_with_capacity(16 * 1024 * 1024).unwrap();
-    oracle.enable_gpu_picking().unwrap();
-    parallel.enable_gpu_picking().unwrap();
+    oracle.enable_gpu_picking_now().unwrap();
+    parallel.enable_gpu_picking_now().unwrap();
     oracle.picker.data_kernels.single_workgroup = true;
     parallel.picker.data_kernels.max_groups_per_dimension = Some(16);
     let mut picked = 0;
@@ -17293,7 +17679,7 @@ fn repeated_typed_picks_reuse_their_buffers() {
     let Some(mut renderer) = state_test_renderer_with_capacity(4 * 1024 * 1024) else {
         return;
     };
-    renderer.enable_gpu_picking().unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let n = 300;
     add_parallel_pick_columns(&mut renderer, n);
     let config = parallel_pick_config(n);
@@ -17448,9 +17834,11 @@ fn registered_value_labels_bake_once_across_pans_resizes_and_picks() {
     let id = r
         .register_chart(config.clone(), vec![series.clone()])
         .unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     let chart = Chart::new(config.clone());
-    let mut view = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
+        .unwrap();
     let bakes = crate::renderer::prepare::value_label_bakes;
 
     let start = bakes();
@@ -17476,7 +17864,11 @@ fn registered_value_labels_bake_once_across_pans_resizes_and_picks() {
     let area = state.chart_area;
     r.set_chart_view_state(id, state).unwrap();
     let mut resized = r
-        .create_chart_view(&Chart::new(r.chart_config(id).unwrap().clone()), area)
+        .create_chart_view(
+            &Chart::new(r.chart_config(id).unwrap().clone()),
+            area,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     prepare_registered_once(&mut r, id, &mut resized);
     assert_eq!(bakes() - start, 1, "a resize at a fixed scale");
@@ -17523,8 +17915,12 @@ fn registered_charts_with_equal_series_ids_keep_their_atlases() {
     let a = r.register_chart(config.clone(), vec![series]).unwrap();
     let b = r.register_chart(config.clone(), vec![other]).unwrap();
     let chart = Chart::new(config.clone());
-    let mut view_a = r.create_chart_view(&chart, config.chart_area.0).unwrap();
-    let mut view_b = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let mut view_a = r
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
+        .unwrap();
+    let mut view_b = r
+        .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
+        .unwrap();
     let bakes = crate::renderer::prepare::value_label_bakes;
     let start = bakes();
     for _ in 0..3 {
@@ -17549,8 +17945,19 @@ fn registered_value_label_frames_match_the_held_path_at_1x_and_2x() {
         let (w, h) = (rect.width, rect.height);
         let chart = Chart::new(config.clone());
         // The host-held path: strings in the key, as before.
-        let style = r.create_style_for_series_scaled(&series, scale).unwrap();
-        let mut held_view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+        let style = r
+            .create_style_for_series(
+                &series,
+                crate::StyleOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
+        let mut held_view = r
+            .create_chart_view(
+                &chart,
+                rect,
+                crate::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
         let held = {
             let items = [Series {
                 config: &series,
@@ -17568,8 +17975,14 @@ fn registered_value_label_frames_match_the_held_path_at_1x_and_2x() {
         let id = r
             .register_chart(config.clone(), vec![series.clone()])
             .unwrap();
-        r.enable_gpu_picking().unwrap();
-        let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+        r.enable_gpu_picking_now().unwrap();
+        let mut view = r
+            .create_chart_view(
+                &chart,
+                rect,
+                crate::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
         let draw = |r: &mut Renderer, view: &mut ChartView| {
             let frame = r
                 .prepare_registered(&mut [RegisteredChartDrawItem { chart_id: id, view }])
@@ -17772,8 +18185,10 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
     let mut renderer =
         Renderer::try_new(bundle.clone(), wgpu::TextureFormat::Rgba8Unorm, 1024 * 1024)
             .expect("required GPU test: renderer initialization failed");
-    renderer.prewarm_all_blocking().unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    renderer.enable_gpu_picking_now().unwrap();
     let PickerPipelineState::Ready { data, .. } = &renderer.picker.pipeline_state else {
         panic!("picking is enabled");
     };
@@ -17819,7 +18234,9 @@ fn a_bundle_loads_ignores_and_drops_its_pipeline_cache() {
     let mut renderer =
         Renderer::try_new(bundle.clone(), wgpu::TextureFormat::Rgba8Unorm, 1024 * 1024)
             .expect("required GPU test: renderer initialization failed");
-    renderer.prewarm_all_blocking().unwrap();
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
     let saved = renderer
         .renderer_device()
         .pipeline_cache_data()

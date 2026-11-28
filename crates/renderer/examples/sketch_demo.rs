@@ -19,7 +19,7 @@ fn export(r: &mut Renderer, chart: &mut Chart, series: &[SeriesConfig], path: &s
 }
 
 fn main() {
-    let mut r = Renderer::headless_blocking().expect("renderer");
+    let mut r = Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("renderer");
 
     std::fs::create_dir_all("target/sketch_demo").expect("mkdir");
 

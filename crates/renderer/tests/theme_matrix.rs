@@ -539,7 +539,8 @@ fn radial_themes() -> Vec<(&'static str, RadialTheme)> {
 // of the canvas in colours that are not the background.
 #[test]
 fn radial_scenes_take_their_themes() {
-    let mut r = RadialRenderer::headless_blocking().expect("headless radial renderer");
+    let mut r = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())
+        .expect("headless radial renderer");
     for &kind in RADIAL_SCENES {
         let declared = scenes::radial::document(kind);
         for (name, theme) in radial_themes() {

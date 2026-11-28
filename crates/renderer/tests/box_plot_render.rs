@@ -889,7 +889,8 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
             bbox(&img, (first.0, h / 2, first.2, h), is_green).expect("the subplot's boxes");
         assert_eq!(bbox(&img, top, is_green), None);
 
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
@@ -905,7 +906,15 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
                 scale,
                 0.0,
             );
-            match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+            match test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
                 Some(renderer::PickedData::HistogramBin {
                     series_id,
                     bin_index,
@@ -918,13 +927,19 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
         let blue_first = bbox(&img, (first.0, 0, first.2, h / 2), is_blue).unwrap();
         let (x, y) = (blue_first.0 + 1, blue_first.3 - 2);
         assert!(is_blue(pixel(&img, x, y)));
-        r.set_active_layer(id, LayerRef::Overlay(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Overlay(0))
+            .unwrap();
         assert_eq!(pick(&mut r, x, y), Some(("two".into(), 0)), "{scale}x");
-        r.set_active_layer(id, LayerRef::Subplot(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Subplot(0))
+            .unwrap();
         let (x, y) = (green.0 + 1, green.3 - 2);
         assert!(is_green(pixel(&img, x, y)));
         assert_eq!(pick(&mut r, x, y).map(|p| p.0).as_deref(), Some("below"));
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1254,7 +1269,8 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
     assert_eq!(bbox(&outlined, region(&chart, 0, 1.0), is_magenta), None);
     chart.config_mut().picked_data = None;
     // A pick inside the last box's body names its series and row.
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1282,7 +1298,14 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
         1.0,
         0.0,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,
@@ -1485,7 +1508,8 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
     assert!(bbox(&outlined, region(&chart, N - 1, 1.0), is_magenta).is_some());
     assert_eq!(bbox(&outlined, region(&chart, 0, 1.0), is_magenta), None);
     chart.config_mut().picked_data = None;
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1511,7 +1535,14 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
         1.0,
         0.0,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,

@@ -2849,7 +2849,7 @@ pub struct DataPickResult {
     /// cursor (`point.owner`) has point data, the typed hit `data`
     /// otherwise.
     pub picked: Option<PickedData>,
-    /// The nearest-datum pick ([`crate::Renderer::pick_chart`]): the hit
+    /// The nearest-datum pick ([`crate::ChartMut::pick`]): the hit
     /// when drawn ink is within reach, and every series' nearest datum.
     pub point: crate::PickResult,
     /// The typed hit under the cursor: a bin, body, bar, cell, contour

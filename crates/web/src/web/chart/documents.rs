@@ -655,7 +655,7 @@ impl FiggyChart {
 
     /// Replace the chart with a converted legacy document atomically (#311),
     /// in one renderer transaction
-    /// (`Renderer::begin_replace_chart_sources`): validate the candidate
+    /// (`ChartMut::begin_replace_sources`): validate the candidate
     /// (styles and ids), then upload its columns, records and ragged columns
     /// under the documented ids, fit (`fit` receives the candidate pool, the
     /// candidate config and series), remove the previous document's columns
@@ -683,7 +683,8 @@ impl FiggyChart {
         // instead ends with the commit (#271), so it must still be there.
         if let Some(id) = self.monotonic {
             self.renderer
-                .monotonic_config(id)
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.config())
                 .map_err(|e| validate(js_err(e)))?;
         }
         self.renderer
@@ -705,7 +706,8 @@ impl FiggyChart {
         let mut stale: Vec<String> = Vec::new();
         for item in self
             .renderer
-            .chart_series(self.chart_id)
+            .chart(self.chart_id)
+            .map(|chart| chart.series())
             .map_err(|e| validate(js_err(e)))?
         {
             let outliers = item
@@ -804,7 +806,7 @@ impl FiggyChart {
             batch.push((upload.column.as_str(), source));
         }
 
-        // As `set_chart_state` does: the shader set the document needs
+        // As `ChartMut::set_state` does: the shader set the document needs
         // (polar coordinates for a radar) is admitted before it is installed,
         // so its pipelines compile from the start (#299). The fit changes
         // only ranges and ticks, never what decides the set.
@@ -816,24 +818,24 @@ impl FiggyChart {
         let mut fit_error = None;
         let mut fitted = false;
         let count = series.len();
-        let guard =
-            self.renderer
-                .begin_replace_chart_sources(self.chart_id, &batch, &removals, |pool| {
-                    match fit(pool, config, &series) {
-                        Ok(config) => {
-                            fitted = true;
-                            Ok((config, series))
-                        }
-                        Err(error) => {
-                            fit_error = Some(error);
-                            // Never reported: the stage error below carries the
-                            // fit's own.
-                            Err(renderer::FiggyError::Internal {
-                                invariant: "the document fit failed",
-                            })
-                        }
+        let guard = self.renderer.chart_mut(self.chart_id).and_then(|chart| {
+            chart.begin_replace_sources(&batch, &removals, |pool| {
+                match fit(pool, config, &series) {
+                    Ok(config) => {
+                        fitted = true;
+                        Ok((config, series))
                     }
-                });
+                    Err(error) => {
+                        fit_error = Some(error);
+                        // Never reported: the stage error below carries the
+                        // fit's own.
+                        Err(renderer::FiggyError::Internal {
+                            invariant: "the document fit failed",
+                        })
+                    }
+                }
+            })
+        });
         let guard = match guard {
             Ok(guard) => guard,
             Err(error) => {
@@ -880,7 +882,8 @@ impl FiggyChart {
             // The general chart is placed on the surface as it is now: a
             // resize made while the monotonic chart was shown moved only it.
             self.renderer
-                .set_chart_display(self.chart_id, Some(self.surface_size))
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_display(Some(self.surface_size)))
                 .map_err(|error| internal("placing the chart", js_err(error)))?;
             self.view_dirty = true;
         }

@@ -3,6 +3,48 @@
 use super::*;
 
 impl Renderer {
+    /// Enables picking on the first pick that needs it (#498): a host never
+    /// sees `PickerDisabled` for an enable it skipped. A picker whose
+    /// creation failed keeps its error, as before.
+    pub(super) fn ensure_gpu_picking(
+        &mut self,
+    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+        if matches!(
+            self.picker.ready_bundle(),
+            Err(crate::gpu_pick::GpuPickError::PickerDisabled)
+        ) {
+            self.enable_gpu_picking_unreported()?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::ensure_gpu_picking`] through the browser's async compile
+    /// API, for the browser's pick compiles.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) async fn ensure_gpu_picking_async(
+        &mut self,
+    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+        if matches!(
+            self.picker.ready_bundle(),
+            Err(crate::gpu_pick::GpuPickError::PickerDisabled)
+        ) {
+            let mut noop = |_| {};
+            self.enable_gpu_picking_observed_async_unreported(&mut noop)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Refuses an inked pick of chart `id` before its first on-screen
+    /// prepare with [`FiggyError::NotPrepared`] (#498). An unknown chart
+    /// passes: the pick reports it.
+    pub(super) fn require_inked(&self, id: ChartId) -> Result<()> {
+        match self.chart_states.get(&id) {
+            Some(state) if !state.inked => Err(FiggyError::NotPrepared { id }),
+            _ => Ok(()),
+        }
+    }
+
     /// A lost device or an unreported GPU error, as a pick error.
     pub(super) fn pick_health(&self) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         self.health
@@ -10,18 +52,51 @@ impl Renderer {
             .map_err(crate::gpu_pick::GpuPickError::from_figgy)
     }
 
-    /// Enable exact GPU picking for this renderer.
+    /// Enable exact GPU picking for this renderer, through the browser's
+    /// async compile API in a browser. Picking is enabled lazily by the
+    /// first pick (#498), so this call is a warm-up: it creates the pick
+    /// pipelines before a pick needs them, and reports each stage to the
+    /// observer in `options`.
     ///
     /// This is idempotent. The immutable compute pipeline bundle is created
-    /// only by the first successful call; chart registries remain lazy.
-    ///
-    /// On a browser renderer that compiles in the background
-    /// ([`Self::for_window_with_shader_set_async_observed`]), switching to
-    /// the full shaders (a chart that needs them) leaves the picker not
-    /// enabled until the new set's pick pipelines have compiled (#363), so
-    /// a host picks with [`Self::enable_gpu_picking_async`] first, as
-    /// `FiggyChart` does, rather than relying on an earlier enable.
-    pub fn enable_gpu_picking(&mut self) -> crate::Result<()> {
+    /// only by the first successful call; chart registries remain lazy. On
+    /// a browser renderer that compiles in the background
+    /// ([`FirstFrame::Immediately`]) it waits for the gate and reduce
+    /// compiles a chart's pick warm-up scheduled (#395); after a switch to
+    /// the full shaders the picker is not enabled until it runs, or until a
+    /// frame enables it once the new set's pipelines have compiled (#363),
+    /// so such a host calls it before each pick, as `FiggyChart` does,
+    /// rather than leaving the pick to compile on the page's thread. Native
+    /// hosts without an executor call `enable_gpu_picking_blocking`.
+    pub async fn enable_gpu_picking(
+        &mut self,
+        mut options: PickingOptions<'_>,
+    ) -> crate::Result<()> {
+        let mut noop = |_| {};
+        let observer = options.observer_or(&mut noop);
+        let result = self
+            .enable_gpu_picking_observed_async_unreported(observer)
+            .await;
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
+    }
+
+    /// [`Self::enable_gpu_picking`] on native, creating the pipelines on
+    /// this thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn enable_gpu_picking_blocking(
+        &mut self,
+        mut options: PickingOptions<'_>,
+    ) -> crate::Result<()> {
+        let mut noop = |_| {};
+        let observer = options.observer_or(&mut noop);
+        let result = self.enable_gpu_picking_observed_unreported(observer);
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
+    }
+
+    /// Enables picking on this thread on every target: the lazy enable of a
+    /// pick (#498), and the renderer's own tests.
+    #[cfg(test)]
+    pub(crate) fn enable_gpu_picking_now(&mut self) -> crate::Result<()> {
         let result = self.enable_gpu_picking_unreported();
         self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
@@ -71,36 +146,7 @@ impl Renderer {
         )
     }
 
-    /// [`Self::enable_gpu_picking`] through the browser's async compile
-    /// API. On a renderer that compiles in the background it waits for the
-    /// gate and reduce compiles a chart's pick warm-up scheduled (#395).
-    /// Call it before each pick on such a renderer: after a switch to the
-    /// full shaders the picker is not enabled until it runs, or until a
-    /// frame enables it once the new set's pipelines have compiled.
-    pub async fn enable_gpu_picking_async(&mut self) -> crate::Result<()> {
-        let result = self.enable_gpu_picking_async_unreported().await;
-        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
-    }
-
-    pub(super) async fn enable_gpu_picking_async_unreported(
-        &mut self,
-    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
-        let mut noop = |_| {};
-        self.enable_gpu_picking_observed_async_unreported(&mut noop)
-            .await
-    }
-
-    pub async fn enable_gpu_picking_observed_async(
-        &mut self,
-        observer: &mut dyn FnMut(InitEvent),
-    ) -> crate::Result<()> {
-        let result = self
-            .enable_gpu_picking_observed_async_unreported(observer)
-            .await;
-        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
-    }
-
-    pub(super) async fn enable_gpu_picking_observed_async_unreported(
+    pub(in crate::renderer) async fn enable_gpu_picking_observed_async_unreported(
         &mut self,
         observer: &mut dyn FnMut(InitEvent),
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
@@ -151,7 +197,7 @@ impl Renderer {
     }
 
     /// Prepare the renderer-owned picker cache for one chart.
-    pub fn prepare_gpu_picking_for_chart(&mut self, id: ChartId) -> crate::Result<()> {
+    pub(crate) fn prepare_gpu_picking_for_chart(&mut self, id: ChartId) -> crate::Result<()> {
         let result = self.prepare_gpu_picking_for_chart_unreported(id);
         self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
@@ -161,6 +207,7 @@ impl Renderer {
         id: ChartId,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         self.pick_health()?;
+        self.ensure_gpu_picking()?;
         self.admit_chart_shaders(id);
         let state = self
             .chart_states
@@ -178,7 +225,7 @@ impl Renderer {
     }
 
     /// Compile, through the browser's async API, the pipelines a pick of
-    /// chart `id` ([`Self::pick_chart`]) needs and has not created yet
+    /// chart `id` ([`ChartMut::pick`]) needs and has not created yet
     /// (#299, #381): the nearest-datum kernel of the renderer's shader set,
     /// and its 3D projection for a 3D chart. The pick then creates them
     /// from the device's compilation cache instead of compiling on the
@@ -187,7 +234,7 @@ impl Renderer {
     /// pipeline synchronously and reports its error the way it always does.
     /// `request` is not read: one pipeline serves every cursor.
     #[cfg(target_arch = "wasm32")]
-    pub async fn compile_pick_pipelines_async(
+    pub(crate) async fn compile_pick_pipelines_async(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
@@ -205,6 +252,7 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         let _ = request;
+        self.ensure_gpu_picking_async().await?;
         let view3d = self
             .chart_states
             .get(&id)
@@ -258,15 +306,15 @@ impl Renderer {
     }
 
     /// Compile, through the browser's async API, the typed data pick
-    /// kernels a [`Self::pick_chart_data`] of chart `id` at `request`
+    /// kernels a [`ChartMut::pick_data`] of chart `id` at `request`
     /// dispatches and has not created yet (#327), then create each, as
-    /// [`Self::compile_pick_pipelines_async`] does for the nearest-datum
+    /// [`ChartMut::compile_pick_pipelines`] does for the nearest-datum
     /// pipelines (#299). Kernels other charts need are not compiled: each
     /// waits for the first pick that dispatches it. A compile the browser
     /// rejects is left to the creation, which reports its error the way a
     /// pick does.
     #[cfg(target_arch = "wasm32")]
-    pub async fn compile_data_pick_pipelines_async(
+    pub(crate) async fn compile_data_pick_pipelines_async(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
@@ -284,6 +332,7 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         self.pick_health()?;
+        self.ensure_gpu_picking_async().await?;
         let needed = self
             .data_pick_kernels_for(id, request)
             .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
@@ -547,23 +596,25 @@ impl Renderer {
     }
 
     /// Submit one pick against renderer-owned chart state (#381): every
-    /// series' datum nearest to the cursor ([`Self::pick_chart_nearest`]),
+    /// series' datum nearest to the cursor ([`ChartMut::pick_nearest`]),
     /// and the series that owns the drawn ink nearest to the cursor within
     /// `request.max_distance_px` canvas pixels ([`crate::PickResult::owner`]).
     /// The hit is that series' nearest datum when it has point data; a body
     /// or fill owner answers no hit here (its typed hit is
-    /// [`Self::pick_chart_data`]'s). The ink is read from each panel's ink
+    /// [`ChartMut::pick_data`]'s). The ink is read from each panel's ink
     /// mask, which the chart's on-screen prepare
     /// ([`Self::prepare_registered`]) draws: before the first one the pick
     /// hits nothing. [`crate::gpu_pick::GpuPickTicket::resolve`] answers the
     /// hit, [`crate::gpu_pick::GpuPickTicket::resolve_full`] the hit, the
     /// owner and every series' nearest datum.
-    pub fn pick_chart(
+    pub(crate) fn pick_chart(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
     ) -> crate::Result<crate::gpu_pick::GpuPickTicket> {
-        let result = self.pick_chart_inked(id, request);
-        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
+        let result = self
+            .require_inked(id)
+            .and_then(|()| self.pick_chart_inked(id, request).map_err(FiggyError::from));
+        self.reported(result)
     }
 }

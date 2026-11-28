@@ -92,7 +92,7 @@ impl PrimitiveStyle {
     /// silently wrong.
     ///
     /// `scale` multiplies the pixel dimensions for high-DPI export, exactly as
-    /// the other `create_style_for_series_scaled` paths do.
+    /// the other `create_style_for_series` at a display scale paths do.
     ///
     /// A selected bin's outline starts from this style and then reinterprets
     /// three lanes (`selection_prepare.rs`, `vs_bar_selection*`):

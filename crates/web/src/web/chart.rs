@@ -94,7 +94,7 @@ pub struct FiggyChart {
     /// (`extent_px`). A display parameter.
     pub(super) link_exit_limit: Option<f32>,
     /// A subplot frame drag holds the display placement
-    /// (`Renderer::hold_chart_display`, #205) until the pointer's release.
+    /// (`ChartMut::hold_display`, #205) until the pointer's release.
     pub(super) display_held: bool,
     /// The current drag started on a part of a Feynman series
     /// (`pressFeynman`, #234): the series and what `onMove` moves.

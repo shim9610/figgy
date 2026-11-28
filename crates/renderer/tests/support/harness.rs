@@ -33,7 +33,7 @@ use ::renderer::{
 /// when the panel is the stored document at 1x.
 pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
     let panel = request.display_panel_px;
-    let document = r.chart_config(id).unwrap().document_area();
+    let document = r.chart(id).unwrap().config().document_area();
     let stored = request.display_scale == 1.0
         && panel.x == document.x
         && panel.y == document.y
@@ -41,12 +41,20 @@ pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
         && panel.height == document.height;
     if !stored {
         assert_eq!((panel.x, panel.y), (0, 0), "a display panel at the origin");
-        r.set_chart_display(id, Some((panel.width, panel.height)))
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((panel.width, panel.height)))
             .unwrap();
     }
-    let (config, rect, scale) = r.chart_display_config(id).unwrap();
+    let (config, rect, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,
@@ -56,9 +64,11 @@ pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
 
 /// [`show_for_pick`] for monotonic chart `id` (#271), drawn as stored.
 pub fn show_monotonic_for_pick(r: &mut Renderer, id: ::renderer::MonotonicChartId) {
-    let config = r.monotonic_config(id).unwrap().clone();
+    let config = r.monotonic_chart_ref(id).unwrap().config().clone();
     let chart = Chart::new(config.clone());
-    let mut view = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     r.prepare_monotonic(&mut [::renderer::MonotonicChartDrawItem {
         chart: id,
         view: &mut view,
@@ -72,15 +82,23 @@ pub fn show_monotonic_for_pick(r: &mut Renderer, id: ::renderer::MonotonicChartI
 /// ink a pick reads is this draw's data layer (#381).
 pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> RasterImage {
     let panel = request.display_panel_px;
-    let document = r.chart_config(id).unwrap().document_area();
+    let document = r.chart(id).unwrap().config().document_area();
     let stored = request.display_scale == 1.0 && panel == document;
     if !stored {
-        r.set_chart_display(id, Some((panel.width, panel.height)))
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((panel.width, panel.height)))
             .unwrap();
     }
-    let (config, rect, scale) = r.chart_display_config(id).unwrap();
+    let (config, rect, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     let prepared = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
             chart_id: id,
@@ -180,7 +198,7 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
 }
 
 /// [`show_for_pick`] as a method, so a pick reads
-/// `r.shown(id, &request).pick_chart(id, request)` whether `r` is a
+/// `r.shown(id, &request).chart_mut(id)?.pick(request)` whether `r` is a
 /// renderer or a borrow of one.
 pub trait ShowForPick {
     fn shown(&mut self, id: ChartId, request: &GpuPickRequest) -> &mut Renderer;
@@ -247,7 +265,7 @@ pub fn renderer_rgba() -> Renderer {
 }
 
 pub fn headless_renderer() -> Renderer {
-    Renderer::headless_blocking().expect("headless renderer")
+    Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer")
 }
 
 pub fn radial_renderer() -> RadialRenderer {
@@ -711,8 +729,15 @@ pub fn pick_at(
     );
     // A pick hits the ink its on-screen prepare drew (#381).
     show_for_pick(r, id, &request);
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match hit {
         Some(PickedData::Point {
             series_id,

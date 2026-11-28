@@ -1,4 +1,4 @@
-//! The nearest-datum pick (#381, `Renderer::pick_chart_nearest`) through
+//! The nearest-datum pick (#381, `ChartMut::pick_nearest`) through
 //! the public renderer API, at 1x and 2x: every pickable layer at the
 //! cursor in one pick (an overlay with axes of its own included), the tie
 //! rule between layers, no pick reach, a subplot under the cursor, a 3D
@@ -42,7 +42,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 
@@ -159,11 +160,13 @@ fn pick(
 ) -> NearestPick {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     let picked = r
-        .pick_chart_nearest(id, request(config, at, scale))
+        .chart_mut(id)
+        .unwrap()
+        .pick_nearest(request(config, at, scale))
         .unwrap()
         .resolve_blocking()
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 
@@ -479,7 +482,8 @@ fn a_streamed_source_is_refused() {
         .unwrap();
     let at = placed(&config, base_axes, 5.0, 50.0, 1.0);
     assert!(matches!(
-        r.pick_chart_nearest(id, request(&config, at, 1.0)),
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.pick_nearest(request(&config, at, 1.0))),
         Err(renderer::FiggyError::GpuPick(
             GpuPickError::ColumnNotResident(_)
         ))

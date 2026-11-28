@@ -16,7 +16,8 @@ use renderer::{
 /// -1..1, `b` 100..200, `u` 20..30, `z` 5..10, `flat` all 3, `zero` all 0
 /// and `nan` all NaN; and `pair`, 0 and 1.
 fn fit_renderer() -> Renderer {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let column = |from: f64, step: f64| -> Vec<f64> {
         (0..=10).map(|i| from + step * f64::from(i)).collect()
     };
@@ -131,7 +132,7 @@ fn fit_config_is_the_fit_ranges_path() {
         .register_chart_as_given(config.clone(), series.clone())
         .unwrap();
     renderer.fit_config(&config, &series, 0.1).unwrap();
-    assert_eq!(renderer.chart_config(id).unwrap(), &config);
+    assert_eq!(renderer.chart(id).unwrap().config(), &config);
 }
 
 // The Y-only fit keeps every X axis as given, ticks and format included,
@@ -493,26 +494,30 @@ fn the_installed_auto_fit_sizes_auto_scaled_arrows() {
         .register_chart_as_given(Chart::sized(800, 600).config().clone(), series.clone())
         .unwrap();
     let fit = |renderer: &mut Renderer| {
-        let ticket = renderer.begin_auto_fit_all(id, 0.05).unwrap();
+        let ticket = renderer
+            .chart(id)
+            .unwrap()
+            .begin_auto_fit_all(0.05)
+            .unwrap();
         let resolved = ticket.resolve_blocking().unwrap();
         renderer.commit_auto_fit_all(resolved).unwrap();
     };
     fit(&mut renderer);
     let mut expected = series;
     renderer
-        .fit_vector_scales(renderer.chart_config(id).unwrap(), &mut expected)
+        .fit_vector_scales(renderer.chart(id).unwrap().config(), &mut expected)
         .unwrap();
-    let installed = renderer.chart_series(id).unwrap().to_vec();
+    let installed = renderer.chart(id).unwrap().series().to_vec();
     assert_eq!(installed, expected);
     assert!(scale_of(&installed[0]) > 0.5, "{:?}", installed[0]);
     assert!(!style_of(&installed[0]).auto_scale, "consumed");
     assert_eq!(scale_of(&installed[1]), 3.0);
     fit(&mut renderer);
-    assert_eq!(renderer.chart_series(id).unwrap(), &installed[..]);
+    assert_eq!(renderer.chart(id).unwrap().series(), &installed[..]);
 
     // The registered chart draws what its SSOT says: its PNG export at 1x
     // and 2x is the export of its config and series held by the caller.
-    let held = Chart::new(renderer.chart_config(id).unwrap().clone());
+    let held = Chart::new(renderer.chart(id).unwrap().config().clone());
     for scale in [1.0, 2.0] {
         let options = renderer::ExportOptions::panel(scale).with_clear(Color::WHITE);
         let registered = renderer
@@ -547,8 +552,8 @@ fn registration_fits_a_new_chart_once() {
     let mut held = Chart::new(config.clone());
     let mut expected = series.clone();
     renderer.fit_ranges(&mut held, &mut expected).unwrap();
-    assert_eq!(renderer.chart_config(id).unwrap(), held.config());
-    assert_eq!(renderer.chart_series(id).unwrap(), &expected[..]);
+    assert_eq!(renderer.chart(id).unwrap().config(), held.config());
+    assert_eq!(renderer.chart(id).unwrap().series(), &expected[..]);
     assert_range(&held.config().bottom_x, -0.5, 10.5);
     assert_range(&held.config().left_y, -11.05, 210.05);
     assert!(!style_of(&expected[1]).auto_scale, "the flag is consumed");
@@ -556,12 +561,12 @@ fn registration_fits_a_new_chart_once() {
 
     // Stored, not refitted: a config edit through the registry keeps the
     // fitted ranges and scale, and the export draws them.
-    let mut edited = renderer.chart_config(id).unwrap().clone();
+    let mut edited = renderer.chart(id).unwrap().config().clone();
     edited.chart_title.text.font_size += 2.0;
-    renderer.set_chart_config(id, edited).unwrap();
-    assert_range(&renderer.chart_config(id).unwrap().left_y, -11.05, 210.05);
-    assert_eq!(renderer.chart_series(id).unwrap(), &expected[..]);
-    let stored = Chart::as_given(renderer.chart_config(id).unwrap().clone());
+    renderer.chart_mut(id).unwrap().set_config(edited).unwrap();
+    assert_range(&renderer.chart(id).unwrap().config().left_y, -11.05, 210.05);
+    assert_eq!(renderer.chart(id).unwrap().series(), &expected[..]);
+    let stored = Chart::as_given(renderer.chart(id).unwrap().config().clone());
     for scale in [1.0, 2.0] {
         let options = renderer::ExportOptions::panel(scale).with_clear(Color::WHITE);
         let registered = renderer
@@ -580,13 +585,13 @@ fn registration_fits_a_new_chart_once() {
     let as_doc = renderer
         .register_chart(fixed.clone(), series.clone())
         .unwrap();
-    assert_eq!(renderer.chart_config(as_doc).unwrap(), &fixed);
-    assert_eq!(renderer.chart_series(as_doc).unwrap(), &series[..]);
+    assert_eq!(renderer.chart(as_doc).unwrap().config(), &fixed);
+    assert_eq!(renderer.chart(as_doc).unwrap().series(), &series[..]);
     let given = renderer
         .register_chart_as_given(config.clone(), series.clone())
         .unwrap();
-    assert_eq!(renderer.chart_config(given).unwrap(), &config);
-    assert_eq!(renderer.chart_series(given).unwrap(), &series[..]);
+    assert_eq!(renderer.chart(given).unwrap().config(), &config);
+    assert_eq!(renderer.chart(given).unwrap().series(), &series[..]);
     assert_eq!(Chart::as_given(config.clone()).config(), &config);
 
     // A new chart over a streamed source cannot be fitted (rule 8): the
@@ -940,11 +945,11 @@ fn fit_config_scoped_refuses_what_it_cannot_fit() {
     let id = renderer
         .register_chart_as_given(config.clone(), series.clone())
         .unwrap();
-    let registered = renderer.chart_config(id).unwrap().clone();
+    let registered = renderer.chart(id).unwrap().config().clone();
     renderer
         .fit_config_scoped(&config, &series, 0.05, &scope(LayerRef::Base, FitAxes::ALL))
         .unwrap();
-    assert_eq!(renderer.chart_config(id).unwrap(), &registered);
+    assert_eq!(renderer.chart(id).unwrap().config(), &registered);
 }
 
 /// The speed-band shares of #417's wind rose: sixteen directions from N
@@ -973,7 +978,8 @@ const WIND_ROSE: [[f64; 4]; 16] = [
 /// `LabelFormat::Percent`.
 fn wind_rose() -> (Renderer, Config, Vec<SeriesConfig>) {
     use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let directions: Vec<f64> = (0..WIND_ROSE.len()).map(|i| i as f64).collect();
     renderer.add_column("directions", &directions).unwrap();
     let series: Vec<SeriesConfig> = (0..4)

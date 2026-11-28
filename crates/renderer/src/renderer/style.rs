@@ -1044,6 +1044,33 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
     }
 }
 
+/// How [`Renderer::create_style_for_series`] sizes a style (#498).
+/// [`Self::default`] is scale 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct StyleOptions {
+    /// The display or export scale every pixel size is multiplied by.
+    pub display_scale: f32,
+}
+
+impl Default for StyleOptions {
+    fn default() -> Self {
+        Self { display_scale: 1.0 }
+    }
+}
+
+impl StyleOptions {
+    /// The default options: scale 1.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options at `display_scale`.
+    pub fn with_display_scale(self, display_scale: f32) -> Self {
+        Self { display_scale }
+    }
+}
+
 impl Renderer {
     /// Build a budget-checked `ChartStyle` from `cfg.render_type`'s
     /// line/scatter/errorbar styles. Missing components default to BLACK / 1 px.
@@ -1052,25 +1079,16 @@ impl Renderer {
     /// This is a derived snapshot: after editing the series' appearance, mappings
     /// or identity, recreate it before [`Self::prepare`]. That method does not
     /// update caller-owned styles. The registered-chart path manages its own cache.
-    pub fn create_style_for_series(&mut self, cfg: &SeriesConfig) -> Result<ChartStyle> {
-        let result = self.create_style_for_series_unreported(cfg);
-        self.reported(result)
-    }
-
-    fn create_style_for_series_unreported(&mut self, cfg: &SeriesConfig) -> Result<ChartStyle> {
-        self.health.check()?;
-        self.create_style_for_series_scaled(cfg, 1.0)
-    }
-
-    /// Scaled variant of `create_style_for_series` — every pixel size (line
-    /// width, dash lengths, point radius, errorbar widths/cap) is multiplied
-    /// by `scale` (used by the high-DPI export path).
-    pub fn create_style_for_series_scaled(
+    ///
+    /// [`StyleOptions::with_display_scale`] multiplies every pixel size
+    /// (line width, dash lengths, point radius, errorbar widths and cap) by
+    /// the scale, for a chart drawn or exported at that scale.
+    pub fn create_style_for_series(
         &mut self,
         cfg: &SeriesConfig,
-        scale: f32,
+        options: StyleOptions,
     ) -> Result<ChartStyle> {
-        let result = self.create_style_for_series_scaled_unreported(cfg, scale);
+        let result = self.create_style_for_series_scaled_unreported(cfg, options.display_scale);
         self.reported(result)
     }
 

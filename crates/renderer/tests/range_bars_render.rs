@@ -269,7 +269,8 @@ fn registered_pick(
     at: (f32, f32),
     reach: f32,
 ) -> Option<(String, usize)> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -284,8 +285,15 @@ fn registered_pick(
         scale,
         reach,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match hit {
         Some(renderer::PickedData::HistogramBin {
             series_id,
@@ -1041,7 +1049,8 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
         let green = bbox(&img, (first.0, h / 2, first.2, h), is_green).expect("the subplot's");
         assert_eq!(bbox(&img, (0, 0, w, h / 2), is_green), None);
         assert_eq!(bbox(&img, (0, 0, w, h), is_yellow), None);
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
@@ -1057,7 +1066,15 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
                 scale,
                 0.0,
             );
-            match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+            match test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
                 Some(renderer::PickedData::HistogramBin {
                     series_id,
                     bin_index,
@@ -1067,14 +1084,18 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
             }
         };
         let (x, y) = (blue.0 + 1, blue.3 - 2);
-        r.set_active_layer(id, renderer::LayerRef::Overlay(0))
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(renderer::LayerRef::Overlay(0))
             .unwrap();
         assert_eq!(pick(&mut r, x, y), Some(("two".into(), 0)), "{scale}x");
-        r.set_active_layer(id, renderer::LayerRef::Subplot(0))
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(renderer::LayerRef::Subplot(0))
             .unwrap();
         let (x, y) = (green.0 + 1, green.3 - 2);
         assert_eq!(pick(&mut r, x, y).map(|p| p.0).as_deref(), Some("below"));
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1191,7 +1212,8 @@ fn three_thousand_rows_draw_pick_and_highlight() {
     for k in [0, 63, 64, 511, 512, N / 2, N - 1] {
         assert!(red_near(k), "bar {k} paints");
     }
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1207,13 +1229,20 @@ fn three_thousand_rows_draw_pick_and_highlight() {
         0.0,
     );
     let started = std::time::Instant::now();
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     eprintln!("range bar pick over {N} rows: {:?}", started.elapsed());
     assert!(
         matches!(&hit, Some(renderer::PickedData::HistogramBin { bin_index, .. }) if *bin_index == N - 1),
         "{hit:?}"
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     chart.config_mut().picked_data = Some(selection("one", N - 1));
     let outlined = r
         .export_rgba(
@@ -1265,11 +1294,18 @@ fn three_thousand_rows_draw_pick_and_highlight() {
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let started = std::time::Instant::now();
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     let pick = started.elapsed();
     assert!(hit.is_some(), "a bar under the pointer of {BIG} rows");
     eprintln!("range bars over {BIG} rows: export {draw:?}, pick {pick:?}");
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A dark navy, a pale cream and the dark label ink of the contrast tests.
@@ -1356,7 +1392,8 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
 
         // Each label picks where it is drawn, inside or beside.
         let centre = |b: Region| ((b.0 + b.2) as f32 / 2.0, (b.1 + b.3) as f32 / 2.0);
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
@@ -1372,7 +1409,15 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
                 scale,
                 0.0,
             );
-            match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+            match test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
                 Some(renderer::PickedData::ValueLabel {
                     series_id,
                     category_index,
@@ -1381,7 +1426,7 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
                 other => panic!("{scale}x label {k} picked {other:?}"),
             }
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
 
         // The selected label is outlined around where it is drawn.
         chart.config_mut().picked_data = Some(DataSelectionsConfig {
@@ -1771,7 +1816,8 @@ fn range_links_route_between_their_bars_and_keep_every_interaction() {
         assert!(head.is_some(), "{scale}x: link 1 reaches row 1's start");
 
         // A link pixel picks its link; the highlight is drawn over it.
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
@@ -1794,8 +1840,14 @@ fn range_links_route_between_their_bars_and_keep_every_interaction() {
                         series_id,
                         bin_index,
                         ..
-                    }) = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve())
-                        .unwrap()
+                    }) = test_gpu::block_on(
+                        r.chart_mut(id)
+                            .unwrap()
+                            .pick_data(request)
+                            .unwrap()
+                            .resolve(),
+                    )
+                    .unwrap()
                     {
                         if series_id == "links" {
                             picked = Some(bin_index);
@@ -1805,7 +1857,7 @@ fn range_links_route_between_their_bars_and_keep_every_interaction() {
                 }
             }
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
         let picked = picked.expect("a link pixel picks its link");
         assert!(picked < 2, "{scale}x picked {picked}");
         chart.config_mut().picked_data = Some(selection("links", picked));
@@ -1942,7 +1994,8 @@ fn range_links_draw_on_overlays_and_subplots() {
             bbox(&img, (0, h / 2, w, h), is_orange).is_some(),
             "{scale}x: the subplot's links"
         );
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
@@ -1951,7 +2004,7 @@ fn range_links_draw_on_overlays_and_subplots() {
             ((0, h / 2), renderer::LayerRef::Overlay(0), "over-links"),
             ((h / 2, h), renderer::LayerRef::Subplot(0), "below-links"),
         ] {
-            r.set_active_layer(id, layer).unwrap();
+            r.chart_mut(id).unwrap().set_active_layer(layer).unwrap();
             'scan: for y in region.0..region.1 {
                 for x in 0..w {
                     if !is_orange(pixel(&img, x, y)) {
@@ -1969,8 +2022,14 @@ fn range_links_draw_on_overlays_and_subplots() {
                         0.0,
                     );
                     if let Some(renderer::PickedData::HistogramBin { series_id, .. }) =
-                        test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve())
-                            .unwrap()
+                        test_gpu::block_on(
+                            r.chart_mut(id)
+                                .unwrap()
+                                .pick_data(request)
+                                .unwrap()
+                                .resolve(),
+                        )
+                        .unwrap()
                     {
                         if series_id == want {
                             found.push(want);
@@ -1980,7 +2039,7 @@ fn range_links_draw_on_overlays_and_subplots() {
                 }
             }
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
         assert_eq!(found, ["over-links", "below-links"], "{scale}x");
     }
 }
@@ -2006,12 +2065,17 @@ fn dragged_link_exits_move_the_trunk_and_snap_back() {
         .block_on()
         .unwrap()
     };
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     assert!(
-        r.series_draw_info(id, "links").unwrap().truncated,
+        r.chart(id)
+            .unwrap()
+            .series_draw_info("links")
+            .unwrap()
+            .truncated,
         "link 2 names a row past the bars"
     );
     let before: Vec<_> = [1.0f32, 2.0].map(|s| draw(&mut r, id, s)).into();
@@ -2027,7 +2091,7 @@ fn dragged_link_exits_move_the_trunk_and_snap_back() {
     let moved = links.links[0].exit_fraction.expect("a fraction");
     assert!((moved * length - 40.0).abs() < 1e-3, "{moved}");
     assert_eq!(links.links[1].exit_fraction, Some(moved));
-    r.set_chart_series(id, edited.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_series(edited.clone()).unwrap();
     // The reference: the same links with their default exit at 40 px.
     let mut reference = series.to_vec();
     reference[0].render_type.range_links_mut().unwrap().inset = 40.0;
@@ -2068,7 +2132,14 @@ fn dragged_link_exits_move_the_trunk_and_snap_back() {
             scale,
             1.0,
         );
-        let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        let picked = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         assert!(
             matches!(&picked, Some(renderer::PickedData::HistogramBin { series_id, .. }) if series_id == "links"),
             "{scale}x picked {picked:?}"
@@ -2086,11 +2157,11 @@ fn dragged_link_exits_move_the_trunk_and_snap_back() {
     links.drag_link_exit(0, -28.0, Some(length));
     assert_eq!(links.links[0].exit_fraction, None);
     assert_eq!(links.links[1].exit_fraction, None);
-    r.set_chart_series(id, edited).unwrap();
+    r.chart_mut(id).unwrap().set_series(edited).unwrap();
     for (k, scale) in [1.0f32, 2.0].into_iter().enumerate() {
         assert_eq!(draw(&mut r, id, scale).rgba, before[k].rgba, "{scale}x");
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A pick reports drawn lengths for the exit drag's clamp (#357, #381): a
@@ -2124,7 +2195,8 @@ fn link_picks_report_the_predecessors_drawn_length_and_the_drag_stops_there() {
         l.inset = 10.0;
     }
     let series = [links, bars];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -2156,7 +2228,14 @@ fn link_picks_report_the_predecessors_drawn_length_and_the_drag_stops_there() {
                     scale,
                     0.0,
                 );
-                match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+                match test_gpu::block_on(
+                    r.chart_mut(id)
+                        .unwrap()
+                        .pick_data(request)
+                        .unwrap()
+                        .resolve(),
+                )
+                .unwrap()
                 {
                     Some(renderer::PickedData::HistogramBin {
                         series_id,
@@ -2194,20 +2273,20 @@ fn link_picks_report_the_predecessors_drawn_length_and_the_drag_stops_there() {
         renderer::layout::NudgeResult::Moved
     );
     assert_eq!(links.links[0].exit_fraction, Some(1.0));
-    r.set_chart_series(id, edited.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_series(edited.clone()).unwrap();
     let at_end = draw(&mut r, 1.0);
     // Further on draws the same; one step back moves the exit at once.
     let links = edited[0].render_type.range_links_mut().unwrap();
     links.drag_link_exit(0, 200.0, Some(limit));
     assert_eq!(links.links[0].exit_fraction, Some(1.0));
-    r.set_chart_series(id, edited.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_series(edited.clone()).unwrap();
     assert_eq!(draw(&mut r, 1.0).rgba, at_end.rgba, "held at the end");
     let links = edited[0].render_type.range_links_mut().unwrap();
     links.drag_link_exit(0, -8.0, Some(limit));
     assert_eq!(links.links[0].exit_fraction, Some(1.0 - 8.0 / limit));
-    r.set_chart_series(id, edited).unwrap();
+    r.chart_mut(id).unwrap().set_series(edited).unwrap();
     assert_ne!(draw(&mut r, 1.0).rgba, at_end.rgba, "back at once");
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A tight link, whose successor starts soon after its predecessor, moves
@@ -2339,10 +2418,10 @@ fn three_thousand_links_draw_and_pick() {
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let info = r.series_draw_info(id, "lk").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("lk").unwrap();
     assert_eq!(info.drawn_count, (n - 1 + (n - 2).div_ceil(4)) as u64);
     assert!(!info.truncated);
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     let img = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -2586,7 +2665,7 @@ fn the_layout_stores_each_links_exit_toward_its_predecessors_end() {
     let id = r
         .register_chart(fresh.config().clone(), unfitted.clone())
         .unwrap();
-    let stored = r.chart_series(id).unwrap().to_vec();
+    let stored = r.chart(id).unwrap().series().to_vec();
     assert_eq!(
         exits(&stored),
         exits(&series),
@@ -2613,7 +2692,7 @@ fn the_layout_stores_each_links_exit_toward_its_predecessors_end() {
         );
         assert!(bbox(&host, (0, 0, host.width, host.height), is_orange).is_some());
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     let _ = r.fit_ranges(&mut fresh, &mut unfitted);
 
     // A dragged exit survives a later layout; the others keep theirs.

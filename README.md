@@ -226,7 +226,7 @@ opening a window. `renderer` is the Rust import name of the `figgy-renderer` pac
 use renderer::{Chart, Color, ExportOptions, ExportSource, Renderer, SeriesConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut renderer = Renderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let x: Vec<f64> = (0..=100).map(|i| f64::from(i) / 10.0).collect();
     let f = 0.2;
     let y: Vec<f64> = x
@@ -366,6 +366,7 @@ animations and interactive examples.
 | Goal | Example or guide |
 |---|---|
 | Draw in a native window | [winit_simple.rs](crates/renderer/examples/winit_simple.rs) |
+| Draw in a window and pick what is clicked | [winit_pick.rs](crates/renderer/examples/winit_pick.rs) |
 | Embed in egui | [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
 | Edit pies or donuts | [Native editors](crates/renderer/examples/README.md#interactive-examples) |
 | Connect picking, dragging and plot-area resizing | [Interaction guide](crates/renderer/INTERACTION.md) |

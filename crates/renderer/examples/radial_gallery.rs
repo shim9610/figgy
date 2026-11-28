@@ -102,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| "target/radial-gallery".into());
     std::fs::create_dir_all(&directory)?;
-    let mut renderer = RadialRenderer::headless_blocking()?;
+    let mut renderer = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())?;
     // The gallery's raised look; each case varies the theme before applying
     // it.
     let ceramic = ThemeFamily::Gallery.radial();

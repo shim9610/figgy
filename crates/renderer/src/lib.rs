@@ -37,8 +37,9 @@ mod gpu_compile;
 pub mod gpu {
     pub use crate::data_render::{
         RenderOutcome, configure_surface, create_instance, create_surface_for_window,
-        reconfigure_surface, render_clear, request_adapter_async,
-        request_adapter_for_surface_async, request_device_async, try_configure_surface,
+        reconfigure_surface, render_clear, request_adapter_async as request_adapter,
+        request_adapter_for_surface_async as request_adapter_for_surface,
+        request_device_async as request_device, try_configure_surface,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::data_render::{
@@ -160,9 +161,7 @@ pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 #[cfg(feature = "helpers")]
 mod helpers;
 #[cfg(feature = "helpers")]
-pub use helpers::{
-    ExportFormat, HeadlessOptions, PowerPreference, SaveError, check_theme_draw_style,
-};
+pub use helpers::{ExportFormat, HeadlessOptions, SaveError, check_theme_draw_style};
 
 // Public API re-exports.
 pub use annotation::{
@@ -210,7 +209,7 @@ pub use gpu_extent::{
 };
 pub use gpu_memory::{
     GpuLedger, GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
-    ResidentAdmissionStatus,
+    ResidentAdmissionStatus, StreamedAdmission,
 };
 pub use gpu_pick::{
     GpuPickError, GpuPickTicket, InkOwner, NearestDatum, NearestPick, NearestPickTicket,
@@ -218,24 +217,26 @@ pub use gpu_pick::{
 pub use gpu_readback::TryResolve;
 #[cfg(target_arch = "wasm32")]
 pub use init::wait_browser_submitted_work;
-pub use init::{INIT_EVENT_SCHEMA_VERSION, InitEvent, InitPhase};
+pub use init::{INIT_EVENT_SCHEMA_VERSION, InitEvent, InitPhase, PickingOptions, PrewarmOptions};
 pub use pick::{PickResult, PickedData, PickedPoint};
 pub use preset::{AxisPreset, ColorCycle};
 pub use render_warning::{
     AnnotationSkip, RenderWarning, SpacingRejection, SubplotAxis, WarningAxis,
 };
 pub use renderer::{
-    AutoFitAllTicket, AxisViewState, ChartColumnsReplacement, ChartDrawItem, ChartId,
-    ChartRenderStamp, ChartSourcesReplacement, ChartStyle, ChartView, ChartViewLayerStamps,
-    ChartViewState, ColumnUpload, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING,
-    FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket, LinkExitWrite,
-    MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicGroupRef,
-    MonotonicRange, MonotonicSourceNeed, PipelineCounts, PipelineFailure, PipelineFailureKind,
-    PipelinePreparation, PipelineReadiness, PipelineStatus, PreparationFeature, PreparedFrame,
-    PreparedPipelines, RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus,
-    RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert, RendererDevice,
-    ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
-    StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, WindowedRenderer,
+    AnnotationRefresh, AutoFitAllTicket, AutoFitCommit, AxisRefresh, AxisViewState,
+    ChartColumnsReplacement, ChartDrawItem, ChartId, ChartMut, ChartRef, ChartRenderStamp,
+    ChartSourcesReplacement, ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState,
+    ColumnUpload, DisplayHold, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING,
+    FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket,
+    LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
+    MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
+    PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
+    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialLabelFitTicket,
+    RasterImage, ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision,
+    Renderer, RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit,
+    ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest,
+    StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions, WindowedRenderer,
     clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
 };
@@ -249,10 +250,10 @@ pub use select::{
 };
 pub use streaming_source::{
     AutoStreamRange, AutoStreamSourceVersion, AutoStreamingProgress, AutoStreamingRangeRequest,
-    AutoStreamingRequest, LogicalColumn, RenderInterruptStatus, StreamBounds, StreamColumn,
-    StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding, StreamStatistics,
-    StreamingChartOptions, StreamingLimits, StreamingProgress, StreamingState, StreamingStatus,
-    StreamingUsage, ViewResidencyStatus,
+    AutoStreamingRequest, LogicalColumn, RenderInterruptStatus, StepDirection, StreamBounds,
+    StreamColumn, StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding,
+    StreamStatistics, StreamingChartOptions, StreamingLimits, StreamingProgress, StreamingState,
+    StreamingStatus, StreamingUsage, ViewResidencyStatus,
 };
 pub use text::{MeasureText, TextAlign};
 pub use text_render::{

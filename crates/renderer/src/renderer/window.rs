@@ -10,7 +10,7 @@ use super::*;
 /// its replacement after a loss (`replace_surface`),
 /// the frame draws (`draw`, `draw_registered`, `draw_prepared`,
 /// `first_frame_ready`) and the picks placed in the surface
-/// (`pick_chart_at`, `pick_chart_data_at`). Everything else is the
+/// (`pick_window_point`, `pick_window_data`). Everything else is the
 /// [`Renderer`]'s, reached through `Deref` and `DerefMut`; every `Renderer`
 /// call reports its own GPU error, so nothing is forwarded by hand (#160).
 /// [`Renderer::ensure_target_format`] changes the pipelines' format, not
@@ -23,6 +23,130 @@ pub struct WindowedRenderer<'w> {
     /// Instance and adapter must outlive the surface; keep them pinned here.
     pub(super) _instance: wgpu::Instance,
     pub(super) _adapter: wgpu::Adapter,
+}
+
+/// Which adapter a renderer prefers (#497): the window constructors
+/// ([`WindowOptions`]) and the headless one (`HeadlessOptions`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PowerPreference {
+    /// The first adapter the system offers.
+    #[default]
+    None,
+    /// An adapter that saves power, such as an integrated GPU.
+    LowPower,
+    /// The fastest adapter, such as a discrete GPU.
+    HighPerformance,
+}
+
+impl PowerPreference {
+    /// The wgpu adapter preference.
+    pub(crate) fn wgpu(self) -> wgpu::PowerPreference {
+        match self {
+            Self::None => wgpu::PowerPreference::None,
+            Self::LowPower => wgpu::PowerPreference::LowPower,
+            Self::HighPerformance => wgpu::PowerPreference::HighPerformance,
+        }
+    }
+}
+
+/// What [`Renderer::for_window`] and `Renderer::for_window_blocking` build
+/// (#498). [`Self::default`] is a 16 MiB column pool on the basic shader
+/// set, the first adapter the system offers, the browser warmup awaited and
+/// no observer.
+#[non_exhaustive]
+pub struct WindowOptions<'o> {
+    /// The initial GPU column pool in bytes; it grows on demand, as
+    /// [`Renderer::try_new`] documents.
+    pub column_pool_bytes: u64,
+    /// The shader set the renderer starts on (#299).
+    pub shader_set: ShaderSet,
+    /// The adapter to prefer among those that present to the surface.
+    pub power_preference: crate::PowerPreference,
+    /// When a browser renderer returns (#299). Native ignores it.
+    pub first_frame: FirstFrame,
+    /// Receives the timestamp-free startup stage boundaries.
+    pub observer: Option<&'o mut dyn FnMut(InitEvent)>,
+}
+
+/// When [`Renderer::for_window`] returns in a browser (#299).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum FirstFrame {
+    /// After a JS warmup of every resident render pipeline.
+    #[default]
+    AfterWarmup,
+    /// As soon as a first frame can be drawn; the resident pipelines
+    /// compile in the background while the host presents frames.
+    Immediately,
+}
+
+impl Default for WindowOptions<'_> {
+    fn default() -> Self {
+        Self {
+            column_pool_bytes: 16 * 1024 * 1024,
+            shader_set: ShaderSet::Basic,
+            power_preference: crate::PowerPreference::None,
+            first_frame: FirstFrame::AfterWarmup,
+            observer: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for WindowOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowOptions")
+            .field("column_pool_bytes", &self.column_pool_bytes)
+            .field("shader_set", &self.shader_set)
+            .field("power_preference", &self.power_preference)
+            .field("first_frame", &self.first_frame)
+            .field("observer", &self.observer.is_some())
+            .finish()
+    }
+}
+
+impl<'o> WindowOptions<'o> {
+    /// The default options ([`Self::default`]).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options with an initial column pool of `column_pool_bytes`.
+    pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
+        Self {
+            column_pool_bytes,
+            ..self
+        }
+    }
+
+    /// These options starting on `shader_set`.
+    pub fn with_shader_set(self, shader_set: ShaderSet) -> Self {
+        Self { shader_set, ..self }
+    }
+
+    /// These options preferring `power_preference`.
+    pub fn with_power_preference(self, power_preference: crate::PowerPreference) -> Self {
+        Self {
+            power_preference,
+            ..self
+        }
+    }
+
+    /// These options returning at `first_frame` in a browser.
+    pub fn with_first_frame(self, first_frame: FirstFrame) -> Self {
+        Self {
+            first_frame,
+            ..self
+        }
+    }
+
+    /// These options reporting startup stages to `observer`.
+    pub fn with_observer(self, observer: &'o mut dyn FnMut(InitEvent)) -> Self {
+        Self {
+            observer: Some(observer),
+            ..self
+        }
+    }
 }
 
 impl<'w> WindowedRenderer<'w> {
@@ -49,11 +173,11 @@ impl<'w> WindowedRenderer<'w> {
 
     /// Pick chart `id` at a surface pixel, through the placement the
     /// window's draws give it (#469): the display set with
-    /// [`Renderer::set_chart_display`] (fitted to its surface, or held with
-    /// [`Renderer::hold_chart_display`]), or the stored document at scale 1
+    /// [`ChartMut::set_display`] (fitted to its surface, or held with
+    /// [`ChartMut::hold_display`]), or the stored document at scale 1
     /// when no display is set. The surface's own size plays no part, so a
     /// pick lands on the ink [`Self::draw_registered`] drew under the cursor.
-    pub fn pick_chart_at(
+    pub fn pick_window_point(
         &mut self,
         id: ChartId,
         canvas_position_px: [f32; 2],
@@ -76,13 +200,13 @@ impl<'w> WindowedRenderer<'w> {
 
     /// Compile, through the browser's async API, the pick pipelines a pick
     /// of chart `id` needs (the nearest-datum kernel, and its 3D projection
-    /// on a 3D chart), before [`Self::pick_chart_at`] or
-    /// [`Self::pick_chart_data_at`] submits it (#299, #381): see
-    /// [`Renderer::compile_pick_pipelines_async`]. One pipeline serves
+    /// on a 3D chart), before [`Self::pick_window_point`] or
+    /// [`Self::pick_window_data`] submits it (#299, #381): see
+    /// [`ChartMut::compile_pick_pipelines`]. One pipeline serves
     /// every cursor, so `canvas_position_px` and `max_distance_px` only
     /// complete the request.
     #[cfg(target_arch = "wasm32")]
-    pub async fn compile_pick_pipelines_at(
+    pub async fn compile_window_pick_pipelines(
         &mut self,
         id: ChartId,
         canvas_position_px: [f32; 2],
@@ -102,11 +226,11 @@ impl<'w> WindowedRenderer<'w> {
     }
 
     /// Compile, through the browser's async API, the typed data pick
-    /// kernels a [`Self::pick_chart_data_at`] of chart `id` at
+    /// kernels a [`Self::pick_window_data`] of chart `id` at
     /// `canvas_position_px` dispatches, before it submits (#327): see
-    /// [`Renderer::compile_data_pick_pipelines_async`].
+    /// [`ChartMut::compile_data_pick_pipelines`].
     #[cfg(target_arch = "wasm32")]
-    pub async fn compile_data_pick_pipelines_at(
+    pub async fn compile_window_data_pick_pipelines(
         &mut self,
         id: ChartId,
         canvas_position_px: [f32; 2],
@@ -128,8 +252,8 @@ impl<'w> WindowedRenderer<'w> {
     }
 
     /// Typed data pick of chart `id` at a surface pixel, through the
-    /// placement the window's draws give it, as [`Self::pick_chart_at`].
-    pub fn pick_chart_data_at(
+    /// placement the window's draws give it, as [`Self::pick_window_point`].
+    pub fn pick_window_data(
         &mut self,
         id: ChartId,
         canvas_position_px: [f32; 2],
@@ -410,7 +534,7 @@ impl Drop for WindowedRenderer<'_> {
 impl Renderer {
     /// The display scale and where chart `id`'s whole document lands on the
     /// surface, as [`Self::prepare_registered`] draws it
-    /// ([`Self::chart_display_config`]): the window picks' placement
+    /// ([`ChartRef::display_config`]): the window picks' placement
     /// (#469). `None` for an unknown chart.
     pub(super) fn window_pick_placement(&self, id: ChartId) -> Option<(f32, Rect)> {
         let (placed, _, scale) = self.chart_display_config(id).ok()?;
@@ -467,80 +591,66 @@ impl Renderer {
         Ok(value)
     }
 
-    /// Build base Cartesian resources and a surface from a window handle.
-    /// The returned [`WindowedRenderer`] retains the instance, adapter and GPU
-    /// handles, manages the surface and
-    /// expects `draw` to be called once per frame.
+    /// Build a renderer bound to a window surface. The returned
+    /// [`WindowedRenderer`] keeps the instance, adapter and GPU handles,
+    /// manages the surface and expects `draw` to be called once per frame.
     ///
     /// `target` can be anything convertible to `wgpu::SurfaceTarget`
     /// (`Arc<winit::Window>`, a raw-handle wrapper, a web canvas, …). The
     /// figgy crate does not depend on winit types itself. On wasm, drive this
-    /// from the host event loop (e.g. `wasm_bindgen_futures::spawn_local`).
+    /// from the host event loop (e.g. `wasm_bindgen_futures::spawn_local`);
+    /// native hosts without an executor call `for_window_blocking`.
     ///
-    /// In a browser this also awaits temporary JS render-pipeline warmup of
-    /// every resident render pipeline (use
-    /// [`Self::for_window_with_shader_set_async_observed`] to present a first frame
-    /// without that wait); those pipelines are discarded and do not populate the renderer's optional
-    /// caches. Native construction has no JS warmup. Both leave resident optional
-    /// caches lazy; use [`Self::prewarm_all`] or detached preparation explicitly.
-    pub async fn for_window_async<'w>(
-        target: impl Into<wgpu::SurfaceTarget<'w>>,
-        size: (u32, u32),
-        pool_capacity_bytes: u64,
-    ) -> Result<WindowedRenderer<'w>> {
-        let mut observer = |_| {};
-        Self::for_window_async_observed(target, size, pool_capacity_bytes, &mut observer).await
-    }
-
-    /// Build a standalone renderer as in [`Self::for_window_async`], reporting
-    /// timestamp-free startup stage boundaries to `observer`.
-    // Keep the Arc-based RendererDevice API identical across targets. wgpu's
-    // WebGPU handles are intentionally !Send/!Sync on the wasm main thread.
-    pub async fn for_window_async_observed<'w>(
-        target: impl Into<wgpu::SurfaceTarget<'w>>,
-        size: (u32, u32),
-        pool_capacity_bytes: u64,
-        observer: &mut dyn FnMut(InitEvent),
-    ) -> Result<WindowedRenderer<'w>> {
-        Self::for_window_prepared_async(
-            target,
-            size,
-            pool_capacity_bytes,
-            false,
-            ShaderSet::Basic,
-            observer,
-        )
-        .await
-    }
-
-    /// Return as soon as a first frame can be drawn (#299), starting on
-    /// `set`. In a browser this awaits no pipeline compile: the fullscreen
-    /// textured pipeline, which
-    /// every frame's decorations draw through, is created directly, and the
-    /// asynchronous compile of every resident render pipeline is started
-    /// without waiting for it. The calls are issued together and run while
-    /// the host already presents frames.
-    ///
-    /// Native initialization is the same as [`Self::for_window_async_observed`].
-    /// No preparation group is installed. Frame preparation creates the
-    /// pipelines a chart needs when it first draws them; a host that wants
-    /// them retained beforehand uses [`Self::begin_preparation`] or
-    /// [`Self::prewarm_all`].
+    /// `options` holds the column pool's initial size, the shader set the
+    /// renderer starts on, the adapter preference, when a browser renderer
+    /// returns ([`FirstFrame`]) and the startup observer. In a browser,
+    /// [`FirstFrame::AfterWarmup`] (the default) also awaits a temporary JS
+    /// render-pipeline warmup of every resident render pipeline; those
+    /// pipelines are discarded and do not populate the renderer's optional
+    /// caches. [`FirstFrame::Immediately`] returns as soon as a first frame
+    /// can be drawn (#299): the fullscreen textured pipeline every frame's
+    /// decorations draw through is created directly, and the asynchronous
+    /// compile of every resident render pipeline is started without waiting
+    /// for it. Native construction has no JS warmup, so both build the same
+    /// renderer there. Either leaves the optional caches lazy: frame
+    /// preparation creates the pipelines a chart needs when it first draws
+    /// them, and a host that wants them retained beforehand uses
+    /// [`Self::begin_preparation`] or [`Self::prewarm_all`].
     ///
     /// With [`ShaderSet::Full`] the renderer creates and warms the full
     /// modules only: a host whose charts use an axis break, a probability
     /// axis or polar coordinates does not compile the basic set first and
     /// discard it. A renderer built from a host device takes the set from
     /// its bundle instead ([`RendererDevice::with_shader_set`]).
-    pub async fn for_window_with_shader_set_async_observed<'w>(
+    // Keep the Arc-based RendererDevice API identical across targets. wgpu's
+    // WebGPU handles are intentionally !Send/!Sync on the wasm main thread.
+    pub async fn for_window<'w>(
         target: impl Into<wgpu::SurfaceTarget<'w>>,
         size: (u32, u32),
-        pool_capacity_bytes: u64,
-        set: ShaderSet,
-        observer: &mut dyn FnMut(InitEvent),
+        options: WindowOptions<'_>,
     ) -> Result<WindowedRenderer<'w>> {
-        Self::for_window_prepared_async(target, size, pool_capacity_bytes, true, set, observer)
-            .await
+        let WindowOptions {
+            column_pool_bytes,
+            shader_set,
+            power_preference,
+            first_frame,
+            observer,
+        } = options;
+        let mut noop = |_| {};
+        let observer: &mut dyn FnMut(InitEvent) = match observer {
+            Some(observer) => observer,
+            None => &mut noop,
+        };
+        Self::for_window_prepared_async(
+            target,
+            size,
+            column_pool_bytes,
+            matches!(first_frame, FirstFrame::Immediately),
+            shader_set,
+            power_preference,
+            observer,
+        )
+        .await
     }
 
     pub(super) async fn for_window_prepared_async<'w>(
@@ -549,18 +659,23 @@ impl Renderer {
         pool_capacity_bytes: u64,
         minimal: bool,
         set: ShaderSet,
+        power_preference: crate::PowerPreference,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<WindowedRenderer<'w>> {
         let (instance, surface) = window_surface(target, observer)?;
         started(observer, "window", "adapter");
-        let adapter = data_render::request_adapter_for_surface_async(&instance, &surface)
-            .await
-            .map_err(|_| FiggyError::AdapterUnavailable)?;
+        let adapter = data_render::request_adapter_for_surface_with(
+            &instance,
+            &surface,
+            power_preference.wgpu(),
+        )
+        .await
+        .map_err(|_| FiggyError::AdapterUnavailable)?;
         finished(observer, "window", "adapter");
         started(observer, "window", "device");
         // figgy requested this device, so the bundle records it as figgy's
         // own (#322).
-        let gpu = RendererDevice::request_async(&adapter).await?;
+        let gpu = RendererDevice::request(&adapter).await?;
         finished(observer, "window", "device");
         let target = window_target(&surface, &adapter, gpu, size, observer)?;
         #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
@@ -609,32 +724,41 @@ impl Renderer {
         self.compile_queue = queue.ok();
     }
 
-    /// [`Self::for_window_async`] on native, without an executor: wgpu
-    /// completes the adapter and device requests when they are made, and a
-    /// native device compiles each pipeline when it is created.
+    /// [`Self::for_window`] on native, without an executor: wgpu completes
+    /// the adapter and device requests when they are made, and a native
+    /// device compiles each pipeline when it is created. `options` is read
+    /// as [`Self::for_window`] reads it; [`FirstFrame`] has no native
+    /// counterpart.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn for_window_blocking<'w>(
         target: impl Into<wgpu::SurfaceTarget<'w>>,
         size: (u32, u32),
-        pool_capacity_bytes: u64,
+        options: WindowOptions<'_>,
     ) -> Result<WindowedRenderer<'w>> {
-        let mut observer = |_| {};
-        Self::for_window_blocking_observed(target, size, pool_capacity_bytes, &mut observer)
-    }
-
-    /// [`Self::for_window_async_observed`] on native, without an executor.
-    /// The browser-only minimal warmup has no native counterpart, so
-    /// [`Self::for_window_with_shader_set_async_observed`] builds the same renderer.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn for_window_blocking_observed<'w>(
-        target: impl Into<wgpu::SurfaceTarget<'w>>,
-        size: (u32, u32),
-        pool_capacity_bytes: u64,
-        observer: &mut dyn FnMut(InitEvent),
-    ) -> Result<WindowedRenderer<'w>> {
+        let WindowOptions {
+            column_pool_bytes,
+            shader_set,
+            power_preference,
+            first_frame: _,
+            observer,
+        } = options;
+        let mut noop = |_| {};
+        let observer: &mut dyn FnMut(InitEvent) = match observer {
+            Some(observer) => observer,
+            None => &mut noop,
+        };
         let (instance, surface) = window_surface(target, observer)?;
         started(observer, "window", "adapter");
-        let adapter = data_render::request_adapter_for_surface_blocking(&instance, &surface)?;
+        let adapter =
+            crate::gpu_readback::ready_now(data_render::request_adapter_for_surface_with(
+                &instance,
+                &surface,
+                power_preference.wgpu(),
+            ))
+            .ok_or(FiggyError::internal(
+                "a native wgpu adapter request completes at once",
+            ))?
+            .map_err(|_| FiggyError::AdapterUnavailable)?;
         finished(observer, "window", "adapter");
         started(observer, "window", "device");
         let (device, queue) = data_render::request_device_blocking(&adapter)?;
@@ -642,9 +766,9 @@ impl Renderer {
         finished(observer, "window", "device");
         let target = window_target(&surface, &adapter, gpu, size, observer)?;
         let inner = Renderer::try_new_with_sample_count_observed(
-            target.gpu,
+            target.gpu.with_shader_set(shader_set),
             target.surface_config.format,
-            pool_capacity_bytes,
+            column_pool_bytes,
             target.sample_count,
             observer,
         )?;

@@ -218,7 +218,7 @@ impl AnnotationMap {
     /// and to the edges and centres of the other text boxes and arrows,
     /// within `snap`'s reach ([`crate::HitMap::drag_snapped`]). `snap`
     /// keeps the guides of the move, in this map's frame, for
-    /// [`crate::Renderer::refresh_annotations_with_guides`].
+    /// [`crate::Renderer::refresh_annotations`] ([`crate::AnnotationRefresh::with_guides`]).
     pub fn drag_snapped(
         &self,
         layer: &mut AnnotationLayer,

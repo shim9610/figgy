@@ -424,7 +424,7 @@ impl Renderer {
     /// nothing: a renderer never goes back. To start on the full set
     /// without creating the basic modules at all, build the renderer with it
     /// ([`RendererDevice::with_shader_set`],
-    /// [`Self::for_window_with_shader_set_async_observed`]).
+    /// [`Self::for_window`] with [`WindowOptions::with_shader_set`]).
     pub fn require_shader_set(&mut self, set: ShaderSet) {
         self.admit_full_shaders(set == ShaderSet::Full);
     }
@@ -433,7 +433,7 @@ impl Renderer {
     /// as `set_chart_state` does when it stores a config: the full set for
     /// an axis break, a probability axis or polar coordinates on any layer,
     /// nothing otherwise. A host that installs a chart through
-    /// [`Self::begin_replace_chart_sources`] calls it with the candidate
+    /// [`ChartMut::begin_replace_sources`] calls it with the candidate
     /// config first, so the pipelines are compiled for it from the start.
     pub fn require_shaders_for(&mut self, config: &Config) {
         self.admit_full_shaders(config_needs_full_shaders(config));

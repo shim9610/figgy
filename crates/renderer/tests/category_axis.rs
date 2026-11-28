@@ -258,7 +258,8 @@ fn a_categorical_chart_exports_like_its_numeric_twin() {
 #[test]
 fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
     let mut r = Renderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm, 16 << 20).unwrap();
-    r.enable_gpu_picking().expect("GPU picking");
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     let (cfg, series) = data_chart(&mut r);
     let da = cfg.data_area().unwrap();
     let plot = RectF::from_rect(&da);
@@ -284,7 +285,9 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
         );
         let picked = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )

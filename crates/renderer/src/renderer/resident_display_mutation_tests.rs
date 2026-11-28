@@ -743,7 +743,7 @@ impl Panel {
         let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
         let rect = config.chart_area.0;
         let view = r
-            .create_chart_view(&Chart::new(config.clone()), rect)
+            .create_chart_view(&Chart::new(config.clone()), rect, crate::ViewOptions::new())
             .unwrap();
         let mut panel = Self {
             r,
@@ -771,7 +771,12 @@ impl Panel {
     fn refresh(&mut self) {
         let config = self.r.chart_config(self.id).unwrap().clone();
         self.r
-            .refresh_axis(&mut self.view, &Chart::new(config), self.rect)
+            .refresh_axis(
+                &mut self.view,
+                &Chart::new(config),
+                self.rect,
+                crate::AxisRefresh::new(),
+            )
             .unwrap();
     }
 
@@ -815,7 +820,12 @@ impl Panel {
         let config = self.r.chart_config(self.id).unwrap().clone();
         if self
             .r
-            .refresh_axis(&mut self.view, &Chart::new(config), self.rect)
+            .refresh_axis(
+                &mut self.view,
+                &Chart::new(config),
+                self.rect,
+                crate::AxisRefresh::new(),
+            )
             .is_err()
         {
             return Outcome::Rejected;
@@ -951,7 +961,11 @@ fn a_shared_or_copied_category_list_keeps_the_bodies_and_the_frame() {
         let (placed, rect, display_scale) = r.chart_display_config(id).unwrap();
         let placed = placed.into_owned();
         let mut view = r
-            .create_chart_view_at(&Chart::new(placed), rect, display_scale)
+            .create_chart_view(
+                &Chart::new(placed),
+                rect,
+                crate::ViewOptions::new().with_display_scale(display_scale),
+            )
             .unwrap();
         let frame = prepare(&mut r, id, &mut view);
         let first = try_paint(&r, &frame, 1, surface).unwrap();

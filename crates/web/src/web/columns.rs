@@ -702,8 +702,14 @@ impl FiggyChart {
         // The general chart's legend follows its cascade whether or not it
         // is shown, so it is current when a monotonic chart ends.
         let general = legend_after_removal(
-            self.renderer.chart_config(self.chart_id).map_err(js_err)?,
-            self.renderer.chart_series(self.chart_id).map_err(js_err)?,
+            self.renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.config())
+                .map_err(js_err)?,
+            self.renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.series())
+                .map_err(js_err)?,
             id,
             self.legend_auto_managed,
         )?;
@@ -712,10 +718,17 @@ impl FiggyChart {
         // series that read the column with the column.
         let mut shown = None;
         if let Some(monotonic) = self.monotonic {
-            let previous = self.renderer.monotonic_config(monotonic).map_err(js_err)?;
+            let previous = self
+                .renderer
+                .monotonic_chart_ref(monotonic)
+                .map(|chart| chart.config())
+                .map_err(js_err)?;
             if let Some(next) = legend_after_removal(
                 previous,
-                self.renderer.monotonic_series(monotonic).map_err(js_err)?,
+                self.renderer
+                    .monotonic_chart_ref(monotonic)
+                    .map(|chart| chart.series())
+                    .map_err(js_err)?,
                 id,
                 self.legend_auto_managed,
             )? {
@@ -727,10 +740,10 @@ impl FiggyChart {
 
         let removed = match general {
             None => self.renderer.remove_column(id),
-            Some(next_config) => {
-                self.renderer
-                    .remove_column_with_chart_config(id, self.chart_id, next_config)
-            }
+            Some(next_config) => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.remove_column_with_config(id, next_config)),
         };
         let removed_from_renderer = match removed {
             Ok(removed) => removed,
@@ -812,21 +825,23 @@ impl FiggyChart {
         } = declarations;
         let guard = self
             .renderer
-            .begin_replace_chart_columns(
-                self.chart_id,
-                [
-                    (DEMO_COLUMN_IDS[0], &demo_x as &dyn ColumnSource),
-                    (DEMO_COLUMN_IDS[1], &demo_sin),
-                    (DEMO_COLUMN_IDS[2], &demo_t),
-                    (DEMO_COLUMN_IDS[3], &demo_rc),
-                ],
-                move |pool| {
-                    let mut chart = Chart::new(config);
-                    chart.auto_fit_x(pool, "demo_x", 0.02)?;
-                    chart.auto_fit_y(pool, "demo_sin", 0.10)?;
-                    Ok((chart.config().clone(), series))
-                },
-            )
+            .chart_mut(self.chart_id)
+            .and_then(|chart| {
+                chart.begin_replace_columns(
+                    [
+                        (DEMO_COLUMN_IDS[0], &demo_x as &dyn ColumnSource),
+                        (DEMO_COLUMN_IDS[1], &demo_sin),
+                        (DEMO_COLUMN_IDS[2], &demo_t),
+                        (DEMO_COLUMN_IDS[3], &demo_rc),
+                    ],
+                    move |pool| {
+                        let mut chart = Chart::new(config);
+                        chart.auto_fit_x(pool, "demo_x", 0.02)?;
+                        chart.auto_fit_y(pool, "demo_sin", 0.10)?;
+                        Ok((chart.config().clone(), series))
+                    },
+                )
+            })
             .map_err(js_err)?;
 
         #[cfg(test)]
@@ -1219,7 +1234,7 @@ impl FiggyChart {
                     .preflight_chart_styles(&series)
                     .map_err(|error| state_error(js_err(error)))?;
                 // The shader set the state needs is admitted first, as
-                // `set_chart_state` does (#299).
+                // `ChartMut::set_state` does (#299).
                 self.renderer.require_shaders_for(&config);
                 Some((config, series))
             }
@@ -1229,7 +1244,8 @@ impl FiggyChart {
             None => false,
         };
         self.renderer
-            .commit_column_uploads(self.chart_id, uploads, state)
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.commit_column_uploads(uploads, state))
             .map_err(|error| match error {
                 renderer::FiggyError::InvalidConfig { .. }
                 | renderer::FiggyError::InvalidSeriesConfig { .. }

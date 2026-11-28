@@ -1860,7 +1860,11 @@ fn frame_values(
 ) -> (Vec<u8>, usize) {
     let c = r.chart_config(id).unwrap().clone();
     let mut view = r
-        .create_chart_view(&Chart::new(c.clone()), c.chart_area.0)
+        .create_chart_view(
+            &Chart::new(c.clone()),
+            c.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     if resident {
         let prepared = r

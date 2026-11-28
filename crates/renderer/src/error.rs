@@ -140,6 +140,14 @@ pub enum FiggyError {
         id: crate::renderer::ChartId,
     },
 
+    /// A pick that reads the drawn ink came before the chart's first
+    /// on-screen prepare (#498): the ink masks it reads are drawn by
+    /// [`crate::Renderer::prepare_registered`] (and the windowed draws), so
+    /// the host prepares or draws the chart once, then picks.
+    NotPrepared {
+        id: crate::renderer::ChartId,
+    },
+
     /// A checked identity/revision issuer has no successor.
     CounterExhausted {
         counter: &'static str,
@@ -323,6 +331,10 @@ impl std::fmt::Display for FiggyError {
                 write!(f, "column id is reserved for renderer maintenance: {id}")
             }
             Self::UnknownChart { id } => write!(f, "unknown chart id: {id:?}"),
+            Self::NotPrepared { id } => write!(
+                f,
+                "chart {id:?} has not been prepared on screen yet: prepare or draw it before picking"
+            ),
             Self::CounterExhausted { counter } => {
                 write!(f, "renderer counter exhausted: {counter}")
             }
