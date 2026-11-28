@@ -611,7 +611,7 @@ contract above.
   samples never enter the column pool through `ColumnSource`.
 - Reduction: the CPU reduces the visible window to an M4 envelope per pixel
   column, the first, lowest, highest and last sample
-  (`model::monotonic::MonotonicEnvelope`, `crates/model/src/monotonic/`).
+  (`model::internal::monotonic::MonotonicEnvelope`, `crates/model/src/monotonic/`).
   The envelope also keeps a fixed margin of 64 pixel columns beyond each
   edge of the plot (`MARGIN_PX`), so strokes up to about 120 device pixels
   wide draw their edges as a full draw does; a stroke width stays a style
@@ -1133,7 +1133,7 @@ annotation_selection_dirty = false;
   구현. 값, `start`, `interval`을 담는다)를 그 소스를 읽는 호출마다 빌려준다. 어떤 호출도 소스를
   보관하지 않으며, 샘플은 `ColumnSource`로 컬럼 풀에 들어가지 않는다.
 - 축소: CPU가 보이는 구간을 픽셀 열마다 M4 엔벌로프(첫 샘플, 가장 낮은 샘플, 가장 높은 샘플,
-  마지막 샘플)로 줄인다(`model::monotonic::MonotonicEnvelope`, `crates/model/src/monotonic/`).
+  마지막 샘플)로 줄인다(`model::internal::monotonic::MonotonicEnvelope`, `crates/model/src/monotonic/`).
   엔벌로프는 플롯 양쪽 바깥으로 64픽셀 열의 고정 여백(`MARGIN_PX`)도 함께 두므로, 장치 픽셀로
   약 120픽셀 굵기까지의 선은 전체를 그릴 때와 같은 가장자리를 그리고 선 굵기 변경은 스타일
   편집으로 남는다. 엔벌로프 크기는 플롯 너비와 채널 수로 정해지며 샘플 수와 무관하다. 렌더러는

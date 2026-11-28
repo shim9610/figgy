@@ -9,6 +9,16 @@ pub mod chrome;
 /// subplots, line offsets).
 pub mod expand;
 pub mod fields;
+/// The monotonic chart's CPU cache (#271): the M4 envelope, its pixel grid
+/// and the mapping it is built for. Reached only through the renderer's
+/// `MonotonicChartId` handle (rule M4).
+pub mod monotonic {
+    pub use crate::monotonic::config::same_mapping;
+    pub use crate::monotonic::envelope::{MonotonicEnvelope, MonotonicView};
+    pub use crate::monotonic::grid::{MonotonicGrid, VisibleSlice};
+    pub use crate::monotonic::mapping::MonotonicMapping;
+    pub use crate::monotonic::reduce::{CELL_POINTS, EnvelopeCell};
+}
 pub mod sink;
 pub mod validate;
 

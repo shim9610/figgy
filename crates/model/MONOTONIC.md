@@ -481,7 +481,7 @@ with a `MonotonicError`:
 | `SlidePastKept` | A slide would show samples that were counted but not kept; make a full call. |
 | `CountOverflow` | The group's sample count would overflow `usize`. |
 | `OutOfMemory` | The envelope's memory could not be allocated. |
-| `SourceRequired { change }` | `MonotonicEnvelope::check_mapping` found another mapping (core API only). |
+| `SourceRequired { change }` | `MonotonicEnvelope::check_mapping` found another mapping (the renderer's core). |
 
 The chart's own refusals follow. Those named by a `RuleKind` carry it in
 the error's `kind` field.
@@ -516,10 +516,15 @@ the error's `kind` field.
 - **No streaming.**
 - **No count limits** (M7).
 
-## Using the core directly
+## The core
 
-`MonotonicEnvelope` is the reduction on its own, for a host that draws the
-envelope itself. It works without the renderer.
+`MonotonicEnvelope` is the reduction on its own: the renderer's CPU cache
+behind a monotonic chart. It lives in the hidden
+`figgy_model::internal::monotonic` module with `MonotonicMapping`,
+`MonotonicGrid`, `VisibleSlice`, `MonotonicView`, `EnvelopeCell`,
+`CELL_POINTS` and `same_mapping` (#496). A host reaches it only through the
+`MonotonicChartId` handle (rule M4); the module carries no compatibility
+promise. The rest of this section describes how the renderer uses it.
 
 - `MonotonicEnvelope::empty()` makes one. `set_monotonic(&source,
   &mapping)` is the full call, and `append_monotonic(&new,
@@ -867,7 +872,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 | `SlidePastKept` | 세기만 하고 남기지 않은 샘플이 밀어내기로 화면에 들어온다. 전체 호출을 해야 한다. |
 | `CountOverflow` | 묶음의 샘플 수가 `usize`를 넘친다. |
 | `OutOfMemory` | 엔벌로프 메모리를 할당하지 못했다. |
-| `SourceRequired { change }` | `MonotonicEnvelope::check_mapping`이 다른 매핑을 발견했다(코어 API 전용). |
+| `SourceRequired { change }` | `MonotonicEnvelope::check_mapping`이 다른 매핑을 발견했다(렌더러 코어). |
 
 차트가 직접 거부하는 경우는 다음과 같다. `RuleKind`로 적은 오류는 오류의 `kind` 필드에 그 값이
 들어 있다.
@@ -900,10 +905,13 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **스트리밍은 지원하지 않는다.**
 - **개수 제한은 없다**(M7).
 
-### 코어 직접 쓰기
+### 코어
 
-`MonotonicEnvelope`는 축약만 따로 떼어 낸 타입이다. 엔벌로프를 직접 그리는 호스트가 렌더러 없이
-쓸 수 있다.
+`MonotonicEnvelope`는 축약만 따로 떼어 낸 타입으로, 모노토닉 차트 뒤에 있는 렌더러의 CPU 캐시다.
+`MonotonicMapping`, `MonotonicGrid`, `VisibleSlice`, `MonotonicView`, `EnvelopeCell`, `CELL_POINTS`,
+`same_mapping`과 함께 숨겨진 `figgy_model::internal::monotonic` 모듈에 있다(#496). 호스트는
+`MonotonicChartId` 핸들로만 닿는다(규칙 M4). 이 모듈은 호환성을 약속하지 않으며, 아래 설명은 렌더러가
+쓰는 방식이다.
 
 - `MonotonicEnvelope::empty()`로 만든다. `set_monotonic(&source, &mapping)`이 전체 호출이고
   `append_monotonic(&new, MonotonicAppend { sliding })`이 덧붙이기이며, 동작은 위와 같다. 둘 다

@@ -32,9 +32,10 @@ use std::sync::Arc;
 use super::*;
 use crate::data::ColumnPairWriter;
 use crate::monotonic::{
-    CELL_POINTS, EnvelopeCell, MappingChange, MonotonicAppend, MonotonicEnvelope, MonotonicError,
-    MonotonicMapping, MonotonicSource, MonotonicSourceRef, MonotonicUpdate,
+    MappingChange, MonotonicAppend, MonotonicError, MonotonicSource, MonotonicSourceRef,
+    MonotonicUpdate,
 };
+use model::internal::monotonic::{CELL_POINTS, EnvelopeCell, MonotonicEnvelope, MonotonicMapping};
 
 mod export;
 mod plan;

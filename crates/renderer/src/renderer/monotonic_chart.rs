@@ -168,7 +168,7 @@ impl MonotonicChart<'_> {
 
     /// Edits the document through a [`MonotonicConfig`]: everything but the
     /// x-to-pixel mapping (#271). The edit applies when it keeps the mapping
-    /// ([`crate::monotonic::same_mapping`]); otherwise it is refused with
+    /// ([`model::internal::monotonic::same_mapping`]); otherwise it is refused with
     /// `RuleKind::MonotonicMappingEdit` and changes nothing.
     pub fn edit_config<R>(
         &mut self,
@@ -185,7 +185,7 @@ impl MonotonicChart<'_> {
         let current = self.renderer.chart_config(self.id)?;
         let mut config = current.clone();
         let value = edit(&mut MonotonicConfig::new(&mut config));
-        if !crate::monotonic::same_mapping(current, &config) {
+        if !model::internal::monotonic::same_mapping(current, &config) {
             return Err(FiggyError::InvalidConfig {
                 field: "config",
                 kind: crate::RuleKind::MonotonicMappingEdit,
