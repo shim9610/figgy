@@ -130,6 +130,7 @@ impl Renderer {
     /// pool layout change, replacement of any captured column allocation, or
     /// another transform/axis write to a captured `ChartView`.
     pub fn prepare(&mut self, items: &mut [ChartDrawItem<'_>]) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let result = self.prepare_items_unreported(items);
         self.reported(result)
     }
@@ -274,6 +275,7 @@ impl Renderer {
         &mut self,
         items: &mut [RegisteredChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let result = self.prepare_registered_items_unreported(items);
         self.reported(result)
     }

@@ -2,6 +2,54 @@
 
 use super::*;
 
+/// Prepares of one open frame that may hold retired resources before the
+/// debug check reports a frame that is never ended (#494). Not a limit: a
+/// frame may prepare any number of panels, and release builds check nothing.
+/// It only catches a guard kept open across frames, whose retired
+/// resources would otherwise grow without bound. One frame of a host
+/// preparing each panel on its own stays far below it.
+pub(in crate::renderer) const FRAME_HELD_PREPARES: u32 = 4096;
+
+/// Whether a [`FrameGuard`] holds a frame open, and how many of its
+/// prepares found retired resources waiting.
+#[derive(Debug, Default, Clone, Copy)]
+pub(in crate::renderer) struct FrameState {
+    pub(in crate::renderer) open: bool,
+    pub(in crate::renderer) held_prepares: u32,
+}
+
+/// A frame opened by [`Renderer::begin_frame`]. It derefs to the renderer for
+/// `prepare*` and `paint_prepared`, and ends the frame
+/// ([`Renderer::end_gpu_frame`]) when dropped, so drop it after the frame's
+/// command buffers are submitted.
+#[must_use = "dropping the guard ends the frame at once; keep it until the frame is submitted"]
+pub struct FrameGuard<'r> {
+    renderer: &'r mut Renderer,
+    /// False for a guard opened inside an open frame: the outer guard ends it.
+    opened: bool,
+}
+
+impl std::ops::Deref for FrameGuard<'_> {
+    type Target = Renderer;
+    fn deref(&self) -> &Renderer {
+        self.renderer
+    }
+}
+
+impl std::ops::DerefMut for FrameGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Renderer {
+        self.renderer
+    }
+}
+
+impl Drop for FrameGuard<'_> {
+    fn drop(&mut self) {
+        if self.opened {
+            self.renderer.end_gpu_frame();
+        }
+    }
+}
+
 pub(in crate::renderer) struct MsaaTarget {
     /// Charged to the ledger for as long as this target lives; the sample
     /// count multiplies the bytes, which is why it is worth its own row.
@@ -149,10 +197,77 @@ impl Renderer {
     /// buffer recorded before retired owners were released. Snapshot those
     /// bytes now, but keep counting them until the queue reports completion.
     ///
-    /// Split prepare/paint hosts call this once, after submitting all panels in
-    /// the frame. Calling it from `prepare` would be too early because a host
-    /// may still hold an unsubmitted command buffer. Idempotent.
+    /// Closes a frame opened by [`Self::begin_frame`]; dropping the
+    /// [`FrameGuard`] calls this. It is no longer required to avoid a leak:
+    /// a `prepare*` outside a frame retires what an earlier frame left
+    /// (#494). Calling it from inside a frame, before the host submitted
+    /// the commands recorded in it, would be too early. Idempotent: a second
+    /// call with nothing retired since registers nothing.
     pub fn end_gpu_frame(&mut self) {
+        self.frame = FrameState::default();
+        self.retire_frame_batch();
+    }
+
+    /// Open a frame: the [`FrameGuard`] it returns derefs to the renderer for
+    /// `prepare*` and `paint_prepared`, and ends the frame
+    /// ([`Self::end_gpu_frame`]) when dropped.
+    ///
+    /// Opening the frame retires what earlier frames left: the host submits
+    /// or discards a frame's commands before it opens the next. Inside the
+    /// frame, `prepare*` retires nothing, so commands the host recorded from
+    /// one panel's token stay valid while it prepares the next. Drop the guard
+    /// after the frame's command buffers are submitted (or discarded):
+    ///
+    /// ```ignore
+    /// let mut frame = renderer.begin_frame();
+    /// let prepared = frame.prepare(&mut items)?;
+    /// // record `frame.paint_prepared(&mut pass, size, &prepared)`, then
+    /// queue.submit(…);
+    /// drop(frame); // or let it go out of scope
+    /// ```
+    ///
+    /// A guard dropped without a submit is harmless: the work submitted
+    /// before the boundary completes, the retired resources are destroyed
+    /// after it, and no recorded command refers to them once the host
+    /// discarded its commands. A guard opened inside an open frame (through
+    /// the outer guard) ends nothing; the outer guard ends the frame.
+    pub fn begin_frame(&mut self) -> FrameGuard<'_> {
+        let opened = !self.frame.open;
+        if opened {
+            self.retire_frame_batch();
+            self.frame = FrameState {
+                open: true,
+                held_prepares: 0,
+            };
+        }
+        FrameGuard {
+            renderer: self,
+            opened,
+        }
+    }
+
+    /// The frame step every public `prepare*` takes first (#494). Outside a
+    /// frame each call starts one: it retires the batch earlier frames left,
+    /// before this call retires anything, so a host that never ends a frame
+    /// keeps at most one frame of retired resources. Inside a frame it
+    /// retires nothing and counts the prepares that hold retired resources.
+    pub(in crate::renderer) fn frame_prepare(&mut self) {
+        if !self.frame.open {
+            self.retire_frame_batch();
+            return;
+        }
+        if self.gpu_ledger.has_pending_retirement() {
+            self.frame.held_prepares = self.frame.held_prepares.saturating_add(1);
+            debug_assert!(
+                self.frame.held_prepares <= FRAME_HELD_PREPARES,
+                "figgy: retired GPU resources were held across more than \
+                 {FRAME_HELD_PREPARES} prepares of one frame; drop the FrameGuard \
+                 (or call end_gpu_frame) after each frame's submit"
+            );
+        }
+    }
+
+    fn retire_frame_batch(&mut self) {
         // Cached bodies whose view and tokens are gone retire with this
         // frame's batch instead of waiting for the next prepare.
         self.resident_displays

@@ -228,6 +228,7 @@ impl Renderer {
             surface_format,
             gpu_ledger,
             auto_resident_working_set_limit: None,
+            frame: FrameState::default(),
         })
     }
 
@@ -409,6 +410,7 @@ impl Renderer {
             surface_format,
             gpu_ledger,
             auto_resident_working_set_limit: None,
+            frame: FrameState::default(),
         })
     }
 }
