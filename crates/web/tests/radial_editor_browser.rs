@@ -773,14 +773,14 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
         assert_eq!(skipped["drawn"], false);
         assert_eq!(skipped["reason"], "NoValueAxis");
         assert!(skipped.get("canvas").is_none(), "{skipped}");
-        let index = chart.add_annotation(support::js_text(&line)).unwrap();
+        let index: String = chart.add_annotation(support::js_text(&line)).unwrap();
         chart.frame().unwrap();
         let warnings = json(&support::text_of(&chart.annotation_warnings().unwrap()));
         let warning = warnings
             .as_array()
             .unwrap()
             .iter()
-            .find(|w| w["index"] == index)
+            .find(|w| w["id"] == index.as_str())
             .unwrap_or_else(|| panic!("{warnings}"));
         assert_eq!(warning["reason"], skipped["reason"], "{warnings}");
         chart.remove_annotation(&index).unwrap();

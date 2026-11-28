@@ -155,15 +155,17 @@ pub(crate) fn vertex_handle_index(name: &str) -> Option<usize> {
     name.strip_prefix('v')?.parse().ok()
 }
 
-/// `RenderWarning::AnnotationSkipped` entries as `[{index, reason}]`.
+/// `RenderWarning::AnnotationSkipped` entries as `[{id, index, reason}]`.
 pub(crate) fn annotation_warnings_json(
     warnings: &[renderer::RenderWarning],
+    items: &[renderer::Annotation],
 ) -> Result<JsValue, JsValue> {
     let values = warnings
         .iter()
         .filter_map(|w| match w {
             renderer::RenderWarning::AnnotationSkipped { index, reason } => {
-                Some(serde_json::json!({ "index": index, "reason": format!("{reason:?}") }))
+                let id = items.get(*index).map(|item| item.id.as_str());
+                Some(serde_json::json!({ "id": id, "index": index, "reason": format!("{reason:?}") }))
             }
             _ => None,
         })
@@ -1170,13 +1172,16 @@ impl FiggyChart {
         to_js(&anchor)
     }
 
-    /// Annotations the current raster skipped, as `[{index, reason}]`
+    /// Annotations the current raster skipped, as `[{id, index, reason}]`
     /// with `reason` one of `NonFinite`, `NoValueAxis`, `OutOfRange`,
     /// `EmptyText`.
     ///
     #[wasm_bindgen(js_name = annotationWarnings, unchecked_return_type = "FiggyAnnotationWarning[]")]
     pub fn annotation_warnings(&self) -> Result<JsValue, JsValue> {
-        annotation_warnings_json(self.view.render_warnings())
+        annotation_warnings_json(
+            self.view.render_warnings(),
+            &self.chart_config()?.annotations.items,
+        )
     }
 
     /// Renderer-measured decoration bounds in physical canvas pixels.

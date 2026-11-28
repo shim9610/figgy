@@ -939,7 +939,10 @@ impl FiggyRadialChart {
     /// Annotations the current frame skipped, as `[{ index, reason }]`.
     #[wasm_bindgen(js_name = annotationWarnings, unchecked_return_type = "FiggyAnnotationWarning[]")]
     pub fn annotation_warnings(&self) -> Result<JsValue, JsValue> {
-        crate::annotation_warnings_json(self.annotations.render_warnings())
+        crate::annotation_warnings_json(
+            self.annotations.render_warnings(),
+            &self.chart.annotations.items,
+        )
     }
     /// Where an annotation that is not part of the document yet would be
     /// drawn (#334), with the contract of `FiggyChart.annotationPreview`:

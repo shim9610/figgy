@@ -228,6 +228,9 @@ export interface FiggyRenderWarning {
 
 /** An annotation the current frame skipped. */
 export interface FiggyAnnotationWarning {
+    /** The skipped item's id, as the annotation calls take it. */
+    id: string | null;
+    /** Its position in `config.annotations.items`. */
     index: number;
     reason: "NonFinite" | "NoValueAxis" | "OutOfRange" | "EmptyText" | string;
 }

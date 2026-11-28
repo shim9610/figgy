@@ -1709,7 +1709,7 @@ vertex name), `addAnnotation(item)` (returns the new item's id),
 `removeAnnotation(id)`, `setAnnotationsVisible(bool)`,
 `pointerToAnchor(x, y, "Data" | "Ratio")` (the `Anchor` at a point, or `null`
 when the point has no such position, for example a `Data` anchor on a chart
-without value axes) and `annotationWarnings()` (`[{index, reason}]` for items
+without value axes) and `annotationWarnings()` (`[{id, index, reason}]` for items
 the raster skipped). Items are `Annotation` objects, the shape of the config
 document (see the
 [JSON schema](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md)).
