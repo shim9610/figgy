@@ -737,6 +737,41 @@ pub(crate) fn feynman_fit_extents(item: &SeriesConfig) -> Result<Option<(FitExte
     )))
 }
 
+/// The y extent an energy-level series fits (#203, #500): the energies of
+/// the levels it draws (the records of its own or of its `source` among
+/// `series`, in its view, in a column on its panel's categorical
+/// `bottom_x`). A display parameter read from the SSOT, like
+/// [`feynman_fit_extents`]. Ionization limits are lines across the plot,
+/// as reference lines are, and do not widen the fit, so an inset over a
+/// multiplet fits its components; the categorical x axis is not fitted.
+/// `None` for any other series, and for one that draws no level.
+pub(crate) fn energy_level_fit_extent(
+    config: &Config,
+    item: &SeriesConfig,
+    series: &[SeriesConfig],
+) -> Option<FitExtent> {
+    let levels = item.render_type.energy_levels()?;
+    let records = crate::renderer::energy_level_records(levels, series)?;
+    let panel = match config.layer_of_series(&item.series_id) {
+        LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => config
+            .subplots
+            .get(index)
+            .map_or(config, |subplot| &subplot.config),
+        _ => config,
+    };
+    let categories = panel.bottom_x.categories.as_deref().unwrap_or(&[]);
+    let mut extent = FitExtent::EMPTY;
+    for level in &records.levels {
+        if level.energy.is_finite()
+            && level.role.drawn_in(levels.show)
+            && categories.iter().any(|c| c.id == level.column)
+        {
+            extent.union(&FitExtent::point(level.energy));
+        }
+    }
+    (extent != FitExtent::EMPTY).then_some(extent)
+}
+
 /// A single figgy chart panel: a `Config`, the decoration selection its
 /// raster highlights, and dirty-flag tracking.
 pub struct Chart {
@@ -1608,7 +1643,7 @@ impl Chart {
             let (fit_x, fit_y) = (fit_x && axes.x, fit_y && axes.y);
             // A DataLess series reads no column (#203, #234). A Feynman
             // diagram fits its vertices' positions; an energy-level series
-            // moves no axis.
+            // fits its value axis to its drawn energies (#500).
             if cfg.is_dataless() {
                 if let Some((own_x, own_y)) = feynman_fit_extents(cfg)? {
                     if fit_x {
@@ -1617,6 +1652,9 @@ impl Chart {
                     if fit_y {
                         y.union(&own_y);
                     }
+                }
+                if fit_y && let Some(own_y) = energy_level_fit_extent(&self.config, cfg, series) {
+                    y.union(&own_y);
                 }
                 continue;
             }
@@ -1754,15 +1792,18 @@ impl Chart {
     /// [`Self::auto_fit_layer_union`]: what `Renderer::fit_ranges` runs
     /// (#297). The fit is made on a copy of the configuration (SSOT
     /// configuration only, rule 2), so a refused fit leaves the chart as it
-    /// was, and a fit that moves nothing leaves its dirty flags alone.
+    /// was, and a fit that moves nothing leaves its dirty flags alone. A
+    /// series `include` refuses reads nothing.
     pub(crate) fn auto_fit_every_layer(
         &mut self,
         pool: &ColumnPool,
         series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
     ) -> Result<()> {
-        let fitted = Self::fitted_every_layer(&self.config, pool, series, padding_ratio, stacks)?;
+        let fitted =
+            Self::fitted_every_layer(&self.config, pool, series, include, padding_ratio, stacks)?;
         if fitted != self.config {
             self.with_axis_range_change(|config| *config = fitted);
         }
@@ -1776,11 +1817,12 @@ impl Chart {
     /// `Renderer::fit_y_axes_config` (#312) share. The fit works on a copy
     /// of the configuration (SSOT configuration only, rule 2) and reads the
     /// columns' cached statistics only, and `stacks` for a stacked
-    /// category-bar group (#466).
+    /// category-bar group (#466). A series `include` refuses reads nothing.
     pub(crate) fn fitted_every_layer(
         config: &Config,
         pool: &ColumnPool,
         series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
     ) -> Result<Config> {
@@ -1790,7 +1832,7 @@ impl Chart {
                 pool,
                 layer,
                 series,
-                |_| true,
+                include,
                 FitAxes::ALL,
                 padding_ratio,
                 stacks,
