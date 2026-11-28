@@ -77,7 +77,7 @@ async fn an_energy_level_label_reports_its_row_for_every_part() {
     assert_eq!(row["index"], 1);
     assert_eq!(row["id"], "b");
     assert_eq!(row["text"], "excited");
-    assert_eq!(row["offset"], serde_json::json!([4.0, -2.0]));
+    assert_eq!(row["offset"], serde_json::json!([4, -2]));
 
     // Transition, limit and band labels use their own lists.
     for (part, id, text) in [

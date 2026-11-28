@@ -550,7 +550,7 @@ async fn a_failed_document_replace_leaves_a_shown_monotonic_document_as_it_was()
             chart.get_config_json().unwrap(),
             chart.get_series_json().unwrap(),
             column_ids(chart),
-            chart.monotonic_groups().unwrap(),
+            support::text_of(&chart.monotonic_groups().unwrap()),
         )
     };
     let before = state(&chart);

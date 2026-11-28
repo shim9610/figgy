@@ -462,7 +462,7 @@ async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
         assert!(min > -5.0 && max < 30.0, "{name}: {min}..{max}");
         // Compared as the model reads them: a value that went through
         // JavaScript writes `12` where serde writes `12.0`.
-        let read = |value: &serde_json::Value| -> renderer::AxisBreaks {
+        let read = |value: &serde_json::Value| -> renderer::config::AxisBreaks {
             serde_json::from_value(value.clone()).unwrap()
         };
         assert_eq!(

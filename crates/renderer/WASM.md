@@ -375,7 +375,7 @@ pub async fn export_png(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsV
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     Ok(js_sys::Uint8Array::from(bytes.as_slice()))
 }
-// JS: const png = await chart.export_png(2.0);
+// JS: const png = await chart.exportPng(2.0);
 // 필요할 때 host가 new Blob([png], { type: "image/png" })로 변환한다.
 ```
 

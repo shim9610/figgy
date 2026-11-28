@@ -4,10 +4,10 @@
 // this file; `figgy-chart.d.ts` imports it.
 //
 // Hand-written and kept in step with the serde types of `figgy-model` and
-// the results of the web wrapper by `tests/typescript_types.rs`, which
-// type-checks real outputs (the default config, the released documents,
-// the series of every family) against these declarations
-// (`tests/types/`).
+// the results of the web wrapper: `src/typescript_samples.rs` writes real
+// outputs (the default config, the released documents, the series of every
+// family) to `tests/types/samples.ts`, and `tests/typescript.test.mjs`
+// type-checks them against these declarations with `tsc --strict`.
 //
 // Document JSON keeps the field names of the Rust model (snake_case), as
 // `SCHEMA.md` documents them. Option objects a method takes (`{ fontSize }`,

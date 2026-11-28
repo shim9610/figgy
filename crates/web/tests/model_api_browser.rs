@@ -55,8 +55,8 @@ fn the_default_config_is_valid_and_already_normalized() {
         serde_json::json!({ "valid": true, "errors": [] })
     );
     assert_eq!(
-        normalize_config(support::js_text(&support::text_of(&text))).unwrap(),
-        text
+        support::text_of(&normalize_config(support::js_text(&support::text_of(&text))).unwrap()),
+        support::text_of(&text)
     );
 }
 
@@ -103,7 +103,7 @@ fn validate_config_returns_the_refused_field_without_throwing() {
     let report = json(&support::text_of(
         &validate_config(
             support::js_text(&support::text_of(&config)),
-            Some("{}".into()),
+            Some(support::js_text("{}")),
         )
         .unwrap(),
     ));
@@ -117,7 +117,8 @@ fn normalize_config_keeps_every_bit_and_throws_on_bad_json() {
     config.left_y.max = 2.0_f64.sqrt();
     let pretty = serde_json::to_string_pretty(&config).unwrap();
     let normalized = normalize_config(support::js_text(&pretty)).unwrap();
-    assert_eq!(normalized, serde_json::to_string(&config).unwrap());
+    let normalized_config: Config = serde_json::from_str(&support::text_of(&normalized)).unwrap();
+    assert_eq!(normalized_config, config);
     let back: Config = serde_json::from_str(&support::text_of(&normalized)).unwrap();
     assert_eq!(back.left_y.min.to_bits(), (0.1_f64 + 0.2).to_bits());
     assert_eq!(back.left_y.max.to_bits(), 2.0_f64.sqrt().to_bits());

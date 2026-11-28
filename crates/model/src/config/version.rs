@@ -5,7 +5,9 @@
 
 use super::{Config, DOCUMENT_VERSION};
 use crate::data_config::SeriesConfig;
+use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
 
 /// A `version` a reader accepts: `1` through [`DOCUMENT_VERSION`]. A newer
 /// document is refused, naming both versions, instead of being read as a
@@ -26,22 +28,152 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
-/// `body` written by its derived (unversioned) impl after `version`.
+/// A deserializer that hands the derived struct visitor the document's map
+/// with its `version` entries checked ([`Version`]) and left out.
+struct SkipVersion<D>(D);
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for SkipVersion<D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
+        self.0.deserialize_any(SkipVersionVisitor(visitor))
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, D::Error> {
+        self.0
+            .deserialize_struct(name, fields, SkipVersionVisitor(visitor))
+    }
+
+    fn is_human_readable(&self) -> bool {
+        self.0.is_human_readable()
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+struct SkipVersionVisitor<V>(V);
+
+impl<'de, V: Visitor<'de>> Visitor<'de> for SkipVersionVisitor<V> {
+    type Value = V::Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        self.0.expecting(formatter)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
+        self.0.visit_map(SkipVersionMap(map))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<V::Value, A::Error> {
+        self.0.visit_seq(seq)
+    }
+}
+
+struct SkipVersionMap<A>(A);
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for SkipVersionMap<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        let mut seed = Some(seed);
+        loop {
+            match self.0.next_key_seed(KeySeed(&mut seed))? {
+                None => return Ok(None),
+                Some(Some(key)) => return Ok(Some(key)),
+                // A `version` key: check its value and read the next key.
+                Some(None) => {
+                    self.0.next_value::<Version>()?;
+                }
+            }
+        }
+    }
+
+    fn next_value_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<T::Value, A::Error> {
+        self.0.next_value_seed(seed)
+    }
+}
+
+/// A map key: `None` for `version`, else the derived field seed's value.
+struct KeySeed<'a, K>(&'a mut Option<K>);
+
+impl<'de, K: DeserializeSeed<'de>> DeserializeSeed<'de> for KeySeed<'_, K> {
+    type Value = Option<K::Value>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_identifier(self)
+    }
+}
+
+impl<'de, K: DeserializeSeed<'de>> KeySeed<'_, K> {
+    fn field<E: de::Error, I: IntoDeserializer<'de, E>>(
+        self,
+        key: I,
+    ) -> Result<Option<K::Value>, E> {
+        let seed = self.0.take().expect("a map key is read once");
+        seed.deserialize(key.into_deserializer()).map(Some)
+    }
+}
+
+impl<'de, K: DeserializeSeed<'de>> Visitor<'de> for KeySeed<'_, K> {
+    type Value = Option<K::Value>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a field name")
+    }
+
+    fn visit_str<E: de::Error>(self, key: &str) -> Result<Self::Value, E> {
+        if key == "version" {
+            Ok(None)
+        } else {
+            self.field(key)
+        }
+    }
+
+    fn visit_borrowed_str<E: de::Error>(self, key: &'de str) -> Result<Self::Value, E> {
+        if key == "version" {
+            Ok(None)
+        } else {
+            self.field(key)
+        }
+    }
+
+    fn visit_bytes<E: de::Error>(self, key: &[u8]) -> Result<Self::Value, E> {
+        if key == b"version" {
+            Ok(None)
+        } else {
+            self.field(key)
+        }
+    }
+
+    fn visit_u64<E: de::Error>(self, key: u64) -> Result<Self::Value, E> {
+        self.field(key)
+    }
+}
+
+/// The derived (unversioned) impls under `version`: written first on a save,
+/// and on a read checked and removed from the map before the derived
+/// visitor sees it. The read does not buffer the document (no
+/// `#[serde(flatten)]`), so a parse error keeps the line and column of the
+/// value that caused it.
 macro_rules! versioned {
-    ($ty:ty, $body_ser:ident, $body_de:ident) => {
+    ($ty:ty, $body_ser:ident) => {
         struct $body_ser<'a>(&'a $ty);
 
         impl Serialize for $body_ser<'_> {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 <$ty>::serialize(self.0, serializer)
-            }
-        }
-
-        struct $body_de($ty);
-
-        impl<'de> Deserialize<'de> for $body_de {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                <$ty>::deserialize(deserializer).map($body_de)
             }
         }
 
@@ -63,21 +195,14 @@ macro_rules! versioned {
 
         impl<'de> Deserialize<'de> for $ty {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                #[derive(Deserialize)]
-                struct In {
-                    #[serde(default, rename = "version")]
-                    _version: Option<Version>,
-                    #[serde(flatten)]
-                    body: $body_de,
-                }
-                In::deserialize(deserializer).map(|read| read.body.0)
+                <$ty>::deserialize(SkipVersion(deserializer))
             }
         }
     };
 }
 
-versioned!(Config, ConfigBodyOut, ConfigBodyIn);
-versioned!(SeriesConfig, SeriesBodyOut, SeriesBodyIn);
+versioned!(Config, ConfigBodyOut);
+versioned!(SeriesConfig, SeriesBodyOut);
 
 /// A subplot's nested config, written without `version` (only the
 /// document's top level carries one) and read with or without it.
@@ -170,5 +295,14 @@ mod tests {
         let mut value = serde_json::to_value(config()).unwrap();
         value["version"] = serde_json::json!("1");
         assert!(serde_json::from_value::<Config>(value).is_err());
+    }
+
+    #[test]
+    fn a_parse_error_keeps_its_position() {
+        let error = serde_json::from_str::<Config>("{\n  \"version\": 1,\n  \"chart_area\": 1\n}")
+            .unwrap_err();
+        // The value's line, not the document's end (line 4), where a
+        // buffered read would report it.
+        assert_eq!(error.line(), 3, "{error}");
     }
 }
