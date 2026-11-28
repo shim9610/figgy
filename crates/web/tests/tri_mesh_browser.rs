@@ -129,9 +129,9 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     assert_eq!(selected["identity"]["kind"], "mesh_triangle", "{selected}");
     assert_eq!(selected["index"], 0);
     assert_eq!(selected["vertices"], serde_json::json!([0, 1, 2]));
-    assert_eq!(selected["x"], serde_json::json!([0.0, 2.0, 2.0]));
-    assert_eq!(selected["y"], serde_json::json!([0.0, 0.0, 2.0]));
-    assert_eq!(selected["values"], serde_json::json!([0.0, 2.0, 6.0]));
+    assert_eq!(selected["x"], serde_json::json!([0, 2, 2]));
+    assert_eq!(selected["y"], serde_json::json!([0, 0, 2]));
+    assert_eq!(selected["values"], serde_json::json!([0, 2, 6]));
 
     // `dx` walks the triangles and stops at the last; there is no other
     // mesh series for `dy`.
@@ -172,6 +172,6 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     let surface = details(&chart).await;
     assert_eq!(surface["index"], 1, "{surface}");
     assert_eq!(surface["vertices"], serde_json::json!([0, 2, 3]));
-    assert_eq!(surface["values"], serde_json::json!([0.0, 6.0, 4.0]));
-    assert_eq!(surface["z"], serde_json::json!([0.0, 6.0, 4.0]));
+    assert_eq!(surface["values"], serde_json::json!([0, 6, 4]));
+    assert_eq!(surface["z"], serde_json::json!([0, 6, 4]));
 }

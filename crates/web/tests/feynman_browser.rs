@@ -171,7 +171,7 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     chart.on_release().expect("release");
     let selected = details(&chart).await;
     assert_eq!(selected["identity"]["kind"], "feynman_label");
-    assert_eq!(selected["offset"], serde_json::json!([3.0, 4.0]));
+    assert_eq!(selected["offset"], serde_json::json!([3, 4]));
     // Unknown parts and rows change nothing.
     assert!(
         !chart
