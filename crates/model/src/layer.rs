@@ -240,7 +240,9 @@ pub enum CellRef {
 pub struct Subplot {
     /// The subplot's chart. Its own `subplots` must be empty (one level of
     /// nesting), its `annotations` default (the document has one annotation
-    /// layer) and its `active_layer` is ignored.
+    /// layer) and its `active_layer` is ignored. Written without the
+    /// document's `version` (#499).
+    #[cfg_attr(feature = "serde", serde(with = "crate::config::version::nested"))]
     pub config: crate::config::Config,
     /// Ids of the series this subplot draws, including the ones its own
     /// overlays scale. Each id may belong to at most one subplot and to no

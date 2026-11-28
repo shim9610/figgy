@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["esnext", "dom"],
+    "rootDirs": ["../..", "stub"]
+  },
+  "files": ["../../figgy-types.d.ts", "../../figgy-chart.d.ts", "samples.ts", "element.ts"]
+}

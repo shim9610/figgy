@@ -47,8 +47,16 @@ pub use xy::*;
 /// `ColumnPool`. `Renderer::prepare` resolves them to allocation-stamped GPU
 /// handles; the resulting `PreparedFrame` owns those handles for immutable
 /// paint recording.
+///
+/// Its JSON carries a top-level `version`
+/// ([`DOCUMENT_VERSION`](crate::config::DOCUMENT_VERSION), #499): written on
+/// every save, and read as the current version when absent.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(remote = "Self")
+)]
 pub struct SeriesConfig {
     pub series_id: String,
     #[cfg_attr(

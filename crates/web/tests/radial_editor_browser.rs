@@ -60,13 +60,19 @@ fn document() -> String {
 }
 
 async fn radial(dpr: u32) -> FiggyRadialChart {
-    FiggyRadialChart::create(canvas(dpr), "radial", &document(), SIZE.0, SIZE.1)
-        .await
-        .unwrap()
+    FiggyRadialChart::create(
+        canvas(dpr),
+        "radial",
+        support::js_text(&document()),
+        SIZE.0,
+        SIZE.1,
+    )
+    .await
+    .unwrap()
 }
 
 fn read(chart: &FiggyRadialChart) -> RadialChart {
-    serde_json::from_str(&chart.get_document().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_document_json().unwrap()).unwrap()
 }
 
 /// Count every `GPUAdapter.requestDevice` from now on and keep the last
@@ -96,7 +102,8 @@ fn devices_requested() -> u32 {
 }
 
 fn total_bytes(parent: &FiggyChart) -> u64 {
-    let status: serde_json::Value = serde_json::from_str(&parent.gpu_memory_status()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&support::text_of(&parent.gpu_memory_status().unwrap())).unwrap();
     status["total_bytes"].as_u64().unwrap()
 }
 
@@ -191,11 +198,11 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
         &parent,
         canvas(2),
         "radial".into(),
-        document(),
+        support::js_text(&document()),
         SIZE.0,
         SIZE.1,
     );
-    let child = JsFuture::from(promise).await.unwrap();
+    let child = JsFuture::from(promise.unwrap()).await.unwrap();
     assert!(child.is_object());
     assert_eq!(devices_requested(), 1);
     let free: js_sys::Function = js_sys::Reflect::get(&child, &"free".into())
@@ -210,12 +217,12 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
         &parent,
         canvas(1),
         "radar".into(),
-        document(),
+        support::js_text(&document()),
         SIZE.0,
         SIZE.1,
     );
-    let error = JsFuture::from(promise).await.unwrap_err();
-    assert!(message(&error).contains("set_radar_document"), "{error:?}");
+    let error = JsFuture::from(promise.unwrap()).await.unwrap_err();
+    assert!(message(&error).contains("setRadarDocument"), "{error:?}");
     let error = FiggyRadialChart::create_on_device_of(
         &parent,
         canvas(1),
@@ -324,25 +331,25 @@ async fn a_device_loss_reaches_the_radial_child_and_the_parent() {
 async fn an_export_background_override_changes_only_the_export() {
     for dpr in [1, 2] {
         let mut chart = radial(dpr).await;
-        chart.step_selection(false);
+        chart.step_selection(1, 0).unwrap();
         chart.frame().unwrap();
-        let before = chart.get_document().unwrap();
+        let before = chart.get_document_json().unwrap();
         assert!(read(&chart).interaction.selected.is_some());
         let corner = (0.005, 0.005);
         let slice = (0.5, 0.62);
         for scale in [1.0, 2.0] {
             let plain = chart.export_png(scale).await.unwrap();
             let document = chart
-                .export_png_with_background(scale, "document")
+                .export_png_with_background(scale, support::arg("document"))
                 .await
                 .unwrap();
             assert_eq!(plain.to_vec(), document.to_vec(), "{dpr} {scale}");
             let transparent = chart
-                .export_png_with_background(scale, "transparent")
+                .export_png_with_background(scale, support::arg("transparent"))
                 .await
                 .unwrap();
             let green = chart
-                .export_png_with_background(scale, r#"{"r":0,"g":1,"b":0,"a":1}"#)
+                .export_png_with_background(scale, support::arg(r#"{"r":0,"g":1,"b":0,"a":1}"#))
                 .await
                 .unwrap();
             let [plain, transparent, green] = [
@@ -360,7 +367,7 @@ async fn an_export_background_override_changes_only_the_export() {
             assert_eq!(transparent["at"][1], plain["at"][1], "the slices stay");
             assert_eq!(green["at"][1], plain["at"][1], "the slices stay");
             // The document, its selection and the plain export afterwards.
-            assert_eq!(chart.get_document().unwrap(), before);
+            assert_eq!(chart.get_document_json().unwrap(), before);
             let after = chart.export_png(scale).await.unwrap();
             assert_eq!(
                 pixels(&after, &[corner, slice]).await,
@@ -371,7 +378,7 @@ async fn an_export_background_override_changes_only_the_export() {
         }
         for bad in ["", "white", r#"{"r":2,"g":0,"b":0,"a":1}"#] {
             let error = chart
-                .export_png_with_background(1.0, bad)
+                .export_png_with_background(1.0, support::arg(bad))
                 .await
                 .err()
                 .unwrap();
@@ -379,7 +386,7 @@ async fn an_export_background_override_changes_only_the_export() {
         }
         let code = js_sys::Reflect::get(
             &chart
-                .export_png_with_background(1.0, "white")
+                .export_png_with_background(1.0, support::arg("white"))
                 .await
                 .err()
                 .unwrap(),
@@ -387,7 +394,7 @@ async fn an_export_background_override_changes_only_the_export() {
         )
         .unwrap();
         assert_eq!(code.as_string().as_deref(), Some("export_background"));
-        assert_eq!(chart.get_document().unwrap(), before);
+        assert_eq!(chart.get_document_json().unwrap(), before);
     }
 }
 
@@ -416,7 +423,11 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
     edited.slices[1].value = 25.0;
     let size = SIZE;
     chart
-        .set_document(&serde_json::to_string(&edited).unwrap(), size.0, size.1)
+        .set_document(
+            support::js_text(&serde_json::to_string(&edited).unwrap()),
+            size.0,
+            size.1,
+        )
         .unwrap();
     assert_eq!(
         texts(&read(&chart)),
@@ -430,7 +441,11 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
     edited.label_decimals = 1;
     edited.value_suffix = " kg".into();
     chart
-        .set_document(&serde_json::to_string(&edited).unwrap(), size.0, size.1)
+        .set_document(
+            support::js_text(&serde_json::to_string(&edited).unwrap()),
+            size.0,
+            size.1,
+        )
         .unwrap();
     let read_back = read(&chart);
     assert_eq!(
@@ -442,15 +457,25 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
 
     // Save and reopen: the marker survives, so a later edit still
     // regenerates B and keeps A.
-    let saved = chart.get_document().unwrap();
-    let mut reopened = FiggyRadialChart::create(canvas(1), "radial", &saved, size.0, size.1)
-        .await
-        .unwrap();
-    assert_eq!(reopened.get_document().unwrap(), saved);
+    let saved = chart.get_document_json().unwrap();
+    let mut reopened = FiggyRadialChart::create(
+        canvas(1),
+        "radial",
+        support::js_text(&saved),
+        size.0,
+        size.1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened.get_document_json().unwrap(), saved);
     let mut edited = read(&reopened);
     edited.slices[0].value = 75.0;
     reopened
-        .set_document(&serde_json::to_string(&edited).unwrap(), size.0, size.1)
+        .set_document(
+            support::js_text(&serde_json::to_string(&edited).unwrap()),
+            size.0,
+            size.1,
+        )
         .unwrap();
     assert_eq!(
         texts(&read(&reopened)),
@@ -479,9 +504,17 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
 #[wasm_bindgen_test(async)]
 async fn a_decoration_position_resets_to_the_layout() {
     let mut chart = radial(1).await;
-    let initial = chart.get_document().unwrap();
-    assert!(chart.drag("chart_title", 12.0, 8.0, None).unwrap());
-    assert!(chart.drag("radial_label_0_1", -6.0, 4.0, None).unwrap());
+    let initial = chart.get_document_json().unwrap();
+    assert!(
+        chart
+            .drag_decoration("chart_title", 12.0, 8.0, None)
+            .unwrap()
+    );
+    assert!(
+        chart
+            .drag_decoration("radial_label_0_1", -6.0, 4.0, None)
+            .unwrap()
+    );
     assert_eq!(read(&chart).decorations.offsets.len(), 2);
     assert!(chart.reset_decoration_position("chart_title").unwrap());
     let offsets = read(&chart).decorations.offsets;
@@ -492,7 +525,7 @@ async fn a_decoration_position_resets_to_the_layout() {
     );
     assert!(!chart.reset_decoration_position("chart_title").unwrap());
     assert!(chart.reset_decoration_position("radial_label_0_1").unwrap());
-    assert_eq!(chart.get_document().unwrap(), initial);
+    assert_eq!(chart.get_document_json().unwrap(), initial);
     assert!(chart.reset_decoration_position("no_such_thing").is_err());
     let item = renderer::Annotation::new(renderer::AnnotationKind::Text {
         anchor: renderer::Anchor::Ratio { x: 0.2, y: 0.8 },
@@ -500,20 +533,25 @@ async fn a_decoration_position_resets_to_the_layout() {
         box_style: None,
         align: Default::default(),
     });
-    let index = chart
-        .add_annotation(&serde_json::to_string(&item).unwrap())
+    let added = chart
+        .add_annotation(support::js_text(&serde_json::to_string(&item).unwrap()))
         .unwrap();
+    assert_eq!(added, "annotation-1");
     chart.frame().unwrap();
-    let id = format!("annotation_{index}");
-    assert!(chart.annotations().unwrap().contains(&id), "drawn");
-    let error = chart.reset_decoration_position(&id).err().unwrap();
-    assert!(message(&error).contains("drag_annotation"), "{error:?}");
+    // The drawn item's hit id is its place in the list.
+    let id = "annotation_0";
+    assert!(
+        support::text_of(&chart.annotations().unwrap()).contains(id),
+        "drawn"
+    );
+    let error = chart.reset_decoration_position(id).err().unwrap();
+    assert!(message(&error).contains("dragAnnotation"), "{error:?}");
     chart.frame().unwrap();
 }
 
-/// The drawn box of decoration `id`, in document logical pixels.
+/// The drawn box of decoration `id`, in physical canvas pixels.
 fn decoration_rect(chart: &FiggyRadialChart, id: &str) -> [f64; 4] {
-    let list = json(&chart.decorations().unwrap());
+    let list = json(&support::text_of(&chart.decorations().unwrap()));
     let entry = list
         .as_array()
         .unwrap()
@@ -523,53 +561,70 @@ fn decoration_rect(chart: &FiggyRadialChart, id: &str) -> [f64; 4] {
     rect(&entry["rect"])
 }
 
-/// Snap guides on the radial chart (#440, #465): inside a `begin_drag` /
-/// `end_drag` gesture a title drag snaps to the canvas centre; a drag
-/// outside a gesture, and one with the modifier held, moves by the pointer
-/// delta as before; exports at 1x and 2x are the same while the guide
-/// shows and after the release, and the document holds no guide.
+/// Snap guides on the radial chart (#440, #465, #499): inside a pointer
+/// gesture (`onPress` .. `onRelease`) a title drag snaps to the canvas
+/// centre; a drag outside a gesture, and one with the modifier held, moves
+/// by the pointer delta as before; exports at 1x and 2x are the same while
+/// the guide shows and after the release, and the document holds no guide.
+/// Positions and deltas are physical canvas pixels at DPR 1 and 2.
 #[wasm_bindgen_test(async)]
 async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
     for dpr in [1, 2] {
+        let k = f64::from(dpr);
         let mut chart = radial(dpr).await;
         chart.select_decoration(Some("chart_title".into())).unwrap();
-        assert!(chart.drag("chart_title", 60.0, 0.0, None).unwrap());
-        let centre = SIZE.0 as f64 / 2.0;
+        assert!(
+            chart
+                .drag_decoration("chart_title", (60.0 * k) as f32, 0.0, None)
+                .unwrap()
+        );
+        let centre = SIZE.0 as f64 * k / 2.0;
         let start = decoration_rect(&chart, "chart_title");
-        let dx = (centre - (start[0] + start[2] / 2.0) - 3.0) as f32;
+        let dx = (centre - (start[0] + start[2] / 2.0) - 3.0 * k) as f32;
+        let press = (
+            (start[0] + start[2] / 2.0) as f32,
+            (start[1] + start[3] / 2.0) as f32,
+        );
 
         // Outside a gesture: the old result.
-        let before = chart.get_document().unwrap();
-        assert!(chart.drag("chart_title", dx, 0.0, None).unwrap());
-        let plain = chart.get_document().unwrap();
+        let before = chart.get_document_json().unwrap();
+        assert!(chart.drag_decoration("chart_title", dx, 0.0, None).unwrap());
+        let plain = chart.get_document_json().unwrap();
         let r = decoration_rect(&chart, "chart_title");
-        assert!(((r[0] + r[2] / 2.0) - (centre - 3.0)).abs() < 1e-2, "{r:?}");
+        assert!(
+            ((r[0] + r[2] / 2.0) - (centre - 3.0 * k)).abs() < 1e-2 * k,
+            "{r:?}"
+        );
 
         // With the modifier held: the old result too.
-        chart.set_document(&before, SIZE.0, SIZE.1).unwrap();
-        chart.select_decoration(Some("chart_title".into())).unwrap();
-        chart.set_snap_modifier(true);
-        chart.begin_drag();
-        assert!(chart.drag("chart_title", dx, 0.0, None).unwrap());
-        chart.end_drag();
-        chart.set_snap_modifier(false);
-        assert_eq!(chart.get_document().unwrap(), plain);
+        chart.set_document_json(&before, SIZE.0, SIZE.1).unwrap();
+        chart.frame().unwrap();
+        chart.set_snap_modifier(true).unwrap();
+        assert!(chart.on_press(press.0, press.1).await.unwrap());
+        assert_eq!(
+            read(&chart).decorations.selected,
+            Some(renderer::DecorationId::ChartTitle)
+        );
+        chart.on_move(dx, 0.0).unwrap();
+        chart.on_release().unwrap();
+        chart.set_snap_modifier(false).unwrap();
+        assert_eq!(chart.get_document_json().unwrap(), plain);
 
         // Inside a gesture: the title snaps onto the centre.
-        chart.set_document(&before, SIZE.0, SIZE.1).unwrap();
-        chart.select_decoration(Some("chart_title".into())).unwrap();
-        chart.begin_drag();
-        assert!(chart.drag("chart_title", dx, 0.0, None).unwrap());
-        let r = decoration_rect(&chart, "chart_title");
-        assert!(((r[0] + r[2] / 2.0) - centre).abs() < 1e-2, "{r:?}");
+        chart.set_document_json(&before, SIZE.0, SIZE.1).unwrap();
         chart.frame().unwrap();
-        let snapped = chart.get_document().unwrap();
+        assert!(chart.on_press(press.0, press.1).await.unwrap());
+        chart.on_move(dx, 0.0).unwrap();
+        let r = decoration_rect(&chart, "chart_title");
+        assert!(((r[0] + r[2] / 2.0) - centre).abs() < 1e-2 * k, "{r:?}");
+        chart.frame().unwrap();
+        let snapped = chart.get_document_json().unwrap();
         assert!(!snapped.contains("guide"), "{snapped}");
         let while_dragging = [
             chart.export_png(1.0).await.unwrap().to_vec(),
             chart.export_png(2.0).await.unwrap().to_vec(),
         ];
-        chart.end_drag();
+        chart.on_release().unwrap();
         chart.frame().unwrap();
         let released = [
             chart.export_png(1.0).await.unwrap().to_vec(),
@@ -577,8 +632,18 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
         ];
         assert_eq!(while_dragging, released, "an export drew the guide");
         // The snapped offset round-trips.
-        chart.set_document(&snapped, SIZE.0, SIZE.1).unwrap();
-        assert_eq!(chart.get_document().unwrap(), snapped);
+        chart.set_document_json(&snapped, SIZE.0, SIZE.1).unwrap();
+        assert_eq!(chart.get_document_json().unwrap(), snapped);
+
+        // A press on nothing selects nothing and starts no gesture.
+        assert!(!chart.on_press(1.0, 1.0).await.unwrap());
+        chart.on_move(40.0, 0.0).unwrap();
+        chart.on_release().unwrap();
+        assert_eq!(chart.get_document_json().unwrap(), {
+            let mut unselected = read(&chart);
+            unselected.decorations.selected = None;
+            serde_json::to_string(&unselected).unwrap()
+        });
     }
 }
 
@@ -608,11 +673,11 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
         let mut chart = radial(dpr).await;
         // A selected annotation and a picked slice, which a preview keeps.
         let selected = chart
-            .add_annotation(
+            .add_annotation(support::js_text(
                 &serde_json::to_string(&note(Anchor::Ratio { x: 0.1, y: 0.9 }, "kept")).unwrap(),
-            )
+            ))
             .unwrap();
-        chart.select_annotation(Some(selected)).unwrap();
+        chart.select_annotation(Some(selected.clone())).unwrap();
         chart.frame().unwrap();
         let shape = renderer::Annotation::new(AnnotationKind::Rect {
             from: Anchor::Ratio { x: 0.55, y: 0.6 },
@@ -622,12 +687,18 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
         let text = note(Anchor::Ratio { x: 0.3, y: 0.25 }, "peak");
         for (item, kind, shape_name) in [(&text, "Text", "text"), (&shape, "Rect", "polygon")] {
             let item = serde_json::to_string(item).unwrap();
-            let document = chart.get_document().unwrap();
-            let listed = chart.annotations().unwrap();
-            let preview = json(&chart.annotation_preview(&item).unwrap());
-            assert_eq!(chart.get_document().unwrap(), document, "{dpr}");
-            assert_eq!(chart.annotations().unwrap(), listed, "{dpr}");
-            assert_eq!(chart.selected_annotation(), Some(selected), "{dpr}");
+            let document = chart.get_document_json().unwrap();
+            let listed = support::text_of(&chart.annotations().unwrap());
+            let preview = json(&support::text_of(
+                &chart.annotation_preview(support::js_text(&item)).unwrap(),
+            ));
+            assert_eq!(chart.get_document_json().unwrap(), document, "{dpr}");
+            assert_eq!(
+                support::text_of(&chart.annotations().unwrap()),
+                listed,
+                "{dpr}"
+            );
+            assert_eq!(chart.selected_annotation(), Some(selected.clone()), "{dpr}");
             assert_eq!(preview["kind"], kind);
             assert_eq!(preview["drawn"], true);
             assert_eq!(preview["visible"], true);
@@ -642,41 +713,45 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
                 "{dpr}: {preview}"
             );
 
-            // Added, the drawn item's selection box (document pixels) is
-            // the preview's bounds padded by the selection padding, and the
-            // item answers a hit inside them.
-            let index = chart.add_annotation(&item).unwrap();
+            // Added, the drawn item's selection box (physical canvas
+            // pixels, #499) is the preview's bounds padded by the selection
+            // padding, times the DPR, and the item answers a hit inside
+            // them.
+            let index = chart.add_annotation(support::js_text(&item)).unwrap();
             chart.frame().unwrap();
-            let drawn = json(&chart.annotations().unwrap());
+            let drawn = json(&support::text_of(&chart.annotations().unwrap()));
             let entry = drawn
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|e| e["index"] == index)
+                .find(|e| e["id"] == index.as_str())
                 .unwrap_or_else(|| panic!("{dpr}: {drawn}"));
             let pad = renderer::select::SELECTION_PADDING as f64;
             let [x, y, w, h] = bounds;
             assert!(
                 close(
                     rect(&entry["rect"]),
-                    [x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad]
+                    [x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad].map(|v| v * f64::from(dpr))
                 ),
                 "{dpr}: {entry} vs {bounds:?}"
             );
-            let center = ((x + w / 2.0) as f32, (y + h / 2.0) as f32);
+            let k = f64::from(dpr);
+            let center = (((x + w / 2.0) * k) as f32, ((y + h / 2.0) * k) as f32);
             assert_eq!(
                 chart.hit_annotation(center.0, center.1),
-                Some(index),
+                Some(index.clone()),
                 "{dpr}"
             );
             // The preview of an item already in the document is unchanged
             // by adding it.
             assert_eq!(
-                json(&chart.annotation_preview(&item).unwrap()),
+                json(&support::text_of(
+                    &chart.annotation_preview(support::js_text(&item)).unwrap()
+                )),
                 preview,
                 "{dpr}"
             );
-            chart.remove_annotation(index).unwrap();
+            chart.remove_annotation(&index).unwrap();
             chart.frame().unwrap();
         }
         assert_eq!(chart.selected_annotation(), Some(selected));
@@ -691,48 +766,52 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
                 label: None,
             }))
             .unwrap();
-        let skipped = json(&chart.annotation_preview(&line).unwrap());
+        let skipped = json(&support::text_of(
+            &chart.annotation_preview(support::js_text(&line)).unwrap(),
+        ));
         assert_eq!(skipped["kind"], "ReferenceLine");
         assert_eq!(skipped["drawn"], false);
         assert_eq!(skipped["reason"], "NoValueAxis");
         assert!(skipped.get("canvas").is_none(), "{skipped}");
-        let index = chart.add_annotation(&line).unwrap();
+        let index: String = chart.add_annotation(support::js_text(&line)).unwrap();
         chart.frame().unwrap();
-        let warnings = json(&chart.annotation_warnings().unwrap());
+        let warnings = json(&support::text_of(&chart.annotation_warnings().unwrap()));
         let warning = warnings
             .as_array()
             .unwrap()
             .iter()
-            .find(|w| w["index"] == index)
+            .find(|w| w["id"] == index.as_str())
             .unwrap_or_else(|| panic!("{warnings}"));
         assert_eq!(warning["reason"], skipped["reason"], "{warnings}");
-        chart.remove_annotation(index).unwrap();
+        chart.remove_annotation(&index).unwrap();
 
         // A hidden item is placed as it is drawn once shown.
         let mut hidden = text.clone();
         hidden.visible = false;
-        let hidden = json(
+        let hidden = json(&support::text_of(
             &chart
-                .annotation_preview(&serde_json::to_string(&hidden).unwrap())
+                .annotation_preview(support::js_text(&serde_json::to_string(&hidden).unwrap()))
                 .unwrap(),
-        );
+        ));
         assert_eq!(hidden["visible"], false);
         assert_eq!(
             hidden["canvas"],
-            json(
+            json(&support::text_of(
                 &chart
-                    .annotation_preview(&serde_json::to_string(&text).unwrap())
+                    .annotation_preview(support::js_text(&serde_json::to_string(&text).unwrap()))
                     .unwrap()
-            )["canvas"]
+            ))["canvas"]
         );
 
         // Malformed input is refused with a code.
-        let error = chart.annotation_preview("{").unwrap_err();
+        let error = chart
+            .annotation_preview(support::js_text("42"))
+            .unwrap_err();
         assert_eq!(code(&error).as_deref(), Some("annotation_json"));
         let mut bad = text.clone();
         bad.id = "a\u{7}b".into();
         let error = chart
-            .annotation_preview(&serde_json::to_string(&bad).unwrap())
+            .annotation_preview(support::js_text(&serde_json::to_string(&bad).unwrap()))
             .unwrap_err();
         assert_eq!(code(&error).as_deref(), Some("annotation_invalid"));
         chart.frame().unwrap();
@@ -750,10 +829,10 @@ async fn palette_presets_reach_the_browser() {
     parent.register_column_f64("px", &[0.0, 1.0, 2.0]).unwrap();
     parent.register_column_f64("py", &[1.0, 2.0, 3.0]).unwrap();
     for id in ["a", "b", "c"] {
-        parent.add_line_series(id, "px", "py", 2.0, id).unwrap();
+        support::add_line(&mut parent, id, "px", "py", 2.0, id).unwrap();
     }
     let series: Vec<renderer::SeriesConfig> =
-        serde_json::from_str(&parent.get_series().unwrap()).unwrap();
+        serde_json::from_str(&parent.get_series_json().unwrap()).unwrap();
     for (k, item) in series.iter().enumerate() {
         let renderer::DataRenderType::Xy(xy) = &item.render_type else {
             panic!("a line series");
@@ -780,7 +859,7 @@ async fn palette_presets_reach_the_browser() {
         )
         .unwrap();
     let themed: Vec<renderer::SeriesConfig> =
-        serde_json::from_str(&parent.get_series().unwrap()).unwrap();
+        serde_json::from_str(&parent.get_series_json().unwrap()).unwrap();
     let renderer::DataRenderType::Xy(xy) = &themed[2].render_type else {
         panic!("a line series");
     };
@@ -808,7 +887,8 @@ async fn palette_presets_reach_the_browser() {
     assert_eq!(read(&pie), document, "a refusal changes nothing");
 }
 
-/// The browser's `ColorCycle` mirrors every model cycle in order (#357).
+/// The browser's `ColorCycle` mirrors every model cycle in order (#357),
+/// each passed as the model variant's name (#499).
 #[wasm_bindgen_test]
 fn color_cycle_mirrors_every_model_cycle() {
     use figgy::ColorCycle as Web;
@@ -826,7 +906,10 @@ fn color_cycle_mirrors_every_model_cycle() {
     ];
     assert_eq!(web.len(), renderer::ColorCycle::ALL.len());
     for (web, model) in web.into_iter().zip(renderer::ColorCycle::ALL) {
-        assert_eq!(renderer::ColorCycle::from(web), model);
-        assert_eq!(figgy::color_cycle_css(web).len(), model.len());
+        assert_eq!(
+            wasm_bindgen::JsValue::from(web).as_string(),
+            Some(format!("{model:?}"))
+        );
+        assert_eq!(figgy::color_cycle_css(web).unwrap().len(), model.len());
     }
 }

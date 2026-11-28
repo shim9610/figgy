@@ -50,7 +50,7 @@ fn canvas() -> HtmlCanvasElement {
 }
 
 fn select(chart: &mut FiggyChart, series_id: &str, point_index: usize) {
-    let mut config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data = Some(DataSelectionsConfig {
         refs: vec![PickedDataRef::Point {
             source_id: None,
@@ -60,17 +60,20 @@ fn select(chart: &mut FiggyChart, series_id: &str, point_index: usize) {
         ..Default::default()
     });
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
 }
 
 #[wasm_bindgen_test(async)]
 async fn a_radar_document_opens_as_radar_series_on_a_polar_chart() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_radar_document(DOCUMENT, None).unwrap();
+    chart
+        .set_radar_document(support::js_text(DOCUMENT), None)
+        .unwrap();
 
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     assert_eq!(series.len(), 2);
     assert!(
         series
@@ -104,8 +107,11 @@ async fn a_radar_document_opens_as_radar_series_on_a_polar_chart() {
     assert!(png.length() > 0);
 
     // A second document replaces the first one's series and columns.
-    chart.set_radar_document(DOCUMENT, None).unwrap();
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    chart
+        .set_radar_document(support::js_text(DOCUMENT), None)
+        .unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     assert_eq!(series.len(), 2);
 }
 
@@ -114,21 +120,28 @@ async fn a_radar_document_opens_as_radar_series_on_a_polar_chart() {
 #[wasm_bindgen_test(async)]
 async fn a_rejected_radar_document_keeps_the_previous_one() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_radar_document(DOCUMENT, None).unwrap();
-    let config = chart.get_config().unwrap();
-    let series = chart.get_series().unwrap();
+    chart
+        .set_radar_document(support::js_text(DOCUMENT), None)
+        .unwrap();
+    let config = chart.get_config_json().unwrap();
+    let series = chart.get_series_json().unwrap();
     // A budget at the current usage leaves no room for the new styles.
-    let status: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
     let total = status["total_bytes"].as_f64().unwrap();
     chart.configure_auto_residency(total, total).unwrap();
-    assert!(chart.set_radar_document(DOCUMENT, None).is_err());
-    assert_eq!(chart.get_config().unwrap(), config);
-    assert_eq!(chart.get_series().unwrap(), series);
+    assert!(
+        chart
+            .set_radar_document(support::js_text(DOCUMENT), None)
+            .is_err()
+    );
+    assert_eq!(chart.get_config_json().unwrap(), config);
+    assert_eq!(chart.get_series_json().unwrap(), series);
 }
 
 /// The centre of a decoration's measured box, from `decoration_bounds`.
 fn bounds(chart: &FiggyChart, id: &str) -> serde_json::Value {
-    serde_json::from_str(&chart.decoration_bounds(id).unwrap()).unwrap()
+    serde_json::from_str(&support::text_of(&chart.decoration_bounds(id).unwrap())).unwrap()
 }
 
 fn centre(b: &serde_json::Value) -> (f32, f32) {
@@ -149,10 +162,10 @@ async fn radar_category_labels_move_alone_and_together_through_the_ring() {
         "offsets": [{"element": {"SpokeLabel": {"category_id": "cost"}}, "offset": [6.0, 0.0]}]
     });
     chart
-        .set_radar_document(&document.to_string(), None)
+        .set_radar_document(support::js_text(&document.to_string()), None)
         .unwrap();
     chart.frame().unwrap();
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let categories = config.bottom_x.categories.as_deref().unwrap();
     assert_ne!(categories[2].label_offset, [0.0, 0.0]);
     assert_eq!(categories[0].label_offset, [0.0, 0.0]);
@@ -167,7 +180,7 @@ async fn radar_category_labels_move_alone_and_together_through_the_ring() {
     assert!(chart.on_press(x, y).unwrap());
     chart.on_move(0.0, -8.0).unwrap();
     chart.on_release().unwrap();
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let categories = config.bottom_x.categories.as_deref().unwrap();
     assert_ne!(categories[0].label_offset, [0.0, 0.0]);
     assert_eq!(categories[1].label_offset, [0.0, 0.0]);
@@ -193,7 +206,7 @@ async fn radar_category_labels_move_alone_and_together_through_the_ring() {
     let (dx, dy) = (angle.cos() * 5.0, angle.sin() * 5.0);
     chart.on_move(dx, dy).unwrap();
     chart.on_release().unwrap();
-    let moved: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let moved: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert!((moved.bottom_x.label_style.label_offset_y - 5.0).abs() < 0.01);
     assert_eq!(
         moved.bottom_x.categories.as_deref().unwrap()[0].label_offset,

@@ -9,6 +9,8 @@
 //! gesture that proposes a rect the host applies; a theme without one; a
 //! pick over the kept points; and an export at 2x with the group's source.
 
+mod support;
+
 use figgy::FiggyChart;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, SeriesConfig};
@@ -56,7 +58,7 @@ fn value(i: usize) -> f64 {
 }
 
 fn needs(chart: &FiggyChart) -> serde_json::Value {
-    serde_json::from_str(&chart.needs_source().unwrap()).unwrap()
+    serde_json::from_str(&support::text_of(&chart.needs_source().unwrap())).unwrap()
 }
 
 #[wasm_bindgen_test(async)]
@@ -69,9 +71,9 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     let series_json = serde_json::to_string(&series).unwrap();
     // A general chart refuses a monotonic line series: it lives only in a
     // monotonic chart (#271).
-    assert!(chart.set_series(&series_json).is_err());
+    assert!(chart.set_series_json(&series_json).is_err());
     chart
-        .set_monotonic_document(&serde_json::to_string(&config()).unwrap(), &series_json)
+        .set_monotonic_document(support::js(&config()), support::js_text(&series_json))
         .unwrap();
     assert_eq!(needs(&chart)[0]["change"], "NotBuilt");
 
@@ -81,19 +83,14 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     let channels = js_sys::Array::new();
     channels.push(&js_sys::Float64Array::from(a.as_slice()));
     channels.push(&js_sys::Float64Array::from(b.as_slice()));
-    let update: serde_json::Value = serde_json::from_str(
+    let update: serde_json::Value = serde_json::from_str(&support::text_of(
         &chart
             .set_monotonic(
-                "daq",
-                0.0,
-                1.0,
-                channels.into(),
+                support::mono_source("daq", 0.0, 1.0, channels.into(), None, None),
                 "autoscale".into(),
-                None,
-                None,
             )
             .unwrap(),
-    )
+    ))
     .unwrap();
     assert_eq!(update["len"], N);
     assert_eq!(needs(&chart), serde_json::json!([]));
@@ -105,13 +102,15 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
         .collect();
     chart
         .set_monotonic(
-            "daq",
-            0.0,
-            1.0,
-            js_sys::Int16Array::from(frames.as_slice()).into(),
+            support::mono_source(
+                "daq",
+                0.0,
+                1.0,
+                js_sys::Int16Array::from(frames.as_slice()).into(),
+                Some(3),
+                Some(vec![1, 2]),
+            ),
             x_range(0.0, (N - 1) as f64),
-            Some(3),
-            Some(vec![1, 2]),
         )
         .unwrap();
     chart.frame().unwrap();
@@ -142,13 +141,8 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
         list.push(&data);
         chart
             .set_monotonic(
-                "daq",
-                0.0,
-                1.0,
-                list.into(),
+                support::mono_source("daq", 0.0, 1.0, list.into(), None, None),
                 x_range(0.0, (N - 1) as f64),
-                None,
-                None,
             )
             .unwrap();
         chart.frame().unwrap();
@@ -158,11 +152,14 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     let more = js_sys::Array::new();
     more.push(&js_sys::Uint8Array::from(&[120u8; 100][..]));
     more.push(&js_sys::Uint8Array::from(&[120u8; 100][..]));
-    let update: serde_json::Value = serde_json::from_str(
+    let update: serde_json::Value = serde_json::from_str(&support::text_of(
         &chart
-            .append_monotonic("daq", more.into(), true, None, None)
+            .append_monotonic(
+                support::mono_samples("daq", more.into(), None, None),
+                support::sliding(true),
+            )
             .unwrap(),
-    )
+    ))
     .unwrap();
     assert_eq!(update["x_range"][0], 100.0);
     assert_eq!(needs(&chart), serde_json::json!([]));
@@ -171,29 +168,24 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     // A zoom through the general config call would move the x-to-pixel
     // mapping without the source: it is refused and the document keeps its
     // range.
-    let stored: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let stored: renderer::Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let mut zoomed = stored.clone();
     zoomed.bottom_x.max = stored.bottom_x.min + 500.0;
     assert!(
         chart
-            .set_config(&serde_json::to_string(&zoomed).unwrap())
+            .set_config_json(&serde_json::to_string(&zoomed).unwrap())
             .is_err()
     );
-    let kept: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let kept: renderer::Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert_eq!(kept.bottom_x.max, stored.bottom_x.max);
     // The x range is set by the full call.
     chart
         .set_monotonic(
-            "daq",
-            0.0,
-            1.0,
-            channel_list(&a, &b).into(),
+            support::mono_source("daq", 0.0, 1.0, channel_list(&a, &b).into(), None, None),
             x_range(0.0, 500.0),
-            None,
-            None,
         )
         .unwrap();
-    let zoomed: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let zoomed: renderer::Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert_eq!(zoomed.bottom_x.max, 500.0);
     // A style edit needs no source.
     chart.apply_theme("midnight").unwrap();
@@ -201,7 +193,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     // A resize moves the mapping: the plain call is refused, the
     // monotonic one reduces the group again from its source.
     assert_eq!(
-        chart.monotonic_groups().unwrap(),
+        support::text_of(&chart.monotonic_groups().unwrap()),
         serde_json::json!(["daq"]).to_string()
     );
     assert!(chart.resize(WIDTH / 2, HEIGHT / 2).is_err());
@@ -220,7 +212,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
 
     // A plot-area resize gesture proposes a plot rect and applies nothing;
     // the host applies it with the sources.
-    let stored: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let stored: renderer::Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let plot = stored.data_area().unwrap().0;
     let measure = renderer::CpuTextMeasure::for_style(&stored.draw_style);
     let centre = (
@@ -246,7 +238,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
         .unwrap();
     chart.on_move(-40.0, 0.0).unwrap();
     chart.on_release().unwrap();
-    let kept: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let kept: renderer::Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert_eq!(
         kept.data_area().unwrap().0,
         plot,
@@ -254,13 +246,14 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     );
     let request = chart.take_plot_resize_request().unwrap().unwrap();
     assert_eq!(chart.take_plot_resize_request().unwrap(), None, "read once");
-    let rect: serde_json::Value = serde_json::from_str(&request).unwrap();
+    let rect: serde_json::Value = serde_json::from_str(&support::text_of(&request)).unwrap();
     assert!(rect["width"].as_u64().unwrap() < u64::from(plot.width));
-    let proposed = js_sys::JSON::parse(&request).unwrap();
+    let proposed = js_sys::JSON::parse(&support::text_of(&request)).unwrap();
     chart
         .resize_monotonic(WIDTH, HEIGHT, sources(&a, &b), proposed)
         .unwrap();
-    let resized: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let resized: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert_eq!(
         u64::from(resized.data_area().unwrap().0.width),
         rect["width"].as_u64().unwrap()

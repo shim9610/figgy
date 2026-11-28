@@ -74,13 +74,22 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     chart
         .register_column_f32("raw-pick-y", &[0.0, 1.0, 2.0])
         .expect("y-column registration failed");
-    chart
-        .add_line_series("raw-series", "raw-pick-x", "raw-pick-y", 2.0, "raw")
-        .expect("line registration failed");
+    support::add_line(
+        &mut chart,
+        "raw-series",
+        "raw-pick-x",
+        "raw-pick-y",
+        2.0,
+        "raw",
+    )
+    .expect("line registration failed");
 
-    let mut config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("raw config serialization failed"))
-            .expect("raw config JSON failed to parse");
+    let mut config: renderer::Config = serde_json::from_str(
+        &chart
+            .get_config_json()
+            .expect("raw config serialization failed"),
+    )
+    .expect("raw config JSON failed to parse");
     config.chart_area = ChartArea(Rect {
         x: 0,
         y: 0,
@@ -110,7 +119,7 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
         config.chart_area.0
     );
     chart
-        .set_config(&serde_json::to_string(&config).expect("raw config serialization failed"))
+        .set_config_json(&serde_json::to_string(&config).expect("raw config serialization failed"))
         .expect("raw config update failed");
     chart.resize(100, 100).expect("raw chart resize failed");
     // A pick hits the ink the chart's frames drew (#381).
@@ -127,14 +136,9 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     // The first draw fits the margins to the tick labels; the line's
     // middle datum is the centre of the data area it drew in.
     let [x, y] = data_area_centre(&chart);
-    let picked = chart
-        .pick_point(x, y, 2.0)
-        .await
-        .expect("raw pick failed")
-        .as_string()
-        .expect("known line point was not picked");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("raw pick payload was not JSON");
+    let picked = chart.pick_point(x, y, 2.0).await.expect("raw pick failed");
+    assert!(!picked.is_undefined(), "known line point was not picked");
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "raw-series");
     assert_eq!(picked["point_index"], 1);
 
@@ -149,11 +153,12 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     let picked = chart
         .pick_point(x, y, 2.0)
         .await
-        .expect("pick after the release failed")
-        .as_string()
-        .expect("a pick after the release resolves to JSON");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("pick payload after the release was not JSON");
+        .expect("pick after the release failed");
+    assert!(
+        !picked.is_undefined(),
+        "a pick after the release resolves to a hit"
+    );
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "raw-series", "{picked}");
     assert_eq!(picked["point_index"], 1, "{picked}");
 }
@@ -189,13 +194,16 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
     }];
     let json = serde_json::to_string(&series).expect("series serialization failed");
     chart
-        .set_series(&json)
+        .set_series_json(&json)
         .expect("streamline registration failed");
-    assert_eq!(chart.get_series().expect("series read failed"), json);
+    assert_eq!(chart.get_series_json().expect("series read failed"), json);
 
-    let mut config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("config serialization failed"))
-            .expect("config JSON failed to parse");
+    let mut config: renderer::Config = serde_json::from_str(
+        &chart
+            .get_config_json()
+            .expect("config serialization failed"),
+    )
+    .expect("config JSON failed to parse");
     config.chart_area = ChartArea(Rect {
         x: 0,
         y: 0,
@@ -215,7 +223,7 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
         axis.max = 2.0;
     }
     chart
-        .set_config(&serde_json::to_string(&config).expect("config serialization failed"))
+        .set_config_json(&serde_json::to_string(&config).expect("config serialization failed"))
         .expect("config update failed");
     chart.resize(100, 100).expect("chart resize failed");
     // A pick hits the ink the chart's frames drew (#381).
@@ -227,14 +235,12 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
     // The first streamline runs along y = 1, the middle of the data area
     // the first draw fitted to the tick labels.
     let [x, y] = data_area_centre(&chart);
-    let picked = chart
-        .pick_point(x, y, 2.0)
-        .await
-        .expect("pick failed")
-        .as_string()
-        .expect("the streamline's middle vertex was not picked");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("pick payload was not JSON");
+    let picked = chart.pick_point(x, y, 2.0).await.expect("pick failed");
+    assert!(
+        !picked.is_undefined(),
+        "the streamline's middle vertex was not picked"
+    );
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "flow");
     assert_eq!(picked["point_index"], 1);
 }
@@ -410,9 +416,10 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 
 /// The centre of the chart's data area in canvas pixels, as drawn.
 fn data_area_centre(chart: &figgy::FiggyChart) -> [f32; 2] {
-    let area: serde_json::Value =
-        serde_json::from_str(&chart.data_area_rect().expect("data area read failed"))
-            .expect("data area JSON failed to parse");
+    let area: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart.data_area_rect().expect("data area read failed"),
+    ))
+    .expect("data area JSON failed to parse");
     let rect = &area["canvas"];
     let at = |i: usize| rect[i].as_f64().expect("data area rect") as f32;
     [at(0) + at(2) * 0.5, at(1) + at(3) * 0.5]

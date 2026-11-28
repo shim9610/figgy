@@ -1,10 +1,8 @@
 import init, {
-  AxisPreset,
-  ColorCycle,
   FiggyChart as RawFiggyChart,
-  color_cycle_css,
-  draw_style_modes,
-  draw_style_param_specs,
+  colorCycleCss,
+  drawStyleModes,
+  drawStyleParamSpecs,
 } from "./pkg/figgy.js";
 
 let wasmReady = null;
@@ -36,8 +34,9 @@ function abortError(message) {
 }
 
 // The element takes and returns objects (#499): a document, series list,
-// annotation or option argument is a plain value, never JSON text, and a
-// result the kernel hands back as JSON text comes back parsed.
+// annotation or option argument is a plain value, never JSON text, and so
+// is every result. The document text forms (`getConfigJson`,
+// `setConfigJson`, ...) alone take and return JSON text.
 function objectArg(value, name) {
   if (typeof value === "string") {
     throw coded(
@@ -45,15 +44,18 @@ function objectArg(value, name) {
       "invalid_argument",
     );
   }
-  return JSON.stringify(value);
+  return value;
 }
 
 function optionalObjectArg(value, name) {
-  return value === undefined || value === null ? null : objectArg(value, name);
+  return value === undefined || value === null ? undefined : objectArg(value, name);
 }
 
-function parsed(text) {
-  return text === undefined || text === null ? null : JSON.parse(text);
+function textArg(value, name) {
+  if (typeof value !== "string") {
+    throw coded(new TypeError(`${name} must be JSON text`), "invalid_argument");
+  }
+  return value;
 }
 
 function dispatchFiggyEvent(target, type, detail = {}) {
@@ -224,7 +226,7 @@ export class FiggyChartElement extends HTMLElement {
       // The `shaders` attribute as it is when the element connects (#299):
       // the kernel refuses a value other than "basic" or "full", and that
       // rejection fails `ready`.
-      kernel = await RawFiggyChart.create_with_options(this.#canvas, {
+      kernel = await RawFiggyChart.createWithOptions(this.#canvas, {
         shaders: this.getAttribute("shaders") ?? "basic",
         on_progress: (event) => {
           if (this.#isCurrentConnection(generation, readyToken)
@@ -266,7 +268,7 @@ export class FiggyChartElement extends HTMLElement {
     }
     readyToken.state = "fulfilled";
     readyToken.resolve(this);
-    if (typeof kernel.shader_set === "function") this.#shaderSet = kernel.shader_set();
+    if (typeof kernel.shaderSet === "function") this.#shaderSet = kernel.shaderSet();
     dispatchFiggyEvent(this, "figgy-ready", { chart: this, kernel });
     if (this.#isCurrentConnection(generation, readyToken) && this.#kernel === kernel) {
       this.#startLoop();
@@ -386,7 +388,7 @@ export class FiggyChartElement extends HTMLElement {
   #wakeOnGpuCompletion(execution) {
     if (execution.gpuWakePending || this.busy || execution.settled) return;
     execution.gpuWakePending = true;
-    execution.kernel._streaming_gpu_ready().then(() => {
+    execution.kernel._streamingGpuReady().then(() => {
       execution.gpuWakePending = false;
       if (this.#streamExecution === execution && !execution.settled) this.#queueStreamTask();
     }, (error) => {
@@ -452,7 +454,7 @@ export class FiggyChartElement extends HTMLElement {
     try {
       if (selection?.error && !this.#selectionDirty) throw selection.error;
       if (this.#selectionDirty || (selection && !selection.request && !selection.waitingGpu)) {
-        const request = kernel._stream_selection_request_ranges();
+        const request = kernel._streamSelectionRequestRanges();
         const status = request.status;
         this.#selectionDirty = false;
         if (status === "complete" || status === "failed") {
@@ -464,7 +466,7 @@ export class FiggyChartElement extends HTMLElement {
           request.free?.();
           this.#releaseSelectionRequest();
           selection = this.#streamSelection = { kernel, replay, request: null, waitingGpu: true };
-          kernel._streaming_gpu_ready().then(() => {
+          kernel._streamingGpuReady().then(() => {
             if (this.#streamSelection !== selection) return;
             // A held source request can occupy the shared slot without GPU
             // work; an already-resolved fence must not create a task spin.
@@ -486,14 +488,14 @@ export class FiggyChartElement extends HTMLElement {
           request.free?.();
           throw figgyError("internal", `renderer returned unexpected selection state: ${status}`);
         }
-        if (selection?.request && request.same_selection_request(selection.request)) {
+        if (selection?.request && request.sameSelectionRequest(selection.request)) {
           request.free?.();
         } else {
           this.#releaseSelectionRequest();
           selection = this.#streamSelection = {
             kernel, replay, request, chunks: null, error: null,
-            ids: request.source_ids, revisions: request.source_revisions,
-            sourceLengths: request.source_lengths, offsets: request.offsets,
+            ids: request.sourceIds, revisions: request.sourceRevisions,
+            sourceLengths: request.sourceLengths, offsets: request.offsets,
             lengths: request.lengths, encodings: request.encodings,
             sources: new Map(replay.columns.map((source) => [source.id, source])),
             started: performance.now(),
@@ -542,7 +544,7 @@ export class FiggyChartElement extends HTMLElement {
       if (!selection) return;
       if (selection.error) throw selection.error;
       if (selection.chunks) {
-        kernel._stream_selection_submit_ranges(selection.request, selection.ids, selection.revisions,
+        kernel._streamSelectionSubmitRanges(selection.request, selection.ids, selection.revisions,
           selection.sourceLengths, selection.offsets, selection.chunks);
         this.#releaseSelectionRequest();
         this.#selectionDirty = true;
@@ -553,7 +555,7 @@ export class FiggyChartElement extends HTMLElement {
       }
     } catch (error) {
       if (selection?.request) {
-        try { kernel._discard_stream_selection_request(selection.request); }
+        try { kernel._discardStreamSelectionRequest(selection.request); }
         catch (cleanupError) {
           dispatchFiggyEvent(this, "figgy-error", { error: cleanupError, operation: "selection_cleanup" });
         }
@@ -589,7 +591,7 @@ export class FiggyChartElement extends HTMLElement {
       return;
     }
     if (status === "complete") {
-      execution.state.autoFitPending = JSON.parse(execution.kernel.stream_status()).auto_fit_pending;
+      execution.state.autoFitPending = JSON.parse(execution.kernel.streamStatus()).auto_fit_pending;
     }
     execution.settled = true;
     execution.state.status = status;
@@ -650,7 +652,7 @@ export class FiggyChartElement extends HTMLElement {
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
       throw figgyError("internal", "render execution counter exhausted");
     }
-    const current = JSON.parse(this.#kernel.stream_status());
+    const current = JSON.parse(this.#kernel.streamStatus());
     const result = {
       status: "complete",
       submittedPrimitives: current.submitted_primitives,
@@ -781,7 +783,7 @@ export class FiggyChartElement extends HTMLElement {
     if (execution.draining || this.busy || !this.#kernel) return;
     execution.draining = true;
     const kernel = this.#kernel;
-    this.#runKernelOperation("stream-cancel", (current) => current._cancel_streaming_and_wait())
+    this.#runKernelOperation("stream-cancel", (current) => current._cancelStreamingAndWait())
       .then(() => {
         if (execution.cleanupOnly) {
           if (this.#streamExecution === execution) this.#streamExecution = null;
@@ -874,8 +876,8 @@ export class FiggyChartElement extends HTMLElement {
     if (request.status !== "started") {
       return;
     }
-    const ids = request.source_ids;
-    const revisions = request.source_revisions;
+    const ids = request.sourceIds;
+    const revisions = request.sourceRevisions;
     if (ids.length !== revisions.length) {
       throw figgyError("internal", "renderer returned mismatched streaming source identities");
     }
@@ -899,8 +901,8 @@ export class FiggyChartElement extends HTMLElement {
     if (request.status !== "started") {
       return;
     }
-    const ids = request.source_ids;
-    const revisions = request.source_revisions;
+    const ids = request.sourceIds;
+    const revisions = request.sourceRevisions;
     if (ids.length !== revisions.length) {
       throw figgyError("internal", "renderer returned mismatched streaming source identities");
     }
@@ -937,9 +939,9 @@ export class FiggyChartElement extends HTMLElement {
 
   #updateStreamProgress(execution, progress) {
     const before = execution.state.submittedPrimitives;
-    if (progress.submitted_primitives !== undefined) {
-      execution.state.submittedPrimitives = progress.submitted_primitives;
-      execution.state.totalPrimitives = progress.total_primitives;
+    if (progress.submittedPrimitives !== undefined) {
+      execution.state.submittedPrimitives = progress.submittedPrimitives;
+      execution.state.totalPrimitives = progress.totalPrimitives;
     }
     if (progress.revision !== undefined) execution.state.revision = progress.revision;
     // Scan/replay preparation submits useful GPU work before any primitive is
@@ -951,13 +953,13 @@ export class FiggyChartElement extends HTMLElement {
 
   #applyStreamChunkBudget(execution) {
     if (execution.appliedChunkPrimitives !== execution.chunkPrimitives) {
-      execution.kernel._set_stream_chunk_budget(execution.chunkPrimitives);
+      execution.kernel._setStreamChunkBudget(execution.chunkPrimitives);
       execution.appliedChunkPrimitives = execution.chunkPrimitives;
     }
   }
 
   #restartRangeStreamingExecution(execution) {
-    const request = execution.kernel._request_auto_streaming_chart(
+    const request = execution.kernel._requestAutoStreamingChart(
       execution.maxPrimitivesPerChunk,
     );
     execution.restartForResize = false;
@@ -1009,7 +1011,7 @@ export class FiggyChartElement extends HTMLElement {
       execution.rangeResolved = null;
       const args = [resolved.ids, resolved.revisions, resolved.sourceLengths,
         resolved.offsets, resolved.chunks];
-      const progress = execution.kernel._auto_stream_chart_submit_ranges(...args);
+      const progress = execution.kernel._autoStreamChartSubmitRanges(...args);
       execution.state.status = progress.status === "all_submitted"
         ? "waiting_gpu"
         : "running";
@@ -1022,7 +1024,7 @@ export class FiggyChartElement extends HTMLElement {
       return false;
     }
 
-    const request = execution.kernel._auto_stream_chart_request_ranges();
+    const request = execution.kernel._autoStreamChartRequestRanges();
     this.#updateStreamProgress(execution, request);
     if (request.status === "complete") {
       this.#completeRangeStreamingExecution(execution);
@@ -1040,9 +1042,9 @@ export class FiggyChartElement extends HTMLElement {
       throw figgyError("internal", `renderer returned unexpected range state: ${request.status}`);
     }
 
-    const ids = request.source_ids;
-    const revisions = request.source_revisions;
-    const sourceLengths = request.source_lengths;
+    const ids = request.sourceIds;
+    const revisions = request.sourceRevisions;
+    const sourceLengths = request.sourceLengths;
     const offsets = request.offsets;
     const lengths = request.lengths;
     const encodings = request.encodings;
@@ -1138,7 +1140,7 @@ export class FiggyChartElement extends HTMLElement {
         return false;
       }
 
-      const request = this.#kernel._request_auto_streaming_chart(
+      const request = this.#kernel._requestAutoStreamingChart(
         execution.maxPrimitivesPerChunk,
       );
       this.#bindStreamingSources(execution, request);
@@ -1154,7 +1156,7 @@ export class FiggyChartElement extends HTMLElement {
 
       this.#applyStreamChunkBudget(execution);
 
-      const progress = this.#kernel._auto_stream_chart_step(
+      const progress = this.#kernel._autoStreamChartStep(
         execution.ids,
         execution.revisions,
         execution.sources,
@@ -1188,10 +1190,10 @@ export class FiggyChartElement extends HTMLElement {
   }
 
   // A chart with monotonic series (#271) resizes only with its groups'
-  // sources: the host answers `figgy-resize` with `resize_monotonic`.
+  // sources: the host answers `figgy-resize` with `resizeMonotonic`.
   #isMonotonic(kernel) {
     return kernel !== null && kernel !== undefined &&
-      JSON.parse(kernel.monotonic_groups()).length > 0;
+      kernel.monotonicGroups().length > 0;
   }
 
   #monotonicBeforeOperation(kernel) {
@@ -1276,7 +1278,7 @@ export class FiggyChartElement extends HTMLElement {
       const [x, y] = this.#eventPoint(event);
       this.#lastPoint = [x, y];
       this.#applySnapModifier(event);
-      const selected = this.#kernel.on_press(x, y);
+      const selected = this.#kernel.onPress(x, y);
       this.#notifyStreamingMutation();
       dispatchFiggyEvent(this, "figgy-select", { selected, x, y, originalEvent: event });
     });
@@ -1288,7 +1290,7 @@ export class FiggyChartElement extends HTMLElement {
       const [x, y] = this.#eventPoint(event);
       const [lastX, lastY] = this.#lastPoint;
       this.#applySnapModifier(event);
-      this.#kernel.on_move(x - lastX, y - lastY);
+      this.#kernel.onMove(x - lastX, y - lastY);
       this.#notifyStreamingMutation();
       this.#lastPoint = [x, y];
       dispatchFiggyEvent(this, "figgy-drag", { x, y, dx: x - lastX, dy: y - lastY });
@@ -1307,9 +1309,9 @@ export class FiggyChartElement extends HTMLElement {
         return;
       }
       const kernel = this.#kernel;
-      kernel.on_release();
+      kernel.onRelease();
       this.#notifyStreamingMutation();
-      dispatchFiggyEvent(this, "figgy-release", { selected: kernel.has_selection() });
+      dispatchFiggyEvent(this, "figgy-release", { selected: kernel.hasSelection() });
       this.#emitPlotResizeRequest(kernel);
     };
     this.#canvas.addEventListener("pointerup", release);
@@ -1318,21 +1320,21 @@ export class FiggyChartElement extends HTMLElement {
 
   // A plot-area resize gesture on a chart with monotonic series (#271)
   // applies nothing: it proposes a plot rect, and the host applies it with
-  // `resize_monotonic(sources, plotArea)`.
+  // `resizeMonotonic(sources, plotArea)`.
   #emitPlotResizeRequest(kernel) {
-    const request = kernel.take_plot_resize_request?.();
+    const request = kernel.takePlotResizeRequest?.();
     if (request === undefined || request === null) return;
     dispatchFiggyEvent(this, "figgy-plot-resize", {
-      plotArea: JSON.parse(request),
+      plotArea: request,
       monotonic: true,
     });
   }
 
   // The snap modifier (#440, #499): a drag snaps unless Alt / Option is
   // held on the pointer event or the host holds it with
-  // `set_snap_modifier(true)`.
+  // `setSnapModifier(true)`.
   #applySnapModifier(event) {
-    this.#kernel.set_snap_modifier?.(Boolean(event.altKey) || this.#snapHeld);
+    this.#kernel.setSnapModifier?.(Boolean(event.altKey) || this.#snapHeld);
   }
 
   #eventPoint(event) {
@@ -1354,7 +1356,7 @@ export class FiggyChartElement extends HTMLElement {
       throw figgyError("busy", "figgy chart is busy");
     }
     if (this.#streamSelection && kernel === this.#kernel) {
-      kernel._suspend_stream_selection();
+      kernel._suspendStreamSelection();
       this.#releaseSelectionRequest();
       this.#selectionDirty = true;
     }
@@ -1412,8 +1414,8 @@ export class FiggyChartElement extends HTMLElement {
     // chart's render pipelines (#299): the prewarm holds the kernel, and
     // the frames that fill the chart in must not wait behind it. The frame
     // loop drains this again once they have compiled.
-    const status = typeof pending.kernel.pipeline_status === "function"
-      ? pending.kernel.pipeline_status()
+    const status = typeof pending.kernel.pipelineStatus === "function"
+      ? pending.kernel.pipelineStatus()
       : null;
     if (status && (status.all.compiling > 0 || !status.frame_complete)) {
       return;
@@ -1421,7 +1423,7 @@ export class FiggyChartElement extends HTMLElement {
     this.#pendingPrewarm = null;
     this.#runKernelOperation(
       "picker-prewarm",
-      (kernel) => kernel.prewarm_gpu_picking(),
+      (kernel) => kernel.prewarmGpuPicking(),
     ).catch((error) => {
       if (this.#started
           && this.isConnected
@@ -1447,39 +1449,39 @@ export class FiggyChartElement extends HTMLElement {
     }
   }
 
-  async export_png(scale = 1.0) {
+  async exportPng(scale = 1.0) {
     if (this.#streamReplay) return this.#replayStreamExport(scale);
-    return this.#runKernelOperation("export", (kernel) => kernel.export_png(scale));
+    return this.#runKernelOperation("export", (kernel) => kernel.exportPng(scale));
   }
 
   // The SVG document (a string) and the PDF bytes of a resident chart.
   // Streaming is not extended to them: a chart shown from a stream rejects.
-  async export_svg(scale = 1.0) {
+  async exportSvg(scale = 1.0) {
     if (this.#streamReplay) throw figgyError("streamed_source", "SVG export does not support streamed sources");
-    return this.#runKernelOperation("export", (kernel) => kernel.export_svg(scale));
+    return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale));
   }
 
-  async export_pdf(scale = 1.0) {
+  async exportPdf(scale = 1.0) {
     if (this.#streamReplay) throw figgyError("streamed_source", "PDF export does not support streamed sources");
-    return this.#runKernelOperation("export", (kernel) => kernel.export_pdf(scale));
+    return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale));
   }
 
   // An export at another scale than the screen's maps a monotonic series'
   // plot to other device pixels: these take each group's whole source,
   // `[{ group, start, interval, data, stride?, columns? }]` (#271).
-  async export_png_monotonic(scale, sources) {
+  async exportPngMonotonic(scale, sources) {
     return this.#runKernelOperation(
-      "export", (kernel) => kernel.export_png_monotonic(scale, sources));
+      "export", (kernel) => kernel.exportPngMonotonic(scale, sources));
   }
 
-  async export_svg_monotonic(scale, sources) {
+  async exportSvgMonotonic(scale, sources) {
     return this.#runKernelOperation(
-      "export", (kernel) => kernel.export_svg_monotonic(scale, sources));
+      "export", (kernel) => kernel.exportSvgMonotonic(scale, sources));
   }
 
-  async export_pdf_monotonic(scale, sources) {
+  async exportPdfMonotonic(scale, sources) {
     return this.#runKernelOperation(
-      "export", (kernel) => kernel.export_pdf_monotonic(scale, sources));
+      "export", (kernel) => kernel.exportPdfMonotonic(scale, sources));
   }
 
   async #waitStreamOperation(token, pending, timeoutMs) {
@@ -1532,37 +1534,37 @@ export class FiggyChartElement extends HTMLElement {
       let finished = false;
       let failed = false;
       try {
-        handle = await kernel._begin_stream_export(scale, replay.maxPrimitivesPerChunk);
+        handle = await kernel._beginStreamExport(scale, replay.maxPrimitivesPerChunk);
         if (!this.#isCurrentOperation(token)) {
           throw abortError("chart disconnected during stream operation");
         }
         let chunkPrimitives = Math.min(replay.maxPrimitivesPerChunk, 4096);
-        kernel._set_stream_operation_chunk_budget(handle, chunkPrimitives);
+        kernel._setStreamOperationChunkBudget(handle, chunkPrimitives);
         let quantumStart = performance.now();
         let steps = 0;
         while (true) {
           if (!this.#isCurrentOperation(token)) {
             throw abortError("chart disconnected during stream operation");
           }
-          const request = kernel._stream_operation_request_ranges(handle);
+          const request = kernel._streamOperationRequestRanges(handle);
           let ids, revisions, sourceLengths, offsets, lengths, encodings, status, submittedBefore;
           try {
             status = request.status;
             if (status === "ready") {
-              ids = request.source_ids;
-              revisions = request.source_revisions;
-              sourceLengths = request.source_lengths;
+              ids = request.sourceIds;
+              revisions = request.sourceRevisions;
+              sourceLengths = request.sourceLengths;
               offsets = request.offsets;
               lengths = request.lengths;
               encodings = request.encodings;
-              submittedBefore = request.submitted_primitives;
+              submittedBefore = request.submittedPrimitives;
             }
           } finally {
             request.free?.();
           }
           if (status === "complete") break;
           if (status === "backpressure" || status === "all_submitted") {
-            await this.#waitStreamOperation(token, kernel._streaming_gpu_ready(), timeoutMs);
+            await this.#waitStreamOperation(token, kernel._streamingGpuReady(), timeoutMs);
           } else if (status === "ready") {
             if ([revisions, sourceLengths, offsets, lengths, encodings]
                 .some((values) => values.length !== ids.length)) {
@@ -1597,11 +1599,11 @@ export class FiggyChartElement extends HTMLElement {
               validateStreamRangeArray(chunks[index], encodings[index], lengths[index], ids[index]);
             }
             const submitStarted = performance.now();
-            const progress = kernel._stream_operation_submit_ranges(
+            const progress = kernel._streamOperationSubmitRanges(
               handle, ids, revisions, sourceLengths, offsets, chunks,
             );
             let submitted;
-            try { submitted = progress.submitted_primitives - submittedBefore; }
+            try { submitted = progress.submittedPrimitives - submittedBefore; }
             finally { progress.free?.(); }
             if (submitted > 0) {
               const elapsed = performance.now() - submitStarted;
@@ -1609,7 +1611,7 @@ export class FiggyChartElement extends HTMLElement {
               chunkPrimitives = Math.max(1, Math.min(
                 replay.maxPrimitivesPerChunk, chunkPrimitives * 2, estimate,
               ));
-              kernel._set_stream_operation_chunk_budget(handle, chunkPrimitives);
+              kernel._setStreamOperationChunkBudget(handle, chunkPrimitives);
             }
           } else {
             throw figgyError("internal", `renderer returned unexpected operation state: ${status}`);
@@ -1620,7 +1622,7 @@ export class FiggyChartElement extends HTMLElement {
             steps = 0;
           }
         }
-        const result = await kernel._finish_stream_export(handle);
+        const result = await kernel._finishStreamExport(handle);
         finished = true;
         return result;
       } catch (error) {
@@ -1631,7 +1633,7 @@ export class FiggyChartElement extends HTMLElement {
         if (handle) {
           let cleanupError = null;
           try {
-            if (!finished) await kernel._cancel_stream_operation_and_wait(handle);
+            if (!finished) await kernel._cancelStreamOperationAndWait(handle);
           } catch (error) {
             cleanupError = error;
           }
@@ -1648,35 +1650,35 @@ export class FiggyChartElement extends HTMLElement {
     });
   }
 
-  async first_frame_ready() {
-    await this.#runKernelOperation("first-frame", (kernel) => kernel.first_frame_ready());
+  async firstFrameReady() {
+    await this.#runKernelOperation("first-frame", (kernel) => kernel.firstFrameReady());
   }
 
   /// Resolves once a frame draws every series (#299); rejects with an
   /// `Error` carrying `label`, `kind` and `message` when a compile the chart
   /// needs failed (the chart still draws that series).
-  async series_ready() {
-    await this.#runKernelOperation("series-ready", (kernel) => kernel.series_ready());
+  async seriesReady() {
+    await this.#runKernelOperation("series-ready", (kernel) => kernel.seriesReady());
   }
 
   /// Resolves once every background compile scheduled so far has ended
-  /// (#299); rejects like `series_ready` with the first that failed.
-  async pipelines_ready() {
-    await this.#runKernelOperation("pipelines-ready", (kernel) => kernel.pipelines_ready());
+  /// (#299); rejects like `seriesReady` with the first that failed.
+  async pipelinesReady() {
+    await this.#runKernelOperation("pipelines-ready", (kernel) => kernel.pipelinesReady());
   }
 
   /// The chart's background compiles (#299) as of the last frame:
   /// `{ screen: { total, ready, compiling, failed }, all: { … },
   /// frame_complete }`, or `null` before the chart is ready. It reads a
   /// snapshot the frame loop takes, so it answers while the chart is busy.
-  pipeline_status() {
+  pipelineStatus() {
     return this.#pipelineStatus;
   }
 
   /// Every background compile that failed (#299), as
   /// `[{ label, kind, message }]`.
-  pipeline_failures() {
-    return this.#kernelForCall().pipeline_failures();
+  pipelineFailures() {
+    return this.#kernelForCall().pipelineFailures();
   }
 
   /// Take the frame's compile snapshot and report, on the
@@ -1685,11 +1687,11 @@ export class FiggyChartElement extends HTMLElement {
   /// complete" | "all complete", phase: "finished" }`.
   #observePipelines() {
     const kernel = this.#kernel;
-    if (!kernel || typeof kernel.pipeline_status !== "function") return;
-    const status = kernel.pipeline_status();
+    if (!kernel || typeof kernel.pipelineStatus !== "function") return;
+    const status = kernel.pipelineStatus();
     // A chart moves to the full set by itself on its first break,
     // probability axis or polar config.
-    if (typeof kernel.shader_set === "function") this.#shaderSet = kernel.shader_set();
+    if (typeof kernel.shaderSet === "function") this.#shaderSet = kernel.shaderSet();
     const before = this.#pipelineStatus;
     this.#pipelineStatus = status;
     const screenDone = (s) => s.frame_complete && s.screen.compiling === 0;
@@ -1706,31 +1708,31 @@ export class FiggyChartElement extends HTMLElement {
     }
   }
 
-  async ensure_extent_engine() {
+  async ensureExtentEngine() {
     await this.#runKernelOperation(
       "extent-prewarm",
-      (kernel) => kernel.ensure_extent_engine(),
+      (kernel) => kernel.ensureExtentEngine(),
     );
   }
 
-  async prewarm_gpu_picking() {
+  async prewarmGpuPicking() {
     await this.#runKernelOperation(
       "picker-prewarm",
-      (kernel) => kernel.prewarm_gpu_picking(),
+      (kernel) => kernel.prewarmGpuPicking(),
     );
   }
 
-  async prewarm_all_with_progress(onEvent) {
+  async prewarmAllWithProgress(onEvent) {
     await this.#runKernelOperation(
       "prewarm-all",
-      (kernel) => kernel.prewarm_all_with_progress(onEvent),
+      (kernel) => kernel.prewarmAllWithProgress(onEvent),
     );
   }
 
-  async prewarm_all() {
+  async prewarmAll() {
     await this.#runKernelOperation(
       "prewarm-all",
-      (kernel) => kernel.prewarm_all(),
+      (kernel) => kernel.prewarmAll(),
     );
   }
 
@@ -1740,8 +1742,8 @@ export class FiggyChartElement extends HTMLElement {
     if (this.#isCurrentOperation(token) && this.#pendingRelease?.token === token) {
       this.#pendingRelease = null;
       try {
-        token.kernel.on_release();
-        const selected = token.kernel.has_selection();
+        token.kernel.onRelease();
+        const selected = token.kernel.hasSelection();
         dispatchFiggyEvent(this, "figgy-release", { selected });
         this.#emitPlotResizeRequest(token.kernel);
       } catch (error) {
@@ -1876,25 +1878,20 @@ export class FiggyChartElement extends HTMLElement {
     }
   }
 
-  register_font(bytes) { return this.#kernelForCall().register_font(bytes); }
-  configure_streaming(maxActiveCharts, maxInFlightChunks, maxColumnsPerChunk,
-    maxChunkInputBytes, maxInFlightGpuBytes) {
-    return this.#kernelForCall().configure_streaming(
-      maxActiveCharts,
-      maxInFlightChunks,
-      maxColumnsPerChunk,
-      maxChunkInputBytes,
-      maxInFlightGpuBytes,
-    );
+  registerFont(bytes) { return this.#kernelForCall().registerFont(bytes); }
+  // `limits`: `{ maxActiveCharts, maxInFlightChunks, maxColumnsPerChunk,
+  // maxChunkInputBytes, maxInFlightGpuBytes }` (#499).
+  configureStreaming(limits) {
+    return this.#kernelForCall().configureStreaming(objectArg(limits, "limits"));
   }
-  configure_auto_residency(memoryBudgetBytes, workingSetLimitBytes) {
-    return this.#kernelForCall().configure_auto_residency(
+  configureAutoResidency(memoryBudgetBytes, workingSetLimitBytes) {
+    return this.#kernelForCall().configureAutoResidency(
       memoryBudgetBytes,
       workingSetLimitBytes,
     );
   }
-  register_streaming_columns(ids, revisions, sources) {
-    const result = this.#kernelForCall().register_streaming_columns(ids, revisions, sources);
+  registerStreamingColumns(ids, revisions, sources) {
+    const result = this.#kernelForCall().registerStreamingColumns(ids, revisions, sources);
     for (let index = 0; index < ids.length; index += 1) {
       this.#streamSources.set(ids[index], {
         revision: revisions[index],
@@ -1903,8 +1900,8 @@ export class FiggyChartElement extends HTMLElement {
     }
     return result;
   }
-  replace_streaming_columns(ids, revisions, sources) {
-    const result = this.#kernelForCall().replace_streaming_columns(ids, revisions, sources);
+  replaceStreamingColumns(ids, revisions, sources) {
+    const result = this.#kernelForCall().replaceStreamingColumns(ids, revisions, sources);
     for (let index = 0; index < ids.length; index += 1) {
       this.#streamSources.set(ids[index], {
         revision: revisions[index],
@@ -1913,8 +1910,8 @@ export class FiggyChartElement extends HTMLElement {
     }
     return result;
   }
-  demote_auto_resident_columns(ids, revisions, sources) {
-    const result = this.#kernelForCall().demote_auto_resident_columns(ids, revisions, sources);
+  demoteAutoResidentColumns(ids, revisions, sources) {
+    const result = this.#kernelForCall().demoteAutoResidentColumns(ids, revisions, sources);
     for (let index = 0; index < ids.length; index += 1) {
       this.#streamSources.set(ids[index], {
         revision: revisions[index],
@@ -2000,7 +1997,7 @@ export class FiggyChartElement extends HTMLElement {
       throw figgyError("invalid_argument", "one render request cannot mix new and registered range-provider columns");
     }
     if (registeredCount === 0) {
-      kernel.register_streaming_column_sources(ids, revisions, lengths, encodings);
+      kernel.registerStreamingColumnSources(ids, revisions, lengths, encodings);
     } else if (changedCount > 0) {
       const changedIds = [];
       const changedRevisions = [];
@@ -2013,7 +2010,7 @@ export class FiggyChartElement extends HTMLElement {
         changedLengths.push(lengths[index]);
         changedEncodings.push(encodings[index]);
       }
-      kernel.replace_streaming_column_sources(
+      kernel.replaceStreamingColumnSources(
         changedIds,
         changedRevisions,
         changedLengths,
@@ -2023,7 +2020,7 @@ export class FiggyChartElement extends HTMLElement {
     for (const [id, source] of rangeSources) {
       this.#streamSources.set(id, { ...source });
     }
-    const request = kernel._request_auto_streaming_chart(maxPrimitivesPerChunk);
+    const request = kernel._requestAutoStreamingChart(maxPrimitivesPerChunk);
     if (request.status === "active" && this.#streamExecution) {
       return this.#streamExecution.handle;
     }
@@ -2040,7 +2037,7 @@ export class FiggyChartElement extends HTMLElement {
       throw figgyError("internal", `renderer returned unexpected automatic stream state: ${request.status}`);
     }
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
-      kernel.interrupt_render();
+      kernel.interruptRender();
       throw figgyError("internal", "stream execution counter exhausted");
     }
     if (this.#streamExecution) {
@@ -2096,7 +2093,7 @@ export class FiggyChartElement extends HTMLElement {
       this.#bindRangeStreamingSources(execution, request);
     } catch (error) {
       try {
-        kernel.interrupt_render();
+        kernel.interruptRender();
       } catch {
         // Preserve the source identity error.
       }
@@ -2111,7 +2108,7 @@ export class FiggyChartElement extends HTMLElement {
     this.#emitStreamingProgress(execution);
     return execution.handle;
   }
-  render_streaming_chart({
+  renderStreamingChart({
     columns,
     maxPrimitivesPerChunk = 262144,
     maxFrameTimeMs = 8,
@@ -2219,7 +2216,7 @@ export class FiggyChartElement extends HTMLElement {
     }
 
     if (existing === 0) {
-      this.register_streaming_columns(ids, revisions, sources);
+      this.registerStreamingColumns(ids, revisions, sources);
     } else {
       const changedIds = [];
       const changedRevisions = [];
@@ -2244,11 +2241,11 @@ export class FiggyChartElement extends HTMLElement {
         changedSources.push(sources[index]);
       }
       if (changedIds.length > 0) {
-        this.replace_streaming_columns(changedIds, changedRevisions, changedSources);
+        this.replaceStreamingColumns(changedIds, changedRevisions, changedSources);
       }
     }
 
-    const request = kernel._request_auto_streaming_chart(maxPrimitivesPerChunk);
+    const request = kernel._requestAutoStreamingChart(maxPrimitivesPerChunk);
     if (request.status === "active" && this.#streamExecution) {
       return this.#streamExecution.handle;
     }
@@ -2265,7 +2262,7 @@ export class FiggyChartElement extends HTMLElement {
       throw figgyError("internal", `renderer returned unexpected automatic stream state: ${request.status}`);
     }
     if (!Number.isSafeInteger(this.#nextStreamExecution)) {
-      kernel.interrupt_render();
+      kernel.interruptRender();
       throw figgyError("internal", "stream execution counter exhausted");
     }
 
@@ -2314,7 +2311,7 @@ export class FiggyChartElement extends HTMLElement {
       this.#bindStreamingSources(execution, request);
     } catch (error) {
       try {
-        kernel.interrupt_render();
+        kernel.interruptRender();
       } catch {
         // Preserve the original missing-source contract failure.
       }
@@ -2331,19 +2328,19 @@ export class FiggyChartElement extends HTMLElement {
     this.#emitStreamingProgress(execution);
     return execution.handle;
   }
-  render_chart(options = {}) {
-    return this.render_streaming_chart(options);
+  renderChart(options = {}) {
+    return this.renderStreamingChart(options);
   }
-  stream_status() {
+  streamStatus() {
     const state = this.#streamExecution?.state ?? this.#lastStreamState;
-    const renderer = JSON.parse(this.#kernelForCall().stream_status());
+    const renderer = JSON.parse(this.#kernelForCall().streamStatus());
     return {
       ...renderer,
       execution_id: state?.executionId ?? null,
       execution_status: state?.status ?? null,
     };
   }
-  inspect_column_admission(metadata) {
+  inspectColumnAdmission(metadata) {
     if (!Array.isArray(metadata)) throw coded(new TypeError("metadata must be an array"), "invalid_argument");
     const lengths = metadata.map((column) => {
       if (!column || !Number.isSafeInteger(column.length) || column.length < 0) {
@@ -2351,14 +2348,14 @@ export class FiggyChartElement extends HTMLElement {
       }
       return column.length;
     });
-    return JSON.parse(this.#kernelForCall().inspect_column_admission(lengths));
+    return JSON.parse(this.#kernelForCall().inspectColumnAdmission(lengths));
   }
-  streaming_capabilities() {
-    return JSON.parse(this.#kernelForCall().streaming_capabilities());
+  streamingCapabilities() {
+    return JSON.parse(this.#kernelForCall().streamingCapabilities());
   }
-  set_pool_auto_growth(enabled) {
+  setPoolAutoGrowth(enabled) {
     if (typeof enabled !== "boolean") throw coded(new TypeError("enabled must be a boolean"), "invalid_argument");
-    return this.#kernelForCall().set_pool_auto_growth(enabled);
+    return this.#kernelForCall().setPoolAutoGrowth(enabled);
   }
   /// The shader set the chart compiles (#299): "basic" or "full". Before the
   /// chart is ready it is the `shaders` attribute ("basic" when absent).
@@ -2376,27 +2373,26 @@ export class FiggyChartElement extends HTMLElement {
     }
     if (this.#kernel) {
       const kernel = this.#kernelForCall();
-      kernel.require_shader_set(value);
-      this.#shaderSet = kernel.shader_set();
+      kernel.requireShaderSet(value);
+      this.#shaderSet = kernel.shaderSet();
     }
     this.setAttribute("shaders", value);
   }
 
-  gpu_memory_status() {
-    return JSON.parse(this.#kernelForCall().gpu_memory_status());
+  gpuMemoryStatus() {
+    return this.#kernelForCall().gpuMemoryStatus();
   }
-  async release_unused_gpu_memory() {
+  async releaseUnusedGpuMemory() {
     if (this.#streamExecution) {
       throw figgyError("stream_active", "finish or cancel the active stream before GPU pool cleanup");
     }
-    const status = await this.#runKernelOperation(
+    return this.#runKernelOperation(
       "gpu-memory-cleanup",
-      (kernel) => kernel.release_unused_gpu_memory(),
+      (kernel) => kernel.releaseUnusedGpuMemory(),
     );
-    return JSON.parse(status);
   }
-  register_streaming_column_sources(ids, revisions, lengths, encodings) {
-    const result = this.#kernelForCall().register_streaming_column_sources(
+  registerStreamingColumnSources(ids, revisions, lengths, encodings) {
+    const result = this.#kernelForCall().registerStreamingColumnSources(
       ids, revisions, lengths, encodings,
     );
     for (let index = 0; index < ids.length; index += 1) {
@@ -2406,8 +2402,8 @@ export class FiggyChartElement extends HTMLElement {
     }
     return result;
   }
-  replace_streaming_column_sources(ids, revisions, lengths, encodings) {
-    const result = this.#kernelForCall().replace_streaming_column_sources(
+  replaceStreamingColumnSources(ids, revisions, lengths, encodings) {
+    const result = this.#kernelForCall().replaceStreamingColumnSources(
       ids, revisions, lengths, encodings,
     );
     for (let index = 0; index < ids.length; index += 1) {
@@ -2418,86 +2414,85 @@ export class FiggyChartElement extends HTMLElement {
     this.#notifyStreamingMutation();
     return result;
   }
-  interrupt_render() { return this.#kernelForCall().interrupt_render(); }
-  streaming_usage() { return this.#kernelForCall().streaming_usage(); }
-  register_column_f32(id, data) { return this.#kernelForCall().register_column_f32(id, data); }
-  register_column_f64(id, data) { return this.#kernelForCall().register_column_f64(id, data); }
+  interruptRender() { return this.#kernelForCall().interruptRender(); }
+  streamingUsage() { return this.#kernelForCall().streamingUsage(); }
+  registerColumnF32(id, data) { return this.#kernelForCall().registerColumnF32(id, data); }
+  registerColumnF64(id, data) { return this.#kernelForCall().registerColumnF64(id, data); }
   // Matrix batch: `data` is one flat buffer of ids.length x valuesPerColumn
   // values, in id order. One upload for the whole batch, all-or-nothing.
-  register_columns_f32(ids, data, valuesPerColumn) {
-    return this.#kernelForCall().register_columns_f32(ids, data, valuesPerColumn);
+  registerColumnsF32(ids, data, valuesPerColumn) {
+    return this.#kernelForCall().registerColumnsF32(ids, data, valuesPerColumn);
   }
-  register_columns_f64(ids, data, valuesPerColumn) {
-    return this.#kernelForCall().register_columns_f64(ids, data, valuesPerColumn);
+  registerColumnsF64(ids, data, valuesPerColumn) {
+    return this.#kernelForCall().registerColumnsF64(ids, data, valuesPerColumn);
   }
-  update_register_column_f32(id, data) {
-    return this.#mutateChart("update_register_column_f32", id, data);
+  updateRegisterColumnF32(id, data) {
+    return this.#mutateChart("updateRegisterColumnF32", id, data);
   }
-  update_register_column_f64(id, data) {
-    return this.#mutateChart("update_register_column_f64", id, data);
+  updateRegisterColumnF64(id, data) {
+    return this.#mutateChart("updateRegisterColumnF64", id, data);
   }
-  remove_column(id) { return this.#mutateChart("remove_column", id); }
-  add_line_series(seriesId, xColumn, yColumn, lineWidth, label) {
-    return this.#mutateChart("add_line_series", seriesId, xColumn, yColumn, lineWidth, label);
+  removeColumn(id) { return this.#mutateChart("removeColumn", id); }
+  setSeriesLabel(seriesId, label) { return this.#mutateChart("setSeriesLabel", seriesId, label); }
+  removeSeries(seriesId) { return this.#mutateChart("removeSeries", seriesId); }
+  autoFitX(column, padding) { return this.#mutateChart("autoFitX", column, padding); }
+  autoFitY(column, padding) { return this.#mutateChart("autoFitY", column, padding); }
+  autoFitOverlayY(layer, column, padding) {
+    return this.#mutateChart("autoFitOverlayY", layer, column, padding);
   }
-  set_series_label(seriesId, label) { return this.#mutateChart("set_series_label", seriesId, label); }
-  remove_series(seriesId) { return this.#mutateChart("remove_series", seriesId); }
-  auto_fit_x(column, padding) { return this.#mutateChart("auto_fit_x", column, padding); }
-  auto_fit_y(column, padding) { return this.#mutateChart("auto_fit_y", column, padding); }
-  auto_fit_overlay_y(layer, column, padding) {
-    return this.#mutateChart("auto_fit_overlay_y", layer, column, padding);
+  autoFitOverlayX(layer, column, padding) {
+    return this.#mutateChart("autoFitOverlayX", layer, column, padding);
   }
-  auto_fit_overlay_x(layer, column, padding) {
-    return this.#mutateChart("auto_fit_overlay_x", layer, column, padding);
+  // `layer`: "Base", "Annotations", { Overlay: n }, { Subplot: i } or
+  // { SubplotOverlay: [i, j] }: a layer value, which may be a string.
+  setActiveLayer(layer) {
+    return this.#mutateChart("setActiveLayer", layer);
   }
-  set_active_layer(layer) {
-    return JSON.parse(this.#mutateChart("set_active_layer", objectArg(layer, "layer")));
-  }
-  active_layer() { return JSON.parse(this.#kernelForCall().active_layer()); }
-  auto_fit_colorbar(padding) { return this.#mutateChart("auto_fit_colorbar", padding); }
+  activeLayer() { return this.#kernelForCall().activeLayer(); }
+  autoFitColorbar(padding) { return this.#mutateChart("autoFitColorbar", padding); }
   // Every axis the series use, from their registered columns, in one call
-  // (#297): the fit for a first plot. Synchronous; `auto_fit_all` measures
+  // (#297): the fit for a first plot. Synchronous; `autoFitAll` measures
   // the active layer's drawn extents instead.
-  fit_ranges() { return this.#mutateChart("fit_ranges"); }
-  // A candidate config fitted without installing it (#312): JSON in, JSON
-  // out; the chart is untouched. The Y variant keeps every X axis; the
-  // scoped one (#334) moves only the axes its scope JSON selects.
-  fit_config(config, padding) {
-    return JSON.parse(this.#kernelForCall().fit_config(objectArg(config, "config"), padding));
+  fitRanges() { return this.#mutateChart("fitRanges"); }
+  // A candidate config fitted without installing it (#312): an object in,
+  // an object out; the chart is untouched. The Y variant keeps every X
+  // axis; the scoped one (#334) moves only the axes its scope selects.
+  fitConfig(config, padding) {
+    return this.#kernelForCall().fitConfig(objectArg(config, "config"), padding);
   }
-  fit_y_axes_config(config, padding) {
-    return JSON.parse(
-      this.#kernelForCall().fit_y_axes_config(objectArg(config, "config"), padding));
+  fitYAxesConfig(config, padding) {
+    return this.#kernelForCall().fitYAxesConfig(objectArg(config, "config"), padding);
   }
-  fit_config_scoped(config, scope, padding) {
-    return JSON.parse(this.#kernelForCall().fit_config_scoped(
-      objectArg(config, "config"), objectArg(scope, "scope"), padding));
+  fitConfigScoped(config, scope, padding) {
+    return this.#kernelForCall().fitConfigScoped(
+      objectArg(config, "config"), objectArg(scope, "scope"), padding);
   }
   // One series' style domain from its columns' statistics (#312).
-  fit_point_size_domain(seriesId) { return this.#mutateChart("fit_point_size_domain", seriesId); }
-  fit_vector_scale(seriesId, target) {
-    return this.#mutateChart("fit_vector_scale", seriesId, target);
+  fitPointSizeDomain(seriesId) { return this.#mutateChart("fitPointSizeDomain", seriesId); }
+  fitVectorScale(seriesId, target) {
+    return this.#mutateChart("fitVectorScale", seriesId, target);
   }
   // Edit safety (#311): end every selection and pointer gesture, read a
   // column's revision, check a candidate document's streaming support, and
   // upload one column in chunks. The upload handle's `commit()` installs the
   // column on this element's chart.
-  clear_selection() { return this.#mutateChart("clear_selection"); }
+  clearSelection() { return this.#mutateChart("clearSelection"); }
   // The selected point's details (#447) await GPU readbacks, so the read
   // holds the operation gate: frames and pointer edits wait for it.
-  async selection_details() {
-    return parsed(await this.#runKernelOperation(
-      "selection-details", (kernel) => kernel.selection_details()));
+  async selectionDetails() {
+    return (await this.#runKernelOperation(
+      "selection-details", (kernel) => kernel.selectionDetails())) ?? null;
   }
-  step_selection(dx, dy) { return this.#mutateChart("step_selection", dx, dy); }
-  column_revision(id) { return this.#kernelForCall().column_revision(id); }
-  inspect_streaming_capabilities(config, series) {
-    return JSON.parse(this.#kernelForCall().inspect_streaming_capabilities(
-      objectArg(config, "config"), objectArg(series, "series")));
+  stepSelection(dx, dy) { return this.#mutateChart("stepSelection", dx, dy); }
+  columnRevision(id) { return this.#kernelForCall().columnRevision(id); }
+  inspectStreamingCapabilities(config, series) {
+    return JSON.parse(this.#kernelForCall().inspectStreamingCapabilities(
+      JSON.stringify(objectArg(config, "config")), JSON.stringify(objectArg(series, "series"))));
   }
-  begin_column_upload(id, length, encoding, sourceRevision, maxChunkBytes) {
-    const handle = this.#kernelForCall().begin_column_upload(
-      id, length, encoding, sourceRevision ?? null, maxChunkBytes);
+  // `column`: `{ id, length, encoding, sourceRevision?, maxChunkBytes }`
+  // (#499).
+  beginColumnUpload(column) {
+    const handle = this.#kernelForCall().beginColumnUpload(objectArg(column, "column"));
     return {
       push: (offset, chunk) => handle.push(offset, chunk),
       commit: () => {
@@ -2508,67 +2503,60 @@ export class FiggyChartElement extends HTMLElement {
       cancel: () => handle.cancel(),
       written: () => handle.written(),
       length: () => handle.length(),
-      is_open: () => handle.is_open(),
+      isOpen: () => handle.isOpen(),
       // Releases the wasm object (and a staging buffer still held) now
       // instead of at garbage collection. The wrapper is unusable after.
       free: () => handle.free(),
     };
   }
   // Several chunked columns and the next config and series in one commit
-  // (#334). The transaction's `stage()` and `commit()` use this element's
-  // chart.
-  begin_columns_transaction(maxChunkBytes) {
-    const tx = this.#kernelForCall().begin_columns_transaction(maxChunkBytes);
+  // (#334). The transaction's `stage(column)` and `commit()` use this
+  // element's chart.
+  beginColumnsTransaction(maxChunkBytes) {
+    const tx = this.#kernelForCall().beginColumnsTransaction(maxChunkBytes);
     return {
-      stage: (id, length, encoding, sourceRevision) =>
-        tx.stage(this.#kernelForCall(), id, length, encoding, sourceRevision ?? null),
+      stage: (column) => tx.stage(this.#kernelForCall(), objectArg(column, "column")),
       push: (id, offset, chunk) => tx.push(id, offset, chunk),
-      set_state: (config, series) =>
-        tx.set_state(objectArg(config, "config"), optionalObjectArg(series, "series")),
+      setState: (config, series) =>
+        tx.setState(objectArg(config, "config"), optionalObjectArg(series, "series")),
       commit: () => {
         const result = tx.commit(this.#kernelForCall());
         this.#notifyStreamingMutation();
         return result;
       },
       cancel: () => tx.cancel(),
-      is_open: () => tx.is_open(),
+      isOpen: () => tx.isOpen(),
       written: (id) => tx.written(id),
       length: (id) => tx.length(id),
-      staged_count: () => tx.staged_count(),
-      has_state: () => tx.has_state(),
+      stagedCount: () => tx.stagedCount(),
+      hasState: () => tx.hasState(),
       free: () => tx.free(),
     };
   }
   // Editor queries (#312): objects in and out; nothing on the chart
   // changes.
-  annotation_preview(item) {
-    return JSON.parse(this.#kernelForCall().annotation_preview(objectArg(item, "annotation")));
+  annotationPreview(item) {
+    return this.#kernelForCall().annotationPreview(objectArg(item, "annotation"));
   }
-  convert_annotation_anchor(item, kind) {
-    return JSON.parse(this.#kernelForCall().convert_annotation_anchor(
-      objectArg(item, "annotation"), kind));
+  convertAnnotationAnchor(item, kind) {
+    return this.#kernelForCall().convertAnnotationAnchor(objectArg(item, "annotation"), kind);
   }
   // Optional physical surface dimensions (#334): both or neither.
-  inspect_document_layout(config, surfaceWidth, surfaceHeight) {
-    return JSON.parse(this.#kernelForCall().inspect_document_layout(
+  inspectDocumentLayout(config, surfaceWidth, surfaceHeight) {
+    return this.#kernelForCall().inspectDocumentLayout(
       optionalObjectArg(config, "config"),
-      surfaceWidth ?? null,
-      surfaceHeight ?? null,
-    ));
+      surfaceWidth ?? undefined,
+      surfaceHeight ?? undefined,
+    );
   }
-  panel_at(x, y) { return JSON.parse(this.#kernelForCall().panel_at(x, y)); }
-  data_area_rect() { return JSON.parse(this.#kernelForCall().data_area_rect()); }
-  legend_entry(seriesId) { return JSON.parse(this.#kernelForCall().legend_entry(seriesId)); }
-  render_warnings() { return JSON.parse(this.#kernelForCall().render_warnings()); }
-  // Annotations by id, and a readiness handle that does not borrow the
-  // chart (#315).
-  annotation_ids() { return this.#kernelForCall().annotation_ids(); }
-  annotation_index(id) { return this.#kernelForCall().annotation_index(id); }
-  select_annotation_by_id(id) { return this.#mutateChart("select_annotation_by_id", id); }
+  panelAt(x, y) { return this.#kernelForCall().panelAt(x, y); }
+  dataAreaRect() { return this.#kernelForCall().dataAreaRect(); }
+  legendEntry(seriesId) { return this.#kernelForCall().legendEntry(seriesId); }
+  renderWarnings() { return this.#kernelForCall().renderWarnings(); }
   readiness() { return this.#kernelForCall().readiness(); }
-  async auto_fit_all(padding) {
+  async autoFitAll(padding) {
     const kernel = this.#kernelForCall();
-    if (kernel._request_stream_auto_fit(padding)) {
+    if (kernel._requestStreamAutoFit(padding)) {
       let execution = this.#streamExecution;
       let job;
       if (execution) {
@@ -2581,9 +2569,9 @@ export class FiggyChartElement extends HTMLElement {
       } else {
         const columns = [...this.#streamSources].map(([id, source]) => ({ id, ...source }));
         if (!columns.length || columns.some((column) => !column.values)) {
-          throw figgyError("streamed_source", "stream auto-fit needs replayable sources; call render_chart with readRange first");
+          throw figgyError("streamed_source", "stream auto-fit needs replayable sources; call renderChart with readRange first");
         }
-        job = this.render_chart({ columns });
+        job = this.renderChart({ columns });
       }
       if (!job) throw figgyError("internal", "stream auto-fit could not start its replay");
       const result = await job.done;
@@ -2598,266 +2586,276 @@ export class FiggyChartElement extends HTMLElement {
     }
     await this.#runKernelOperation(
       "auto-fit",
-      (kernel) => kernel.auto_fit_all(padding),
+      (kernel) => kernel.autoFitAll(padding),
     );
   }
-  set_contour_nice_levels(seriesId, targetCount, useColormapColors) {
-    return this.#mutateChart("set_contour_nice_levels",
+  setContourNiceLevels(seriesId, targetCount, useColormapColors) {
+    return this.#mutateChart("setContourNiceLevels",
       seriesId,
       targetCount,
       useColormapColors,
     );
   }
-  series_draw_info(seriesId) {
-    return JSON.parse(this.#kernelForCall().series_draw_info(seriesId));
+  seriesDrawInfo(seriesId) {
+    return this.#kernelForCall().seriesDrawInfo(seriesId);
   }
-  // Monotonic-x line series (#271): the group's samples as typed arrays,
-  // one per channel or one interleaved array with a stride, at
-  // `start + i * interval`. Four calls move a group's x-to-pixel mapping and
-  // each takes its source: `set_monotonic` (the only call that sets the x
-  // range: `[xMin, xMax]` or "autoscale"), `append_monotonic`,
-  // `resize_monotonic` and `fit_layout`. Every other setting needs no
+  // Monotonic-x line series (#271): a group's source is
+  // `{ group, start, interval, data, stride?, columns? }`, its samples at
+  // `start + i * interval`: one typed array per channel, or one
+  // interleaved array with a stride. Four calls move a group's x-to-pixel
+  // mapping and each takes its source: `setMonotonic` (the only call that
+  // sets the x range: `[xMin, xMax]` or "autoscale"), `appendMonotonic`
+  // (the new samples, `{ group, data, stride?, columns? }`),
+  // `resizeMonotonic` and `fitLayout`. Every other setting needs no
   // source. A canvas resize of a chart with monotonic series waits for the
   // host: `figgy-resize` carries `monotonic: true` and the canvas keeps its
-  // size until `resize_monotonic(sources)`. `needs_source()` lists the
+  // size until `resizeMonotonic(sources)`. `needsSource()` lists the
   // series whose group was never supplied.
-  set_monotonic(group, start, interval, data, range, stride, columns) {
-    return JSON.parse(this.#mutateChart(
-      "set_monotonic", group, start, interval, data, range, stride,
-      columns === undefined ? undefined : Uint32Array.from(columns),
-    ));
+  setMonotonic(source, range) {
+    return this.#mutateChart("setMonotonic", objectArg(source, "source"), range);
   }
-  append_monotonic(group, data, sliding = false, stride, columns) {
-    return JSON.parse(this.#mutateChart(
-      "append_monotonic", group, data, sliding, stride,
-      columns === undefined ? undefined : Uint32Array.from(columns),
-    ));
+  appendMonotonic(samples, options) {
+    return this.#mutateChart(
+      "appendMonotonic", objectArg(samples, "samples"), optionalObjectArg(options, "options"));
   }
-  needs_source() { return JSON.parse(this.#kernelForCall().needs_source()); }
-  monotonic_groups() { return JSON.parse(this.#kernelForCall().monotonic_groups()); }
+  needsSource() { return this.#kernelForCall().needsSource(); }
+  monotonicGroups() { return this.#kernelForCall().monotonicGroups(); }
   // A monotonic chart (#271): the only chart that holds monotonic series.
-  set_monotonic_document(config, series) {
-    return this.#mutateChart("set_monotonic_document",
+  setMonotonicDocument(config, series) {
+    return this.#mutateChart("setMonotonicDocument",
       objectArg(config, "config"), objectArg(series, "series"));
   }
-  clear_monotonic_document() { return this.#mutateChart("clear_monotonic_document"); }
+  clearMonotonicDocument() { return this.#mutateChart("clearMonotonicDocument"); }
   // `sources`: `[{ group, start, interval, data, stride?, columns? }]`.
   // `plotArea`: the rect a `figgy-plot-resize` event proposed, or undefined.
-  resize_monotonic(sources, plotArea) {
+  resizeMonotonic(sources, plotArea) {
     const size = this.#measureCanvas();
     const kernel = this.#kernelForCall();
-    kernel.resize_monotonic(size.width, size.height, sources, plotArea);
+    kernel.resizeMonotonic(size.width, size.height, sources, plotArea);
     this.#canvas.width = size.width;
     this.#canvas.height = size.height;
     this.#pendingResize = null;
     this.#notifyStreamingMutation();
   }
   // A chart without monotonic series takes no argument.
-  fit_layout(sources) { return this.#mutateChart("fit_layout", sources); }
-  set_title(text) { return this.#mutateChart("set_title", text); }
-  set_x_title(text) { return this.#mutateChart("set_x_title", text); }
-  set_y_title(text) { return this.#mutateChart("set_y_title", text); }
-  set_colorbar_title(text) { return this.#mutateChart("set_colorbar_title", text); }
-  set_colorbar_axis(axis) {
-    return this.#mutateChart("set_colorbar_axis", objectArg(axis, "axis"));
+  fitLayout(sources) { return this.#mutateChart("fitLayout", sources); }
+  setTitle(text) { return this.#mutateChart("setTitle", text); }
+  setXTitle(text) { return this.#mutateChart("setXTitle", text); }
+  setYTitle(text) { return this.#mutateChart("setYTitle", text); }
+  setColorbarTitle(text) { return this.#mutateChart("setColorbarTitle", text); }
+  setColorbarAxis(axis) {
+    return this.#mutateChart("setColorbarAxis", objectArg(axis, "axis"));
   }
-  set_subplot_area(index, x, y, width, height) {
-    return this.#mutateChart("set_subplot_area", index, x, y, width, height);
+  // `area`: `{ x, y, width, height }` in document pixels (#499), the shape
+  // `subplotArea(index)` returns.
+  setSubplotArea(index, area) {
+    return this.#mutateChart("setSubplotArea", index, objectArg(area, "area"));
   }
-  subplot_area(index) { return JSON.parse(this.#kernelForCall().subplot_area(index)); }
-  set_subplot_background(index, color) {
-    return this.#mutateChart("set_subplot_background", index, objectArg(color ?? null, "color"));
+  subplotArea(index) { return this.#kernelForCall().subplotArea(index); }
+  setSubplotBackground(index, color) {
+    return this.#mutateChart("setSubplotBackground", index, color ?? null);
   }
-  set_subplot_text_scale(index, mode) {
-    return this.#mutateChart("set_subplot_text_scale", index, mode);
+  setSubplotTextScale(index, mode) {
+    return this.#mutateChart("setSubplotTextScale", index, mode);
   }
-  subplot_text_scale(index) { return this.#kernelForCall().subplot_text_scale(index); }
-  subplot_text_factor(index) { return this.#kernelForCall().subplot_text_factor(index); }
+  subplotTextScale(index) { return this.#kernelForCall().subplotTextScale(index); }
+  subplotTextFactor(index) { return this.#kernelForCall().subplotTextFactor(index); }
   // The whole document: the chart and every subplot.
-  apply_theme(name) { return this.#mutateChart("apply_theme", name); }
+  applyTheme(name) { return this.#mutateChart("applyTheme", name); }
   // `scope`: "all", "base", an array of subplot indices (those subplots
   // alone) or an array holding "base" (the base chart and those subplots).
-  apply_theme_to(name, scope = "all") {
-    const list = typeof scope === "string" ? scope : JSON.stringify(scope);
-    return this.#mutateChart("apply_theme_to", name, list);
+  applyThemeTo(name, scope = "all") {
+    return this.#mutateChart("applyThemeTo", name, scope);
   }
-  theme_names() { return this.#kernelForCall().theme_names(); }
+  themeNames() { return this.#kernelForCall().themeNames(); }
   theme(name) { return this.#kernelForCall().theme(name); }
-  subplot_theme(index, name) { return this.#kernelForCall().subplot_theme(index, name); }
-  theme_with_palette(name, cycle) {
-    return this.#kernelForCall().theme_with_palette(name, cycle);
+  subplotTheme(index, name) { return this.#kernelForCall().subplotTheme(index, name); }
+  // `cycle`: a palette name such as "Balanced" (#499).
+  themeWithPalette(name, cycle) {
+    return this.#kernelForCall().themeWithPalette(name, cycle);
   }
-  apply_custom_theme(theme) { return this.#mutateChart("apply_custom_theme", theme); }
-  apply_custom_theme_to(theme, scope = "all") {
-    const list = typeof scope === "string" ? scope : JSON.stringify(scope);
-    return this.#mutateChart("apply_custom_theme_to", theme, list);
+  applyCustomTheme(theme) { return this.#mutateChart("applyCustomTheme", theme); }
+  applyCustomThemeTo(theme, scope = "all") {
+    return this.#mutateChart("applyCustomThemeTo", theme, scope);
   }
-  set_background(color) {
-    return this.#mutateChart("set_background", objectArg(color ?? null, "color"));
+  // `color`: `{ r, g, b, a }`, or null for a transparent chart area.
+  setBackground(color) {
+    return this.#mutateChart("setBackground", color ?? null);
   }
-  insets() { return JSON.parse(this.#kernelForCall().insets()); }
-  apply_axis_preset(preset) { return this.#mutateChart("apply_axis_preset", preset); }
-  apply_color_cycle(cycle) { return this.#mutateChart("apply_color_cycle", cycle); }
-  get_config() { return JSON.parse(this.#kernelForCall().get_config()); }
-  set_config(config) { return this.#mutateChart("set_config", objectArg(config, "config")); }
-  get_series() { return JSON.parse(this.#kernelForCall().get_series()); }
-  set_series(series) { return this.#mutateChart("set_series", objectArg(series, "series")); }
-  reset_legend_from_series_labels() { return this.#mutateChart("reset_legend_from_series_labels"); }
-  hit_test(x, y) {
-    const hit = this.#kernelForCall().hit_test(x, y);
+  insets() { return this.#kernelForCall().insets(); }
+  // `preset`: an axis preset name such as "BoxedInward"; `cycle`: a
+  // palette name such as "Balanced" (#499).
+  applyAxisPreset(preset) { return this.#mutateChart("applyAxisPreset", preset); }
+  applyColorCycle(cycle) { return this.#mutateChart("applyColorCycle", cycle); }
+  getConfig() { return this.#kernelForCall().getConfig(); }
+  setConfig(config) { return this.#mutateChart("setConfig", objectArg(config, "config")); }
+  getSeries() { return this.#kernelForCall().getSeries(); }
+  setSeries(series) { return this.#mutateChart("setSeries", objectArg(series, "series")); }
+  // The document text forms (#499): the saved JSON of the config and the
+  // series, for a host that writes them to a file or a store.
+  getConfigJson() { return this.#kernelForCall().getConfigJson(); }
+  setConfigJson(text) { return this.#mutateChart("setConfigJson", textArg(text, "text")); }
+  getSeriesJson() { return this.#kernelForCall().getSeriesJson(); }
+  setSeriesJson(text) { return this.#mutateChart("setSeriesJson", textArg(text, "text")); }
+  resetLegendFromSeriesLabels() { return this.#mutateChart("resetLegendFromSeriesLabels"); }
+  hitTest(x, y) {
+    const hit = this.#kernelForCall().hitTest(x, y);
     return hit === undefined ? null : hit;
   }
-  async pick_point(x, y, maxDistancePx) {
+  async pickPoint(x, y, maxDistancePx) {
     // The renderer only picks a completed chart-local packed view. A streamed
     // image without that cache returns no hit; it never replays its source.
     const hit = await this.#runKernelOperation(
       "pick",
-      (kernel) => kernel.pick_point(x, y, maxDistancePx),
+      (kernel) => kernel.pickPoint(x, y, maxDistancePx),
     );
-    return hit === undefined ? null : JSON.parse(hit);
+    return hit ?? null;
   }
-  async pick_data(x, y, maxDistancePx) {
+  async pickData(x, y, maxDistancePx) {
     const hit = await this.#runKernelOperation(
       "pick",
-      (kernel) => kernel.pick_data(x, y, maxDistancePx),
+      (kernel) => kernel.pickData(x, y, maxDistancePx),
     );
-    return hit === undefined ? null : JSON.parse(hit);
+    return hit ?? null;
   }
-  next_view_point_index(sourceId, seriesId, current, forward) {
-    const index = this.#kernelForCall().next_view_point_index(sourceId ?? undefined, seriesId, current, forward);
+  nextViewPointIndex(sourceId, seriesId, current, forward) {
+    const index = this.#kernelForCall().nextViewPointIndex(sourceId ?? undefined, seriesId, current, forward);
     return index === undefined ? null : index;
   }
-  set_picked_data(picked) {
-    return this.#mutateSelection("set_picked_data", objectArg(picked, "picked"));
+  setPickedData(picked) {
+    return this.#mutateSelection("setPickedData", picked === null ? null : objectArg(picked, "picked"));
   }
-  set_clear_color(r, g, b, a) { return this.#mutateChart("set_clear_color", r, g, b, a); }
-  on_press(x, y) { return this.#mutateChart("on_press", x, y); }
+  // `color`: `{ r, g, b, a }` (#499), the colour object `setBackground`
+  // takes.
+  setClearColor(color) { return this.#mutateChart("setClearColor", objectArg(color, "color")); }
+  onPress(x, y) { return this.#mutateChart("onPress", x, y); }
   // A value label a pick reported (`hit.label_id`): selects it and starts
   // its drag; the pointer's moves then move it.
-  press_value_label(labelId) { return this.#mutateChart("press_value_label", labelId); }
-  on_move(dx, dy) { return this.#mutateChart("on_move", dx, dy); }
-  on_release() { return this.#mutateChart("on_release"); }
-  has_selection() { return this.#kernelForCall().has_selection(); }
+  pressValueLabel(labelId) { return this.#mutateChart("pressValueLabel", labelId); }
+  onMove(dx, dy) { return this.#mutateChart("onMove", dx, dy); }
+  onRelease() { return this.#mutateChart("onRelease"); }
+  hasSelection() { return this.#kernelForCall().hasSelection(); }
   // Feynman diagrams (#234): commit the place of every unplaced vertex of
   // the series. Returns whether anything was written.
-  place_feynman_vertices(seriesId) {
-    return this.#mutateChart("place_feynman_vertices", seriesId);
+  placeFeynmanVertices(seriesId) {
+    return this.#mutateChart("placeFeynmanVertices", seriesId);
   }
   // A Feynman vertex, propagator or label (`kind`, `index`, `part`), a
   // range link (`extentPx`: the bar's drawn length, or undefined) or an
   // energy-level label a pick reported: selects it and starts its drag.
-  press_feynman(seriesId, kind, index, part) {
-    return this.#mutateChart("press_feynman", seriesId, kind, index, part ?? undefined);
+  pressFeynman(seriesId, kind, index, part) {
+    return this.#mutateChart("pressFeynman", seriesId, kind, index, part ?? undefined);
   }
-  press_range_link(seriesId, index, extentPx) {
-    return this.#mutateChart("press_range_link", seriesId, index, extentPx ?? undefined);
+  pressRangeLink(seriesId, index, extentPx) {
+    return this.#mutateChart("pressRangeLink", seriesId, index, extentPx ?? undefined);
   }
   // A range link's exit (`offset`: a fraction 0..=1 of its predecessor's
   // drawn length, or null to let the layout choose).
-  set_link_exit_offset(seriesId, index, offset) {
-    return this.#mutateChart("set_link_exit_offset", seriesId, index, offset ?? undefined);
+  setLinkExitOffset(seriesId, index, offset) {
+    return this.#mutateChart("setLinkExitOffset", seriesId, index, offset ?? undefined);
   }
-  press_energy_label(seriesId, part, index) {
-    return this.#mutateChart("press_energy_label", seriesId, part, index);
+  pressEnergyLabel(seriesId, part, index) {
+    return this.#mutateChart("pressEnergyLabel", seriesId, part, index);
   }
 
   // The snap modifier (#440): while held, a decoration or annotation drag
   // follows the pointer exactly. The element already holds it while Alt /
   // Option is down on a pointer event; a host holds it from elsewhere (a
-  // toolbar toggle) with `set_snap_modifier(true)` until it passes false.
-  set_snap_modifier(held) {
+  // toolbar toggle) with `setSnapModifier(true)` until it passes false.
+  setSnapModifier(held) {
     if (typeof held !== "boolean") {
       throw coded(new TypeError("held must be a boolean"), "invalid_argument");
     }
-    this.#mutateChart("set_snap_modifier", held);
+    this.#mutateChart("setSnapModifier", held);
     this.#snapHeld = held;
   }
 
-  // The annotation layer (#312, #315): `annotations()` is the item list,
-  // `add_annotation(item)` returns the new item's index, and the index
-  // forms address the item at that place in `annotations()`.
-  annotations() { return JSON.parse(this.#kernelForCall().annotations()); }
-  add_annotation(item) {
-    return this.#mutateChart("add_annotation", objectArg(item, "annotation"));
+  // The annotation layer (#312, #315, #499), addressed by id:
+  // `annotations()` lists the drawn items, `addAnnotation(item)` returns
+  // the new item's id (an item without one takes `"annotation-<n>"`), and
+  // every other call takes the id `annotationIds()` lists.
+  annotations() { return this.#kernelForCall().annotations(); }
+  annotationIds() { return this.#kernelForCall().annotationIds(); }
+  addAnnotation(item) {
+    return this.#mutateChart("addAnnotation", objectArg(item, "annotation"));
   }
-  set_annotation(index, item) {
-    return this.#mutateChart("set_annotation", index, objectArg(item, "annotation"));
+  setAnnotation(id, item) {
+    return this.#mutateChart("setAnnotation", id, objectArg(item, "annotation"));
   }
-  remove_annotation(index) { return this.#mutateChart("remove_annotation", index); }
-  // `handle`: a resize handle name from `annotation_handle`, or undefined
+  removeAnnotation(id) { return this.#mutateChart("removeAnnotation", id); }
+  // `handle`: a resize handle name from `annotationHandle`, or undefined
   // to move the item.
-  drag_annotation(index, dx, dy, handle) {
-    return this.#mutateChart("drag_annotation", index, dx, dy, handle ?? undefined);
+  dragAnnotation(id, dx, dy, handle) {
+    return this.#mutateChart("dragAnnotation", id, dx, dy, handle ?? undefined);
   }
-  hit_annotation(x, y) {
-    const index = this.#kernelForCall().hit_annotation(x, y);
-    return index === undefined ? null : index;
+  hitAnnotation(x, y) {
+    return this.#kernelForCall().hitAnnotation(x, y) ?? null;
   }
-  // The resize handle or vertex of item `index` under (x, y), or null.
-  annotation_handle(index, x, y) {
-    return this.#kernelForCall().annotation_handle(index, x, y) ?? null;
+  // The resize handle or vertex of annotation `id` under (x, y), or null.
+  annotationHandle(id, x, y) {
+    return this.#kernelForCall().annotationHandle(id, x, y) ?? null;
   }
-  annotation_vertex(index, x, y) {
-    return this.#kernelForCall().annotation_vertex(index, x, y) ?? null;
+  annotationVertex(id, x, y) {
+    return this.#kernelForCall().annotationVertex(id, x, y) ?? null;
   }
   // `text`: a RichText object; `corner`: a NoteAlign name ("TopLeft",
-  // "Top", ..., "BottomRight").
-  add_corner_note(text, corner) {
-    return this.#mutateChart("add_corner_note", objectArg(text, "text"), corner);
+  // "Top", ..., "BottomRight"). Returns the note's id.
+  addCornerNote(text, corner) {
+    return this.#mutateChart("addCornerNote", objectArg(text, "text"), corner);
   }
-  // `index`: an item index, or null to clear the annotation selection.
-  select_annotation(index) {
-    return this.#mutateChart("select_annotation", index ?? undefined);
+  // `id`: an annotation id, or null to clear the annotation selection.
+  selectAnnotation(id) {
+    return this.#mutateChart("selectAnnotation", id ?? undefined);
   }
-  selected_annotation() { return this.#kernelForCall().selected_annotation() ?? null; }
-  set_annotations_visible(visible) {
-    return this.#mutateChart("set_annotations_visible", visible);
+  selectedAnnotation() { return this.#kernelForCall().selectedAnnotation() ?? null; }
+  setAnnotationsVisible(visible) {
+    return this.#mutateChart("setAnnotationsVisible", visible);
   }
-  annotation_warnings() { return JSON.parse(this.#kernelForCall().annotation_warnings()); }
+  annotationWarnings() { return this.#kernelForCall().annotationWarnings(); }
   // An anchor (`kind`: "Data" or "Ratio") at canvas point (x, y).
-  pointer_to_anchor(x, y, kind) {
-    return JSON.parse(this.#kernelForCall().pointer_to_anchor(x, y, kind));
+  pointerToAnchor(x, y, kind) {
+    return this.#kernelForCall().pointerToAnchor(x, y, kind);
   }
 
   // A decoration's drawn rectangle (`target`: a hit id such as "title").
-  decoration_bounds(target) {
-    return JSON.parse(this.#kernelForCall().decoration_bounds(target));
+  decorationBounds(target) {
+    return this.#kernelForCall().decorationBounds(target);
   }
   // Fit subplot `index`'s `axis` ("x" or "y") to `columns`.
-  auto_fit_subplot(index, axis, columns, padding) {
-    return this.#mutateChart("auto_fit_subplot", index, axis, columns, padding);
+  autoFitSubplot(index, axis, columns, padding) {
+    return this.#mutateChart("autoFitSubplot", index, axis, columns, padding);
   }
   // Zoom the view about its centre by `factor`; returns whether it moved.
-  zoom_view(factor) { return this.#mutateChart("zoom_view", factor); }
+  zoomView(factor) { return this.#mutateChart("zoomView", factor); }
 
   // Legacy bounded documents opened as Cartesian charts (#334): the
   // document and the loss policy (`{ refuse: [path, ...] | "any" }`,
-  // optional) are objects, and the conversion report comes back parsed.
-  set_categorical_document(document, options) {
-    return JSON.parse(this.#mutateChart("set_categorical_document",
-      objectArg(document, "document"), optionalObjectArg(options, "options") ?? undefined));
+  // optional) are objects, and the conversion report comes back as one.
+  setCategoricalDocument(document, options) {
+    return this.#mutateChart("setCategoricalDocument",
+      objectArg(document, "document"), optionalObjectArg(options, "options"));
   }
-  set_boxplot_document(document, options) {
-    return JSON.parse(this.#mutateChart("set_boxplot_document",
-      objectArg(document, "document"), optionalObjectArg(options, "options") ?? undefined));
+  setBoxplotDocument(document, options) {
+    return this.#mutateChart("setBoxplotDocument",
+      objectArg(document, "document"), optionalObjectArg(options, "options"));
   }
-  set_radar_document(document, options) {
-    return JSON.parse(this.#mutateChart("set_radar_document",
-      objectArg(document, "document"), optionalObjectArg(options, "options") ?? undefined));
+  setRadarDocument(document, options) {
+    return this.#mutateChart("setRadarDocument",
+      objectArg(document, "document"), optionalObjectArg(options, "options"));
   }
 
   // Columns of other shapes: a box plot record (`fields`: an object of
   // typed arrays keyed by field name), a ragged column (`values` and
   // `offsets`, Float64Arrays) and a triangle index column (`indices`, a
   // Uint32Array).
-  register_record(id, fields) { return this.#mutateChart("register_record", id, fields); }
-  register_ragged(id, values, offsets) {
-    return this.#mutateChart("register_ragged", id, values, offsets);
+  registerRecord(id, fields) { return this.#mutateChart("registerRecord", id, fields); }
+  registerRagged(id, values, offsets) {
+    return this.#mutateChart("registerRagged", id, values, offsets);
   }
-  register_triangles(id, indices) {
-    return this.#mutateChart("register_triangles", id, indices);
+  registerTriangles(id, indices) {
+    return this.#mutateChart("registerTriangles", id, indices);
   }
-  remove_triangles(id) { return this.#mutateChart("remove_triangles", id); }
+  removeTriangles(id) { return this.#mutateChart("removeTriangles", id); }
 }
 
 if (!customElements.get("figgy-chart")) {
@@ -2865,10 +2863,8 @@ if (!customElements.get("figgy-chart")) {
 }
 
 export {
-  AxisPreset,
-  ColorCycle,
   RawFiggyChart,
-  color_cycle_css,
-  draw_style_modes,
-  draw_style_param_specs,
+  colorCycleCss,
+  drawStyleModes,
+  drawStyleParamSpecs,
 };

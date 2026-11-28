@@ -6,6 +6,8 @@
 //! second call, reject what the pool rejects, and leave the column registry
 //! alone.
 
+mod support;
+
 use figgy::FiggyChart;
 use js_sys::{Float32Array, Float64Array, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};

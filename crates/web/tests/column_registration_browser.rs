@@ -10,7 +10,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 fn fitted_ranges(chart: &FiggyChart) -> (f64, f64, f64, f64) {
     let config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     (
         config["bottom_x"]["min"].as_f64().expect("bottom_x.min"),
         config["bottom_x"]["max"].as_f64().expect("bottom_x.max"),
@@ -41,7 +41,7 @@ fn register_matrix_fixture(chart: &mut FiggyChart) -> Vec<String> {
         .expect("register matrix columns");
 
     let mut config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     let mut axis = config["left_y"].clone();
     axis["min"] = serde_json::json!(0.0);
     axis["max"] = serde_json::json!(2.0);
@@ -62,7 +62,7 @@ fn register_matrix_fixture(chart: &mut FiggyChart) -> Vec<String> {
         "axis": axis,
     });
     chart
-        .set_config(&config.to_string())
+        .set_config_json(&config.to_string())
         .expect("set matrix colorbar");
     ids
 }
@@ -117,9 +117,7 @@ async fn public_f32_and_f64_register_and_update_routes_change_fitted_ranges() {
     chart
         .register_column_f32("y", &[10.0, 20.0, 30.0])
         .expect("register_column_f32 y");
-    chart
-        .add_line_series("series", "x_f32", "y", 2.0, "")
-        .expect("add f32 series");
+    support::add_line(&mut chart, "series", "x_f32", "y", 2.0, "").expect("add f32 series");
     chart.auto_fit_all(0.0).await.expect("fit registered f32");
     assert_eq!(fitted_ranges(&chart), (0.0, 2.0, 10.0, 30.0));
 
@@ -136,9 +134,7 @@ async fn public_f32_and_f64_register_and_update_routes_change_fitted_ranges() {
     chart
         .register_column_f64("x_f64", &registered)
         .expect("register_column_f64 x");
-    chart
-        .add_line_series("series", "x_f64", "y", 2.0, "")
-        .expect("add f64 series");
+    support::add_line(&mut chart, "series", "x_f64", "y", 2.0, "").expect("add f64 series");
     chart.auto_fit_all(0.0).await.expect("fit registered f64");
     let (x_min, x_max, y_min, y_max) = fitted_ranges(&chart);
     assert_close(x_min, epoch, "registered bottom_x.min");
@@ -167,7 +163,7 @@ async fn public_f32_and_f64_register_and_update_routes_change_fitted_ranges() {
 /// for the colourbar a field needs, `set_series` for the declaration, then a
 /// frame. A wiring mistake between the batch registry and `ensure_columns_exist`
 /// shows up as a rejected `set_series` rather than a wrong picture, which is why
-/// this goes through the JSON entry points rather than `add_line_series`.
+/// this goes through the document entry points.
 #[wasm_bindgen_test(async)]
 async fn a_matrix_registered_as_one_batch_draws() {
     const N: usize = 12;
@@ -198,7 +194,7 @@ async fn a_matrix_registered_as_one_batch_draws() {
     // The axis is taken from `left_y` rather than written out here: it is already
     // a valid serialized `AxisOptions`, so this cannot drift from the schema.
     let mut config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get_config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     let mut axis = config["left_y"].clone();
     axis["min"] = serde_json::json!(0.0);
     axis["max"] = serde_json::json!(2.0);
@@ -219,7 +215,7 @@ async fn a_matrix_registered_as_one_batch_draws() {
         "axis": axis,
     });
     chart
-        .set_config(&config.to_string())
+        .set_config_json(&config.to_string())
         .expect("set_config with a colourbar");
 
     let series = serde_json::json!([{
@@ -255,7 +251,7 @@ async fn a_matrix_registered_as_one_batch_draws() {
         }
     }]);
     chart
-        .set_series(&series.to_string())
+        .set_series_json(&series.to_string())
         .expect("the batch-registered ids must satisfy set_series");
     chart.frame().expect("frame a batch-registered matrix");
 }
@@ -271,10 +267,10 @@ async fn contour_level_limit_is_atomic_across_the_wasm_json_boundary() {
         let accepted = matrix_series(kind, &ids, &accepted_levels);
 
         chart
-            .set_series(&accepted.to_string())
+            .set_series_json(&accepted.to_string())
             .unwrap_or_else(|_| panic!("{kind} must accept 1024 contour levels"));
-        let accepted_config = chart.get_config().expect("accepted config");
-        let accepted_series = chart.get_series().expect("accepted series");
+        let accepted_config = chart.get_config_json().expect("accepted config");
+        let accepted_series = chart.get_series_json().expect("accepted series");
         let serialized: serde_json::Value =
             serde_json::from_str(&accepted_series).expect("accepted series json");
         assert_eq!(
@@ -292,7 +288,7 @@ async fn contour_level_limit_is_atomic_across_the_wasm_json_boundary() {
         let rejected_levels: Vec<f64> = (0..1025).map(|index| index as f64 + 10.0).collect();
         let rejected = matrix_series(kind, &ids, &rejected_levels);
         let error = chart
-            .set_series(&rejected.to_string())
+            .set_series_json(&rejected.to_string())
             .expect_err("1025 contour levels must throw through the WASM facade");
         // A rule refusal throws an `Error` with the sentence as its
         // message and the rule's name as its `code` (#215).
@@ -309,11 +305,11 @@ async fn contour_level_limit_is_atomic_across_the_wasm_json_boundary() {
         );
         assert_eq!(field("code"), "contour_level_count", "{kind}");
         assert_eq!(
-            chart.get_config().expect("config after rejection"),
+            chart.get_config_json().expect("config after rejection"),
             accepted_config
         );
         assert_eq!(
-            chart.get_series().expect("series after rejection"),
+            chart.get_series_json().expect("series after rejection"),
             accepted_series
         );
         chart

@@ -386,8 +386,10 @@ wrapper methods for every renderer feature. Its JavaScript API is its own,
 separate from the Rust library's API. The `FiggyChart` export and the
 `<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
 included) and polar charts (radar charts included, through
-`set_radar_document`). `FiggyBoundedChart`, the radial chart host, covers pies
-and donuts; your page handles their canvas events. The wrapper is the Cargo package `figgy`, built from
+`setRadarDocument`). `FiggyBoundedChart`, the radial chart host, covers pies
+and donuts; your page handles their canvas events. Every export uses
+camelCase names, takes and returns objects, and ships TypeScript
+declarations. The wrapper is the Cargo package `figgy`, built from
 this repository (`publish = false`); the `figgy` crate on crates.io and the
 `figgy` package on npm are unrelated projects.
 
