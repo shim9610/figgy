@@ -271,17 +271,17 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
     let id = r.register_chart(cfg.clone(), series.clone()).unwrap();
     for i in [0, 3, 6] {
         let (x, y) = at(i);
-        let request = GpuPickRequest {
-            canvas_position_px: [x, y],
-            display_panel_px: Rect {
+        let request = GpuPickRequest::new(
+            [x, y],
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDTH,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 3.0,
-        };
+            1.0,
+            3.0,
+        );
         let picked = test_gpu::block_on(
             r.shown(id, &request)
                 .pick_chart(id, request)

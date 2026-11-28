@@ -199,17 +199,17 @@ fn pick(
 ) -> Option<renderer::PickedData> {
     r.enable_gpu_picking().unwrap();
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: reach,
-    };
+        scale,
+        reach,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)
@@ -742,17 +742,17 @@ fn a_registered_ternary_subplot_beside_a_cartesian_root_draws_and_picks() {
         assert!(is_red(at(&img, p)), "{row:?} at {p:?}");
     }
     let p = ternary_px(&cell, rows[1], 1.0);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [p.0 as f32, p.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [p.0 as f32, p.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 6.0,
-    };
+        1.0,
+        6.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)
@@ -1542,17 +1542,17 @@ fn pick_registered(
     id: renderer::ChartId,
     at: (f64, f64),
 ) -> Option<renderer::PickedData> {
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 6.0,
-    };
+        1.0,
+        6.0,
+    );
     test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)

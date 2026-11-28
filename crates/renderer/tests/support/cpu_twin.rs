@@ -168,12 +168,7 @@ pub fn pick_nearest_point<L: PointColumnLookup>(
                     series_index,
                     PrimitiveKind::Marker,
                     dist_sq,
-                    PickedPoint {
-                        source_id: cfg.source_id.clone(),
-                        series_id: cfg.series_id.clone(),
-                        point_index: i,
-                        distance_px: hit_dist,
-                    },
+                    PickedPoint::new(cfg.source_id.clone(), cfg.series_id.clone(), i, hit_dist),
                 );
             }
         }
@@ -271,12 +266,12 @@ pub fn pick_nearest_point<L: PointColumnLookup>(
                 series_index,
                 PrimitiveKind::Line,
                 dist_sq,
-                PickedPoint {
-                    source_id: cfg.source_id.clone(),
-                    series_id: cfg.series_id.clone(),
+                PickedPoint::new(
+                    cfg.source_id.clone(),
+                    cfg.series_id.clone(),
                     point_index,
-                    distance_px: dist,
-                },
+                    dist,
+                ),
             );
         }
     }
@@ -317,12 +312,12 @@ fn pick_anchor(
         series_index,
         PrimitiveKind::Marker,
         dist_sq,
-        PickedPoint {
-            source_id: cfg.source_id.clone(),
-            series_id: cfg.series_id.clone(),
-            point_index: index,
-            distance_px: hit_dist,
-        },
+        PickedPoint::new(
+            cfg.source_id.clone(),
+            cfg.series_id.clone(),
+            index,
+            hit_dist,
+        ),
     );
 }
 

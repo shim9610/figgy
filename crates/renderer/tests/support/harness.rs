@@ -698,17 +698,17 @@ pub fn pick_at(
 ) -> Option<(String, usize)> {
     let panel = config.chart_area.0;
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
-    let request = GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: ((panel.x + panel.width) as f32 * scale) as u32,
             height: ((panel.y + panel.height) as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 6.0 * scale,
-    };
+        scale,
+        6.0 * scale,
+    );
     // A pick hits the ink its on-screen prepare drew (#381).
     show_for_pick(r, id, &request);
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();

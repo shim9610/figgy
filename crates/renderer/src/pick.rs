@@ -17,6 +17,7 @@
 pub mod cpu_twin;
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PickedPoint {
     pub source_id: Option<String>,
     pub series_id: String,
@@ -39,10 +40,29 @@ pub struct PickedPoint {
 /// apply a rule of its own. A series the draw places nothing of has no
 /// entry.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct PickResult {
     pub hit: Option<PickedPoint>,
     pub nearest: Vec<crate::gpu_pick::NearestDatum>,
     pub owner: Option<crate::gpu_pick::InkOwner>,
+}
+
+impl PickedPoint {
+    /// The point `point_index` of series `series_id` (read from source
+    /// `source_id`), `distance_px` canvas pixels from the cursor.
+    pub fn new(
+        source_id: Option<String>,
+        series_id: String,
+        point_index: usize,
+        distance_px: f32,
+    ) -> Self {
+        Self {
+            source_id,
+            series_id,
+            point_index,
+            distance_px,
+        }
+    }
 }
 
 impl From<crate::gpu_pick::NearestDatum> for PickedPoint {

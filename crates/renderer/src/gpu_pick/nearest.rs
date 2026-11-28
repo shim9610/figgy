@@ -206,6 +206,7 @@ pub(crate) struct NearestSlot {
 
 /// One series' datum nearest to the cursor.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NearestDatum {
     /// The layer the series is drawn on.
     pub layer: crate::LayerRef,
@@ -215,6 +216,26 @@ pub struct NearestDatum {
     pub point_index: usize,
     /// Its screen distance to the cursor in canvas pixels.
     pub distance_px: f32,
+}
+
+impl NearestDatum {
+    /// The datum `point_index` of series `series_id` (read from source
+    /// `source_id`) on `layer`, `distance_px` canvas pixels from the cursor.
+    pub fn new(
+        layer: crate::LayerRef,
+        source_id: Option<String>,
+        series_id: String,
+        point_index: usize,
+        distance_px: f32,
+    ) -> Self {
+        Self {
+            layer,
+            source_id,
+            series_id,
+            point_index,
+            distance_px,
+        }
+    }
 }
 
 /// A resolved nearest-datum pick: every series' nearest datum, in drawing

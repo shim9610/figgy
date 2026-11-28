@@ -325,17 +325,17 @@ fn pick(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    };
+        scale,
+        0.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)
@@ -1106,17 +1106,17 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart_data(id, request)
@@ -1186,20 +1186,20 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
         let (centre, _) = member(&chart, CategoryBarDirection::Vertical, 1, 1.0);
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [
+        let request = renderer::GpuPickRequest::new(
+            [
                 centre,
                 along(&chart, CategoryBarDirection::Vertical, 50.0, 1.0),
             ],
-            display_panel_px: Rect {
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDTH,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 4.0,
-        };
+            1.0,
+            4.0,
+        );
         let _ = test_gpu::block_on(
             r.shown(id, &request)
                 .pick_chart_data(id, request)
@@ -1381,17 +1381,17 @@ fn pick_full(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let result = r
         .shown(id, &request)
         .pick_chart_data(id, request)

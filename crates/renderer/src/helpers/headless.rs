@@ -13,6 +13,7 @@ use crate::{FiggyError, Renderer, RendererDevice, Result};
 
 /// What [`Renderer::headless`] asks the GPU for.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HeadlessOptions {
     /// The initial GPU column pool in bytes; it grows on demand, as
     /// [`Renderer::try_new`] documents.
@@ -27,6 +28,30 @@ impl Default for HeadlessOptions {
         Self {
             column_pool_bytes: 16 * 1024 * 1024,
             power_preference: wgpu::PowerPreference::None,
+        }
+    }
+}
+
+impl HeadlessOptions {
+    /// The default options: a 16 MiB column pool on whatever adapter the
+    /// system offers first.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options with an initial column pool of `column_pool_bytes`.
+    pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
+        Self {
+            column_pool_bytes,
+            ..self
+        }
+    }
+
+    /// These options preferring `power_preference`.
+    pub fn with_power_preference(self, power_preference: wgpu::PowerPreference) -> Self {
+        Self {
+            power_preference,
+            ..self
         }
     }
 }

@@ -1111,17 +1111,17 @@ fn try_picking_renderer() -> Option<Renderer> {
 }
 
 fn pick_request(x: f32, y: f32, scale: f32, max: f32) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [x, y],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [x, y],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale).round() as u32,
             height: (HEIGHT as f32 * scale).round() as u32,
         },
-        display_scale: scale,
-        max_distance_px: max,
-    }
+        scale,
+        max,
+    )
 }
 
 /// The typed data pick at canvas position `(x, y)` of chart `id` displayed
@@ -1656,17 +1656,17 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
                 3,
                 &format!("subplot ({x}, {y}) at {scale}x"),
             );
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [at.0 as f32 + 0.5, at.1 as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [at.0 as f32 + 0.5, at.1 as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (WIDTH as f32 * scale).round() as u32,
                     height: (2.0 * HEIGHT as f32 * scale).round() as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 1.0,
-            };
+                scale,
+                1.0,
+            );
             let hit = renderer
                 .pick_chart_data(id, request)
                 .unwrap()

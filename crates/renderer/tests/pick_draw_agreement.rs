@@ -268,17 +268,17 @@ impl Probe {
     }
 
     fn request(&self, x: f32, y: f32, max: f32) -> GpuPickRequest {
-        GpuPickRequest {
-            canvas_position_px: [x, y],
-            display_panel_px: Rect {
+        GpuPickRequest::new(
+            [x, y],
+            Rect {
                 x: 0,
                 y: 0,
                 width: (WIDTH as f32 * self.scale).round() as u32,
                 height: (HEIGHT as f32 * self.scale).round() as u32,
             },
-            display_scale: self.scale,
-            max_distance_px: max,
-        }
+            self.scale,
+            max,
+        )
     }
 
     /// The point pick at the centre of export pixel `(x, y)`.

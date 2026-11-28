@@ -828,12 +828,7 @@ impl CartesianHost {
         p: [f32; 2],
         ppp: f32,
     ) -> Option<PickedData> {
-        let request = GpuPickRequest {
-            canvas_position_px: p,
-            display_panel_px: d.document,
-            display_scale: d.scale,
-            max_distance_px: 10.0 * ppp,
-        };
+        let request = GpuPickRequest::new(p, d.document, d.scale, 10.0 * ppp);
         let ticket = match self.id {
             HostChart::General(id) => r.pick_chart_data(id, request),
             HostChart::Monotonic(id) => r

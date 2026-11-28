@@ -485,12 +485,7 @@ fn inner_radius_log_radius_and_below_range_samples() {
 fn pick_request(chart: &Chart, at: (f64, f64), max: f32) -> GpuPickRequest {
     let (_, panel, scale) = display_config_for_surface(chart.config(), (WIDTH, HEIGHT));
     assert_eq!(scale, 1.0);
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: max,
-    }
+    GpuPickRequest::new([at.0 as f32, at.1 as f32], panel, scale, max)
 }
 
 #[cfg(feature = "cpu-twin")]

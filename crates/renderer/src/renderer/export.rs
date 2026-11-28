@@ -184,6 +184,7 @@ pub enum ExportScope {
 /// - `clear` is the background, fully transparent by default. A vector
 ///   export draws it as a rectangle under everything.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ExportOptions {
     pub scope: ExportScope,
     pub scale: f32,
@@ -215,6 +216,16 @@ impl ExportOptions {
     /// These options over a background of `clear`.
     pub fn with_clear(self, clear: crate::color::Color) -> Self {
         Self { clear, ..self }
+    }
+
+    /// These options with another scope.
+    pub fn with_scope(self, scope: ExportScope) -> Self {
+        Self { scope, ..self }
+    }
+
+    /// These options at another scale.
+    pub fn with_scale(self, scale: f32) -> Self {
+        Self { scale, ..self }
     }
 }
 

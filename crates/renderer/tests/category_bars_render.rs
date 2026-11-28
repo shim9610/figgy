@@ -995,17 +995,17 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, x: u32, y: u32| {
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [x as f32 + 0.5, y as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
+                scale,
+                0.0,
+            );
             match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
                 Some(renderer::PickedData::HistogramBin { series_id, .. }) => Some(series_id),
                 _ => None,
@@ -1125,17 +1125,17 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
         .unwrap();
     let bar = bbox(&img, slot(&upright, direction, 2, 1.0), is_red).unwrap();
     let (x, y) = ((bar.0 + bar.2) / 2, (bar.1 + bar.3) / 2);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     assert!(
         matches!(
@@ -1318,17 +1318,17 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
         .unwrap();
     let bar = bbox(&img, region(&chart, N - 1, 1.0), is_red).unwrap();
     let (x, y) = ((bar.0 + bar.2) / 2, (bar.1 + bar.3) / 2);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     assert!(
         matches!(
@@ -1417,17 +1417,17 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         let id = r
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [x as f32 + 0.5, y as f32 + 0.5],
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDE,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 0.0,
-        };
+            1.0,
+            0.0,
+        );
         test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
     };
     r.enable_gpu_picking().unwrap();
@@ -1575,17 +1575,17 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         let id = r
             .register_chart(stacked.config().clone(), group.to_vec())
             .unwrap();
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [100.5, 100.5],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [100.5, 100.5],
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDE,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 0.0,
-        };
+            1.0,
+            0.0,
+        );
         let start = std::time::Instant::now();
         let _ = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
         let pick = start.elapsed();
@@ -1663,17 +1663,17 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
         r.set_chart_display(id, Some((WIDTH, HEIGHT))).unwrap();
         let (display, panel, scale) = r.chart_display_config(id).unwrap();
         let area = display.data_area().unwrap().0;
-        let request = renderer::GpuPickRequest {
-            // The middle of category 20's bar, at value 4 of 0..8: inside
-            // the bar (0 to 7) and the range (1 to 7).
-            canvas_position_px: [
+        // The middle of category 20's bar, at value 4 of 0..8: inside the
+        // bar (0 to 7) and the range (1 to 7).
+        let request = renderer::GpuPickRequest::new(
+            [
                 area.x as f32 + area.width as f32 * (20.5 / N as f32),
                 area.y as f32 + area.height as f32 * 0.5,
             ],
-            display_panel_px: panel,
-            display_scale: scale,
-            max_distance_px: 2.0,
-        };
+            panel,
+            scale,
+            2.0,
+        );
         r.pick_chart(id, request)
             .unwrap()
             .resolve_full_blocking()

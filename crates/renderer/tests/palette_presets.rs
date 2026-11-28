@@ -141,17 +141,17 @@ fn cycled_series_pick_highlight_and_step() {
     let index = 20;
     let x = index as f64 / (N - 1) as f64 * 10.0;
     let at = [x_px(&chart, x), y_px(&chart, 2.5)];
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: at,
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        at,
+        Rect {
             x: 0,
             y: 0,
             width: rect.width,
             height: rect.height,
         },
-        display_scale: 1.0,
-        max_distance_px: 4.0,
-    };
+        1.0,
+        4.0,
+    );
     let picked = r
         .shown(id, &request)
         .pick_chart_data(id, request)

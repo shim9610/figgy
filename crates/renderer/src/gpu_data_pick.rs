@@ -2842,6 +2842,7 @@ impl GpuDataPickTicket {
 /// A resolved typed data pick (#381): the selected element and the two
 /// answers it is chosen from, each complete on its own.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct DataPickResult {
     /// The element the pick selects: the nearest datum (as
     /// [`PickedData::Point`]) when the series that owns the ink at the

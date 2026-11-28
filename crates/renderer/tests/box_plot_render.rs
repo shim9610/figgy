@@ -894,17 +894,17 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, x: u32, y: u32| {
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [x as f32 + 0.5, y as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
+                scale,
+                0.0,
+            );
             match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
                 Some(renderer::PickedData::HistogramBin {
                     series_id,
@@ -1271,17 +1271,17 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
     let x = body.2 - 1;
     let y = (da.y as f32 + da.height as f32 * 0.7).round() as u32;
     assert!(is_blue(pixel(&img, x, y)), "{body:?}");
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     assert!(
         matches!(
@@ -1500,17 +1500,17 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
     let x = (body.0 + body.2) / 2;
     let y = value_px(&chart, direction, 65.0, 1.0).round() as u32;
     assert!(is_red(pixel(&img, x, y)), "{body:?}");
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     assert!(
         matches!(

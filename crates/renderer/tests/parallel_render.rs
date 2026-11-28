@@ -192,17 +192,17 @@ fn is_background(p: [u8; 4], background: [u8; 4]) -> bool {
 }
 
 fn request(at: (f64, f64)) -> GpuPickRequest {
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 3.0,
-    }
+        1.0,
+        3.0,
+    )
 }
 
 fn row_of(picked: Option<PickedData>) -> Option<(String, usize)> {

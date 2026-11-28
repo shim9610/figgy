@@ -412,17 +412,17 @@ fn pick(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 4.0 * scale,
-    };
+        scale,
+        4.0 * scale,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     r.remove_chart(id).unwrap();
     hit
@@ -1520,17 +1520,17 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
             "{scale}x the moved subplot's component"
         );
         // A base-layer pick there answers the subplot's series.
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [at_inset.0 as f32, at_inset.1 as f32],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [at_inset.0 as f32, at_inset.1 as f32],
+            Rect {
                 x: 0,
                 y: 0,
                 width: s(document.width),
                 height: s(document.height),
             },
-            display_scale: scale,
-            max_distance_px: 4.0 * scale,
-        };
+            scale,
+            4.0 * scale,
+        );
         match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
             Some(renderer::PickedData::HistogramBin {
                 series_id,
@@ -4015,17 +4015,17 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
                 .register_chart(chart.config().clone(), list.to_vec())
                 .unwrap();
             r.enable_gpu_picking().unwrap();
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [px * scale, py * scale],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [px * scale, py * scale],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (panel.width as f32 * scale) as u32,
                     height: (panel.height as f32 * scale) as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 4.0 * scale,
-            };
+                scale,
+                4.0 * scale,
+            );
             let hit =
                 test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
             r.remove_chart(id).unwrap();

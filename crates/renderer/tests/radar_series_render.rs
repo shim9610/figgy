@@ -1255,17 +1255,17 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let at = vertex(&chart, 1.0, (N - 1) as f64, values[N - 1]);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: SIDE,
             height: SIDE,
         },
-        display_scale: 1.0,
-        max_distance_px: 2.0,
-    };
+        1.0,
+        2.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart(id, request)
@@ -1357,17 +1357,17 @@ fn twenty_radar_series_draw_pick_and_highlight() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     let at = vertex(&chart, 1.0, 3.0, radius(M - 1));
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 2.0,
-    };
+        1.0,
+        2.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
             .pick_chart(id, request)

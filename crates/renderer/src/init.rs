@@ -16,6 +16,7 @@ pub enum InitPhase {
 
 /// A stable, timestamp-free initialization event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InitEvent {
     pub schema_version: u32,
     pub scope: &'static str,

@@ -140,6 +140,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
 /// (from W6) a matrix' grid extent all come out of the same query, so no
 /// primitive ends up without a reporting path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SeriesDrawInfo {
     /// Primitive instances the paint phase issues for this series: points,
     /// line segments, errorbars, or bars.

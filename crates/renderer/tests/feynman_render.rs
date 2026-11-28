@@ -514,17 +514,17 @@ fn pick(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 4.0 * scale,
-    };
+        scale,
+        4.0 * scale,
+    );
     let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
     r.remove_chart(id).unwrap();
     hit
@@ -1908,20 +1908,20 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
         .register_chart(chart.config().clone(), list.to_vec())
         .unwrap();
     for scale in [1.0f32, 2.0] {
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [
+        let request = renderer::GpuPickRequest::new(
+            [
                 (rect.x + rect.width / 2.0) * scale,
                 (rect.y + rect.height / 2.0) * scale,
             ],
-            display_panel_px: Rect {
+            Rect {
                 x: 0,
                 y: 0,
                 width: (1000.0 * scale) as u32,
                 height: (800.0 * scale) as u32,
             },
-            display_scale: scale,
-            max_distance_px: 4.0 * scale,
-        };
+            scale,
+            4.0 * scale,
+        );
         let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
         assert!(
             matches!(

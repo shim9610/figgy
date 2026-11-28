@@ -2862,27 +2862,16 @@ mod tests {
     /// its layer in the form `active_layer` answers (#381).
     #[test]
     fn picked_point_with_nearest_json_matches_public_contract() {
-        let picked = renderer::PickedPoint {
-            source_id: None,
-            series_id: "series-a".into(),
-            point_index: 7,
-            distance_px: 0.5,
-        };
+        let picked = renderer::PickedPoint::new(None, "series-a".into(), 7, 0.5);
         let nearest = [
-            renderer::NearestDatum {
-                layer: renderer::LayerRef::Base,
-                source_id: None,
-                series_id: "series-a".into(),
-                point_index: 7,
-                distance_px: 0.5,
-            },
-            renderer::NearestDatum {
-                layer: renderer::LayerRef::Overlay(0),
-                source_id: Some("src".into()),
-                series_id: "series-b".into(),
-                point_index: 2,
-                distance_px: 12.0,
-            },
+            renderer::NearestDatum::new(renderer::LayerRef::Base, None, "series-a".into(), 7, 0.5),
+            renderer::NearestDatum::new(
+                renderer::LayerRef::Overlay(0),
+                Some("src".into()),
+                "series-b".into(),
+                2,
+                12.0,
+            ),
         ];
         let json: serde_json::Value = serde_json::from_str(
             &picked_point_with_nearest_json_string(Some(&picked), &nearest).unwrap(),
@@ -2919,13 +2908,13 @@ mod tests {
     /// carries every series' nearest datum (#381).
     #[test]
     fn a_missed_pick_json_carries_the_nearest_data() {
-        let nearest = [renderer::NearestDatum {
-            layer: renderer::LayerRef::Base,
-            source_id: Some("src".into()),
-            series_id: "series-a".into(),
-            point_index: 3,
-            distance_px: 40.0,
-        }];
+        let nearest = [renderer::NearestDatum::new(
+            renderer::LayerRef::Base,
+            Some("src".into()),
+            "series-a".into(),
+            3,
+            40.0,
+        )];
         let json: serde_json::Value =
             serde_json::from_str(&picked_point_with_nearest_json_string(None, &nearest).unwrap())
                 .unwrap();
@@ -2954,12 +2943,7 @@ mod tests {
 
     #[test]
     fn picked_point_json_matches_public_contract() {
-        let picked = renderer::PickedPoint {
-            source_id: None,
-            series_id: "series-a".into(),
-            point_index: 7,
-            distance_px: 4.0,
-        };
+        let picked = renderer::PickedPoint::new(None, "series-a".into(), 7, 4.0);
 
         let json: serde_json::Value =
             serde_json::from_str(&picked_point_json_string(&picked).unwrap()).unwrap();

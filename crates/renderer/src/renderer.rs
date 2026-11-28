@@ -231,6 +231,7 @@ impl std::error::Error for ReadinessError {}
 
 /// Counts of background compiles, by how they stand (#299).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PipelineCounts {
     /// Pipelines scheduled.
     pub total: usize,

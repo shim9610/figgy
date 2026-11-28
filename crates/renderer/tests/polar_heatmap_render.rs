@@ -255,17 +255,17 @@ fn angle_diff(a: f64, b: f64) -> f64 {
 }
 
 fn pick_request(p: (f64, f64)) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [p.0 as f32, p.1 as f32],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [p.0 as f32, p.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    }
+        1.0,
+        0.0,
+    )
 }
 
 fn pick(r: &mut Renderer, id: renderer::ChartId, p: (f64, f64)) -> Option<PickedData> {

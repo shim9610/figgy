@@ -163,29 +163,13 @@ fn pick(r: &mut Renderer, id: ChartId, at: (f32, f32), reach: f32) -> PickResult
         height: ((document.y + document.height) as f32 * scale) as u32,
     };
     let full = r
-        .pick_chart(
-            id,
-            GpuPickRequest {
-                canvas_position_px: [at.0, at.1],
-                display_panel_px: display,
-                display_scale: scale,
-                max_distance_px: reach,
-            },
-        )
+        .pick_chart(id, GpuPickRequest::new([at.0, at.1], display, scale, reach))
         .unwrap()
         .resolve_full_blocking()
         .unwrap();
     // `resolve` is the hit of the same pick.
     let hit = r
-        .pick_chart(
-            id,
-            GpuPickRequest {
-                canvas_position_px: [at.0, at.1],
-                display_panel_px: display,
-                display_scale: scale,
-                max_distance_px: reach,
-            },
-        )
+        .pick_chart(id, GpuPickRequest::new([at.0, at.1], display, scale, reach))
         .unwrap()
         .resolve_blocking()
         .unwrap();

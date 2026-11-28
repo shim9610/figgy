@@ -327,12 +327,12 @@ impl FiggyChart {
             .document_area();
         let (display_scale, display_panel_px) =
             renderer::fit_display_panel((document.width, document.height), self.surface_size);
-        Ok(renderer::GpuPickRequest {
-            canvas_position_px: at,
+        Ok(renderer::GpuPickRequest::new(
+            at,
             display_panel_px,
             display_scale,
             max_distance_px,
-        })
+        ))
     }
 
     /// A typed data pick on the shown chart.

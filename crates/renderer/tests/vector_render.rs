@@ -927,12 +927,7 @@ fn pick_request(chart: &Chart, x: f64, y: f64, dx: f64, dy: f64, max: f32) -> Gp
     let (_, panel, scale) = display_config_for_surface(chart.config(), (WIDTH, HEIGHT));
     assert_eq!(scale, 1.0);
     let a = data_to_px(chart, x, y);
-    GpuPickRequest {
-        canvas_position_px: [(a.0 + dx) as f32, (a.1 + dy) as f32],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: max,
-    }
+    GpuPickRequest::new([(a.0 + dx) as f32, (a.1 + dy) as f32], panel, scale, max)
 }
 
 /// A point vector is picked on the arrow it draws, shaft and head (#381):

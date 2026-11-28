@@ -137,17 +137,17 @@ fn overlay_axes(c: &Config) -> (AxisOptions, AxisOptions) {
 
 fn request(config: &Config, at: (f32, f32), scale: f32) -> GpuPickRequest {
     let document = config.document_area();
-    GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: ((document.x + document.width) as f32 * scale) as u32,
             height: ((document.y + document.height) as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    }
+        scale,
+        0.0,
+    )
 }
 
 fn pick(
