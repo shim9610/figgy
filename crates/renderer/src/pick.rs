@@ -63,6 +63,7 @@ impl From<crate::gpu_pick::NearestDatum> for PickedPoint {
 /// registered columns / chart configuration and are never mirrored onto the
 /// CPU by the GPU picker.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum PickedData {
     Point {
         source_id: Option<String>,

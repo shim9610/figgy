@@ -8,6 +8,7 @@ use crate::{ExportOptions, ExportSource, FiggyError, Renderer};
 
 /// The file formats an export writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ExportFormat {
     /// A raster image ([`Renderer::export_png`]).
     Png,
@@ -40,6 +41,7 @@ impl ExportFormat {
 
 /// Why a save failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum SaveError {
     /// The renderer could not export the chart.
     Export(FiggyError),

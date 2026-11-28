@@ -347,6 +347,7 @@ pub(crate) struct GpuFieldExtentColumns {
 
 /// Validation, submission, or detached-readback failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GpuExtentError {
     ColumnNotResident {
         id: String,

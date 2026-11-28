@@ -209,6 +209,7 @@ pub struct ReadinessStatus {
 
 /// Why a [`PipelineReadiness`] wait did not end ready (#315).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReadinessError {
     /// A compile the wait covers ended other than compiled.
     Failed(PipelineFailure),
@@ -244,6 +245,7 @@ pub struct PipelineCounts {
 
 /// How a background compile failed (#299).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PipelineFailureKind {
     /// The browser rejected it with a `GPUPipelineError` of reason
     /// `"validation"`.

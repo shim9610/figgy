@@ -31,6 +31,7 @@ pub(crate) use crate::chrome::*;
 
 /// Which layer of the axis raster to produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AxisLayerKind {
     /// Grid lines + minor ticks only. Should be composited *below* data so
     /// data is not obscured.

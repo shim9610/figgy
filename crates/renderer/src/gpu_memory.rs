@@ -61,6 +61,7 @@ pub struct ResidentAdmissionRequest<'a> {
 
 /// Why a resident resource request is or is not statically admissible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ResidentAdmissionStatus {
     /// Every declared cap admits the request. GPU allocation remains fallible.
     Admissible,
@@ -132,6 +133,7 @@ impl ResidentAdmission {
 /// One row per kind in the report, so a memory regression names the
 /// subsystem that caused it instead of a single opaque total.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[non_exhaustive]
 pub enum GpuResourceKind {
     /// The column pool's slab and defragmentation backup, its growth
     /// candidates and its upload staging, charged to the ledger as the pool

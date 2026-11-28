@@ -69,6 +69,7 @@ pub(crate) use assembled;
 /// modules from then on (`Renderer::admit_full_shaders`); such a chart is
 /// never drawn or picked through a basic module.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ShaderSet {
     /// The basic twins: no chart with an axis break, a probability axis or
     /// polar coordinates has been seen.

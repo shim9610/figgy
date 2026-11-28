@@ -204,6 +204,8 @@ fn fit_scope_from_json(json: &str) -> Result<FitScopeJson, String> {
             renderer::FitAxis::X => axes.x = true,
             renderer::FitAxis::Y => axes.y = true,
             renderer::FitAxis::Z => axes.z = true,
+            // `axis_of` names no other axis.
+            _ => {}
         }
     }
     let linked = match scope.remove("linked") {
@@ -858,6 +860,8 @@ fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<
             "index": index,
             "distance_px": distance_px,
         }),
+        // A pick kind this wrapper does not know yet reports its kind only.
+        _ => serde_json::json!({ "kind": "unknown" }),
     };
     serde_json::to_string(&value)
 }

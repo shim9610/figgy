@@ -8,6 +8,7 @@ pub const INIT_EVENT_SCHEMA_VERSION: u32 = 1;
 
 /// Boundary emitted for an initialization stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InitPhase {
     Started,
     Finished,

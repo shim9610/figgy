@@ -278,6 +278,7 @@ impl FitAxes {
 /// Which series a linked axis of a scoped candidate fit reads
 /// (`Renderer::fit_config_scoped`, #334).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum LinkedFitData {
     /// A linked axis fits every series drawn against its link group, as
     /// `Renderer::fit_config` fits it ([`Config::series_fit_roles`]).
@@ -291,6 +292,7 @@ pub enum LinkedFitData {
 
 /// One axis of a layer, as a scoped fit names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FitAxis {
     X,
     Y,

@@ -37,6 +37,7 @@ pub(crate) const PICK_LINE_SKETCH: u32 = 1;
 pub(crate) const PICK_LINE_RIBBON: u32 = 2;
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum GpuPickError {
     PickerDisabled,
     UnknownChart(crate::renderer::ChartId),

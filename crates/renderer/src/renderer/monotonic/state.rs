@@ -66,6 +66,7 @@ impl<'a> MonotonicGroupRef<'a> {
 /// The x range [`crate::renderer::MonotonicChart::set_monotonic`] sets: the only call that sets
 /// the x range of a monotonic series' axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum MonotonicRange {
     /// This x range, in data units, written to the x axis the group's
     /// series are drawn against as a slide writes it: the rest of the axis

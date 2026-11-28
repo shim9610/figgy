@@ -20,6 +20,7 @@ pub(in crate::web) fn emit_init_progress(
     let phase = match event.phase {
         InitPhase::Started => "started",
         InitPhase::Finished => "finished",
+        _ => "unknown",
     };
     for (key, value) in [
         ("scope", event.scope),
@@ -45,6 +46,7 @@ fn failure_kind(kind: renderer::PipelineFailureKind) -> &'static str {
         renderer::PipelineFailureKind::Rejected => "rejected",
         renderer::PipelineFailureKind::DeviceLost => "device_lost",
         renderer::PipelineFailureKind::Cancelled => "cancelled",
+        _ => "unknown",
     }
 }
 
@@ -134,6 +136,7 @@ fn readiness_result(result: Result<(), renderer::ReadinessError>) -> Result<JsVa
         Err(renderer::ReadinessError::RendererDropped) => {
             Err(web_error("chart_disposed", CHART_DISPOSED))
         }
+        Err(other) => Err(web_error("readiness", other.to_string())),
     }
 }
 
@@ -277,6 +280,7 @@ pub(in crate::web) fn shader_set_name(set: renderer::ShaderSet) -> &'static str 
     match set {
         renderer::ShaderSet::Basic => "basic",
         renderer::ShaderSet::Full => "full",
+        _ => "unknown",
     }
 }
 

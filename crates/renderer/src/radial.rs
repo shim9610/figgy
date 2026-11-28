@@ -41,6 +41,7 @@ use prepare::*;
 pub use vector::*;
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RadialError {
     Invalid(crate::RuleKind),
     Budget { needed: u64, limit: u64 },

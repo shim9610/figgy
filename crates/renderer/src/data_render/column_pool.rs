@@ -485,6 +485,7 @@ impl ColumnHandle {
 
 /// Allocation failure modes.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AllocError {
     /// No free region is large enough (try defrag then retry).
     OutOfSpace {

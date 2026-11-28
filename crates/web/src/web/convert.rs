@@ -122,6 +122,7 @@ impl JsErrorSource for renderer::radial::RadialError {
             renderer::radial::RadialError::Invalid(kind) => rule_code(kind),
             renderer::radial::RadialError::Budget { .. } => "budget_exceeded".into(),
             renderer::radial::RadialError::Gpu(_) => "gpu_validation".into(),
+            _ => "radial_error".into(),
         }
     }
 }

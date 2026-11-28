@@ -9,6 +9,7 @@ use crate::data_render::AllocError;
 
 /// Public error type returned across the figgy API.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FiggyError {
     /// Column pool allocation / management error.
     Pool(AllocError),
@@ -345,6 +346,7 @@ impl From<AllocError> for FiggyError {
 
 /// What a host does after [`FiggyError::SurfaceAcquireFailed`] (#469).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SurfaceAcquireKind {
     /// No frame this time (a timeout, an occluded window, or a validation
     /// error wgpu has already reported): skip the frame and draw the next
