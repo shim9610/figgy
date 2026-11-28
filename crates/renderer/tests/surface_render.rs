@@ -14,9 +14,6 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{col, pixel_at_polar as pixel, renderer_bgra as renderer, save};
-use test_gpu::shared_device;
-
-use renderer::data::Column;
 use renderer::data_config::{
     DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, GridLayout,
     LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape, Shading,
@@ -29,6 +26,7 @@ use renderer::{
     Chart, Color, ColorMap, Config, DataRenderType, DataSelectionsConfig, PickedDataRef,
     RasterImage, Renderer, RendererDevice, SeriesConfig, TriangleSource, VectorSeries,
 };
+use test_gpu::shared_device;
 
 const WIDTH: u32 = 520;
 const HEIGHT: u32 = 440;
@@ -2257,13 +2255,8 @@ fn upload_mesh(r: &mut Renderer, n: usize, f: impl Fn(f64, f64) -> f64) {
     r.upsert_column("mx", &col(xs)).unwrap();
     r.upsert_column("my", &col(ys)).unwrap();
     r.upsert_column("mz", &col(zs)).unwrap();
-    r.upsert_triangles(
-        "mtri",
-        &TriangleSource {
-            indices: &Column { data: tris },
-        },
-    )
-    .unwrap();
+    r.upsert_triangles("mtri", &TriangleSource { indices: &tris })
+        .unwrap();
 }
 
 /// The lower triangle `(a, b, d)` of cell `(i, j)` of an `n × n` lattice.

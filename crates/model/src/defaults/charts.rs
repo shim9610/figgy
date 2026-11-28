@@ -4,7 +4,7 @@
 #![cfg_attr(not(feature = "helpers"), allow(dead_code))]
 
 use super::*;
-use crate::boxplot::*;
+use crate::box_plot::*;
 use crate::categorical::*;
 use crate::legacy::*;
 use crate::parallel::*;

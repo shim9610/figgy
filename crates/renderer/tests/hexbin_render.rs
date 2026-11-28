@@ -19,7 +19,7 @@ use harness::{
 };
 
 use renderer::config::AxisScale;
-use renderer::data::{Column, ColumnSource};
+use renderer::data::ColumnSource;
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
@@ -104,7 +104,7 @@ fn upload(r: &mut Renderer, orientation: &MatrixOrientation) -> Vec<String> {
         MatrixOrientation::ColumnsAreX => (COLS, ROWS, false),
         MatrixOrientation::ColumnsAreY => (ROWS, COLS, true),
     };
-    let grid: Vec<Column<f64>> = (0..count)
+    let grid: Vec<Vec<f64>> = (0..count)
         .map(|k| {
             col_f64(
                 (0..depth)
@@ -361,7 +361,7 @@ fn a_stretched_lattice_draws_stretched_hexagons() {
     let mut r = renderer();
     let x = col_f64(xs());
     let y = col_f64(ys().into_iter().map(|v| v * S).collect());
-    let grid: Vec<Column<f64>> = (0..COLS)
+    let grid: Vec<Vec<f64>> = (0..COLS)
         .map(|c| col_f64((0..ROWS).map(|row| z(c, row)).collect()))
         .collect();
     let ids: Vec<String> = (0..COLS).map(|k| format!("hz{k}")).collect();
@@ -785,7 +785,7 @@ fn a_four_million_cell_lattice_draws() {
     let (cols, rows) = (2050usize, 2049usize);
     let x = col_f64((0..cols).map(|c| c as f64).collect());
     let y = col_f64((0..rows).map(|r| r as f64 * py()).collect());
-    let grid: Vec<Column<f64>> = (0..cols)
+    let grid: Vec<Vec<f64>> = (0..cols)
         .map(|c| col_f64((0..rows).map(|r| ((c * 7 + r * 3) % 20) as f64).collect()))
         .collect();
     let ids: Vec<String> = (0..cols).map(|c| format!("big{c}")).collect();

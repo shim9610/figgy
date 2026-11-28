@@ -12,14 +12,14 @@ use renderer::data::COLUMN_VALUE_BYTES;
 use renderer::data_render::column_pool::ALIGN;
 use renderer::line::LineStylePreset;
 use renderer::{
-    Chart, Color, Column, ColumnHandle, ColumnPairWriter, ColumnSource, DataLineStyleConfig,
+    Chart, Color, ColumnHandle, ColumnPairWriter, ColumnSource, DataLineStyleConfig,
     DataRenderType, FiggyError, Renderer, RendererDevice, SeriesConfig,
 };
 use wgpu::{BufferDescriptor, BufferUsages};
 
 const DEMO_IDS: [&str; 4] = ["demo_x", "demo_sin", "demo_t", "demo_rc"];
 
-fn demo_columns() -> [Column<f64>; 4] {
+fn demo_columns() -> [Vec<f64>; 4] {
     [
         col_f64(vec![0.0, 1.0, 2.0]),
         col_f64(vec![20.0, 50.0, 80.0]),
@@ -302,10 +302,7 @@ fn commit_from_fragmented_existing_backup_is_complete_and_repeatable() {
         survivor
     );
     for (index, id) in DEMO_IDS.iter().enumerate() {
-        assert_eq!(
-            read_column(&renderer, &device, &queue, id),
-            columns[index].data
-        );
+        assert_eq!(read_column(&renderer, &device, &queue, id), columns[index]);
     }
     assert!(!renderer.has_pending_maintenance());
 

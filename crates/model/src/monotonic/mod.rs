@@ -16,7 +16,7 @@
 //!   [`MonotonicEnvelope::append_monotonic`](crate::internal::monotonic::MonotonicEnvelope::append_monotonic) takes only new samples and
 //!   merges them; with [`MonotonicAppend::sliding`] the window moves by the
 //!   same count. No call but the full one reads earlier samples.
-//! - **Staleness.** The envelope records the [`MonotonicMapping`](crate::internal::monotonic::MonotonicMapping) it was
+//! - **Staleness.** The envelope records the [`MonotonicMapping`] it was
 //!   built for. [`MonotonicEnvelope::check_mapping`](crate::internal::monotonic::MonotonicEnvelope::check_mapping) refuses any other
 //!   mapping with [`MonotonicError::SourceRequired`]: only the source can
 //!   rebuild it.

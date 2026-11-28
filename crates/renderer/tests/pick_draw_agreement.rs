@@ -24,8 +24,6 @@ use harness::{BLUE, DARK_GREEN as GREEN, RED};
 use test_gpu::shared_device;
 
 use edge_band::edge_band;
-
-use renderer::data::Column;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     BoxSeries, CategoryBarSeries, Chart, ChartId, Color, DataRenderType, DataScatterStyleConfig,
@@ -94,8 +92,8 @@ pub fn sketch_haze(center: (f64, f64), scale: f32) -> Tolerance {
     }
 }
 
-pub fn col(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+pub fn col(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 pub fn renderer() -> Renderer {
@@ -1608,7 +1606,7 @@ fn grid_vectors_pick_the_arrow_they_draw() {
     // A 3 x 2 edge grid over x 2..8, y 2..8; column k runs along x.
     let u = [[24.0, -18.0], [0.0, 30.0], [-12.0, 8.0]];
     let v = [[10.0, 20.0], [0.0, -14.0], [16.0, 3.0]];
-    let mut columns: Vec<(String, Column<f64>)> = vec![
+    let mut columns: Vec<(String, Vec<f64>)> = vec![
         ("gx".into(), col(vec![2.0, 4.0, 6.0, 8.0])),
         ("gy".into(), col(vec![2.0, 5.0, 8.0])),
     ];
@@ -2277,7 +2275,7 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
         MatrixOrientation, MatrixRef, Shading,
     };
     let mut renderer = renderer();
-    let spiral: Vec<Column<f64>> = (0..=6)
+    let spiral: Vec<Vec<f64>> = (0..=6)
         .map(|i| col((0..=4).map(|j| j as f64 * 2.5 + i as f64).collect()))
         .collect();
     let mut batch: Vec<(&str, &dyn renderer::ColumnSource)> = Vec::new();

@@ -257,7 +257,7 @@ pub trait ColumnSource {
 }
 ```
 
-**Built-in implementors**: `Column<T>`, `Vec<T>`, `[T]` and `&[T]` for `T` = `f64`, `f32`, `u32` and `Option<f64>` (`None` → NaN). Arrays are not implementors: pass `&arr.as_slice()`. The `f32` ones return `ColumnLanes::Single`.
+**Built-in implementors**: `Vec<T>`, `Vec<T>`, `[T]` and `&[T]` for `T` = `f64`, `f32`, `u32` and `Option<f64>` (`None` → NaN). Arrays are not implementors: pass `&arr.as_slice()`. The `f32` ones return `ColumnLanes::Single`.
 
 ```rust
 pub trait HiLoColumnSource {
@@ -755,7 +755,7 @@ Beyond lines, scatter, error bars, histograms, heatmaps and contours:
   contour lines over triangles the host gives, and a surface in the box of a
   3D chart. Upload the vertex coordinates and values as columns and the
   triangles with `Renderer::upsert_triangles(id, &TriangleSource { indices })`
-  (three vertex rows per triangle, from a `Column<u32>`); the renderer never
+  (three vertex rows per triangle, from a `Vec<u32>`); the renderer never
   triangulates. [Guide](TRIMESH.md) and the `TriMesh` / `TriSurface`
   playground scenes.
 - **Overlay axes, subplots and annotations**: each overlay layer draws its series
@@ -1072,7 +1072,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
   fills, the draw style, the axis frame (`AxisPreset`, and `ticks: false` for
   a frame without its ticks), axis, tick-label, title and legend colours,
   fonts and sizes, the grid, the legend box and its padding, the colourbar
-  (`ColorbarTheme`: border, thickness, length, gap, ticks and text sizes) and
+  (`ColorBarTheme`: border, thickness, length, gap, ticks and text sizes) and
   the selection highlight. Each series takes its family's part of
   `SeriesTheme`: a colour from `palette` (series `i` takes
   `palette[i % len]`; an empty palette keeps every colour), then `lines`,
@@ -1530,7 +1530,7 @@ pub trait ColumnSource {
 }
 ```
 
-**기본 제공 구현체**: `T`가 `f64`, `f32`, `u32`, `Option<f64>`일 때의 `Column<T>`, `Vec<T>`, `[T]`, `&[T]` (`None` → NaN). 배열은 구현체가 아니므로 `&arr.as_slice()`로 넘긴다. `f32` 구현체는 `ColumnLanes::Single`을 반환한다.
+**기본 제공 구현체**: `T`가 `f64`, `f32`, `u32`, `Option<f64>`일 때의 `Vec<T>`, `Vec<T>`, `[T]`, `&[T]` (`None` → NaN). 배열은 구현체가 아니므로 `&arr.as_slice()`로 넘긴다. `f32` 구현체는 `ColumnLanes::Single`을 반환한다.
 
 `write_pairs`에는 기본 구현이 없으므로 모든 소스가 직접 구현한다. 컬럼 통계는 언제나 소스가 쓴 값에서 나온다. `HiLoColumnSource`도 같은 이름의 메서드로 `(hi, lo)` 쌍을 기록한다.
 
@@ -1908,7 +1908,7 @@ let title = RichText::from_tex(r"$E = mc^2$", Color::BLACK, 18.0, "")?;
 - **삼각 메시**: `DataRenderType::TriMesh`는 호스트가 준 삼각형 위에 색 채움과 등고선을
   그리고, 3D 차트에서는 상자 안의 표면으로 그린다. 정점 좌표와 값은 컬럼으로 올리고 삼각형은
   `Renderer::upsert_triangles(id, &TriangleSource { indices })`로 올린다(삼각형마다 정점
-  번호 세 개, `Column<u32>`). 렌더러는 삼각분할을 하지 않는다. [가이드](TRIMESH.md)와
+  번호 세 개, `Vec<u32>`). 렌더러는 삼각분할을 하지 않는다. [가이드](TRIMESH.md)와
   플레이그라운드의 `TriMesh`, `TriSurface` 장면.
 - **오버레이 축·서브플롯·주석**: 오버레이 레이어는 같은 플롯 위에 시리즈를 그린다. Y는 오른쪽의
   자기 축이나 부모의 축(`link_y`)을, X는 부모의 축이나 위쪽의 자기 축(`link_x`)을 따르므로, 다른
@@ -2167,7 +2167,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
   스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::helpers::check_theme_draw_style`).
 - **테마가 쓰는 것.** 크롬(`ChromeTheme`)을 쓴다. 차트와 플롯 배경, 그리기 스타일, 축
   틀(`AxisPreset`, 눈금 없는 틀은 `ticks: false`), 축·눈금 라벨·제목·범례의 색과 글꼴과 크기,
-  격자, 범례 상자와 안쪽 여백, 색상 막대(`ColorbarTheme`: 테두리, 두께, 길이, 간격, 눈금, 글자
+  격자, 범례 상자와 안쪽 여백, 색상 막대(`ColorBarTheme`: 테두리, 두께, 길이, 간격, 눈금, 글자
   크기), 선택 강조가 여기에 든다. 시리즈는 `SeriesTheme`에서 자기 계열의 부분을 받는다. 먼저
   `palette`의 색을 받고(시리즈 `i`는 `palette[i % len]`, 빈 팔레트는 모든 색을 그대로 둔다),
   이어서 `lines`, `bars`, `boxes`, `fields`, `vectors`, `radar`, `range_bars`, `ternary`,

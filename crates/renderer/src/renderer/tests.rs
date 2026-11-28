@@ -19,7 +19,6 @@ pub(crate) fn settle_gpu_retirement(renderer: &mut Renderer) {
         std::thread::yield_now();
     }
 }
-use crate::data::Column;
 use crate::data_config::{
     BoxSeries, CategoryBarSeries, DataErrorBarPointStyleOverride, DataScatterPointStyleOverride,
     RadarPolygonSeries, RangeBarSeries,
@@ -59,11 +58,11 @@ fn every_line_preset_packs_without_gpu_dash_truncation() {
     }
 }
 
-fn col_f64(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+fn col_f64(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
-fn demo_test_columns() -> [Column<f64>; 4] {
+fn demo_test_columns() -> [Vec<f64>; 4] {
     [
         col_f64(vec![0.0, 1.0, 2.0]),
         col_f64(vec![20.0, 50.0, 80.0]),
@@ -10316,13 +10315,7 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
     .unwrap();
     let values = [0.1f32, 0.5, 0.9];
     for id in ["rx", "ry"] {
-        r.add_column(
-            id,
-            &Column {
-                data: values.to_vec(),
-            },
-        )
-        .unwrap();
+        r.add_column(id, &values.to_vec()).unwrap();
     }
     r.register_streamed_columns(
         ["sx", "sy"]
@@ -11228,7 +11221,7 @@ fn log_auto_fit_clamps_to_smallest_positive_uploaded_value() {
     )
     .unwrap();
     // Scalar stats follow the recorded (hi, lo) pair, not the source f64
-    // (since #107 a `Column<f64>` uploads its split, not an f32 cast).
+    // (since #107 a `Vec<f64>` uploads its split, not an f32 cast).
     let vals = vec![0.0, 0.04, 1.0, 50.0, 1000.0];
     r.add_column("v", &col_f64(vals)).unwrap();
 
@@ -15263,12 +15256,12 @@ fn errorbar_and_fill_pick_keys_follow_what_they_paint() {
     );
 }
 
-fn composite_test_record(rows: usize) -> Vec<(&'static str, Column<f64>)> {
+fn composite_test_record(rows: usize) -> Vec<(&'static str, Vec<f64>)> {
     ["median", "q1", "q3", "whisker_low", "whisker_high"]
         .iter()
         .map(|name| {
             let data: Vec<f64> = (0..rows).map(|row| row as f64).collect();
-            (*name, Column { data })
+            (*name, data)
         })
         .collect()
 }
@@ -15293,12 +15286,8 @@ fn records_and_ragged_columns_reject_streaming_both_ways() {
         schema: data_render::BOX_PLOT_RECORD,
         fields: &fields,
     };
-    let values = Column {
-        data: vec![1.0, 2.0],
-    };
-    let offsets = Column {
-        data: vec![0.0, 2.0],
-    };
+    let values = vec![1.0, 2.0];
+    let offsets = vec![0.0, 2.0];
     let ragged = RaggedSource {
         values: &values,
         offsets: &offsets,
@@ -15310,9 +15299,7 @@ fn records_and_ragged_columns_reject_streaming_both_ways() {
         }) => {}
         other => panic!("expected CompositeNeedsResident, got {other:?}"),
     };
-    let indices = Column {
-        data: vec![0u32, 1, 2],
-    };
+    let indices = vec![0u32, 1, 2];
     let triangles = TriangleSource { indices: &indices };
     streamed(renderer.upsert_record("s", &record));
     streamed(renderer.upsert_ragged("s", &ragged));
@@ -15349,9 +15336,7 @@ fn logical_column_registry_lists_host_columns_and_tracks_revisions() {
     renderer
         .register_streamed_columns(vec![state_test_stream("s", 7)])
         .unwrap();
-    let column = |scale: f32| Column {
-        data: vec![0.0, scale],
-    };
+    let column = |scale: f32| vec![0.0, scale];
     renderer.upsert_column("r", &column(1.0)).unwrap();
     let record = composite_test_record(3);
     let fields: Vec<(&str, &dyn ColumnSource)> = record
@@ -15367,12 +15352,8 @@ fn logical_column_registry_lists_host_columns_and_tracks_revisions() {
             },
         )
         .unwrap();
-    let values = Column {
-        data: vec![1.0, 2.0],
-    };
-    let offsets = Column {
-        data: vec![0.0, 2.0],
-    };
+    let values = vec![1.0, 2.0];
+    let offsets = vec![0.0, 2.0];
     renderer
         .upsert_ragged(
             "outliers",
@@ -15423,9 +15404,7 @@ fn member_columns_are_owned_by_their_record_or_ragged_column() {
         schema: data_render::BOX_PLOT_RECORD,
         fields: &fields,
     };
-    let column = Column {
-        data: vec![1.0, 2.0, 3.0],
-    };
+    let column = vec![1.0, 2.0, 3.0];
     renderer.upsert_record("box", &record).unwrap();
     let member = renderer.pool().record("box").unwrap().slot().fields[0]
         .clone()
@@ -15494,9 +15473,7 @@ fn triangle_columns_upsert_replace_and_remove_through_the_renderer() {
     let Some(mut renderer) = state_test_renderer() else {
         return;
     };
-    let small = Column {
-        data: vec![0u32, 1, 2],
-    };
+    let small = vec![0u32, 1, 2];
     renderer
         .upsert_triangles("mesh", &TriangleSource { indices: &small })
         .unwrap();
@@ -15513,7 +15490,7 @@ fn triangle_columns_upsert_replace_and_remove_through_the_renderer() {
         0,
         "the member is no host column"
     );
-    let replacement = Column { data: vec![1.0f32] };
+    let replacement = vec![1.0f32];
     assert!(matches!(
         renderer.upsert_column(&member, &replacement),
         Err(FiggyError::ReservedColumnId { .. })
@@ -15524,9 +15501,7 @@ fn triangle_columns_upsert_replace_and_remove_through_the_renderer() {
     );
 
     let revision = renderer.visual_revision();
-    let large = Column {
-        data: (0..30u32).collect(),
-    };
+    let large = (0..30u32).collect::<Vec<u32>>();
     renderer
         .upsert_triangles("mesh", &TriangleSource { indices: &large })
         .unwrap();
@@ -15561,20 +15536,13 @@ fn a_triangle_mesh_series_registers_after_the_model_rules() {
     };
     add_state_test_xy(&mut renderer, "x", "y", vec![0.0, 1.0, 0.0]);
     renderer
-        .upsert_column(
-            "cp",
-            &Column {
-                data: vec![0.0f32, 0.5, 1.0],
-            },
-        )
+        .upsert_column("cp", &vec![0.0f32, 0.5, 1.0])
         .unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0u32, 1, 2],
-                },
+                indices: &vec![0u32, 1, 2],
             },
         )
         .unwrap();

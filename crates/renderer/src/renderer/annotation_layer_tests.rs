@@ -94,20 +94,8 @@ fn fixture(config: &Config) -> (Renderer, ChartId) {
     )
     .unwrap();
     // A flat line at y = 0.5 so a span's tint can be told from the data.
-    r.add_column(
-        "x",
-        &crate::Column {
-            data: vec![0.0f32, 2.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "a",
-        &crate::Column {
-            data: vec![0.5f32, 0.5],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0f32, 2.0]).unwrap();
+    r.add_column("a", &vec![0.5f32, 0.5]).unwrap();
     let mut series = declaration("s", "x", "a");
     if let DataRenderType::Xy(crate::data_config::XySeries {
         scatter: None,

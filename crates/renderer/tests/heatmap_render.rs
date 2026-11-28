@@ -8,7 +8,7 @@
 //! cell colour can be confused with the black deco ink or the background, and
 //! every assertion names the colour `ColorBarOptions::color_for_z` computes on
 //! the CPU. That is the point of most of these tests — the shader reimplements
-//! `colormap::sample` over the same stops, and the CPU-drawn colourbar strip
+//! `ColorMap::sample` over the same stops, and the CPU-drawn colourbar strip
 //! walks the same ramp, so a divergence between the two paths is the bug this
 //! file exists to catch.
 

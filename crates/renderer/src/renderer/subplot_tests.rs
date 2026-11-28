@@ -15,8 +15,8 @@ const UPPER: Rect = Rect {
     height: 120,
 };
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
 fn renderer() -> Renderer {

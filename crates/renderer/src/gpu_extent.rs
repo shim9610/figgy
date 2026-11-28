@@ -2277,15 +2277,15 @@ fn decode_series_state(state: SeriesStateGpu) -> Result<Option<GpuSeriesExtent>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::{Column, split_f64_to_f32_pair};
+    use crate::data::split_f64_to_f32_pair;
     use crate::data_render::ColumnPool;
 
-    fn f32_column(values: Vec<f32>) -> Column<f32> {
-        Column { data: values }
+    fn f32_column(values: Vec<f32>) -> Vec<f32> {
+        values
     }
 
-    fn f64_column(values: Vec<f64>) -> Column<f64> {
-        Column { data: values }
+    fn f64_column(values: Vec<f64>) -> Vec<f64> {
+        values
     }
 
     fn add_f32(

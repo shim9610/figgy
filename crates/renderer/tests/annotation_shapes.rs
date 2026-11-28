@@ -18,9 +18,6 @@ mod svg_parts;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{BLUE, GREEN, RED, is_blue_rgba as is_blue, is_red_rgba as is_red, save};
-use test_gpu::shared_device;
-
-use renderer::data::Column;
 use renderer::layout::{ChartArea, Rect, RectF};
 use renderer::resize::ResizeHandle;
 use renderer::{
@@ -28,6 +25,7 @@ use renderer::{
     DataLineStyleConfig, DataRenderType, DrawnPart, LayerRef, RasterImage, RenderWarning, Renderer,
     RendererDevice, SeriesConfig, ShapeStyle, layout::NudgeResult,
 };
+use test_gpu::shared_device;
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
@@ -40,20 +38,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.add_column(
-        "x",
-        &Column {
-            data: vec![0.0, 10.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "y",
-        &Column {
-            data: vec![5.0, 5.0],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0, 10.0]).unwrap();
+    r.add_column("y", &vec![5.0, 5.0]).unwrap();
     r
 }
 

@@ -140,7 +140,7 @@ pub struct ChromeTheme {
     pub legend_border: Color,
     /// The space between the legend box and its text, logical pixels.
     pub legend_padding: f32,
-    pub colorbar: ColorbarTheme,
+    pub colorbar: ColorBarTheme,
     pub highlight: HighlightTheme,
 }
 
@@ -277,7 +277,7 @@ impl ChromeTheme {
     }
 
     /// Sets [`Self::colorbar`], for chained construction.
-    pub fn with_colorbar(mut self, colorbar: ColorbarTheme) -> Self {
+    pub fn with_colorbar(mut self, colorbar: ColorBarTheme) -> Self {
         self.colorbar = colorbar;
         self
     }
@@ -295,7 +295,7 @@ impl ChromeTheme {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[non_exhaustive]
-pub struct ColorbarTheme {
+pub struct ColorBarTheme {
     pub border: Color,
     pub border_width: f32,
     /// The bar's thickness, logical pixels.
@@ -311,8 +311,12 @@ pub struct ColorbarTheme {
     pub title_size: f32,
 }
 
-impl ColorbarTheme {
-    /// The documented default look, as `ColorbarTheme::default()`.
+/// The former spelling of [`ColorBarTheme`], kept for one release (#496).
+#[deprecated(note = "renamed to `ColorBarTheme`")]
+pub type ColorbarTheme = ColorBarTheme;
+
+impl ColorBarTheme {
+    /// The documented default look, as `ColorBarTheme::default()`.
     pub fn new() -> Self {
         Self::default()
     }
@@ -1835,7 +1839,7 @@ macro_rules! part_defaults {
 
 part_defaults! {
     ChromeTheme => |theme| theme.chrome;
-    ColorbarTheme => |theme| theme.chrome.colorbar;
+    ColorBarTheme => |theme| theme.chrome.colorbar;
     GridTheme => |theme| theme.chrome.grid;
     GridLine => |theme| theme.chrome.grid.major_x;
     HighlightTheme => |theme| theme.chrome.highlight;
@@ -2242,7 +2246,7 @@ impl Theme {
                 legend_fill: legend.bg_color,
                 legend_border: legend.border_color,
                 legend_padding: legend.padding,
-                colorbar: ColorbarTheme {
+                colorbar: ColorBarTheme {
                     border: bar.border_color,
                     border_width: bar.border_width,
                     thickness: bar.thickness_px,

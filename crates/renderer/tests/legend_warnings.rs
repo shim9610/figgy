@@ -19,7 +19,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::text::RichSegment;
 use renderer::{
-    Chart, ChartId, ChartView, Color, Column, Config, DataRenderType, LayerRef, LegendMismatch,
+    Chart, ChartId, ChartView, Color, Config, DataRenderType, LayerRef, LegendMismatch,
     RegisteredChartDrawItem, RenderWarning, Renderer, RendererDevice, SeriesConfig,
 };
 
@@ -34,20 +34,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.add_column(
-        "x",
-        &Column {
-            data: vec![0.0, 1.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "y",
-        &Column {
-            data: vec![0.0, 1.0],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0, 1.0]).unwrap();
+    r.add_column("y", &vec![0.0, 1.0]).unwrap();
     r
 }
 

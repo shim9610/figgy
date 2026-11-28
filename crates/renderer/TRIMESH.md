@@ -26,14 +26,13 @@ vertex or per triangle; and `triangles` names a triangle index column,
 three vertex rows per triangle in triangle order, uploaded with
 `Renderer::upsert_triangles`. The coordinate and value columns enter through
 `ColumnSource` like any other column; the index column enters through
-`TriangleSource` over a `Column<u32>` (or any `ColumnSource` whose values
+`TriangleSource` over a `Vec<u32>` (or any `ColumnSource` whose values
 are integers up to `u32::MAX`). A `Config.colorbar` is required, as for a
 heatmap: it maps the values to colours.
 
 ```rust,no_run
 use renderer::{
     Chart, Color, Renderer, SeriesConfig, TriangleSource,
-    data::Column,
     data_config::{
         ContourConfig, DataLineStyleConfig, DataRenderType, FieldFillConfig, FillMode,
         LineInterpolation, Shading,
@@ -46,13 +45,13 @@ use renderer::{
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     // The host's mesh: four vertices, two triangles, one value per vertex.
-    renderer.add_column("x", &Column { data: vec![0.0, 1.0, 0.0, 1.0] })?;
-    renderer.add_column("y", &Column { data: vec![0.0, 0.0, 1.0, 1.0] })?;
-    renderer.add_column("p", &Column { data: vec![0.0, 1.0, 1.0, 2.0] })?;
+    renderer.add_column("x", &vec![0.0, 1.0, 0.0, 1.0])?;
+    renderer.add_column("y", &vec![0.0, 0.0, 1.0, 1.0])?;
+    renderer.add_column("p", &vec![0.0, 1.0, 1.0, 2.0])?;
     // Three vertex rows per triangle, in triangle order.
     renderer.upsert_triangles(
         "tri",
-        &TriangleSource { indices: &Column { data: vec![0u32, 1, 3, 0, 3, 2] } },
+        &TriangleSource { indices: &vec![0u32, 1, 3, 0, 3, 2] },
     )?;
 
     let mut config = default::default_config();

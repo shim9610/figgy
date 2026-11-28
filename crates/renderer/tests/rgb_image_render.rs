@@ -19,7 +19,7 @@ use harness::{
     save_png as save, to8,
 };
 
-use renderer::data::{Column, ColumnSource};
+use renderer::data::ColumnSource;
 use renderer::data_config::{
     FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
@@ -88,7 +88,7 @@ fn upload(
         MatrixOrientation::ColumnsAreX => (COLS, ROWS, false),
         MatrixOrientation::ColumnsAreY => (ROWS, COLS, true),
     };
-    let channel = |k: usize| -> Vec<Column<f64>> {
+    let channel = |k: usize| -> Vec<Vec<f64>> {
         (0..count)
             .map(|n| {
                 col_f64(
@@ -899,7 +899,7 @@ fn a_two_thousand_square_image_draws_and_picks() {
     let (cols, rows) = (2048usize, 2048usize);
     let x = col_f64((0..cols).map(|c| c as f64).collect());
     let y = col_f64((0..rows).map(|r| r as f64).collect());
-    let channel = |k: usize| -> Vec<Column<f64>> {
+    let channel = |k: usize| -> Vec<Vec<f64>> {
         (0..cols)
             .map(|c| col_f64((0..rows).map(|r| big_channel(c, r, k)).collect()))
             .collect()

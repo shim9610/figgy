@@ -143,9 +143,7 @@ fn add_columns(r: &mut Renderer) {
     r.upsert_triangles(
         "tmt",
         &crate::TriangleSource {
-            indices: &crate::data::Column {
-                data: vec![0u32, 1, 2, 0, 2, 3],
-            },
+            indices: &vec![0u32, 1, 2, 0, 2, 3],
         },
     )
     .unwrap();

@@ -8,7 +8,7 @@ use crate::InitPhase;
 #[cfg(feature = "cpu-twin")]
 use crate::color::Color;
 use crate::config::{AxisScale, Config};
-use crate::data::{Column, split_f64_to_f32_pair};
+use crate::data::split_f64_to_f32_pair;
 use crate::data_config::ScatterShape;
 #[cfg(feature = "cpu-twin")]
 use crate::data_config::{
@@ -49,12 +49,12 @@ impl PointColumnLookup for CpuColumns {
     }
 }
 
-fn f32_column(values: Vec<f32>) -> Column<f32> {
-    Column { data: values }
+fn f32_column(values: Vec<f32>) -> Vec<f32> {
+    values
 }
 
-fn f64_column(values: Vec<f64>) -> Column<f64> {
-    Column { data: values }
+fn f64_column(values: Vec<f64>) -> Vec<f64> {
+    values
 }
 
 fn parity_config(width: u32, height: u32, x: (f64, f64), y: (f64, f64)) -> Config {

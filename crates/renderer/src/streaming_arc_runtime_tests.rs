@@ -1,11 +1,11 @@
 use super::*;
 use crate::test_gpu::BlockOn as _;
 
-fn column(data: Vec<f64>) -> crate::Column<f64> {
-    crate::Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
-fn source(column: &crate::Column<f64>, hilo: bool) -> crate::StreamColumnSource<'_> {
+fn source(column: &Vec<f64>, hilo: bool) -> crate::StreamColumnSource<'_> {
     if hilo {
         crate::StreamColumnSource::HiLo(column)
     } else {
@@ -78,7 +78,7 @@ fn parity_with_samples(
                 .into_iter()
                 .map(|(id, column)| crate::StreamColumn {
                     id: id.into(),
-                    len: column.data.len() as u64,
+                    len: column.len() as u64,
                     revision: 1,
                     encoding: if hilo {
                         crate::StreamEncoding::HiLoF32
@@ -285,8 +285,7 @@ fn parity_with_samples(
                         .map(|range| {
                             let values = if range.id == "x" { &x } else { &y };
                             column(
-                                values.data
-                                    [range.offset as usize..(range.offset + range.len) as usize]
+                                values[range.offset as usize..(range.offset + range.len) as usize]
                                     .to_vec(),
                             )
                         })

@@ -2,7 +2,6 @@
 
 use renderer::{
     Chart, Color, DataRenderType, RegisteredChartDrawItem, Renderer, RendererDevice, SeriesConfig,
-    data::Column,
     data_config::{
         DataErrorBarPointStyleConfig, DataErrorBarPointStyleOverride, DataErrorBarStyleConfig,
         DataScatterPointStyleConfig, DataScatterPointStyleOverride, DataScatterStyleConfig,
@@ -67,7 +66,7 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
         ("error-index", vec![1.0, 0.0, 1.0, 0.0]),
     ] {
         renderer
-            .add_column(id, &Column { data: values })
+            .add_column(id, &values)
             .expect("browser column upload failed");
     }
     let mut config = default::default_config();

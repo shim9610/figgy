@@ -33,8 +33,8 @@ use renderer::{
     RaggedSource, RecordSource, Renderer, SeriesConfig,
 };
 /// A host column (NaN is a missing value); the renderer measures its range.
-fn column(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 # fn open(r: &mut Renderer, config: renderer::config::Config,
 #         template: SeriesConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -90,7 +90,7 @@ in place; `remove_record` and `remove_ragged` delete one. `record_stats` and
 `ragged_stats` report their statistics.
 
 A ragged column can hold as many values as `u32` offsets can index.
-`Column<f64>` writes each value as an `f32`, which is exact only up to 2^24,
+`Vec<f64>` writes each value as an `f32`, which is exact only up to 2^24,
 so a host with more outliers than that in one ragged column writes its
 offsets through a `ColumnSource` that writes the `(hi, lo)` pair of
 `renderer::data::split_f64_to_f32_pair`. The uploads of
@@ -310,7 +310,7 @@ is the category index (the first category centred at 0) and `Y` the value.
 ```rust,no_run
 use renderer::{
     BOX_PLOT_RECORD, Chart, ColumnSource, LayerRef, RaggedSource, RecordSource, Renderer,
-    UploadValues, boxplot::BoxPlotChart,
+    UploadValues, box_plot::BoxPlotChart,
 };
 # fn open(r: &mut Renderer, json: &str) -> Result<(), Box<dyn std::error::Error>> {
 let document: BoxPlotChart = serde_json::from_str(json)?;

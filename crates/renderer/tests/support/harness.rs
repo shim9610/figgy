@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 use crate::test_gpu::{self, BlockOn as _};
 use ::renderer::config::{AxisScale, Category};
-use ::renderer::data::Column;
 use ::renderer::data_config::{
     CategoryBarDirection, CategoryBarStyle, DataScatterStyleConfig, ScatterShape, XySeries,
 };
@@ -261,12 +260,12 @@ pub fn measure(cfg: &Config) -> CpuTextMeasure {
 
 // ── Data ────────────────────────────────────────────────────────────────
 
-pub fn col(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+pub fn col(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 pub fn upload(r: &mut Renderer, id: &str, data: Vec<f64>) {
-    r.add_column(id, &Column { data }).unwrap();
+    r.add_column(id, &data).unwrap();
 }
 
 pub fn categories(n: usize) -> Vec<Category> {

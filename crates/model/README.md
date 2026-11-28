@@ -63,7 +63,7 @@ assert_eq!(chart.slices.iter().map(|slice| slice.value).sum::<f64>(), 100.0);
 | Data | Types |
 | --- | --- |
 | Cartesian axes, ticks, legends and styles | `Config`, `default::default_config`, `SeriesConfig` |
-| Numeric input columns | `Column` |
+| Numeric input columns | `Vec<T>` or a slice, uploaded through the renderer's `ColumnSource` |
 | Triangle meshes over host-given triangles | `data_config::DataRenderType::TriMesh`, `tri_mesh::TriMeshSeries`, `MeshValues`, `MeshValueLocation`; the triangle index column itself is uploaded to the renderer (`Renderer::upsert_triangles`) |
 | Large, evenly spaced signals drawn as lines (monotonic x) | `data_config::DataRenderType::MonotonicLine`, `MonotonicLineSeries`, `SeriesConfig::monotonic_line`; in `monotonic`: `MonotonicSource` (`MonotonicSlices`, `MonotonicInterleaved`), the per-pixel-column `MonotonicEnvelope` and the document editor `MonotonicConfig`; see [MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md) |
 | Pie/donut slice values and presentation | `RadialChart`, `RadialSlice` |

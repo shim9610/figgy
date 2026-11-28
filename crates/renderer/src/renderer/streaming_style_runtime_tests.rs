@@ -319,7 +319,7 @@ fn stream_mismatch(expected: &[u8], actual: &[u8], label: &str) -> Option<String
 
 fn compare_isolated_stream_chunks(
     resident: &mut Renderer,
-    fixture: &[(&str, crate::Column<f32>)],
+    fixture: &[(&str, Vec<f32>)],
     config: &Config,
     declarations: &[SeriesConfig],
 ) {
@@ -332,7 +332,7 @@ fn compare_isolated_stream_chunks(
     resident
         .ensure_target(wgpu::TextureFormat::Rgba8Unorm, samples)
         .unwrap();
-    let count = fixture[0].1.data.len();
+    let count = fixture[0].1.len();
     let mut streamed = Renderer::try_new_with_sample_count(
         RendererDevice::new(resident.device.clone(), resident.queue.clone())
             .expect("figgy poll thread"),
@@ -417,7 +417,7 @@ fn compare_isolated_stream_chunks(
                     let inputs: Vec<_> = columns
                         .iter()
                         .map(|(id, range)| {
-                            let values = &fixture.iter().find(|(key, _)| key == id).unwrap().1.data;
+                            let values = &fixture.iter().find(|(key, _)| key == id).unwrap().1;
                             StreamInput {
                                 column: id,
                                 bytes: bytemuck::cast_slice(
@@ -444,8 +444,8 @@ fn compare_isolated_stream_chunks(
                     // The ordinary resident path keeps all original instance IDs.
                     // NaN suppresses rows outside this ticket without rebasing seeds.
                     let mut resident_y = original_y.clone();
-                    resident_y.data[..start].fill(f32::NAN);
-                    resident_y.data[end..].fill(f32::NAN);
+                    resident_y[..start].fill(f32::NAN);
+                    resident_y[end..].fill(f32::NAN);
                     resident.upsert_column("y", &resident_y).unwrap();
                     let frame = resident
                         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -514,8 +514,7 @@ fn compare_isolated_stream_chunks(
                         .filter(|p| *p != [255, 255, 255, 255])
                         .count();
                     assert!(
-                        expected_ink > 0
-                            || original_y.data[start..end].iter().all(|v| !v.is_finite()),
+                        expected_ink > 0 || original_y[start..end].iter().all(|v| !v.is_finite()),
                         "{label}: reference must actually draw the requested range"
                     );
                     let mask_diff = expected
@@ -550,7 +549,7 @@ fn compare_isolated_stream_chunks(
 
 fn compare_stream_phase_pairs(
     resident: &mut Renderer,
-    fixture: &[(&str, crate::Column<f32>)],
+    fixture: &[(&str, Vec<f32>)],
     config: &Config,
     declarations: &[SeriesConfig],
 ) {
@@ -562,7 +561,7 @@ fn compare_stream_phase_pairs(
     resident
         .ensure_target(wgpu::TextureFormat::Rgba8Unorm, samples)
         .unwrap();
-    let count = fixture[0].1.data.len();
+    let count = fixture[0].1.len();
     let mut streamed = Renderer::try_new_with_sample_count(
         RendererDevice::new(resident.device.clone(), resident.queue.clone())
             .expect("figgy poll thread"),
@@ -665,7 +664,7 @@ fn compare_stream_phase_pairs(
                 .map(|(id, _)| StreamInput {
                     column: id,
                     bytes: bytemuck::cast_slice(
-                        &fixture.iter().find(|(key, _)| key == id).unwrap().1.data,
+                        &fixture.iter().find(|(key, _)| key == id).unwrap().1,
                     ),
                 })
                 .collect();
@@ -727,7 +726,7 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
                     }) as f32
                 })
                 .collect();
-            (id, crate::Column { data })
+            (id, data)
         })
         .collect();
     let config = test_config(
@@ -1061,11 +1060,8 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
                         .iter()
                         .map(|range| {
                             let values = &fixture.iter().find(|(id, _)| *id == range.id).unwrap().1;
-                            crate::Column {
-                                data: values.data
-                                    [range.offset as usize..(range.offset + range.len) as usize]
-                                    .to_vec(),
-                            }
+                            values[range.offset as usize..(range.offset + range.len) as usize]
+                                .to_vec()
                         })
                         .collect();
                     let bindings: Vec<_> = ranges
@@ -1115,26 +1111,25 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
         .lock()
         .unwrap();
     const N: usize = 19;
-    let fixture: Vec<(&str, crate::Column<f32>)> =
-        ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi", "index"]
-            .into_iter()
-            .map(|id| {
-                let data = (0..N)
-                    .map(|i| match id {
-                        "x" => 0.08 + (i % 9) as f32 * 0.1,
-                        "y" if i == 11 => f32::NAN,
-                        "y" => 0.11 + ((i * 7) % 13) as f32 * 0.055,
-                        "ex_lo" => 0.03,
-                        "ex_hi" => 0.06,
-                        "ey_lo" => 0.045,
-                        "ey_hi" => 0.025,
-                        "index" => 0.0,
-                        _ => unreachable!(),
-                    })
-                    .collect();
-                (id, crate::Column { data })
-            })
-            .collect();
+    let fixture: Vec<(&str, Vec<f32>)> = ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi", "index"]
+        .into_iter()
+        .map(|id| {
+            let data = (0..N)
+                .map(|i| match id {
+                    "x" => 0.08 + (i % 9) as f32 * 0.1,
+                    "y" if i == 11 => f32::NAN,
+                    "y" => 0.11 + ((i * 7) % 13) as f32 * 0.055,
+                    "ex_lo" => 0.03,
+                    "ex_hi" => 0.06,
+                    "ey_lo" => 0.045,
+                    "ey_hi" => 0.025,
+                    "index" => 0.0,
+                    _ => unreachable!(),
+                })
+                .collect();
+            (id, data)
+        })
+        .collect();
     let mut failures = Vec::new();
     for samples in [1, 4] {
         for (mode, style) in styles().into_iter().enumerate() {
@@ -1251,7 +1246,7 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                     let range_sources: Vec<_> = fixture
                         .iter()
                         .map(|(_, column)| RangeOnly {
-                            values: &column.data,
+                            values: &column,
                             calls: Cell::new(0),
                             largest: Cell::new(0),
                             last_start: Cell::new(0),
@@ -1360,7 +1355,7 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
                 ("ry", vec![0.2, 0.8]),
                 ("rz", vec![0.6]),
             ] {
-                r.add_column(id, &crate::Column { data }).unwrap();
+                r.add_column(id, &data).unwrap();
             }
             let mut config = test_config(style);
             config.colorbar = Some(crate::default::default_colorbar_options());

@@ -1,5 +1,5 @@
 //! The series, selection and style types of the legacy chart documents
-//! ([`crate::categorical::CategoricalChart`], [`crate::boxplot::BoxPlotChart`]
+//! ([`crate::categorical::CategoricalChart`], [`crate::box_plot::BoxPlotChart`]
 //! and [`crate::radar::RadarChart`]), kept as readers for documents written
 //! before 0.13 (#496). A chart is a Cartesian [`crate::Config`] now:
 //! `Config::from_categorical`, `Config::from_boxplot` and `Config::from_radar`
@@ -45,7 +45,7 @@ impl BarSeries {
 
 /// Actual whisker endpoints, not the theoretical IQR fences. CI endpoints may
 /// extend outside Q1/Q3. No sample statistics are inferred by the renderer.
-/// Part of the [`BoxPlotChart`](crate::boxplot::BoxPlotChart) reader for documents written before 0.13.
+/// Part of the [`BoxPlotChart`](crate::box_plot::BoxPlotChart) reader for documents written before 0.13.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BoxSummary {
@@ -111,7 +111,7 @@ impl BoxSummary {
     }
 }
 
-/// Part of the [`BoxPlotChart`](crate::boxplot::BoxPlotChart) reader for documents written before 0.13.
+/// Part of the [`BoxPlotChart`](crate::box_plot::BoxPlotChart) reader for documents written before 0.13.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BoxPlotDirection {
@@ -119,7 +119,7 @@ pub enum BoxPlotDirection {
     Horizontal,
 }
 
-/// Part of the [`BoxPlotChart`](crate::boxplot::BoxPlotChart) reader for documents written before 0.13.
+/// Part of the [`BoxPlotChart`](crate::box_plot::BoxPlotChart) reader for documents written before 0.13.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BoxPlotSeries {

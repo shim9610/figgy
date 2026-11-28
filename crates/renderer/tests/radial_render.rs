@@ -255,9 +255,7 @@ fn renderers_on_one_device_bundle_share_the_ledger_and_the_budget() {
     assert_eq!(cartesian.memory_budget(), Some(ceiling));
     assert_eq!(second.memory_budget(), Some(ceiling));
     let values = 32 * 1024;
-    let big = renderer::Column {
-        data: (0..values).map(f64::from).collect::<Vec<_>>(),
-    };
+    let big = (0..values).map(f64::from).collect::<Vec<_>>();
     assert!(
         second.add_column("big", &big).is_err(),
         "a growth past the shared budget is refused"

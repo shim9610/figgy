@@ -1,7 +1,7 @@
 //! Declarative series configuration types.
 //!
 //! Mapping layer between chart layout (`config::Config`) and raw data
-//! (`data::Column`). Each `SeriesConfig` says which columns are X/Y/error
+//! (columns registered by id). Each `SeriesConfig` says which columns are X/Y/error
 //! and which render type / style to use.
 
 use crate::color::Color;
@@ -14,7 +14,7 @@ use crate::text::RichText;
 use crate::tick::TickError;
 use crate::view3d::SurfaceStyle;
 
-mod box_plot;
+pub(crate) mod box_plot;
 mod category_bars;
 mod field;
 mod histogram;

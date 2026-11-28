@@ -929,20 +929,16 @@ mod tests {
         let ctx = GpuAllocCtx::new(&device, &queue, &ledger);
         let mut pool = ColumnPool::new(ctx, 4096).unwrap();
         // The low lane matters: the high lanes all round to the same value.
-        let xs = crate::data::Column {
-            data: vec![
-                1e9 + 1.,
-                1e9 + 3.,
-                1e9 + 5.,
-                1e9 + 5.,
-                1e9 + 7.,
-                1e9 + 8.,
-                1e9 + 2.,
-            ],
-        };
-        let ys = crate::data::Column {
-            data: vec![2., 8., 4., 4., f64::NAN, 7., 6.],
-        };
+        let xs = vec![
+            1e9 + 1.,
+            1e9 + 3.,
+            1e9 + 5.,
+            1e9 + 5.,
+            1e9 + 7.,
+            1e9 + 8.,
+            1e9 + 2.,
+        ];
+        let ys = vec![2., 8., 4., 4., f64::NAN, 7., 6.];
         let resident_x = pool.add_hilo_column("x".into(), &xs, ctx).unwrap();
         let resident_y = pool.add_hilo_column("y".into(), &ys, ctx).unwrap();
         let packed = |values: &[f64]| -> Vec<u8> {
@@ -954,8 +950,8 @@ mod tests {
                 })
                 .collect()
         };
-        let xb = packed(&xs.data);
-        let yb = packed(&ys.data);
+        let xb = packed(&xs);
+        let yb = packed(&ys);
         let tbgl = create_scatter_transform_bind_group_layout(&device);
         let sbgl = create_style_bind_group_layout(&device);
         let shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
@@ -1043,14 +1039,14 @@ mod tests {
                         });
                         let msaa_view = msaa.as_ref().map(|t| t.create_view(&Default::default()));
                         let mut encoder = device.create_command_encoder(&Default::default());
-                        let total = xs.data.len() - usize::from(line);
+                        let total = xs.len() - usize::from(line);
                         let step = chunk_size.unwrap_or(total);
                         for start in (0..total).step_by(step) {
                             let end = (start + step).min(total) + usize::from(line);
                             let make_range = |column| ColumnRange {
                                 column,
                                 revision: 1,
-                                source_len: xs.data.len() as u64,
+                                source_len: xs.len() as u64,
                                 offset: start as u64,
                                 len: (end - start) as u64,
                                 encoding: SourceEncoding::HiLoF32,
@@ -1655,9 +1651,7 @@ mod tests {
         let (device, _) = crate::data_render::shared_device()
             .expect("range-source work reuse requires a GPU adapter");
         let ledger = Arc::new(GpuLedger::new());
-        let source = crate::Column {
-            data: vec![1f32, 2f32],
-        };
+        let source = vec![1f32, 2f32];
         let supply = |_| StreamSourceSlice {
             source: crate::StreamColumnSource::Scalar(&source),
             source_len: 2,

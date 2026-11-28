@@ -32,7 +32,7 @@ fn chart(r: &mut Renderer, links_first: bool) -> ChartId {
         ("end", vec![2.0, 8.0]),
     ] {
         if r.pool.handle_for(id).is_none() {
-            r.add_column(id, &crate::Column { data }).unwrap();
+            r.add_column(id, &data).unwrap();
         }
     }
     let mut config = crate::default::default_config();

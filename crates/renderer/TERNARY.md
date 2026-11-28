@@ -16,7 +16,6 @@ A ternary series names three columns: `x_column`, `y_column` and
 ```rust,no_run
 use renderer::{
     Chart, Color, Renderer, ScatterShape, SeriesConfig, TernaryOptions,
-    data::Column,
     data_config::{DataRenderType, DataScatterStyleConfig, TernarySeries},
     default,
     layout::{ChartArea, Rect},
@@ -24,9 +23,9 @@ use renderer::{
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     // Upload the components as they are; they need not sum to 100.
-    renderer.add_column("fe", &Column { data: vec![70.0, 20.0, 10.0] })?;
-    renderer.add_column("ni", &Column { data: vec![20.0, 70.0, 20.0] })?;
-    renderer.add_column("cr", &Column { data: vec![10.0, 10.0, 70.0] })?;
+    renderer.add_column("fe", &vec![70.0, 20.0, 10.0])?;
+    renderer.add_column("ni", &vec![20.0, 70.0, 20.0])?;
+    renderer.add_column("cr", &vec![10.0, 10.0, 70.0])?;
 
     let mut config = default::default_config();
     config.chart_area = ChartArea(Rect { x: 0, y: 0, width: 800, height: 640 });

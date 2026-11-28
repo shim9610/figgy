@@ -92,7 +92,7 @@ borrowed for the call only.
 
 A triangle mesh's triangles are a triangle index column:
 `Renderer::upsert_triangles(id, &TriangleSource { indices })` uploads three
-vertex rows per triangle from a `Column<u32>` (or any `ColumnSource` whose
+vertex rows per triangle from a `Vec<u32>` (or any `ColumnSource` whose
 values are integers up to `u32::MAX`), refusing a count that is not a
 non-zero multiple of three, and `remove_triangles` removes it; a `TriMesh`
 series names it in `triangles`. See the

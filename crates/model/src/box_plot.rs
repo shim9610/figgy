@@ -15,12 +15,11 @@ use crate::Material;
 use crate::legacy::{BoxPlotDirection, BoxPlotSeries, BoxSummary};
 use crate::{Color, categorical::Category};
 
-/// The box types live with the series kinds now
-/// ([`crate::data_config::DataRenderType::BoxPlot`]); these paths keep
-/// working.
-pub use crate::data_config::{
-    BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget,
-};
+/// The box plot series kind and its parts
+/// ([`crate::data_config::DataRenderType::BoxPlot`]), also at
+/// [`crate::data_config`]: this module is the one home of the box plot types
+/// (#496).
+pub use crate::data_config::box_plot::*;
 use std::collections::HashSet;
 
 /// The reader for box plot documents written before 0.13.

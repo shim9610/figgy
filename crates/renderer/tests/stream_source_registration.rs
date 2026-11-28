@@ -5,9 +5,8 @@ mod test_gpu;
 
 use renderer::default::default_config;
 use renderer::{
-    Column, DataRenderType, DataScatterStyleConfig, FiggyError, LogicalColumn, Renderer,
-    RendererDevice, SeriesConfig, StreamBounds, StreamColumn, StreamEncoding, StreamReplay,
-    StreamStatistics,
+    DataRenderType, DataScatterStyleConfig, FiggyError, LogicalColumn, Renderer, RendererDevice,
+    SeriesConfig, StreamBounds, StreamColumn, StreamEncoding, StreamReplay, StreamStatistics,
 };
 
 fn renderer() -> Renderer {
@@ -159,9 +158,7 @@ fn batches_reject_invalid_late_members_without_partial_publication() {
 #[test]
 fn resident_and_streamed_ids_cannot_shadow_each_other() {
     let mut renderer = renderer();
-    let values = Column {
-        data: vec![1.0f32, 2.0],
-    };
+    let values = vec![1.0f32, 2.0];
     renderer.add_column("resident", &values).unwrap();
     renderer
         .register_streamed_columns(vec![source("stream", 200)])

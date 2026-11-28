@@ -110,8 +110,8 @@ pub use ::model::{
     ConvertedColumnRole, ConvertedDocument, Coordinates, RuleKind, SeriesUpload, UploadValues,
 };
 pub use ::model::{
-    bounded_sources, boxplot, categorical, color, colormap, config, coordinates, data_config, drag,
-    format, layout, legend, line, preset, resize, select, text, tick, validate,
+    bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
+    data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
 };
 #[cfg(feature = "helpers")]
 pub mod helpers;
@@ -130,7 +130,7 @@ pub use config::{
     PickedDataRef,
 };
 pub use data::{
-    Column, ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
+    ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
     StreamColumnSource,
 };
 pub use data_config::{
@@ -221,7 +221,7 @@ pub use radial::{
     RadialSplit, RadialStyle, RadialTarget,
 };
 
-pub use model::boxplot::BoxPlotChart;
+pub use model::box_plot::BoxPlotChart;
 /// Polar coordinates for the Cartesian chart: `PolarOptions` for
 /// `Config.polar`, the angle unit and segment interpolation it reads, and the
 /// `PolarGeometry` circle the chart draws into.

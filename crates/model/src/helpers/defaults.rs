@@ -35,7 +35,7 @@ impl Default for crate::annotation::ShapeStyle {
     }
 }
 
-impl Default for crate::boxplot::BoxPlotChart {
+impl Default for crate::box_plot::BoxPlotChart {
     fn default() -> Self {
         crate::defaults::box_plot_chart()
     }

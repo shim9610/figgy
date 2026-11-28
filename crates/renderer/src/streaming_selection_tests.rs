@@ -3,8 +3,8 @@ use crate::config::DataSelectionsConfig;
 use crate::data_config::DataScatterPointStyleOverride;
 use crate::test_gpu::BlockOn as _;
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
 fn fixture() -> (
@@ -14,7 +14,7 @@ fn fixture() -> (
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    Vec<(&'static str, crate::Column<f32>)>,
+    Vec<(&'static str, Vec<f32>)>,
 ) {
     fixture_with_slots(3)
 }
@@ -28,7 +28,7 @@ fn fixture_with_slots(
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    Vec<(&'static str, crate::Column<f32>)>,
+    Vec<(&'static str, Vec<f32>)>,
 ) {
     fixture_with_display(max_slots, 1.0)
 }
@@ -43,7 +43,7 @@ fn fixture_with_display(
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    Vec<(&'static str, crate::Column<f32>)>,
+    Vec<(&'static str, Vec<f32>)>,
 ) {
     let (device, queue) = data_render::shared_device().unwrap();
     let make = || {
@@ -77,7 +77,7 @@ fn fixture_with_display(
                 .iter()
                 .map(|(id, values)| crate::StreamColumn {
                     id: (*id).into(),
-                    len: values.data.len() as u64,
+                    len: values.len() as u64,
                     revision: 1,
                     encoding: crate::StreamEncoding::ScalarF32,
                     replay: crate::StreamReplay::RandomAccess,
@@ -182,17 +182,12 @@ fn supply(
     r: &mut Renderer,
     ticket: StreamingSelectionTicket,
     ranges: &[crate::AutoStreamRange],
-    values: &[(&str, crate::Column<f32>)],
+    values: &[(&str, Vec<f32>)],
 ) {
     let payload: Vec<_> = ranges
         .iter()
         .map(|range| {
-            let values = &values
-                .iter()
-                .find(|(id, _)| *id == range.id)
-                .unwrap()
-                .1
-                .data;
+            let values = &values.iter().find(|(id, _)| *id == range.id).unwrap().1;
             column(values[range.offset as usize..(range.offset + range.len) as usize].to_vec())
         })
         .collect();
@@ -210,7 +205,7 @@ fn supply(
     r.submit_stream_selection_ranges(ticket, &bindings).unwrap();
 }
 
-fn pump(r: &mut Renderer, id: ChartId, values: &[(&str, crate::Column<f32>)]) {
+fn pump(r: &mut Renderer, id: ChartId, values: &[(&str, Vec<f32>)]) {
     loop {
         match r.request_stream_selection_ranges(id).unwrap() {
             StreamingSelectionRequest::Ready { ticket, ranges, .. } => {
@@ -227,7 +222,7 @@ fn pump(r: &mut Renderer, id: ChartId, values: &[(&str, crate::Column<f32>)]) {
 fn finish_export(
     r: &mut Renderer,
     operation: crate::StreamingOperation,
-    values: &[(&str, crate::Column<f32>)],
+    values: &[(&str, Vec<f32>)],
 ) -> crate::RasterImage {
     loop {
         match r.request_stream_operation_ranges(operation).unwrap() {
@@ -235,12 +230,7 @@ fn finish_export(
                 let payload: Vec<_> = ranges
                     .iter()
                     .map(|range| {
-                        let data = &values
-                            .iter()
-                            .find(|(id, _)| *id == range.id)
-                            .unwrap()
-                            .1
-                            .data;
+                        let data = &values.iter().find(|(id, _)| *id == range.id).unwrap().1;
                         column(
                             data[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
@@ -912,12 +902,7 @@ fn a_removed_chart_refuses_its_pending_selection_ticket() {
     let payload: Vec<_> = ranges
         .iter()
         .map(|range| {
-            let values = &values
-                .iter()
-                .find(|(id, _)| *id == range.id)
-                .unwrap()
-                .1
-                .data;
+            let values = &values.iter().find(|(id, _)| *id == range.id).unwrap().1;
             column(values[range.offset as usize..(range.offset + range.len) as usize].to_vec())
         })
         .collect();

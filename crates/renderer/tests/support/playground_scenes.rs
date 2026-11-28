@@ -21,7 +21,6 @@ mod grotrian_sets;
 mod nist_csv;
 
 use renderer::config::{Config, append_legend_entry, series_symbol_segments};
-use renderer::data::Column;
 use renderer::data_config::{
     BarOrientation, BoxSeries, CategoryBarSeries, ContourConfig, ContourLabelConfig,
     DataBarStyleConfig, DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType,
@@ -541,7 +540,7 @@ fn upload(r: &mut Renderer, id: &str, data: Vec<f64>) -> Result<(), FiggyError> 
     if r.handle_for(id).is_ok() {
         return Ok(());
     }
-    r.add_column(id, &Column { data }).map(|_| ())
+    r.add_column(id, &data).map(|_| ())
 }
 
 /// Deterministic pseudo-random numbers in [-1, 1] (no rand dependency).
@@ -1527,16 +1526,14 @@ fn field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     };
     let ids: Vec<String> = (0..G).map(|c| format!("fld_z{c}")).collect();
     if r.handle_for("fld_x").is_err() {
-        let grid: Vec<Column<f64>> = coords
+        let grid: Vec<Vec<f64>> = coords
             .iter()
             .map(|x| {
                 let data: Vec<f64> = coords.iter().map(|y| z(*x, *y)).collect();
-                Column { data }
+                data
             })
             .collect();
-        let coord = Column {
-            data: coords.clone(),
-        };
+        let coord = coords.clone();
         let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("fld_x", &coord), ("fld_y", &coord)];
         for (id, column) in ids.iter().zip(&grid) {
             batch.push((id.as_str(), column as &dyn ColumnSource));
@@ -1700,7 +1697,7 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             })
     };
     if r.handle_for("vf_x").is_err() {
-        let column = |data: Vec<f64>| Column { data };
+        let column = |data: Vec<f64>| data;
         let mut grids = Vec::new();
         for x in &xs {
             let samples: Vec<(f64, f64)> = ys.iter().map(|y| flow(*x, *y)).collect();
@@ -1869,7 +1866,7 @@ fn streamlines(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         if r.handle_for(id).is_ok() {
             continue;
         }
-        r.add_column(id, &Column { data })?;
+        r.add_column(id, &data)?;
     }
     let field_lines = series(
         "field lines",
@@ -3283,7 +3280,7 @@ fn upload_distribution(
         }
         offsets.push(values.len() as f64);
     }
-    let column = |data: Vec<f64>| Column { data };
+    let column = |data: Vec<f64>| data;
     let columns = stats.map(column);
     let names = ["median", "q1", "q3", "whisker_low", "whisker_high"];
     let fields: [(&str, &dyn ColumnSource); 5] =
@@ -3824,12 +3821,7 @@ fn cylinder_mesh(r: &mut Renderer) -> Result<(), FiggyError> {
     upload(r, "tm_y", ys)?;
     upload(r, "tm_cp", cp)?;
     if r.pool().triangles("tm_tri").is_none() {
-        r.upsert_triangles(
-            "tm_tri",
-            &TriangleSource {
-                indices: &Column { data: tris },
-            },
-        )?;
+        r.upsert_triangles("tm_tri", &TriangleSource { indices: &tris })?;
     }
     Ok(())
 }
@@ -4490,9 +4482,9 @@ fn hexbin(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 counts[best.0 as usize][best.1 as usize] += 1.0;
             }
         }
-        let grid: Vec<Column<f64>> = counts.into_iter().map(|data| Column { data }).collect();
-        let x = Column { data: xs.clone() };
-        let y = Column { data: ys.clone() };
+        let grid: Vec<Vec<f64>> = counts.into_iter().map(|data| data).collect();
+        let x = xs.clone();
+        let y = ys.clone();
         let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("hexbin_x", &x), ("hexbin_y", &y)];
         for (id, column) in ids.iter().zip(&grid) {
             batch.push((id.as_str(), column as &dyn ColumnSource));
@@ -4809,29 +4801,21 @@ fn image(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 [v, v, v]
             }
         };
-        let channel = |k: usize| -> Vec<Column<f64>> {
+        let channel = |k: usize| -> Vec<Vec<f64>> {
             (0..W)
-                .map(|c| Column {
-                    data: (0..H).map(|row| card(c, row)[k]).collect(),
-                })
+                .map(|c| (0..H).map(|row| card(c, row)[k]).collect())
                 .collect()
         };
         let grids = [channel(0), channel(1), channel(2)];
-        let x = Column {
-            data: (0..=W).map(|v| v as f64).collect(),
-        };
-        let y = Column {
-            data: (0..=H).map(|v| v as f64).collect(),
-        };
+        let x: Vec<f64> = (0..=W).map(|v| v as f64).collect();
+        let y: Vec<f64> = (0..=H).map(|v| v as f64).collect();
         // Markers at the centre of each colour bar and along the hue sweep.
-        let mx = Column {
-            data: (0..8).map(|i| (i as f64 + 0.5) * W as f64 / 8.0).collect(),
-        };
-        let my = Column {
-            data: (0..8)
-                .map(|i| H as f64 * (5.0 + (i % 2) as f64) / 6.0 - H as f64 / 12.0)
-                .collect(),
-        };
+        let mx = (0..8)
+            .map(|i| (i as f64 + 0.5) * W as f64 / 8.0)
+            .collect::<Vec<f64>>();
+        let my = (0..8)
+            .map(|i| H as f64 * (5.0 + (i % 2) as f64) / 6.0 - H as f64 / 12.0)
+            .collect::<Vec<f64>>();
         let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![
             ("img_x", &x),
             ("img_y", &y),
@@ -5443,15 +5427,15 @@ fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         };
         let azimuths: Vec<f64> = (0..=AZIMUTHS).map(|a| a as f64 * 2.0).collect();
         let ranges: Vec<f64> = (0..=GATES).map(|g| g as f64 * 2.5).collect();
-        let grid: Vec<Column<f64>> = (0..AZIMUTHS)
-            .map(|a| Column {
-                data: (0..GATES)
+        let grid: Vec<Vec<f64>> = (0..AZIMUTHS)
+            .map(|a| {
+                (0..GATES)
                     .map(|g| dbz(a as f64 * 2.0 + 1.0, g as f64 * 2.5 + 1.25))
-                    .collect(),
+                    .collect()
             })
             .collect();
-        let az = Column { data: azimuths };
-        let range = Column { data: ranges };
+        let az = azimuths;
+        let range = ranges;
         let mut batch: Vec<(&str, &dyn ColumnSource)> =
             vec![("radar_az", &az), ("radar_range", &range)];
         for (id, column) in ids.iter().zip(&grid) {

@@ -25,7 +25,7 @@
 //! The three document types are the readers for documents written before
 //! 0.13.
 
-use crate::boxplot::BoxPlotChart;
+use crate::box_plot::BoxPlotChart;
 use crate::categorical::CategoricalChart;
 use crate::color::Color;
 use crate::config::{
@@ -2350,7 +2350,7 @@ mod tests {
 #[cfg(test)]
 mod box_tests {
     use super::*;
-    use crate::boxplot::{
+    use crate::box_plot::{
         BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget,
     };
     use crate::config::Category;
@@ -3091,7 +3091,7 @@ mod radar_tests {
 #[cfg(test)]
 mod report_tests {
     use super::*;
-    use crate::boxplot::{BoxPlotOverride, BoxPlotTarget};
+    use crate::box_plot::{BoxPlotOverride, BoxPlotTarget};
     use crate::categorical::{CategoryBarOverride, CategoryBarTarget};
     use crate::config::Category;
     use crate::decoration::DecorationOffset;

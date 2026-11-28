@@ -47,8 +47,8 @@ impl Drop for Counting {
     }
 }
 
-fn column(data: Vec<f64>) -> renderer::data::Column<f64> {
-    renderer::data::Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 #[wasm_bindgen_test(async)]

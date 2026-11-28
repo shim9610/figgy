@@ -155,7 +155,7 @@ fn bounded_source_cache_rejects_new_data_aba_and_series_changes() {
                 revision = 2;
                 r.replace_streamed_columns(vec![source("x", 2), source("a", 2)])
                     .unwrap();
-                for v in &mut y.data {
+                for v in &mut y {
                     *v = 1.0 - *v;
                 }
             }
@@ -163,7 +163,7 @@ fn bounded_source_cache_rejects_new_data_aba_and_series_changes() {
                 r.remove_column("a").unwrap();
                 r.register_streamed_columns(vec![source("a", 1)]).unwrap();
                 r.set_chart_series(id, vec![s.clone()]).unwrap();
-                for v in &mut y.data {
+                for v in &mut y {
                     *v = 1.0 - *v;
                 }
             }
@@ -329,20 +329,18 @@ fn bounded_source_cache_resizes_physical_target_and_dpr_preserving_arc_boundarie
         .lock()
         .unwrap();
     let rows = 519;
-    let x = crate::Column {
-        data: (0..rows).map(|i| i as f32 / (rows - 1) as f32).collect(),
-    };
-    let y = crate::Column {
-        data: (0..rows)
-            .map(|i| {
-                if i == 255 {
-                    f32::NAN
-                } else {
-                    0.5 + (i as f32 * 0.031).sin() * 0.37
-                }
-            })
-            .collect(),
-    };
+    let x = (0..rows)
+        .map(|i| i as f32 / (rows - 1) as f32)
+        .collect::<Vec<f32>>();
+    let y = (0..rows)
+        .map(|i| {
+            if i == 255 {
+                f32::NAN
+            } else {
+                0.5 + (i as f32 * 0.031).sin() * 0.37
+            }
+        })
+        .collect::<Vec<f32>>();
     let bindings = [
         crate::StreamSourceBinding {
             id: "x",

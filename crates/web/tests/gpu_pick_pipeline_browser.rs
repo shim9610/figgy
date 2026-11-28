@@ -4,7 +4,6 @@ use renderer::{
     Color, DataRenderType, DataScatterStyleConfig, GpuPickRequest, Renderer, RendererDevice,
     ScatterShape, SeriesConfig, StreamlineSeries,
     config::DrawStyle,
-    data::Column,
     default,
     gpu::{create_instance, request_adapter_async, request_device_async},
     layout::{ChartArea, Rect},
@@ -259,29 +258,19 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
     let point_count = 65_537usize;
     for id in ["browser-direct-x", "browser-direct-y"] {
         renderer
-            .add_column(
-                id,
-                &Column {
-                    data: vec![0.0_f32],
-                },
-            )
+            .add_column(id, &vec![0.0_f32])
             .expect("browser direct-scan column upload failed");
     }
     renderer
         .add_column(
             "browser-pick-x",
-            &Column {
-                data: (0..point_count).map(|index| index as f32).collect(),
-            },
+            &(0..point_count)
+                .map(|index| index as f32)
+                .collect::<Vec<f32>>(),
         )
         .expect("browser pick x-column upload failed");
     renderer
-        .add_column(
-            "browser-pick-y",
-            &Column {
-                data: vec![5.0_f32; point_count],
-            },
-        )
+        .add_column("browser-pick-y", &vec![5.0_f32; point_count])
         .expect("browser pick y-column upload failed");
 
     let scatter = || {

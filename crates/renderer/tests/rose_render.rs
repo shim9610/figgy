@@ -28,7 +28,6 @@ use harness::{
 use test_gpu::shared_device;
 
 use renderer::config::TickVisibility;
-use renderer::data::Column;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode};
 use renderer::layout::{ChartArea, Rect};
 use renderer::polar::PolarOptions;
@@ -58,7 +57,7 @@ fn renderer(columns: &[(&str, &[f64])]) -> Renderer {
     let n = columns[0].1.len();
     r.add_column("pos", &col((0..n).map(|i| i as f64).collect()))
         .unwrap();
-    let values: Vec<Column<f64>> = columns.iter().map(|(_, v)| col(v.to_vec())).collect();
+    let values: Vec<Vec<f64>> = columns.iter().map(|(_, v)| col(v.to_vec())).collect();
     let batch: Vec<(&str, &dyn ColumnSource)> = columns
         .iter()
         .zip(&values)

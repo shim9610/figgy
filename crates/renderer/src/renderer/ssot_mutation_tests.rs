@@ -316,9 +316,7 @@ fn every_annotation_leaf_of_a_loaded_demo_reaches_the_first_frame() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let config = baseline_with_annotations();
     let series = vec![declaration("s", "x", "a")];
-    let demo = |values: [f32; 3]| crate::Column {
-        data: values.to_vec(),
-    };
+    let demo = |values: [f32; 3]| values.to_vec();
     let columns = [
         demo([0.0, 1.0, 2.0]),
         demo([20.0, 50.0, 80.0]),

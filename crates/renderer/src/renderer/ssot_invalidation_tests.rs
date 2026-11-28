@@ -1793,14 +1793,10 @@ fn baseline_with_overlay_x() -> Config {
     c
 }
 
-fn values() -> (crate::Column<f32>, crate::Column<f32>) {
+fn values() -> (Vec<f32>, Vec<f32>) {
     (
-        crate::Column {
-            data: vec![0.05, 0.18, 0.3, 0.45, 0.6, 0.75, 0.9, 1.5],
-        },
-        crate::Column {
-            data: vec![0.2, 0.7, 0.3, 0.8, 0.4, 0.7, 0.2, 0.6],
-        },
+        vec![0.05, 0.18, 0.3, 0.45, 0.6, 0.75, 0.9, 1.5],
+        vec![0.2, 0.7, 0.3, 0.8, 0.4, 0.7, 0.2, 0.6],
     )
 }
 
@@ -1858,8 +1854,8 @@ fn frame_values(
     r: &mut Renderer,
     id: ChartId,
     resident: bool,
-    x: &crate::Column<f32>,
-    y: &crate::Column<f32>,
+    x: &Vec<f32>,
+    y: &Vec<f32>,
     revision: u64,
 ) -> (Vec<u8>, usize) {
     let c = r.chart_config(id).unwrap().clone();
@@ -2673,7 +2669,7 @@ fn polar_heatmap_family() -> EditFamily {
         config,
         series,
         columns: |r| {
-            let column = |v: Vec<f64>| crate::data::Column { data: v };
+            let column = |v: Vec<f64>| v;
             r.add_column("gx", &column(vec![0.0, 90.0, 180.0, 270.0, 360.0]))
                 .unwrap();
             r.add_column("gy", &column(vec![0.0, 1.0, 2.0, 3.0]))
@@ -2728,7 +2724,7 @@ fn tri_mesh_family() -> EditFamily {
         config,
         series,
         columns: |r| {
-            let column = |v: Vec<f64>| crate::data::Column { data: v };
+            let column = |v: Vec<f64>| v;
             r.add_column("mx", &column(vec![0.15, 0.95, 0.95, 0.15, 0.55]))
                 .unwrap();
             r.add_column("my", &column(vec![0.15, 0.15, 0.95, 0.95, 0.55]))
@@ -2740,9 +2736,7 @@ fn tri_mesh_family() -> EditFamily {
             r.upsert_triangles(
                 "tris",
                 &crate::TriangleSource {
-                    indices: &crate::data::Column {
-                        data: vec![0u32, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
-                    },
+                    indices: &vec![0u32, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
                 },
             )
             .unwrap();
@@ -3053,7 +3047,7 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
             .with_auto_scale(false),
     });
     let add_columns = |r: &mut Renderer| {
-        let column = |v: [f32; 8]| crate::Column { data: v.to_vec() };
+        let column = |v: [f32; 8]| v.to_vec();
         for (id, data) in [
             ("zc", [0.3, 0.5, 0.7, 0.4, 0.6, 0.3, 0.5, 0.4]),
             ("zc2", [0.6, 0.3, 0.4, 0.7, 0.3, 0.5, 0.6, 0.7]),

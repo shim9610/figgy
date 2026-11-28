@@ -64,7 +64,7 @@ pub use config::{
     DataSelectionsConfig, LayoutState, MAX_AXIS_BREAK_GAP_PX, MAX_AXIS_BREAKS, PickedDataRef,
     PieceSizing,
 };
-pub use data::{Column, ColumnId};
+pub use data::ColumnId;
 pub use data_config::{
     BarGroups, BoxPlotSeriesLabels, BoxSeries, CategoryBarSeries, CategoryBarSeriesLabels,
     DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
@@ -98,8 +98,25 @@ pub use radial::{
     RadialLabels, RadialOutline, RadialSlice, RadialSplit, RadialStyle, RadialTarget,
 };
 
-pub mod boxplot;
-pub use boxplot::BoxPlotChart;
+pub mod box_plot;
+pub use box_plot::BoxPlotChart;
+/// The module's former name, kept for one release (#496).
+#[doc(hidden)]
+pub mod boxplot {
+    #![allow(deprecated)]
+    #[deprecated(note = "renamed to `box_plot::BoxPlotChart`")]
+    pub type BoxPlotChart = crate::box_plot::BoxPlotChart;
+    #[deprecated(note = "renamed to `box_plot::BoxOutlierShape`")]
+    pub type BoxOutlierShape = crate::box_plot::BoxOutlierShape;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotLabels`")]
+    pub type BoxPlotLabels = crate::box_plot::BoxPlotLabels;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotOverride`")]
+    pub type BoxPlotOverride = crate::box_plot::BoxPlotOverride;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotStyle`")]
+    pub type BoxPlotStyle = crate::box_plot::BoxPlotStyle;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotTarget`")]
+    pub type BoxPlotTarget = crate::box_plot::BoxPlotTarget;
+}
 pub mod energy_levels;
 pub mod feynman;
 /// The series, selection and style types of the legacy chart documents,

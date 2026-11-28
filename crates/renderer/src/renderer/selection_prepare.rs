@@ -618,9 +618,7 @@ mod tests {
             ("y", vec![0.22, 0.5, 0.72]),
             ("index", vec![0.0; 3]),
         ] {
-            renderer
-                .add_column(id, &crate::Column { data: values })
-                .unwrap();
+            renderer.add_column(id, &values).unwrap();
         }
         for kind in 0..3 {
             let mut declaration = declaration();

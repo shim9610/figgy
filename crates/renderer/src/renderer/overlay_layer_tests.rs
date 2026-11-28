@@ -15,11 +15,11 @@ const PANEL: Rect = Rect {
     height: 240,
 };
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
-fn columns() -> [(&'static str, crate::Column<f32>); 4] {
+fn columns() -> [(&'static str, Vec<f32>); 4] {
     [
         ("x", column(vec![0.1, 0.3, 0.5, 0.7, 0.9])),
         ("a", column(vec![0.2, 0.6, 0.3, 0.8, 0.4])),

@@ -5,8 +5,8 @@
 //! a colormap is a *continuous* ramp sampled at a normalized position, and
 //! wrapping it would be meaningless. They sit side by side rather than merged.
 //!
-//! Everything that turns a z value into a colour goes through [`sample`] or the
-//! [`lut`] it builds: the CPU colourbar strip, the GPU lookup texture, and
+//! Everything that turns a z value into a colour goes through [`ColorMap::sample`] or the
+//! [`ColorMap::lut`] it builds: the CPU colourbar strip, the GPU lookup texture, and
 //! whatever picks per-level contour colours. One ramp definition, so a heatmap
 //! cell and the colourbar tick beside it cannot disagree about what a value
 //! looks like.
@@ -51,7 +51,7 @@ pub enum ColorMap {
     RdBu,
     /// Host-supplied stops, sampled in order at evenly spaced positions.
     ///
-    /// Fewer than two stops cannot define a ramp: [`sample`] and [`lut`] fall
+    /// Fewer than two stops cannot define a ramp: [`ColorMap::sample`] and [`ColorMap::lut`] fall
     /// back to fully transparent rather than inventing an endpoint, so a
     /// malformed custom map draws nothing instead of drawing a lie.
     Custom { stops: Vec<Color> },
@@ -128,7 +128,34 @@ impl ColorMap {
     /// colourbar's `nan_color` instead of being pushed through here, because
     /// "missing" and "smallest" are different facts.
     pub fn sample(&self, t: f32) -> Color {
-        sample(self, t)
+        let stops = self.stops();
+        match stops.len() {
+            // A ramp needs two ends. Rather than invent one, draw nothing: a
+            // malformed `Custom` map is visibly absent instead of quietly wrong.
+            0 => Color::new(0.0, 0.0, 0.0, 0.0),
+            1 => stops[0],
+            n => {
+                // NaN fails both comparisons, so clamp explicitly to the low end.
+                let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+                let scaled = t * (n - 1) as f32;
+                // The last segment owns t = 1: clamping the index there leaves the
+                // fraction measured against *that* segment's start, so the ramp
+                // reaches `stops[n - 1]` exactly instead of stopping one stop short.
+                let index = (scaled.floor() as usize).min(n - 2);
+                let frac = scaled - index as f32;
+                // A stop landed on exactly is returned as itself. `Color::lerp` is
+                // `a + (b - a) * t`, which at t = 1 lands an ulp off `b` — small,
+                // but it would put a colour at the colourbar's end that its axis
+                // label does not name, which is what this function must not do.
+                if frac <= 0.0 {
+                    stops[index]
+                } else if frac >= 1.0 {
+                    stops[index + 1]
+                } else {
+                    stops[index].lerp(stops[index + 1], frac)
+                }
+            }
+        }
     }
 
     /// The ramp baked to `LUT_LEN` entries.
@@ -138,52 +165,13 @@ impl ColorMap {
     /// colourbar strip and `field_columnar.wgsl` both evaluate
     /// [`Self::sample`] over the same stops, which is what makes their colours
     /// agree exactly instead of within a quantization step.
+    ///
+    /// A fixed array, not a `Vec`: baking the ramp is not allowed to
+    /// allocate. The caller decides where the 4 KiB lives.
     pub fn lut(&self) -> [Color; LUT_LEN] {
-        lut(self)
+        let last = (LUT_LEN - 1) as f32;
+        core::array::from_fn(|i| self.sample(i as f32 / last))
     }
-}
-
-/// Colour at normalized position `t` — see [`ColorMap::sample`].
-pub fn sample(map: &ColorMap, t: f32) -> Color {
-    let stops = map.stops();
-    match stops.len() {
-        // A ramp needs two ends. Rather than invent one, draw nothing: a
-        // malformed `Custom` map is visibly absent instead of quietly wrong.
-        0 => Color::new(0.0, 0.0, 0.0, 0.0),
-        1 => stops[0],
-        n => {
-            // NaN fails both comparisons, so clamp explicitly to the low end.
-            let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
-            let scaled = t * (n - 1) as f32;
-            // The last segment owns t = 1: clamping the index there leaves the
-            // fraction measured against *that* segment's start, so the ramp
-            // reaches `stops[n - 1]` exactly instead of stopping one stop short.
-            let index = (scaled.floor() as usize).min(n - 2);
-            let frac = scaled - index as f32;
-            // A stop landed on exactly is returned as itself. `Color::lerp` is
-            // `a + (b - a) * t`, which at t = 1 lands an ulp off `b` — small,
-            // but it would put a colour at the colourbar's end that its axis
-            // label does not name, which is what this function must not do.
-            if frac <= 0.0 {
-                stops[index]
-            } else if frac >= 1.0 {
-                stops[index + 1]
-            } else {
-                stops[index].lerp(stops[index + 1], frac)
-            }
-        }
-    }
-}
-
-/// The ramp baked to `LUT_LEN` entries — see [`ColorMap::lut`].
-///
-/// A fixed array, not a `Vec`: baking the ramp is not allowed to allocate. The
-/// caller decides where the 4 KiB lives — straight into a `write_texture` for
-/// the GPU path, or a local for the colourbar strip — and neither one needs a
-/// heap block whose size was known at compile time.
-pub fn lut(map: &ColorMap) -> [Color; LUT_LEN] {
-    let last = (LUT_LEN - 1) as f32;
-    core::array::from_fn(|i| sample(map, i as f32 / last))
 }
 
 #[cfg(test)]

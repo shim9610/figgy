@@ -12,12 +12,8 @@ use super::{surface_status, unpresentable_surface};
 
 /// A 400x300 chart over x 0..10, y 0..100, with markers at x 2 and 8.
 fn two_marker_chart(r: &mut Renderer) -> ChartId {
-    let x = crate::Column {
-        data: vec![2.0f64, 8.0],
-    };
-    let y = crate::Column {
-        data: vec![50.0f64, 50.0],
-    };
+    let x = vec![2.0f64, 8.0];
+    let y = vec![50.0f64, 50.0];
     r.add_column("x", &x).unwrap();
     r.add_column("y", &y).unwrap();
     let mut config = crate::default::default_config();

@@ -18,7 +18,6 @@ mod test_gpu;
 use harness::{col as col_f64, pixel, probe_dir, try_renderer};
 
 use renderer::config::AxisScale;
-use renderer::data::Column;
 use renderer::data_config::{
     ContourConfig, ContourLabelAnchor, ContourLabelConfig, DataLineStyleConfig, FieldFillConfig,
     FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
@@ -873,7 +872,7 @@ fn a_dense_grid_draws_an_unbroken_isoline() {
     const N: usize = 120;
     let coords: Vec<f64> = (0..N).map(|i| 2.0 * i as f64 / (N - 1) as f64).collect();
     let coord_col = col_f64(coords.clone());
-    let columns: Vec<Column<f64>> = coords
+    let columns: Vec<Vec<f64>> = coords
         .iter()
         .map(|x| col_f64(coords.iter().map(|y| x + y).collect()))
         .collect();
@@ -936,7 +935,7 @@ fn a_saddle_needs_no_tie_break() {
         return;
     };
     let coords = vec![0.0, 0.5, 1.0, 1.5, 2.0];
-    let columns: Vec<Column<f64>> = coords
+    let columns: Vec<Vec<f64>> = coords
         .iter()
         .map(|x| {
             col_f64(
@@ -1021,7 +1020,7 @@ fn hyperbola_fixture(renderer: &mut Renderer) -> Vec<String> {
     const N: usize = 65;
     let coords: Vec<f64> = (0..N).map(|i| 2.0 * i as f64 / (N - 1) as f64).collect();
     let coord_col = col_f64(coords.clone());
-    let columns: Vec<Column<f64>> = coords
+    let columns: Vec<Vec<f64>> = coords
         .iter()
         .map(|x| col_f64(coords.iter().map(|y| x * y).collect()))
         .collect();
@@ -1647,7 +1646,7 @@ fn fine_plane_fixture(renderer: &mut Renderer) -> Vec<String> {
     const N: usize = 9;
     let coords: Vec<f64> = (0..N).map(|i| i as f64 * 0.25).collect();
     let coord_col = col_f64(coords.clone());
-    let columns: Vec<Column<f64>> = coords
+    let columns: Vec<Vec<f64>> = coords
         .iter()
         .map(|x| col_f64(coords.iter().map(|y| x + y).collect()))
         .collect();
@@ -2202,7 +2201,7 @@ fn the_demo_field_panel_uploads_once_and_draws_fill_contours_and_labels() {
         let (dx, dy) = (x - 0.5, y - 0.5);
         (-(dx * dx + dy * dy) / SPREAD).exp()
     };
-    let grid: Vec<Column<f64>> = coords
+    let grid: Vec<Vec<f64>> = coords
         .iter()
         .map(|x| col_f64(coords.iter().map(|y| bump(*x, *y)).collect()))
         .collect();
