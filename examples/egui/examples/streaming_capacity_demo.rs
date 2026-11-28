@@ -484,9 +484,14 @@ impl DemoState {
         // Refit the margins to the labels at the new size.
         self.chart.fit_layout();
         self.renderer
-            .set_chart_config(self.chart_id, self.chart.config().clone())?;
-        self.renderer
-            .refresh_axis(&mut self.view, &self.chart, panel_rect, renderer::AxisRefresh::new())?;
+            .chart_mut(self.chart_id)?
+            .set_config(self.chart.config().clone())?;
+        self.renderer.refresh_axis(
+            &mut self.view,
+            &self.chart,
+            panel_rect,
+            renderer::AxisRefresh::new(),
+        )?;
         self.surface_size = surface_size;
         if let Some(request) = restart {
             self.pending_start = Some(request);
@@ -663,7 +668,11 @@ impl DemoApp {
             .marker(ScatterShape::SquareFilled, 1.0)
             .color(renderer::Color::new(0.15, 0.65, 1.0, 0.35));
         let chart_id = renderer.register_chart(chart.config().clone(), vec![series])?;
-        let view = renderer.create_chart_view(&chart, chart.config().chart_area.0, renderer::ViewOptions::new())?;
+        let view = renderer.create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )?;
         render_state
             .renderer
             .write()

@@ -696,7 +696,7 @@ pub(super) fn matrix_extent(
 }
 
 impl Renderer {
-    pub fn begin_fit_commit(&self, id: ChartId) -> Result<FitCommitToken> {
+    pub(crate) fn begin_fit_commit(&self, id: ChartId) -> Result<FitCommitToken> {
         let state = self
             .chart_states
             .get(&id)
@@ -1045,7 +1045,7 @@ pub(super) struct AutoFitSeries {
     pub(super) extent: AutoFitSeriesExtent,
 }
 
-/// A whole-chart auto-fit in flight. [`Renderer::begin_auto_fit_all`] takes
+/// A whole-chart auto-fit in flight. [`ChartRef::begin_auto_fit_all`] takes
 /// it; [`Self::resolve`] waits for its reductions without borrowing the
 /// renderer; [`Renderer::commit_auto_fit_all`] applies it, unless the chart
 /// changed in between.
@@ -1208,7 +1208,11 @@ impl Renderer {
     /// `EngineNotReady` while missing): await
     /// [`Self::ensure_errorbar_extent_engine`] first.
     /// A streamed source is refused with `ColumnNotResident`.
-    pub fn begin_auto_fit_all(&self, id: ChartId, padding: f64) -> crate::Result<AutoFitAllTicket> {
+    pub(crate) fn begin_auto_fit_all(
+        &self,
+        id: ChartId,
+        padding: f64,
+    ) -> crate::Result<AutoFitAllTicket> {
         let result = self.begin_auto_fit_all_unreported(id, padding);
         self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
@@ -1560,10 +1564,10 @@ impl Renderer {
     /// categorical axis are left as they are, a Feynman diagram fits its
     /// vertices and an energy-level series moves no axis (its host chose
     /// the energy range; [`Self::fit_config`] and
-    /// [`Self::begin_auto_fit_all`] fit it to the levels it draws, #500).
+    /// [`ChartRef::begin_auto_fit_all`] fit it to the levels it draws, #500).
     /// Error bar ends,
     /// heatmap cell half-widths and arrow tips are not in the column
-    /// statistics; [`Self::begin_auto_fit_all`] measures a registered
+    /// statistics; [`ChartRef::begin_auto_fit_all`] measures a registered
     /// chart's drawn extents instead. For another padding, or one layer,
     /// call `auto_fit_layer_union` with [`Self::pool`].
     ///
@@ -2806,7 +2810,7 @@ impl Renderer {
     /// submitted here and its exits are written by the frame that finds it
     /// complete ([`Self::service_link_exit_fits`]), which commits them the
     /// same way. A chart without links without an exit is left as it is.
-    pub fn fit_chart_link_exits(&mut self, id: ChartId) -> Result<()> {
+    pub(crate) fn fit_chart_link_exits(&mut self, id: ChartId) -> Result<()> {
         let result = self.fit_chart_link_exits_unreported(id);
         self.reported(result)
     }
@@ -3238,7 +3242,7 @@ impl Renderer {
     /// submitted here and the ray is written by the frame that finds it
     /// complete ([`Self::service_radial_label_fits`]), which commits it the
     /// same way. A chart with nothing to choose is left as it is.
-    pub fn fit_chart_radial_labels(&mut self, id: ChartId) -> Result<()> {
+    pub(crate) fn fit_chart_radial_labels(&mut self, id: ChartId) -> Result<()> {
         let result = self.fit_chart_radial_labels_unreported(id);
         self.reported(result)
     }

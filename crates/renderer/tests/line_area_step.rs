@@ -838,7 +838,7 @@ fn streamed_series_reject_fill_and_step_interpolation() {
             }
             other => panic!("{name}: expected rejection, got {:?}", other.map(|_| ())),
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
     // A plain streamed line is still accepted.
     let id = r
@@ -1471,7 +1471,9 @@ fn offset_lines_report_unshifted_values() {
         let request = renderer::GpuPickRequest::new([x, y], chart.config().chart_area.0, 1.0, 2.0);
         let hit = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1490,7 +1492,9 @@ fn offset_lines_report_unshifted_values() {
         ]);
         let low = test_gpu::block_on(
             r.shown(id, &unshifted)
-                .pick_chart(id, unshifted)
+                .chart_mut(id)
+                .unwrap()
+                .pick(unshifted)
                 .unwrap()
                 .resolve(),
         )
@@ -1570,7 +1574,9 @@ fn forty_offset_members_draw_and_pick() {
         );
         let hit = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )

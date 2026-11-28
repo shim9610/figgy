@@ -85,9 +85,13 @@ fn registered(r: &mut Renderer) -> ChartId {
 fn a_pick_on_a_lost_device_reports_device_lost() {
     let mut r = renderer_on(harness::fresh_gpu());
     let id = registered(&mut r);
-    let pending = r.pick_chart(id, centre_request()).unwrap();
-    let pending_resolve = r.pick_chart(id, centre_request()).unwrap();
-    let pending_data = r.pick_chart_data(id, centre_request()).unwrap();
+    let pending = r.chart_mut(id).unwrap().pick(centre_request()).unwrap();
+    let pending_resolve = r.chart_mut(id).unwrap().pick(centre_request()).unwrap();
+    let pending_data = r
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(centre_request())
+        .unwrap();
     r.device().destroy();
     let _ = r.device().poll(wgpu::PollType::Poll);
 
@@ -108,13 +112,17 @@ fn a_pick_on_a_lost_device_reports_device_lost() {
     let resolved = pending_resolve.resolve_blocking().map(|_| ());
     assert!(done_or_lost(&resolved), "resolve_blocking: {resolved:?}");
     // A renderer call reports the loss as every other call does.
-    let picked = r.pick_chart(id, centre_request());
+    let picked = r
+        .chart_mut(id)
+        .and_then(|mut chart| chart.pick(centre_request()));
     assert!(
         matches!(picked, Err(FiggyError::DeviceLost { .. })),
         "pick_chart: {:?}",
         picked.err()
     );
-    let data = r.pick_chart_data(id, centre_request());
+    let data = r
+        .chart_mut(id)
+        .and_then(|mut chart| chart.pick_data(centre_request()));
     assert!(
         matches!(data, Err(FiggyError::DeviceLost { .. })),
         "pick_chart_data: {:?}",

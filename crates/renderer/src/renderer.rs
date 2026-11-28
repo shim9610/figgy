@@ -59,8 +59,12 @@ mod monotonic;
 pub(crate) use monotonic::MonotonicPickRows;
 use monotonic::{Lender, Placement, lend_none};
 pub use monotonic::{MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed};
+mod chart_handle;
+pub use chart_handle::{ChartMut, ChartRef, DisplayHold};
 mod monotonic_chart;
-pub use monotonic_chart::{MonotonicChart, MonotonicChartDrawItem, MonotonicChartId};
+pub use monotonic_chart::{
+    MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef,
+};
 mod selection_prepare;
 mod surface_pick;
 

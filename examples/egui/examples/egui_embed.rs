@@ -259,7 +259,9 @@ fn build_sine_panel(renderer: &mut Renderer, rect: Rect) -> PanelEntry {
     chart.auto_fit_y(&renderer, "sine_y", 0.10).unwrap();
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect, renderer::ViewOptions::new()).unwrap();
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     panel_entry(renderer, chart, view, series)
 }
 
@@ -299,7 +301,9 @@ fn build_rc_panel(renderer: &mut Renderer, rect: Rect) -> PanelEntry {
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect, renderer::ViewOptions::new()).unwrap();
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     panel_entry(renderer, chart, view, series)
 }
 
@@ -334,7 +338,9 @@ fn build_xs_panel(renderer: &mut Renderer, rect: Rect) -> PanelEntry {
     chart.auto_fit_y(&renderer, "xs_sigma", 0.10).unwrap();
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect, renderer::ViewOptions::new()).unwrap();
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     panel_entry(renderer, chart, view, series)
 }
 
@@ -347,7 +353,11 @@ fn panel_entry(
 ) -> PanelEntry {
     let styles = series
         .iter()
-        .map(|cfg| renderer.create_style_for_series(cfg, renderer::StyleOptions::new()).unwrap())
+        .map(|cfg| {
+            renderer
+                .create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     PanelEntry {
         chart,

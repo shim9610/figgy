@@ -187,13 +187,14 @@ fn dropping_load_demo_preserves_public_pool_chart_and_gpu_bytes() {
     let bytes = ["survivor", "demo_x", "demo_sin", "demo_t", "demo_rc"]
         .map(|id| read_column(&renderer, &device, &queue, id));
     let visual = renderer.visual_revision();
-    let stamp = renderer.chart_render_stamp(chart).unwrap();
+    let stamp = renderer.chart(chart).unwrap().render_stamp();
     let columns = demo_columns();
 
     {
         let pending = renderer
-            .begin_replace_chart_columns(
-                chart,
+            .chart_mut(chart)
+            .unwrap()
+            .begin_replace_columns(
                 [
                     (DEMO_IDS[0], &columns[0] as &dyn ColumnSource),
                     (DEMO_IDS[1], &columns[1] as &dyn ColumnSource),
@@ -210,10 +211,10 @@ fn dropping_load_demo_preserves_public_pool_chart_and_gpu_bytes() {
     assert_eq!(renderer.pool().used_bytes(), used);
     assert_eq!(renderer.pool().free_bytes(), free);
     assert_eq!(buffer_identity(renderer.pool().buffer()), buffer);
-    assert_eq!(renderer.chart_config(chart).unwrap(), &initial_config);
-    assert_eq!(renderer.chart_series(chart).unwrap(), initial_series);
+    assert_eq!(renderer.chart(chart).unwrap().config(), &initial_config);
+    assert_eq!(renderer.chart(chart).unwrap().series(), initial_series);
     assert_eq!(renderer.visual_revision(), visual);
-    assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+    assert_eq!(renderer.chart(chart).unwrap().render_stamp(), stamp);
     for (index, id) in ["survivor", "demo_x", "demo_sin", "demo_t", "demo_rc"]
         .iter()
         .enumerate()
@@ -239,8 +240,9 @@ fn all_new_demo_columns_publish_in_one_complete_state() {
     let columns = demo_columns();
 
     renderer
-        .begin_replace_chart_columns(
-            chart,
+        .chart_mut(chart)
+        .unwrap()
+        .begin_replace_columns(
             [
                 (DEMO_IDS[0], &columns[0] as &dyn ColumnSource),
                 (DEMO_IDS[1], &columns[1] as &dyn ColumnSource),
@@ -253,7 +255,7 @@ fn all_new_demo_columns_publish_in_one_complete_state() {
         .commit();
 
     assert_eq!(renderer.pool().generation(), generation + 1);
-    assert_eq!(renderer.chart_series(chart).unwrap(), final_series());
+    assert_eq!(renderer.chart(chart).unwrap().series(), final_series());
     assert!(DEMO_IDS.iter().all(|id| renderer.pool().slot(id).is_some()));
     assert!(!renderer.has_pending_maintenance());
 }
@@ -280,8 +282,9 @@ fn commit_from_fragmented_existing_backup_is_complete_and_repeatable() {
     let columns = demo_columns();
 
     renderer
-        .begin_replace_chart_columns(
-            chart,
+        .chart_mut(chart)
+        .unwrap()
+        .begin_replace_columns(
             [
                 (DEMO_IDS[0], &columns[0] as &dyn ColumnSource),
                 (DEMO_IDS[1], &columns[1] as &dyn ColumnSource),
@@ -293,8 +296,8 @@ fn commit_from_fragmented_existing_backup_is_complete_and_repeatable() {
         .unwrap()
         .commit();
     assert_eq!(renderer.pool().generation(), generation + 1);
-    assert_eq!(renderer.chart_series(chart).unwrap(), final_series());
-    let config = renderer.chart_config(chart).unwrap().clone();
+    assert_eq!(renderer.chart(chart).unwrap().series(), final_series());
+    let config = renderer.chart(chart).unwrap().config().clone();
     assert_eq!((config.bottom_x.min, config.bottom_x.max), (-0.04, 2.04));
     assert_eq!((config.left_y.min, config.left_y.max), (14.0, 86.0));
     assert_eq!(
@@ -306,12 +309,13 @@ fn commit_from_fragmented_existing_backup_is_complete_and_repeatable() {
     }
     assert!(!renderer.has_pending_maintenance());
 
-    let first_stamp = renderer.chart_render_stamp(chart).unwrap();
-    let first_config = renderer.chart_config(chart).unwrap().clone();
-    let first_series = renderer.chart_series(chart).unwrap().to_vec();
+    let first_stamp = renderer.chart(chart).unwrap().render_stamp();
+    let first_config = renderer.chart(chart).unwrap().config().clone();
+    let first_series = renderer.chart(chart).unwrap().series().to_vec();
     renderer
-        .begin_replace_chart_columns(
-            chart,
+        .chart_mut(chart)
+        .unwrap()
+        .begin_replace_columns(
             [
                 (DEMO_IDS[0], &columns[0] as &dyn ColumnSource),
                 (DEMO_IDS[1], &columns[1] as &dyn ColumnSource),
@@ -322,9 +326,9 @@ fn commit_from_fragmented_existing_backup_is_complete_and_repeatable() {
         )
         .unwrap()
         .commit();
-    assert_eq!(renderer.chart_config(chart).unwrap(), &first_config);
-    assert_eq!(renderer.chart_series(chart).unwrap(), first_series);
-    assert_ne!(renderer.chart_render_stamp(chart).unwrap(), first_stamp);
+    assert_eq!(renderer.chart(chart).unwrap().config(), &first_config);
+    assert_eq!(renderer.chart(chart).unwrap().series(), first_series);
+    assert_ne!(renderer.chart(chart).unwrap().render_stamp(), first_stamp);
 }
 
 struct PanickingSource;
@@ -354,7 +358,7 @@ fn staging_failure_at_each_demo_column_leaves_external_state_unchanged() {
             .unwrap();
         let generation = renderer.pool().generation();
         let visual = renderer.visual_revision();
-        let stamp = renderer.chart_render_stamp(chart).unwrap();
+        let stamp = renderer.chart(chart).unwrap().render_stamp();
         let sources: [&dyn ColumnSource; 4] = std::array::from_fn(|index| {
             let source: &dyn ColumnSource = if index == failed_index {
                 &panicking
@@ -365,22 +369,23 @@ fn staging_failure_at_each_demo_column_leaves_external_state_unchanged() {
         });
 
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = renderer.begin_replace_chart_columns(
-                chart,
-                [
-                    (DEMO_IDS[0], sources[0] as &dyn ColumnSource),
-                    (DEMO_IDS[1], sources[1] as &dyn ColumnSource),
-                    (DEMO_IDS[2], sources[2] as &dyn ColumnSource),
-                    (DEMO_IDS[3], sources[3] as &dyn ColumnSource),
-                ],
-                |_| Ok((renderer::default::default_config(), Vec::new())),
-            );
+            let _ = renderer.chart_mut(chart).and_then(|chart| {
+                chart.begin_replace_columns(
+                    [
+                        (DEMO_IDS[0], sources[0] as &dyn ColumnSource),
+                        (DEMO_IDS[1], sources[1] as &dyn ColumnSource),
+                        (DEMO_IDS[2], sources[2] as &dyn ColumnSource),
+                        (DEMO_IDS[3], sources[3] as &dyn ColumnSource),
+                    ],
+                    |_| Ok((renderer::default::default_config(), Vec::new())),
+                )
+            });
         }));
         assert!(result.is_err());
         assert_eq!(renderer.pool().generation(), generation);
         assert_eq!(renderer.pool().used_bytes(), 0);
         assert_eq!(renderer.visual_revision(), visual);
-        assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+        assert_eq!(renderer.chart(chart).unwrap().render_stamp(), stamp);
         assert!(DEMO_IDS.iter().all(|id| renderer.pool().slot(id).is_none()));
     }
 }
@@ -396,28 +401,29 @@ fn invalid_final_chart_state_aborts_after_candidate_preparation() {
         .unwrap();
     let generation = renderer.pool().generation();
     let visual = renderer.visual_revision();
-    let stamp = renderer.chart_render_stamp(chart).unwrap();
+    let stamp = renderer.chart(chart).unwrap().render_stamp();
     let columns = demo_columns();
 
     assert!(matches!(
-        renderer.begin_replace_chart_columns(
-            chart,
-            [
-                (DEMO_IDS[0], &columns[0] as &dyn ColumnSource),
-                (DEMO_IDS[1], &columns[1] as &dyn ColumnSource),
-                (DEMO_IDS[2], &columns[2] as &dyn ColumnSource),
-                (DEMO_IDS[3], &columns[3] as &dyn ColumnSource)
-            ],
-            |_| {
-                let mut invalid = renderer::default::default_config();
-                invalid.chart_area.0.width = 0;
-                Ok((invalid, final_series()))
-            }
-        ),
+        renderer
+            .chart_mut(chart)
+            .and_then(|chart| chart.begin_replace_columns(
+                [
+                    (DEMO_IDS[0], &columns[0] as &dyn ColumnSource),
+                    (DEMO_IDS[1], &columns[1] as &dyn ColumnSource),
+                    (DEMO_IDS[2], &columns[2] as &dyn ColumnSource),
+                    (DEMO_IDS[3], &columns[3] as &dyn ColumnSource)
+                ],
+                |_| {
+                    let mut invalid = renderer::default::default_config();
+                    invalid.chart_area.0.width = 0;
+                    Ok((invalid, final_series()))
+                }
+            )),
         Err(FiggyError::InvalidChartArea { width: 0, .. })
     ));
     assert_eq!(renderer.pool().generation(), generation);
     assert_eq!(renderer.pool().used_bytes(), 0);
     assert_eq!(renderer.visual_revision(), visual);
-    assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+    assert_eq!(renderer.chart(chart).unwrap().render_stamp(), stamp);
 }

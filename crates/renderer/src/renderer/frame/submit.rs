@@ -275,7 +275,7 @@ impl Renderer {
     ///
     /// Each stale view's raster is redrawn first, as for [`Self::prepare`],
     /// from the stored chart, its display placement and its selection
-    /// ([`Self::set_chart_selection`]). Mutating or removing a captured chart
+    /// ([`ChartMut::set_selection`]). Mutating or removing a captured chart
     /// makes its token stale. Changes to unrelated charts do not invalidate
     /// the captured chart stamps.
     pub fn prepare_registered(

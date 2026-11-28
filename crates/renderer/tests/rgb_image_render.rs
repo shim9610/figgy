@@ -591,7 +591,16 @@ fn the_pick_answers_the_cell_and_the_selection_steps_the_grid() {
         .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let mut pick = |at: (f64, f64)| {
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        cell(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for c in 0..COLS {
         for row in 0..ROWS {
@@ -845,7 +854,7 @@ fn registration_names_what_an_image_cannot_read() {
             other.map(|_| ())
         ),
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     // No colourbar is needed: the chart has none and the image registers
     // and exports, where a heatmap over the same grid asks for one.
     let heatmap = SeriesConfig {
@@ -869,7 +878,7 @@ fn registration_names_what_an_image_cannot_read() {
     let id = r
         .register_chart(chart.config().clone(), vec![flat("img", &ids)])
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     r.export_rgba(
         renderer::ExportSource::chart(&chart, &[flat("img", &ids)]),
         renderer::ExportOptions::panel(1.0),
@@ -961,8 +970,16 @@ fn a_two_thousand_square_image_draws_and_picks() {
         .unwrap();
     let started = std::time::Instant::now();
     let at = data_to_px(&chart, c as f64, row as f64, 1.0);
-    let picked =
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap());
+    let picked = cell(
+        test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request(at))
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap(),
+    );
     eprintln!("picked in {:?}", started.elapsed());
     // The pixel covers several cells at this size; the pick answers one of
     // the cells under it.

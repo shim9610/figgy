@@ -29,7 +29,7 @@ use super::*;
 /// A mask is keyed by its chart and panel, not by the view the chart is
 /// drawn into: a chart shown in several views at once has the mask of its
 /// most recent on-screen prepare. It goes with its chart
-/// ([`Renderer::remove_chart`]) or a panel the chart no longer draws as; a
+/// ([`ChartMut::remove`]) or a panel the chart no longer draws as; a
 /// live chart's mask is in use, so
 /// [`Renderer::release_unused_pool_memory`] keeps it.
 pub(in crate::renderer) struct InkMask {

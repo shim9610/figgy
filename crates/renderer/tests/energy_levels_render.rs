@@ -259,7 +259,7 @@ fn a_registered_categorical_subplot_beside_a_numeric_root_draws_its_levels() {
             assert!(near(&img, left, s, is_red), "{scale}x level at ({x}, {y})");
         }
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 #[test]
@@ -422,8 +422,15 @@ fn pick(
         scale,
         4.0 * scale,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     hit
 }
 
@@ -571,7 +578,10 @@ fn an_ssot_edit_of_the_series_redraws_it() {
         // Move the lowest level from 20 to 70: the raster follows the SSOT.
         let mut moved = records();
         moved.levels[0].energy = 70.0;
-        r.set_chart_series(id, vec![series("he", moved)]).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("he", moved)])
+            .unwrap();
         let after = r
             .export_rgba(
                 renderer::ExportSource::Registered(id),
@@ -590,7 +600,10 @@ fn an_ssot_edit_of_the_series_redraws_it() {
         // A style edit too.
         let mut blue = records();
         blue.style.level.color = BLUE;
-        r.set_chart_series(id, vec![series("he", blue)]).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("he", blue)])
+            .unwrap();
         let recolored = r
             .export_rgba(
                 renderer::ExportSource::Registered(id),
@@ -604,7 +617,9 @@ fn an_ssot_edit_of_the_series_redraws_it() {
             3,
             is_blue
         ));
-        r.set_chart_series(id, vec![series("he", records())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("he", records())])
             .unwrap();
     }
 }
@@ -1531,7 +1546,15 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
             scale,
             4.0 * scale,
         );
-        match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+        match test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
+        {
             Some(renderer::PickedData::HistogramBin {
                 series_id,
                 bin_index,
@@ -1588,7 +1611,7 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
         stepped.picked_data.as_ref().unwrap().refs[0],
         PickedDataRef::HistogramBin { bin_index: 2, .. }
     ));
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     let json = serde_json::to_string(chart.config()).unwrap();
     let back: renderer::config::Config = serde_json::from_str(&json).unwrap();
     assert_eq!(&back, chart.config());
@@ -1640,7 +1663,7 @@ fn a_moved_frame_redraws_the_inset_where_it_now_is() {
         );
         let mut moved = chart.config().clone();
         moved.set_subplot_area(0, ChartArea(after)).unwrap();
-        r.set_chart_config(id, moved).unwrap();
+        r.chart_mut(id).unwrap().set_config(moved).unwrap();
         let second = r
             .export_rgba(
                 renderer::ExportSource::Registered(id),
@@ -1658,7 +1681,10 @@ fn a_moved_frame_redraws_the_inset_where_it_now_is() {
             !is_cream(pixel(&second, x, y)),
             "{scale}x and leaves its first place"
         );
-        r.set_chart_config(id, chart.config().clone()).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_config(chart.config().clone())
+            .unwrap();
     }
 }
 
@@ -1676,13 +1702,16 @@ fn a_held_display_keeps_its_scale_and_origin_while_a_frame_grows_the_document() 
         )
         .unwrap();
     let surface = (WIDTH * 2, HEIGHT * 2);
-    r.set_chart_display(id, Some(surface)).unwrap();
+    r.chart_mut(id).unwrap().set_display(Some(surface)).unwrap();
     let (origin, scale) = {
-        let (placed, _, scale) = r.chart_display_config(id).unwrap();
+        let (placed, _, scale) = r.chart(id).unwrap().display_config();
         (placed.chart_area.0, scale)
     };
     assert_eq!(scale, 2.0);
-    r.hold_chart_display(id, true).unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .hold_display(renderer::DisplayHold::Held)
+        .unwrap();
     let far = Rect {
         x: WIDTH + 20,
         y: 30,
@@ -1691,9 +1720,9 @@ fn a_held_display_keeps_its_scale_and_origin_while_a_frame_grows_the_document() 
     };
     let mut moved = chart.config().clone();
     moved.set_subplot_area(0, ChartArea(far)).unwrap();
-    r.set_chart_config(id, moved.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_config(moved.clone()).unwrap();
     {
-        let (held, _, held_scale) = r.chart_display_config(id).unwrap();
+        let (held, _, held_scale) = r.chart(id).unwrap().display_config();
         assert_eq!(held_scale, 2.0, "the hold keeps the scale");
         assert_eq!(held.chart_area.0, origin, "and the parent's place");
         assert_eq!(
@@ -1707,8 +1736,11 @@ fn a_held_display_keeps_its_scale_and_origin_while_a_frame_grows_the_document() 
             "the subplot is placed at the held scale from the parent's origin"
         );
     }
-    r.hold_chart_display(id, false).unwrap();
-    let (_, _, fitted) = r.chart_display_config(id).unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .hold_display(renderer::DisplayHold::Released)
+        .unwrap();
+    let (_, _, fitted) = r.chart(id).unwrap().display_config();
     let document = moved.document_area();
     let (expected, _) = renderer::fit_display_panel((document.width, document.height), surface);
     assert_eq!(
@@ -2534,8 +2566,8 @@ fn registration_fits_the_level_slots_once() {
             let id = r
                 .register_chart(chart.config().clone(), scene.series.clone())
                 .expect("register");
-            let config = r.chart_config(id).unwrap().clone();
-            let series = r.chart_series(id).unwrap().to_vec();
+            let config = r.chart(id).unwrap().config().clone();
+            let series = r.chart(id).unwrap().series().to_vec();
             let fitted = slot_fractions(&series);
             for (g, f) in given.iter().zip(&fitted) {
                 assert!(f <= g && *f >= 0.35f32.min(*g), "{name}: {g} -> {f}");
@@ -2556,7 +2588,7 @@ fn registration_fits_the_level_slots_once() {
                 .register_chart_as_given(chart.config().clone(), scene.series.clone())
                 .expect("register as given");
             assert_eq!(
-                slot_fractions(r.chart_series(as_given).unwrap()),
+                slot_fractions(r.chart(as_given).unwrap().series()),
                 given,
                 "{name}: as given"
             );
@@ -2564,7 +2596,7 @@ fn registration_fits_the_level_slots_once() {
             fixed.layout_state = renderer::LayoutState::Fixed;
             let fixed = r.register_chart(fixed, scene.series.clone()).unwrap();
             assert_eq!(
-                slot_fractions(r.chart_series(fixed).unwrap()),
+                slot_fractions(r.chart(fixed).unwrap().series()),
                 given,
                 "{name}: fixed"
             );
@@ -2586,7 +2618,7 @@ fn registration_fits_the_level_slots_once() {
                 }
             }
             for chart in [id, as_given, fixed] {
-                r.remove_chart(chart).unwrap();
+                r.chart_mut(chart).unwrap().remove().unwrap();
             }
         }
     }
@@ -3519,13 +3551,15 @@ fn label_and_note_edits_redraw_what_they_own() {
     let (_, label) = transition_label(&chart, &labelled_records()).unwrap();
     for scale in [1.0f32, 2.0] {
         let before = registered(&mut r, scale);
-        let stamp = r.chart_render_stamp(id).unwrap();
+        let stamp = r.chart(id).unwrap().render_stamp();
         // The labels' unit: the labels follow, the note does not move.
         let mut angstrom = labelled_records();
         angstrom.style.wavelength_labels.as_mut().unwrap().unit = Some("Å".into());
-        r.set_chart_series(id, vec![series("he", angstrom)])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("he", angstrom)])
             .unwrap();
-        let next = r.chart_render_stamp(id).unwrap();
+        let next = r.chart(id).unwrap().render_stamp();
         assert!(
             !next.needs_annotation_raster_since(Some(&stamp)),
             "{scale}x"
@@ -3549,26 +3583,31 @@ fn label_and_note_edits_redraw_what_they_own() {
             .unwrap()
             .format
             .decimals = Some(2);
-        r.set_chart_series(id, vec![series("he", two)]).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("he", two)])
+            .unwrap();
         let wider = registered(&mut r, scale);
         assert_ne!(
             crop(&before, label, scale),
             crop(&wider, label, scale),
             "{scale}x format"
         );
-        r.set_chart_series(id, vec![series("he", labelled_records())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("he", labelled_records())])
             .unwrap();
         assert_eq!(registered(&mut r, scale).rgba, before.rgba, "{scale}x back");
         // The note's text: the annotation layer is drawn again.
-        let stamp = r.chart_render_stamp(id).unwrap();
+        let stamp = r.chart(id).unwrap().render_stamp();
         let mut config = chart.config().clone();
         if let renderer::AnnotationKind::Text { text, .. } =
             &mut config.annotations.items[index].kind
         {
             *text = renderer::text::RichText::plain("λ / Å", ORANGE, 14.0, "");
         }
-        r.set_chart_config(id, config).unwrap();
-        let edited = r.chart_render_stamp(id).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
+        let edited = r.chart(id).unwrap().render_stamp();
         assert!(
             edited.needs_annotation_raster_since(Some(&stamp)),
             "{scale}x"
@@ -3578,7 +3617,10 @@ fn label_and_note_edits_redraw_what_they_own() {
             crop(&registered(&mut r, scale), bounds, scale),
             "{scale}x note text"
         );
-        r.set_chart_config(id, chart.config().clone()).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_config(chart.config().clone())
+            .unwrap();
         assert_eq!(registered(&mut r, scale).rgba, before.rgba, "{scale}x back");
     }
 }
@@ -4039,9 +4081,15 @@ fn a_dragged_inset_follows_later_resizes_and_keeps_its_picks() {
                 scale,
                 4.0 * scale,
             );
-            let hit =
-                test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-            r.remove_chart(id).unwrap();
+            let hit = test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap();
+            r.chart_mut(id).unwrap().remove().unwrap();
             match hit {
                 Some(renderer::PickedData::HistogramBin {
                     series_id,
@@ -4154,12 +4202,14 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
         .register_chart_as_given(wide.clone(), series.clone())
         .unwrap();
     let resolved = r
-        .begin_auto_fit_all(id, padding)
+        .chart(id)
+        .unwrap()
+        .begin_auto_fit_all(padding)
         .unwrap()
         .resolve_blocking()
         .unwrap();
     r.commit_auto_fit_all(resolved).unwrap();
-    let fitted = r.chart_config(id).unwrap().clone();
+    let fitted = r.chart(id).unwrap().config().clone();
     check("auto_fit_all", &fitted);
 
     // The fitted chart draws: its lowest and highest levels lie inside the
@@ -4183,7 +4233,7 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
             );
         }
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 // #500: an inset subplot over a category window in the components view

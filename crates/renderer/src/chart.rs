@@ -479,7 +479,7 @@ fn partner_mirrors(config: &Config) -> bool {
 /// stacks reach 101). This function has no device, so it reads no value
 /// back; the renderer's fits measure the actual stacks on the GPU instead
 /// (#466): `Renderer::fit_ranges`, `Renderer::fit_config` and its scoped
-/// and Y-only forms on native, and `Renderer::begin_auto_fit_all` on every
+/// and Y-only forms on native, and `crate::ChartRef::begin_auto_fit_all` on every
 /// target. A layer without category bars gives the empty extent.
 ///
 pub fn category_bar_value_extent(

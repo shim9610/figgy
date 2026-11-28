@@ -304,7 +304,7 @@ pub struct TriangleSource<'a> {
 }
 
 /// One upload of a batch transaction (#311,
-/// `Renderer::begin_replace_chart_sources`): a plain column, a record or a
+/// `crate::ChartMut::begin_replace_sources`): a plain column, a record or a
 /// ragged column, inserted under its id or replacing what the id holds of
 /// the same kind. The sources are borrowed; nothing is copied.
 #[derive(Clone, Copy)]
@@ -314,7 +314,7 @@ pub enum BatchSource<'a> {
     /// A plain column a chunked upload (`Renderer::begin_column_upload`)
     /// wrote into its staging buffer (#334). The batch copies that staging
     /// into the pool; nothing is written again. Its id is the upload's, and
-    /// `Renderer::begin_replace_chart_sources` checks the upload as
+    /// `crate::ChartMut::begin_replace_sources` checks the upload as
     /// `Renderer::commit_column_upload` does: the renderer that began it,
     /// every value written and the column's revision. Once a batch that
     /// holds it is returned, the staging is unmapped and takes no chunk.

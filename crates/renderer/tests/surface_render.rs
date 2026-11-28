@@ -170,7 +170,14 @@ fn the_id_pick_answers_the_sample_under_the_cursor() {
                 scale,
                 0.0,
             );
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let cell = |picked| match picked {
             Some(renderer::PickedData::MatrixCell {
@@ -207,7 +214,14 @@ fn the_id_pick_answers_the_sample_under_the_cursor() {
             scale,
             0.0,
         );
-        let miss = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        let miss = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         assert_eq!(miss, None, "{scale}x");
     }
 }
@@ -329,7 +343,15 @@ fn contours_draw_and_pick_on_the_floor() {
         1.0,
         0.0,
     );
-    match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+    match test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap()
+    {
         Some(renderer::PickedData::ContourLevel {
             series_id,
             level_index,
@@ -1053,7 +1075,14 @@ fn the_id_pick_answers_markers_and_segment_ends() {
                 scale,
                 0.0,
             );
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let point = |picked: Option<renderer::PickedData>| match picked {
             Some(renderer::PickedData::Point {
@@ -1308,7 +1337,14 @@ fn a_million_row_trajectory_draws_and_picks() {
         1.0,
         0.0,
     );
-    let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     // The nearest mark under the cursor answers: a row whose marker covers
     // the last row's pixel and lies no deeper than it (the end of the helix
     // is where its strands cross on screen).
@@ -1357,12 +1393,12 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
     let id = r
         .register_chart(config.clone(), vec![dots("tz_short")])
         .unwrap();
-    let info = r.series_draw_info(id, "dots").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("dots").unwrap();
     assert_eq!((info.drawn_count, info.truncated), (12, true), "{info:?}");
     let flat_id = r
         .register_chart(flat.clone(), vec![dots("tz_short")])
         .unwrap();
-    let info = r.series_draw_info(flat_id, "dots").unwrap();
+    let info = r.chart(flat_id).unwrap().series_draw_info("dots").unwrap();
     assert_eq!((info.drawn_count, info.truncated), (20, false), "{info:?}");
 
     // `step_selection` stops at the same last row.
@@ -1395,8 +1431,8 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
 
     // Removing the height column removes the series from both charts.
     assert!(r.remove_column("tz_short").unwrap());
-    assert!(r.chart_series(id).unwrap().is_empty());
-    assert!(r.chart_series(flat_id).unwrap().is_empty());
+    assert!(r.chart(id).unwrap().series().is_empty());
+    assert!(r.chart(flat_id).unwrap().series().is_empty());
 
     // A streamed height column is refused with the explicit error.
     r.register_streamed_columns(vec![renderer::StreamColumn {
@@ -1642,7 +1678,14 @@ fn the_id_pick_answers_the_arrow_under_the_cursor() {
                 scale,
                 0.0,
             );
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let row = |picked: Option<renderer::PickedData>| match picked {
             Some(renderer::PickedData::Point {
@@ -1780,7 +1823,14 @@ fn pick_at(
         scale,
         0.0,
     );
-    test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+    test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap()
 }
 
 /// All three pivots put their point of the arrow on the anchor: `Tail`
@@ -2066,7 +2116,7 @@ fn a_million_arrows_draw_pick_and_step() {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
-    let info = r.series_draw_info(id, "arrows").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("arrows").unwrap();
     assert_eq!(
         (info.drawn_count, info.truncated),
         (n as u64, false),
@@ -2130,12 +2180,16 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
     let id = r
         .register_chart(config.clone(), vec![with_w("vw_short")])
         .unwrap();
-    let info = r.series_draw_info(id, "arrows").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("arrows").unwrap();
     assert_eq!((info.drawn_count, info.truncated), (12, true), "{info:?}");
     let flat_id = r
         .register_chart(flat.clone(), vec![with_w("vw_short")])
         .unwrap();
-    let info = r.series_draw_info(flat_id, "arrows").unwrap();
+    let info = r
+        .chart(flat_id)
+        .unwrap()
+        .series_draw_info("arrows")
+        .unwrap();
     assert_eq!((info.drawn_count, info.truncated), (20, false), "{info:?}");
 
     let series = [with_w("vw_short")];
@@ -2167,8 +2221,8 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
 
     // Removing w removes the series from both charts.
     assert!(r.remove_column("vw_short").unwrap());
-    assert!(r.chart_series(id).unwrap().is_empty());
-    assert!(r.chart_series(flat_id).unwrap().is_empty());
+    assert!(r.chart(id).unwrap().series().is_empty());
+    assert!(r.chart(flat_id).unwrap().series().is_empty());
 
     // An unregistered w: refused on the 3D chart, kept unused on the flat.
     let err = r
@@ -2390,7 +2444,9 @@ fn the_id_pick_answers_the_triangle_under_the_cursor() {
         let pick = |r: &mut Renderer, at: [f64; 3]| {
             let p = displayed.project_3d(at).unwrap();
             test_gpu::block_on(
-                r.pick_chart_data(id, pick_request([p[0], p[1]], scale))
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(pick_request([p[0], p[1]], scale))
                     .unwrap()
                     .resolve(),
             )
@@ -2437,7 +2493,9 @@ fn the_id_pick_answers_the_triangle_under_the_cursor() {
         let above = displayed.project_3d([0.5, 0.5, 1.0]).unwrap();
         let p = [above[0], above[1] - 60.0 * f64::from(scale)];
         let miss = test_gpu::block_on(
-            r.pick_chart_data(id, pick_request(p, scale))
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(pick_request(p, scale))
                 .unwrap()
                 .resolve(),
         )
@@ -2533,7 +2591,9 @@ fn mesh_contours_draw_and_pick_on_the_floor() {
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let on = config.project_3d([0.5 + radius, 0.4, 0.0]).unwrap();
     match test_gpu::block_on(
-        r.pick_chart_data(id, pick_request([on[0], on[1]], 1.0))
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request([on[0], on[1]], 1.0))
             .unwrap()
             .resolve(),
     )

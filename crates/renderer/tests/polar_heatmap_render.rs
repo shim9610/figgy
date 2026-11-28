@@ -269,7 +269,14 @@ fn pick_request(p: (f64, f64)) -> renderer::GpuPickRequest {
 }
 
 fn pick(r: &mut Renderer, id: renderer::ChartId, p: (f64, f64)) -> Option<PickedData> {
-    test_gpu::block_on(r.pick_chart_data(id, pick_request(p)).unwrap().resolve()).unwrap()
+    test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request(p))
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap()
 }
 
 fn cell_of(picked: Option<PickedData>) -> Option<(usize, usize)> {

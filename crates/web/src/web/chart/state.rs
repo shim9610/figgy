@@ -19,24 +19,42 @@ impl FiggyChart {
 
     pub(in crate::web) fn chart_config(&self) -> Result<&renderer::Config, JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_config(id),
-            None => self.renderer.chart_config(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.config()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.config()),
         }
         .map_err(js_err)
     }
 
     pub(in crate::web) fn chart_series(&self) -> Result<&[SeriesConfig], JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_series(id),
-            None => self.renderer.chart_series(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.series()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.series()),
         }
         .map_err(js_err)
     }
 
     pub(in crate::web) fn chart_selection(&self) -> Result<Option<HitId>, JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_selection(id),
-            None => self.renderer.chart_selection(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.selection()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.selection()),
         }
         .map_err(js_err)
     }
@@ -51,7 +69,10 @@ impl FiggyChart {
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_selection(selected)),
-            None => self.renderer.set_chart_selection(self.chart_id, selected),
+            None => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_selection(selected)),
         }
         .map_err(js_err)
     }
@@ -77,7 +98,8 @@ impl FiggyChart {
                 }),
             None => self
                 .renderer
-                .set_chart_config(self.chart_id, config)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_config(config))
                 .map_err(js_err),
         }
     }
@@ -117,7 +139,10 @@ impl FiggyChart {
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_series(series)),
-            None => self.renderer.set_chart_series(self.chart_id, series),
+            None => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_series(series)),
         }
         .map_err(js_err)?;
         self.sync_hitmap()?;
@@ -149,7 +174,8 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .set_chart_state(self.chart_id, config, series)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_state(config, series))
                 .map_err(js_err)?,
         }
         self.sync_hitmap()?;
@@ -241,16 +267,28 @@ impl FiggyChart {
         &self,
     ) -> Result<(std::borrow::Cow<'_, renderer::config::Config>, Rect, f32), JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_display_config(id),
-            None => self.renderer.chart_display_config(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.display_config()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.display_config()),
         }
         .map_err(js_err)
     }
 
     pub(super) fn render_stamp(&self) -> Result<renderer::ChartRenderStamp, JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_render_stamp(id),
-            None => self.renderer.chart_render_stamp(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.render_stamp()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.render_stamp()),
         }
         .map_err(js_err)
     }
@@ -606,8 +644,14 @@ impl FiggyChart {
     #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
     pub fn series_draw_info(&self, series_id: &str) -> Result<String, JsValue> {
         let info = match self.monotonic {
-            Some(id) => self.renderer.monotonic_series_draw_info(id, series_id),
-            None => self.renderer.series_draw_info(self.chart_id, series_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .and_then(|chart| chart.series_draw_info(series_id)),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .and_then(|chart| chart.series_draw_info(series_id)),
         }
         .map_err(js_err)?;
         serde_json::to_string(&serde_json::json!({

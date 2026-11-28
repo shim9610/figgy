@@ -1269,7 +1269,9 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve(),
     )
@@ -1372,7 +1374,9 @@ fn twenty_radar_series_draw_pick_and_highlight() {
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve(),
     )

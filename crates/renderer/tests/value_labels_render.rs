@@ -1423,18 +1423,27 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
                 scale,
                 0.0,
             );
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         // The overlay's label picks on the overlay's layer.
         let mut config = parent.config().clone();
         config.set_active_layer(renderer::LayerRef::Overlay(0));
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
         match pick(&mut r, centre(first)) {
             Some(PickedData::ValueLabel { series_id, .. }) => assert_eq!(series_id, "two"),
             other => panic!("{scale}x: the overlay's label picked {other:?}"),
         }
         // The subplot's label picks in the subplot's panel.
-        r.set_active_layer(id, renderer::LayerRef::Subplot(0))
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(renderer::LayerRef::Subplot(0))
             .unwrap();
         let sub_first = bbox(&img, (first_slot.0, h / 2, first_slot.2, h), is_label)
             .expect("the subplot's first label");
@@ -1446,7 +1455,7 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
             }) => assert_eq!((series_id.as_str(), category_index), ("sub", 0)),
             other => panic!("{scale}x: the subplot's label picked {other:?}"),
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1492,7 +1501,14 @@ fn a_label_picks_with_its_series_and_category_over_the_data_under_it() {
                 scale,
                 0.0,
             );
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         for k in 0..3 {
             let region = slot(&chart, direction, k, scale);
@@ -1533,7 +1549,7 @@ fn a_label_picks_with_its_series_and_category_over_the_data_under_it() {
                 other => panic!("{scale}x category {k}: the bar picked {other:?}"),
             }
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1566,8 +1582,15 @@ fn pick_at(
         scale,
         0.0,
     );
-    let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 

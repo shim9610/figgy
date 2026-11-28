@@ -301,7 +301,7 @@ fn registration_fits_the_ray() {
     let mut fitted = wind_rose_config(16);
     fitted.layout_state = renderer::LayoutState::Fitted;
     let id = renderer.register_chart(fitted, series.clone()).unwrap();
-    let polar = renderer.chart_config(id).unwrap().polar().unwrap();
+    let polar = renderer.chart(id).unwrap().config().polar().unwrap();
     assert!(polar.radial_label_angle_degrees.is_some());
     assert!(polar.radius_labels_skipped.is_some());
 

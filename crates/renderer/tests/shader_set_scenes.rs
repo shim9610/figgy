@@ -101,7 +101,7 @@ fn full_renderer() -> Renderer {
     let id = r
         .register_chart(config, Vec::new())
         .expect("a chart with a probability axis");
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     assert_eq!(r.shader_set(), ShaderSet::Full);
     r
 }

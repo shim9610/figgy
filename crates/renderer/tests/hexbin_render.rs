@@ -498,7 +498,16 @@ fn the_pick_answers_the_painted_cell() {
         .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let mut pick = |at: (f64, f64)| {
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        cell(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for c in 0..COLS {
         for row in 0..ROWS {

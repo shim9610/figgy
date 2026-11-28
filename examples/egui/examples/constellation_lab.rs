@@ -104,7 +104,11 @@ fn build_state(
     ];
     let styles: Vec<ChartStyle> = series
         .iter()
-        .map(|cfg| renderer.create_style_for_series(cfg, renderer::StyleOptions::new()).unwrap())
+        .map(|cfg| {
+            renderer
+                .create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
 
     let mut config = default::default_config();
@@ -140,7 +144,11 @@ fn build_state(
     chart.fit_layout();
 
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0, renderer::ViewOptions::new())
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .map_err(|e| format!("create_chart_view failed: {e}"))?;
 
     Ok(FiggyState {

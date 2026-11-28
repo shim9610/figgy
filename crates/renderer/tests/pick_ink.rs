@@ -103,22 +103,21 @@ fn thin_line(id: &str, x: &str, y: &str) -> SeriesConfig {
 fn register(r: &mut Renderer, config: &Config, series: &[SeriesConfig], scale: f32) -> ChartId {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     if scale != 1.0 {
-        let document = r.chart_config(id).unwrap().document_area();
-        r.set_chart_display(
-            id,
-            Some((
+        let document = r.chart(id).unwrap().config().document_area();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((
                 ((document.x + document.width) as f32 * scale) as u32,
                 ((document.y + document.height) as f32 * scale) as u32,
-            )),
-        )
-        .unwrap();
+            )))
+            .unwrap();
     }
     id
 }
 
 /// One on-screen prepare of chart `id`, as a host's frame runs it.
 fn draw(r: &mut Renderer, id: ChartId) {
-    let (config, panel, scale) = r.chart_display_config(id).unwrap();
+    let (config, panel, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
     let mut view = r
         .create_chart_view(
@@ -142,7 +141,7 @@ fn placed(
     x: f64,
     y: f64,
 ) -> (f32, f32) {
-    let (config, _, _) = r.chart_display_config(id).unwrap();
+    let (config, _, _) = r.chart(id).unwrap().display_config();
     let area = config.data_area().unwrap().0;
     let (ax, ay, aw, ah) = (
         area.x as f32,
@@ -161,8 +160,8 @@ fn base_axes(c: &Config) -> (AxisOptions, AxisOptions) {
 }
 
 fn pick(r: &mut Renderer, id: ChartId, at: (f32, f32), reach: f32) -> PickResult {
-    let (_, panel, scale) = r.chart_display_config(id).unwrap();
-    let document = r.chart_config(id).unwrap().document_area();
+    let (_, panel, scale) = r.chart(id).unwrap().display_config();
+    let document = r.chart(id).unwrap().config().document_area();
     let display = Rect {
         x: panel.x,
         y: panel.y,
@@ -170,13 +169,17 @@ fn pick(r: &mut Renderer, id: ChartId, at: (f32, f32), reach: f32) -> PickResult
         height: ((document.y + document.height) as f32 * scale) as u32,
     };
     let full = r
-        .pick_chart(id, GpuPickRequest::new([at.0, at.1], display, scale, reach))
+        .chart_mut(id)
+        .unwrap()
+        .pick(GpuPickRequest::new([at.0, at.1], display, scale, reach))
         .unwrap()
         .resolve_full_blocking()
         .unwrap();
     // `resolve` is the hit of the same pick.
     let hit = r
-        .pick_chart(id, GpuPickRequest::new([at.0, at.1], display, scale, reach))
+        .chart_mut(id)
+        .unwrap()
+        .pick(GpuPickRequest::new([at.0, at.1], display, scale, reach))
         .unwrap()
         .resolve_blocking()
         .unwrap();
@@ -243,7 +246,7 @@ fn the_mask_lives_from_the_first_prepare_to_its_chart() {
     draw(&mut r, id);
     assert_eq!(hit_series(&pick(&mut r, id, at, 2.0)), Some(("dots", 0)));
     // The mask is four bytes per panel pixel (`R32Uint`, a series slot).
-    let (_, panel, _) = r.chart_display_config(id).unwrap();
+    let (_, panel, _) = r.chart(id).unwrap().display_config();
     let mask = 4 * u64::from(panel.width) * u64::from(panel.height);
     let drawn = r.gpu_memory_usage().live_bytes();
     assert!(
@@ -261,7 +264,7 @@ fn the_mask_lives_from_the_first_prepare_to_its_chart() {
     );
 
     // A new chart in the removed one's place has no ink until it is drawn.
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     let id = register(&mut r, &bare(), &series, 1.0);
     assert_eq!(
         pick(&mut r, id, at, 2.0).hit,

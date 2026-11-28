@@ -342,12 +342,14 @@ impl FiggyChart {
         }
         self.check_surface_size(w, h)?;
         self.renderer
-            .set_chart_display(self.chart_id, Some((w, h)))
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.set_display(Some((w, h))))
             .map_err(js_err)?;
         if let Err(error) = self.renderer.resize(w, h) {
             // Atomic: the display goes back to the surface it still has.
             self.renderer
-                .set_chart_display(self.chart_id, Some(self.surface_size))
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_display(Some(self.surface_size)))
                 .map_err(js_err)?;
             return Err(js_err(error));
         }

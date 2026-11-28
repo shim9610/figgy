@@ -624,11 +624,19 @@ fn a_shortened_vertex_column_truncates_and_reports() {
     let id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
-    let info = renderer.series_draw_info(id, "mesh").unwrap();
+    let info = renderer
+        .chart(id)
+        .unwrap()
+        .series_draw_info("mesh")
+        .unwrap();
     assert_eq!(info.drawn_count, 2);
     assert!(!info.truncated);
     renderer.upsert_column("mx", &vec![0.0, 2.0, 2.0]).unwrap();
-    let info = renderer.series_draw_info(id, "mesh").unwrap();
+    let info = renderer
+        .chart(id)
+        .unwrap()
+        .series_draw_info("mesh")
+        .unwrap();
     assert!(info.truncated, "vertex 3 has no x any more");
     let img = export(&mut renderer, &chart, &series, 1.0);
     let (x, y) = data_to_px(&chart, 0.4, 1.5, 1.0);
@@ -752,7 +760,12 @@ fn a_million_triangles_draw_to_the_last() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     assert_eq!(
-        renderer.series_draw_info(id, "mesh").unwrap().drawn_count,
+        renderer
+            .chart(id)
+            .unwrap()
+            .series_draw_info("mesh")
+            .unwrap()
+            .drawn_count,
         triangles as u64
     );
     let start = std::time::Instant::now();
@@ -771,7 +784,7 @@ fn a_million_triangles_draw_to_the_last() {
         3,
         "last triangle",
     );
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 
     // Zoomed onto the last quad, the pick at the centroid of its upper-left
     // triangle answers the last triangle; the pick walks all of them.
@@ -795,7 +808,7 @@ fn a_million_triangles_draw_to_the_last() {
         }
         other => panic!("expected the last triangle, got {other:?}"),
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// Rule 10 and the index lanes: a mesh over `2^24 + 2` vertices draws and
@@ -886,7 +899,12 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     assert_eq!(
-        renderer.series_draw_info(id, "mesh").unwrap().drawn_count,
+        renderer
+            .chart(id)
+            .unwrap()
+            .series_draw_info("mesh")
+            .unwrap()
+            .drawn_count,
         2
     );
     // At 1x and 2x the high triangle paints the blend of its own three
@@ -917,7 +935,7 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         }
         other => panic!("expected the high triangle, got {other:?}"),
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// Image pixel of data `(x, y)` where the axis chrome places it, through
@@ -1034,7 +1052,9 @@ fn three_hundred_mesh_series_all_draw() {
     for k in [0, 255, 256, 299] {
         assert_eq!(
             renderer
-                .series_draw_info(id, &format!("mesh{k}"))
+                .chart(id)
+                .unwrap()
+                .series_draw_info(&format!("mesh{k}"))
                 .unwrap()
                 .drawn_count,
             2
@@ -1138,7 +1158,9 @@ fn pick_at(
     max: f32,
 ) -> Option<renderer::PickedData> {
     renderer
-        .pick_chart_data(id, pick_request(x, y, scale, max))
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(pick_request(x, y, scale, max))
         .unwrap()
         .resolve()
         .block_on()
@@ -1222,7 +1244,7 @@ fn hover_answers_the_triangle_its_nearest_vertex_and_the_stroke_over_it() {
         pick_data_point(&mut renderer, id, &chart, (-0.5, 2.5)),
         None
     );
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 
     // A third triangle over triangle 0: the later one is drawn on top and
     // answers.
@@ -1246,7 +1268,7 @@ fn hover_answers_the_triangle_its_nearest_vertex_and_the_stroke_over_it() {
         triangle(pick_data_point(&mut renderer, id, &chart, (1.5, 0.25))),
         (2, 1)
     );
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// What a pixel of `with` adds over `without`: the largest channel change.
@@ -1363,7 +1385,7 @@ fn triangles_and_strokes_pick_where_they_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(painted > 200 && clear > 200, "{what}: {painted} / {clear}");
-            renderer.remove_chart(id).unwrap();
+            renderer.chart_mut(id).unwrap().remove().unwrap();
         }
     }
 }
@@ -1534,7 +1556,7 @@ fn a_moved_and_resized_plot_area_draws_and_picks_the_mesh() {
             assert_eq!(expect_triangle(hit, "resized"), want);
         }
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A mesh on an overlay layer draws on that layer's y axis and, with the
@@ -1603,7 +1625,7 @@ fn a_mesh_on_an_overlay_draws_and_picks_by_its_axis() {
         );
         assert_eq!(hit, None, "overlay below its axis' 0 at {scale}x");
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A mesh in a subplot cell draws in that cell's data area, and the
@@ -1672,7 +1694,9 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
                 1.0,
             );
             let hit = renderer
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve()
                 .block_on()
@@ -1680,7 +1704,7 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
             assert_eq!(expect_triangle(hit, "subplot"), want);
         }
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A ratio-anchored annotation draws over the mesh in the document export.
@@ -1833,7 +1857,7 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
         .register_chart(document(None, Some(bar.clone())), series())
         .expect("the subplot's colourbar colours its mesh");
     let cell = Chart::new(
-        renderer.chart_config(id).unwrap().subplots[0]
+        renderer.chart(id).unwrap().config().subplots[0]
             .config
             .clone(),
     );
@@ -1858,7 +1882,7 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
             );
         }
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
     let error = renderer
         .register_chart(document(Some(bar), None), series())
         .unwrap_err();

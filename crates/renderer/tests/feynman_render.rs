@@ -194,15 +194,23 @@ fn a_provisional_layout_draws_as_its_commit() {
         assert!(near(&provisional, at(&chart, 0.25, 0.5, scale), 1));
         assert!(near(&provisional, at(&chart, 0.75, 0.5, scale), 1));
         let committed = if scale == 1.0 {
-            assert!(r.place_feynman_vertices(id, "d").unwrap());
-            let diagram = r.chart_series(id).unwrap()[0]
+            assert!(
+                r.chart_mut(id)
+                    .unwrap()
+                    .place_feynman_vertices("d")
+                    .unwrap()
+            );
+            let diagram = r.chart(id).unwrap().series()[0]
                 .render_type
                 .feynman()
                 .unwrap()
                 .clone();
             assert!(diagram.vertices.iter().all(|v| v.at.is_some()), "committed");
             assert!(
-                !r.place_feynman_vertices(id, "d").unwrap(),
+                !r.chart_mut(id)
+                    .unwrap()
+                    .place_feynman_vertices("d")
+                    .unwrap(),
                 "nothing left to place"
             );
             r.export_rgba(
@@ -224,7 +232,11 @@ fn a_provisional_layout_draws_as_its_commit() {
             "{scale}x: the commit draws what was drawn"
         );
     }
-    assert!(r.place_feynman_vertices(id, "missing").is_err());
+    assert!(
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.place_feynman_vertices("missing"))
+            .is_err()
+    );
 }
 
 #[test]
@@ -247,7 +259,10 @@ fn an_ssot_edit_of_the_diagram_redraws_it() {
         assert!(near(&before, at(&chart, 0.25, 0.5, scale), 1));
         let mut moved = diagram.clone();
         moved.vertices[2].at = Some([0.25, 0.9]);
-        r.set_chart_series(id, vec![series("d", moved)]).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", moved)])
+            .unwrap();
         let after = r
             .export_rgba(
                 renderer::ExportSource::Registered(id),
@@ -263,7 +278,9 @@ fn an_ssot_edit_of_the_diagram_redraws_it() {
             !near(&after, at(&chart, 0.25, 0.5, scale), 1),
             "{scale}x old place cleared"
         );
-        r.set_chart_series(id, vec![series("d", diagram.clone())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", diagram.clone())])
             .unwrap();
     }
 }
@@ -277,10 +294,10 @@ fn auto_fit_all_fits_the_vertices() {
     let id = r
         .register_chart(chart.config().clone(), vec![series("d", s_channel())])
         .unwrap();
-    let ticket = r.begin_auto_fit_all(id, 0.0).unwrap();
+    let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.0).unwrap();
     let resolved = ticket.resolve_blocking().unwrap();
     r.commit_auto_fit_all(resolved).unwrap();
-    let config = r.chart_config(id).unwrap();
+    let config = r.chart(id).unwrap().config();
     let (x, y) = (&config.bottom_x, &config.left_y);
     assert!(
         x.min <= 0.0 && x.min > -1.0 && x.max >= 1.0 && x.max < 2.0,
@@ -524,8 +541,15 @@ fn pick(
         scale,
         4.0 * scale,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     hit
 }
 
@@ -827,10 +851,12 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
     // Up a fifth of the plot.
     let dy = -(da.height as f32) * 0.2;
     let moved = r
-        .drag_feynman(id, "d", renderer::FeynmanHit::Vertex(2), 0.0, dy)
+        .chart_mut(id)
+        .unwrap()
+        .drag_feynman("d", renderer::FeynmanHit::Vertex(2), 0.0, dy)
         .unwrap();
     assert_eq!(moved, renderer::layout::NudgeResult::Moved);
-    let diagram = r.chart_series(id).unwrap()[0]
+    let diagram = r.chart(id).unwrap().series()[0]
         .render_type
         .feynman()
         .unwrap()
@@ -865,12 +891,14 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
     }
     // A bend and a label drag.
     assert_eq!(
-        r.drag_feynman(id, "d", renderer::FeynmanHit::Propagator(2), 0.0, -30.0)
+        r.chart_mut(id)
+            .unwrap()
+            .drag_feynman("d", renderer::FeynmanHit::Propagator(2), 0.0, -30.0)
             .unwrap(),
         renderer::layout::NudgeResult::Moved
     );
     assert!(
-        r.chart_series(id).unwrap()[0]
+        r.chart(id).unwrap().series()[0]
             .render_type
             .feynman()
             .unwrap()
@@ -882,16 +910,16 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
     // host edits its series and registers it again. The panel drag
     // refuses it.
     assert!(
-        r.drag_feynman(
-            id,
-            "d",
-            renderer::FeynmanHit::Label(renderer::FeynmanLabelPart::Vertex, 0),
-            3.0,
-            4.0
-        )
-        .is_err()
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.drag_feynman(
+                "d",
+                renderer::FeynmanHit::Label(renderer::FeynmanLabelPart::Vertex, 0),
+                3.0,
+                4.0
+            ))
+            .is_err()
     );
-    let mut list = r.chart_series(id).unwrap().to_vec();
+    let mut list = r.chart(id).unwrap().series().to_vec();
     assert_eq!(
         list[0].render_type.feynman_mut().unwrap().drag_label(
             renderer::FeynmanLabelPart::Vertex,
@@ -901,9 +929,9 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
         ),
         renderer::layout::NudgeResult::Moved
     );
-    r.set_chart_series(id, list).unwrap();
+    r.chart_mut(id).unwrap().set_series(list).unwrap();
     assert_eq!(
-        r.chart_series(id).unwrap()[0]
+        r.chart(id).unwrap().series()[0]
             .render_type
             .feynman()
             .unwrap()
@@ -912,7 +940,13 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
         [3.0, 4.0]
     );
     assert!(
-        r.drag_feynman(id, "missing", renderer::FeynmanHit::Vertex(0), 1.0, 1.0)
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.drag_feynman(
+                "missing",
+                renderer::FeynmanHit::Vertex(0),
+                1.0,
+                1.0
+            ))
             .is_err()
     );
 }
@@ -1149,13 +1183,16 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
     // 20 px of the subplot's y axis.
     let plot = below_space.plot_rect();
     assert_eq!(
-        r.drag_feynman(id, "below", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
+        r.chart_mut(id)
+            .unwrap()
+            .drag_feynman("below", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
             .unwrap(),
         renderer::layout::NudgeResult::Moved
     );
     let moved = r
-        .chart_series(id)
+        .chart(id)
         .unwrap()
+        .series()
         .iter()
         .find(|s| s.series_id == "below")
         .and_then(|s| s.render_type.feynman())
@@ -1167,11 +1204,14 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
     assert!((moved[1] - want).abs() < 1e-3, "{moved:?} want {want}");
     // In the overlay, 20 px is 20 px of its 0..2 axis.
     let plot = over_space.plot_rect();
-    r.drag_feynman(id, "over", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
+    r.chart_mut(id)
+        .unwrap()
+        .drag_feynman("over", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
         .unwrap();
     let moved = r
-        .chart_series(id)
+        .chart(id)
         .unwrap()
+        .series()
         .iter()
         .find(|s| s.series_id == "over")
         .and_then(|s| s.render_type.feynman())
@@ -1383,11 +1423,13 @@ fn a_leg_end_picks_through_the_renderer_and_drags() {
         .unwrap();
     let height = chart.config().data_area().unwrap().0.height as f64;
     assert_eq!(
-        r.drag_feynman(id, "d", renderer::FeynmanHit::Vertex(4), 0.0, -10.0)
+        r.chart_mut(id)
+            .unwrap()
+            .drag_feynman("d", renderer::FeynmanHit::Vertex(4), 0.0, -10.0)
             .unwrap(),
         renderer::layout::NudgeResult::Moved
     );
-    let moved = r.chart_series(id).unwrap()[0]
+    let moved = r.chart(id).unwrap().series()[0]
         .render_type
         .feynman()
         .unwrap()
@@ -1577,14 +1619,18 @@ fn labels_draw_pick_drag_and_export_at_the_label_scale() {
             .unwrap()
         };
         // Drawn at its scale, and redrawn when the SSOT's scale changes.
-        r.set_chart_series(id, vec![series("d", small.clone())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", small.clone())])
             .unwrap();
         assert!(ink_in(&registered(&mut r), one, scale), "{scale}x small");
         assert!(
             !ink_in(&registered(&mut r), beyond, scale),
             "{scale}x small"
         );
-        r.set_chart_series(id, vec![series("d", large.clone())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", large.clone())])
             .unwrap();
         assert!(ink_in(&registered(&mut r), beyond, scale), "{scale}x large");
         // Hover and click pick the scaled block.
@@ -1622,7 +1668,7 @@ fn labels_draw_pick_drag_and_export_at_the_label_scale() {
             edge(scale)
         ));
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     // A label drag moves the scaled block by the drag, logical pixels.
     let mut dragged = large.clone();
     dragged.drag_label(renderer::FeynmanLabelPart::Propagator, 2, 10.0, 5.0);
@@ -1920,7 +1966,14 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
             scale,
             4.0 * scale,
         );
-        let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        let hit = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         assert!(
             matches!(
                 hit,
@@ -1933,7 +1986,7 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
             "{scale}x: {hit:?}"
         );
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     let mut dragged = diagram.clone();
     dragged.drag_label(renderer::FeynmanLabelPart::Vertex, 4, 10.0, -6.0);
     let moved = label_rects(&chart, &dragged)[2];

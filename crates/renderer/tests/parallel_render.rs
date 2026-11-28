@@ -439,13 +439,20 @@ fn a_registered_parallel_subplot_beside_a_cartesian_root_draws_and_picks() {
         assert_colour_at(&img, mid, RED, &format!("row {k}"));
         assert_eq!(
             row_of(
-                test_gpu::block_on(r.pick_chart_data(id, request(mid)).unwrap().resolve()).unwrap()
+                test_gpu::block_on(
+                    r.chart_mut(id)
+                        .unwrap()
+                        .pick_data(request(mid))
+                        .unwrap()
+                        .resolve()
+                )
+                .unwrap()
             ),
             Some(("rows".to_owned(), k)),
             "row {k}"
         );
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// The GPU pick answers the row whose segment is under the cursor, within
@@ -461,7 +468,16 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let mut pick = |at: (f64, f64)| {
-        row_of(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        row_of(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for (k, row) in ROWS.iter().enumerate() {
         for i in 0..AXES - 1 {
@@ -479,7 +495,7 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
         None,
         "between the rows"
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     let mut highlighted = config.clone();
     let width_px = 3.0f32;
@@ -1030,12 +1046,12 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
             other.map(|_| ())
         ),
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     // The well-formed chart registers.
     let id = r
         .register_chart(config, vec![series("rows", &columns, RED, None)])
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A parallel chart with fewer than two axes is refused when it is set
@@ -1069,10 +1085,15 @@ fn a_chart_with_fewer_than_two_axes_is_refused_when_it_is_set() {
             other => panic!("{what} with {count} axes: {other:?}"),
         };
         refused(
-            r.set_chart_state(id, short.clone(), vec![item.clone()]),
+            r.chart_mut(id)
+                .and_then(|mut chart| chart.set_state(short.clone(), vec![item.clone()])),
             "set_chart_state",
         );
-        refused(r.set_chart_config(id, short.clone()), "set_chart_config");
+        refused(
+            r.chart_mut(id)
+                .and_then(|mut chart| chart.set_config(short.clone())),
+            "set_chart_config",
+        );
         refused(
             r.register_chart(short.clone(), vec![item.clone()])
                 .map(|_| ()),
@@ -1080,15 +1101,18 @@ fn a_chart_with_fewer_than_two_axes_is_refused_when_it_is_set() {
         );
         // The stored chart keeps its four axes, so the series checked
         // against it is refused by its column count.
-        match r.set_chart_series(id, vec![item]) {
+        match r
+            .chart_mut(id)
+            .and_then(|mut chart| chart.set_series(vec![item]))
+        {
             Err(FiggyError::InvalidSeriesConfig { kind: reason, .. }) => {
                 assert_eq!(reason, renderer::RuleKind::ParallelSeriesColumnCount);
             }
             other => panic!("set_chart_series with {count} columns: {other:?}"),
         }
-        assert_eq!(r.chart_config(id).unwrap().parallel(), config.parallel());
+        assert_eq!(r.chart(id).unwrap().config().parallel(), config.parallel());
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A million rows over eight axes draw and pick: no count limit (rule 10);
@@ -1157,8 +1181,16 @@ fn a_million_rows_over_eight_axes_draw_and_pick() {
         .unwrap();
     let id = r.register_chart(config, vec![series]).unwrap();
     let started = std::time::Instant::now();
-    let picked =
-        row_of(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap());
+    let picked = row_of(
+        test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request(at))
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap(),
+    );
     eprintln!("picked in {:?}", started.elapsed());
     assert!(picked.is_some(), "a row under the cursor");
 }
@@ -1234,10 +1266,19 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
         "the row at the colourbar's maximum",
     );
     assert_eq!(
-        row_of(test_gpu::block_on(r.pick_chart_data(id, request(low)).unwrap().resolve()).unwrap()),
+        row_of(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(low))
+                    .unwrap()
+                    .resolve()
+            )
+            .unwrap()
+        ),
         Some(("rows".to_owned(), 0))
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     let (root, _) = document(Some(bar), None);
     let error = r.register_chart(root, coloured()).unwrap_err();

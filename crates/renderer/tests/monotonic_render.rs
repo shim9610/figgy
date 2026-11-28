@@ -225,8 +225,9 @@ fn upload_full(r: &mut Renderer, values: &[f64], start: f64, interval: f64) {
 /// interval`, at the x range the document's x axis has.
 fn set(r: &mut Renderer, id: MonotonicChartId, values: &[f64], start: f64, interval: f64) {
     let (min, max) = r
-        .monotonic_config(id)
+        .monotonic_chart_ref(id)
         .expect("config")
+        .config()
         .bottom_x
         .data_range();
     set_range(
@@ -309,10 +310,14 @@ impl Pair {
     /// Sets the x range of both charts: the monotonic one by its full call
     /// (`values` from 0 at interval 1), the only call that sets it.
     fn set_x_range(&mut self, min: f64, max: f64, values: &[f64]) {
-        let mut config = self.r.chart_config(self.full).expect("config").clone();
+        let mut config = self.r.chart(self.full).expect("config").config().clone();
         config.bottom_x.min = min;
         config.bottom_x.max = max;
-        self.r.set_chart_config(self.full, config).expect("x range");
+        self.r
+            .chart_mut(self.full)
+            .expect("x range")
+            .set_config(config)
+            .expect("x range");
         set_range(
             &mut self.r,
             self.monotonic,
@@ -387,7 +392,11 @@ fn zooming_switches_between_dense_and_sparse() {
         (10_000.0, 10_500.5, true),
     ] {
         // The document editor cannot zoom: the edit is refused.
-        let mut zoomed = p.r.monotonic_config(p.monotonic).expect("config").clone();
+        let mut zoomed =
+            p.r.monotonic_chart_ref(p.monotonic)
+                .expect("config")
+                .config()
+                .clone();
         zoomed.bottom_x.min = min;
         zoomed.bottom_x.max = max;
         assert!(mapping_edit(edit(&mut p.r, p.monotonic, zoomed)));
@@ -498,7 +507,10 @@ fn whole_column_slides_draw_as_a_full_call_would() {
         let moved = (at - window) as f64;
         assert_eq!(update.x_range, (moved, moved + window as f64));
         assert_eq!(update.pixel_offset, 0.0);
-        let stored = p.r.monotonic_config(p.monotonic).expect("config");
+        let stored =
+            p.r.monotonic_chart_ref(p.monotonic)
+                .expect("config")
+                .config();
         assert_eq!(
             (stored.bottom_x.min, stored.bottom_x.max),
             (moved, moved + window as f64),
@@ -518,14 +530,20 @@ fn whole_column_slides_draw_as_a_full_call_would() {
             .expect("fresh")
             .remove()
             .expect("remove fresh");
-        let mut config = p.r.chart_config(p.full).expect("config").clone();
+        let mut config = p.r.chart(p.full).expect("config").config().clone();
         config.bottom_x.min = moved;
         config.bottom_x.max = moved + window as f64;
-        p.r.set_chart_config(p.full, config)
+        p.r.chart_mut(p.full)
+            .expect("the slid range")
+            .set_config(config)
             .expect("the slid range");
         // The monotonic chart's document rewritten with the values the
         // slide wrote: no mapping change, so the editor takes it.
-        let config = p.r.monotonic_config(p.monotonic).expect("config").clone();
+        let config =
+            p.r.monotonic_chart_ref(p.monotonic)
+                .expect("config")
+                .config()
+                .clone();
         edit(&mut p.r, p.monotonic, config).expect("the slid range");
         upload_full(&mut p.r, &values[..at], 0.0, 1.0);
         let full = export(&mut p.r, p.full, 1.0).expect("full");
@@ -576,10 +594,13 @@ fn fractional_slides_stay_within_a_sub_pixel_offset() {
         let moved = (at - window) as f64;
         assert_eq!(update.x_range, (moved, moved + window as f64));
         assert!((0.0..1.0).contains(&update.pixel_offset));
-        let mut config = p.r.chart_config(p.full).expect("config").clone();
+        let mut config = p.r.chart(p.full).expect("config").config().clone();
         config.bottom_x.min = moved;
         config.bottom_x.max = moved + window as f64;
-        p.r.set_chart_config(p.full, config).expect("full range");
+        p.r.chart_mut(p.full)
+            .expect("full range")
+            .set_config(config)
+            .expect("full range");
         upload_full(&mut p.r, &values[..at], 0.0, 1.0);
         let full = export(&mut p.r, p.full, 1.0).expect("full");
         let slid = export(&mut p.r, p.monotonic, 1.0).expect("slid");
@@ -693,8 +714,9 @@ fn every_element_type_draws_as_its_f64_conversion() {
 /// The x range chart `id`'s document has, as the full call keeps it.
 fn x_range(r: &Renderer, id: MonotonicChartId) -> MonotonicRange {
     let (min, max) = r
-        .monotonic_config(id)
+        .monotonic_chart_ref(id)
         .expect("config")
+        .config()
         .bottom_x
         .data_range();
     MonotonicRange::X { min, max }
@@ -722,7 +744,9 @@ fn fresh_image(config: &renderer::Config, series: &[SeriesConfig], values: &[f64
 }
 
 fn needs(r: &Renderer, id: MonotonicChartId) -> Vec<(String, MappingChange)> {
-    r.monotonic_needs_source(id)
+    r.monotonic_chart_ref(id)
+        .expect("needs_source")
+        .needs_source()
         .expect("needs_source")
         .into_iter()
         .map(|need| {
@@ -760,8 +784,8 @@ struct Before {
 impl Before {
     fn of(r: &mut Renderer, id: MonotonicChartId) -> Self {
         Self {
-            config: r.monotonic_config(id).expect("config").clone(),
-            series: r.monotonic_series(id).expect("series").to_vec(),
+            config: r.monotonic_chart_ref(id).expect("config").config().clone(),
+            series: r.monotonic_chart_ref(id).expect("series").series().to_vec(),
             image: export(r, id, 1.0).expect("image"),
         }
     }
@@ -770,12 +794,12 @@ impl Before {
     /// were.
     fn unchanged(&self, r: &mut Renderer, id: MonotonicChartId, what: &str) {
         assert_eq!(
-            r.monotonic_config(id).expect("config"),
+            r.monotonic_chart_ref(id).expect("config").config(),
             &self.config,
             "{what}: document"
         );
         assert_eq!(
-            r.monotonic_series(id).expect("series"),
+            r.monotonic_chart_ref(id).expect("series").series(),
             self.series.as_slice(),
             "{what}: series"
         );
@@ -808,7 +832,7 @@ impl Before {
 /// A pick at the middle of chart `id`'s data area, as its display shows it.
 fn pick_middle(r: &mut Renderer, id: MonotonicChartId) -> Result<(), FiggyError> {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())?;
-    let config = r.monotonic_config(id)?.clone();
+    let config = r.monotonic_chart_ref(id)?.config().clone();
     let area = config.data_area().expect("area").0;
     let request = renderer::GpuPickRequest::new(
         [
@@ -867,7 +891,7 @@ fn only_the_monotonic_calls_move_the_mapping() {
     ];
     let before = Before::of(&mut r, id);
     for (what, change) in edits {
-        let mut next = r.monotonic_config(id).expect("config").clone();
+        let mut next = r.monotonic_chart_ref(id).expect("config").config().clone();
         change(&mut next);
         assert!(mapping_edit(edit(&mut r, id, next)), "{what}");
         before.unchanged(&mut r, id, what);
@@ -892,7 +916,7 @@ fn only_the_monotonic_calls_move_the_mapping() {
     assert!(matches!(refused.1, NudgeResult::Rejected(_)));
     assert!(matches!(refused.2, NudgeResult::Rejected(_)));
     assert_eq!(refused.3, Ok(()), "a y range is not mapping");
-    let edited = r.monotonic_config(id).expect("config");
+    let edited = r.monotonic_chart_ref(id).expect("config").config();
     assert_eq!((edited.left_y.min, edited.left_y.max), (-3.0, 3.0));
     assert_eq!(
         edited.data_area().expect("area"),
@@ -917,14 +941,12 @@ fn only_the_monotonic_calls_move_the_mapping() {
     let plain = r
         .register_chart(config.clone(), vec![full_series(1.0)])
         .expect("general chart");
-    assert!(general(
-        r.set_chart_series(plain, vec![monotonic_series(1.0)])
-    ));
-    assert!(general(r.set_chart_state(
-        plain,
-        config.clone(),
-        vec![monotonic_series(1.0)]
-    )));
+    assert!(general(r.chart_mut(plain).and_then(|mut chart| {
+        chart.set_series(vec![monotonic_series(1.0)])
+    })));
+    assert!(general(r.chart_mut(plain).and_then(|mut chart| {
+        chart.set_state(config.clone(), vec![monotonic_series(1.0)])
+    })));
 
     // A logarithmic or broken x axis is refused at registration.
     let mut log = config.clone();
@@ -957,7 +979,7 @@ fn set_monotonic_sets_the_x_range() {
             MonotonicRange::X { min, max },
         )
         .expect("range");
-        let config = r.monotonic_config(id).expect("config").clone();
+        let config = r.monotonic_chart_ref(id).expect("config").config().clone();
         assert_eq!((config.bottom_x.min, config.bottom_x.max), (min, max));
         assert!(needs(&r, id).is_empty());
         assert_identical(
@@ -992,7 +1014,10 @@ fn set_monotonic_sets_the_x_range() {
             "{min}..{max}: {refused:?}"
         );
     }
-    assert_eq!(r.monotonic_config(id).expect("config"), &before.config);
+    assert_eq!(
+        r.monotonic_chart_ref(id).expect("config").config(),
+        &before.config
+    );
     assert_identical(
         &export(&mut r, id, 1.0).expect("kept"),
         &before.image,
@@ -1010,7 +1035,12 @@ fn set_monotonic_sets_the_x_range() {
 fn resize_monotonic_reduces_the_moved_groups_again() {
     let values = signal_values(0..100_000);
     let (mut r, id) = single(&values);
-    let area = r.monotonic_config(id).expect("config").chart_area.0;
+    let area = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .chart_area
+        .0;
     let narrower = Rect { width: 500, ..area };
     let before = Before::of(&mut r, id);
     let refused = r
@@ -1024,7 +1054,7 @@ fn resize_monotonic_reduces_the_moved_groups_again() {
             .resize(narrower, None, None, groups)
     })
     .expect("chart area");
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     assert_eq!(config.chart_area.0, narrower);
     assert!(needs(&r, id).is_empty());
     pick_middle(&mut r, id).expect("pick");
@@ -1108,7 +1138,10 @@ fn fit_layout_takes_the_source_when_it_moves_the_plot() {
             .fit_layout(groups)
     })
     .expect("fit");
-    assert_eq!(r.monotonic_config(id).expect("config"), &laid_out);
+    assert_eq!(
+        r.monotonic_chart_ref(id).expect("config").config(),
+        &laid_out
+    );
     assert!(needs(&r, id).is_empty());
     assert_identical(
         &export(&mut r, id, 1.0).expect("fitted"),
@@ -1176,7 +1209,7 @@ fn draws_and_picks_never_need_the_source() {
         )
         .expect("zoom by the full call");
     check(&mut r, "zoomed");
-    let mut y = r.monotonic_config(id).expect("config").clone();
+    let mut y = r.monotonic_chart_ref(id).expect("config").config().clone();
     y.left_y.max = 3.0;
     edit(&mut r, id, y).expect("y range");
     check(&mut r, "y range");
@@ -1271,8 +1304,9 @@ fn every_other_setting_draws_without_the_source() {
     use renderer::layout::Side;
     let values = signal_values(0..100_000);
     let (mut r, id) = single(&values);
-    let measure =
-        renderer::CpuTextMeasure::for_style(&r.monotonic_config(id).expect("c").draw_style);
+    let measure = renderer::CpuTextMeasure::for_style(
+        &r.monotonic_chart_ref(id).expect("c").config().draw_style,
+    );
     type Edit = fn(&mut renderer::Config, &renderer::CpuTextMeasure);
     let edits: [(&str, Edit); 13] = [
         ("y range", |c, _| c.left_y.max = 3.0),
@@ -1353,7 +1387,7 @@ fn every_other_setting_draws_without_the_source() {
         }),
     ];
     for (what, change) in edits {
-        let mut next = r.monotonic_config(id).expect("config").clone();
+        let mut next = r.monotonic_chart_ref(id).expect("config").config().clone();
         let area = next.data_area().expect("area").0;
         change(&mut next, &measure);
         assert_eq!(
@@ -1398,7 +1432,7 @@ fn every_other_setting_draws_without_the_source() {
             .set_series(vec![series.clone()])
             .expect(what);
         assert!(needs(&r, id).is_empty(), "{what} needs no source");
-        let config = r.monotonic_config(id).expect("config").clone();
+        let config = r.monotonic_chart_ref(id).expect("config").config().clone();
         assert_identical(
             &export(&mut r, id, 1.0).expect(what),
             &fresh_image(&config, &[series], &values),
@@ -1432,7 +1466,7 @@ fn autoscale_fits_x_to_the_grid_and_y_to_the_reduction() {
         .expect("monotonic chart")
         .set_monotonic("g", &source, MonotonicRange::Autoscale)
         .expect("autoscale");
-    let fitted = r.monotonic_config(id).expect("config").clone();
+    let fitted = r.monotonic_chart_ref(id).expect("config").config().clone();
     assert_eq!(
         (fitted.bottom_x.min, fitted.bottom_x.max),
         (2.0, 2.0 + 49_999.0 * 0.5)
@@ -1478,7 +1512,7 @@ fn autoscale_fits_x_to_the_grid_and_y_to_the_reduction() {
         .expect("monotonic chart")
         .set_monotonic("g", &from_zero, MonotonicRange::Autoscale)
         .expect("overlay autoscale");
-    let fitted = r.monotonic_config(id).expect("config");
+    let fitted = r.monotonic_chart_ref(id).expect("config").config();
     assert_eq!((fitted.bottom_x.min, fitted.bottom_x.max), (0.0, 49_999.0));
     let axis = &fitted.overlays[0].y_axis;
     assert!((axis.min - (lo - pad)).abs() < 1e-12 && (axis.max - (hi + pad)).abs() < 1e-12);
@@ -1521,7 +1555,7 @@ fn autoscale_fits_each_y_axis_to_every_channel_on_it() {
             .expect("monotonic chart")
             .set_monotonic("g", &source, MonotonicRange::Autoscale)
             .expect("autoscale");
-        let fitted = r.monotonic_config(id).expect("config");
+        let fitted = r.monotonic_chart_ref(id).expect("config").config();
         let got = (fitted.left_y.min, fitted.left_y.max);
         assert!(
             close(got, padded(-50.0, 110.0)),
@@ -1544,7 +1578,7 @@ fn autoscale_fits_each_y_axis_to_every_channel_on_it() {
         .expect("monotonic chart")
         .set_monotonic("g", &source, MonotonicRange::Autoscale)
         .expect("autoscale");
-    let fitted = r.monotonic_config(id).expect("config");
+    let fitted = r.monotonic_chart_ref(id).expect("config").config();
     let base = (fitted.left_y.min, fitted.left_y.max);
     assert!(close(base, padded(-50.0, 110.0)), "base {base:?}");
     let overlay = (fitted.overlays[0].y_axis.min, fitted.overlays[0].y_axis.max);
@@ -1563,7 +1597,7 @@ fn a_plot_area_drag_keeps_the_envelope_and_a_resize_takes_the_source() {
     use renderer::{Draggable as _, Resizable as _};
     let values = signal_values(0..100_000);
     let (mut r, id) = single(&values);
-    let mut config = r.monotonic_config(id).expect("config").clone();
+    let mut config = r.monotonic_chart_ref(id).expect("config").config().clone();
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     let area = renderer::select::DataAreaElement;
     let before = config.data_area().expect("area").0;
@@ -1615,7 +1649,10 @@ fn a_plot_area_drag_keeps_the_envelope_and_a_resize_takes_the_source() {
             ..
         })
     ));
-    assert_eq!(r.monotonic_config(id).expect("config"), &before.config);
+    assert_eq!(
+        r.monotonic_chart_ref(id).expect("config").config(),
+        &before.config
+    );
 
     lent(&values, |groups| {
         r.monotonic_chart(id).expect("monotonic chart").resize(
@@ -1626,7 +1663,7 @@ fn a_plot_area_drag_keeps_the_envelope_and_a_resize_takes_the_source() {
         )
     })
     .expect("plot-area resize");
-    let resized = r.monotonic_config(id).expect("config").clone();
+    let resized = r.monotonic_chart_ref(id).expect("config").config().clone();
     assert_eq!(resized.data_area().expect("area").0, proposed);
     assert!(needs(&r, id).is_empty());
     pick_middle(&mut r, id).expect("pick");
@@ -1646,10 +1683,15 @@ fn a_plot_area_drag_keeps_the_envelope_and_a_resize_takes_the_source() {
 fn resize_monotonic_refuses_both_steps_or_applies_both() {
     let values = signal_values(0..100_000);
     let (mut r, id) = single(&values);
-    let area = r.monotonic_config(id).expect("config").chart_area.0;
+    let area = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .chart_area
+        .0;
     let narrower = Rect { width: 500, ..area };
     let placed = |r: &Renderer| {
-        let (_, panel, scale) = r.monotonic_display_config(id).expect("display");
+        let (_, panel, scale) = r.monotonic_chart_ref(id).expect("display").display_config();
         (panel, scale)
     };
     let shown = placed(&r);
@@ -1683,7 +1725,7 @@ fn resize_monotonic_refuses_both_steps_or_applies_both() {
         )
     })
     .expect("both steps with the source");
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     assert_eq!(config.chart_area.0, narrower);
     assert!(needs(&r, id).is_empty());
     assert_identical(
@@ -1761,7 +1803,7 @@ fn pixel_of(config: &renderer::Config, x: f64, y: f64) -> [f32; 2] {
 fn pick(r: &mut Renderer, id: MonotonicChartId, at: [f32; 2]) -> Option<renderer::PickedData> {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .expect("picker");
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     harness::show_monotonic_for_pick(r, id);
     r.monotonic_chart(id)
         .expect("chart")
@@ -1775,10 +1817,12 @@ fn pick(r: &mut Renderer, id: MonotonicChartId, at: [f32; 2]) -> Option<renderer
 fn pick_full(r: &mut Renderer, id: ChartId, at: [f32; 2]) -> Option<renderer::PickedData> {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .expect("picker");
-    let config = r.chart_config(id).expect("config").clone();
+    let config = r.chart(id).expect("config").config().clone();
     let request = pick_request(&config, at);
     harness::show_for_pick(r, id, &request);
-    r.pick_chart_data(id, request)
+    r.chart_mut(id)
+        .expect("pick")
+        .pick_data(request)
         .expect("pick")
         .resolve_blocking()
         .expect("resolve")
@@ -1827,7 +1871,10 @@ fn a_pick_reports_the_logical_index_of_a_kept_point() {
     for i in [10usize, 33, 77] {
         let at = pixel_of(&config, i as f64, sparse[i]);
         assert_eq!(
-            r.monotonic_kept_point(id, "m", i).expect("kept"),
+            r.monotonic_chart_ref(id)
+                .expect("kept")
+                .kept_point("m", i)
+                .expect("kept"),
             Some((i as f64, sparse[i]))
         );
         let point = r
@@ -1845,7 +1892,7 @@ fn a_pick_reports_the_logical_index_of_a_kept_point() {
     // Dense: the highest sample of the whole window is a kept extreme.
     let dense = signal_values(0..100_000);
     let (mut r, id) = single(&dense);
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     let (top, _) =
         dense.iter().enumerate().fold(
             (0, f64::MIN),
@@ -1854,7 +1901,9 @@ fn a_pick_reports_the_logical_index_of_a_kept_point() {
     let at = pixel_of(&config, top as f64, dense[top]);
     let index = picked_index(&pick(&mut r, id, at)).expect("a kept point is picked");
     let (x, y) = r
-        .monotonic_kept_point(id, "m", index)
+        .monotonic_chart_ref(id)
+        .expect("kept")
+        .kept_point("m", index)
         .expect("kept")
         .expect("the picked index is kept");
     assert_eq!((x, y), (index as f64, dense[index]));
@@ -1864,13 +1913,16 @@ fn a_pick_reports_the_logical_index_of_a_kept_point() {
         "the picked point lies under the cursor"
     );
     assert_eq!(
-        r.monotonic_kept_point(id, "m", top + 1).expect("kept"),
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("m", top + 1)
+            .expect("kept"),
         None
     );
 }
 
 fn select(r: &mut Renderer, id: MonotonicChartId, index: Option<usize>) {
-    let mut config = r.monotonic_config(id).expect("config").clone();
+    let mut config = r.monotonic_chart_ref(id).expect("config").config().clone();
     config.picked_data = index.map(|point_index| renderer::DataSelectionsConfig {
         visible: true,
         refs: vec![renderer::PickedDataRef::Point {
@@ -1889,7 +1941,7 @@ fn select(r: &mut Renderer, id: MonotonicChartId, index: Option<usize>) {
 fn the_picked_highlight_rings_the_kept_point() {
     let values = signal_values(0..1_000);
     let (mut r, id) = single(&values);
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     let plain = export(&mut r, id, 1.0).expect("plain");
     select(&mut r, id, Some(400));
     assert!(needs(&r, id).is_empty());
@@ -1914,7 +1966,13 @@ fn the_picked_highlight_rings_the_kept_point() {
     let (mut r, id) = single(&dense);
     let plain = export(&mut r, id, 1.0).expect("plain");
     let dropped = (0..dense.len())
-        .find(|&i| r.monotonic_kept_point(id, "m", i).expect("kept").is_none())
+        .find(|&i| {
+            r.monotonic_chart_ref(id)
+                .expect("kept")
+                .kept_point("m", i)
+                .expect("kept")
+                .is_none()
+        })
         .expect("a dense view drops samples");
     select(&mut r, id, Some(dropped));
     assert_identical(
@@ -1951,12 +2009,19 @@ fn step_selection_walks_the_kept_points() {
         )
         .expect("set");
     let kept: Vec<usize> = (0..values.len())
-        .filter(|&i| r.monotonic_kept_point(id, "m", i).expect("kept").is_some())
+        .filter(|&i| {
+            r.monotonic_chart_ref(id)
+                .expect("kept")
+                .kept_point("m", i)
+                .expect("kept")
+                .is_some()
+        })
         .collect();
     select(&mut r, id, Some(kept[10]));
     let selected = |r: &Renderer| match r
-        .monotonic_config(id)
+        .monotonic_chart_ref(id)
         .expect("config")
+        .config()
         .picked_data
         .as_ref()
         .and_then(|s| s.refs.first())
@@ -1991,7 +2056,9 @@ fn step_selection_walks_the_kept_points() {
     let (series, index) = selected(&r);
     assert_eq!(series, "n");
     assert!(
-        r.monotonic_kept_point(id, "n", index)
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("n", index)
             .expect("kept")
             .is_some()
     );
@@ -2039,8 +2106,9 @@ fn the_legend_draws_the_series_line() {
     // The data stays below y = 2 of 40: the red in the upper band is the
     // legend's line swatch.
     let area = r
-        .monotonic_config(id)
+        .monotonic_chart_ref(id)
         .expect("c")
+        .config()
         .data_area()
         .expect("area")
         .0;
@@ -2138,7 +2206,7 @@ fn overlays_and_subplots_draw_their_envelopes() {
             MonotonicAppend { sliding: true },
         )
         .expect("slide");
-    let stored = r.monotonic_config(monotonic).expect("config");
+    let stored = r.monotonic_chart_ref(monotonic).expect("config").config();
     assert_eq!(
         (
             stored.subplots[0].config.bottom_x.min,
@@ -2158,8 +2226,8 @@ fn overlays_and_subplots_draw_their_envelopes() {
 fn a_document_round_trip_draws_the_same_image() {
     let values = signal_values(0..20_000);
     let (mut r, id) = single(&values);
-    let config = r.monotonic_config(id).expect("config").clone();
-    let series = r.monotonic_series(id).expect("series").to_vec();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let series = r.monotonic_chart_ref(id).expect("series").series().to_vec();
     let config_json = serde_json::to_string(&config).expect("config json");
     let series_json = serde_json::to_string(&series).expect("series json");
     assert!(series_json.contains("\"MonotonicLine\""));
@@ -2236,7 +2304,7 @@ fn series_edits_and_column_ownership() {
         .expect("host column");
     let mut taken = SeriesConfig::monotonic_line("t", "h", 0);
     taken.x_column = "taken.x".into();
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     let other = r
         .register_monotonic_chart(config, vec![taken])
         .expect("chart");
@@ -2329,9 +2397,15 @@ fn three_hundred_channels_draw_as_three_hundred_series() {
         .expect("monotonic chart")
         .set_monotonic("g", &source, range)
         .expect("set");
-    assert!(r.monotonic_needs_source(id).expect("needs").is_empty());
+    assert!(
+        r.monotonic_chart_ref(id)
+            .expect("needs")
+            .needs_source()
+            .expect("needs")
+            .is_empty()
+    );
     let image = export(&mut r, id, 1.0).expect("export");
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     for c in [0usize, 128, 255, 256, 299] {
         let [x, y] = pixel_of(&config, 2_000.0, c as f64 + 0.3 * signal(2_000));
         let near = (y as u32 - 2..=y as u32 + 2)
@@ -2418,7 +2492,7 @@ fn groups_on_an_overlay_with_its_own_x_zoom_and_slide_independently() {
             },
         )
         .expect("overlay zoom");
-    let fitted = r.monotonic_config(id).expect("config").clone();
+    let fitted = r.monotonic_chart_ref(id).expect("config").config().clone();
     assert_eq!((fitted.bottom_x.min, fitted.bottom_x.max), (0.0, 5_000.0));
     let own = &fitted.overlays[0].x_axis;
     assert_eq!((own.min, own.max), (6_000.0, end));
@@ -2432,7 +2506,7 @@ fn groups_on_an_overlay_with_its_own_x_zoom_and_slide_independently() {
             MonotonicAppend { sliding: true },
         )
         .expect("overlay slide");
-    let slid = r.monotonic_config(id).expect("config").clone();
+    let slid = r.monotonic_chart_ref(id).expect("config").config().clone();
     assert_eq!((slid.bottom_x.min, slid.bottom_x.max), (0.0, 5_000.0));
     let own = &slid.overlays[0].x_axis;
     assert_eq!((own.min, own.max), (6_000.0 + 500.0, end + 500.0));
@@ -2445,7 +2519,7 @@ fn groups_on_an_overlay_with_its_own_x_zoom_and_slide_independently() {
         .expect("monotonic chart")
         .set_monotonic("h", &sg, MonotonicRange::Autoscale)
         .expect("overlay autoscale");
-    let auto = r.monotonic_config(id).expect("config").clone();
+    let auto = r.monotonic_chart_ref(id).expect("config").config().clone();
     let own = &auto.overlays[0].x_axis;
     assert_eq!((own.min, own.max), (0.0, (grown.len() - 1) as f64 * 2.5));
     assert_eq!((auto.bottom_x.min, auto.bottom_x.max), (0.0, 5_000.0));
@@ -2522,17 +2596,27 @@ fn autoscale_keeps_every_group_on_a_shared_y_axis_in_view() {
     chart
         .set_monotonic("h", &sh, MonotonicRange::Autoscale)
         .expect("overlay group");
-    let y = r.monotonic_config(id).expect("config").left_y.clone();
+    let y = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .left_y
+        .clone();
     assert!(y.min < -1.0 && y.max > 6.0, "both groups in view: {y:?}");
     // The other order fits the same axis.
     r.monotonic_chart(id)
         .expect("monotonic chart")
         .set_monotonic("g", &sl, MonotonicRange::Autoscale)
         .expect("base group again");
-    let again = r.monotonic_config(id).expect("config").left_y.clone();
+    let again = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .left_y
+        .clone();
     assert_eq!((again.min, again.max), (y.min, y.max));
     // The overlay's own x is its group's grid; the parent's, the base's.
-    let config = r.monotonic_config(id).expect("config");
+    let config = r.monotonic_chart_ref(id).expect("config").config();
     assert_eq!(config.overlays[0].x_axis.max, 2_999.0 * 3.0);
     assert_eq!(config.bottom_x.max, 7_999.0);
 }
@@ -2581,7 +2665,7 @@ fn a_monotonic_chart_refuses_a_feynman_series() {
             .expect("chart")
             .set_series(vec![monotonic_series(1.0), diagram.clone()])
     ));
-    assert_eq!(r.monotonic_series(id).expect("series").len(), 1);
+    assert_eq!(r.monotonic_chart_ref(id).expect("series").series().len(), 1);
     // The general chart takes it.
     r.register_chart(config, vec![diagram])
         .expect("general chart");
@@ -2630,7 +2714,10 @@ fn two_groups(values: &[f64]) -> (Renderer, MonotonicChartId) {
 }
 
 fn all_needs(r: &Renderer, id: MonotonicChartId) -> Vec<renderer::MonotonicSourceNeed> {
-    r.monotonic_needs_source(id).expect("needs_source")
+    r.monotonic_chart_ref(id)
+        .expect("needs_source")
+        .needs_source()
+        .expect("needs_source")
 }
 
 fn column_ids(r: &Renderer) -> Vec<String> {
@@ -2801,11 +2888,13 @@ fn a_failed_rescaled_export_leaves_no_transient_state() {
 fn a_refused_sliding_append_changes_nothing() {
     let values = signal_values(0..200);
     let (mut r, id) = two_groups(&values);
-    let config = r.monotonic_config(id).expect("config").clone();
-    let series = r.monotonic_series(id).expect("series").to_vec();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let series = r.monotonic_chart_ref(id).expect("series").series().to_vec();
     let image = export(&mut r, id, 1.0).expect("before");
     assert!(
-        r.monotonic_kept_point(id, "a", 199)
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("a", 199)
             .expect("kept")
             .is_some()
     );
@@ -2829,17 +2918,25 @@ fn a_refused_sliding_append_changes_nothing() {
         ),
         "{refused:?}"
     );
-    assert_eq!(r.monotonic_config(id).expect("config"), &config);
-    assert_eq!(r.monotonic_series(id).expect("series"), series.as_slice());
+    assert_eq!(r.monotonic_chart_ref(id).expect("config").config(), &config);
+    assert_eq!(
+        r.monotonic_chart_ref(id).expect("series").series(),
+        series.as_slice()
+    );
     for index in 200..210 {
         assert_eq!(
-            r.monotonic_kept_point(id, "a", index).expect("kept"),
+            r.monotonic_chart_ref(id)
+                .expect("kept")
+                .kept_point("a", index)
+                .expect("kept"),
             None,
             "refused sample {index} is kept"
         );
     }
     assert!(
-        r.monotonic_kept_point(id, "a", 199)
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("a", 199)
             .expect("kept")
             .is_some()
     );
@@ -2864,7 +2961,7 @@ fn a_refused_sliding_append_changes_nothing() {
             MonotonicAppend { sliding: false },
         )
         .expect("non-sliding append");
-    assert_eq!(r.monotonic_config(id).expect("config"), &config);
+    assert_eq!(r.monotonic_chart_ref(id).expect("config").config(), &config);
     assert!(all_needs(&r, id).is_empty());
     export(&mut r, id, 1.0).expect("after the append");
 }
@@ -2934,7 +3031,7 @@ fn an_export_past_the_texture_limit_allocates_nothing() {
 fn a_general_series_cannot_read_an_envelope_column() {
     let values = signal_values(0..200);
     let (mut r, id) = single(&values);
-    let config = r.monotonic_config(id).expect("config").clone();
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     let mut general = config.clone();
     general.layout_state = renderer::LayoutState::Fixed;
     let reader = || SeriesConfig::line("h", "m.monotonic.x", "m.monotonic.y").color(BLUE);
@@ -2961,17 +3058,19 @@ fn a_general_series_cannot_read_an_envelope_column() {
     let plain = r
         .register_chart(general.clone(), vec![SeriesConfig::line("h", "x", "y")])
         .expect("plain chart");
-    assert!(reserved(r.set_chart_series(plain, vec![reader()])));
-    assert!(reserved(r.set_chart_state(
-        plain,
-        general.clone(),
-        vec![reader()]
-    )));
-    let batch =
-        r.begin_replace_chart_columns::<0, _>(plain, [], |_| Ok((general.clone(), vec![reader()])));
+    assert!(reserved(
+        r.chart_mut(plain)
+            .and_then(|mut chart| chart.set_series(vec![reader()]))
+    ));
+    assert!(reserved(r.chart_mut(plain).and_then(|mut chart| {
+        chart.set_state(general.clone(), vec![reader()])
+    })));
+    let batch = r.chart_mut(plain).and_then(|chart| {
+        chart.begin_replace_columns::<0, _>([], |_| Ok((general.clone(), vec![reader()])))
+    });
     assert!(reserved(batch.map(|_| ())));
     assert_eq!(
-        r.chart_series(plain).expect("series")[0].x_column,
+        r.chart(plain).expect("series").series()[0].x_column,
         "x",
         "the plain chart keeps its series"
     );
@@ -2999,7 +3098,7 @@ fn a_general_series_cannot_read_an_envelope_column() {
             .expect("monotonic chart")
             .set_series(vec![named_monotonic("o", 1.0), reader()])
     ));
-    assert_eq!(r.monotonic_series(id).expect("series").len(), 1);
+    assert_eq!(r.monotonic_chart_ref(id).expect("series").series().len(), 1);
     assert!(needs(&r, id).is_empty());
     // Once the envelope is gone the id is an ordinary unknown column.
     r.monotonic_chart(id)
@@ -3032,7 +3131,13 @@ fn a_slid_out_selection_draws_nothing_and_steps_back_in() {
             MonotonicAppend { sliding: true },
         )
         .expect("slide");
-    assert_eq!(r.monotonic_kept_point(id, "m", 2).expect("kept"), None);
+    assert_eq!(
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("m", 2)
+            .expect("kept"),
+        None
+    );
     {
         let ringed = export(&mut r, id, 1.0).expect("selected");
         select(&mut r, id, None);
@@ -3046,7 +3151,13 @@ fn a_slid_out_selection_draws_nothing_and_steps_back_in() {
             .step_selection(1, 0)
             .expect("step")
     );
-    let stepped = match r.monotonic_config(id).expect("config").picked_data.as_ref() {
+    let stepped = match r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .picked_data
+        .as_ref()
+    {
         Some(selection) => match selection.refs.first() {
             Some(renderer::PickedDataRef::Point { point_index, .. }) => *point_index,
             other => panic!("selection {other:?}"),
@@ -3055,7 +3166,9 @@ fn a_slid_out_selection_draws_nothing_and_steps_back_in() {
     };
     assert!(stepped > 2, "stepped to {stepped}, a kept point");
     assert!(
-        r.monotonic_kept_point(id, "m", stepped)
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("m", stepped)
             .expect("kept")
             .is_some()
     );

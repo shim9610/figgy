@@ -148,8 +148,8 @@ impl<'w> WindowedRenderer<'w> {
 
     /// Pick chart `id` at a surface pixel, through the placement the
     /// window's draws give it (#469): the display set with
-    /// [`Renderer::set_chart_display`] (fitted to its surface, or held with
-    /// [`Renderer::hold_chart_display`]), or the stored document at scale 1
+    /// [`ChartMut::set_display`] (fitted to its surface, or held with
+    /// [`ChartMut::hold_display`]), or the stored document at scale 1
     /// when no display is set. The surface's own size plays no part, so a
     /// pick lands on the ink [`Self::draw_registered`] drew under the cursor.
     pub fn pick_window_point(
@@ -177,7 +177,7 @@ impl<'w> WindowedRenderer<'w> {
     /// of chart `id` needs (the nearest-datum kernel, and its 3D projection
     /// on a 3D chart), before [`Self::pick_window_point`] or
     /// [`Self::pick_window_data`] submits it (#299, #381): see
-    /// [`Renderer::compile_pick_pipelines_async`]. One pipeline serves
+    /// [`ChartMut::compile_pick_pipelines`]. One pipeline serves
     /// every cursor, so `canvas_position_px` and `max_distance_px` only
     /// complete the request.
     #[cfg(target_arch = "wasm32")]
@@ -203,7 +203,7 @@ impl<'w> WindowedRenderer<'w> {
     /// Compile, through the browser's async API, the typed data pick
     /// kernels a [`Self::pick_window_data`] of chart `id` at
     /// `canvas_position_px` dispatches, before it submits (#327): see
-    /// [`Renderer::compile_data_pick_pipelines_async`].
+    /// [`ChartMut::compile_data_pick_pipelines`].
     #[cfg(target_arch = "wasm32")]
     pub async fn compile_window_data_pick_pipelines(
         &mut self,
@@ -509,7 +509,7 @@ impl Drop for WindowedRenderer<'_> {
 impl Renderer {
     /// The display scale and where chart `id`'s whole document lands on the
     /// surface, as [`Self::prepare_registered`] draws it
-    /// ([`Self::chart_display_config`]): the window picks' placement
+    /// ([`ChartRef::display_config`]): the window picks' placement
     /// (#469). `None` for an unknown chart.
     pub(super) fn window_pick_placement(&self, id: ChartId) -> Option<(f32, Rect)> {
         let (placed, _, scale) = self.chart_display_config(id).ok()?;

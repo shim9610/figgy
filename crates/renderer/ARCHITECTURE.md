@@ -421,7 +421,7 @@ Browser frame flow, simplified from `FiggyChart::frame` in
 
 ```rust
 renderer.sync_external_invalidations()?;
-let stamp = renderer.chart_render_stamp(chart_id)?;
+let stamp = renderer.chart(chart_id)?.render_stamp();
 let draw = stamp.needs_draw_since(last_presented_stamp.as_ref());
 let raster = stamp.needs_raster_since(last_presented_stamp.as_ref());
 let annotations = stamp.needs_annotation_raster_since(last_presented_stamp.as_ref())
@@ -436,7 +436,7 @@ if !draw && !raster && !view_dirty && !redraw_pending {
     return Ok(());
 }
 renderer.process_pending_maintenance()?;
-let stamp = renderer.chart_render_stamp(chart_id)?;
+let stamp = renderer.chart(chart_id)?.render_stamp();
 // `draw_registered` redraws the text and axis raster itself when the
 // stored chart, its selection or its display placement changed (#265).
 if annotations && !raster {
@@ -987,7 +987,7 @@ pool 컬럼 (x, y) ──┐                       Transform uniform (304 B writ
 
 ```rust
 renderer.sync_external_invalidations()?;
-let stamp = renderer.chart_render_stamp(chart_id)?;
+let stamp = renderer.chart(chart_id)?.render_stamp();
 let draw = stamp.needs_draw_since(last_presented_stamp.as_ref());
 let raster = stamp.needs_raster_since(last_presented_stamp.as_ref());
 let annotations = stamp.needs_annotation_raster_since(last_presented_stamp.as_ref())
@@ -1002,7 +1002,7 @@ if !draw && !raster && !view_dirty && !redraw_pending {
     return Ok(());
 }
 renderer.process_pending_maintenance()?;
-let stamp = renderer.chart_render_stamp(chart_id)?;
+let stamp = renderer.chart(chart_id)?.render_stamp();
 // 저장된 차트, 그 선택 상태, 표시 위치가 바뀌었으면 `draw_registered`가
 // 텍스트·축 래스터를 직접 다시 그린다(#265).
 if annotations && !raster {

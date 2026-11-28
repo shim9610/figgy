@@ -227,19 +227,20 @@ pub use render_warning::{
 };
 pub use renderer::{
     AnnotationRefresh, AutoFitAllTicket, AxisRefresh, AxisViewState, ChartColumnsReplacement,
-    ChartDrawItem, ChartId, ChartRenderStamp, ChartSourcesReplacement, ChartStyle, ChartView,
-    ChartViewLayerStamps, ChartViewState, ColumnUpload, ExportOptions, ExportScope, ExportSource,
-    FIT_RANGES_PADDING, FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest,
-    LinkExitFitTicket, LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem,
-    MonotonicChartId, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
-    PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
-    PreparationFeature, PreparedFrame, PreparedPipelines, RadialLabelFitTicket, RasterImage,
-    ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer,
-    RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit,
-    ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest,
-    StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions, WindowedRenderer,
-    clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
-    energy_level_records, fit_display_panel, place_document,
+    ChartDrawItem, ChartId, ChartMut, ChartRef, ChartRenderStamp, ChartSourcesReplacement,
+    ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState, ColumnUpload, DisplayHold,
+    ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING, FirstFrame, FitCommitToken,
+    FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket, LinkExitWrite, MIN_EXPORT_SCALE,
+    MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef, MonotonicGroupRef,
+    MonotonicRange, MonotonicSourceNeed, PipelineCounts, PipelineFailure, PipelineFailureKind,
+    PipelinePreparation, PipelineReadiness, PipelineStatus, PreparationFeature, PreparedFrame,
+    PreparedPipelines, RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus,
+    RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert, RendererDevice,
+    ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
+    StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions,
+    ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale, display_config_for_surface,
+    dpi_to_scale, draw_style_supports, encode_png, energy_level_records, fit_display_panel,
+    place_document,
 };
 pub use resize::{Resizable, ResizeHandle};
 pub use select::{

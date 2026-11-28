@@ -121,22 +121,21 @@ fn bars(id: &str, edges: &str, heights: &str) -> SeriesConfig {
 fn register(r: &mut Renderer, config: &Config, series: &[SeriesConfig], scale: f32) -> ChartId {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     if scale != 1.0 {
-        let document = r.chart_config(id).unwrap().document_area();
-        r.set_chart_display(
-            id,
-            Some((
+        let document = r.chart(id).unwrap().config().document_area();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((
                 ((document.x + document.width) as f32 * scale) as u32,
                 ((document.y + document.height) as f32 * scale) as u32,
-            )),
-        )
-        .unwrap();
+            )))
+            .unwrap();
     }
     id
 }
 
 /// One on-screen prepare of chart `id`, as a host's frame runs it.
 fn draw(r: &mut Renderer, id: ChartId) {
-    let (config, panel, scale) = r.chart_display_config(id).unwrap();
+    let (config, panel, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
     let mut view = r
         .create_chart_view(
@@ -154,7 +153,7 @@ fn draw(r: &mut Renderer, id: ChartId) {
 
 /// Where base-axis `(x, y)` lands on chart `id` as drawn.
 fn placed(r: &Renderer, id: ChartId, x: f64, y: f64) -> (f32, f32) {
-    let (config, _, _) = r.chart_display_config(id).unwrap();
+    let (config, _, _) = r.chart(id).unwrap().display_config();
     let area = config.data_area().unwrap().0;
     let (ax, ay, aw, ah) = (
         area.x as f32,
@@ -168,8 +167,8 @@ fn placed(r: &Renderer, id: ChartId, x: f64, y: f64) -> (f32, f32) {
 }
 
 fn request(r: &Renderer, id: ChartId, at: (f32, f32), reach: f32) -> GpuPickRequest {
-    let (_, panel, scale) = r.chart_display_config(id).unwrap();
-    let document = r.chart_config(id).unwrap().document_area();
+    let (_, panel, scale) = r.chart(id).unwrap().display_config();
+    let document = r.chart(id).unwrap().config().document_area();
     GpuPickRequest::new(
         [at.0, at.1],
         Rect {
@@ -188,7 +187,9 @@ fn request(r: &Renderer, id: ChartId, at: (f32, f32), reach: f32) -> GpuPickRequ
 fn pick(r: &mut Renderer, id: ChartId, (x, y): (f64, f64), reach: f32) -> DataPickResult {
     let at = placed(r, id, x, y);
     let request = request(r, id, at, reach);
-    r.pick_chart_data(id, request)
+    r.chart_mut(id)
+        .unwrap()
+        .pick_data(request)
         .unwrap()
         .resolve_full_blocking()
         .unwrap()
@@ -293,9 +294,9 @@ fn a_bar_under_a_line_picks_the_bar_and_the_line_picks_its_point() {
             // where the line crosses a bar the tie now goes to the line's
             // active layer.
             if overlay {
-                let mut active = r.chart_config(id).unwrap().clone();
+                let mut active = r.chart(id).unwrap().config().clone();
                 active.set_active_layer(LayerRef::Overlay(0));
-                r.set_chart_config(id, active).unwrap();
+                r.chart_mut(id).unwrap().set_config(active).unwrap();
                 draw(&mut r, id);
                 let result = pick(&mut r, id, (5.0, 10.0), 2.0 * scale);
                 assert_eq!(owner(&result), Some("hist"), "{what}");
@@ -404,7 +405,7 @@ fn the_last_of_many_series_owns_the_ink() {
         let result = pick(&mut r, id, (5.0, 50.0), 0.0);
         assert_eq!(owner(&result), Some(last.as_str()), "{count} series");
         assert_eq!(point(&result), Some((last.as_str(), 0)), "{count} series");
-        let (_, panel, _) = r.chart_display_config(id).unwrap();
+        let (_, panel, _) = r.chart(id).unwrap().display_config();
         let mask = 4 * u64::from(panel.width) * u64::from(panel.height);
         assert!(after >= before + mask, "the mask is charged");
         eprintln!(

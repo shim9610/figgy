@@ -280,7 +280,7 @@ pub(in crate::renderer) struct ChartRenderState {
         HashMap<FitSeriesStamp, Option<crate::gpu_extent::GpuSeriesExtent>>,
     /// The surface a host draws this chart on through
     /// [`Renderer::prepare_registered`], when it set one with
-    /// [`Renderer::set_chart_display`]; `None` draws the document as stored.
+    /// [`ChartMut::set_display`]; `None` draws the document as stored.
     pub(in crate::renderer) display: Option<ChartDisplay>,
     /// The pick warm-up a browser renderer last scheduled for this chart
     /// (#363, #381, [`Renderer::warm_first_pick`]).
@@ -335,15 +335,15 @@ pub(in crate::renderer) struct ChartDisplay {
     pub(in crate::renderer) placed: Option<PlacedDisplay>,
     /// The series' styles at `placed.scale`, with that scale's bits.
     pub(in crate::renderer) styles: Option<(u32, RegisteredChartStyles)>,
-    /// The placement held by [`Renderer::hold_chart_display`] while the
+    /// The placement held by [`ChartMut::hold_display`] while the
     /// host drags a subplot (#205), instead of the surface fit.
-    pub(in crate::renderer) hold: Option<DisplayHold>,
+    pub(in crate::renderer) hold: Option<HeldPlacement>,
 }
 
 /// A held placement: the scale and the surface position of the parent's
 /// `chart_area` origin, as they were when the hold began.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::renderer) struct DisplayHold {
+pub(in crate::renderer) struct HeldPlacement {
     pub(in crate::renderer) scale: f32,
     pub(in crate::renderer) origin: [i64; 2],
 }

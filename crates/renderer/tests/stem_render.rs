@@ -328,12 +328,14 @@ fn pick_at(
     );
     let picked = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 

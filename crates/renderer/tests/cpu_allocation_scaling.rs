@@ -844,7 +844,7 @@ fn categorical_renderer(n: usize) -> Renderer {
 
 /// One on-screen prepare of registered chart `id`, as a host's frame runs it.
 fn draw_registered(renderer: &mut Renderer, id: renderer::ChartId) {
-    let (config, panel, scale) = renderer.chart_display_config(id).unwrap();
+    let (config, panel, scale) = renderer.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
     let mut view = renderer
         .create_chart_view(
@@ -865,7 +865,7 @@ fn draw_registered(renderer: &mut Renderer, id: renderer::ChartId) {
 /// The request of a pick at the middle of chart `id`'s data area as
 /// displayed.
 fn centre_pick(renderer: &Renderer, id: renderer::ChartId) -> renderer::GpuPickRequest {
-    let (config, panel, scale) = renderer.chart_display_config(id).unwrap();
+    let (config, panel, scale) = renderer.chart(id).unwrap().display_config();
     let area = config.data_area().unwrap().0;
     renderer::GpuPickRequest::new(
         [
@@ -891,18 +891,26 @@ fn categorical_interaction_costs(
     let mut renderer = categorical_renderer(n);
     let (config, series) = categorical_chart(n, kind);
     let id = renderer.register_chart(config, series).unwrap();
-    renderer.set_chart_display(id, Some((1200, 700))).unwrap();
+    renderer
+        .chart_mut(id)
+        .unwrap()
+        .set_display(Some((1200, 700)))
+        .unwrap();
     // Warm: every pipeline, kernel and cache the interactions reach.
     for _ in 0..2 {
         draw_registered(&mut renderer, id);
         let request = centre_pick(&renderer, id);
         let _ = renderer
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         let _ = renderer
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
@@ -920,42 +928,49 @@ fn categorical_interaction_costs(
     let request = centre_pick(&renderer, id);
     measure("hover pick", &mut renderer, &|r| {
         let _ = r
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
     });
     measure("click: typed pick and select", &mut renderer, &|r| {
         let picked = r
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         let reference = picked.picked.expect("the pick lands on a bar").to_ref();
-        let mut config = r.chart_config(id).unwrap().clone();
+        let mut config = r.chart(id).unwrap().config().clone();
         let selections = config
             .picked_data
             .get_or_insert_with(renderer::DataSelectionsConfig::empty);
         selections.refs.clear();
         selections.refs.push(reference);
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
     });
     measure("step_selection", &mut renderer, &|r| {
-        let mut config = r.chart_config(id).unwrap().clone();
+        let mut config = r.chart(id).unwrap().config().clone();
         let moved = config
-            .step_selection(r.chart_series(id).unwrap(), 1, 0, |_| Some(n))
+            .step_selection(r.chart(id).unwrap().series(), 1, 0, |_| Some(n))
             .unwrap();
         assert!(moved, "the selection steps to the next category");
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
     });
     measure("config edit (title)", &mut renderer, &|r| {
-        let mut config = r.chart_config(id).unwrap().clone();
+        let mut config = r.chart(id).unwrap().config().clone();
         config.chart_title.offset_x += 3.0;
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
     });
     measure("resize", &mut renderer, &|r| {
-        r.set_chart_display(id, Some((1100, 640))).unwrap();
-        let (config, panel, scale) = r.chart_display_config(id).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((1100, 640)))
+            .unwrap();
+        let (config, panel, scale) = r.chart(id).unwrap().display_config();
         let chart = Chart::new(config.into_owned());
         std::hint::black_box((chart, panel, scale));
     });
@@ -1111,15 +1126,19 @@ fn labelled_step_costs(n: usize) -> [(i64, u64); 3] {
         4.0,
     );
     let pick = |renderer: &mut Renderer| {
-        let ticket = renderer.pick_chart_data(id, request).unwrap();
+        let ticket = renderer.chart_mut(id).unwrap().pick_data(request).unwrap();
         let _ = test_gpu::block_on(ticket.resolve());
         settle_gpu(renderer);
     };
     let pan = |renderer: &mut Renderer, view: &mut renderer::ChartView, by: f64| {
-        let mut state = renderer.chart_view_state(id).unwrap();
+        let mut state = renderer.chart(id).unwrap().view_state();
         state.bottom_x.min += by;
         state.bottom_x.max += by;
-        renderer.set_chart_view_state(id, state).unwrap();
+        renderer
+            .chart_mut(id)
+            .unwrap()
+            .set_view_state(state)
+            .unwrap();
         draw(renderer, view);
     };
     // Warm every step: the first of each bakes, compiles and fills caches.
@@ -1136,10 +1155,14 @@ fn labelled_step_costs(n: usize) -> [(i64, u64); 3] {
         (peak_live_bytes() - start, calls() - before)
     };
     let edit = measure(&mut |renderer, _| {
-        let mut state = renderer.chart_view_state(id).unwrap();
+        let mut state = renderer.chart(id).unwrap().view_state();
         state.bottom_x.min += 0.5;
         state.bottom_x.max += 0.5;
-        renderer.set_chart_view_state(id, state).unwrap();
+        renderer
+            .chart_mut(id)
+            .unwrap()
+            .set_view_state(state)
+            .unwrap();
     });
     let after_edit = measure(&mut |renderer, view| draw(renderer, view));
     println!("DIAG {n}: edit {edit:?} frame after edit {after_edit:?}");

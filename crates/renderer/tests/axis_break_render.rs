@@ -371,12 +371,14 @@ fn pick_at(
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match hit {
         Some(renderer::PickedData::Point {
             series_id,
@@ -779,7 +781,7 @@ fn a_streamed_source_on_a_broken_axis_is_refused() {
             .register_chart(config, series.clone())
             .expect("registration admits the columns; the streaming inspector names the rule");
         let result = r.inspect_streaming_capability(id);
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
         match result {
             Err(renderer::FiggyError::InvalidSeriesConfig { series_id, kind }) => {
                 assert_eq!(series_id, "m");
@@ -807,7 +809,7 @@ fn a_streamed_source_on_a_broken_axis_is_refused() {
     plain.left_y.breaks = None;
     let id = r.register_chart(plain, series.clone()).unwrap();
     r.inspect_streaming_capability(id).unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 const BLACK: Color = Color::from_rgb8(0, 0, 0);
@@ -1485,7 +1487,9 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
     );
     test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1511,7 +1515,7 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
         assert_eq!(r.shader_set(), ShaderSet::Basic, "{tag}");
         r.register_chart(with.clone(), series.clone()).unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Full, "{tag}: registration");
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
 
         // The feature given to a registered chart, and a pick of it
         // afterwards.
@@ -1521,17 +1525,21 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
         let id = r.register_chart(plain.clone(), series.clone()).unwrap();
         test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
         .unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Basic, "{tag}");
-        r.set_chart_config(id, with.clone()).unwrap();
+        r.chart_mut(id).unwrap().set_config(with.clone()).unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Full, "{tag}: set_chart_config");
         test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1540,7 +1548,10 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
         // The same through `set_chart_state`.
         let mut r = layered_renderer();
         let id = r.register_chart(plain.clone(), series.clone()).unwrap();
-        r.set_chart_state(id, with.clone(), series.clone()).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_state(with.clone(), series.clone())
+            .unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Full, "{tag}: set_chart_state");
     }
 
@@ -1844,10 +1855,10 @@ fn a_fit_is_the_same_through_either_shader_set() {
         r.fit_ranges(&mut chart, &mut series).unwrap();
         r.ensure_errorbar_extent_engine_blocking().unwrap();
         let id = r.register_chart(config.clone(), series).unwrap();
-        let ticket = r.begin_auto_fit_all(id, 0.0).unwrap();
+        let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.0).unwrap();
         let resolved = ticket.resolve_blocking().unwrap();
         r.commit_auto_fit_all(resolved).unwrap();
-        let fitted = r.chart_config(id).unwrap();
+        let fitted = r.chart(id).unwrap().config();
         (
             (chart.config().bottom_x.min, chart.config().bottom_x.max),
             (chart.config().left_y.min, chart.config().left_y.max),
@@ -1903,7 +1914,7 @@ fn a_stream_that_gains_a_break_is_refused() {
     let mut x_broken = with_x_cuts(config(0.0, 100.0, &[(10.0, 90.0)]), &[(4.0, 6.0)]);
     x_broken.left_y.breaks = None;
     for broken in [config(0.0, 100.0, &[(10.0, 90.0)]), x_broken] {
-        r.set_chart_config(id, broken).unwrap();
+        r.chart_mut(id).unwrap().set_config(broken).unwrap();
         match r.inspect_streaming_capability(id) {
             Err(renderer::FiggyError::InvalidSeriesConfig { series_id, kind }) => {
                 assert_eq!(series_id, "m");
@@ -1917,7 +1928,7 @@ fn a_stream_that_gains_a_break_is_refused() {
     }
     // The break is removed: the chart streams again, whatever the renderer
     // compiles by now.
-    r.set_chart_config(id, plain.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_config(plain.clone()).unwrap();
     r.inspect_streaming_capability(id).unwrap();
     // A resident broken chart on the same renderer moves it to the full
     // shaders; the unbroken stream is still admitted.

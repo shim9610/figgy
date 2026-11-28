@@ -1007,7 +1007,15 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
                 scale,
                 0.0,
             );
-            match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+            match test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
                 Some(renderer::PickedData::HistogramBin { series_id, .. }) => Some(series_id),
                 _ => None,
             }
@@ -1019,9 +1027,15 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
         assert!(is_blue(pixel(&img, blue.0 + 1, y)));
         // The data pick addresses the active layer.
         assert_eq!(pick(&mut r, blue.0 + 1, y).as_deref(), Some("one"));
-        r.set_active_layer(id, LayerRef::Overlay(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Overlay(0))
+            .unwrap();
         assert_eq!(pick(&mut r, blue.0 + 1, y).as_deref(), Some("two"));
-        r.set_active_layer(id, LayerRef::Subplot(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Subplot(0))
+            .unwrap();
         let y = green.3 - 2;
         assert!(is_green(pixel(&img, green.0 + 1, y)));
         assert_eq!(
@@ -1029,7 +1043,7 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
             Some("sub_one"),
             "{scale}x"
         );
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1138,7 +1152,14 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
         1.0,
         0.0,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,
@@ -1332,7 +1353,14 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
         1.0,
         0.0,
     );
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,
@@ -1431,7 +1459,14 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
             1.0,
             0.0,
         );
-        test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+        test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
     };
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
@@ -1591,7 +1626,14 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
             0.0,
         );
         let start = std::time::Instant::now();
-        let _ = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        let _ = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         let pick = start.elapsed();
         eprintln!(
             "stacked group of {members} series over {N} categories: export {draw:?}, pick {pick:?}"
@@ -1665,8 +1707,11 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
         let id = r
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        r.set_chart_display(id, Some((WIDTH, HEIGHT))).unwrap();
-        let (display, panel, scale) = r.chart_display_config(id).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((WIDTH, HEIGHT)))
+            .unwrap();
+        let (display, panel, scale) = r.chart(id).unwrap().display_config();
         let area = display.data_area().unwrap().0;
         // The middle of category 20's bar, at value 4 of 0..8: inside the
         // bar (0 to 7) and the range (1 to 7).
@@ -1679,34 +1724,43 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
             scale,
             2.0,
         );
-        r.pick_chart(id, request)
+        r.chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         let picked = r
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         assert!(picked.picked.is_some(), "the pick lands on a bar");
         for dx in [1, -1] {
-            let mut config = r.chart_config(id).unwrap().clone();
+            let mut config = r.chart(id).unwrap().config().clone();
             assert!(
                 config
-                    .step_selection(r.chart_series(id).unwrap(), dx, 0, |_| Some(N))
+                    .step_selection(r.chart(id).unwrap().series(), dx, 0, |_| Some(N))
                     .unwrap()
             );
-            r.set_chart_config(id, config).unwrap();
+            r.chart_mut(id).unwrap().set_config(config).unwrap();
         }
         for offset in [12.0, -12.0] {
-            let mut config = r.chart_config(id).unwrap().clone();
+            let mut config = r.chart(id).unwrap().config().clone();
             config.chart_title.offset_x += offset;
-            r.set_chart_config(id, config).unwrap();
+            r.chart_mut(id).unwrap().set_config(config).unwrap();
         }
-        r.set_chart_display(id, Some((WIDTH / 2, HEIGHT / 2)))
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((WIDTH / 2, HEIGHT / 2)))
             .unwrap();
-        r.set_chart_display(id, Some((WIDTH, HEIGHT))).unwrap();
-        let stored = r.chart_config(id).unwrap().clone();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((WIDTH, HEIGHT)))
+            .unwrap();
+        let stored = r.chart(id).unwrap().config().clone();
         assert_eq!(&stored, chart.config());
         assert!(std::sync::Arc::ptr_eq(
             stored.bottom_x.categories.as_ref().unwrap(),
@@ -1773,13 +1827,15 @@ fn renderer_fits(
         .unwrap();
     r.ensure_errorbar_extent_engine_blocking().unwrap();
     let resolved = r
-        .begin_auto_fit_all(id, 0.0)
+        .chart(id)
+        .unwrap()
+        .begin_auto_fit_all(0.0)
         .unwrap()
         .resolve_blocking()
         .unwrap();
     r.commit_auto_fit_all(resolved).unwrap();
-    let whole = value_range(r.chart_config(id).unwrap(), direction);
-    r.remove_chart(id).unwrap();
+    let whole = value_range(r.chart(id).unwrap().config(), direction);
+    r.chart_mut(id).unwrap().remove().unwrap();
     [value_range(&candidate, direction), whole]
 }
 
@@ -1981,15 +2037,17 @@ fn overlays_and_subplots_fit_their_own_stacks() {
         .unwrap();
     r.ensure_errorbar_extent_engine_blocking().unwrap();
     for layer in [LayerRef::Base, LayerRef::Overlay(0), LayerRef::Subplot(0)] {
-        r.set_active_layer(id, layer).unwrap();
+        r.chart_mut(id).unwrap().set_active_layer(layer).unwrap();
         let resolved = r
-            .begin_auto_fit_all(id, 0.0)
+            .chart(id)
+            .unwrap()
+            .begin_auto_fit_all(0.0)
             .unwrap()
             .resolve_blocking()
             .unwrap();
         r.commit_auto_fit_all(resolved).unwrap();
     }
-    let mut fitted = r.chart_config(id).unwrap().clone();
+    let mut fitted = r.chart(id).unwrap().config().clone();
     fitted.set_active_layer(parent.config().active_layer());
     expected(&fitted);
     // The fitted document draws at 1x and 2x.

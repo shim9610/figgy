@@ -440,7 +440,15 @@ fn the_pick_answers_the_wedge_and_the_selection_steps_the_categories() {
     let (centre, _, _) = geometry(&chart, 1.0);
     let pick = |r: &mut Renderer, (x, y): (f64, f64)| {
         let request = pick_request(x, y, WIDTH, HEIGHT, 1.0);
-        match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+        match test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
+        {
             Some(renderer::PickedData::HistogramBin {
                 series_id,
                 bin_index,
@@ -860,7 +868,9 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
         .unwrap();
     let started = std::time::Instant::now();
     let hit = test_gpu::block_on(
-        r.pick_chart_data(id, pick_request(p.0, p.1, SIDE, SIDE, 1.0))
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request(p.0, p.1, SIDE, SIDE, 1.0))
             .unwrap()
             .resolve(),
     )

@@ -58,7 +58,8 @@ pub(in crate::web) async fn create_chart_kernel(
         .map_err(js_err)?;
     // The canvas shows the document scaled to its surface (#160).
     renderer
-        .set_chart_display(chart_id, Some((w, h)))
+        .chart_mut(chart_id)
+        .and_then(|mut chart| chart.set_display(Some((w, h))))
         .map_err(js_err)?;
     let chart = Chart::new(config);
     let view = renderer

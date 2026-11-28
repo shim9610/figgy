@@ -339,12 +339,14 @@ fn pick(
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     hit
 }
 
@@ -1121,7 +1123,9 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1133,7 +1137,9 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
     let started = std::time::Instant::now();
     let _ = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1142,7 +1148,7 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         "violin pick over {N} categories of {POINTS} curve points: {:?}",
         started.elapsed()
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     // A million and three million raw points over the three categories.
     let chart = self::chart(CategoryBarDirection::Vertical);
@@ -1205,7 +1211,9 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         );
         let _ = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1213,7 +1221,9 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         let started = std::time::Instant::now();
         let hit = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1224,7 +1234,7 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
             "a point under the cursor among {count}: {hit:?}"
         );
         eprintln!("{count} raw points: export {draw:?}, pick {pick:?}");
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1398,11 +1408,13 @@ fn pick_full(
     );
     let result = r
         .shown(id, &request)
-        .pick_chart_data(id, request)
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(request)
         .unwrap()
         .resolve_full_blocking()
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     result
 }
 

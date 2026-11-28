@@ -167,7 +167,7 @@ impl FiggyChart {
 
 ```rust
 renderer.sync_external_invalidations()?; // process-global font registration
-let stamp = renderer.chart_render_stamp(chart_id)?;
+let stamp = renderer.chart(chart_id)?.render_stamp();
 let renderer_dirty = stamp.needs_draw_since(last_presented_stamp.as_ref());
 let raster_dirty = stamp.needs_raster_since(last_presented_stamp.as_ref());
 let annotation_dirty = stamp.needs_annotation_raster_since(last_presented_stamp.as_ref())
@@ -187,7 +187,7 @@ match frame_decision(
     }
     Draw { refresh_raster } => {
         renderer.process_pending_maintenance()?;
-        let stamp = renderer.chart_render_stamp(chart_id)?;
+        let stamp = renderer.chart(chart_id)?.render_stamp();
         // 축·주석 이미지는 draw_registered가 직접 다시 그린다. 저장된 차트, 선택 요소
         // (set_chart_selection), 표시 위치가 바뀌었을 때만 그린다.
         if annotation_dirty && !refresh_raster {
@@ -360,13 +360,13 @@ chartEl.addEventListener("figgy-init-progress", (e) => {
 pub async fn export_png(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
     let export_chart = Chart::new(
         self.renderer
-            .chart_config(self.chart_id)
+            .chart(self.chart_id).map(|chart| chart.config())
             .map_err(js_err)?
             .clone(),
     );
     let series = self
         .renderer
-        .chart_series(self.chart_id)
+        .chart(self.chart_id).map(|chart| chart.series())
         .map_err(js_err)?
         .to_vec();
     let bytes = self.renderer

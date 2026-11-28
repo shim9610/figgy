@@ -268,7 +268,7 @@ impl Renderer {
 
     /// Prepare one commit that uploads `columns` (new ids, or replacements
     /// of resident ones) and replaces chart `chart_id`'s config and series:
-    /// [`Self::begin_replace_chart_sources`] with plain columns only and no
+    /// [`ChartMut::begin_replace_sources`] with plain columns only and no
     /// removals, whose commit returns the columns' handles in order.
     ///
     /// `prepare_state` receives the complete candidate pool, so the chart's
@@ -277,7 +277,7 @@ impl Renderer {
     /// replaced column move their data revision. Dropping the returned guard
     /// leaves every column and chart as it was; [`ChartColumnsReplacement::commit`]
     /// publishes them all. A streamed column id is refused.
-    pub fn begin_replace_chart_columns<const N: usize, F>(
+    pub(crate) fn begin_replace_chart_columns<const N: usize, F>(
         &mut self,
         chart_id: ChartId,
         columns: [(&str, &dyn ColumnSource); N],
@@ -321,7 +321,7 @@ impl Renderer {
     /// [`AllocError::BudgetExceeded`](crate::AllocError) before any buffer
     /// is made. A streamed id, in `uploads` or `removals`, is refused (rule
     /// 8), as is an id twice.
-    pub fn begin_replace_chart_sources<'a, F>(
+    pub(crate) fn begin_replace_chart_sources<'a, F>(
         &'a mut self,
         chart_id: ChartId,
         uploads: &[(&str, BatchSource<'_>)],
@@ -346,7 +346,7 @@ impl Renderer {
 
     /// Install several chunked uploads (#334) and, optionally, chart
     /// `chart_id`'s new config and series, in one commit: the
-    /// [`Self::begin_replace_chart_sources`] transaction with every upload a
+    /// [`ChartMut::begin_replace_sources`] transaction with every upload a
     /// [`BatchSource::Staged`] source. The pool, the chart and the picker
     /// publish together, or nothing changes.
     ///
@@ -357,9 +357,9 @@ impl Renderer {
     /// still hold against the new columns (a series whose columns' lengths
     /// no longer agree is refused). A streamed or reserved id, and an id
     /// twice, are refused. The number of uploads is not limited. Peak
-    /// memory: as [`Self::begin_replace_chart_sources`], the uploads'
+    /// memory: as [`ChartMut::begin_replace_sources`], the uploads'
     /// staging already being held. The uploads are consumed either way.
-    pub fn commit_column_uploads(
+    pub(crate) fn commit_column_uploads(
         &mut self,
         chart_id: ChartId,
         uploads: Vec<ColumnUpload>,

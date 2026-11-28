@@ -160,11 +160,13 @@ fn pick(
 ) -> NearestPick {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     let picked = r
-        .pick_chart_nearest(id, request(config, at, scale))
+        .chart_mut(id)
+        .unwrap()
+        .pick_nearest(request(config, at, scale))
         .unwrap()
         .resolve_blocking()
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 
@@ -480,7 +482,8 @@ fn a_streamed_source_is_refused() {
         .unwrap();
     let at = placed(&config, base_axes, 5.0, 50.0, 1.0);
     assert!(matches!(
-        r.pick_chart_nearest(id, request(&config, at, 1.0)),
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.pick_nearest(request(&config, at, 1.0))),
         Err(renderer::FiggyError::GpuPick(
             GpuPickError::ColumnNotResident(_)
         ))

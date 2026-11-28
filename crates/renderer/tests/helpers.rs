@@ -387,7 +387,7 @@ fn a_chart_redraws_with_the_fitted_ranges() {
     let id = renderer
         .register_chart_as_given(chart.config().clone(), series.to_vec())
         .unwrap();
-    let stamp = renderer.chart_render_stamp(id).unwrap();
+    let stamp = renderer.chart(id).unwrap().render_stamp();
     let placeholder = renderer
         .export_png_blocking(ExportSource::chart(&chart, &series), options)
         .unwrap();
@@ -412,12 +412,14 @@ fn a_chart_redraws_with_the_fitted_ranges() {
     }
 
     renderer
-        .set_chart_config(id, chart.config().clone())
+        .chart_mut(id)
+        .unwrap()
+        .set_config(chart.config().clone())
         .unwrap();
-    let after = renderer.chart_render_stamp(id).unwrap();
+    let after = renderer.chart(id).unwrap().render_stamp();
     assert!(after.needs_draw_since(Some(&stamp)));
     assert!(after.needs_raster_since(Some(&stamp)));
-    assert_eq!(renderer.chart_config(id).unwrap(), chart.config());
+    assert_eq!(renderer.chart(id).unwrap().config(), chart.config());
 }
 
 // The fit writes ranges only: the fitted document and its series

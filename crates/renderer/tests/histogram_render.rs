@@ -1117,7 +1117,11 @@ fn a_short_count_column_draws_fewer_bars_and_says_so() {
     let chart_id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
-    let info = renderer.series_draw_info(chart_id, "hist").unwrap();
+    let info = renderer
+        .chart(chart_id)
+        .unwrap()
+        .series_draw_info("hist")
+        .unwrap();
     assert_eq!(info.drawn_count, 2);
     assert!(info.truncated, "4 bins declared, 2 counts supplied");
 

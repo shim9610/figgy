@@ -156,11 +156,13 @@ fn cycled_series_pick_highlight_and_step() {
     );
     let picked = r
         .shown(id, &request)
-        .pick_chart_data(id, request)
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(request)
         .unwrap()
         .resolve()
         .block_on();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match picked.unwrap() {
         Some(renderer::PickedData::Point {
             series_id,

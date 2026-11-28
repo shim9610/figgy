@@ -100,7 +100,7 @@ impl ColumnUpload {
 
 /// A prepared replacement of some columns, records and ragged columns, the
 /// removal of others and one chart's config and series
-/// ([`Renderer::begin_replace_chart_sources`], #311): nothing is published
+/// ([`ChartMut::begin_replace_sources`], #311): nothing is published
 /// until [`Self::commit`], and dropping it leaves the renderer as it was.
 #[must_use = "dropping a ChartSourcesReplacement leaves renderer authority unchanged"]
 pub struct ChartSourcesReplacement<'a> {
@@ -150,7 +150,7 @@ impl ChartSourcesReplacement<'_> {
 
 /// Prepared renderer side of the bundled demo transaction.
 /// A prepared replacement of some columns and one chart
-/// ([`Renderer::begin_replace_chart_columns`]): nothing is published until
+/// ([`ChartMut::begin_replace_columns`]): nothing is published until
 /// [`Self::commit`], and dropping it leaves the renderer as it was.
 #[must_use = "dropping a ChartColumnsReplacement leaves renderer authority unchanged"]
 pub struct ChartColumnsReplacement<'a, const N: usize> {

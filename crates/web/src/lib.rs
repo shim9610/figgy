@@ -4095,9 +4095,9 @@ mod web {
                 column_revisions,
                 legend_auto_managed: chart.legend_auto_managed,
                 color_seq: chart.color_seq,
-                chart_stamp: chart.renderer.chart_render_stamp(chart.chart_id).unwrap(),
+                chart_stamp: chart.renderer.chart(chart.chart_id).unwrap().render_stamp(),
                 visual_revision: chart.renderer.visual_revision(),
-                picker_visible_selection: chart.renderer.chart_selection(chart.chart_id).unwrap(),
+                picker_visible_selection: chart.renderer.chart(chart.chart_id).unwrap().selection(),
                 pending_maintenance: chart.renderer.has_pending_maintenance(),
                 pool: PoolAuthority {
                     buffer: buffer_identity(pool.buffer()),
@@ -4137,7 +4137,9 @@ mod web {
                 .unwrap();
             chart
                 .renderer
-                .prepare_gpu_picking_for_chart(chart.chart_id)
+                .chart_mut(chart.chart_id)
+                .unwrap()
+                .prepare_picking()
                 .unwrap();
             let before = snapshot(&chart);
 

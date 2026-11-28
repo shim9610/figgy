@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The one branch of [`Renderer::pick_chart_data`] that answers for a
+/// The one branch of [`ChartMut::pick_data`] that answers for a
 /// series, by its effective primitives. The browser's compile ahead of a
 /// typed pick reads the kernels from the same route (#327).
 #[derive(Clone, Copy)]
@@ -199,7 +199,7 @@ impl Renderer {
 
     /// The typed data pick kernels a pick of chart `id` at `request`
     /// dispatches (#327): the chart routed and its layer's series read as
-    /// [`Self::pick_chart_data`] does, each by its [`DataPickRoute`], with
+    /// [`ChartMut::pick_data`] does, each by its [`DataPickRoute`], with
     /// `pick_value_labels` for a series whose value labels are drawn over
     /// bars, boxes or a radar polygon. A 3D chart picks by its ID render
     /// and needs none.
@@ -317,7 +317,7 @@ impl Renderer {
     /// cells, and contour levels.
     ///
     /// The ticket answers the registered chart's pick (the nearest datum
-    /// and the ink hit, [`Self::pick_chart`]) and the typed hit separately
+    /// and the ink hit, [`ChartMut::pick`]) and the typed hit separately
     /// ([`crate::DataPickResult`], #381): the selected element is the
     /// nearest datum when the ink hits and the chart has a series with
     /// point data, the typed hit otherwise. A datum never competes with a
@@ -326,7 +326,7 @@ impl Renderer {
     /// Source values stay in `ColumnPool`. The CPU supplies only current
     /// render metadata (lane bases, counts, styles and identity indices), while
     /// the bar/field render shaders themselves compute the exact hit geometry.
-    pub fn pick_chart_data(
+    pub(crate) fn pick_chart_data(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,

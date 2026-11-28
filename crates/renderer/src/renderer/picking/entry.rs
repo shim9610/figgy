@@ -155,7 +155,7 @@ impl Renderer {
     }
 
     /// Prepare the renderer-owned picker cache for one chart.
-    pub fn prepare_gpu_picking_for_chart(&mut self, id: ChartId) -> crate::Result<()> {
+    pub(crate) fn prepare_gpu_picking_for_chart(&mut self, id: ChartId) -> crate::Result<()> {
         let result = self.prepare_gpu_picking_for_chart_unreported(id);
         self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
@@ -182,7 +182,7 @@ impl Renderer {
     }
 
     /// Compile, through the browser's async API, the pipelines a pick of
-    /// chart `id` ([`Self::pick_chart`]) needs and has not created yet
+    /// chart `id` ([`ChartMut::pick`]) needs and has not created yet
     /// (#299, #381): the nearest-datum kernel of the renderer's shader set,
     /// and its 3D projection for a 3D chart. The pick then creates them
     /// from the device's compilation cache instead of compiling on the
@@ -191,7 +191,7 @@ impl Renderer {
     /// pipeline synchronously and reports its error the way it always does.
     /// `request` is not read: one pipeline serves every cursor.
     #[cfg(target_arch = "wasm32")]
-    pub async fn compile_pick_pipelines_async(
+    pub(crate) async fn compile_pick_pipelines_async(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
@@ -262,15 +262,15 @@ impl Renderer {
     }
 
     /// Compile, through the browser's async API, the typed data pick
-    /// kernels a [`Self::pick_chart_data`] of chart `id` at `request`
+    /// kernels a [`ChartMut::pick_data`] of chart `id` at `request`
     /// dispatches and has not created yet (#327), then create each, as
-    /// [`Self::compile_pick_pipelines_async`] does for the nearest-datum
+    /// [`ChartMut::compile_pick_pipelines`] does for the nearest-datum
     /// pipelines (#299). Kernels other charts need are not compiled: each
     /// waits for the first pick that dispatches it. A compile the browser
     /// rejects is left to the creation, which reports its error the way a
     /// pick does.
     #[cfg(target_arch = "wasm32")]
-    pub async fn compile_data_pick_pipelines_async(
+    pub(crate) async fn compile_data_pick_pipelines_async(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
@@ -551,18 +551,18 @@ impl Renderer {
     }
 
     /// Submit one pick against renderer-owned chart state (#381): every
-    /// series' datum nearest to the cursor ([`Self::pick_chart_nearest`]),
+    /// series' datum nearest to the cursor ([`ChartMut::pick_nearest`]),
     /// and the series that owns the drawn ink nearest to the cursor within
     /// `request.max_distance_px` canvas pixels ([`crate::PickResult::owner`]).
     /// The hit is that series' nearest datum when it has point data; a body
     /// or fill owner answers no hit here (its typed hit is
-    /// [`Self::pick_chart_data`]'s). The ink is read from each panel's ink
+    /// [`ChartMut::pick_data`]'s). The ink is read from each panel's ink
     /// mask, which the chart's on-screen prepare
     /// ([`Self::prepare_registered`]) draws: before the first one the pick
     /// hits nothing. [`crate::gpu_pick::GpuPickTicket::resolve`] answers the
     /// hit, [`crate::gpu_pick::GpuPickTicket::resolve_full`] the hit, the
     /// owner and every series' nearest datum.
-    pub fn pick_chart(
+    pub(crate) fn pick_chart(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,

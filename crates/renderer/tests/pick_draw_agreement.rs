@@ -286,7 +286,15 @@ impl Probe {
     /// The point pick at the centre of export pixel `(x, y)`.
     pub fn pick(&self, renderer: &mut Renderer, x: u32, y: u32, max: f32) -> Option<PickedPoint> {
         let request = self.request(x as f32 + 0.5, y as f32 + 0.5, max);
-        test_gpu::block_on(renderer.pick_chart(self.id, request).unwrap().resolve()).unwrap()
+        test_gpu::block_on(
+            renderer
+                .chart_mut(self.id)
+                .unwrap()
+                .pick(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
     }
 
     /// The nearest-datum hit of the typed data pick at canvas position
@@ -302,7 +310,9 @@ impl Probe {
         let request = self.request(x, y, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -322,7 +332,9 @@ impl Probe {
         let request = self.request(x, y, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -342,7 +354,9 @@ impl Probe {
         let request = self.request(x as f32 + 0.5, y as f32 + 0.5, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -361,7 +375,9 @@ impl Probe {
         let request = self.request(x as f32 + 0.5, y as f32 + 0.5, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -443,7 +459,7 @@ pub fn assert_pick_matches_paint_with(
             &mut failures,
         );
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     assert!(
         failures.is_empty(),
         "{what} at {scale}x: {} disagreements, first {:?}",
@@ -509,7 +525,7 @@ fn screen_images(
     let mut other = |series: &[SeriesConfig]| {
         let shown = Probe::register(renderer, chart, series, probe.scale);
         let image = harness::screen_rgba(renderer, shown.id, &request);
-        renderer.remove_chart(shown.id).unwrap();
+        renderer.chart_mut(shown.id).unwrap().remove().unwrap();
         image
     };
     let empty = if chart.config().line_offsets.is_some() {
@@ -971,7 +987,7 @@ pub fn assert_painted_pixels_pick(
             }
         }
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     assert!(
         failures.is_empty(),
         "{what} at {scale}x: {} disagreements, first {:?}",
@@ -999,7 +1015,7 @@ pub fn assert_nothing_picks_at(
             .filter(|hit| hit.series_id == subject);
         assert!(hit.is_none(), "{what}: ({x}, {y}) picks {hit:?}");
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
 }
 
 fn styled_chart(style: renderer::config::DrawStyle) -> Chart {
@@ -1707,7 +1723,7 @@ fn grid_vectors_pick_the_arrow_they_draw() {
                 None,
                 "{what}: the zero vector's cell"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -2100,7 +2116,7 @@ fn histogram_bins_pick_what_the_bars_and_the_envelope_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(painted > 400, "{what}: {painted}");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -2260,7 +2276,7 @@ fn heatmap_cells_pick_exactly_the_pixels_they_paint() {
                 painted > 800 && clear_inside > 200,
                 "{what}: {painted} / {clear_inside}"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -2407,7 +2423,7 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(painted > 800, "{what}: {painted}");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
     let contour = ContourConfig {
@@ -2453,7 +2469,7 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
                 failures.push(format!("({x}, {y}) picked at 0 but ink is only {ink}"));
             }
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         assert!(
             failures.is_empty(),
             "polar contour at {scale}x: {} disagreements, first {:?}",
@@ -2599,7 +2615,7 @@ fn contour_label_gaps_pick_and_highlight_nothing() {
                 }
             }
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         assert!(
             failures.is_empty(),
             "at {scale}x: {} disagreements, first {:?}",
@@ -2788,7 +2804,7 @@ fn contour_strokes_pick_where_they_paint() {
                     failures.push(format!("({x}, {y}) picked at 0 but ink is only {ink}"));
                 }
             }
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
             assert!(
                 failures.is_empty(),
                 "at {scale}x (probability y: {probability}): {} disagreements, first {:?}",
@@ -2952,7 +2968,7 @@ fn cpu_and_gpu_place_points_alike_at_every_magnitude() {
                 );
                 checked += 1;
             }
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
     assert_eq!(checked, 3 * magnitudes.len() * fractions.len());
@@ -3078,7 +3094,7 @@ fn probability_axis_places_points_at_every_tail() {
                 );
                 checked += 1;
             }
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
     eprintln!("probability placement: worst ink centroid error {worst:.4} px at 2x");
@@ -3148,7 +3164,9 @@ fn probability_axis_omits_values_outside_the_unit_interval() {
         };
         let gpu = test_gpu::block_on(
             renderer
-                .pick_chart(probe.id, probe.request(x_px, y_px, 3.0))
+                .chart_mut(probe.id)
+                .unwrap()
+                .pick(probe.request(x_px, y_px, 3.0))
                 .unwrap()
                 .resolve(),
         )
@@ -3159,7 +3177,7 @@ fn probability_axis_omits_values_outside_the_unit_interval() {
             "p {y}"
         );
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
 }
 
 /// On a probability axis (#209) lines (linear and stepped), an area fill to
@@ -3355,7 +3373,7 @@ fn inverted_and_broken_probability_axes_place_points_as_their_chrome() {
                 .unwrap_or_else(|| panic!("{case}: GPU misses point {index} at {at:?}"));
             assert_eq!(gpu.point_index, index, "{case}");
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
 }
 
@@ -3398,11 +3416,13 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
         let probe = Probe::register(&mut renderer, &chart, &series, 1.0);
         let _ = test_gpu::block_on(
             renderer
-                .pick_chart(probe.id, probe.request(10.0, 10.0, 3.0))
+                .chart_mut(probe.id)
+                .unwrap()
+                .pick(probe.request(10.0, 10.0, 3.0))
                 .unwrap()
                 .resolve(),
         );
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
     for scale in [
         AxisScale::Linear,
@@ -3445,7 +3465,9 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
         let start = std::time::Instant::now();
         let hit = test_gpu::block_on(
             renderer
-                .pick_chart(probe.id, probe.request(at.0 as f32, at.1 as f32, 3.0))
+                .chart_mut(probe.id)
+                .unwrap()
+                .pick(probe.request(at.0 as f32, at.1 as f32, 3.0))
                 .unwrap()
                 .resolve(),
         )
@@ -3456,7 +3478,7 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
             start.elapsed()
         );
         assert_eq!(hit.point_index, last, "{scale:?}");
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
 }
 
@@ -3527,7 +3549,7 @@ fn a_streamed_source_on_a_probability_axis_is_refused() {
             .register_chart(config, series)
             .expect("registration admits the columns; the streaming inspector names the rule");
         let result = r.inspect_streaming_capability(id);
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
         match result {
             Err(renderer::FiggyError::InvalidSeriesConfig {
                 series_id,
@@ -4120,7 +4142,7 @@ fn a_marker_over_a_fill_picks_the_marker() {
                 "{scale}x at x {x}"
             );
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
 }
 
@@ -4279,7 +4301,7 @@ fn category_bars_pick_the_bar_they_paint() {
                 );
                 assert!(painted > 400, "{what}: {painted}");
                 assert!(picked > 40, "{what}: {picked} fully painted edge pixels");
-                renderer.remove_chart(probe.id).unwrap();
+                renderer.chart_mut(probe.id).unwrap().remove().unwrap();
             }
         }
     }
@@ -4508,7 +4530,7 @@ fn box_plots_pick_the_box_they_paint() {
                     ),
                     "{what}: the outlier picks its box"
                 );
-                renderer.remove_chart(probe.id).unwrap();
+                renderer.chart_mut(probe.id).unwrap().remove().unwrap();
             }
         }
     }
@@ -4676,7 +4698,7 @@ fn range_bars_pick_the_bar_they_paint() {
             assert!(painted > 400, "{what}: {painted}");
             assert!(picked > 40, "{what}: {picked} fully painted edge pixels");
             assert!(connectors > 0, "{what}: the connector's pixels pick");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -4873,7 +4895,7 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
                 points > 40,
                 "{what}: {points} fully painted point edge pixels"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -5032,7 +5054,7 @@ fn radar_polygons_pick_their_outline_closing_segment_markers_and_fill() {
                 probed > 0,
                 "{what} at {scale}x: the closing segment is drawn"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -5247,7 +5269,7 @@ fn value_labels_pick_where_they_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(picked > 20, "{what}: {picked} label picks");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -5453,7 +5475,7 @@ fn assert_member_pick_matches_paint(
     {
         failures.push(format!("pick at ({cx}, {cy}) of {subject}'s ink misses"));
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     assert!(
         failures.is_empty(),
         "{what} at {scale}x: {} disagreements, first {:?}",

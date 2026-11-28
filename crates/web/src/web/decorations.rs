@@ -296,11 +296,13 @@ impl FiggyChart {
         // The links' exits in the fitted layout (#357): the gather is
         // submitted here and the frame that finds it complete writes them.
         self.renderer
-            .fit_chart_link_exits(self.chart_id)
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.fit_link_exits())
             .map_err(js_err)?;
         // The radius labels' ray over polar bars (#417), the same way.
         self.renderer
-            .fit_chart_radial_labels(self.chart_id)
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.fit_radial_labels())
             .map_err(js_err)?;
         self.request_host_redraw();
         Ok(())
@@ -490,7 +492,11 @@ impl FiggyChart {
             self.request_host_redraw();
             return Ok(());
         }
-        let ticket = match self.renderer.begin_auto_fit_all(self.chart_id, padding) {
+        let ticket = match self
+            .renderer
+            .chart(self.chart_id)
+            .and_then(|chart| chart.begin_auto_fit_all(padding))
+        {
             Err(renderer::FiggyError::GpuExtent(renderer::GpuExtentError::EngineNotReady)) => {
                 // The first fit that needs a reduction compiles the engine.
                 self.renderer
@@ -498,7 +504,8 @@ impl FiggyChart {
                     .await
                     .map_err(js_err)?;
                 self.renderer
-                    .begin_auto_fit_all(self.chart_id, padding)
+                    .chart(self.chart_id)
+                    .and_then(|chart| chart.begin_auto_fit_all(padding))
                     .map_err(js_err)?
             }
             ticket => ticket.map_err(js_err)?,

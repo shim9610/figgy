@@ -311,7 +311,7 @@ fn the_view_state_moves_an_overlay_x_axis() {
     let mut r = renderer();
     let series = fixture(&mut r);
     let id = r.register_chart(with_own_x(), series.to_vec()).unwrap();
-    let mut view = r.chart_view_state(id).unwrap();
+    let mut view = r.chart(id).unwrap().view_state();
     assert_eq!(view.overlay_x.len(), 1);
     assert_eq!(
         (view.overlay_x[0].min, view.overlay_x[0].max),
@@ -320,15 +320,22 @@ fn the_view_state_moves_an_overlay_x_axis() {
     let bottom = (view.bottom_x.min, view.bottom_x.max);
     view.overlay_x[0].min = 140.0;
     view.overlay_x[0].max = 160.0;
-    r.set_chart_view_state(id, view.clone()).unwrap();
-    let config = r.chart_config(id).unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_view_state(view.clone())
+        .unwrap();
+    let config = r.chart(id).unwrap().config();
     assert_eq!(
         (config.overlays[0].x_axis.min, config.overlays[0].x_axis.max),
         (140.0, 160.0)
     );
     assert_eq!((config.bottom_x.min, config.bottom_x.max), bottom);
     view.overlay_x.clear();
-    assert!(r.set_chart_view_state(id, view).is_err());
+    assert!(
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.set_view_state(view))
+            .is_err()
+    );
 }
 
 /// A layer fit of an overlay with its own X axis fits that axis to its own
@@ -479,13 +486,16 @@ fn the_gpu_auto_fit_follows_the_overlay_links() {
     r.ensure_errorbar_extent_engine_blocking().unwrap();
     let id = r.register_chart(with_own_x(), series.to_vec()).unwrap();
     let fit = |r: &mut Renderer| {
-        let ticket = r.begin_auto_fit_all(id, 0.0).unwrap();
+        let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.0).unwrap();
         let resolved = ticket.resolve_blocking().unwrap();
         r.commit_auto_fit_all(resolved).unwrap();
-        r.chart_config(id).unwrap().clone()
+        r.chart(id).unwrap().config().clone()
     };
-    r.set_active_layer(id, LayerRef::Overlay(0)).unwrap();
-    let before = r.chart_config(id).unwrap().bottom_x.clone();
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(LayerRef::Overlay(0))
+        .unwrap();
+    let before = r.chart(id).unwrap().config().bottom_x.clone();
     let config = fit(&mut r);
     let own = &config.overlays[0].x_axis;
     assert!(own.min <= 130.0 && own.min > 100.0, "{own:?}");
@@ -494,7 +504,10 @@ fn the_gpu_auto_fit_follows_the_overlay_links() {
         (config.bottom_x.min, config.bottom_x.max),
         (before.min, before.max)
     );
-    r.set_active_layer(id, LayerRef::Base).unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(LayerRef::Base)
+        .unwrap();
     let config = fit(&mut r);
     let x = &config.bottom_x;
     assert!(x.min <= 2.0 && x.max >= 8.0 && x.max < 20.0, "{x:?}");

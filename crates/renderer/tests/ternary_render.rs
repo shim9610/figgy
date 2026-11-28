@@ -213,12 +213,14 @@ fn pick(
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     hit
 }
 
@@ -757,13 +759,15 @@ fn a_registered_ternary_subplot_beside_a_cartesian_root_draws_and_picks() {
     );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
     assert_eq!(picked_point(hit), Some(("p".to_string(), 1)));
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// An edge drags along its outward normal (`line_offset`) and ignores the
@@ -949,7 +953,7 @@ fn a_replaced_c_column_redraws() {
     );
     assert!(ink_on(&second, na, nb) > 10, "dashes on the new chord");
     assert!(ink_on(&second, oa, ob) < 4, "nothing left on the old chord");
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 // ───── region fills (#49, #55) ─────
@@ -1562,7 +1566,9 @@ fn pick_registered(
     );
     test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1601,7 +1607,7 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
     let id = r
         .register_chart(parent.clone(), series.clone())
         .expect("the subplot's colourbar colours its scatter");
-    let registered = r.chart_config(id).unwrap().clone();
+    let registered = r.chart(id).unwrap().config().clone();
     assert!(registered.colorbar.is_none(), "the root keeps no colourbar");
     let cell = registered.subplots[0].config.clone();
     let mut images = Vec::new();
@@ -1662,7 +1668,7 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
     #[cfg(feature = "serde")]
     {
         let config_json = serde_json::to_string(&registered).unwrap();
-        let series_json = serde_json::to_string(r.chart_series(id).unwrap()).unwrap();
+        let series_json = serde_json::to_string(r.chart(id).unwrap().series()).unwrap();
         let config: Config = serde_json::from_str(&config_json).unwrap();
         let read: Vec<SeriesConfig> = serde_json::from_str(&series_json).unwrap();
         assert_eq!(config, registered);
@@ -1681,9 +1687,9 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
                 "{scale}x: the read-back document draws the same"
             );
         }
-        r.remove_chart(again).unwrap();
+        r.chart_mut(again).unwrap().remove().unwrap();
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     // The issue's install path: a chart holding the plain root line takes
     // the combined document through a column transaction's state.
@@ -1693,7 +1699,9 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
     let id = r
         .register_chart(root_only, vec![series[0].clone()])
         .unwrap();
-    r.commit_column_uploads(id, Vec::new(), Some((parent.clone(), series.clone())))
+    r.chart_mut(id)
+        .expect("the transaction's state holds against the subplot's colourbar")
+        .commit_column_uploads(Vec::new(), Some((parent.clone(), series.clone())))
         .expect("the transaction's state holds against the subplot's colourbar");
     let img = r
         .export_rgba(
@@ -1702,9 +1710,9 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
         )
         .block_on()
         .unwrap();
-    let cell = r.chart_config(id).unwrap().subplots[0].config.clone();
+    let cell = r.chart(id).unwrap().config().subplots[0].config.clone();
     assert!(is_blue(at(&img, ternary_px(&cell, SUBPLOT_ROWS[0], 1.0))));
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     // A root colourbar of another colour does not colour the subplot's
     // markers: they read their own chart's.
@@ -1720,11 +1728,11 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
         )
         .block_on()
         .unwrap();
-    let cell = r.chart_config(id).unwrap().subplots[0].config.clone();
+    let cell = r.chart(id).unwrap().config().subplots[0].config.clone();
     for row in SUBPLOT_ROWS {
         assert!(is_blue(at(&img, ternary_px(&cell, row, 1.0))), "{row:?}");
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// #401, the converse: a root colourbar alone does not satisfy a subplot's
@@ -1760,15 +1768,17 @@ fn a_root_colorbar_does_not_satisfy_a_subplot_scatter_without_one() {
     let id = r
         .register_chart(root_only, vec![series[0].clone()])
         .unwrap();
-    let before = r.chart_config(id).unwrap().clone();
+    let before = r.chart(id).unwrap().config().clone();
     refused(
-        &r.set_chart_state(id, parent.clone(), series.clone())
+        &r.chart_mut(id)
+            .and_then(|mut chart| chart.set_state(parent.clone(), series.clone()))
             .unwrap_err(),
     );
     refused(
-        &r.commit_column_uploads(id, Vec::new(), Some((parent, series)))
+        &r.chart_mut(id)
+            .and_then(|mut chart| chart.commit_column_uploads(Vec::new(), Some((parent, series))))
             .unwrap_err(),
     );
-    assert_eq!(r.chart_config(id).unwrap(), &before);
-    r.remove_chart(id).unwrap();
+    assert_eq!(r.chart(id).unwrap().config(), &before);
+    r.chart_mut(id).unwrap().remove().unwrap();
 }

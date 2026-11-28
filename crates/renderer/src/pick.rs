@@ -1,7 +1,7 @@
 //! Pick results, and the CPU twins of the draw shaders' coverage as test
 //! support.
 //!
-//! [`PickedPoint`] and [`PickedData`] are what `Renderer::pick_chart` and
+//! [`PickedPoint`] and [`PickedData`] are what `crate::ChartMut::pick` and
 //! `pick_chart_data` resolve to. The CPU picker (`pick_nearest_point` and the
 //! twins of the shader functions it mirrors) is test support only: it
 //! compiles under the `test-internals` feature, which the crate's own tests enable

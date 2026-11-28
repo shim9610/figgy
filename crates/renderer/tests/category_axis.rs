@@ -285,7 +285,9 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
         );
         let picked = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )

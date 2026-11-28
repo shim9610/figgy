@@ -17,7 +17,7 @@ pub(crate) const ROWS_PER_SLOT: usize = 2 * CELL_POINTS;
 pub(crate) const MARGIN_PX: u32 = 64;
 
 /// A monotonic series that draws nothing until its group's first full call
-/// ([`Renderer::monotonic_needs_source`]).
+/// ([`MonotonicChartRef::needs_source`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonotonicSourceNeed {
     /// The series.

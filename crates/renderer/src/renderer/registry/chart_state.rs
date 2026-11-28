@@ -8,7 +8,7 @@ impl Renderer {
     /// This is the mutation boundary for hosts whose one logical edit affects
     /// both declarations, such as an auto-managed legend update. Validation
     /// and every revision successor complete before either value is replaced.
-    pub fn set_chart_state(
+    pub(crate) fn set_chart_state(
         &mut self,
         id: ChartId,
         config: Config,
@@ -162,7 +162,11 @@ impl Renderer {
     /// config and the series' styles at that scale are built when the chart is
     /// next prepared, and again only when the config, the series or the scale
     /// change (#160).
-    pub fn set_chart_display(&mut self, id: ChartId, surface: Option<(u32, u32)>) -> Result<()> {
+    pub(crate) fn set_chart_display(
+        &mut self,
+        id: ChartId,
+        surface: Option<(u32, u32)>,
+    ) -> Result<()> {
         let result = self.set_chart_display_unreported(id, surface);
         self.reported(result)
     }
@@ -175,7 +179,7 @@ impl Renderer {
         self.set_chart_display_lent(id, surface, &mut lend_none)
     }
 
-    /// [`Self::set_chart_display`] with the sources `lend` lends (#271): a
+    /// [`ChartMut::set_display`] with the sources `lend` lends (#271): a
     /// surface that changes the plot's width in device pixels rebuilds the
     /// envelopes from them or is refused.
     pub(in crate::renderer) fn set_chart_display_lent(
@@ -239,8 +243,8 @@ impl Renderer {
     /// page under the pointer; parts that leave the surface are cut. The
     /// release fits the document to the surface again. A host holds on a
     /// press that starts a drag and releases on the pointer's release. A
-    /// chart without a display ([`Self::set_chart_display`]) ignores it.
-    pub fn hold_chart_display(&mut self, id: ChartId, hold: bool) -> Result<()> {
+    /// chart without a display ([`ChartMut::set_display`]) ignores it.
+    pub(crate) fn hold_chart_display(&mut self, id: ChartId, hold: bool) -> Result<()> {
         let result = self.hold_chart_display_unreported(id, hold);
         self.reported(result)
     }
@@ -281,7 +285,7 @@ impl Renderer {
             if hold {
                 let (placed, _, scale) = self.chart_display_config(id)?;
                 let origin = placed.chart_area.0;
-                Some(DisplayHold {
+                Some(HeldPlacement {
                     scale,
                     origin: [i64::from(origin.x), i64::from(origin.y)],
                 })
@@ -316,9 +320,9 @@ impl Renderer {
 
     /// Chart `id`'s config as [`Self::prepare_registered`] draws it, the rect
     /// its parent panel lands on, and the scale: the placed config of
-    /// [`Self::set_chart_display`], borrowed when it is current; or the
+    /// [`ChartMut::set_display`], borrowed when it is current; or the
     /// stored config at scale 1 when no display is set.
-    pub fn chart_display_config(
+    pub(crate) fn chart_display_config(
         &self,
         id: ChartId,
     ) -> Result<(std::borrow::Cow<'_, Config>, Rect, f32)> {
@@ -326,26 +330,7 @@ impl Renderer {
             .chart_states
             .get(&id)
             .ok_or(FiggyError::UnknownChart { id })?;
-        let Some(display) = &state.display else {
-            return Ok((
-                std::borrow::Cow::Borrowed(&state.config),
-                state.config.chart_area.0,
-                1.0,
-            ));
-        };
-        if let Some(placed) = display
-            .placed
-            .as_ref()
-            .filter(|placed| placed.config_revision == state.revisions.config)
-        {
-            return Ok((
-                std::borrow::Cow::Borrowed(&placed.config),
-                placed.panel_rect,
-                placed.scale,
-            ));
-        }
-        let (config, panel_rect, scale) = display.place(&state.config);
-        Ok((std::borrow::Cow::Owned(config), panel_rect, scale))
+        Ok(super::chart_handle::display_config_of(state))
     }
 
     /// Bring chart `id`'s placed config and display-scale styles up to date
@@ -453,7 +438,7 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn set_chart_view_state(&mut self, id: ChartId, view: ChartViewState) -> Result<()> {
+    pub(crate) fn set_chart_view_state(&mut self, id: ChartId, view: ChartViewState) -> Result<()> {
         let result = self.set_chart_view_state_unreported(id, view);
         self.reported(result)
     }
@@ -562,7 +547,11 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn set_chart_selection(&mut self, id: ChartId, selected: Option<HitId>) -> Result<()> {
+    pub(crate) fn set_chart_selection(
+        &mut self,
+        id: ChartId,
+        selected: Option<HitId>,
+    ) -> Result<()> {
         let result = self.set_chart_selection_unreported(id, selected);
         self.reported(result)
     }
@@ -591,7 +580,7 @@ impl Renderer {
     /// nothing.
     ///
     /// [`SnapGuides::NONE`]: crate::layout::SnapGuides::NONE
-    pub fn set_chart_snap_guides(
+    pub(crate) fn set_chart_snap_guides(
         &mut self,
         id: ChartId,
         guides: crate::layout::SnapGuides,

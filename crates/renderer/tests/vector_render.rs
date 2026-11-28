@@ -774,7 +774,11 @@ fn grid_extent_is_the_smallest_common_grid_and_reports_truncation() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(whole, "quiver").unwrap();
+    let info = renderer
+        .chart(whole)
+        .unwrap()
+        .series_draw_info("quiver")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(3), Some(2)));
     assert_eq!(info.drawn_count, 6);
     assert!(!info.truncated);
@@ -791,7 +795,11 @@ fn grid_extent_is_the_smallest_common_grid_and_reports_truncation() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(short_v, "quiver").unwrap();
+    let info = renderer
+        .chart(short_v)
+        .unwrap()
+        .series_draw_info("quiver")
+        .unwrap();
     assert_eq!(
         (info.cols, info.rows),
         (Some(3), Some(1)),
@@ -812,12 +820,16 @@ fn grid_extent_is_the_smallest_common_grid_and_reports_truncation() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(fewer_v, "quiver").unwrap();
+    let info = renderer
+        .chart(fewer_v)
+        .unwrap()
+        .series_draw_info("quiver")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(2), Some(2)));
     assert!(info.truncated, "the third u column has no v");
 
     // The image agrees with the report: only the first row of arrows.
-    let series = renderer.chart_series(short_v).unwrap().to_vec();
+    let series = renderer.chart(short_v).unwrap().series().to_vec();
     let img = export(&mut renderer, &chart, &series);
     assert_red(&img, data_to_px(&chart, 0.5, 0.5), 6.0, 0.0, "row 0");
     assert_clear(&img, data_to_px(&chart, 0.5, 1.5), 6.0, 0.0, "row 1");
@@ -953,7 +965,15 @@ fn point_vectors_pick_on_the_drawn_arrow() {
         &pick_request(&chart, 1.0, 1.0, 0.0, 0.0, 0.0),
     );
     let pick = |renderer: &mut Renderer, request| {
-        test_gpu::block_on(renderer.pick_chart(id, request).unwrap().resolve()).unwrap()
+        test_gpu::block_on(
+            renderer
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
     };
 
     // A 40 px arrow along +x: a 4 px shaft to x = 30, then a 10 px head.
@@ -1031,7 +1051,15 @@ fn grid_vectors_pick_the_arrow_drawn_for_each_cell() {
             .enable_gpu_picking_blocking(renderer::PickingOptions::new())
             .unwrap();
         let pick = |renderer: &mut Renderer, request| {
-            test_gpu::block_on(renderer.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                renderer
+                    .chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let what = format!("{orientation:?}");
 
@@ -1069,7 +1097,7 @@ fn grid_vectors_pick_the_arrow_drawn_for_each_cell() {
             None,
             "{what}: outside the grid"
         );
-        renderer.remove_chart(id).unwrap();
+        renderer.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1464,14 +1492,14 @@ fn removing_a_component_column_removes_the_series() {
 
     assert!(renderer.remove_column("v").unwrap());
     assert!(
-        renderer.chart_series(point_chart).unwrap().is_empty(),
+        renderer.chart(point_chart).unwrap().series().is_empty(),
         "the point series read the removed v column"
     );
-    assert_eq!(renderer.chart_series(grid_chart_id).unwrap().len(), 1);
+    assert_eq!(renderer.chart(grid_chart_id).unwrap().series().len(), 1);
 
     assert!(renderer.remove_column("vx1").unwrap());
     assert!(
-        renderer.chart_series(grid_chart_id).unwrap().is_empty(),
+        renderer.chart(grid_chart_id).unwrap().series().is_empty(),
         "the grid series read the removed v column"
     );
 }
@@ -2009,7 +2037,7 @@ fn colour_mapped_vectors_in_a_subplot_read_its_own_colorbar() {
         .register_chart(document(None, Some(bar.clone())), series.clone())
         .expect("the subplot's colourbar colours its arrows");
     let sub = Chart::new(
-        renderer.chart_config(id).unwrap().subplots[0]
+        renderer.chart(id).unwrap().config().subplots[0]
             .config
             .clone(),
     );
@@ -2023,7 +2051,7 @@ fn colour_mapped_vectors_in_a_subplot_read_its_own_colorbar() {
     let a = data_to_px(&sub, 2.0, 2.0);
     assert!(a.0 >= WIDTH as f64, "the anchor lies in the subplot");
     assert_colour_at(&img, (a.0, a.1 - 15.0), bar.color_for_z(10.0), "z = max");
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
     let error = renderer
         .register_chart(document(Some(bar), None), series)
         .unwrap_err();
@@ -2115,7 +2143,7 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
             .register_chart(document(&id, None, Some(bar.clone())), vec![series.clone()])
             .unwrap_or_else(|error| panic!("{id}: {error}"));
         let sub = Chart::new(
-            renderer.chart_config(chart).unwrap().subplots[0]
+            renderer.chart(chart).unwrap().config().subplots[0]
                 .config
                 .clone(),
         );
@@ -2129,7 +2157,7 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
         let px = data_to_px(&sub, at.0, at.1);
         assert!(px.0 >= WIDTH as f64, "{id}: drawn in the subplot");
         assert_colour_at(&img, px, bar.color_for_z(10.0), &id);
-        renderer.remove_chart(chart).unwrap();
+        renderer.chart_mut(chart).unwrap().remove().unwrap();
         let error = renderer
             .register_chart(document(&id, Some(bar.clone()), None), vec![series])
             .unwrap_err();
