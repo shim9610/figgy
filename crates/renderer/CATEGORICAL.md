@@ -12,16 +12,15 @@ below apply to this document. `CategoricalChart` is kept as the reader for
 documents written before 0.13.
 
 ```rust,no_run
-use renderer::{CategoricalChart, Category, BarSeries, Color, CategoryBarMode};
-let chart = CategoricalChart {
-    categories: vec![Category::new("a", "A"), Category::new("b", "B")],
-    series: vec![
+use renderer::legacy::BarSeries;
+use renderer::{CategoricalChart, Category, Color, CategoryBarMode};
+let chart = CategoricalChart::new()
+    .with_categories(vec![Category::new("a", "A"), Category::new("b", "B")])
+    .with_series(vec![
         BarSeries::new("before", "Before", vec![Some(12.0), Some(8.0)], Color::from_rgb8(70,130,205)),
         BarSeries::new("after", "After", vec![Some(18.0), Some(15.0)], Color::from_rgb8(255,166,105)),
-    ],
-    mode: CategoryBarMode::Grouped,
-    ..Default::default()
-};
+    ])
+    .with_mode(CategoryBarMode::Grouped);
 chart.validate()?;
 # Ok::<(), &'static str>(())
 ```
@@ -235,16 +234,15 @@ cargo test --locked -p figgy-renderer --features serde --test category_bars_rend
 `CategoricalChart`는 0.13 이전에 쓰인 문서를 읽는 리더로 남는다.
 
 ```rust,no_run
-use renderer::{CategoricalChart, Category, BarSeries, Color, CategoryBarMode};
-let chart = CategoricalChart {
-    categories: vec![Category::new("a", "A"), Category::new("b", "B")],
-    series: vec![
+use renderer::legacy::BarSeries;
+use renderer::{CategoricalChart, Category, Color, CategoryBarMode};
+let chart = CategoricalChart::new()
+    .with_categories(vec![Category::new("a", "A"), Category::new("b", "B")])
+    .with_series(vec![
         BarSeries::new("before", "Before", vec![Some(12.0), Some(8.0)], Color::from_rgb8(70,130,205)),
         BarSeries::new("after", "After", vec![Some(18.0), Some(15.0)], Color::from_rgb8(255,166,105)),
-    ],
-    mode: CategoryBarMode::Grouped,
-    ..Default::default()
-};
+    ])
+    .with_mode(CategoryBarMode::Grouped);
 chart.validate()?;
 # Ok::<(), &'static str>(())
 ```

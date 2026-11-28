@@ -25,7 +25,7 @@
 //! The three document types are the readers for documents written before
 //! 0.13.
 
-use crate::boxplot::{BoxPlotChart, BoxPlotDirection, BoxSummary};
+use crate::boxplot::BoxPlotChart;
 use crate::categorical::CategoricalChart;
 use crate::color::Color;
 use crate::config::{
@@ -41,8 +41,9 @@ use crate::data_config::{
 use crate::decoration::DecorationId;
 use crate::format::{LabelFormat, PlainNumberFormat};
 use crate::layout::{ChartArea, DataArea, FitStrategy, LayoutError, Rect, RectF, Side, axis_mut};
+use crate::legacy::{BoxPlotDirection, BoxSummary, RadarGridShape};
 use crate::polar::{AngleUnit, GridShape, PolarInterpolation, PolarOptions};
-use crate::radar::{RadarChart, RadarGridShape};
+use crate::radar::RadarChart;
 use crate::text::RichText;
 
 /// The id of the column holding the category positions of a converted
@@ -1877,11 +1878,12 @@ fn check_legacy_data_area<C>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::categorical::{BarSeries, CategoryBarMode, CategoryBarOverride, CategoryBarTarget};
+    use crate::categorical::{CategoryBarMode, CategoryBarOverride, CategoryBarTarget};
     use crate::config::Category;
     use crate::data_config::{CategoryBarLabelFormat, CategoryBarLabels, CategoryBarStyle};
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
+    use crate::legacy::BarSeries;
     use crate::{CategoricalChart, Material};
 
     /// The finite extent of an upload's values.
@@ -2349,11 +2351,12 @@ mod tests {
 mod box_tests {
     use super::*;
     use crate::boxplot::{
-        BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotSeries, BoxPlotStyle, BoxPlotTarget,
+        BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget,
     };
     use crate::config::Category;
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
+    use crate::legacy::BoxPlotSeries;
     use crate::{BoxSeries, Material};
 
     fn summary(low: f64, q1: f64, med: f64, q3: f64, high: f64) -> BoxSummary {
@@ -2728,7 +2731,7 @@ mod radar_tests {
     use crate::data_config::{RadarLabels, RadarMarker, RadarPolygonSeries, RadarSeriesStyle};
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
-    use crate::radar::{RadarSeries, RadarTarget};
+    use crate::legacy::{RadarSeries, RadarTarget};
     use tests::extent;
 
     fn chart() -> RadarChart {
@@ -3088,13 +3091,14 @@ mod radar_tests {
 #[cfg(test)]
 mod report_tests {
     use super::*;
-    use crate::boxplot::{BoxPlotOverride, BoxPlotSeries, BoxPlotTarget};
-    use crate::categorical::{BarSeries, CategoryBarOverride, CategoryBarTarget};
+    use crate::boxplot::{BoxPlotOverride, BoxPlotTarget};
+    use crate::categorical::{CategoryBarOverride, CategoryBarTarget};
     use crate::config::Category;
     use crate::decoration::DecorationOffset;
     use crate::layer::LayerRef;
     use crate::layout::RectF;
-    use crate::radar::{RadarSeries, RadarTarget};
+    use crate::legacy::{BarSeries, BoxPlotSeries};
+    use crate::legacy::{RadarSeries, RadarTarget};
 
     fn offset(element: DecorationId, offset: [f32; 2]) -> DecorationOffset {
         DecorationOffset { element, offset }
@@ -3374,8 +3378,8 @@ mod report_tests {
 #[cfg(all(test, feature = "serde"))]
 mod json_number_tests {
     use super::*;
-    use crate::categorical::BarSeries;
-    use crate::radar::RadarSeries;
+    use crate::legacy::BarSeries;
+    use crate::legacy::RadarSeries;
 
     /// `count` finite `f64` values spread over every exponent, from a fixed
     /// xorshift sequence of bit patterns.

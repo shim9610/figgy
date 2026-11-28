@@ -12,6 +12,7 @@
 
 #[cfg(test)]
 use crate::Material;
+use crate::legacy::{BoxPlotDirection, BoxPlotSeries, BoxSummary};
 use crate::{Color, categorical::Category};
 
 /// The box types live with the series kinds now
@@ -22,100 +23,6 @@ pub use crate::data_config::{
 };
 use std::collections::HashSet;
 
-/// Actual whisker endpoints, not the theoretical IQR fences. CI endpoints may
-/// extend outside Q1/Q3. No sample statistics are inferred by the renderer.
-/// Part of the [`BoxPlotChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct BoxSummary {
-    pub q1: f64,
-    pub median: f64,
-    pub q3: f64,
-    pub whisker_low: f64,
-    pub whisker_high: f64,
-    pub mean: Option<f64>,
-    pub sample_count: Option<u64>,
-    pub median_ci: Option<[f64; 2]>,
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub outliers: Vec<f64>,
-}
-impl BoxSummary {
-    pub fn new(low: f64, q1: f64, median: f64, q3: f64, high: f64) -> Self {
-        Self {
-            q1,
-            median,
-            q3,
-            whisker_low: low,
-            whisker_high: high,
-            mean: None,
-            sample_count: None,
-            median_ci: None,
-            outliers: vec![],
-        }
-    }
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
-        let ordered = [
-            self.whisker_low,
-            self.q1,
-            self.median,
-            self.q3,
-            self.whisker_high,
-        ];
-        if ordered.iter().any(|v| !v.is_finite()) || ordered.windows(2).any(|p| p[0] > p[1]) {
-            return Err(crate::RuleKind::BoxStatsOrder);
-        }
-        if self.mean.is_some_and(|v| !v.is_finite()) || self.sample_count == Some(0) {
-            return Err(crate::RuleKind::BoxStatsMeanOrCount);
-        }
-        if self.median_ci.is_some_and(|p| {
-            !p[0].is_finite() || !p[1].is_finite() || p[0] > self.median || p[1] < self.median
-        }) {
-            return Err(crate::RuleKind::BoxStatsMedianCi);
-        }
-        if self
-            .outliers
-            .iter()
-            .any(|v| !v.is_finite() || (*v >= self.whisker_low && *v <= self.whisker_high))
-        {
-            return Err(crate::RuleKind::BoxStatsOutliers);
-        }
-        Ok(())
-    }
-}
-/// Part of the [`BoxPlotChart`] reader for documents written before 0.13.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum BoxPlotDirection {
-    Vertical,
-    Horizontal,
-}
-
-/// Part of the [`BoxPlotChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct BoxPlotSeries {
-    pub id: String,
-    pub label: String,
-    pub values: Vec<Option<BoxSummary>>,
-    pub color: Color,
-    pub style: Option<BoxPlotStyle>,
-}
-impl BoxPlotSeries {
-    pub fn new(
-        id: impl Into<String>,
-        label: impl Into<String>,
-        values: Vec<Option<BoxSummary>>,
-        color: Color,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            values,
-            color,
-            style: None,
-        }
-    }
-}
 /// The reader for box plot documents written before 0.13.
 /// [`Self::validate`] checks it, and
 /// `Config::from_boxplot` opens it as a Cartesian chart of box plot series.

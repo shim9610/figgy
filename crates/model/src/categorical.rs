@@ -14,6 +14,7 @@
 use crate::Color;
 #[cfg(test)]
 use crate::Material;
+use crate::legacy::BarSeries;
 use std::collections::HashSet;
 
 /// The category type lives with the axis options now
@@ -26,35 +27,6 @@ pub use crate::data_config::{
     CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
     CategoryBarOverride, CategoryBarStyle, CategoryBarTarget,
 };
-
-/// Part of the [`CategoricalChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct BarSeries {
-    pub id: String,
-    pub label: String,
-    /// Exactly one entry per category. None is missing; Some(0) is a real zero.
-    pub values: Vec<Option<f64>>,
-    pub color: Color,
-    /// Complete override; None inherits the chart style.
-    pub style: Option<CategoryBarStyle>,
-}
-impl BarSeries {
-    pub fn new(
-        id: impl Into<String>,
-        label: impl Into<String>,
-        values: Vec<Option<f64>>,
-        color: Color,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            values,
-            color,
-            style: None,
-        }
-    }
-}
 
 /// The reader for categorical bar chart documents written before 0.13.
 /// [`Self::validate`] checks it,

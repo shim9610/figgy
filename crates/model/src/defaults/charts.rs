@@ -6,6 +6,7 @@
 use super::*;
 use crate::boxplot::*;
 use crate::categorical::*;
+use crate::legacy::*;
 use crate::parallel::*;
 use crate::polar::*;
 use crate::radar::*;

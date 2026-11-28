@@ -10,6 +10,9 @@
 //! values. Values are the host's; the renderer never normalizes a spoke to
 //! its own range. The type is the reader for documents written before 0.13.
 
+#[cfg(test)]
+use crate::legacy::RadarGridShape;
+use crate::legacy::{RadarSeries, RadarStyle, RadarTarget};
 use crate::{Color, categorical::Category};
 use std::collections::HashSet;
 
@@ -20,125 +23,6 @@ pub use crate::data_config::{RadarLabels, RadarMarker, RadarSeriesStyle};
 
 /// The fewest categories (spokes) a radar chart draws.
 pub const MIN_RADAR_CATEGORIES: usize = 3;
-
-/// One vertex of one series (`category_id` set) or a whole series polygon
-/// (`category_id` absent): what hover, selection and hit testing address.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct RadarTarget {
-    /// The series the target belongs to.
-    pub series_id: String,
-    /// The category of the vertex; `None` addresses the whole series.
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub category_id: Option<String>,
-}
-impl RadarTarget {
-    /// A whole-series target.
-    pub fn series(series: impl Into<String>) -> Self {
-        Self {
-            series_id: series.into(),
-            category_id: None,
-        }
-    }
-    /// The vertex of `series` on `category`'s spoke.
-    pub fn vertex(series: impl Into<String>, category: impl Into<String>) -> Self {
-        Self {
-            series_id: series.into(),
-            category_id: Some(category.into()),
-        }
-    }
-}
-
-/// The grid behind the series: rings as regular polygons through the spokes
-/// (the classic spider web) or as circles.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum RadarGridShape {
-    /// Rings as regular polygons through the spokes (the default).
-    Polygon,
-    /// Rings as circles.
-    Circle,
-}
-
-/// The chart-wide appearance: spoke layout, grid, and the series defaults a
-/// `RadarSeriesStyle` can override.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(default = "crate::defaults::radar_style")
-)]
-pub struct RadarStyle {
-    /// Where the first category's spoke points, in degrees; -90 is up.
-    pub start_angle_degrees: f32,
-    /// Whether the categories follow clockwise on screen.
-    pub clockwise: bool,
-    /// Polygon or circular rings.
-    pub grid_shape: RadarGridShape,
-    /// Colour of the spokes.
-    pub spoke_color: Color,
-    /// Colour of the rings.
-    pub ring_color: Color,
-    /// Default outline width of a series, in logical pixels.
-    pub line_width_px: f32,
-    /// Alpha of a series' fill when its style names no fill colour.
-    pub fill_opacity: f32,
-    /// Default marker at every vertex.
-    pub marker: RadarMarker,
-    /// Default marker diameter (circle) or side length (square) in logical
-    /// pixels.
-    pub marker_size_px: f32,
-    /// Added to the colour of the hovered or selected series by the former
-    /// renderer. [`Config::from_radar`](crate::config::Config::from_radar)
-    /// does not carry it: a picked vertex takes the picked ring instead.
-    pub emphasis_brightness: f32,
-}
-
-/// One series: a closed polygon with one value per category.
-/// Part of the [`RadarChart`] reader for documents written before 0.13.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct RadarSeries {
-    /// Stable identity used by targets and the web wrapper.
-    pub id: String,
-    /// Legend text.
-    pub label: String,
-    /// `values[i]` belongs to `categories[i]`. A non-finite value breaks the
-    /// outline at that spoke and drops the series' fill.
-    pub values: Vec<f64>,
-    /// The outline and marker colour; the fill uses it at `fill_opacity`
-    /// unless the series style names a fill.
-    pub color: Color,
-    /// Per-series overrides of the chart style.
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub style: Option<RadarSeriesStyle>,
-}
-impl RadarSeries {
-    /// A series in the chart style, with no overrides.
-    pub fn new(
-        id: impl Into<String>,
-        label: impl Into<String>,
-        values: Vec<f64>,
-        color: Color,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            values,
-            color,
-            style: None,
-        }
-    }
-}
 
 /// The reader for radar chart documents written before 0.13.
 /// [`Self::validate`] checks it, and

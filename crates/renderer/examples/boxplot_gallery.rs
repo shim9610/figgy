@@ -29,7 +29,7 @@ use gallery::Result;
 use renderer::theme::ThemeFamily;
 use renderer::{
     BOX_PLOT_RECORD, Category, Chart, Color, ColumnSource, LayerRef, Material, RaggedSource,
-    RecordSource, Renderer, UploadValues, boxplot::*, config::Config,
+    RecordSource, Renderer, UploadValues, boxplot::*, config::Config, legacy::*,
 };
 use renderer::{
     SeriesConfig,

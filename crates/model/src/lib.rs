@@ -105,16 +105,19 @@ pub use text::{MeasureText, TextAlign, TextExtents};
 pub mod material;
 pub use material::Material;
 
-pub use categorical::*;
+pub use categorical::CategoricalChart;
 pub use radial::{
     InnerLabelFallback, RadialChart, RadialInteraction, RadialKind, RadialLabelFormat,
     RadialLabels, RadialOutline, RadialSlice, RadialSplit, RadialStyle, RadialTarget,
 };
 
 pub mod boxplot;
-pub use boxplot::*;
+pub use boxplot::BoxPlotChart;
 pub mod energy_levels;
 pub mod feynman;
+/// The series, selection and style types of the legacy chart documents,
+/// kept as readers for documents written before 0.13 (#496).
+pub mod legacy;
 pub mod parallel;
 pub mod polar;
 pub mod ternary;
@@ -137,7 +140,15 @@ pub use polar::{
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;
-pub use radar::*;
+pub use radar::{MIN_RADAR_CATEGORIES, RadarChart};
+// The current types the legacy document modules also re-export.
+pub use config::Category;
+pub use data_config::{
+    BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget,
+    CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
+    CategoryBarOverride, CategoryBarStyle, CategoryBarTarget, RadarLabels, RadarMarker,
+    RadarSeriesStyle,
+};
 
 pub mod bounded_title;
 pub use bounded_title::{BoundedTitleOptions, DocumentTextSizes};

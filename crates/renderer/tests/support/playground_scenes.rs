@@ -2856,19 +2856,19 @@ pub fn categorical_document() -> renderer::CategoricalChart {
                 .collect(),
         )
         .with_series(vec![
-            renderer::BarSeries::new(
+            renderer::legacy::BarSeries::new(
                 "north",
                 "North",
                 [12., 18., 9., 15.].map(Some).into(),
                 Color::from_rgb8(85, 143, 211),
             ),
-            renderer::BarSeries::new(
+            renderer::legacy::BarSeries::new(
                 "south",
                 "South",
                 [18., 24., 14., 21.].map(Some).into(),
                 Color::from_rgb8(255, 166, 105),
             ),
-            renderer::BarSeries::new(
+            renderer::legacy::BarSeries::new(
                 "west",
                 "West",
                 [7., 11., 16., 13.].map(Some).into(),
@@ -2940,7 +2940,7 @@ pub fn boxplot_document() -> renderer::BoxPlotChart {
                 .collect(),
         )
         .with_series(vec![
-            renderer::BoxPlotSeries::new(
+            renderer::legacy::BoxPlotSeries::new(
                 "trial_a",
                 "Trial A",
                 vec![
@@ -2951,7 +2951,7 @@ pub fn boxplot_document() -> renderer::BoxPlotChart {
                 ],
                 Color::from_rgb8(65, 144, 208),
             ),
-            renderer::BoxPlotSeries::new(
+            renderer::legacy::BoxPlotSeries::new(
                 "trial_b",
                 "Trial B",
                 vec![
@@ -2976,8 +2976,8 @@ fn box_summary(
     q3: f64,
     high: f64,
     outliers: &[f64],
-) -> Option<renderer::BoxSummary> {
-    let mut v = renderer::BoxSummary::new(low, q1, med, q3, high);
+) -> Option<renderer::legacy::BoxSummary> {
+    let mut v = renderer::legacy::BoxSummary::new(low, q1, med, q3, high);
     v.outliers = outliers.to_vec();
     v.sample_count = Some(80);
     v.median_ci = Some([med - 4.0, med + 4.0]);
@@ -3054,19 +3054,19 @@ pub fn radar_document() -> renderer::RadarChart {
                 .collect(),
         )
         .with_series(vec![
-            renderer::RadarSeries::new(
+            renderer::legacy::RadarSeries::new(
                 "v1",
                 "Release 1",
                 vec![6., 8., 4., 5., 7., 6.5],
                 Color::from_rgb8(65, 144, 208),
             ),
-            renderer::RadarSeries::new(
+            renderer::legacy::RadarSeries::new(
                 "v2",
                 "Release 2",
                 vec![8., 7., 6., 8., 9., 7.],
                 Color::from_rgb8(230, 120, 64),
             ),
-            renderer::RadarSeries::new(
+            renderer::legacy::RadarSeries::new(
                 "v3",
                 "Release 3",
                 vec![9., 8.5, 8., 9., 9.5, 8.],

@@ -21,7 +21,7 @@ fn renderer_serde_feature_covers_reexported_chart_models() {
 
     let categorical = renderer::CategoricalChart::new()
         .with_categories(vec![renderer::Category::new("a", "A")])
-        .with_series(vec![renderer::BarSeries::new(
+        .with_series(vec![renderer::legacy::BarSeries::new(
             "s",
             "S",
             vec![Some(3.)],
@@ -33,10 +33,10 @@ fn renderer_serde_feature_covers_reexported_chart_models() {
 
     let boxplot = renderer::BoxPlotChart::new()
         .with_categories(vec![renderer::Category::new("a", "A")])
-        .with_series(vec![renderer::BoxPlotSeries::new(
+        .with_series(vec![renderer::legacy::BoxPlotSeries::new(
             "s",
             "S",
-            vec![Some(renderer::BoxSummary::new(0., 1., 2., 3., 4.))],
+            vec![Some(renderer::legacy::BoxSummary::new(0., 1., 2., 3., 4.))],
             renderer::Color::BLACK,
         )]);
     let restored: renderer::BoxPlotChart =
@@ -49,7 +49,7 @@ fn renderer_serde_feature_covers_reexported_chart_models() {
             renderer::Category::new("b", "B"),
             renderer::Category::new("c", "C"),
         ])
-        .with_series(vec![renderer::RadarSeries::new(
+        .with_series(vec![renderer::legacy::RadarSeries::new(
             "s",
             "S",
             vec![1., 2., 3.],

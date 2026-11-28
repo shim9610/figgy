@@ -25,6 +25,7 @@ use renderer::theme::ThemeFamily;
 use renderer::{
     Category, Chart, Color, LayerRef, Renderer, SeriesConfig,
     config::Config,
+    legacy::*,
     radar::*,
     theme::{ChartKind, Theme},
 };

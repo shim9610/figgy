@@ -1462,7 +1462,7 @@ mod tests {
                 .into_iter()
                 .map(|s| crate::categorical::Category::new(s.to_lowercase(), s))
                 .collect(),
-            series: vec![crate::radar::RadarSeries::new(
+            series: vec![crate::legacy::RadarSeries::new(
                 "v1",
                 "Release 1",
                 vec![6., 8., 4., 5., 7., 6.5],

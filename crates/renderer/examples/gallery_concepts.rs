@@ -21,6 +21,7 @@ use renderer::{
     Color, Renderer, SeriesConfig,
     categorical::*,
     data_config::{MatrixRef, Shading},
+    legacy::*,
     radial::*,
     theme::ChartKind,
 };

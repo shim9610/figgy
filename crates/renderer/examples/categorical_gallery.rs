@@ -14,6 +14,7 @@ use renderer::{
     Chart, Color, ColumnSource, ExportOptions, ExportSource, LayerRef, Material, Renderer,
     categorical::*,
     config::Config,
+    legacy::*,
     theme::{ChartKind, Theme},
 };
 use std::path::Path;

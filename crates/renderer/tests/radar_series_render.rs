@@ -1013,7 +1013,7 @@ fn a_released_radar_document_draws_through_the_reader() {
 /// labels run up the first spoke, at 960 x 640.
 fn labelled_radar_documents() -> Vec<renderer::RadarChart> {
     let release = |id: &str, values: Vec<f64>, color: Color| {
-        renderer::radar::RadarSeries::new(id, id, values, color)
+        renderer::legacy::RadarSeries::new(id, id, values, color)
     };
     let two = renderer::RadarChart::new()
         .with_categories(
@@ -1037,7 +1037,7 @@ fn labelled_radar_documents() -> Vec<renderer::RadarChart> {
         .series
         .push(release("v3", vec![9., 8.5, 8., 9., 9.5, 8.], GREEN));
     let mut circle = two.clone();
-    circle.style.grid_shape = renderer::radar::RadarGridShape::Circle;
+    circle.style.grid_shape = renderer::legacy::RadarGridShape::Circle;
     vec![two, three, circle]
 }
 

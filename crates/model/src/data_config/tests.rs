@@ -2662,7 +2662,7 @@ mod radar_tests {
         assert_eq!(style.marker(), RadarMarker::Circle);
         assert_eq!(style.marker_size(), 7.0);
         assert!((style.fill_color(color).a - 0.2).abs() < 1e-6);
-        let chart = crate::radar::RadarStyle {
+        let chart = crate::legacy::RadarStyle {
             line_width_px: 3.0,
             fill_opacity: 0.5,
             marker: RadarMarker::Square,

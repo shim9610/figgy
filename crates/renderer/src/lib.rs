@@ -202,14 +202,24 @@ pub use text_render::{CpuTextMeasure, FontPolicy};
 
 /// The surface material shared by bars, boxes and sectors.
 pub use model::Material;
-pub use model::categorical::*;
+pub use model::categorical::CategoricalChart;
+/// The series, selection and style types of the legacy chart documents,
+/// kept as readers for documents written before 0.13.
+pub use model::legacy;
+// The current types the legacy document modules also re-export.
+pub use model::{
+    BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,
+    CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
+    CategoryBarOverride, CategoryBarStyle, CategoryBarTarget, RadarLabels, RadarMarker,
+    RadarSeriesStyle,
+};
 pub use radial::{
     InnerLabelFallback, RadialChart, RadialError, RadialFrame, RadialInteraction, RadialKind,
     RadialLabelFormat, RadialLabels, RadialOutline, RadialPickTicket, RadialRenderer, RadialSlice,
     RadialSplit, RadialStyle, RadialTarget,
 };
 
-pub use model::boxplot::*;
+pub use model::boxplot::BoxPlotChart;
 /// Polar coordinates for the Cartesian chart: `PolarOptions` for
 /// `Config.polar`, the angle unit and segment interpolation it reads, and the
 /// `PolarGeometry` circle the chart draws into.
@@ -274,7 +284,7 @@ pub mod radar {
     #![doc = include_str!("../RADAR.md")]
     pub use model::radar::*;
 }
-pub use model::radar::*;
+pub use model::radar::{MIN_RADAR_CATEGORIES, RadarChart};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "../tests/support/gpu.rs"]

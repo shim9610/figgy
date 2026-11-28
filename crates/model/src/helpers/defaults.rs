@@ -41,7 +41,7 @@ impl Default for crate::boxplot::BoxPlotChart {
     }
 }
 
-impl Default for crate::boxplot::BoxPlotDirection {
+impl Default for crate::legacy::BoxPlotDirection {
     fn default() -> Self {
         crate::defaults::box_plot_direction()
     }
@@ -554,13 +554,13 @@ impl Default for crate::radar::RadarChart {
     }
 }
 
-impl Default for crate::radar::RadarGridShape {
+impl Default for crate::legacy::RadarGridShape {
     fn default() -> Self {
         crate::defaults::radar_grid_shape()
     }
 }
 
-impl Default for crate::radar::RadarStyle {
+impl Default for crate::legacy::RadarStyle {
     fn default() -> Self {
         crate::defaults::radar_style()
     }
