@@ -180,7 +180,7 @@ fn fit_ranges_fits_the_base_chart_and_marks_it_changed() {
     let mut by_layer = Chart::sized(480, 320);
     by_layer
         .auto_fit_layer_union(
-            renderer.pool(),
+            &renderer,
             renderer::LayerRef::Base,
             &series,
             renderer::FIT_RANGES_PADDING,

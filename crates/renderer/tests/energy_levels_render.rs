@@ -4122,7 +4122,7 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
     );
     let mut chart = Chart::as_given(wide.clone());
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, padding)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, padding)
         .unwrap();
     check("auto_fit_layer_union", chart.config());
 

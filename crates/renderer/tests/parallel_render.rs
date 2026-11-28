@@ -622,9 +622,7 @@ fn the_fit_takes_each_axis_range_from_its_column_statistics() {
     let columns = upload(&mut r, "rows", &ROWS);
     let series = [series("rows", &columns, RED, None)];
     let mut chart = Chart::new(config);
-    chart
-        .auto_fit_parallel_axes(r.pool(), &series, 0.0)
-        .unwrap();
+    chart.auto_fit_parallel_axes(&r, &series, 0.0).unwrap();
     let axes = &chart.config().parallel().unwrap().axes;
     assert_eq!((axes[0].min, axes[0].max), (2.0, 8.0));
     assert_eq!((axes[1].min, axes[1].max), (20.0, 75.0));
@@ -640,15 +638,13 @@ fn the_fit_takes_each_axis_range_from_its_column_statistics() {
         (0.0, 1.0)
     );
     let mut padded = Chart::new(bare_config());
-    padded
-        .auto_fit_parallel_axes(r.pool(), &series, 0.1)
-        .unwrap();
+    padded.auto_fit_parallel_axes(&r, &series, 0.1).unwrap();
     let axis = &padded.config().parallel().unwrap().axes[0];
     assert!((axis.min - 1.4).abs() < 1e-9 && (axis.max - 8.6).abs() < 1e-9);
     // The layer fit of a parallel chart fits its axes too.
     let mut layered = Chart::new(bare_config());
     layered
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     assert_eq!(layered.config().parallel().unwrap().axes[3].max, 4.0);
     assert_eq!(

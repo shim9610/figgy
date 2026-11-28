@@ -22,6 +22,14 @@ pub struct FrameGuard<'r> {
     opened: bool,
 }
 
+/// The renderer's column statistics, for the fits of [`crate::Chart`]
+/// (#497), as for a [`Renderer`].
+impl AsRef<ColumnPool> for FrameGuard<'_> {
+    fn as_ref(&self) -> &ColumnPool {
+        self.renderer.as_ref()
+    }
+}
+
 impl std::ops::Deref for FrameGuard<'_> {
     type Target = Renderer;
     fn deref(&self) -> &Renderer {

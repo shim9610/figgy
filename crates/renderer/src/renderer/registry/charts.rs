@@ -8,7 +8,8 @@ impl Renderer {
         self.visual_revision
     }
 
-    pub fn visual_stamp(&self) -> RendererVisualStamp {
+    #[cfg(test)]
+    pub(crate) fn visual_stamp(&self) -> RendererVisualStamp {
         RendererVisualStamp {
             revision: self.visual_revision,
             font_generation: crate::text_render::font_generation(),

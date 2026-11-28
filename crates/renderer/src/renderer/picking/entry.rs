@@ -34,7 +34,8 @@ impl Renderer {
     }
 
     /// Enable exact GPU picking while reporting timestamp-free pipeline stages.
-    pub fn enable_gpu_picking_observed(
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn enable_gpu_picking_observed(
         &mut self,
         observer: &mut dyn FnMut(InitEvent),
     ) -> crate::Result<()> {

@@ -689,7 +689,7 @@ fn the_value_axis_fits_the_record_and_outlier_statistics() {
         // Hidden outliers still count, as they did.
         style(&mut series[0]).show_outliers = false;
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
             .unwrap();
         let config = chart.config();
         let (min, max) = match direction {
@@ -707,7 +707,7 @@ fn the_value_axis_fits_the_record_and_outlier_statistics() {
         // Without the outliers the second series' whiskers decide.
         let mut chart = self::chart(direction);
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series[1..], 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series[1..], 0.0)
             .unwrap();
         let config = chart.config();
         let (min, max) = match direction {

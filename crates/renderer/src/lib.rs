@@ -234,10 +234,10 @@ pub use renderer::{
     PipelinePreparation, PipelineReadiness, PipelineStatus, PreparationFeature, PreparedFrame,
     PreparedPipelines, RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus,
     RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert, RendererDevice,
-    RendererVisualStamp, ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series,
-    SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket,
-    WindowedRenderer, clamp_export_scale, display_config_for_surface, dpi_to_scale,
-    draw_style_supports, encode_png, energy_level_records, fit_display_panel, place_document,
+    ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
+    StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, WindowedRenderer,
+    clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
+    energy_level_records, fit_display_panel, place_document,
 };
 pub use resize::{Resizable, ResizeHandle};
 pub use select::{

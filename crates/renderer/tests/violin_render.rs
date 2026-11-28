@@ -757,7 +757,7 @@ fn the_fit_covers_curves_and_points_and_mismatched_columns_are_errors() {
         0.5,
     )];
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let y = &chart.config().left_y;
     // The curve covers 10..90, the record 20..80, the points 30..70.

@@ -132,7 +132,9 @@ impl GpuPickTicket {
 
     /// [`Self::resolve_full`] if the pick has completed, or the ticket
     /// back, without blocking.
-    pub fn try_resolve_full(mut self) -> Result<crate::TryResolve<PickResult, Self>, GpuPickError> {
+    pub(crate) fn try_resolve_full(
+        mut self,
+    ) -> Result<crate::TryResolve<PickResult, Self>, GpuPickError> {
         if !self.poll_ready()? {
             return Ok(crate::TryResolve::Pending(self));
         }

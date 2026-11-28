@@ -199,7 +199,7 @@ let mut cfg = SeriesConfig {
 };
 // A chart starts at a 0..1 placeholder range: fit every axis the series use
 // to the registered columns (5% padding). For one axis or another padding,
-// use `chart.auto_fit_x(renderer.pool(), "x", 0.02)` and its family.
+// use `chart.auto_fit_x(&renderer, "x", 0.02)` and its family.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
 let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
 let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
@@ -1520,7 +1520,7 @@ let mut cfg = SeriesConfig {
         .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
 };
 // 새 차트의 범위는 0..1 자리표시자다. 시리즈가 쓰는 모든 축을 등록된 컬럼에 맞춘다(여백 5%).
-// 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(renderer.pool(), "x", 0.02)` 계열을 쓴다.
+// 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(&renderer, "x", 0.02)` 계열을 쓴다.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
 let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
 let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();

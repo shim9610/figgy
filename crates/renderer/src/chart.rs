@@ -483,11 +483,12 @@ fn partner_mirrors(config: &Config) -> bool {
 /// target. A layer without category bars gives the empty extent.
 ///
 pub fn category_bar_value_extent(
-    pool: &ColumnPool,
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
     config: &Config,
     layer: LayerRef,
     series: &[SeriesConfig],
 ) -> Result<(FitExtent, crate::data_config::CategoryBarDirection)> {
+    let pool = pool.as_ref();
     category_bar_value_extent_measured(pool, config, layer, series, None)
 }
 
@@ -593,7 +594,7 @@ pub(crate) fn category_bar_value_extent_measured(
 /// and is empty on a categorical axis, which no fit moves. Nothing per bar
 /// is read back.
 pub fn range_bar_extents(
-    pool: &ColumnPool,
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
     config: &Config,
     item: &SeriesConfig,
 ) -> Result<(
@@ -601,6 +602,7 @@ pub fn range_bar_extents(
     FitExtent,
     crate::data_config::CategoryBarDirection,
 )> {
+    let pool = pool.as_ref();
     let groups = config.bar_groups_of(config.layer_of_series(&item.series_id));
     let mut value = FitExtent::EMPTY;
     let mut position = FitExtent::EMPTY;
@@ -642,11 +644,12 @@ pub fn range_bar_extents(
 /// measured when the record and the outliers were written; nothing per box
 /// is read back. A layer without box plots gives the empty extent.
 pub fn box_plot_value_extent(
-    pool: &ColumnPool,
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
     config: &Config,
     layer: LayerRef,
     series: &[SeriesConfig],
 ) -> Result<(FitExtent, crate::data_config::CategoryBarDirection)> {
+    let pool = pool.as_ref();
     let groups = config.bar_groups_of(layer);
     let mut extent = FitExtent::EMPTY;
     let mut include = |min: f64, max: f64| {
@@ -1217,11 +1220,12 @@ impl Chart {
     /// [`Self::auto_fit_overlay_y_union`].
     pub fn auto_fit_overlay_x_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: usize,
         x_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in x_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1235,11 +1239,12 @@ impl Chart {
     /// [`Self::auto_fit_y_union`].
     pub fn auto_fit_overlay_y_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: usize,
         y_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in y_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1321,11 +1326,12 @@ impl Chart {
     /// [`Self::auto_fit_x_union`].
     pub fn auto_fit_subplot_x_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         index: usize,
         x_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in x_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1338,11 +1344,12 @@ impl Chart {
     /// columns' cached statistics.
     pub fn auto_fit_subplot_y_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         index: usize,
         y_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in y_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1369,7 +1376,8 @@ impl Chart {
     /// single-column metadata path used by `auto_fit_x` / `auto_fit_y`.
     /// The web `auto_fit_all` path instead reduces each series' exact
     /// drawable x/y domain directly from the GPU column pool.
-    pub fn slot_extent(pool: &ColumnPool, id: &str) -> Result<FitExtent> {
+    pub fn slot_extent(pool: &(impl AsRef<ColumnPool> + ?Sized), id: &str) -> Result<FitExtent> {
+        let pool = pool.as_ref();
         let slot = pool
             .slot(id)
             .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
@@ -1433,10 +1441,11 @@ impl Chart {
     /// Auto-fit the colourbar to the union of matrix value columns.
     pub fn auto_fit_colorbar_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         z_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in z_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1447,7 +1456,13 @@ impl Chart {
 
     /// Auto-fit the X axis range from the pool's column metadata for `x_id`.
     /// Uses multiplicative (positive-preserving) padding for log scale.
-    pub fn auto_fit_x(&mut self, pool: &ColumnPool, x_id: &str, padding_ratio: f64) -> Result<()> {
+    pub fn auto_fit_x(
+        &mut self,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        x_id: &str,
+        padding_ratio: f64,
+    ) -> Result<()> {
+        let pool = pool.as_ref();
         let ext = Self::slot_extent(pool, x_id)?;
         self.auto_fit_x_extent(&ext, padding_ratio);
         Ok(())
@@ -1455,7 +1470,13 @@ impl Chart {
 
     /// Auto-fit the Y axis range from the pool's column metadata for `y_id`.
     /// Uses multiplicative padding for log scale.
-    pub fn auto_fit_y(&mut self, pool: &ColumnPool, y_id: &str, padding_ratio: f64) -> Result<()> {
+    pub fn auto_fit_y(
+        &mut self,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        y_id: &str,
+        padding_ratio: f64,
+    ) -> Result<()> {
+        let pool = pool.as_ref();
         let ext = Self::slot_extent(pool, y_id)?;
         self.auto_fit_y_extent(&ext, padding_ratio);
         Ok(())
@@ -1465,10 +1486,11 @@ impl Chart {
     /// several series share the same X axis.
     pub fn auto_fit_x_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         x_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in x_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1481,10 +1503,11 @@ impl Chart {
     /// several series share the same Y axis.
     pub fn auto_fit_y_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         y_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in y_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1588,11 +1611,12 @@ impl Chart {
     /// A ternary chart is left as it is ([`Self::auto_fit_layer_extent`]).
     pub fn auto_fit_layer_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: LayerRef,
         series: &[SeriesConfig],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         self.fit_layer_union_where(
             pool,
             layer,
@@ -1884,10 +1908,11 @@ impl Chart {
     /// left as it is; a flat chart is left as it is.
     pub fn auto_fit_parallel_axes(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         series: &[SeriesConfig],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         self.fit_parallel_axes_where(pool, series, |_| true, padding_ratio)
     }
 
@@ -1937,11 +1962,12 @@ impl Chart {
     /// nothing is read back. A flat chart is left as it is.
     pub fn auto_fit_view_3d_z(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: LayerRef,
         series: &[SeriesConfig],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         self.fit_view_3d_z_where(pool, layer, series, |_| true, padding_ratio)
     }
 

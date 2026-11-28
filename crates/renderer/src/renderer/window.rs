@@ -774,6 +774,14 @@ fn window_target(
     })
 }
 
+/// The renderer's column statistics, for the fits of [`crate::Chart`]
+/// (#497), as for a [`Renderer`].
+impl AsRef<ColumnPool> for WindowedRenderer<'_> {
+    fn as_ref(&self) -> &ColumnPool {
+        self.inner.as_ref()
+    }
+}
+
 impl<'w> std::ops::Deref for WindowedRenderer<'w> {
     type Target = Renderer;
     fn deref(&self) -> &Renderer {

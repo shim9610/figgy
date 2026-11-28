@@ -159,7 +159,10 @@ impl Renderer {
     }
 
     /// Compact every live column to the start of the pool. `true` iff
-    /// anything actually moved.
+    /// anything actually moved. Test support (`test-internals`, #497): the
+    /// renderer defragments on its own after a removal.
+    #[cfg(any(test, feature = "test-internals"))]
+    #[doc(hidden)]
     pub fn defragment(&mut self) -> Result<bool> {
         let result = self.defragment_unreported();
         self.reported(result)
@@ -333,7 +336,8 @@ impl Renderer {
         if !self.pending_defrag {
             return Ok(false);
         }
-        self.defragment()
+        let result = self.defragment_unreported();
+        self.reported(result)
     }
 
     pub fn set_defrag_policy(&mut self, policy: DefragPolicy) {
@@ -369,7 +373,16 @@ impl Renderer {
             .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })
     }
 
-    pub fn is_valid_handle(&self, h: &ColumnHandle) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_valid_handle(&self, h: &ColumnHandle) -> bool {
         self.pool.is_valid_handle(h)
+    }
+}
+
+/// The renderer's column statistics, for the fits of [`crate::Chart`]
+/// (`chart.auto_fit_x(&renderer, "x", 0.05)`, #497).
+impl AsRef<ColumnPool> for Renderer {
+    fn as_ref(&self) -> &ColumnPool {
+        &self.pool
     }
 }

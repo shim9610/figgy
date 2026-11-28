@@ -570,7 +570,7 @@ fn the_value_axis_fits_the_drawn_extent() {
         let mut chart = chart(mode, direction, (0.0, 1.0));
         let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
             .unwrap();
         let config = chart.config();
         match direction {
@@ -611,7 +611,7 @@ fn the_value_axis_fits_the_drawn_extent() {
         bars("two", BLUE, CategoryBarDirection::Vertical),
     ];
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     assert_eq!(chart.config().bottom_x.data_range(), (-0.5, 2.5));
 }
@@ -622,7 +622,7 @@ fn value_fit(r: &Renderer, mode: CategoryBarMode, direction: CategoryBarDirectio
     let mut chart = chart(mode, direction, (0.0, 1.0));
     let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let config = chart.config();
     match direction {
@@ -809,7 +809,7 @@ fn a_categorical_document_draws_as_category_bars() {
     r.add_columns(&columns).unwrap();
     let mut chart = Chart::new(config);
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     for scale in [1.0f32, 2.0] {
         let with = r
@@ -1794,7 +1794,7 @@ fn a_stacked_fit_reaches_the_tallest_actual_stack() {
         let mut chart = chart_over(CategoryBarMode::Stacked, direction, 2);
         let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
             .unwrap();
         assert_eq!(value_range(chart.config(), direction), (0.0, 200.0));
     }

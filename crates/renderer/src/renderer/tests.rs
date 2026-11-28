@@ -11250,7 +11250,7 @@ fn log_auto_fit_clamps_to_smallest_positive_uploaded_value() {
     let mut config = crate::default::default_config();
     config.left_y.scale = crate::config::AxisScale::Logarithmic;
     let mut chart = Chart::new(config);
-    chart.auto_fit_y_union(r.pool(), &["v"], 0.0).unwrap();
+    chart.auto_fit_y_union(&r, &["v"], 0.0).unwrap();
 
     let min = chart.config().left_y.min;
     let (hi, lo) = crate::data::split_f64_to_f32_pair(0.04);
@@ -11310,8 +11310,8 @@ fn auto_fit_margins_are_uniform_on_all_sides() {
     config.grid.show_minor_y = false;
     let mut chart = Chart::new(config);
     let pad = 0.05;
-    chart.auto_fit_x_union(r.pool(), &["x"], pad).unwrap();
-    chart.auto_fit_y_union(r.pool(), &["y"], pad).unwrap();
+    chart.auto_fit_x_union(&r, &["x"], pad).unwrap();
+    chart.auto_fit_y_union(&r, &["y"], pad).unwrap();
 
     let series = [SeriesConfig {
         series_id: "s".into(),

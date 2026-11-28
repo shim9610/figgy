@@ -80,7 +80,7 @@ let series = [SeriesConfig {
     ..template
 }];
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 # Ok(())
 # }
 ```
@@ -346,7 +346,7 @@ for upload in &uploads {
 }
 let mut chart = Chart::new(config);
 if document.value_range.is_none() {
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 }
 # Ok(())
 # }

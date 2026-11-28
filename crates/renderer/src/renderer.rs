@@ -295,8 +295,9 @@ impl std::fmt::Display for PipelineFailure {
 
 impl std::error::Error for PipelineFailure {}
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RendererVisualStamp {
+pub(crate) struct RendererVisualStamp {
     revision: RenderRevision,
     font_generation: u64,
 }

@@ -65,7 +65,7 @@ let series = vec![SeriesConfig {
 }];
 // Fit the radius axis to the values; the angle axis keeps its categories.
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 let png = r.export_png_blocking(renderer::ExportSource::chart(&chart, &series), renderer::ExportOptions::panel(2.0))?;
 # let _ = png;
 # Ok(())
@@ -201,7 +201,7 @@ for upload in &uploads {
 }
 let mut chart = Chart::new(config);
 if document.value_range.is_none() {
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 }
 # let _ = chart;
 # Ok(())

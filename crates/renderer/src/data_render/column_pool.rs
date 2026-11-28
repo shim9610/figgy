@@ -484,6 +484,15 @@ pub struct ColumnHandle {
     pub(crate) len_values: usize,
 }
 
+/// A pool reads its own column statistics: the fits of [`crate::Chart`]
+/// take a pool or anything that holds one, such as the [`crate::Renderer`]
+/// (#497) or a provisional pool a replacement lends.
+impl AsRef<ColumnPool> for ColumnPool {
+    fn as_ref(&self) -> &ColumnPool {
+        self
+    }
+}
+
 impl ColumnHandle {
     /// The pool generation the handle was issued at: it is stale once the
     /// pool's generation moves past it.
@@ -616,6 +625,13 @@ impl std::fmt::Display for AllocError {
 impl std::error::Error for AllocError {}
 
 /// GPU column slab + CPU-side offset table.
+///
+/// A host reads a renderer's pool through [`crate::Renderer::pool`] (#497):
+/// the column statistics (`slot`, `handle_for`, `record`, `ragged`,
+/// `triangles`), the capacity and the byte counts, and the fits of
+/// [`crate::Chart`] take the renderer itself. The mutating calls are the
+/// renderer's own: a host cannot build a pool (`new` is test support,
+/// `test-internals`).
 pub struct ColumnPool {
     identity: PoolIdentity,
     primary: TrackedBuffer,
@@ -648,7 +664,20 @@ pub struct ColumnPool {
 
 impl ColumnPool {
     /// New pool. `capacity_bytes` is rounded up to a multiple of `ALIGN`.
+    /// Test support (`test-internals`, #497): a host's pool is its
+    /// renderer's, read through [`crate::Renderer::pool`].
+    #[cfg(feature = "test-internals")]
     pub fn new(ctx: GpuAllocCtx<'_>, capacity_bytes: u64) -> Result<Self, AllocError> {
+        Self::create(ctx, capacity_bytes)
+    }
+
+    /// New pool. `capacity_bytes` is rounded up to a multiple of `ALIGN`.
+    #[cfg(not(feature = "test-internals"))]
+    pub(crate) fn new(ctx: GpuAllocCtx<'_>, capacity_bytes: u64) -> Result<Self, AllocError> {
+        Self::create(ctx, capacity_bytes)
+    }
+
+    fn create(ctx: GpuAllocCtx<'_>, capacity_bytes: u64) -> Result<Self, AllocError> {
         let device = ctx.device;
         let max_buffer_size = buffer_ceiling(device);
         let requested = capacity_bytes.max(ALIGN);
@@ -792,7 +821,7 @@ impl ColumnPool {
     /// True if the handle is still valid for the current public pool state.
     /// Removal, replacement, relocation, or clear invalidates previously
     /// issued handles.
-    pub fn is_valid_handle(&self, h: &ColumnHandle) -> bool {
+    pub(crate) fn is_valid_handle(&self, h: &ColumnHandle) -> bool {
         h.generation == self.generation
     }
 
@@ -964,7 +993,7 @@ impl ColumnPool {
     }
 
     /// Pack every live column tightly and publish immediately.
-    pub fn defragment(&mut self, ctx: GpuAllocCtx<'_>) -> Result<bool, AllocError> {
+    pub(crate) fn defragment(&mut self, ctx: GpuAllocCtx<'_>) -> Result<bool, AllocError> {
         Ok(self.begin_defragment(ctx)?.commit())
     }
 }

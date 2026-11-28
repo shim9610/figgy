@@ -190,7 +190,7 @@ impl LabState {
         }
         self.points_per_series = xs.len();
         for (i, panel) in self.panels.iter_mut().enumerate() {
-            let _ = panel.chart.auto_fit_y(self.renderer.pool(), Y_IDS[i], 0.10);
+            let _ = panel.chart.auto_fit_y(&self.renderer, Y_IDS[i], 0.10);
         }
     }
 }
@@ -408,7 +408,7 @@ impl LabApp {
                 .with_x_title("x [rad]")
                 .with_y_title("y");
             chart.set_x_range(0.0, X_SPAN);
-            let _ = chart.auto_fit_y(renderer.pool(), Y_IDS[i], 0.10);
+            let _ = chart.auto_fit_y(&renderer, Y_IDS[i], 0.10);
             // Fit the margins to the labels and titles.
             chart.fit_layout();
             let view = renderer

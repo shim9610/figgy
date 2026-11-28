@@ -560,7 +560,7 @@ fn the_fit_leaves_ternary_axes_alone() {
     let series = [ternary("p", Some(marker_style(4.0)), None)];
     let mut chart = Chart::new(bare_config());
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.05)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.05)
         .unwrap();
     chart.auto_fit_x_extent(
         &FitExtent {

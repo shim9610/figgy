@@ -614,7 +614,7 @@ impl Renderer {
     /// happen first to make one contiguous region. That relayout is not part of
     /// the batch — the pool is simply laid out differently with the same columns
     /// in it — so handles and prepared frames are re-acquired exactly as after a
-    /// [`Self::defragment`], and an active picker reports `StaleColumn` until it
+    /// defragmentation, and an active picker reports `StaleColumn` until it
     /// is prepared again.
     pub fn add_columns(&mut self, columns: &[(&str, &dyn ColumnSource)]) -> Result<()> {
         let result = self.add_columns_unreported(columns);

@@ -291,7 +291,7 @@ fn drum(r: &mut Renderer, out: &Path) -> Result {
     // floor contour from the ramp at its level.
     let mut specs = [mesh_series("drum", levels).z("drum-value")];
     themed(&mut chart, &theme, &mut specs)?;
-    chart.auto_fit_view_3d_z(r.pool(), LayerRef::Base, &specs, 0.)?;
+    chart.auto_fit_view_3d_z(&r, LayerRef::Base, &specs, 0.)?;
     let config = chart.config_mut();
     // The floor sits below the drum so its contours show beside the surface.
     (config.right_y.min, config.right_y.major_spacing) = (-2., 1.);

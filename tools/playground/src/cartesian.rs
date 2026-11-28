@@ -2000,7 +2000,7 @@ fn scatter_controls(
                 .button("fit")
                 .on_hover_text("Domain from the column's resident statistics")
                 .clicked()
-                && let Ok(ext) = Chart::slot_extent(r.pool(), &map.column)
+                && let Ok(ext) = Chart::slot_extent(&r, &map.column)
             {
                 map.fit_domain(ext.min, ext.max);
             }
@@ -2700,7 +2700,7 @@ fn fit_layer(config: &mut Config, series: &[SeriesConfig], r: &Renderer, layer: 
 fn fit_link_group(config: &mut Config, series: &[SeriesConfig], r: &Renderer, layer: LayerRef) {
     let mut chart = Chart::new(config.clone());
     if chart
-        .auto_fit_layer_union(r.pool(), layer, series, PADDING)
+        .auto_fit_layer_union(&r, layer, series, PADDING)
         .is_ok()
     {
         *config = chart.config().clone();

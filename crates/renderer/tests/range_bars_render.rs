@@ -803,7 +803,7 @@ fn time_axes_keep_their_precision_and_fit_their_slots() {
     }
     gantt_chart
         .auto_fit_layer_union(
-            r.pool(),
+            &r,
             renderer::LayerRef::Base,
             std::slice::from_ref(&gantt),
             0.0,
@@ -842,7 +842,7 @@ fn time_axes_keep_their_precision_and_fit_their_slots() {
     }
     candles
         .auto_fit_layer_union(
-            r.pool(),
+            &r,
             renderer::LayerRef::Base,
             std::slice::from_ref(&bars),
             0.0,

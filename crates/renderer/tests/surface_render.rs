@@ -734,7 +734,7 @@ fn the_z_fit_spans_the_heights() {
     let mut chart = Chart::new(chart_3d());
     let series = [surface_series(11, Shading::Interpolated, None)];
     chart
-        .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     let z = &chart.config().right_y;
     let lo = (0..11)
@@ -1452,7 +1452,7 @@ fn a_3d_point_series_needs_its_height_and_fits_the_z_axis() {
         }),
     )];
     chart
-        .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     let z = &chart.config().right_y;
     assert!(
@@ -2209,7 +2209,7 @@ fn the_z_fit_spans_the_arrow_tips() {
         let mut chart = Chart::new(chart_3d());
         let series = [arrows_3d(scale.clone(), VectorPivot::Tail)];
         chart
-            .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+            .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
             .unwrap();
         let z = &chart.config().right_y;
         assert!(
@@ -2653,7 +2653,7 @@ fn the_z_fit_spans_the_mesh_heights() {
     let mut chart = Chart::new(chart_3d());
     let series = [mesh_surface_series(None, true, None)];
     chart
-        .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     let z = &chart.config().right_y;
     let at = |k: usize| k as f64 / (MESH_N - 1) as f64;

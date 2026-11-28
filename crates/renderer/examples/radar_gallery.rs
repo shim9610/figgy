@@ -58,7 +58,7 @@ fn save(
         // The fit chooses a label format too; the document's ring labels
         // keep the reader's.
         let format = chart.config().left_y.label_style.format.clone();
-        chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+        chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
         let radius = &mut chart.config_mut().left_y;
         let min = radius.min.min(0.0);
         let max = radius.max;

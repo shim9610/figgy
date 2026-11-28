@@ -408,7 +408,7 @@ fn the_baseline_joins_the_auto_fit() {
     )];
     let mut chart = bare_chart(400, 300);
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     assert!(
         chart.config().left_y.min <= -10.0,
@@ -425,7 +425,7 @@ fn the_baseline_joins_the_auto_fit() {
     )];
     let mut chart = bare_chart(400, 300);
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &horizontal, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &horizontal, 0.0)
         .unwrap();
     assert!(
         chart.config().bottom_x.min <= -10.0,

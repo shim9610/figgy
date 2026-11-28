@@ -2725,7 +2725,7 @@ impl GpuDataPickTicket {
     /// [`Self::resolve_full`] if the pick has completed, or the ticket back,
     /// without blocking. A streamed series' pick fails with
     /// [`GpuPickError::Streamed`](crate::gpu_pick::GpuPickError::Streamed).
-    pub fn try_resolve_full(
+    pub(crate) fn try_resolve_full(
         mut self,
     ) -> Result<crate::TryResolve<DataPickResult, Self>, crate::gpu_pick::GpuPickError> {
         let ready = match &mut self.state {

@@ -339,12 +339,12 @@ fn a_layer_fit_follows_the_overlay_links() {
     let series = fixture(&mut r);
     let mut chart = Chart::new(with_own_x());
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Overlay(0), &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Overlay(0), &series, 0.0)
         .unwrap();
     let overlay = &chart.config().overlays[0].x_axis;
     assert!(overlay.min <= 130.0 && overlay.max >= 175.0 && overlay.max < 300.0);
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let bottom = &chart.config().bottom_x;
     assert!(bottom.min <= 2.0 && bottom.max >= 8.0 && bottom.max < 100.0);
@@ -353,7 +353,7 @@ fn a_layer_fit_follows_the_overlay_links() {
     linked.overlays[0].link_x = true;
     let mut chart = Chart::new(linked);
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     assert!(chart.config().bottom_x.max >= 175.0);
 }
@@ -453,9 +453,7 @@ fn autoscale_with_a_linked_y_fits_the_parent_y_axis() {
     let stored = config.overlays[0].y_axis.clone();
     for layer in [LayerRef::Base, LayerRef::Overlay(0)] {
         let mut chart = Chart::new(config.clone());
-        chart
-            .auto_fit_layer_union(r.pool(), layer, &series, 0.0)
-            .unwrap();
+        chart.auto_fit_layer_union(&r, layer, &series, 0.0).unwrap();
         let y = &chart.config().left_y;
         assert!(y.min <= 20.0 && y.max >= 300.0, "{layer:?}: {y:?}");
         assert_eq!(chart.config().overlays[0].y_axis, stored, "{layer:?}");
@@ -464,7 +462,7 @@ fn autoscale_with_a_linked_y_fits_the_parent_y_axis() {
     config.overlays[0].link_y = false;
     let mut chart = Chart::new(config);
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     assert!(chart.config().left_y.max < 150.0);
 }
@@ -518,7 +516,7 @@ fn a_subplot_overlay_fit_follows_its_links() {
     }];
     let mut chart = Chart::new(config);
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::SubplotOverlay(0, 0), &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::SubplotOverlay(0, 0), &series, 0.0)
         .unwrap();
     let sub = &chart.config().subplots[0].config;
     let own = &sub.overlays[0].x_axis;

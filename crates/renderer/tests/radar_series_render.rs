@@ -570,7 +570,7 @@ fn the_radius_axis_fits_the_values_and_the_angle_axis_keeps_its_categories() {
     ];
     let before = chart.config().bottom_x.clone();
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let config = chart.config();
     assert_eq!((config.left_y.min, config.left_y.max), (0.3, 0.9));
