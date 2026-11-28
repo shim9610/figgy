@@ -129,8 +129,8 @@ A chart with monotonic series is a monotonic chart:
 handle reaches it; the general chart calls take a `ChartId`, which it never
 hands out (monotonic charts are not in `chart_order`), so no general call
 can change its config, view, display, fit or stream. A monotonic line series
-lives only there: `register_chart`, `set_chart_series`, `set_chart_state`
-and `begin_replace_chart_columns` / `begin_replace_chart_sources` refuse it with
+lives only there: `register_chart`, `ChartMut::set_series`, `ChartMut::set_state`
+and `ChartMut::begin_replace_columns` / `ChartMut::begin_replace_sources` refuse it with
 `FiggyError::InvalidSeriesConfig { kind: RuleKind::MonotonicGeneralChart, .. }`.
 A monotonic chart takes no Feynman series: `register_monotonic_chart` and
 `MonotonicChart::set_series` refuse one with `RuleKind::MonotonicFeynman`
@@ -150,11 +150,11 @@ A monotonic chart takes no Feynman series: `register_monotonic_chart` and
 | `pick_data(request)`, `pick(request)`, `pick_nearest(request)`, `prepare_picking()` | GPU picks; a monotonic series reports the logical sample index of a kept point. |
 | `remove()` | Removes the chart, its envelopes and their columns. |
 
-Reads take `&Renderer`: `monotonic_config`, `monotonic_series`,
-`monotonic_needs_source` (the series whose group was never supplied,
-`MappingChange::NotBuilt`), `monotonic_kept_point`, `monotonic_selection`,
-`monotonic_display_config`, `monotonic_render_stamp` and
-`monotonic_series_draw_info`. `prepare_monotonic(&mut
+Reads take `&Renderer`: `MonotonicChartRef::config`, `MonotonicChartRef::series`,
+`MonotonicChartRef::needs_source` (the series whose group was never supplied,
+`MappingChange::NotBuilt`), `MonotonicChartRef::kept_point`, `MonotonicChartRef::selection`,
+`MonotonicChartRef::display_config`, `MonotonicChartRef::render_stamp` and
+`MonotonicChartRef::series_draw_info`. `prepare_monotonic(&mut
 [MonotonicChartDrawItem])` (and `WindowedRenderer::draw_monotonic`) draws
 monotonic charts. `MonotonicGroupRef::new(group, &source)` lends a group's
 source to `resize`, `fit_layout` and an export at another scale,
@@ -185,9 +185,9 @@ overlapping, gapped, empty, past-the-end or mistyped chunk is
 (`None` for a new id); a different one, at begin or at commit, and an upload
 begun on another renderer are `FiggyError::StaleStateToken`. Dropping the
 upload cancels it. Several uploads and a chart's next config and series
-install together with `commit_column_uploads(chart, uploads, state)` (#334):
+install together with `chart_mut(chart).commit_column_uploads(uploads, state)` (#334):
 each upload is a `BatchSource::Staged(&ColumnUpload)` source of the
-`begin_replace_chart_sources` transaction, checked at commit as
+`ChartMut::begin_replace_sources` transaction, checked at commit as
 `commit_column_upload` checks one (`check_column_upload`, revision
 included), so one stale or incomplete upload refuses all of them and
 nothing changes. Without a state the chart keeps its config and series,
@@ -218,8 +218,8 @@ field setters:
 | `Renderer::fit_point_size_domain(&mut series)` / `fit_vector_scale(&config, &mut series, target)` | Write one series' `PointSizeMap` domain (`fit_domain`) or `VectorStyle` scale (`fit_scale`, `fit_scale_3d` for a point field `config` draws in 3D) from its columns' cached statistics, nothing read back ([#312](https://github.com/shim9610/figgy/issues/312)). An empty, non-finite or degenerate extent, a missing map, a non-vector series, a bad target and a streamed column are errors that leave the series unchanged. |
 | `with_title(...)` | Replace the title text and grow its band when the measured text is taller than the current band. The band never shrinks. `$…$` spans are TeX ([math in labels](USAGE.md#math-in-labels)). |
 | `with_x_title(...)` / `with_y_title(...)` | Replace the bottom/left axis title text, `$…$` spans as TeX; these helpers do not fit margins. |
-| `FeynmanSeries::place_vertices()` / `Renderer::place_feynman_vertices(chart, series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `chart_series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`Renderer::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
-| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `set_chart_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
+| `FeynmanSeries::place_vertices()` / `chart_mut(chart).place_feynman_vertices(series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `ChartRef::series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`ChartMut::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
+| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
 
 Fit padding is an explicit caller argument: `0.05` adds 5% on each side of a
 linear range, while `0.0` adds no padding. The renderer does not impose a global
@@ -245,7 +245,7 @@ Use `with_axis_range_change` for range/scale edits, `with_decoration_change` for
 decoration edits, or `config_mut` for general edits. For a title change that must
 keep the exact margin, assign `cfg.chart_title.text.segments` inside a decoration
 edit instead of calling `with_title`. Renderer-owned charts require submitting
-the edited config through `Renderer::set_chart_config`; changing a detached
+the edited config through `ChartMut::set_config`; changing a detached
 copy does not update the registered chart.
 
 Keeping tick settings does not keep ticks at the same screen coordinates or
@@ -387,7 +387,7 @@ strings of `labels.text`, drawn as given. `format_labels`,
 `format_box_plot_labels` or `format_radar_labels` writes them into the
 series; call it again after editing the values or the format. A label sits
 at the bar end, past the top of the box or outside the vertex, moved by
-`labels.offsets`. A label is picked by `pick_chart_data` as
+`labels.offsets`. A label is picked by `ChartMut::pick_data` as
 `PickedData::ValueLabel` (series and category), selected through
 `PickedDataRef::ValueLabel` (its frame is outlined) and dragged with
 `SeriesConfig::drag_value_label`; its id for hosts is
@@ -415,7 +415,7 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 2. For Cartesian charts, upload columns, build `Chart`/`SeriesConfig`, create a
    `ChartView` and a `ChartStyle` for each series, then use `prepare` +
    `paint_prepared`, or the panel export helpers. Renderer-managed chart
-   IDs instead use `register_chart`, `set_chart_config`/`set_chart_series` and
+   IDs instead use `register_chart`, `ChartMut::set_config`/`ChartMut::set_series` and
    `prepare_registered`; editing an unrelated local `Config` does not edit that ID.
    For the radial chart, edit the `RadialChart` passed to `prepare`. Normal edits do not require `clear_cache`.
 3. Hit-test the frame currently displayed. The radial chart picks its slices
@@ -425,8 +425,8 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    (`frame.decoration_at(&chart, p)`). All take chart-local logical pixels. Cartesian decorations use
    `HitMap::for_active_layer(&config)`, or `ChartView::hit_test_active_layer` to
    include annotations, in the pixels of the config the view was refreshed with.
-   Cartesian data picks address a registered chart ID: `Renderer::pick_chart` /
-   `pick_chart_data` take a `GpuPickRequest` with a physical canvas position,
+   Cartesian data picks address a registered chart ID: `ChartMut::pick` /
+   `ChartMut::pick_data` take a `GpuPickRequest` with a physical canvas position,
    the physical display panel, the display scale and `max_distance_px`. Do not
    mix these coordinate conventions.
 4. Store the target in the model and edit its values/styles or decoration layout.
@@ -460,11 +460,11 @@ itself when its chart changed (#265); it does not rebuild the caller's styles.
 
 | Change | Required work before the next `prepare` |
 | --- | --- |
-| Axis range, ticks, grid, title, legend, decoration layout or panel size | Nothing: edit the `Chart` (its setters or `config_mut`) and `prepare` redraws the view, because every such edit moves the chart's raster stamp. To show a selection, `chart.select(Some(element_id))`: the renderer draws the box from the element's own placement, and `selection_box(chart, element_id)` returns the same box for host UI. `refresh_axis` and `refresh_axis_with_selection` serve a host that draws the raster itself. |
+| Axis range, ticks, grid, title, legend, decoration layout or panel size | Nothing: edit the `Chart` (its setters or `config_mut`) and `prepare` redraws the view, because every such edit moves the chart's raster stamp. To show a selection, `chart.select(Some(element_id))`: the renderer draws the box from the element's own placement, and `selection_box(chart, element_id)` returns the same box for host UI. `refresh_axis` serves a host that draws the raster itself. |
 | Series appearance, mapped styles or series identity | Recreate the affected `ChartStyle` with `create_style_for_series`, or its scaled variant at the display scale. Refresh decorations too if labels or legend appearance changed. |
 | Column values | Finish the upload/upsert before preparing. Refresh axes/decorations if the edit also changes their config. |
 | Annotation items or annotation selection only | Call `refresh_annotations(view, chart, panel_rect, selected)`; it leaves the axis and decoration textures alone. A `refresh_axis*` call redoes the annotation layer too. Toggling `annotations.visible` only skips the composite and needs no raster refresh. |
-| Renderer-owned chart ID | Commit edits with `set_chart_config` / `set_chart_series` (and the selection with `set_chart_selection`), then call `prepare_registered`: it redraws the caller-owned view from the stored chart, its display placement and its selection, and maintains the series-style cache itself. |
+| Renderer-owned chart ID | Commit edits with `ChartMut::set_config` / `ChartMut::set_series` (and the selection with `ChartMut::set_selection`), then call `prepare_registered`: it redraws the caller-owned view from the stored chart, its display placement and its selection, and maintains the series-style cache itself. |
 
 `prepare` updates transforms and derived GPU data and redraws a stale view; it
 does **not** recreate the `ChartStyle` values supplied by the caller. A view is
@@ -590,12 +590,12 @@ browser product puts in a thrown error's `code`. A rule checked while JSON is
 deserialized surfaces as the deserializer's error, whose text is the same
 sentence followed by the position.
 
-`WindowedRenderer::pick_chart_at`, `pick_chart_data_at`,
-`compile_pick_pipelines_at` and `compile_data_pick_pipelines_at` place the
+`WindowedRenderer::pick_window_point`, `pick_window_data`,
+`compile_window_pick_pipelines` and `compile_window_data_pick_pipelines` place the
 chart as its draws do ([#469](https://github.com/shim9610/figgy/issues/469)):
-the display set with `set_chart_display` (fitted to that surface, or held by
-`hold_chart_display`), or the stored document at scale 1 when no display is
-set, as `chart_display_config` returns it. The window's own surface size
+the display set with `ChartMut::set_display` (fitted to that surface, or held by
+`ChartMut::hold_display`), or the stored document at scale 1 when no display is
+set, as `ChartRef::display_config` returns it. The window's own surface size
 plays no part, so a cursor on drawn ink picks that datum.
 
 Every `Renderer`, `WindowedRenderer` and `MonotonicChart` call returns
@@ -607,10 +607,21 @@ The pick and fit tickets (`GpuPickTicket`, `NearestPickTicket`,
 `GpuDataPickTicket`, `AutoFitAllTicket` and the extent tickets) keep their
 own error, which `?` converts the same way.
 
+Picking enables itself on the first pick that needs it (#498): a host that
+never called `enable_gpu_picking` gets no `GpuPickError::PickerDisabled`.
+A pick that reads the drawn ink before the chart's first on-screen prepare
+(`prepare_registered`, `prepare_monotonic`, `draw_registered`,
+`draw_monotonic`) is refused with `FiggyError::NotPrepared { id }` instead of
+hitting nothing: `ChartMut::pick`, `MonotonicChart::pick` and
+`WindowedRenderer::pick_window_point` always read it, and `pick_data` /
+`pick_window_data` read it when the chart has a line or scatter series. A
+typed pick of bars, boxes, fields, meshes or a 3D chart answers before the
+first prepare; `pick_nearest` reads no ink.
+
 A lost device is one typed variant on every call
 ([#469](https://github.com/shim9610/figgy/issues/469)): `FiggyError::DeviceLost
 { reason }` from the renderer's calls, the picks included (`pick_chart`,
-`pick_chart_at`), and `GpuPickError::DeviceLost { reason }` from a pick
+`pick_window_point`), and `GpuPickError::DeviceLost { reason }` from a pick
 ticket's `try_resolve`, `resolve` and `resolve_blocking`. A pick error
 converted into a `FiggyError` (`From<GpuPickError>`) is
 `FiggyError::DeviceLost` again, so a host handles the loss in one place: it
@@ -625,7 +636,7 @@ can be acquired. `kind` (`SurfaceAcquireKind`) says what the host does:
 | --- | --- | --- |
 | `Skip` | `Timeout`, `Occluded`, or `Validation` (an error the device has not reported otherwise) | Skip the frame; the next draw tries again. |
 | `Reconfigure` | `Outdated` after one reconfiguration | The draw already reconfigured the surface once at its configured size and acquired again; call `resize` with the window's current size and draw again. |
-| `Lost` | `Lost` | Call `replace_surface(window, size)` with the window and its current size, then draw again. The device, the column pool, the charts, their views and caches are kept. If it fails, drop the `WindowedRenderer` and build a new one for the window (`Renderer::for_window_*`), then register its columns and charts again. |
+| `Lost` | `Lost` | Call `replace_surface(window, size)` with the window and its current size, then draw again. The device, the column pool, the charts, their views and caches are kept. If it fails, drop the `WindowedRenderer` and build a new one for the window (`Renderer::for_window`), then register its columns and charts again. |
 
 A lost device reports `FiggyError::DeviceLost` instead, before any acquire;
 the host then rebuilds the renderer.
@@ -651,10 +662,11 @@ Construction and full Cartesian prewarming are separate operations:
 | Entry point | Work performed |
 | --- | --- |
 | `Renderer::try_new` | Validate device capabilities and create the initial column pool, shared layouts/sampler, shader modules, unit quad and axis pipeline. The optional resident data and style, path-length (dash) scan, fit reduction, contour-label and picking pipelines are created on first use. |
-| Native `for_window_async` / `for_window_async_observed` | Create and retain instance/adapter/device/queue, configure a surface and optional MSAA target, then initialize the same base renderer resources. |
-| Browser `for_window_async` / `for_window_async_observed` | In addition to window setup, await temporary JavaScript warmup pipelines for the Cartesian render entries. Those temporary pipelines are discarded; they do not populate the renderer's retained optional caches. |
-| `for_window_with_shader_set_async_observed` | Start on the given `ShaderSet`. In a browser, await no pipeline compile: create the fullscreen textured pipeline directly, issue the asynchronous compile of every resident render pipeline at once and return while the browser compiles them. On native targets it has the same base initialization as the ordinary async constructor. It installs no preparation group. |
-| `prewarm_all` / `prewarm_all_observed` | Compile and retain the resident Cartesian graphics/style pipelines, contour-label compute, path-length scans, fit reduction and GPU picking machinery for the current renderer/target generation. |
+| Native `for_window(target, size, WindowOptions)` / `for_window_blocking` | Create and retain instance/adapter/device/queue, configure a surface and optional MSAA target, then initialize the same base renderer resources. `WindowOptions` holds the column pool's initial size, the shader set, the adapter preference and the startup observer. |
+| Browser `for_window` with `FirstFrame::AfterWarmup` (the default) | In addition to window setup, await temporary JavaScript warmup pipelines for the Cartesian render entries. Those temporary pipelines are discarded; they do not populate the renderer's retained optional caches. |
+| Browser `for_window` with `FirstFrame::Immediately` | Start on `WindowOptions::shader_set` and await no pipeline compile: create the fullscreen textured pipeline directly, issue the asynchronous compile of every resident render pipeline at once and return while the browser compiles them. Native ignores `FirstFrame`. It installs no preparation group. |
+| `headless(HeadlessOptions)` / `headless_blocking` | A renderer with its own device and no window (`helpers` feature). |
+| `prewarm_all(PrewarmOptions)` / `prewarm_all_blocking` | Compile and retain the resident Cartesian graphics/style pipelines, contour-label compute, path-length scans, fit reduction and GPU picking machinery for the current renderer/target generation. |
 
 Normal preparation creates missing pipelines lazily. To move that work before
 first use, await `prewarm_all`, or compile and install the required detached
@@ -667,6 +679,102 @@ Full prewarm does not prepare future chart data, views, series styles, label
 atlases or result buffers, and is not a guarantee of allocation-free or
 compilation-free first drawing. The separate radial
 renderer and nonresident matrix/tile streaming pipelines are outside this prewarm scope.
+
+## Async calls and their blocking twins
+
+One rule covers every call that waits for the GPU (#498): it is an `async fn`
+on every target, and native has one `_blocking` twin of it, with the same
+arguments and result, where a host needs one. No call carries an `_async` or
+`_observed` suffix: the startup observer is a field of the call's options
+struct. A call that never waits (a prepare, a draw, an edit, a pick
+submission) is a plain `fn`; its result is awaited through the ticket it
+returns.
+
+| Async (every target) | Native twin |
+| --- | --- |
+| `Renderer::for_window(target, size, WindowOptions)` | `for_window_blocking` |
+| `Renderer::headless(HeadlessOptions)`, `RadialRenderer::headless` | `headless_blocking` |
+| `RendererDevice::request(&adapter)` | none: `RendererDevice::new` / `blocking` bundle a device the host requested |
+| `gpu::request_adapter`, `gpu::request_adapter_for_surface`, `gpu::request_device` | `request_adapter_blocking`, `request_adapter_for_surface_blocking`, `request_device_blocking` |
+| `prewarm_all(PrewarmOptions)` | `prewarm_all_blocking` |
+| `enable_gpu_picking(PickingOptions)` (a warm-up: the first pick enables picking) | `enable_gpu_picking_blocking` |
+| `ensure_errorbar_extent_engine()` | `ensure_errorbar_extent_engine_blocking` |
+| `export_rgba` / `export_png` / `export_svg` / `export_pdf` / `export_bytes` | each `_blocking`, plus `save_blocking` and `save_as_blocking` |
+| `release_unused_pool_memory`, `read_column_words`, `wait_submitted_work` | each `_blocking` |
+| `WindowedRenderer::first_frame_ready` | `first_frame_ready_blocking` |
+| `ticket.resolve()` (pick, nearest, data pick, extent and fit tickets) | `resolve_blocking`; `try_resolve` checks without waiting |
+| `PipelinePreparation::compile` | `compile_blocking`; `series_ready` and `pipelines_ready` wait for the browser's background compiles |
+| `ChartMut::compile_pick_pipelines` / `compile_data_pick_pipelines`, `WindowedRenderer::compile_window_pick_pipelines` / `compile_window_data_pick_pipelines` | none: browser only, they move compiles off the page's thread |
+
+**Which device bundle answers an async wait.** `RendererDevice::new` and
+`RendererDevice::request` start a poll thread on native, so both forms work
+on every renderer built from them. `RendererDevice::blocking` starts no
+thread: on it the `_blocking` twins work and an awaited wait fails with
+`FiggyError::AsyncWaitUnavailable` instead of never completing. The split is
+documented rather than typed: a renderer type per bundle kind would double
+every signature for a choice a host makes once, at startup.
+
+## Chart handles
+
+A registered chart is read and edited through a handle (#498), the way
+`MonotonicChart` groups a monotonic chart's calls:
+
+- `renderer.chart(id)?` is a `ChartRef<'_>`. `config()`, `series()`,
+  `selection()`, `render_stamp()`, `view_state()` and `display_config()`
+  return plain values, since the handle exists only for a chart the renderer
+  holds; `series_draw_info(series_id)`, `active_layer()`,
+  `begin_fit_commit()` and `begin_auto_fit_all(padding)` return `Result`.
+  The reads borrow the renderer, not the handle:
+  `let config = renderer.chart(id)?.config();` is a `&Config`.
+- `renderer.chart_mut(id)?` is a `ChartMut<'_>`: `set_config`, `set_series`,
+  `set_state`, `set_display`, `hold_display(DisplayHold)`,
+  `set_view_state`, `set_selection`, `set_snap_guides`, `step_selection`,
+  `set_active_layer`, `place_feynman_vertices`, `drag_feynman`,
+  `fit_link_exits`, `fit_radial_labels`, `prepare_picking`, `pick`,
+  `pick_nearest`, `pick_data`, the browser's `compile_pick_pipelines` /
+  `compile_data_pick_pipelines`, `remove_column_with_config`,
+  `begin_replace_columns`, `begin_replace_sources`, `commit_column_uploads`
+  and `remove`.
+- `renderer.monotonic_chart(id)?` (a `MonotonicChart`) edits a monotonic
+  chart and `renderer.monotonic_chart_ref(id)?` (a `MonotonicChartRef`)
+  reads it: `config`, `series`, `selection`, `needs_source`, `kept_point`,
+  `display_config`, `render_stamp`, `series_draw_info`.
+- `WindowedRenderer::pick_window_point(id, ..)` and `pick_window_data(id, ..)`
+  stay on the windowed renderer: they place the chart in the window's own
+  pixels.
+
+Both handles refuse an unknown chart with `FiggyError::UnknownChart` when
+they are made; every call on them validates, reports and invalidates as the
+registry always has.
+
+**The streaming calls are not part of the chart handle.**
+`begin_streaming_chart`, `request_auto_streaming_chart*`,
+`auto_stream_chart_step`, `stream_chart_step`, `cancel_streaming_chart*`,
+`stream_status`, `view_residency_status`, `set_stream_chunk_budget`,
+`interrupt_render`, `request_stream_auto_fit` and the `begin_stream_*`
+operations take a `ChartId` on `Renderer` on purpose: streaming is frozen
+(rule 8), and #498 changed only the streaming signatures it names.
+
+## Input structs: constructors and literals
+
+The options structs a call takes (`WindowOptions`, `HeadlessOptions`,
+`PrewarmOptions`, `PickingOptions`, `ViewOptions`, `StyleOptions`,
+`AxisRefresh`, `AnnotationRefresh`, `ExportOptions`, `GpuPickRequest`,
+`StreamedAdmission`, `AutoFitCommit`) are `#[non_exhaustive]`: a host builds
+them with `new()` (or a named constructor) and `with_*` setters, so a new
+field never breaks it. `FitScope::new(layer)` (with `with_axes`,
+`with_linked`, `with_keep`) and `FitAxisRef::new(layer, axis)` construct
+the scoped fit's inputs. These stay plain structs built with a literal, on
+purpose:
+
+| Struct | Why a literal |
+| --- | --- |
+| `ChartDrawItem`, `RegisteredChartDrawItem`, `MonotonicChartDrawItem`, `Series` | A frame's borrow bundle: every field is required and names what the frame draws, and a new field would be an input every host supplies anyway. |
+| `RaggedSource`, `RecordSource`, `TriangleSource` | A borrowed view of host data, field for field; no field has a default. |
+| `FitExtent`, `FitAxes` | Values the fit reads and returns, compared and folded by the host (`FitExtent::EMPTY`, `FitAxes::ALL`); their fields are their meaning. |
+| `FitScope`, `FitAxisRef` | Literals keep working; the constructors above are the form that survives a new field. |
+| `GpuSeriesExtentColumnIds`, `ResidentAdmissionRequest` | Every field is required by the call that takes them. |
+| `StreamingChartOptions`, `StreamingLimits`, `StreamSourceBinding`, `StreamRangeSourceBinding`, `StreamColumn`, `AutoStreamRange`, `AutoStreamSourceVersion` | Streaming inputs, frozen by rule 8. |
 
 ## Pipeline cache (native)
 
@@ -867,7 +975,7 @@ does not know and rejects enum variants it does not know.
 
 ## Detached Cartesian pipeline preparation
 
-`Renderer::for_window_with_shader_set_async_observed` starts the temporary browser render
+`Renderer::for_window` starts the temporary browser render
 warmup without waiting for it, as described above. A host using detached preparation to gate first use
 must compile and install `PreparationFeature::Basic` (which also includes path-length
 scans and fit reduction), plus the groups needed by its charts. Construction
@@ -885,7 +993,7 @@ per renderer and feature, serialize installation with other renderer calls, and
 ignore results after their renderer has been disposed.
 
 **Background compiles in a browser** ([#299](https://github.com/shim9610/figgy/issues/299)).
-A renderer built by `for_window_with_shader_set_async_observed` compiles the
+A renderer built by `for_window` compiles the
 render pipelines of its
 shader set in the background, at most as many at once as the browser reports cores
 (`navigator.hardwareConcurrency`, four when it reports none), and issues what a screen
@@ -931,8 +1039,8 @@ nearest-datum kernel of the chart's projection, and the typed data pick kernels 
 series' families. Each is scheduled once per chart revision and shader set, and the
 frames that follow create each in the picker's cache as its compile resolves. A
 monotonic chart and a chart with a streamed series are not warmed.
-`enable_gpu_picking_async`, `WindowedRenderer::compile_pick_pipelines_at` (or
-`Renderer::compile_pick_pipelines_async`) and `compile_data_pick_pipelines_at` wait for
+`enable_gpu_picking`, `WindowedRenderer::compile_window_pick_pipelines` (or
+`ChartMut::compile_pick_pipelines`) and `compile_window_data_pick_pipelines` wait for
 a scheduled compile instead of starting their own, and otherwise compile, through
 `createComputePipelineAsync`, what a pick at that position needs and has not created
 yet, then create it from the browser's cache. The web `pick_point` and `pick_data` call
@@ -967,7 +1075,7 @@ the cut remap of a broken axis, the probability scale and polar coordinates.
   preparation begun before it is rejected by `install_preparation` like one
   for another target generation. A `PreparedFrame` prepared before it stays
   valid. In a browser, a renderer that started its pipelines' asynchronous
-  compiles when it was built (`for_window_with_shader_set_async_observed`) starts
+  compiles when it was built (`for_window`) starts
   the full set's the same way at the upgrade.
 - **`Renderer::require_shader_set(ShaderSet)`** asks for the upgrade early,
   before such a chart arrives. It only moves up and is idempotent: asking

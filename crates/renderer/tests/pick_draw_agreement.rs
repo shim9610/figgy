@@ -6,7 +6,7 @@
 //! These tests compare it with the renderer's own output instead: each case
 //! exports the chart through the public `export_rgba` at 1x and 2x,
 //! exports it again without the series under test, and asks the GPU picker
-//! (`pick_chart` at the same display scale) about the pixels of a window
+//! (`ChartMut::pick` at the same display scale) about the pixels of a window
 //! around the primitive that [`edge_band`] selects: every pixel near a
 //! painted edge and a sparse grid elsewhere. A pixel counts as painted when
 //! it differs from the series-free export.
@@ -2835,7 +2835,7 @@ fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length:
     start + t * length
 }
 
-/// The CPU (`pick_nearest_point`) and the GPU (the draw and `pick_chart`)
+/// The CPU (`pick_nearest_point`) and the GPU (the draw and `ChartMut::pick`)
 /// place every point where its value lies, within a pixel of each other and
 /// of the f64 reference, on linear and logarithmic axes at every magnitude.
 /// Past 2^24 the GPU once lost the logarithm (a log flag blended with
@@ -4097,7 +4097,7 @@ fn area_fills_pick_where_they_paint() {
 /// G10 tie-break: a marker over a fill picks the marker, though its series
 /// comes first (every fill is drawn before every series body, and the ink
 /// mask records them in that order); inside the fill away from the marker
-/// `pick_chart` hits the fill's ink, owned by its line, and answers that
+/// `ChartMut::pick` hits the fill's ink, owned by its line, and answers that
 /// line's nearest datum (#381).
 #[test]
 fn a_marker_over_a_fill_picks_the_marker() {
@@ -4130,7 +4130,7 @@ fn a_marker_over_a_fill_picks_the_marker() {
         assert_eq!((hit.series_id.as_str(), hit.point_index), ("dot", 0));
         for (x, index) in [(3.0, 0), (7.0, 1)] {
             let (px, py) = data_to_px(&chart, x, 3.0, scale);
-            // `pick_chart` (#381): the fill's ink hits and is owned by the
+            // `ChartMut::pick` (#381): the fill's ink hits and is owned by the
             // line it fills, so the hit is that line's nearest datum, though
             // the marker at (4, 4) is nearer than either endpoint at y 8.
             let hit = probe

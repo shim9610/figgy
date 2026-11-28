@@ -1,4 +1,4 @@
-//! The nearest-datum pick (#381, `Renderer::pick_chart_nearest`) through
+//! The nearest-datum pick (#381, `ChartMut::pick_nearest`) through
 //! the public renderer API, at 1x and 2x: every pickable layer at the
 //! cursor in one pick (an overlay with axes of its own included), the tie
 //! rule between layers, no pick reach, a subplot under the cursor, a 3D

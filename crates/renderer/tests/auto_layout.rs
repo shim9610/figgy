@@ -734,7 +734,7 @@ fn an_auto_laid_out_document_round_trips_through_json() {
     }
 }
 
-// Applied through `set_chart_config`, the result invalidates the chart's
+// Applied through `ChartMut::set_config`, the result invalidates the chart's
 // raster like any config edit, the exported pixels change, the hit map of
 // the stored document names the moved title, and applying it again is an
 // identical config that invalidates nothing.

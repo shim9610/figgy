@@ -1,8 +1,8 @@
 //! Cartesian scenes: one registered chart, drawn into a viewport texture.
 //!
-//! The registry (`Renderer::chart_config`) holds the logical document; the
+//! The registry (`ChartRef::config`) holds the logical document; the
 //! viewport shows it scaled and letterboxed at the chart's display placement
-//! (`Renderer::set_chart_display`), drawn by `prepare_registered` or
+//! (`ChartMut::set_display`), drawn by `prepare_registered` or
 //! `prepare_monotonic`, the same split the WASM host uses, so the ink masks
 //! a pick reads are recorded (#381). The viewport texture is the display
 //! surface: pointer positions are taken relative to its origin. Pointer
@@ -155,7 +155,7 @@ pub struct CartesianHost {
     /// from it, polar axes turn by its angle.
     drag_pointer: [f32; 2],
     /// While a subplot frame drags (#205): the chart's display placement
-    /// is held from the press (`Renderer::hold_chart_display`), so a
+    /// is held from the press (`ChartMut::hold_display`), so a
     /// document the drag grows does not rescale under the pointer.
     hold: bool,
     mode: PointerMode,

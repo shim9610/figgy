@@ -579,7 +579,7 @@ impl FiggyChart {
 
     /// Replace the chart with a converted legacy document atomically (#311),
     /// in one renderer transaction
-    /// (`Renderer::begin_replace_chart_sources`): validate the candidate
+    /// (`ChartMut::begin_replace_sources`): validate the candidate
     /// (styles and ids), then upload its columns, records and ragged columns
     /// under the documented ids, fit (`fit` receives the candidate pool, the
     /// candidate config and series), remove the previous document's columns
@@ -730,7 +730,7 @@ impl FiggyChart {
             batch.push((upload.column.as_str(), source));
         }
 
-        // As `set_chart_state` does: the shader set the document needs
+        // As `ChartMut::set_state` does: the shader set the document needs
         // (polar coordinates for a radar) is admitted before it is installed,
         // so its pipelines compile from the start (#299). The fit changes
         // only ranges and ticks, never what decides the set.

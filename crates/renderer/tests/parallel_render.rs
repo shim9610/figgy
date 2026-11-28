@@ -1055,7 +1055,7 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
 }
 
 /// A parallel chart with fewer than two axes is refused when it is set
-/// (registration, `set_chart_config`, `set_chart_state`), not first when it
+/// (registration, `ChartMut::set_config`, `ChartMut::set_state`), not first when it
 /// is drawn, and the series checked against it never indexes a missing
 /// column (#152): each call returns an error and the stored chart is
 /// unchanged.

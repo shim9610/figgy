@@ -185,7 +185,7 @@ descendants follow it contiguously, slot by slot.
 
 Ids increase within a cell (the text between line breaks and tabs) and are
 unique there; nesting stops at 16. A malformed tree fails JSON parsing and is
-refused by `set_chart_config`, the annotation, bounded-title and radial title
+refused by `ChartMut::set_config`, the annotation, bounded-title and radial title
 validation and series registration. The layout reads the OpenType MATH table of
 the bundled New Computer Modern Math, or of the face `RichText.font` names when
 it has one; a formula starts in its root's style (text, or display for
@@ -636,8 +636,8 @@ root. Given the document before an edit, it first carries an edit of any
 member to the root, so writing a new range to a linked axis moves the whole
 group; an edit of the root itself wins. `Renderer` runs it when a chart is
 registered and inside every config, state and view-state replacement
-(`register_chart`, `set_chart_config`, `set_chart_state`,
-`set_chart_view_state`), so a linked edit lands on every chart in one
+(`register_chart`, `ChartMut::set_config`, `ChartMut::set_state`,
+`ChartMut::set_view_state`), so a linked edit lands on every chart in one
 `&mut self` call. `Chart::set_subplot_x_range` /
 `set_subplot_y_range` and `auto_fit_subplot_{x,y}_{extent,union}` write the
 root of a linked axis directly.
@@ -921,7 +921,7 @@ A Feynman diagram ([#234](https://github.com/shim9610/figgy/issues/234)) is a Da
 | `style` | `FeynmanStyle` | `color`, `width`, `wave { amplitude, wavelength }`, `coil { amplitude, wavelength }`, `head_length`, `head_width`, `dot_radius`, `loop_radius`, `fan_step` (degrees, `0..=120`; a fan of many lines narrows it so its outer lines stay within 170), `picked { color, width_extra_px }` (`0..=16`, how the picked part is drawn), in logical pixels, and `label_scale` (`0.25..=4`, default `1.5`, omitted while default): the factor every vertex, propagator and momentum label is drawn, measured, picked and exported at, times its stored `RichText` size. The defaults are width `2.6`, wave `{ 7, 24 }`, coil `{ 8, 13 }`, arrowheads `12` × `9`, dots `4` and loops `24` |
 | `layout` | `FeynmanLayout` | `direction`: `LeftToRight` (default) or `BottomToTop`, where the layout puts the incoming and outgoing legs |
 
-There is no count limit. The chart is rectangular with a numeric `bottom_x`. The series is drawn over the chart's other data, and the SVG and PDF export write it as vector curves. A pick answers `FeynmanVertex`, `FeynmanPropagator` or `FeynmanLabel`; `step_selection` walks the vertices or propagators and the Feynman series; `Renderer::drag_feynman` moves a vertex, bends a line or moves a label. A streamed display refuses the series, and so does a monotonic chart (`register_monotonic_chart` and `MonotonicChart::set_series` fail with `InvalidSeriesConfig` and `RuleKind::MonotonicFeynman`, [#468](https://github.com/shim9610/figgy/issues/468)): the drags and `place_feynman_vertices` are general chart calls.
+There is no count limit. The chart is rectangular with a numeric `bottom_x`. The series is drawn over the chart's other data, and the SVG and PDF export write it as vector curves. A pick answers `FeynmanVertex`, `FeynmanPropagator` or `FeynmanLabel`; `step_selection` walks the vertices or propagators and the Feynman series; `ChartMut::drag_feynman` moves a vertex, bends a line or moves a label. A streamed display refuses the series, and so does a monotonic chart (`register_monotonic_chart` and `MonotonicChart::set_series` fail with `InvalidSeriesConfig` and `RuleKind::MonotonicFeynman`, [#468](https://github.com/shim9610/figgy/issues/468)): the drags and `place_feynman_vertices` are general chart calls.
 
 <a id="data_config--declarative-series-schema-the-active-api"></a>
 
@@ -1016,7 +1016,7 @@ without them parse and serialize byte-identically.
 - The value columns are index-aligned with the series' x/y columns and must cover
   every point; a shorter column is a prepare error. As with any series column,
   removing one invalidates the series. Picking
-  (`Renderer::pick_chart`, web `pick_point`), the picked ring, the web
+  (`ChartMut::pick`, web `pick_point`), the picked ring, the web
   `selection_details` (`color_value` / `size_value`) and PNG export all follow
   the mapped colour and radius. Streamed sources are rejected;
   the maps require GPU-resident columns. Stylized draw styles (Sketch, Milkyway,
@@ -1200,8 +1200,8 @@ Draw order inside a panel is "every series' fill, then every series' body,
 then every picked highlight", each in the order of the series list, never
 re-sorted. Another series' fill therefore never covers this series'
 line, and fills composite over each other in declaration order. The fill is a
-property of the line, not a hit target: `Renderer::pick_chart` /
-`pick_chart_data` (web `pick_point` / `pick_data`) and the selection overlay
+property of the line, not a hit target: `ChartMut::pick` /
+`ChartMut::pick_data` (web `pick_point` / `pick_data`) and the selection overlay
 keep working on the line's samples, and selecting the series selects its fill. The legend mark of a filled series carries a band of
 the fill colour under its rule, inside the same fixed-width symbol field.
 
@@ -1518,7 +1518,7 @@ unfilled. With
 colour-mapped marker does; without, every row is `line.line_color`. The
 rows draw in the `Precise` style only.
 
-Interaction: the data pick (`pick_chart_data`) answers the row whose nearest
+Interaction: the data pick (`ChartMut::pick_data`) answers the row whose nearest
 segment is within the distance as `PickedData::Point { point_index }`, the
 row; the picked row is redrawn in the selection's colour and width over
 every row; `step_selection` walks the rows (bounded by the shortest
@@ -1532,7 +1532,7 @@ There is no limit on the number of axes or rows.
 
 #### Draw info, fitting and series styles
 
-`Renderer::series_draw_info(chart, series_id) -> Result<SeriesDrawInfo>` reports
+`chart(chart).series_draw_info(series_id) -> Result<SeriesDrawInfo>` reports
 what a series actually drew: `drawn_count`, a matrix' `cols` / `rows`, and
 `truncated`. A column-length mismatch is not an error and does not stop the
 draw: the smallest common extent is drawn and reported here. That is how a host
@@ -1540,13 +1540,13 @@ learns its 11-edge / 9-count histogram drew 9 bars, and it reports the
 `min(x, y)` truncation of lines and scatters through the same call.
 
 Histogram, Heatmap, Contour and HeatmapContour series are not answered by the
-point picker (`Renderer::pick_chart`, web `pick_point`), which handles line,
-scatter and point-vector series; `Renderer::pick_chart_data` (web `pick_data`)
+point picker (`ChartMut::pick`, web `pick_point`), which handles line,
+scatter and point-vector series; `ChartMut::pick_data` (web `pick_data`)
 picks them. Histograms fit from their edges and values. A contour or an
 interpolated field fits to its outermost samples (the midpoints of the edge
 coordinates under `Edges`), and a flat field to its cell boundaries.
 
-**`Renderer::create_style_for_series(cfg)`** reads colour, width and shape from `cfg.render_type`'s sub-styles and builds the `ChartStyle` for screen paint. It returns an error, before allocating, when the style would exceed the remaining renderer GPU budget; its memory stays counted against the budget while a prepared frame still uses it. For export, `create_style_for_series_scaled(cfg, scale)` scales pixel widths only and applies the same check.
+**`Renderer::create_style_for_series(cfg)`** reads colour, width and shape from `cfg.render_type`'s sub-styles and builds the `ChartStyle` for screen paint. It returns an error, before allocating, when the style would exceed the remaining renderer GPU budget; its memory stays counted against the budget while a prepared frame still uses it. For export, `create_style_for_series(cfg, scale)` scales pixel widths only and applies the same check.
 
 **Single-direction error bars** (the `ScatterErrorbarX` / `ScatterErrorbarY` forms, an `ErrorBars` with only `x` or only `y`): only that direction is drawn, and the host supplies no column for the other one. A zero error is a zero-length error bar, not a missing direction. A `Symmetric` reference uses its one column for both sides.
 
@@ -1931,7 +1931,7 @@ pub struct Config {
 저장한다. 편집 전 문서(`previous`)를 넘기면 구성원 축의 편집을 먼저 뿌리로 옮기므로, 링크된 축에
 새 범위를 쓰면 묶음 전체가 움직인다. 같은 호출에서 뿌리와 구성원을 함께 고쳤다면 뿌리의 편집이
 이긴다. `Renderer`는 차트를 등록할 때와 설정·상태·뷰 상태를 바꿀 때마다(`register_chart`,
-`set_chart_config`, `set_chart_state`, `set_chart_view_state`) 이를 실행하므로, 링크 편집은
+`ChartMut::set_config`, `ChartMut::set_state`, `ChartMut::set_view_state`) 이를 실행하므로, 링크 편집은
 `&mut self` 호출 한 번 안에서 모든 차트에 반영된다.
 `Chart::set_subplot_x_range` / `set_subplot_y_range`와 `auto_fit_subplot_{x,y}_{extent,union}`은
 링크된 축의 뿌리에 직접 쓴다.
@@ -2102,7 +2102,7 @@ pub struct Config {
 | `style` | `FeynmanStyle` | 논리 픽셀 단위의 `color`, `width`, `wave { amplitude, wavelength }`, `coil { amplitude, wavelength }`, `head_length`, `head_width`, `dot_radius`, `loop_radius`, `fan_step`(도, `0..=120`, 평행선이 많으면 바깥 선이 170도 안에 들도록 좁아진다), `picked { color, width_extra_px }`(`0..=16`, 선택된 부분을 그리는 방식), `label_scale`(`0.25..=4`, 기본값 `1.5`, 기본값이면 생략): 꼭짓점·전파자·운동량 라벨을 저장된 `RichText` 크기의 몇 배로 재고 그리고 피킹하고 내보낼지 정한다. 기본값은 선 굵기 `2.6`, 파동 `{ 7, 24 }`, 코일 `{ 8, 13 }`, 화살촉 `12` × `9`, 점 `4`, 고리 `24`이다 |
 | `layout` | `FeynmanLayout` | `direction`: 들어오고 나가는 외부선을 놓는 방향. `LeftToRight`(기본값) 또는 `BottomToTop` |
 
-개수 상한은 없다. 직교 차트이고 `bottom_x`가 수치 축이어야 한다. 이 시리즈는 차트의 다른 데이터 위에 그리고, SVG와 PDF 출력은 벡터 곡선으로 기록한다. 픽은 `FeynmanVertex`, `FeynmanPropagator`, `FeynmanLabel`을 돌려주고, `step_selection`은 꼭짓점이나 전파자와 파인만 시리즈를 따라 움직인다. `Renderer::drag_feynman`은 꼭짓점을 옮기고 선을 휘고 라벨을 옮긴다. 스트리밍 디스플레이와 단조 차트는 이 시리즈를 거부한다. 단조 차트에서는 `register_monotonic_chart`와 `MonotonicChart::set_series`가 `InvalidSeriesConfig`와 `RuleKind::MonotonicFeynman`으로 실패한다([#468](https://github.com/shim9610/figgy/issues/468)). 끌기와 `place_feynman_vertices`는 일반 차트 호출이기 때문이다.
+개수 상한은 없다. 직교 차트이고 `bottom_x`가 수치 축이어야 한다. 이 시리즈는 차트의 다른 데이터 위에 그리고, SVG와 PDF 출력은 벡터 곡선으로 기록한다. 픽은 `FeynmanVertex`, `FeynmanPropagator`, `FeynmanLabel`을 돌려주고, `step_selection`은 꼭짓점이나 전파자와 파인만 시리즈를 따라 움직인다. `ChartMut::drag_feynman`은 꼭짓점을 옮기고 선을 휘고 라벨을 옮긴다. 스트리밍 디스플레이와 단조 차트는 이 시리즈를 거부한다. 단조 차트에서는 `register_monotonic_chart`와 `MonotonicChart::set_series`가 `InvalidSeriesConfig`와 `RuleKind::MonotonicFeynman`으로 실패한다([#468](https://github.com/shim9610/figgy/issues/468)). 끌기와 `place_feynman_vertices`는 일반 차트 호출이기 때문이다.
 
 <a id="data_config--series-선언형-스키마-활성-api"></a>
 <a id="data_config--시리즈-선언-형식"></a>
@@ -2168,7 +2168,7 @@ pub struct Config {
 - `point_color_map: Option<PointColorMap { column }>`은 `column`의 값으로 점마다 색을 정한다. 히트맵 셀과 똑같이 `Config.colorbar`를 거치므로 범위·스케일·색상표·`nan_color`는 색상 막대가 정하고 차트의 Z 스케일은 하나로 유지된다. 색상 막대가 없으면 시리즈를 거부한다. 유한하지 않은 값과 로그 색상 막대의 0 이하 값은 `nan_color`로 그린다. `Chart::auto_fit_colorbar_union(pool, ids, padding)`은 넘겨받은 컬럼 ID로 공유 범위를 맞추며 행렬 컬럼과 색 매핑 컬럼을 구분하지 않는다. 웹 `auto_fit_colorbar`는 차트의 행렬 컬럼, 점 색 매핑 컬럼, 벡터 색 매핑 컬럼을 모두 모아 맞춘다.
 - `point_size_map: Option<PointSizeMap { column, domain_min, domain_max, min_px, max_px, scale }>`은 `domain_min..domain_max`를 마커 반지름 `min_px..max_px`에 대응시킨다. 단위는 `point_size`와 같은 논리 픽셀이며 출력 배율도 똑같이 적용된다. 범위는 유한하고 `domain_min < domain_max`여야 하며, `min_px`와 `max_px`는 유한한 0 이상의 값이고 `min_px <= max_px`여야 한다. `scale`은 `SizeScale::Area`(기본값. 값이 마커 넓이에 비례하며 버블 크기를 읽는 일반적인 방식) 또는 `Radius`다. 범위 밖 값은 양 끝으로 고정하고, 유한하지 않은 값은 점을 숨기며 피킹에서도 뺀다. 범위는 컬럼에서 추측하지 않는다. `PointSizeMap::fit_domain(min, max)`는 `auto_ticks`가 눈금 간격을 쓰듯 호스트가 이미 가진 통계로 범위만 쓰므로, 점을 추가해도 다른 점의 크기가 바뀌지 않는다. `PointSizeMap::radius_px(value)`가 그리는 반지름을 돌려주며 피킹도 같은 반지름을 쓴다.
 - 채널별 우선순위는 개별 설정 > 값 매핑 > 스타일 표 슬롯 > 시리즈 기본값이다. 모양은 계속 표·개별 설정·기본값에서 정하므로 범주형 모양 컬럼과 연속 색 컬럼을 함께 쓸 수 있다. `point_size`를 지정한 개별 설정은 숨겨진 점을 다시 보이게 한다.
-- 값 컬럼은 시리즈의 x/y 컬럼과 인덱스가 맞아야 하고 모든 점을 덮어야 하며, 더 짧으면 준비 단계에서 오류가 난다. 다른 시리즈 컬럼처럼 값 컬럼을 지우면 시리즈가 무효가 된다. 피킹(`Renderer::pick_chart`, 웹 `pick_point`), 선택 테두리, 웹 `selection_details`(`color_value` / `size_value`), PNG 출력이 모두 매핑된 색과 반지름을 따른다. 매핑에는 GPU 상주 컬럼이 필요하므로 스트리밍 소스는 거부한다. Sketch·Milkyway·Constellation 스타일은 스타일 표와 마찬가지로 매핑을 무시한다.
+- 값 컬럼은 시리즈의 x/y 컬럼과 인덱스가 맞아야 하고 모든 점을 덮어야 하며, 더 짧으면 준비 단계에서 오류가 난다. 다른 시리즈 컬럼처럼 값 컬럼을 지우면 시리즈가 무효가 된다. 피킹(`ChartMut::pick`, 웹 `pick_point`), 선택 테두리, 웹 `selection_details`(`color_value` / `size_value`), PNG 출력이 모두 매핑된 색과 반지름을 따른다. 매핑에는 GPU 상주 컬럼이 필요하므로 스트리밍 소스는 거부한다. Sketch·Milkyway·Constellation 스타일은 스타일 표와 마찬가지로 매핑을 무시한다.
 
 값 컬럼을 갱신하면 다음 그리기부터 점에 반영된다. [examples/value_maps.rs](examples/value_maps.rs)에 두 매핑을 함께 쓰는 예제가 있다.
 
@@ -2244,7 +2244,7 @@ pub struct Config {
 - `fill_color: Option<Color>`는 채움색이다. 생략하면 `line_color`의 알파에 `DataLineStyleConfig::DEFAULT_FILL_ALPHA`(0.25)를 곱한 색을 쓰며, `effective_fill_color()`가 실제로 칠하는 색을 돌려준다.
 - `interpolation: LineInterpolation`은 표본 사이를 직선(`Linear`) 또는 축에 평행한 계단 조각으로 잇는다. `StepPre`는 `x[i]`에서 `y[i + 1]`로 먼저 오른 뒤 `x[i + 1]`까지 수평으로, `StepPost`는 `y[i]`로 `x[i + 1]`까지 간 뒤 그 자리에서 오르고, `StepMid`는 두 x 값의 데이터 좌표 중점에서(픽셀 중점이 아니다. 로그축에서는 둘이 다르다) 오른다. 점선과 피킹이 계단 경로를 따르므로 점선 계단선은 모서리마다 패턴이 이어지고, 수직선 위를 클릭하면 경로상 위치에 따라 두 원본 인덱스 중 가까운 쪽을 돌려준다.
 
-패널 안의 그리기 순서는 "모든 시리즈의 채움 → 모든 시리즈의 본체 → 모든 선택 강조"이며, 각 단계는 설정에 선언한 시리즈 순서를 그대로 따르고 자동으로 정렬하지 않는다. 따라서 다른 시리즈의 채움이 이 시리즈의 선을 덮는 일은 없고, 채움끼리는 선언 순서대로 겹친다. 채움은 선의 속성이지 별도 히트 대상이 아니다. `Renderer::pick_chart` / `pick_chart_data`(웹 `pick_point` / `pick_data`)와 선택 표시는 선의 표본을 기준으로 동작하며 시리즈를 선택하면 채움도 함께 선택된다. 채움이 있는 시리즈의 범례 기호는 같은 고정 너비 영역 안에서 선 아래에 채움색 띠를 그린다.
+패널 안의 그리기 순서는 "모든 시리즈의 채움 → 모든 시리즈의 본체 → 모든 선택 강조"이며, 각 단계는 설정에 선언한 시리즈 순서를 그대로 따르고 자동으로 정렬하지 않는다. 따라서 다른 시리즈의 채움이 이 시리즈의 선을 덮는 일은 없고, 채움끼리는 선언 순서대로 겹친다. 채움은 선의 속성이지 별도 히트 대상이 아니다. `ChartMut::pick` / `ChartMut::pick_data`(웹 `pick_point` / `pick_data`)와 선택 표시는 선의 표본을 기준으로 동작하며 시리즈를 선택하면 채움도 함께 선택된다. 채움이 있는 시리즈의 범례 기호는 같은 고정 너비 영역 안에서 선 아래에 채움색 띠를 그린다.
 
 제약:
 
@@ -2361,11 +2361,11 @@ pub struct Config {
 
 #### 그리기 정보, 범위 맞춤과 시리즈 스타일
 
-`Renderer::series_draw_info(chart, series_id) -> Result<SeriesDrawInfo>`는 실제로 그린 데이터의 수를 알려 준다. 차트가 없으면 `UnknownChart`, 해당 id의 시리즈가 없으면 `InvalidSeriesConfig` 오류를 돌려준다. `drawn_count`, 행렬의 `cols` / `rows`, 잘림 여부인 `truncated`를 확인할 수 있다. 컬럼 길이가 다르면 공통 범위까지만 그리고 그 결과를 보고한다. 예를 들어 경계가 11개이고 빈도 값이 9개이면 막대 9개를 그린다. 선·산점도에서 X와 Y의 길이 중 작은 쪽까지만 그리는 경우도 이 API로 확인할 수 있다.
+`chart(chart).series_draw_info(series_id) -> Result<SeriesDrawInfo>`는 실제로 그린 데이터의 수를 알려 준다. 차트가 없으면 `UnknownChart`, 해당 id의 시리즈가 없으면 `InvalidSeriesConfig` 오류를 돌려준다. `drawn_count`, 행렬의 `cols` / `rows`, 잘림 여부인 `truncated`를 확인할 수 있다. 컬럼 길이가 다르면 공통 범위까지만 그리고 그 결과를 보고한다. 예를 들어 경계가 11개이고 빈도 값이 9개이면 막대 9개를 그린다. 선·산점도에서 X와 Y의 길이 중 작은 쪽까지만 그리는 경우도 이 API로 확인할 수 있다.
 
-히스토그램과 행렬 기반 세 형식은 점 피커(`Renderer::pick_chart`, 웹 `pick_point`)가 아니라 `Renderer::pick_chart_data`(웹 `pick_data`)로 피킹한다. 점 피커는 선·산점도·점 벡터 시리즈를 다룬다. 히스토그램은 경계와 값으로 범위를 맞춘다. 등고선과 보간 채움은 표본의 양 끝(`Edges`에서는 이웃한 경계의 중점)에, 셀 단위 채움은 셀 경계에 맞춘다.
+히스토그램과 행렬 기반 세 형식은 점 피커(`ChartMut::pick`, 웹 `pick_point`)가 아니라 `ChartMut::pick_data`(웹 `pick_data`)로 피킹한다. 점 피커는 선·산점도·점 벡터 시리즈를 다룬다. 히스토그램은 경계와 값으로 범위를 맞춘다. 등고선과 보간 채움은 표본의 양 끝(`Edges`에서는 이웃한 경계의 중점)에, 셀 단위 채움은 셀 경계에 맞춘다.
 
-**`Renderer::create_style_for_series(cfg)`**는 시리즈 설정에서 색·두께·모양을 읽어 화면용 `ChartStyle`을 만든다. 스타일이 남은 렌더러 GPU 예산을 넘으면 할당하기 전에 오류를 돌려준다. 준비된 프레임이 스타일을 쓰는 동안에는 그 메모리도 예산에 계속 포함된다. 출력용 `create_style_for_series_scaled(cfg, scale)`도 같은 검사를 거치며 픽셀 크기에만 배율을 적용한다.
+**`Renderer::create_style_for_series(cfg)`**는 시리즈 설정에서 색·두께·모양을 읽어 화면용 `ChartStyle`을 만든다. 스타일이 남은 렌더러 GPU 예산을 넘으면 할당하기 전에 오류를 돌려준다. 준비된 프레임이 스타일을 쓰는 동안에는 그 메모리도 예산에 계속 포함된다. 출력용 `create_style_for_series(cfg, scale)`도 같은 검사를 거치며 픽셀 크기에만 배율을 적용한다.
 
 **한 방향의 오차 막대만 그릴 때**(`ScatterErrorbarX` / `ScatterErrorbarY` 형식, `x`나 `y` 하나만 지정한 `ErrorBars`)는 그 방향만 그리며, 호스트는 다른 방향의 오차 컬럼을 준비하지 않아도 된다. 오차값 0은 방향이 없다는 뜻이 아니라 길이가 0인 유효한 오차 막대다. `Symmetric`은 같은 오차 컬럼을 양쪽에 사용한다.
 

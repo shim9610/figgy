@@ -215,7 +215,7 @@ impl FiggyChart {
     }
 
     /// Move the resident typed data selection using source indices
-    /// (`Renderer::step_chart_selection`): `Config::step_selection` over
+    /// (`ChartMut::step_selection`): `Config::step_selection` over
     /// the chart's series and the registered column lengths, and a
     /// monotonic series' point over the points its envelope keeps (#271).
     pub fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
@@ -624,7 +624,7 @@ impl FiggyChart {
     /// `"feynman_label"` (with `part` `"vertex"`, `"propagator"` or
     /// `"momentum"`), `index` its row. The part becomes the typed selection
     /// and the drag starts: `on_move` moves a vertex (the first drag commits
-    /// the layout) or bends a propagator through `Renderer::drag_feynman`,
+    /// the layout) or bends a propagator through `ChartMut::drag_feynman`,
     /// and moves a label through the value-label drag, as
     /// `press_value_label` does. Returns `false` and changes nothing for a
     /// row that does not exist.

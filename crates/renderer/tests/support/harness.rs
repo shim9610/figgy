@@ -198,7 +198,7 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
 }
 
 /// [`show_for_pick`] as a method, so a pick reads
-/// `r.shown(id, &request).chart_mut(id).and_then(|mut chart| chart.pick(request))` whether `r` is a
+/// `r.shown(id, &request).chart_mut(id)?.pick(request)` whether `r` is a
 /// renderer or a borrow of one.
 pub trait ShowForPick {
     fn shown(&mut self, id: ChartId, request: &GpuPickRequest) -> &mut Renderer;

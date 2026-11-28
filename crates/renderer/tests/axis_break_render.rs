@@ -1545,7 +1545,7 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
         )
         .unwrap();
 
-        // The same through `set_chart_state`.
+        // The same through `ChartMut::set_state`.
         let mut r = layered_renderer();
         let id = r.register_chart(plain.clone(), series.clone()).unwrap();
         r.chart_mut(id)

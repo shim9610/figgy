@@ -380,7 +380,7 @@ pub(super) fn series_draw_info_from_pool(
         // A monotonic series draws its envelope (#271): one segment
         // between adjacent rows of its two envelope columns, sized by the
         // plot width, never by the sample count. Its group's own
-        // truncation is reported by `Renderer::series_draw_info`.
+        // truncation is reported by `ChartRef::series_draw_info`.
         DataRenderType::MonotonicLine(_) => SeriesDrawInfo {
             drawn_count: x.min(y).saturating_sub(1),
             cols: None,

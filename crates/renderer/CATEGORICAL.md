@@ -159,7 +159,7 @@ only the segments the label fits in. Text inside a dark bar is white;
 otherwise the font, size and color of the value axis' tick labels are used.
 Empty strings are not drawn, and labels do not push each other apart. When
 an outside label crosses the edge of the data area, it is drawn inside the
-bar end. `pick_chart_data` picks labels as `PickedData::ValueLabel`, and
+bar end. `ChartMut::pick_data` picks labels as `PickedData::ValueLabel`, and
 dragging one records the offset in the series' `labels.offsets`. `DataLabel`
 offsets of the original document are also moved into `labels.offsets` (see
 Value labels in the [interaction guide](INTERACTION.md)).
@@ -205,7 +205,7 @@ and is reported as dropped with the reason. The hover state, the background
 color and value label positions are not moved. The category axis line sits
 at 0 on the value axis (`AxisOptions::cross_at`).
 
-From then on it is a Cartesian chart. `pick_chart_data` picks bars as
+From then on it is a Cartesian chart. `ChartMut::pick_data` picks bars as
 `PickedData::HistogramBin` (the category row is `bin_index`), and selecting
 one with `PickedDataRef::HistogramBin` in `Config.picked_data` draws an
 emphasis border inside the drawn shape. Selecting and moving the title,
@@ -346,7 +346,7 @@ chart.selected = Some(target);
 `Auto`는 묶음 막대는 바깥, 누적 막대는 들어가는 조각만 안쪽에 그린다. 어두운 막대 안쪽의 글자는 흰색,
 그 밖에는 값 축 눈금 라벨의 글꼴·크기·색을 쓴다. 빈 문자열은 그리지 않고, 라벨끼리 밀어내지 않는다.
 바깥 라벨이 데이터 영역 가장자리를 넘으면 막대 끝 안쪽에 그린다.
-라벨은 `pick_chart_data`가 `PickedData::ValueLabel`로 고르며, 드래그하면 시리즈의 `labels.offsets`에
+라벨은 `ChartMut::pick_data`가 `PickedData::ValueLabel`로 고르며, 드래그하면 시리즈의 `labels.offsets`에
 이동량이 기록된다. 원래 문서의 `DataLabel` 이동량도 `labels.offsets`로 옮긴다
 ([상호작용 가이드](INTERACTION.md)의 Value labels 참고).
 
@@ -385,7 +385,7 @@ chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 dropped로 보고한다. 호버 상태, 배경색, 값 라벨 위치는 옮기지 않는다. 범주 축의 축선은 값 축의 0에
 놓인다(`AxisOptions::cross_at`).
 
-그 뒤로는 직교 좌표 차트다. 막대는 `pick_chart_data`가 `PickedData::HistogramBin`(범주 행이
+그 뒤로는 직교 좌표 차트다. 막대는 `ChartMut::pick_data`가 `PickedData::HistogramBin`(범주 행이
 `bin_index`)으로 고르고, `Config.picked_data`의 `PickedDataRef::HistogramBin`으로 선택하면 그린
 모양 안쪽에 강조 테두리를 그린다. 제목·범례·축·눈금 라벨·축 제목의 선택과 이동, 그리기 영역
 이동·크기 조정, 주석 층, 오버레이와 서브플롯, PNG 내보내기는 직교 좌표 차트와 같다.

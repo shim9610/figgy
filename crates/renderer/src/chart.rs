@@ -320,6 +320,41 @@ pub struct FitScope<'a> {
     pub keep: &'a [FitAxisRef],
 }
 
+impl FitAxisRef {
+    /// Axis `axis` of layer `layer`.
+    pub fn new(layer: LayerRef, axis: FitAxis) -> Self {
+        Self { layer, axis }
+    }
+}
+
+impl<'a> FitScope<'a> {
+    /// Every axis of `layer` ([`FitAxes::ALL`]), each linked axis reading
+    /// its whole link group ([`LinkedFitData::Group`]), none kept (#498).
+    pub fn new(layer: LayerRef) -> Self {
+        Self {
+            layer,
+            axes: FitAxes::ALL,
+            linked: LinkedFitData::Group,
+            keep: &[],
+        }
+    }
+
+    /// This scope fitting only `axes`.
+    pub fn with_axes(self, axes: FitAxes) -> Self {
+        Self { axes, ..self }
+    }
+
+    /// This scope reading `linked` for a linked axis.
+    pub fn with_linked(self, linked: LinkedFitData) -> Self {
+        Self { linked, ..self }
+    }
+
+    /// This scope holding the axes `keep` names.
+    pub fn with_keep(self, keep: &'a [FitAxisRef]) -> Self {
+        Self { keep, ..self }
+    }
+}
+
 /// Validate the invariants required before a `Config` becomes renderer-owned.
 ///
 /// Raster helpers remain defensive against invalid ad-hoc values, but the

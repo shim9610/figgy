@@ -8,7 +8,7 @@
 //! `inspect_streaming_candidate` checks a candidate with the rules
 //! `inspect_streaming_capability` applies to a registered chart.
 //!
-//! `begin_replace_chart_sources` (#311) uploads plain columns, records and
+//! `ChartMut::begin_replace_sources` (#311) uploads plain columns, records and
 //! ragged columns, removes ids and replaces a chart in one transaction:
 //! the commit installs everything, a failure in a late upload or a budget
 //! below the peak rolls everything back, removed ids stay until the commit,

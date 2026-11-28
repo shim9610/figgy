@@ -269,7 +269,7 @@ impl FiggyChart {
         }
 
         // The renderer draws the chart at the display placement set by
-        // `set_chart_display`, skipping a series whose source is not
+        // `ChartMut::set_display`, skipping a series whose source is not
         // resident (#160).
         match self.monotonic {
             Some(chart) => self.renderer.draw_monotonic(

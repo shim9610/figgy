@@ -207,7 +207,7 @@ in the box.
 Every interaction of a Cartesian chart applies
 ([INTERACTION.md](INTERACTION.md)).
 
-- **Hover and click.** On a flat chart `pick_chart_data` answers
+- **Hover and click.** On a flat chart `ChartMut::pick_data` answers
   `PickedData::MeshTriangle { series_id, triangle_index, vertex_index,
   distance_px }`: the triangle under the cursor's pixel (distance 0) or
   within one output pixel of its edge, where the fill paints; where

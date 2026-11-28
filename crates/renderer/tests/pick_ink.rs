@@ -1,4 +1,4 @@
-//! The hit rule of a registered chart's pick (#381, `Renderer::pick_chart`):
+//! The hit rule of a registered chart's pick (#381, `ChartMut::pick`):
 //! the cursor hits when the drawn data layer has ink within
 //! `max_distance_px` of it, read from the panel's ink mask, and the hit is
 //! then the nearest datum of the series that owns that ink

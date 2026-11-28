@@ -1155,7 +1155,7 @@ impl FiggyChart {
                     .preflight_chart_styles(&series)
                     .map_err(|error| state_error(js_err(error)))?;
                 // The shader set the state needs is admitted first, as
-                // `set_chart_state` does (#299).
+                // `ChartMut::set_state` does (#299).
                 self.renderer.require_shaders_for(&config);
                 Some((config, series))
             }

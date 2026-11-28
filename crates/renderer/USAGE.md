@@ -920,7 +920,7 @@ an edit that would move them is refused (`RuleKind::MonotonicMappingEdit`).
 A line width is a plain style edit (`set_series`). Strokes up to about 120
 device pixels wide draw their edges exactly; a wider one may miss ink at the
 plot edges. Frames and picks never need the source.
-`renderer.monotonic_chart_ref(id).and_then(|chart| chart.needs_source())` lists the series whose group was never
+`renderer.monotonic_chart_ref(id)?.needs_source()` lists the series whose group was never
 supplied. `prepare_monotonic` draws `MonotonicChartDrawItem`s, and an export
 takes `ExportSource::Monotonic { chart: id, monotonic: &groups }` (`&[]` at
 the screen's scale).
@@ -1476,7 +1476,7 @@ AxisRefresh::new())`(강조할 요소는 `.with_selected(Some(id))`)는 래스�
 거부한다. 이때는 그대로 등록한다.
 
 `prepare`는 스타일을 다시 만들지 않는다. `Renderer::register_chart`로 등록한 차트는 자체
-스타일 캐시를 두고 `set_chart_config` / `set_chart_series`로 갱신하며, `prepare_registered`가
+스타일 캐시를 두고 `ChartMut::set_config` / `ChartMut::set_series`로 갱신하며, `prepare_registered`가
 저장된 차트와 그 선택 상태로 호출자의 `ChartView`를 다시 그린다.
 [편집 표와 컴파일되는 예제](API.md#cartesian-edits-update-the-derived-inputs-before-preparing)를
 참고한다.
@@ -2097,7 +2097,7 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 눈금, 눈금 라벨과 형식, 색, 주석, 선택, 꾸밈 요소 끌기를 고치며 x 범위, x 스케일, 플롯 영역을
 쓰는 메서드는 없다. 이를 옮길 수정은 거부한다(`RuleKind::MonotonicMappingEdit`). 선 굵기는
 일반 스타일 수정이다(`set_series`). 굵기가 장치 픽셀 약 120까지인 선은 가장자리를 정확히 그리고,
-더 굵은 선은 플롯 가장자리에서 일부가 빠질 수 있다. 프레임과 피킹에는 소스가 필요 없다. `renderer.monotonic_chart_ref(id).and_then(|chart| chart.needs_source())`는 묶음
+더 굵은 선은 플롯 가장자리에서 일부가 빠질 수 있다. 프레임과 피킹에는 소스가 필요 없다. `renderer.monotonic_chart_ref(id)?.needs_source()`는 묶음
 데이터를 한 번도 받지 않은 시리즈를 알려 준다. `prepare_monotonic`은
 `MonotonicChartDrawItem`을 그리고, 내보내기는
 `ExportSource::Monotonic { chart: id, monotonic: &groups }`를 받는다(화면 배율이면 `&[]`).

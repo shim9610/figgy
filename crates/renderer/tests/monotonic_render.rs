@@ -1854,7 +1854,7 @@ fn picked_index(picked: &Option<renderer::PickedData>) -> Option<usize> {
 /// A pick reports the logical sample index of the kept point it lands on,
 /// without the source: in a sparse view every sample, as the full draw's
 /// pick reports it, in a dense view the column's extremes;
-/// `monotonic_kept_point` reads that point back. Off the line nothing is
+/// `MonotonicChartRef::kept_point` reads that point back. Off the line nothing is
 /// picked. The point pick agrees.
 #[test]
 fn a_pick_reports_the_logical_index_of_a_kept_point() {
@@ -1990,7 +1990,7 @@ fn the_picked_highlight_rings_the_kept_point() {
     );
 }
 
-/// `step_chart_selection` walks a monotonic selection over the kept points
+/// `ChartMut::step_selection` walks a monotonic selection over the kept points
 /// in x order and across the chart's monotonic series; other selections
 /// step as `Config::step_selection` steps them.
 #[test]
