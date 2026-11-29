@@ -311,27 +311,17 @@ fn parse(levels_csv: &str, lines_csv: &str) -> Result<EnergyLevelSeries> {
             }
             continue;
         }
-        transitions.push(Transition {
-            id: format!("{wl:.2}"),
-            lower,
-            upper,
-            // The renderer writes the label from the wavelength (#258).
-            label: None,
-            label_offset: [0.0; 2],
-            value: a,
-            x_offset: 0.0,
-            color: None,
-            // The host chooses the column: the observed wavelength, else
-            // the Ritz one.
-            wavelength: Some(wl),
-            wavelength_uncertainty: None,
-            intensity: field(row, intens),
-            aki: a,
-            accuracy: field(row, acc),
-            line_type: String::new(),
-            tp_reference: String::new(),
-            line_reference: String::new(),
-        });
+        // The renderer writes the label from the wavelength (#258); the
+        // host chooses the column: the observed wavelength, else the Ritz
+        // one.
+        transitions.push(
+            Transition::new(format!("{wl:.2}"), lower, upper)
+                .with_value(a)
+                .with_wavelength(Some(wl))
+                .with_intensity(field(row, intens))
+                .with_aki(a)
+                .with_accuracy(field(row, acc)),
+        );
     }
     transitions.sort_by(|a, b| {
         b.aki

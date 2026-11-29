@@ -2091,6 +2091,8 @@ export interface FiggyTransition {
     value?: number | null;
     x_offset?: number;
     color?: FiggyColor | null;
+    /** Shaft width override in logical pixels, finite and positive; omitted inherits `style.transition.width`. */
+    width_px?: number | null;
     wavelength?: number | null;
     wavelength_uncertainty?: number | null;
     intensity?: string;

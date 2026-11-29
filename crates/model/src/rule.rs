@@ -137,6 +137,7 @@ rule_kinds! {
         IonizationLimitLabel => "invalid ionization limit label or reference",
         TransitionValues => "a transition's values must be finite and its uncertainties not negative",
         TransitionXOffset => "a transition's x_offset must be in -0.5..=0.5 of the slot",
+        TransitionWidth => "a transition's width_px must be finite and positive",
         TransitionText => "a transition's text fields are one line of at most 160 characters",
         TransitionLabel => "invalid transition label",
         EnergyLevelStroke => "invalid energy level stroke style",
@@ -1299,6 +1300,10 @@ mod tests {
             (
                 RuleKind::TransitionXOffset,
                 "a transition's x_offset must be in -0.5..=0.5 of the slot",
+            ),
+            (
+                RuleKind::TransitionWidth,
+                "a transition's width_px must be finite and positive",
             ),
             (
                 RuleKind::TransitionText,
