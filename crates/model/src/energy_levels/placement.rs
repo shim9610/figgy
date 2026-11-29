@@ -2331,7 +2331,7 @@ impl LevelPlacement<'_> {
             };
             let picked = self.picked == Some(PickedRow::Transition(index));
             let color = self.transition_color(style, transition);
-            let width = widen(picked, arrow.width);
+            let width = widen(picked, transition.drawn_width(arrow));
             let (dx, dy) = (tip[0] - tail[0], tip[1] - tail[1]);
             let length = dx.hypot(dy);
             let head = if arrow.direction == TransitionDirection::None {
@@ -2519,9 +2519,10 @@ impl LevelPlacement<'_> {
                 offer(LevelHit::Level(index), edge.max(0.0));
             }
         }
-        for index in 0..records.transitions.len() {
+        for (index, transition) in records.transitions.iter().enumerate() {
             if let Some((tail, tip)) = self.transition_arrow(&layout, index) {
-                let half = style.transition.width.max(style.transition.head_width) / 2.0;
+                let arrow = &style.transition;
+                let half = transition.drawn_width(arrow).max(arrow.head_width) / 2.0;
                 let edge = segment_distance(cursor, tail, tip) - half;
                 offer(LevelHit::Transition(index), edge.max(0.0));
             }

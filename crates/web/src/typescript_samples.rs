@@ -83,7 +83,7 @@ fn document_series() -> Vec<Value> {
                 {"id": "a", "column": "S", "energy": 0, "label": label("ground")},
                 {"id": "b", "column": "P", "energy": 3, "label_offset": [4.0, -2.0]}
             ],
-            "transitions": [{"id": "t", "lower": "a", "upper": "b", "label": label("589 nm")}],
+            "transitions": [{"id": "t", "lower": "a", "upper": "b", "label": label("589 nm"), "width_px": 2.5}],
             "limits": [{"id": "ion", "energy": 5, "label": label("limit")}],
             "bands": [{"id": "pb", "column": "P", "first": "b", "last": "b"}]
         }}

@@ -193,25 +193,11 @@ fn level(row: &LevelRow, column: &str, label: Option<RichText>) -> EnergyLevel {
 }
 
 fn transition(id: &str, lower: &str, upper: &str, nm: f64, aki: Option<f64>) -> Transition {
-    Transition {
-        id: id.into(),
-        lower: lower.into(),
-        upper: upper.into(),
-        // The renderer writes the label from the wavelength (#258).
-        label: None,
-        label_offset: [0.0; 2],
-        value: aki,
-        x_offset: 0.0,
-        color: None,
-        wavelength: Some(nm),
-        wavelength_uncertainty: None,
-        intensity: String::new(),
-        aki,
-        accuracy: String::new(),
-        line_type: String::new(),
-        tp_reference: String::new(),
-        line_reference: String::new(),
-    }
+    // The renderer writes the label from the wavelength (#258).
+    Transition::new(id, lower, upper)
+        .with_value(aki)
+        .with_wavelength(Some(nm))
+        .with_aki(aki)
 }
 
 fn limit(row: &LevelRow, text: &str) -> IonizationLimit {

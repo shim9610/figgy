@@ -5147,24 +5147,11 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         level("4d3D", "3D", 23.736_091, Some("4d")),
         level("4f3F", "3F*", 23.737_008, Some("4f")),
     ];
-    let line = |nm: f64, lower: &str, upper: &str, x_offset: f32| Transition {
-        id: format!("{nm}"),
-        lower: lower.into(),
-        upper: upper.into(),
-        // Written by the renderer from the wavelength (#258).
-        label: None,
-        label_offset: [0.0; 2],
-        value: None,
-        x_offset,
-        color: None,
-        wavelength: Some(nm),
-        wavelength_uncertainty: None,
-        intensity: String::new(),
-        aki: None,
-        accuracy: String::new(),
-        line_type: String::new(),
-        tp_reference: String::new(),
-        line_reference: String::new(),
+    // The label is written by the renderer from the wavelength (#258).
+    let line = |nm: f64, lower: &str, upper: &str, x_offset: f32| {
+        Transition::new(format!("{nm}"), lower, upper)
+            .with_x_offset(x_offset)
+            .with_wavelength(Some(nm))
     };
     let mut series = EnergyLevelSeries {
         levels,

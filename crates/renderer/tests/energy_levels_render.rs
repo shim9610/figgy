@@ -42,24 +42,7 @@ fn level(id: &str, column: &str, energy: f64) -> EnergyLevel {
 }
 
 fn transition(id: &str, lower: &str, upper: &str) -> Transition {
-    Transition {
-        id: id.into(),
-        lower: lower.into(),
-        upper: upper.into(),
-        label: None,
-        label_offset: [0.0; 2],
-        value: None,
-        x_offset: 0.0,
-        color: None,
-        wavelength: None,
-        wavelength_uncertainty: None,
-        intensity: String::new(),
-        aki: None,
-        accuracy: String::new(),
-        line_type: String::new(),
-        tp_reference: String::new(),
-        line_reference: String::new(),
-    }
+    Transition::new(id, lower, upper)
 }
 
 /// Levels at 20, 40 and 60 in columns a, b and c (b's has a hidden
@@ -3263,10 +3246,9 @@ fn formatted_labels_follow_the_selection_and_the_inset_view() {
         },
         ..level("mid2", "b", 46.0)
     });
-    levels.transitions.push(Transition {
-        wavelength: Some(1083.33),
-        ..transition("fine", "mid1", "mid2")
-    });
+    levels
+        .transitions
+        .push(transition("fine", "mid1", "mid2").with_wavelength(Some(1083.33)));
     // The view's own style asks for the formatted labels and names their
     // unit; the wavelengths are the source's.
     let mut view = inset_series();
@@ -4271,4 +4253,258 @@ fn an_inset_fit_covers_only_its_window() {
         min <= 45.0 && max >= 47.0 && min > 40.0 && max < 60.0,
         "{min}..{max}"
     );
+}
+
+/// #518: four vertical transitions on a series with a 1 px shaft, the
+/// ones in columns b and c (rows 1 and 2) widened to 2.5 px by their own
+/// `width_px`; rows 0 and 3 share column a. No labels, no limit.
+fn widths_records(overridden: bool) -> EnergyLevelSeries {
+    let mut levels = EnergyLevelSeries {
+        levels: vec![
+            level("a0", "a", 5.0),
+            level("a1", "a", 25.0),
+            level("a2", "a", 55.0),
+            level("a3", "a", 85.0),
+            level("b0", "b", 20.0),
+            level("b1", "b", 60.0),
+            level("c0", "c", 30.0),
+            level("c1", "c", 70.0),
+        ],
+        transitions: vec![
+            transition("t0", "a0", "a1"),
+            transition("t1", "b0", "b1"),
+            transition("t2", "c0", "c1"),
+            transition("t3", "a2", "a3"),
+        ],
+        ..EnergyLevelSeries::default()
+    };
+    levels.style.level.color = RED;
+    levels.style.transition.color = GREEN;
+    levels.style.transition.width = 1.0;
+    if overridden {
+        for row in [1, 2] {
+            levels.transitions[row].width_px = Some(2.5);
+        }
+    }
+    levels
+}
+
+/// Transition `index`'s arrow, tail to tip, logical pixels.
+fn arrow_of(chart: &Chart, levels: &EnergyLevelSeries, index: usize) -> ([f32; 2], [f32; 2]) {
+    use renderer::energy_levels::LevelPlacement;
+    let (space, measure) = layout_of(chart, levels);
+    let placement = LevelPlacement {
+        space: &space,
+        categories: chart.config().bottom_x.categories.as_deref().unwrap_or(&[]),
+        view: LevelView::Main,
+        colorbar: chart.config().colorbar.as_ref(),
+        picked: None,
+    };
+    let layout = placement.layout(levels, &levels.style, &measure);
+    placement
+        .transition_arrow(&layout, index)
+        .expect("the arrow is drawn")
+}
+
+/// The ink coverage across a vertical shaft at its middle, export pixels:
+/// the summed alpha of the row through `arrow`'s midpoint within 8 logical
+/// pixels of it, which is the drawn width for a vertical stroke.
+fn shaft_coverage(img: &RasterImage, arrow: ([f32; 2], [f32; 2]), scale: f32) -> f32 {
+    let (x, y) = along(arrow, 0.5, scale);
+    let reach = (8.0 * scale) as u32;
+    (x - reach..=x + reach)
+        .map(|px| f32::from(pixel(img, px, y)[3]) / 255.0)
+        .sum()
+}
+
+// #518: a transition's `width_px` widens its own shaft and no other: on a
+// 1 px series two transitions at 2.5 px draw 2.5 px wide, the other two
+// keep 1 px and every pixel away from the two widened shafts is the
+// unwidened series', at 1x and 2x. The picked highlight widens the
+// override, and the SVG strokes carry each effective width.
+#[test]
+fn a_transition_width_override_widens_only_its_shaft() {
+    let mut r = renderer();
+    let chart = chart();
+    let plain = widths_records(false);
+    let wide = widths_records(true);
+    let arrows: Vec<_> = (0..4).map(|i| arrow_of(&chart, &wide, i)).collect();
+    // The override moves no end.
+    for (index, arrow) in arrows.iter().enumerate() {
+        assert_eq!(*arrow, arrow_of(&chart, &plain, index), "arrow {index}");
+        assert!((arrow.0[0] - arrow.1[0]).abs() < 1e-3, "vertical {arrow:?}");
+    }
+    for scale in [1.0f32, 2.0] {
+        let before = export(&mut r, &chart, &[series("he", plain.clone())], scale);
+        let after = export(&mut r, &chart, &[series("he", wide.clone())], scale);
+        for (index, arrow) in arrows.iter().enumerate() {
+            let want = if matches!(index, 1 | 2) { 2.5 } else { 1.0 };
+            let got = shaft_coverage(&after, *arrow, scale);
+            assert!(
+                (got - want * scale).abs() < 0.5 * scale,
+                "{scale}x arrow {index}: {got} px across, want {want}"
+            );
+            let unwidened = shaft_coverage(&before, *arrow, scale);
+            assert!(
+                (unwidened - scale).abs() < 0.5 * scale,
+                "{scale}x plain arrow {index}: {unwidened}"
+            );
+        }
+        // Away from the two widened shafts, nothing moves.
+        let far = |x: u32| {
+            [1, 2]
+                .iter()
+                .all(|&i| (x as f32 / scale - arrows[i].0[0]).abs() > 8.0)
+        };
+        for y in 0..after.height {
+            for x in (0..after.width).filter(|&x| far(x)) {
+                assert_eq!(
+                    pixel(&after, x, y),
+                    pixel(&before, x, y),
+                    "{scale}x ({x}, {y})"
+                );
+            }
+        }
+        // SVG and PDF draw each shaft at its effective width.
+        let list = [series("he", wide.clone())];
+        let svg = r
+            .export_svg(
+                renderer::ExportSource::chart(&chart, &list),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        let stroke = |w: f32| format!("stroke=\"#00c800\" stroke-width=\"{}\"", w * scale);
+        assert!(svg.contains(&stroke(2.5)), "{scale}x: {svg}");
+        assert!(svg.contains(&stroke(1.0)), "{scale}x: {svg}");
+        let pdf = r
+            .export_pdf(
+                renderer::ExportSource::chart(&chart, &list),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        assert!(pdf.starts_with(b"%PDF"), "{scale}x pdf");
+    }
+    // The picked highlight widens the effective width.
+    let mut picked = crate::chart();
+    picked.config_mut().picked_data = Some(DataSelectionsConfig {
+        refs: vec![PickedDataRef::Point {
+            source_id: None,
+            series_id: "he".into(),
+            point_index: 1,
+        }],
+        ..DataSelectionsConfig::default()
+    });
+    let scale_by = wide.style.picked_width_scale;
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &picked, &[series("he", wide.clone())], scale);
+        let got = shaft_coverage(&img, arrows[1], scale);
+        let want = 2.5 * scale_by * scale;
+        assert!(
+            (got - want).abs() < 0.6 * scale,
+            "{scale}x picked: {got} vs {want}"
+        );
+        let other = shaft_coverage(&img, arrows[2], scale);
+        assert!(
+            (other - 2.5 * scale).abs() < 0.5 * scale,
+            "{scale}x: {other}"
+        );
+    }
+}
+
+// #518: the stroke pick follows the effective width: a cursor 7 px beside
+// a 1 px shaft with a 2 px head is past the 4 px pick distance, and beside
+// the same shaft widened to 10 px it is on its ink. At 1x and 2x.
+#[test]
+fn a_transition_pick_follows_its_effective_width() {
+    let mut r = renderer();
+    let chart = chart();
+    let mut thin = widths_records(false);
+    thin.style.transition.head_width = 2.0;
+    let mut thick = thin.clone();
+    thick.transitions[1].width_px = Some(10.0);
+    let arrow = arrow_of(&chart, &thin, 1);
+    for scale in [1.0f32, 2.0] {
+        let (x, y) = along(arrow, 0.5, scale);
+        let beside = (x + (7.0 * scale) as u32, y);
+        assert_eq!(
+            pick(&mut r, &chart, &[series("he", thin.clone())], scale, beside),
+            None,
+            "{scale}x thin"
+        );
+        match pick(
+            &mut r,
+            &chart,
+            &[series("he", thick.clone())],
+            scale,
+            beside,
+        ) {
+            Some(renderer::PickedData::Point { point_index, .. }) => {
+                assert_eq!(point_index, 1, "{scale}x")
+            }
+            other => panic!("{scale}x the widened arrow: {other:?}"),
+        }
+    }
+}
+
+// #518: a document with a width override round-trips and draws the same,
+// and one without the key reads as no override.
+#[test]
+fn a_document_with_a_transition_width_round_trips_and_draws_the_same() {
+    let mut r = renderer();
+    let chart = chart();
+    let list = [series("he", widths_records(true))];
+    let json = serde_json::to_string(&list[0]).unwrap();
+    assert!(json.contains("\"width_px\":2.5"), "{json}");
+    let back: SeriesConfig = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, list[0]);
+    for scale in [1.0f32, 2.0] {
+        assert_eq!(
+            export(&mut r, &chart, &list, scale).rgba,
+            export(&mut r, &chart, std::slice::from_ref(&back), scale).rgba,
+            "{scale}x"
+        );
+    }
+    let plain = serde_json::to_string(&series("he", widths_records(false))).unwrap();
+    assert!(!plain.contains("width_px"), "{plain}");
+}
+
+// #518: a width override set on a registered chart's series redraws the
+// shaft, and clearing it restores the series' width (the raster cache is
+// keyed by the series' SSOT). At 1x and 2x.
+#[test]
+fn a_transition_width_edit_redraws_a_registered_chart() {
+    let mut r = renderer();
+    let chart = chart();
+    let plain = widths_records(false);
+    let arrow = arrow_of(&chart, &plain, 1);
+    let id = r
+        .register_chart(chart.config().clone(), vec![series("he", plain.clone())])
+        .unwrap();
+    let mut wide = plain.clone();
+    wide.transitions[1].width_px = Some(4.0);
+    for scale in [1.0f32, 2.0] {
+        let drawn = |r: &mut Renderer| {
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::Registered(id),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap();
+            shaft_coverage(&img, arrow, scale)
+        };
+        for (levels, want) in [(&wide, 4.0), (&plain, 1.0)] {
+            r.chart_mut(id)
+                .unwrap()
+                .set_series(vec![series("he", levels.clone())])
+                .unwrap();
+            let got = drawn(&mut r);
+            assert!(
+                (got - want * scale).abs() < 0.5 * scale,
+                "{scale}x: {got} vs {want}"
+            );
+        }
+    }
 }

@@ -283,8 +283,12 @@ pub struct IonizationLimit {
 /// One transition the host chose to draw: a row of a NIST lines file. Its
 /// lower and upper energies, configurations, terms, J and g are those of the
 /// two levels it names, so they are not stored twice.
+///
+/// Built with [`Transition::new`] and the `with_*` setters; the fields stay
+/// public to read and assign.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Transition {
     /// Unique among the series' transitions.
     pub id: String,
@@ -327,6 +331,17 @@ pub struct Transition {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub color: Option<Color>,
+    /// The arrow's shaft width in logical pixels, set by the host (#518):
+    /// finite and positive. `None` inherits the series'
+    /// [`TransitionArrowStyle::width`]. The drawn shaft, its picked
+    /// highlight, the pick and the vector export read the width through
+    /// [`Transition::drawn_width`]; the arrowhead and the arrows' ends stay
+    /// the series'.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub width_px: Option<f32>,
     /// The line's wavelength, in the unit the host names where it draws
     /// one ([`WavelengthLabels::unit`], a text annotation): the NIST
     /// column the host chose (`obs_wl`, `ritz_wl`, in air or vacuum). The
@@ -1043,6 +1058,142 @@ impl IonizationLimit {
 }
 
 impl Transition {
+    /// A transition from level `lower` to level `upper` with no label,
+    /// offset, value, colour, width override or NIST values: what a host
+    /// fills with the `with_*` setters.
+    pub fn new(id: impl Into<String>, lower: impl Into<String>, upper: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            lower: lower.into(),
+            upper: upper.into(),
+            label: None,
+            label_offset: [0.0; 2],
+            value: None,
+            x_offset: 0.0,
+            color: None,
+            width_px: None,
+            wavelength: None,
+            wavelength_uncertainty: None,
+            intensity: String::new(),
+            aki: None,
+            accuracy: String::new(),
+            line_type: String::new(),
+            tp_reference: String::new(),
+            line_reference: String::new(),
+        }
+    }
+
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    /// Sets [`Self::lower`], for chained construction.
+    pub fn with_lower(mut self, lower: impl Into<String>) -> Self {
+        self.lower = lower.into();
+        self
+    }
+
+    /// Sets [`Self::upper`], for chained construction.
+    pub fn with_upper(mut self, upper: impl Into<String>) -> Self {
+        self.upper = upper.into();
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+
+    /// Sets [`Self::value`], for chained construction.
+    pub fn with_value(mut self, value: Option<f64>) -> Self {
+        self.value = value;
+        self
+    }
+
+    /// Sets [`Self::x_offset`], for chained construction.
+    pub fn with_x_offset(mut self, x_offset: f32) -> Self {
+        self.x_offset = x_offset;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width_px`], for chained construction.
+    pub fn with_width_px(mut self, width_px: Option<f32>) -> Self {
+        self.width_px = width_px;
+        self
+    }
+
+    /// Sets [`Self::wavelength`], for chained construction.
+    pub fn with_wavelength(mut self, wavelength: Option<f64>) -> Self {
+        self.wavelength = wavelength;
+        self
+    }
+
+    /// Sets [`Self::wavelength_uncertainty`], for chained construction.
+    pub fn with_wavelength_uncertainty(mut self, wavelength_uncertainty: Option<f64>) -> Self {
+        self.wavelength_uncertainty = wavelength_uncertainty;
+        self
+    }
+
+    /// Sets [`Self::intensity`], for chained construction.
+    pub fn with_intensity(mut self, intensity: impl Into<String>) -> Self {
+        self.intensity = intensity.into();
+        self
+    }
+
+    /// Sets [`Self::aki`], for chained construction.
+    pub fn with_aki(mut self, aki: Option<f64>) -> Self {
+        self.aki = aki;
+        self
+    }
+
+    /// Sets [`Self::accuracy`], for chained construction.
+    pub fn with_accuracy(mut self, accuracy: impl Into<String>) -> Self {
+        self.accuracy = accuracy.into();
+        self
+    }
+
+    /// Sets [`Self::line_type`], for chained construction.
+    pub fn with_line_type(mut self, line_type: impl Into<String>) -> Self {
+        self.line_type = line_type.into();
+        self
+    }
+
+    /// Sets [`Self::tp_reference`], for chained construction.
+    pub fn with_tp_reference(mut self, tp_reference: impl Into<String>) -> Self {
+        self.tp_reference = tp_reference.into();
+        self
+    }
+
+    /// Sets [`Self::line_reference`], for chained construction.
+    pub fn with_line_reference(mut self, line_reference: impl Into<String>) -> Self {
+        self.line_reference = line_reference.into();
+        self
+    }
+
+    /// The shaft width this transition's arrow is drawn with, logical
+    /// pixels (#518), the one owner of the choice: its own
+    /// [`Self::width_px`], else the series' `style.width`. The emit, the
+    /// picked highlight (widened from it), the pick and the vector export
+    /// read the width through it.
+    pub fn drawn_width(&self, style: &TransitionArrowStyle) -> f32 {
+        self.width_px.unwrap_or(style.width)
+    }
+
     /// The label drawn beside this transition's arrow (#258), the one
     /// owner of the choice: the host's `label` when it has one; else, when
     /// `labels` is set and the transition has a `wavelength`, that value
@@ -1069,6 +1220,9 @@ impl Transition {
         }
         if !finite_in(self.x_offset, -0.5, 0.5) {
             return Err(crate::RuleKind::TransitionXOffset);
+        }
+        if self.width_px.is_some_and(|w| !(w.is_finite() && w > 0.0)) {
+            return Err(crate::RuleKind::TransitionWidth);
         }
         let texts = [
             &self.lower,
@@ -1744,6 +1898,7 @@ mod tests {
             value: None,
             x_offset: 0.0,
             color: None,
+            width_px: None,
             wavelength: None,
             wavelength_uncertainty: None,
             intensity: String::new(),
@@ -1892,6 +2047,15 @@ mod tests {
         assert!(check(&|s| s.transitions[0].upper = "nowhere".into()).is_err());
         assert!(check(&|s| s.transitions[0].upper = "2s3S".into()).is_err());
         assert!(check(&|s| s.transitions[0].x_offset = 0.6).is_err());
+        // A shaft width override is finite and positive (#518).
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                check(&|s| s.transitions[0].width_px = Some(bad)),
+                Err(crate::RuleKind::TransitionWidth),
+                "{bad}"
+            );
+        }
+        assert_eq!(check(&|s| s.transitions[0].width_px = Some(2.5)), Ok(()));
         assert!(check(&|s| s.limits[0].energy = f64::INFINITY).is_err());
         // A component must name a centroid row, not a plain level.
         assert!(
@@ -1975,6 +2139,54 @@ mod tests {
         };
         assert_eq!(older.style, crate::defaults::energy_level_style());
         assert_eq!(older.style.level.width, 2.0);
+    }
+
+    // #518: a transition's shaft width override wins over the series'
+    // width, and its absence inherits it.
+    #[test]
+    fn a_transition_width_override_wins_over_the_series_width() {
+        let style = TransitionArrowStyle {
+            width: 1.0,
+            ..crate::defaults::transition_arrow_style()
+        };
+        let plain = Transition::new("a", "low", "high");
+        assert_eq!(plain.width_px, None);
+        assert_eq!(plain.drawn_width(&style), 1.0);
+        let thick = plain.clone().with_width_px(Some(2.5));
+        assert_eq!(thick.drawn_width(&style), 2.5);
+        assert_eq!(thick.with_width_px(None), plain);
+        // The constructor chain builds what a literal does.
+        let built = Transition::new("l", "a", "b")
+            .with_color(Some(Color::BLACK))
+            .with_wavelength(Some(324.75))
+            .with_x_offset(0.1)
+            .with_intensity("10");
+        assert_eq!(built.color, Some(Color::BLACK));
+        assert_eq!(built.wavelength, Some(324.75));
+        assert_eq!(built.x_offset, 0.1);
+        assert_eq!(built.intensity, "10");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_transition_width_round_trips_and_is_omitted_when_unset() {
+        let mut levels = helium();
+        let older = serde_json::to_string(&series("he", levels.clone())).unwrap();
+        assert!(!older.contains("width_px"), "{older}");
+        // A document without the key reads as no override and writes back
+        // byte for byte.
+        let back: SeriesConfig = serde_json::from_str(&older).unwrap();
+        assert_eq!(back, series("he", levels.clone()));
+        assert_eq!(serde_json::to_string(&back).unwrap(), older);
+        levels.transitions[0].width_px = Some(2.5);
+        let item = series("he", levels);
+        let json = serde_json::to_value(&item).unwrap();
+        assert_eq!(
+            json["render_type"]["EnergyLevels"]["transitions"][0]["width_px"],
+            2.5
+        );
+        let back: SeriesConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back, item);
     }
 
     #[cfg(feature = "serde")]
@@ -2223,6 +2435,7 @@ mod wavelength_label_tests {
             value: None,
             x_offset: 0.0,
             color: None,
+            width_px: None,
             wavelength,
             wavelength_uncertainty: None,
             intensity: String::new(),
