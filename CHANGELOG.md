@@ -139,6 +139,11 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     that variant's code) instead of `"gpu_validation"`. A radial save fails
     with `FiggyError` (`UnknownExportFormat`, `WriteFailed`), as
     `Renderer::save_blocking` does; `SaveError::Radial` is removed.
+  - Browser: `FiggyBoundedChart` draws its radial chart through a
+    `Renderer` of its own, registered with `register_radial_chart_async`;
+    a chart made by `createOn` has its renderer on the parent's device
+    bundle, which now owns the open frame for both. The JS API does not
+    change.
   - New: `Renderer::try_new_async(gpu, format, pool_bytes)`, the browser's
     constructor that awaits and blocks on no compile (on native it is
     `try_new`), and `Renderer::radial_chart_ids()`.

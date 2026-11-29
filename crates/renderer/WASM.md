@@ -1496,6 +1496,10 @@ counts the radial chart's allocations.
   export or pick of both charts with the loss.
 - **Budget.** One ledger and one budget for both; the parent's renderer owns
   them, and each chart's allocations count against them.
+- **Renderers.** The radial chart draws through a `Renderer` of its own on
+  the parent's device bundle, with its radial chart registered on it
+  (#512). The bundle owns the open frame, so neither chart's frame boundary
+  retires what the other's frame still uses.
 
 ### Documents and labels
 
