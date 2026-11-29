@@ -527,9 +527,10 @@ let png = renderer::encode_png(&image)?;
 
 With hover alone, the lift can be released when the pointer moves to an
 export button. To keep a clicked slice raised, keep
-`interaction.selected = Some(target)`. To keep a shape from the middle of an
-animation, copy the model at the moment you want, and do not reset
-`interaction` or set `hover_progress` to 0 before exporting.
+`interaction.selected = Some(target)`. An export draws the document the
+renderer stores (#512), so to keep a shape from the middle of an animation,
+export at the moment you want, before an `edit_chart` resets `interaction`
+or sets `hover_progress` to 0.
 
 A raster export reuses the frame `prepare` cached when it was prepared for
 the same chart, size and scale. At another size or scale it builds a frame
@@ -1168,9 +1169,9 @@ let png = renderer::encode_png(&image)?;
 ```
 
 호버만 사용하면 내보내기 버튼으로 포인터가 이동할 때 들림이 해제될 수 있다. 클릭해서
-고른 조각을 계속 띄우려면 `interaction.selected = Some(target)`를 유지한다. 애니메이션 중간
-모양까지 남기려면 원하는 시점에 모델을 복사하고, 내보내기 전에 `interaction`을 초기화하거나
-`hover_progress`를 0으로 바꾸지 않는다.
+고른 조각을 계속 띄우려면 `interaction.selected = Some(target)`를 유지한다. 내보내기는
+renderer가 보관한 문서를 그리므로(#512), 애니메이션 중간 모양까지 남기려면 원하는 시점에
+내보내고, 그 전에 `edit_chart`로 `interaction`을 초기화하거나 `hover_progress`를 0으로 바꾸지 않는다.
 
 래스터 내보내기는 같은 차트, 크기, 배율로 준비해 둔 `prepare`의 캐시 프레임을 그대로 쓴다. 크기나
 배율이 다르면 그 내보내기만을 위한 프레임을 만들고 끝나면 버린다. 화면에 그리는 프레임과 그 라벨
