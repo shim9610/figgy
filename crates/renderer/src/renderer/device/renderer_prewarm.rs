@@ -72,8 +72,10 @@ impl Renderer {
     /// Compile and retain the resident Cartesian pipeline groups before first use.
     ///
     /// Covers data/style rendering, contour-label compute, arc scans, fit reduction
-    /// and GPU picking. The separate radial renderer and nonresident matrix/tile
-    /// streaming pipelines are outside this scope. Chart-specific data, views,
+    /// and GPU picking. The radial pipelines are outside this scope: the
+    /// renderer creates them with its first `register_radial_chart` (or
+    /// `register_radial_chart_async`). The nonresident matrix/tile
+    /// streaming pipelines are outside it too. Chart-specific data, views,
     /// styles, atlases and result buffers can still require allocation afterwards.
     ///
     /// The observer in `options` receives a started/finished pair around

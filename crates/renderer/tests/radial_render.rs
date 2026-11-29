@@ -236,7 +236,7 @@ fn radial_budget_validation_and_retirement_are_transactional() {
     assert_eq!(r.gpu_memory_usage().total_bytes(), empty);
 }
 /// Every renderer built from one device bundle charges one ledger and spends
-/// one budget: two Cartesian renderers and a radial renderer report the same
+/// one budget: two Cartesian renderers and one with a radial chart report the same
 /// usage, both column pools included, and a budget set through one bounds a
 /// pool growth in another (#160).
 #[test]
@@ -266,7 +266,7 @@ fn renderers_on_one_device_bundle_share_the_ledger_and_the_budget() {
         "both column pools are charged to the one ledger"
     );
 
-    // One budget: set through the radial renderer, it is the Cartesian
+    // One budget: set through the radial chart's renderer, it is the Cartesian
     // renderers' budget too, and it refuses a pool growth in the second.
     let ceiling = usage.total_bytes();
     assert_eq!(radial.set_memory_budget(Some(ceiling)), None);
@@ -1839,7 +1839,7 @@ fn an_export_background_override_leaves_the_chart_and_its_frame_unchanged() {
     assert_eq!(c, before);
 }
 
-/// A radial renderer built on a Cartesian renderer's device bundle (#313)
+/// A renderer with a radial chart built on a Cartesian renderer's device bundle (#313)
 /// shares its device, ledger and budget; dropping it leaves the Cartesian
 /// renderer working; a lost device fails both.
 #[test]
@@ -1853,7 +1853,7 @@ fn a_radial_renderer_on_a_cartesian_renderers_device_shares_it() {
         64 * 1024,
     )
     .unwrap();
-    // Switch between the charts a few times: each radial renderer charges
+    // Switch between the charts a few times: each radial chart's renderer charges
     // the Cartesian renderer's ledger and its budget is the Cartesian one.
     let alone = cartesian.gpu_memory_usage().total_bytes();
     for round in 0..3 {
@@ -1894,7 +1894,7 @@ fn a_radial_renderer_on_a_cartesian_renderers_device_shares_it() {
         assert_eq!(cartesian.memory_budget(), None);
     }
     // A lost device is reported by both: the loss the Cartesian
-    // renderer's wait observes is the radial renderer's too.
+    // renderer's wait observes is the radial chart's renderer's too.
     let mut radial = harness::RadialHost::with_format(cartesian.renderer_device(), format).unwrap();
     device.destroy();
     assert!(matches!(

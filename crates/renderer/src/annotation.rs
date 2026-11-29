@@ -807,7 +807,7 @@ pub(crate) struct LayerTexture {
     pub bind_group: wgpu::BindGroup,
 }
 
-/// The fullscreen textured pipeline of the radial renderer's annotation
+/// The fullscreen textured pipeline of the radial chart's annotation
 /// layer, created on the first frame that has an annotation to draw.
 pub(crate) struct AnnotationPipeline {
     pub layout: wgpu::BindGroupLayout,

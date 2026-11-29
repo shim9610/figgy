@@ -76,7 +76,7 @@ pub(crate) mod line_step;
 pub mod pick;
 #[cfg(not(feature = "test-internals"))]
 mod pick;
-/// The radial renderer's vector parts, for the renderer's own tests
+/// The radial chart's module, whose vector parts the renderer's own tests read
 /// (`test-internals` only).
 #[cfg(feature = "test-internals")]
 #[doc(hidden)]

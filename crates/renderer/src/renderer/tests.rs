@@ -18175,7 +18175,7 @@ fn the_stacked_fit_reduction_is_created_by_a_fit_only() {
 /// Every pipeline a renderer creates goes through its bundle's pipeline
 /// cache (#478): the prewarm's render, arc, extent and contour label
 /// pipelines, the picking pipelines, every resident typed pick kernel and the
-/// radial renderer's. The streamed pick reductions keep none (rule 8). A
+/// radial chart's. The streamed pick reductions keep none (rule 8). A
 /// backend without `Features::PIPELINE_CACHE` (wgpu implements it on Vulkan
 /// only) has nothing to check.
 #[test]

@@ -57,10 +57,14 @@ Low-level native hosts may still supply `ChartDrawItem` directly. In both paths,
 
 ### Rendering contracts
 
-The overview separates the column-based `Renderer` path from the chart-specific
-radial renderer. The radial renderer's immutable frames do not
-share the `PreparedFrame` or column-pool/streaming contract. The radial chart is
-the DataLess chart: it is defined by its SSOT alone, with no `ColumnSource`,
+The overview image predates 0.19 and still draws the radial chart (with the
+categorical, box plot and radar charts, which the Cartesian `Renderer` now
+draws as series) as separate chart-specific renderers. The radial chart is now
+a chart kind registered on `Renderer` (`register_radial_chart` returns a
+`RadialChartId`, and `radial_chart(id)` reaches it, #512): it shares the
+renderer's frame guard and its device bundle's retirement, while its immutable
+`RadialFrame`s do not share the `PreparedFrame` or column-pool/streaming
+contract. The radial chart is the DataLess chart: it is defined by its SSOT alone, with no `ColumnSource`,
 pool or streaming; its decorations place their parts from the chart into the
 shared sinks, and its slices are picked on the GPU by the draw's own sector
 ray-march from the frame's sector buffer. Inside the column-based
@@ -121,7 +125,8 @@ them all and a batch's host cost does not grow with their count.
 
 The loop shows initial resident upload outside screen updates, conditional CPU
 raster updates and reuse inside them, and chunked data drawing before composition.
-Streaming is a Cartesian `Renderer` contract, not a radial renderer path.
+Streaming is a contract of the Cartesian charts on `Renderer`; the radial chart
+has no streaming path.
 Optional GPU caches and export replay are described below; the export inset
 shows the separate output path. The native host
 owns replayable original data and supplies requested ranges. Browser hosts use
@@ -819,7 +824,7 @@ lines, split connectors and annotation overlay through the same sink
 
 ### 렌더링 계약
 
-전체 구조도는 컬럼 기반 `Renderer` 경로와 원형 차트 전용 렌더러 경로를 구분한다. 원형 렌더러의 불변 프레임은 `PreparedFrame`이나 컬럼 풀·스트리밍 계약을 공유하지 않는다. 원형 차트는 DataLess 차트로, 단일 원본(SSOT)만으로 정의되며 `ColumnSource`·풀·스트리밍이 없다. 장식 요소는 차트에서 부품을 배치해 공통 싱크로 보내고, 조각은 프레임의 조각 버퍼를 읽는 그리기 자체의 조각 광선 추적으로 GPU에서 고른다. 직교 좌표 `Renderer` 안에서는 에너지 준위 시리즈(#203)가 DataLess 시리즈 종류다. 모델이 SSOT 레코드를 배치하고, prepare 단계에서 캔버스 싱크로 CPU 래스터를 만들어 스크래치 캐시에 두며, 데이터 슬롯에서 GPU 데이터 위에 합성한다(셰이더가 겉모양을 계산하는 GPU 시리즈와 다르다). 픽도 같은 배치로 CPU에서 한다. 파인만 시리즈(#234)도 DataLess 시리즈다. 위상은 SSOT에 있고, 위치가 없는 꼭짓점은 래스터할 때 결정적인 자동 배치로 놓는다. 그 위치는 명시적인 `place_feynman_vertices` 호출이나 첫 드래그 때만 SSOT에 기록한다(자동 맞춤과 같은 방식). 호·물결선·코일은 3차 곡선 경로(`Sink::path`)로 모든 싱크에 전달된다. 벡터 출력은 두 DataLess 종류를 앞뒤 GPU 단계 사이에 벡터로 기록한다. 부모 데이터 영역 안에 놓인 서브플롯(인셋)은 다른 모든 패널 다음에 합성한다. 화면 표시와 이미지 출력은 별도 경로이며, 이미지는 요청한 크기로 다시 렌더링한다. 아래 표는 그림의 번호 대신 주제별 계약을 요약한다.
+전체 구조도는 0.19 이전 그림이어서 원형 차트를(이제 직교 좌표 `Renderer`가 시리즈로 그리는 범주형 막대·박스플롯·레이더 차트와 함께) 별도의 전용 차트 렌더러로 그린다. 지금 원형 차트는 `Renderer`에 등록하는 차트 종류다(`register_radial_chart`가 `RadialChartId`를 돌려주고 `radial_chart(id)`로 다룬다, #512). 렌더러의 프레임 가드와 장치 묶음의 자원 회수를 함께 쓰지만, 변경할 수 없는 `RadialFrame`은 `PreparedFrame`이나 컬럼 풀·스트리밍 계약을 공유하지 않는다. 원형 차트는 DataLess 차트로, 단일 원본(SSOT)만으로 정의되며 `ColumnSource`·풀·스트리밍이 없다. 장식 요소는 차트에서 부품을 배치해 공통 싱크로 보내고, 조각은 프레임의 조각 버퍼를 읽는 그리기 자체의 조각 광선 추적으로 GPU에서 고른다. 직교 좌표 `Renderer` 안에서는 에너지 준위 시리즈(#203)가 DataLess 시리즈 종류다. 모델이 SSOT 레코드를 배치하고, prepare 단계에서 캔버스 싱크로 CPU 래스터를 만들어 스크래치 캐시에 두며, 데이터 슬롯에서 GPU 데이터 위에 합성한다(셰이더가 겉모양을 계산하는 GPU 시리즈와 다르다). 픽도 같은 배치로 CPU에서 한다. 파인만 시리즈(#234)도 DataLess 시리즈다. 위상은 SSOT에 있고, 위치가 없는 꼭짓점은 래스터할 때 결정적인 자동 배치로 놓는다. 그 위치는 명시적인 `place_feynman_vertices` 호출이나 첫 드래그 때만 SSOT에 기록한다(자동 맞춤과 같은 방식). 호·물결선·코일은 3차 곡선 경로(`Sink::path`)로 모든 싱크에 전달된다. 벡터 출력은 두 DataLess 종류를 앞뒤 GPU 단계 사이에 벡터로 기록한다. 부모 데이터 영역 안에 놓인 서브플롯(인셋)은 다른 모든 패널 다음에 합성한다. 화면 표시와 이미지 출력은 별도 경로이며, 이미지는 요청한 크기로 다시 렌더링한다. 아래 표는 그림의 번호 대신 주제별 계약을 요약한다.
 
 | 주제 | 데이터 흐름과 소유권 |
 |---|---|
@@ -845,7 +850,7 @@ lines, split connectors and annotation overlay through the same sink
 
 ![컬럼 기반 화면 갱신 루프: 조건부 CPU 래스터화, 상주 GPU 데이터와 청크 스트리밍·합성](https://raw.githubusercontent.com/shim9610/figgy/807327081b97d20964cc96ce543dfb93a27499be/crates/renderer/assets/streaming-architecture-kr.png)
 
-루프 그림은 최초 상주 업로드를 화면 갱신 밖에 두고, 필요한 CPU 래스터 갱신과 재사용, 청크별 데이터 그리기와 합성을 갱신 루프 안에 표시한다. 스트리밍은 직교좌표 `Renderer`의 계약이며 전용 차트 렌더러의 경로가 아니다. 선택적인 GPU 캐시와 원본 재공급은 아래 본문에서, 별도 출력 경로는 내보내기 삽화에서 설명한다. 네이티브 호스트는 재공급할 수 있는 원본을 보관하고 요청된 구간을 전달한다. 브라우저에서는 내용이 바뀌지 않는 TypedArray나 `readRange` 공급자를 사용한다. 웹 래퍼는 실행 순서와 구간 요청을 관리하며, 차트 설정·시리즈 순서·소스 리비전·처리 위치·범위 통계·캐시 사용 여부는 렌더러가 관리한다.
+루프 그림은 최초 상주 업로드를 화면 갱신 밖에 두고, 필요한 CPU 래스터 갱신과 재사용, 청크별 데이터 그리기와 합성을 갱신 루프 안에 표시한다. 스트리밍은 `Renderer`의 직교 좌표 차트에 대한 계약이며 원형 차트에는 스트리밍 경로가 없다. 선택적인 GPU 캐시와 원본 재공급은 아래 본문에서, 별도 출력 경로는 내보내기 삽화에서 설명한다. 네이티브 호스트는 재공급할 수 있는 원본을 보관하고 요청된 구간을 전달한다. 브라우저에서는 내용이 바뀌지 않는 TypedArray나 `readRange` 공급자를 사용한다. 웹 래퍼는 실행 순서와 구간 요청을 관리하며, 차트 설정·시리즈 순서·소스 리비전·처리 위치·범위 통계·캐시 사용 여부는 렌더러가 관리한다.
 
 자동 스트리밍은 연결된 컬럼 전체를 `ColumnPool`에 넣지 않는다. 호스트가 상주로 옮기려면 `resident_admission_for_streamed_columns`로 상태를 바꾸지 않고 가능 여부를 확인한 뒤, `promote_streamed_columns_to_resident`로 한 번에 반영한다. 이 반영이 실패하면 기존 상태가 그대로 남는다. 원본을 제한된 청크로 GPU에 올려 화면 밖 렌더 타깃에 누적한다. 지원되는 차트에서는 설정한 작업 집합 예산과 전체 GPU 예산 안에서 현재 화면에 필요한 원본 행만 GPU 캐시에 남긴다. 두 경로 모두 원본 도형을 그리며 LOD·샘플링·데시메이션을 적용하지 않는다. 한 페이지에서 상주 차트와 스트리밍 차트를 함께 사용할 수 있다.
 
