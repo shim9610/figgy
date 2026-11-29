@@ -18209,7 +18209,16 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
         renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
     }
     // The radial pipelines, through the renderer's own path (#512).
-    renderer.register_radial_chart().unwrap();
+    renderer
+        .register_radial_chart(crate::radial::RadialChart {
+            slices: vec![crate::radial::RadialSlice::new(
+                "A",
+                1.0,
+                crate::Color::BLACK,
+            )],
+            ..Default::default()
+        })
+        .unwrap();
     let captured = session.finish();
     assert!(
         captured.pipelines.len() > 100,

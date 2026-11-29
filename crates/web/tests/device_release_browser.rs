@@ -268,7 +268,13 @@ async fn a_host_supplied_device_is_never_destroyed() {
         .await
         .unwrap();
     // A radial chart's bundle handles go with the renderer (#512).
-    renderer.register_radial_chart_async().await.unwrap();
+    renderer
+        .register_radial_chart_async(RadialChart {
+            slices: vec![RadialSlice::new("A", 1.0, renderer::Color::BLACK)],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     drop(renderer);
     settle().await;
     assert_eq!(destroyed(), 0);

@@ -561,7 +561,7 @@ pub struct Renderer {
     radial_pipelines: Option<crate::radial::RadialPipelines>,
     /// The registered radial charts' caches (#512), by issued id: one per
     /// chart, so several radial charts keep their own.
-    radial_charts: HashMap<ChartId, crate::radial::RadialState>,
+    radial_charts: HashMap<ChartId, radial_chart::RadialEntry>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
     /// `None` keeps native callers in explicit-control mode. This is separate

@@ -83,8 +83,8 @@ macro_rules! family_contract {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             fn fresh(c: &$chart, scale: f32) -> Vec<u8> {
                 let mut r = $renderer::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-                r.radial()
-                    .export_rgba(c, SIZE, renderer::ExportOptions::document(scale))
+                r.radial_with(c)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba
@@ -98,23 +98,23 @@ macro_rules! family_contract {
             {
                 let mut empty = c.clone();
                 empty.annotations.items.clear();
-                let f = r.radial().prepare(&empty, SIZE, 1.).unwrap();
+                let f = r.radial_with(&empty).prepare(SIZE, 1.).unwrap();
                 let before = r
-                    .radial()
-                    .export_rgba(&empty, SIZE, renderer::ExportOptions::document(1.))
+                    .radial_with(&empty)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(1.))
                     .block_on()
                     .unwrap()
                     .rgba;
                 empty.annotations.visible = false;
-                let g = r.radial().prepare(&empty, SIZE, 1.).unwrap();
+                let g = r.radial_with(&empty).prepare(SIZE, 1.).unwrap();
                 assert!(Arc::ptr_eq(&f, &g), "empty layer: hiding rebuilt the frame");
                 assert!(
                     f.shares_annotations_with(&g),
                     "empty layer: hiding redrew the label raster"
                 );
                 let cached = r
-                    .radial()
-                    .export_rgba(&empty, SIZE, renderer::ExportOptions::document(1.))
+                    .radial_with(&empty)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(1.))
                     .block_on()
                     .unwrap()
                     .rgba;
@@ -126,11 +126,11 @@ macro_rules! family_contract {
                 empty.set_title_text("Edited");
                 assert!(!Arc::ptr_eq(
                     &f,
-                    &r.radial().prepare(&empty, SIZE, 1.).unwrap()
+                    &r.radial_with(&empty).prepare(SIZE, 1.).unwrap()
                 ));
                 assert!(
-                    r.radial()
-                        .export_rgba(&empty, SIZE, renderer::ExportOptions::document(1.))
+                    r.radial_with(&empty)
+                        .export_rgba(SIZE, renderer::ExportOptions::document(1.))
                         .block_on()
                         .unwrap()
                         .rgba
@@ -141,14 +141,14 @@ macro_rules! family_contract {
             for scale in [1., 2.] {
                 // The annotation frame rides the frame's anchor space; both
                 // come from the same cache state as a fresh renderer.
-                let f = r.radial().prepare(&c, SIZE, scale).unwrap();
-                let a = r.radial().prepare_annotations(&c, SIZE, scale).unwrap();
+                let f = r.radial_with(&c).prepare(SIZE, scale).unwrap();
+                let a = r.radial_with(&c).prepare_annotations(SIZE, scale).unwrap();
                 assert!(a.render_warnings().is_empty(), "{:?}", a.render_warnings());
                 assert_eq!(a.annotations().entries().count(), c.annotations.items.len());
                 assert_eq!(a.size(), f.size());
                 let before = r
-                    .radial()
-                    .export_rgba(&c, SIZE, renderer::ExportOptions::document(scale))
+                    .radial_with(&c)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
                 assert!(
@@ -185,23 +185,23 @@ macro_rules! family_contract {
                 //    cached export equals a fresh one.
                 let mut edited = c.clone();
                 edit(&mut edited);
-                let g = r.radial().prepare(&edited, SIZE, scale).unwrap();
+                let g = r.radial_with(&edited).prepare(SIZE, scale).unwrap();
                 assert!(
                     Arc::ptr_eq(&f, &g),
                     "scale {scale}: annotation edit rebuilt the frame"
                 );
                 assert!(f.shares_annotations_with(&g));
                 let b = r
-                    .radial()
-                    .prepare_annotations(&edited, SIZE, scale)
+                    .radial_with(&edited)
+                    .prepare_annotations(SIZE, scale)
                     .unwrap();
                 assert!(
                     !b.shares_rasters_with(&a),
                     "edit must re-rasterize the layer"
                 );
                 let after = r
-                    .radial()
-                    .export_rgba(&edited, SIZE, renderer::ExportOptions::document(scale))
+                    .radial_with(&edited)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
                 assert!(
@@ -214,7 +214,7 @@ macro_rules! family_contract {
                 );
                 assert!(Arc::ptr_eq(
                     &g,
-                    &r.radial().prepare(&edited, SIZE, scale).unwrap()
+                    &r.radial_with(&edited).prepare(SIZE, scale).unwrap()
                 ));
 
                 // 2) `visible = false`: same frame, same rasters, nothing
@@ -223,17 +223,17 @@ macro_rules! family_contract {
                 hidden.annotations.visible = false;
                 assert!(Arc::ptr_eq(
                     &f,
-                    &r.radial().prepare(&hidden, SIZE, scale).unwrap()
+                    &r.radial_with(&hidden).prepare(SIZE, scale).unwrap()
                 ));
                 let h = r
-                    .radial()
-                    .prepare_annotations(&hidden, SIZE, scale)
+                    .radial_with(&hidden)
+                    .prepare_annotations(SIZE, scale)
                     .unwrap();
                 assert!(h.shares_rasters_with(&b), "a visible toggle re-rasterized");
                 assert!(!h.draws_overlay());
                 let hidden_pixels = r
-                    .radial()
-                    .export_rgba(&hidden, SIZE, renderer::ExportOptions::document(scale))
+                    .radial_with(&hidden)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
                 let mut bare = edited.clone();
@@ -248,14 +248,14 @@ macro_rules! family_contract {
                 //    without rebuilding the frame or the label raster.
                 let mut selected = edited.clone();
                 selected.decorations.selected = Some(DecorationId::Annotation(0));
-                let s = r.radial().prepare(&selected, SIZE, scale).unwrap();
+                let s = r.radial_with(&selected).prepare(SIZE, scale).unwrap();
                 assert!(
                     Arc::ptr_eq(&f, &s),
                     "scale {scale}: selection rebuilt the frame"
                 );
                 let selected_pixels = r
-                    .radial()
-                    .export_rgba(&selected, SIZE, renderer::ExportOptions::document(scale))
+                    .radial_with(&selected)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
                 assert!(selected_pixels.rgba != after.rgba, "selection box missing");
@@ -279,8 +279,8 @@ macro_rules! family_contract {
                 ));
                 assert_eq!(dragged, untouched);
                 let d = r
-                    .radial()
-                    .prepare_annotations(&dragged, SIZE, scale)
+                    .radial_with(&dragged)
+                    .prepare_annotations(SIZE, scale)
                     .unwrap();
                 let moved = d
                     .annotations()
@@ -297,17 +297,13 @@ macro_rules! family_contract {
                         serde_json::from_str(&serde_json::to_string(&dragged).unwrap()).unwrap();
                     assert_eq!(restored, dragged);
                     assert!(
-                        r.radial()
-                            .export_rgba(&restored, SIZE, renderer::ExportOptions::document(scale))
+                        r.radial_with(&restored)
+                            .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                             .block_on()
                             .unwrap()
                             .rgba
-                            == r.radial()
-                                .export_rgba(
-                                    &dragged,
-                                    SIZE,
-                                    renderer::ExportOptions::document(scale)
-                                )
+                            == r.radial_with(&dragged)
+                                .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                                 .block_on()
                                 .unwrap()
                                 .rgba
@@ -318,7 +314,7 @@ macro_rules! family_contract {
                 retitled.set_title_text("Edited");
                 assert!(!Arc::ptr_eq(
                     &f,
-                    &r.radial().prepare(&retitled, SIZE, scale).unwrap()
+                    &r.radial_with(&retitled).prepare(SIZE, scale).unwrap()
                 ));
                 c.decorations = Default::default();
                 r.end_gpu_frame();
@@ -391,8 +387,8 @@ macro_rules! family_routing {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             fn fresh(c: &$chart, scale: f32) -> Vec<u8> {
                 let mut r = $renderer::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-                r.radial()
-                    .export_rgba(c, SIZE, renderer::ExportOptions::document(scale))
+                r.radial_with(c)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba
@@ -406,15 +402,15 @@ macro_rules! family_routing {
             {
                 let mut empty: $chart = $build;
                 empty.annotations.items.clear();
-                let f = r.radial().prepare(&empty, SIZE, 1.).unwrap();
+                let f = r.radial_with(&empty).prepare(SIZE, 1.).unwrap();
                 let before = r
-                    .radial()
-                    .export_rgba(&empty, SIZE, renderer::ExportOptions::document(1.))
+                    .radial_with(&empty)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(1.))
                     .block_on()
                     .unwrap()
                     .rgba;
                 empty.active_layer = LayerRef::Annotations;
-                let g = r.radial().prepare(&empty, SIZE, 1.).unwrap();
+                let g = r.radial_with(&empty).prepare(SIZE, 1.).unwrap();
                 assert!(
                     Arc::ptr_eq(&f, &g),
                     "empty layer: the switch rebuilt the frame"
@@ -424,8 +420,8 @@ macro_rules! family_routing {
                     "empty layer: the switch redrew the label raster"
                 );
                 let cached = r
-                    .radial()
-                    .export_rgba(&empty, SIZE, renderer::ExportOptions::document(1.))
+                    .radial_with(&empty)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(1.))
                     .block_on()
                     .unwrap()
                     .rgba;
@@ -440,8 +436,8 @@ macro_rules! family_routing {
             for scale in [1., 2.] {
                 let mut c: $chart = $build;
                 assert_eq!(c.active_layer(), LayerRef::Base);
-                let f = r.radial().prepare(&c, SIZE, scale).unwrap();
-                let a = r.radial().prepare_annotations(&c, SIZE, scale).unwrap();
+                let f = r.radial_with(&c).prepare(SIZE, scale).unwrap();
+                let a = r.radial_with(&c).prepare_annotations(SIZE, scale).unwrap();
                 // The decorations answer for the chart the frame was prepared
                 // from, while `c` is edited below.
                 let shown = c.clone();
@@ -476,8 +472,8 @@ macro_rules! family_routing {
                 // exports the bytes of a fresh renderer; the decoration
                 // selection is cleared, the data selection kept.
                 let before = r
-                    .radial()
-                    .export_rgba(&c, SIZE, renderer::ExportOptions::document(scale))
+                    .radial_with(&c)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba;
@@ -493,23 +489,27 @@ macro_rules! family_routing {
                 let mut plain = c.clone();
                 plain.active_layer = LayerRef::Base;
                 assert!(Arc::ptr_eq(
-                    &r.radial().prepare(&plain, SIZE, scale).unwrap(),
-                    &r.radial().prepare(&c, SIZE, scale).unwrap()
+                    &r.radial_with(&plain).prepare(SIZE, scale).unwrap(),
+                    &r.radial_with(&c).prepare(SIZE, scale).unwrap()
                 ));
-                let switched = r.radial().prepare_annotations(&c, SIZE, scale).unwrap();
-                assert!(switched.shares_rasters_with(
-                    &r.radial().prepare_annotations(&plain, SIZE, scale).unwrap()
-                ));
+                let switched = r.radial_with(&c).prepare_annotations(SIZE, scale).unwrap();
+                assert!(
+                    switched.shares_rasters_with(
+                        &r.radial_with(&plain)
+                            .prepare_annotations(SIZE, scale)
+                            .unwrap()
+                    )
+                );
                 let entered = r
-                    .radial()
-                    .export_rgba(&c, SIZE, renderer::ExportOptions::document(scale))
+                    .radial_with(&c)
+                    .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba;
                 assert!(
                     entered
-                        == r.radial()
-                            .export_rgba(&plain, SIZE, renderer::ExportOptions::document(scale))
+                        == r.radial_with(&plain)
+                            .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                             .block_on()
                             .unwrap()
                             .rgba
@@ -520,7 +520,7 @@ macro_rules! family_routing {
                 );
                 assert!(before.len() == entered.len());
                 // The frame with the data selection, which the rest reuses.
-                let g = r.radial().prepare(&c, SIZE, scale).unwrap();
+                let g = r.radial_with(&c).prepare(SIZE, scale).unwrap();
 
                 // `Annotations`: every item answers on top (the topmost one
                 // under its centre must contain it), decorations below.
@@ -545,8 +545,8 @@ macro_rules! family_routing {
                 let mut hidden = c.clone();
                 hidden.annotations.visible = false;
                 let h = r
-                    .radial()
-                    .prepare_annotations(&hidden, SIZE, scale)
+                    .radial_with(&hidden)
+                    .prepare_annotations(SIZE, scale)
                     .unwrap();
                 for (_, p) in &items {
                     assert!(!matches!(
@@ -577,11 +577,11 @@ macro_rules! family_routing {
                 assert_eq!(anchor_kinds(&dragged.annotations), kinds);
                 assert!(Arc::ptr_eq(
                     &g,
-                    &r.radial().prepare(&dragged, SIZE, scale).unwrap()
+                    &r.radial_with(&dragged).prepare(SIZE, scale).unwrap()
                 ));
                 assert!(
-                    r.radial()
-                        .export_rgba(&dragged, SIZE, renderer::ExportOptions::document(scale))
+                    r.radial_with(&dragged)
+                        .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap()
                         .rgba
@@ -601,11 +601,11 @@ macro_rules! family_routing {
                 assert!(data_selected(&dragged));
                 assert!(Arc::ptr_eq(
                     &g,
-                    &r.radial().prepare(&dragged, SIZE, scale).unwrap()
+                    &r.radial_with(&dragged).prepare(SIZE, scale).unwrap()
                 ));
                 assert!(
-                    r.radial()
-                        .export_rgba(&dragged, SIZE, renderer::ExportOptions::document(scale))
+                    r.radial_with(&dragged)
+                        .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap()
                         .rgba
@@ -644,11 +644,11 @@ fn radial_data_anchors_are_warnings() {
     };
     c.format_labels();
     let plain = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.))
         .block_on()
         .unwrap();
-    let f = r.radial().prepare(&c, SIZE, 1.).unwrap();
+    let f = r.radial_with(&c).prepare(SIZE, 1.).unwrap();
     c.annotations.items = vec![
         boxed_text(Anchor::Data { x: 1., y: 1. }),
         span(AnnotationAxis::X, 0., 1.),
@@ -660,7 +660,7 @@ fn radial_data_anchors_are_warnings() {
         }),
         boxed_text(Anchor::Ratio { x: 0.02, y: 0.02 }),
     ];
-    let a = r.radial().prepare_annotations(&c, SIZE, 1.).unwrap();
+    let a = r.radial_with(&c).prepare_annotations(SIZE, 1.).unwrap();
     assert_eq!(
         a.render_warnings(),
         &[
@@ -680,10 +680,13 @@ fn radial_data_anchors_are_warnings() {
     );
     assert_eq!(a.annotations().entries().count(), 1);
     assert!(a.draws_overlay());
-    assert!(Arc::ptr_eq(&f, &r.radial().prepare(&c, SIZE, 1.).unwrap()));
+    assert!(Arc::ptr_eq(
+        &f,
+        &r.radial_with(&c).prepare(SIZE, 1.).unwrap()
+    ));
     let with = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.))
         .block_on()
         .unwrap();
     assert!(with.rgba != plain.rgba);
@@ -766,18 +769,18 @@ fn annotation_hit_regions_follow_the_drawn_items() {
         c.annotations.items = vec![item];
         for scale in [1., 2.] {
             let with = r
-                .radial()
-                .export_rgba(&c, SIZE, renderer::ExportOptions::document(scale))
+                .radial_with(&c)
+                .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
             c.annotations.visible = false;
             let without = r
-                .radial()
-                .export_rgba(&c, SIZE, renderer::ExportOptions::document(scale))
+                .radial_with(&c)
+                .export_rgba(SIZE, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
             c.annotations.visible = true;
-            let a = r.radial().prepare_annotations(&c, SIZE, scale).unwrap();
+            let a = r.radial_with(&c).prepare_annotations(SIZE, scale).unwrap();
             let map = a.annotations();
             let (id, _) = map
                 .entries()

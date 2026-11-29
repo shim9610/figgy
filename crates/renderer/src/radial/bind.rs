@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl RadialState {
+impl RadialCache {
     /// The physical size of `chart`'s frame at logical `size` and `scale`,
     /// after the checks every frame passes: a valid chart whose shown
     /// labels have text, a canvas of at least 160x160 at a scale of at least 0.5,

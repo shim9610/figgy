@@ -562,14 +562,12 @@ fn a_radial_chart_waits_for_a_frame_open_on_the_bundle() {
         ],
         ..Default::default()
     };
-    drop(radial.radial().prepare(&pie, (200, 200), 1.0).unwrap());
+    drop(radial.radial_with(&pie).prepare((200, 200), 1.0).unwrap());
     radial.radial().clear_cache().unwrap();
     radial.end_gpu_frame();
-    let usage = radial.radial().export_png_blocking(
-        &pie,
-        (200, 200),
-        renderer::ExportOptions::document(1.0),
-    );
+    let usage = radial
+        .radial_with(&pie)
+        .export_png_blocking((200, 200), renderer::ExportOptions::document(1.0));
     usage.unwrap();
     assert!(
         settled_retired(&frame) > held,

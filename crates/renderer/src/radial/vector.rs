@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl RadialState {
+impl RadialCache {
     /// The vector export of `chart` at logical `size` and `scale` into
     /// `out` (#48): the frame's sectors and background as one image, from a
     /// frame laid out without labels and built uncached; then the title, the
@@ -171,7 +171,7 @@ impl RadialState {
     }
 }
 
-impl RadialState {
+impl RadialCache {
     /// Export the chart as an SVG document at logical `size` and
     /// `options.scale`, with the same checks as [`Self::prepare`]: the slices
     /// and background (`options.clear`) as one image at `scale ×`

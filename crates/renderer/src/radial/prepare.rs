@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl RadialState {
+impl RadialCache {
     /// The annotation layer of `chart` for the frame [`Self::prepare`]
     /// returns for the same arguments: its texture and its hit map, cached
     /// like the frame. Draw it over the frame (the frame, then
@@ -81,7 +81,7 @@ impl RadialState {
     }
 }
 
-impl RadialState {
+impl RadialCache {
     /// `size` is logical pixels. `scale` (at least 0.5) increases actual geometry AND
     /// glyph resolution without changing the layout. Invalid edits do not evict
     /// the last valid snapshot. All chart/model fields participate in reuse.

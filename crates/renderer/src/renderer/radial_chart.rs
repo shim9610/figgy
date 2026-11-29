@@ -4,17 +4,20 @@
 //! radial calls a [`RadialChartId`], so neither can be given the other's id:
 //! the types keep them apart.
 //!
-//! The radial chart is DataLess: the host keeps its document
-//! ([`RadialChart`]) and lends it to every call that reads it, as before.
-//! What the renderer keeps per chart is its caches (the frame, the label
-//! raster and the annotation layer), so several radial charts on one
-//! renderer each keep their own. The radial pipelines are the renderer's,
-//! created with its first radial chart and again when its target format
-//! changes.
+//! The radial chart is DataLess. The renderer owns its document
+//! ([`RadialChart`]), as it owns a registered Cartesian chart's config: the
+//! document is registered with the chart, read by every call that draws or
+//! exports it ([`RadialChartRef::chart`]), and replaced or edited through the
+//! handle ([`RadialChartMut::set_chart`], [`RadialChartMut::edit_chart`]),
+//! validated before the document changes. Next to it the renderer keeps the
+//! chart's caches (the frame, the label raster and the annotation layer),
+//! so several radial charts on one renderer each keep their own. The radial
+//! pipelines are the renderer's, created with its first radial chart and
+//! again when its target format changes.
 
 use super::*;
 use crate::radial::{
-    RadialChart, RadialExportBackground, RadialFrame, RadialPipelines, RadialState,
+    RadialCache, RadialChart, RadialError, RadialExportBackground, RadialFrame, RadialPipelines,
 };
 
 /// A registered radial chart (#512). Issued by
@@ -23,10 +26,18 @@ use crate::radial::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RadialChartId(pub(crate) ChartId);
 
+/// One registered radial chart (#512): its document, the single source of
+/// truth, and the caches built from it.
+pub(super) struct RadialEntry {
+    chart: RadialChart,
+    cache: RadialCache,
+}
+
 /// The calls of one radial chart (#512), from [`Renderer::radial_chart`]:
-/// prepare, export and the cache. Each takes the chart's document, which the
-/// host keeps. The frames it returns pick, hit-test and drag decorations on
-/// their own ([`RadialFrame`]).
+/// its document's edits, prepare, export and the cache. Every call reads the
+/// document the renderer stores for the chart. The frames it returns pick,
+/// hit-test and drag decorations on their own ([`RadialFrame`]); a drag
+/// edits the document through [`Self::edit_chart`].
 ///
 /// The radial chart guide follows; the radial types it names are exported
 /// at the crate root.
@@ -38,11 +49,11 @@ pub struct RadialChartMut<'r> {
 }
 
 /// The read-only calls of one radial chart (#512), from
-/// [`Renderer::radial_chart_ref`].
+/// [`Renderer::radial_chart_ref`]: its document and its cached frame.
 #[derive(Clone, Copy)]
 pub struct RadialChartRef<'r> {
     id: ChartId,
-    state: &'r RadialState,
+    entry: &'r RadialEntry,
 }
 
 impl std::fmt::Debug for RadialChartMut<'_> {
@@ -61,9 +72,21 @@ impl std::fmt::Debug for RadialChartRef<'_> {
     }
 }
 
+/// The document rules a radial chart is held to before the renderer stores
+/// it ([`RadialChart::validate`]): values, options and the split. The layout
+/// at a size and scale (the labels fitting the canvas) is checked by each
+/// prepare and export.
+fn validated(chart: &RadialChart) -> Result<()> {
+    chart
+        .validate()
+        .map_err(|error| FiggyError::Radial(RadialError::Invalid(error.into_kind())))
+}
+
 impl Renderer {
-    /// Registers a radial chart (#512) and returns its id. Nothing is drawn
-    /// until [`RadialChartMut::prepare`]. The first radial chart creates the
+    /// Registers radial chart `chart` (#512) and returns its id: the
+    /// renderer stores the document, validated first
+    /// ([`RadialChart::validate`]). Nothing is drawn until
+    /// [`RadialChartMut::prepare`]. The first radial chart creates the
     /// renderer's radial pipelines, synchronously; in the browser use
     /// [`Self::register_radial_chart_async`], which compiles them through
     /// WebGPU's asynchronous compiler first.
@@ -71,8 +94,8 @@ impl Renderer {
     /// A radial chart draws into RGBA8 or BGRA8 targets, linear or sRGB: on
     /// another target format this is
     /// `FiggyError::Radial(RadialError::Invalid(RuleKind::RadialTargetFormat))`.
-    pub fn register_radial_chart(&mut self) -> Result<RadialChartId> {
-        let result = self.register_radial_chart_unreported();
+    pub fn register_radial_chart(&mut self, chart: RadialChart) -> Result<RadialChartId> {
+        let result = self.register_radial_chart_unreported(chart);
         self.reported(result)
     }
 
@@ -80,18 +103,23 @@ impl Renderer {
     /// through the browser's asynchronous compile path (#512), as the
     /// renderer's other browser pipelines are. On native it is
     /// [`Self::register_radial_chart`].
-    pub async fn register_radial_chart_async(&mut self) -> Result<RadialChartId> {
+    pub async fn register_radial_chart_async(
+        &mut self,
+        chart: RadialChart,
+    ) -> Result<RadialChartId> {
         #[cfg(target_arch = "wasm32")]
         if self.radial_pipelines_stale() {
             self.health.check()?;
+            validated(&chart)?;
             RadialPipelines::compile_async(&self.device, self.surface_format).await?;
         }
-        self.register_radial_chart()
+        self.register_radial_chart(chart)
     }
 
-    fn register_radial_chart_unreported(&mut self) -> Result<RadialChartId> {
+    fn register_radial_chart_unreported(&mut self, chart: RadialChart) -> Result<RadialChartId> {
         // A lost device refuses here (#469), as every later call would.
         self.health.check()?;
+        validated(&chart)?;
         self.ensure_radial_pipelines()?;
         let id_value = self
             .next_chart_id
@@ -102,7 +130,7 @@ impl Renderer {
         let pipelines = self.radial_pipelines.as_ref().ok_or(FiggyError::internal(
             "the radial pipelines were just created",
         ))?;
-        let state = RadialState::new(self.renderer_device(), pipelines);
+        let cache = RadialCache::new(self.renderer_device(), pipelines);
         let id = ChartId {
             renderer_identity: self.renderer_identity,
             sequence: id_value,
@@ -113,7 +141,7 @@ impl Renderer {
                 resource: "radial chart",
                 reason: error.to_string(),
             })?;
-        self.radial_charts.insert(id, state);
+        self.radial_charts.insert(id, RadialEntry { chart, cache });
         self.next_chart_id = id_value;
         Ok(RadialChartId(id))
     }
@@ -131,11 +159,11 @@ impl Renderer {
 
     /// The read-only calls of radial chart `id`.
     pub fn radial_chart_ref(&self, id: RadialChartId) -> Result<RadialChartRef<'_>> {
-        let state = self
+        let entry = self
             .radial_charts
             .get(&id.0)
             .ok_or(FiggyError::UnknownChart { id: id.0 })?;
-        Ok(RadialChartRef { id: id.0, state })
+        Ok(RadialChartRef { id: id.0, entry })
     }
 
     /// The registered radial charts' ids, in no particular order.
@@ -173,10 +201,17 @@ impl<'r> RadialChartRef<'r> {
         RadialChartId(self.id)
     }
 
+    /// The chart's document, as the renderer stores it: what every draw and
+    /// export of the chart reads, and what a host saves.
+    pub fn chart(&self) -> &'r RadialChart {
+        &self.entry.chart
+    }
+
     /// The frame the chart's last [`RadialChartMut::prepare`] cached, if
-    /// any: the one a prepare with the same arguments returns again.
+    /// any: the one a prepare with the same arguments returns again while
+    /// the document is unchanged.
     pub fn cached_frame(&self) -> Option<Arc<RadialFrame>> {
-        self.state.cached_frame()
+        self.entry.cache.cached_frame()
     }
 }
 
@@ -186,8 +221,54 @@ impl RadialChartMut<'_> {
         RadialChartId(self.id)
     }
 
-    /// The chart's caches, on the renderer's current radial pipelines.
-    fn state(&mut self) -> Result<&mut RadialState> {
+    /// The chart's document, as the renderer stores it.
+    pub fn chart(&self) -> Result<&RadialChart> {
+        self.renderer
+            .radial_charts
+            .get(&self.id)
+            .map(|entry| &entry.chart)
+            .ok_or(FiggyError::UnknownChart { id: self.id })
+    }
+
+    /// Replaces the document. It is validated first
+    /// ([`RadialChart::validate`]); a refused document changes nothing. The
+    /// next prepare or export draws the new document: the cached frame and
+    /// label raster are reused only for what the edit left unchanged (a
+    /// hover reuses the labels, #313).
+    pub fn set_chart(&mut self, chart: RadialChart) -> Result<()> {
+        let result = validated(&chart).and_then(|()| {
+            self.entry()?.chart = chart;
+            Ok(())
+        });
+        self.renderer.reported(result)
+    }
+
+    /// Edits the document through `edit`, as
+    /// [`crate::MonotonicChart::edit_config`] does: `edit` works on a copy,
+    /// which replaces the document once it validates; a refused edit
+    /// changes nothing. A decoration drag or resize on a frame, an
+    /// annotation edit and a label regeneration go through it, for example
+    /// `chart.edit_chart(|c| frame.drag_decoration(c, hit, dx, dy))`.
+    pub fn edit_chart<R>(&mut self, edit: impl FnOnce(&mut RadialChart) -> R) -> Result<R> {
+        let result = self.chart().cloned().and_then(|mut chart| {
+            let value = edit(&mut chart);
+            validated(&chart)?;
+            self.entry()?.chart = chart;
+            Ok(value)
+        });
+        self.renderer.reported(result)
+    }
+
+    fn entry(&mut self) -> Result<&mut RadialEntry> {
+        self.renderer
+            .radial_charts
+            .get_mut(&self.id)
+            .ok_or(FiggyError::UnknownChart { id: self.id })
+    }
+
+    /// The chart's document and caches, the caches on the renderer's
+    /// current radial pipelines.
+    fn state(&mut self) -> Result<(&RadialChart, &mut RadialCache)> {
         self.renderer.health.check()?;
         self.renderer.ensure_radial_pipelines()?;
         let renderer = &mut *self.renderer;
@@ -197,48 +278,45 @@ impl RadialChartMut<'_> {
             .ok_or(FiggyError::internal(
                 "the radial pipelines were just ensured",
             ))?;
-        let state = renderer
+        let entry = renderer
             .radial_charts
             .get_mut(&self.id)
             .ok_or(FiggyError::UnknownChart { id: self.id })?;
-        state.use_pipelines(pipelines);
-        Ok(state)
+        entry.cache.use_pipelines(pipelines);
+        Ok((&entry.chart, &mut entry.cache))
     }
 
     /// The frame step every prepare takes first (#494, #512): outside a
     /// frame open on the bundle it retires what earlier frames left.
-    fn begin_prepare(&mut self) -> Result<&mut RadialState> {
+    fn begin_prepare(&mut self) -> Result<(&RadialChart, &mut RadialCache)> {
         self.renderer.frame_prepare();
         self.state()
     }
 
-    /// Remove the chart. Its caches retire at the renderer's next boundary;
-    /// frames the host still holds stay valid.
+    /// Remove the chart with its document. Its caches retire at the
+    /// renderer's next boundary; frames the host still holds stay valid.
     pub fn remove(self) -> Result<()> {
         self.renderer.radial_charts.remove(&self.id);
         Ok(())
     }
 
-    /// `size` is logical pixels. `scale` (at least 0.5) increases actual
-    /// geometry AND glyph resolution without changing the layout. Invalid
-    /// edits do not evict the last valid snapshot. All chart/model fields
-    /// participate in reuse. Each logical dimension must be at least 160;
-    /// physical output must fit the device texture limit. Model edits need
-    /// no manual cache invalidation.
+    /// The chart at logical `size` and `scale`: `scale` (at least 0.5)
+    /// increases actual geometry AND glyph resolution without changing the
+    /// layout. A document whose layout does not fit is refused and the
+    /// last valid snapshot stays cached. All document fields participate in
+    /// reuse. Each logical dimension must be at least 160; physical output
+    /// must fit the device texture limit. Document edits need no manual
+    /// cache invalidation.
     ///
     /// The frame owns an immutable GPU snapshot: draw it with
     /// [`RadialFrame::draw`] into a single-sample target of the renderer's
-    /// format. Like every `prepare*`, outside a frame guard
-    /// ([`Renderer::begin_frame`]) it first retires what earlier frames
-    /// left; inside one it retires nothing.
-    pub fn prepare(
-        &mut self,
-        chart: &RadialChart,
-        size: (u32, u32),
-        scale: f32,
-    ) -> Result<Arc<RadialFrame>> {
-        let result = self.begin_prepare()?.prepare(chart, size, scale);
-        Ok(result?)
+    /// format. Its decoration calls take the document it was prepared from
+    /// ([`RadialChartRef::chart`]). Like every `prepare*`, outside a frame
+    /// guard ([`Renderer::begin_frame`]) it first retires what earlier
+    /// frames left; inside one it retires nothing.
+    pub fn prepare(&mut self, size: (u32, u32), scale: f32) -> Result<Arc<RadialFrame>> {
+        let (chart, cache) = self.begin_prepare()?;
+        Ok(cache.prepare(chart, size, scale)?)
     }
 
     /// [`Self::prepare`] with `guides`, the snap guides of the decoration
@@ -250,32 +328,26 @@ impl RadialChartMut<'_> {
     /// draw them (they prepare without guides).
     pub fn prepare_with_guides(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
         guides: crate::layout::SnapGuides,
     ) -> Result<Arc<RadialFrame>> {
-        let result = self
-            .begin_prepare()?
-            .prepare_with_guides(chart, size, scale, guides);
-        Ok(result?)
+        let (chart, cache) = self.begin_prepare()?;
+        Ok(cache.prepare_with_guides(chart, size, scale, guides)?)
     }
 
-    /// The annotation layer of `chart` for the frame [`Self::prepare`]
+    /// The annotation layer of the chart for the frame [`Self::prepare`]
     /// returns for the same arguments: its texture and its hit map, cached
     /// like the frame. Draw it over the frame (the frame, then
     /// `draw_overlay`). The radial chart has no value axes, so it draws no
     /// span: every item is drawn above the slices.
     pub fn prepare_annotations(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
     ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
-        let result = self
-            .begin_prepare()?
-            .prepare_annotations(chart, size, scale);
-        Ok(result?)
+        let (chart, cache) = self.begin_prepare()?;
+        Ok(cache.prepare_annotations(chart, size, scale)?)
     }
 
     /// [`Self::prepare_annotations`] with `guides`, the snap guides of the
@@ -285,55 +357,51 @@ impl RadialChartMut<'_> {
     /// Exports never draw them: they prepare without guides.
     pub fn prepare_annotations_with_guides(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
         guides: crate::layout::SnapGuides,
     ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
-        let result = self
-            .begin_prepare()?
-            .prepare_annotations_with_guides(chart, size, scale, guides);
-        Ok(result?)
+        let (chart, cache) = self.begin_prepare()?;
+        Ok(cache.prepare_annotations_with_guides(chart, size, scale, guides)?)
     }
 
     /// Drop the chart's cached frame and annotation layer. Frames the host
     /// holds stay valid; the dropped resources retire at the renderer's
     /// next boundary.
     pub fn clear_cache(&mut self) -> Result<()> {
-        self.state()?.clear_cache();
+        self.state()?.1.clear_cache();
         Ok(())
     }
 
-    /// Render `chart` at logical `size` and `options.scale`, over
+    /// Render the chart at logical `size` and `options.scale`, over
     /// `options.clear`, and read it back as straight-alpha RGBA8 (#160).
-    /// Available on native and WASM; includes the model's current
+    /// Available on native and WASM; includes the document's current
     /// hover/selection. A radial chart has one panel, so `options.scope`
     /// does not change the image. [`Self::export_png`] encodes it. The
     /// export's own boundary retires nothing while a frame is open on the
     /// bundle (#512).
     pub async fn export_rgba(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
-        Ok(self.state()?.export_rgba(chart, size, options).await?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_rgba(chart, size, options).await?)
     }
 
     /// [`Self::export_rgba`] over `background` instead of the chart's own
     /// (#313): transparent, or another colour. The override is the
-    /// export's alone: the chart is read, never edited, and the frame
-    /// [`Self::prepare`] returns for it keeps drawing the chart's
-    /// background (the export binds its own copy of the frame's globals).
+    /// export's alone: the document is read, never edited, and the frame
+    /// [`Self::prepare`] returns keeps drawing the chart's background (the
+    /// export binds its own copy of the frame's globals).
     pub async fn export_rgba_with_background(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         background: RadialExportBackground,
     ) -> Result<RasterImage> {
-        Ok(self
-            .state()?
+        let (chart, cache) = self.state()?;
+        Ok(cache
             .export_rgba_with_background(chart, size, options, background)
             .await?)
     }
@@ -343,11 +411,11 @@ impl RadialChartMut<'_> {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_rgba_blocking(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
-        Ok(self.state()?.export_rgba_blocking(chart, size, options)?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_rgba_blocking(chart, size, options)?)
     }
 
     /// [`Self::export_rgba_with_background`], polling the device on this
@@ -355,37 +423,34 @@ impl RadialChartMut<'_> {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_rgba_with_background_blocking(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         background: RadialExportBackground,
     ) -> Result<RasterImage> {
-        Ok(self
-            .state()?
-            .export_rgba_with_background_blocking(chart, size, options, background)?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_rgba_with_background_blocking(chart, size, options, background)?)
     }
 
     /// [`Self::export_rgba`], encoded as PNG bytes in memory.
     pub async fn export_png(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<Vec<u8>> {
-        Ok(self.state()?.export_png(chart, size, options).await?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_png(chart, size, options).await?)
     }
 
     /// [`Self::export_rgba_with_background`], encoded as PNG bytes in
     /// memory.
     pub async fn export_png_with_background(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         background: RadialExportBackground,
     ) -> Result<Vec<u8>> {
-        Ok(self
-            .state()?
+        let (chart, cache) = self.state()?;
+        Ok(cache
             .export_png_with_background(chart, size, options, background)
             .await?)
     }
@@ -394,55 +459,55 @@ impl RadialChartMut<'_> {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_png_blocking(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<Vec<u8>> {
-        Ok(self.state()?.export_png_blocking(chart, size, options)?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_png_blocking(chart, size, options)?)
     }
 
-    /// `chart` at logical `size` as an SVG document: the slices as one image
-    /// at `options.scale`, the title, labels, leader lines and annotations
-    /// as text and paths.
+    /// The chart at logical `size` as an SVG document: the slices as one
+    /// image at `options.scale`, the title, labels, leader lines and
+    /// annotations as text and paths.
     pub async fn export_svg(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<String> {
-        Ok(self.state()?.export_svg(chart, size, options).await?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_svg(chart, size, options).await?)
     }
 
-    /// `chart` at logical `size` as a one-page PDF, laid out as
+    /// The chart at logical `size` as a one-page PDF, laid out as
     /// [`Self::export_svg`].
     pub async fn export_pdf(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<Vec<u8>> {
-        Ok(self.state()?.export_pdf(chart, size, options).await?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_pdf(chart, size, options).await?)
     }
 
     /// [`Self::export_svg`], polling the device on this thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_svg_blocking(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<String> {
-        Ok(self.state()?.export_svg_blocking(chart, size, options)?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_svg_blocking(chart, size, options)?)
     }
 
     /// [`Self::export_pdf`], polling the device on this thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_pdf_blocking(
         &mut self,
-        chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<Vec<u8>> {
-        Ok(self.state()?.export_pdf_blocking(chart, size, options)?)
+        let (chart, cache) = self.state()?;
+        Ok(cache.export_pdf_blocking(chart, size, options)?)
     }
 }

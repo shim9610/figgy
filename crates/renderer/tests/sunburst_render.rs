@@ -190,8 +190,8 @@ fn each_node_is_its_colour_on_its_ring_over_its_span() {
     let c = chart();
     for scale in [1.0f32, 2.0] {
         let img = r
-            .radial()
-            .export_rgba(&c, SIZE, renderer::ExportOptions::document(scale))
+            .radial_with(&c)
+            .export_rgba(SIZE, renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
         save(&format!("sunburst-{scale}x"), &img);
@@ -260,8 +260,8 @@ fn a_donut_sunburst_keeps_its_hole() {
     let mut c = chart();
     c.kind = RadialKind::Donut { inner_radius: 0.4 };
     let img = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
     save("sunburst-donut", &img);
@@ -290,12 +290,12 @@ fn the_pick_answers_the_ring_and_the_position() {
     let mut r = renderer();
     let c = chart();
     let img = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
     let (center, radius) = circle(&c, &img, 1.0);
-    let frame = r.radial().prepare(&c, SIZE, 1.0).unwrap();
+    let frame = r.radial_with(&c).prepare(SIZE, 1.0).unwrap();
     let pick = |p: (f32, f32)| {
         let gpu = frame
             .pick([p.0, p.1])
@@ -352,19 +352,19 @@ fn step_selection_walks_the_rings_outward_and_emphasizes_one_node() {
     c.style.outline.width = 3.0;
     c.style.hover_brightness = 0.3;
     let rest = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    let frame = r.radial().prepare(&c, SIZE, 1.0).unwrap();
+    let frame = r.radial_with(&c).prepare(SIZE, 1.0).unwrap();
     let expected: Vec<RadialTarget> = nodes().iter().map(|n| n.target).collect();
     for want in expected.iter().chain(&expected[..1]) {
         c.step_selection(false);
         let target = c.interaction.selected.unwrap();
         assert_eq!(target, *want);
         let image = r
-            .radial()
-            .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+            .radial_with(&c)
+            .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap();
         let mut changed = 0usize;
@@ -402,17 +402,17 @@ fn hover_brightens_one_node() {
     let mut c = chart();
     c.style.hover_brightness = 0.3;
     let rest = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    let frame = r.radial().prepare(&c, SIZE, 1.0).unwrap();
+    let frame = r.radial_with(&c).prepare(SIZE, 1.0).unwrap();
     let target = RadialTarget { group: 2, index: 1 };
     c.interaction.hovered = Some(target);
     c.interaction.hover_progress = 1.0;
     let image = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
     save("sunburst-hover", &image);
@@ -459,12 +459,12 @@ fn outside_labels_are_the_last_rings_and_inner_labels_sit_inside() {
     c.label_format = RadialLabelFormat::Name;
     c.format_labels();
     let img = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
     save("sunburst-labels", &img);
-    let frame = r.radial().prepare(&c, SIZE, 1.0).unwrap();
+    let frame = r.radial_with(&c).prepare(SIZE, 1.0).unwrap();
     let (center, radius) = circle(&c, &img, 1.0);
     let ids: Vec<renderer::DecorationId> = frame.decoration_ids(&c).map(|(_, id)| id).collect();
     for n in nodes() {
@@ -502,7 +502,7 @@ fn outside_labels_are_the_last_rings_and_inner_labels_sit_inside() {
     c.slice_mut(RadialTarget { group: 1, index: 2 })
         .unwrap()
         .labels = Some(RadialLabels::None);
-    let frame = r.radial().prepare(&c, SIZE, 1.0).unwrap();
+    let frame = r.radial_with(&c).prepare(SIZE, 1.0).unwrap();
     assert!(
         frame
             .decoration(&renderer::DecorationId::RadialLabel(RadialTarget {
@@ -513,17 +513,17 @@ fn outside_labels_are_the_last_rings_and_inner_labels_sit_inside() {
     );
 }
 
-/// `prepare` names the rules: a tilt, a detail circle, children past their
-/// parent, a ninth ring and a 65-node ring are refused with the model's
-/// reasons.
+/// The renderer's document names the rules (#512): a tilt, a detail
+/// circle, children past their parent, a ninth ring and a 65-node ring are
+/// refused with the model's reasons when they would enter it.
 #[test]
 fn prepare_names_each_rejection() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
     let reason =
-        |r: &mut harness::RadialHost, c: &RadialChart| match r.radial().prepare(c, SIZE, 1.0) {
+        |r: &mut harness::RadialHost, c: &RadialChart| match r.radial().set_chart(c.clone()) {
             Err(FiggyError::Radial(RadialError::Invalid(reason))) => reason.to_string(),
-            other => panic!("prepared: {:?}", other.map(|_| ())),
+            other => panic!("stored: {other:?}"),
         };
     let mut tilted = chart();
     tilted.style = RadialStyle::three_dimensional();
@@ -562,7 +562,7 @@ fn prepare_names_each_rejection() {
         "a sunburst ring has at most 64 nodes"
     );
     // The well-formed chart prepares.
-    r.radial().prepare(&chart(), SIZE, 1.0).unwrap();
+    r.radial_with(&chart()).prepare(SIZE, 1.0).unwrap();
 }
 
 /// The limits' chart: eight rings of 64 nodes each draws and picks its last
@@ -594,14 +594,14 @@ fn eight_rings_of_sixty_four_nodes_draw_and_pick() {
     assert_eq!(c.node_count(), MAX_SUNBURST_DEPTH * MAX_RADIAL_SLICES);
     let started = std::time::Instant::now();
     let img = r
-        .radial()
-        .export_rgba(&c, SIZE, renderer::ExportOptions::document(1.0))
+        .radial_with(&c)
+        .export_rgba(SIZE, renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
     eprintln!("8 x 64 sunburst exported in {:?}", started.elapsed());
     save("sunburst-8x64", &img);
     let (center, radius) = circle(&c, &img, 1.0);
-    let frame = r.radial().prepare(&c, SIZE, 1.0).unwrap();
+    let frame = r.radial_with(&c).prepare(SIZE, 1.0).unwrap();
     // The middle of the last ring over the 10th root's span.
     let f = (9.5) / 64.0;
     let rr = (7.0 * 2.0 + 1.0) / 16.0;

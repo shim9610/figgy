@@ -49,7 +49,6 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     assert!(device.as_webgpu().is_some());
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let id = r.register_radial_chart_async().await.unwrap();
     let mut c = RadialChart {
         kind: RadialKind::Donut { inner_radius: 0.5 },
         slices: vec![
@@ -60,15 +59,10 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     };
     c.set_title_text("Radial");
     c.format_labels();
-    let frame = r
-        .radial_chart(id)
-        .unwrap()
-        .prepare(&c, (800, 520), 2.)
-        .unwrap();
-    let before = r
-        .radial_chart(id)
-        .unwrap()
-        .export_rgba(&c, (800, 520), renderer::ExportOptions::document(2.))
+    let id = r.register_radial_chart_async(c.clone()).await.unwrap();
+    let frame = radial(&mut r, id, &c).prepare((800, 520), 2.).unwrap();
+    let before = radial(&mut r, id, &c)
+        .export_rgba((800, 520), renderer::ExportOptions::document(2.))
         .await
         .unwrap();
     edit_radial(
@@ -76,10 +70,8 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
         &mut c,
         DecorationId::RadialLabel(RadialTarget::main(0)),
     );
-    let after = r
-        .radial_chart(id)
-        .unwrap()
-        .export_rgba(&c, (800, 520), renderer::ExportOptions::document(2.))
+    let after = radial(&mut r, id, &c)
+        .export_rgba((800, 520), renderer::ExportOptions::document(2.))
         .await
         .unwrap();
     assert_ne!(before.rgba, after.rgba);
@@ -100,4 +92,17 @@ async fn radial_png_preserves_hover_progress_and_persistent_selection_on_webgpu(
     let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
     assert!(device.as_webgpu().is_some());
     radial_export::check(RendererDevice::new(device, queue).expect("figgy poll thread")).await;
+}
+
+/// The radial chart's calls, on `chart` stored as its document first
+/// (#512): the check edits its own copy of the document and stores each
+/// edit before it draws.
+fn radial<'r>(
+    r: &'r mut renderer::Renderer,
+    id: renderer::RadialChartId,
+    chart: &renderer::RadialChart,
+) -> renderer::RadialChartMut<'r> {
+    let mut radial = r.radial_chart(id).unwrap();
+    radial.set_chart(chart.clone()).unwrap();
+    radial
 }

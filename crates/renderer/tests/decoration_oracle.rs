@@ -3659,15 +3659,19 @@ impl Radial {
     fn prepare(&mut self, c: &RadialChart, scale: f32) -> Result<Arc<RadialFrame>, String> {
         self.0
             .radial_chart(self.1)
-            .and_then(|mut chart| chart.prepare(c, RADIAL_SIZE, scale))
+            .and_then(|mut chart| {
+                chart.set_chart(c.clone())?;
+                chart.prepare(RADIAL_SIZE, scale)
+            })
             .map_err(|e| e.to_string())
     }
     fn export(&mut self, c: &RadialChart, scale: f32) -> Result<RasterImage, String> {
         let id = self.1;
         let image = async {
-            self.0
-                .radial_chart(id)?
-                .export_rgba(c, RADIAL_SIZE, renderer::ExportOptions::document(scale))
+            let mut chart = self.0.radial_chart(id)?;
+            chart.set_chart(c.clone())?;
+            chart
+                .export_rgba(RADIAL_SIZE, renderer::ExportOptions::document(scale))
                 .await
         }
         .block_on()
@@ -3679,10 +3683,14 @@ impl Radial {
 
 fn radial_scene(report: &mut Report, gpu: &RendererDevice, kind: SceneKind) {
     let scene = scene_name(kind);
+    let document = scenes::radial::document(kind);
     let radial = Renderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)
-        .and_then(|mut r| r.register_radial_chart().map(|id| Radial(r, id)));
+        .and_then(|mut r| {
+            r.register_radial_chart(document.clone())
+                .map(|id| Radial(r, id))
+        });
     match radial {
-        Ok(radial) => sweep_radial(report, scene, radial, scenes::radial::document(kind)),
+        Ok(radial) => sweep_radial(report, scene, radial, document),
         Err(e) => {
             let at = At {
                 scene,

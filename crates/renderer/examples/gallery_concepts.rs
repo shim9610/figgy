@@ -171,8 +171,6 @@ fn revenue(r: &mut Renderer, out: &Path) -> Result {
 fn radial_concepts(out: &Path) -> Result {
     // A headless renderer makes its own device and draws the radial chart.
     let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
-    let id = renderer.register_radial_chart()?;
-    let mut r = renderer.radial_chart(id)?;
     let slice = |label: &str, value: f64| RadialSlice::new(label, value, Color::BLACK);
     let theme = ThemeFamily::WarmPaper.radial();
     let mut chart = RadialChart {
@@ -188,7 +186,10 @@ fn radial_concepts(out: &Path) -> Result {
     .with_title("Studio time / a creative week");
     theme.apply(&mut chart);
     chart.format_labels();
-    let image = r.export_rgba_blocking(&chart, SIZE, renderer::ExportOptions::document(1.))?;
+    // The renderer stores the radial document; a later edit replaces it.
+    let id = renderer.register_radial_chart(chart.clone())?;
+    let mut r = renderer.radial_chart(id)?;
+    let image = r.export_rgba_blocking(SIZE, renderer::ExportOptions::document(1.))?;
     save(&image, chart.background, &out.join("concept-pop-art.png"))?;
 
     let theme = ThemeFamily::Midnight.radial();
@@ -202,7 +203,8 @@ fn radial_concepts(out: &Path) -> Result {
     ];
     theme.apply(&mut chart);
     chart.format_labels();
-    let image = r.export_rgba_blocking(&chart, SIZE, renderer::ExportOptions::document(1.))?;
+    r.set_chart(chart.clone())?;
+    let image = r.export_rgba_blocking(SIZE, renderer::ExportOptions::document(1.))?;
     save(&image, chart.background, &out.join("concept-portfolio.png"))?;
     Ok(())
 }

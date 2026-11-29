@@ -163,10 +163,16 @@ fn check_radial(file: &str) {
     let mut r =
         harness::RadialHost::with_format(device(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let mut export = |chart: &RadialChart, scale: f32| {
-        let image = r
-            .radial()
-            .export_rgba(chart, RADIAL_SIZE, ExportOptions::document(scale))
-            .block_on()
+        // A document the renderer refuses is refused when it is stored
+        // (#512), with the reason an export gave before.
+        let mut radial = r.radial();
+        let image = radial
+            .set_chart(chart.clone())
+            .and_then(|()| {
+                radial
+                    .export_rgba(RADIAL_SIZE, ExportOptions::document(scale))
+                    .block_on()
+            })
             .map(|image| image.rgba)
             .map_err(|e| e.to_string());
         r.end_gpu_frame();

@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl RadialState {
+impl RadialCache {
     /// Drop internal frame/annotation references. External frames stay valid.
     /// Their resources retire at the renderer's next boundary.
     pub(crate) fn clear_cache(&mut self) {
