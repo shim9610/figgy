@@ -144,6 +144,9 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     a chart made by `createOn` has its renderer on the parent's device
     bundle, which now owns the open frame for both. The JS API does not
     change.
+  - `Renderer::try_new` and `try_new_async` on a device that is already
+    lost return `FiggyError::DeviceLost` before any GPU call, as the radial
+    constructor did; they panicked inside wgpu's `create_buffer_init`.
   - New: `Renderer::try_new_async(gpu, format, pool_bytes)`, the browser's
     constructor that awaits and blocks on no compile (on native it is
     `try_new`), and `Renderer::radial_chart_ids()`.

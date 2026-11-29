@@ -217,6 +217,39 @@ fn an_egui_style_loop_with_end_gpu_frame_keeps_retired_bytes_bounded() {
         .expect("a column that fits the budget is taken");
 }
 
+/// #512: a renderer built on a device that is already lost is refused with
+/// `DeviceLost` before any GPU call, by the blocking and the async
+/// constructor alike, instead of panicking inside wgpu's
+/// `create_buffer_init`.
+#[test]
+fn a_renderer_on_a_lost_device_is_refused_with_device_lost() {
+    use test_gpu::BlockOn as _;
+    let gpu = harness::fresh_gpu();
+    gpu.device().destroy();
+    // The loss is recorded when wgpu runs the device-lost callback, on the
+    // next poll.
+    let _ = gpu.device().poll(wgpu::PollType::Poll);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Renderer::try_new(gpu.clone(), format, 64 * 1024).map(|_| ())
+    }));
+    assert!(
+        matches!(built, Ok(Err(FiggyError::DeviceLost { .. }))),
+        "try_new on a lost device: {:?}",
+        built.as_ref().map(|r| r.as_ref().err())
+    );
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Renderer::try_new_async(gpu.clone(), format, 64 * 1024)
+            .block_on()
+            .map(|_| ())
+    }));
+    assert!(
+        matches!(built, Ok(Err(FiggyError::DeviceLost { .. }))),
+        "try_new_async on a lost device: {:?}",
+        built.as_ref().map(|r| r.as_ref().err())
+    );
+}
+
 /// A renderer with one marker series and a chart view, for the frame
 /// boundary tests (#494).
 struct FrameFixture {

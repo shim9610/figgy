@@ -81,6 +81,9 @@ impl Renderer {
         target_sample_count: u32,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Self> {
+        // A lost device refuses here, before any GPU call: wgpu's
+        // `create_buffer_init` panics on a destroyed device (#512).
+        gpu.health.check()?;
         let RendererDevice {
             device,
             queue,
@@ -270,6 +273,9 @@ impl Renderer {
         minimal: bool,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Self> {
+        // A lost device refuses here, before any GPU call: wgpu's
+        // `create_buffer_init` panics on a destroyed device (#512).
+        gpu.health.check()?;
         let RendererDevice {
             device,
             queue,
