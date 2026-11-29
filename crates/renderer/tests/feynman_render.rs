@@ -1992,3 +1992,159 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
     let moved = label_rects(&chart, &dragged)[2];
     assert!((moved.x - rect.x - 10.0).abs() < 1e-3 && (moved.y - rect.y + 6.0).abs() < 1e-3);
 }
+
+/// #517: the electron–muon scattering fixture of the issue on a 1080 × 720
+/// chart with its title and a fitted layout: the automatic layout
+/// committed, then `e_out` moved to (1.15, 0.68), so the diagram's vertices
+/// span x 0..1.15 and its incoming labels sit left of x 0.
+fn electron_muon() -> (Chart, FeynmanSeries) {
+    use renderer::text::RichText;
+    let mut chart = chart();
+    chart.set_area(0, 0, 1080, 720);
+    chart.config_mut().chart_title.visible = true;
+    chart.config_mut().chart_title.text =
+        RichText::plain("Electron–muon scattering", Color::BLACK, 16.0, "");
+    chart.fit_layout();
+    let label = |text: &str| Some(RichText::plain(text, Color::BLACK, 12.0, ""));
+    let labelled = |id: &str, role, text: &str| FeynmanVertex {
+        label: label(text),
+        ..FeynmanVertex::new(id, role)
+    };
+    let mut diagram = FeynmanSeries {
+        vertices: vec![
+            labelled("e_in", VertexRole::Incoming, "e⁻  p₁"),
+            labelled("mu_in", VertexRole::Incoming, "μ⁻  p₂"),
+            FeynmanVertex::new("e", VertexRole::Internal),
+            FeynmanVertex::new("mu", VertexRole::Internal),
+            labelled("e_out", VertexRole::Outgoing, "e⁻  p₃"),
+            labelled("mu_out", VertexRole::Outgoing, "μ⁻  p₄"),
+        ],
+        propagators: vec![
+            Propagator::new("electron_in", "e_in", "e", ParticleLine::Fermion),
+            Propagator::new("muon_in", "mu_in", "mu", ParticleLine::Fermion),
+            Propagator::new("exchange", "e", "mu", ParticleLine::Photon),
+            Propagator::new("electron_out", "e", "e_out", ParticleLine::Fermion),
+            Propagator::new("muon_out", "mu", "mu_out", ParticleLine::Fermion),
+        ],
+        ..FeynmanSeries::default()
+    };
+    diagram.place_vertices().unwrap();
+    diagram.vertices[4].at = Some([1.15, 0.68]);
+    (chart, diagram)
+}
+
+/// The data area of `chart`, logical pixels.
+fn plot_rect(chart: &Chart) -> renderer::layout::RectF {
+    renderer::pixel_space_for_config(chart.config()).plot
+}
+
+/// Whether `inner` lies inside `outer`.
+fn rect_inside(inner: renderer::layout::RectF, outer: renderer::layout::RectF) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
+}
+
+/// Whether two exports have the same pixels in the column `x` (export
+/// pixels) between the rows `y0..y1`.
+fn same_column(a: &RasterImage, b: &RasterImage, x: u32, y0: u32, y1: u32) -> bool {
+    (y0..y1.min(a.height)).all(|y| {
+        let i = ((y * a.width + x) * 4) as usize;
+        a.rgba[i..i + 4] == b.rgba[i..i + 4]
+    })
+}
+
+/// #517: after a fit, every label of the issue's diagram is inside the
+/// plot, through both fit paths, and an export at 1x and 2x draws them
+/// whole: each label's ink is in its block, and the plot's left and right
+/// edge columns, where a clipped label would be cut, are the unlabelled
+/// diagram's.
+#[test]
+fn an_automatic_fit_keeps_external_labels_inside_the_plot() {
+    let (chart, diagram) = electron_muon();
+    let list = [series("scattering", diagram.clone())];
+    let mut unlabelled = diagram.clone();
+    for vertex in &mut unlabelled.vertices {
+        vertex.label = None;
+    }
+    let bare = [series("scattering", unlabelled)];
+    // The vertex extent alone, padded, leaves the incoming labels outside
+    // the plot: the issue's clipping.
+    let mut vertices_only = Chart::new(chart.config().clone());
+    vertices_only.auto_fit_layer_extent(
+        renderer::LayerRef::Base,
+        &renderer::FitExtent {
+            min: 0.0,
+            max: 1.15,
+            min_positive: Some(1.15),
+        },
+        &renderer::FitExtent::EMPTY,
+        renderer::FIT_RANGES_PADDING,
+    );
+    let before = label_rects(&vertices_only, &diagram);
+    assert!(
+        before
+            .iter()
+            .any(|rect| !rect_inside(*rect, plot_rect(&vertices_only))),
+        "the fixture reproduces the issue: {before:?}"
+    );
+
+    let mut r = renderer();
+    let mut fitted = Chart::new(chart.config().clone());
+    fitted.set_x_range(-10.0, 10.0);
+    let mut specs = list.clone();
+    r.fit_ranges(&mut fitted, &mut specs).unwrap();
+    let id = r
+        .register_chart(chart.config().clone(), list.to_vec())
+        .unwrap();
+    let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.05).unwrap();
+    let resolved = ticket.resolve_blocking().unwrap();
+    r.commit_auto_fit_all(resolved).unwrap();
+    let committed = Chart::new(r.chart(id).unwrap().config().clone());
+    r.chart_mut(id).unwrap().remove().unwrap();
+
+    for (path, fitted) in [("fit_ranges", &fitted), ("auto_fit_all", &committed)] {
+        let plot = plot_rect(fitted);
+        let x = &fitted.config().bottom_x;
+        // The vertices stay in, with at least the padding of their fit.
+        assert!(x.min < 0.0 && x.max > 1.15, "{path}: {:?}", (x.min, x.max));
+        let rects = label_rects(fitted, &diagram);
+        assert_eq!(rects.len(), 4, "{path}");
+        // The incoming labels (rows 0 and 1) and the outgoing ones.
+        for (k, rect) in rects.iter().enumerate() {
+            assert!(
+                rect_inside(*rect, plot),
+                "{path}: label {k} {rect:?} outside the plot {plot:?}"
+            );
+        }
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, fitted, &list, scale);
+            for (k, rect) in rects.iter().enumerate() {
+                assert!(ink_in(&img, *rect, scale), "{path} {scale}x: label {k}");
+            }
+            let (y0, y1) = (
+                (plot.y * scale) as u32,
+                ((plot.y + plot.height) * scale) as u32,
+            );
+            let left = (plot.x * scale).ceil() as u32;
+            let right = ((plot.x + plot.width) * scale).floor() as u32 - 1;
+            let plain = export(&mut r, fitted, &bare, scale);
+            assert!(
+                [left, right]
+                    .into_iter()
+                    .all(|x| same_column(&img, &plain, x, y0, y1)),
+                "{path} {scale}x: a label reaches the plot's edge"
+            );
+        }
+    }
+    // A second fit keeps the fitted range.
+    let mut again = Chart::new(fitted.config().clone());
+    r.fit_ranges(&mut again, &mut specs).unwrap();
+    let (a, b) = (&again.config().bottom_x, &fitted.config().bottom_x);
+    assert!(
+        (a.min - b.min).abs() < 1e-9 && (a.max - b.max).abs() < 1e-9,
+        "{:?}",
+        ((a.min, a.max), (b.min, b.max))
+    );
+}

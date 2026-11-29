@@ -1488,6 +1488,14 @@ impl Renderer {
                     }
                 }
                 chart.auto_fit_layer_extent(layer, &x_extent, &y_extent, padding);
+                // A Feynman diagram's labels keep inside the fitted plot
+                // (#517), as `Chart::auto_fit_layer_union` keeps them.
+                chart.fit_feynman_labels(
+                    layer,
+                    &state.series,
+                    &|_| true,
+                    crate::chart::FitAxes::ALL,
+                )?;
                 if layer_config(chart.config(), layer).is_some_and(|c| c.view_3d().is_some()) {
                     chart.auto_fit_view_3d_z(&self.pool, layer, &state.series, padding)?;
                 }
@@ -1601,8 +1609,9 @@ impl Renderer {
     /// statistics bound), a linked axis fits its whole link group, a
     /// parallel chart fits each of its axes, a ternary chart and a
     /// categorical axis are left as they are, a Feynman diagram fits its
-    /// vertices and an energy-level series moves no axis (its host chose
-    /// the energy range; [`Self::fit_config`] and
+    /// vertices and keeps its labels inside the plot (#517), and an
+    /// energy-level series moves no axis (its host chose the energy
+    /// range; [`Self::fit_config`] and
     /// [`ChartRef::begin_auto_fit_all`] fit it to the levels it draws, #500).
     /// Error bar ends,
     /// heatmap cell half-widths and arrow tips are not in the column

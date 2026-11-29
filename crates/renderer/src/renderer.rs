@@ -45,7 +45,7 @@ pub(crate) use frame::series_panel_index;
 pub use frame::*;
 mod prepare;
 pub use prepare::energy_levels::energy_level_records;
-pub(crate) use prepare::energy_levels::{emit_dataless, feynman_error};
+pub(crate) use prepare::energy_levels::{emit_dataless, emit_feynman, feynman_error};
 pub(crate) use prepare::value_label::draws_value_labels;
 use prepare::*;
 mod preparation;
