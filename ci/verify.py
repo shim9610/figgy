@@ -309,8 +309,12 @@ def gpu_failure_checks(cwd, *, missing_driver=None):
         (["--lib"], "data_render::tests::rgba_texture_upload_roundtrips_api"),
     ]
     for target, name in cases:
+        # The packaged crate drops the self dev-dependency that turns on
+        # `test-internals`, so the feature is named here as in the numeric
+        # checks above.
         args = ["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
-                "--features", "serde", *target, name, "--", "--exact", "--nocapture"]
+                "--features", "serde,test-internals", *target, name, "--", "--exact",
+                "--nocapture"]
         report(f"+ expected GPU failure: {shlex.join(args)}")
         result = subprocess.run(args, cwd=cwd, env=env, text=True,
                                 encoding="utf-8", errors="replace",
