@@ -109,6 +109,12 @@ back on (`Config::apply_axis_preset`, then the grid flags) stay on. A theme
 sets the same frame (`FeynmanTheme::axis_preset`). In the browser,
 `defaultConfigForSeries(seriesJson)` returns the same config as JSON.
 
+An axis fit (`Renderer::fit_ranges`, the candidate fits and the whole-chart
+auto-fit) fits a diagram to its vertices' positions, then widens the axes
+it moves until every label, placed as it is drawn, is inside the plot, 2
+logical pixels from its edges
+([#517](https://github.com/shim9610/figgy/issues/517)).
+
 Committing the layout works like an auto-fit: the renderer writes the
 positions into the registered series, and the host reads them back
 (`renderer.chart(id)?.series()`).
