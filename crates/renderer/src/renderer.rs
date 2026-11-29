@@ -574,6 +574,11 @@ pub struct Renderer {
 #[cfg(target_arch = "wasm32")]
 impl Drop for Renderer {
     fn drop(&mut self) {
+        // A frame this renderer held open (a forgotten guard) no longer holds
+        // the bundle's retirement once the renderer is gone (#512).
+        if self.frame.open {
+            self.gpu_ledger.close_frame();
+        }
         release_after_submitted_work(&self.health, &self.device, &self.queue);
     }
 }

@@ -445,7 +445,10 @@ the queue. The boundaries are:
   commands already recorded from one panel's token stay valid while the next
   panel prepares. Dropping the guard ends the frame (`end_gpu_frame`). Drop it
   after the frame's command buffers are submitted, or discarded: a guard
-  dropped without a submit is harmless.
+  dropped without a submit is harmless. The open frame belongs to the device
+  bundle: while it is open, no renderer built from the same `RendererDevice`
+  retires anything, and a guard that is never dropped (`std::mem::forget`)
+  holds retired memory for the whole bundle.
 
   ```rust
   let mut frame = renderer.begin_frame();
@@ -1741,7 +1744,7 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 
 다시 그리면 교체된 자원(이전 래스터의 텍스처와 버퍼)이 회수 대상이 된다. 이 자원은 프레임 경계에서 큐에 넘겨지고, 그 경계 전에 제출한 GPU 작업이 끝나면 해제되며 바이트도 반환된다. 경계는 다음과 같다.
 
-- **프레임 가드.** `renderer.begin_frame()`은 `FrameGuard`를 반환하며, 가드는 `prepare*`와 `paint_prepared`에 쓸 수 있도록 렌더러로 역참조된다. 가드를 열면 이전 프레임이 남긴 자원을 회수한다. 가드 안의 `prepare*`는 아무것도 회수하지 않으므로, 한 패널의 토큰으로 이미 기록한 명령은 다음 패널을 준비하는 동안에도 유효하다. 가드를 해제하면 프레임이 끝난다(`end_gpu_frame`). 프레임의 명령 버퍼를 제출하거나 버린 뒤에 해제한다. 제출하지 않고 해제해도 문제는 없다.
+- **프레임 가드.** `renderer.begin_frame()`은 `FrameGuard`를 반환하며, 가드는 `prepare*`와 `paint_prepared`에 쓸 수 있도록 렌더러로 역참조된다. 가드를 열면 이전 프레임이 남긴 자원을 회수한다. 가드 안의 `prepare*`는 아무것도 회수하지 않으므로, 한 패널의 토큰으로 이미 기록한 명령은 다음 패널을 준비하는 동안에도 유효하다. 가드를 해제하면 프레임이 끝난다(`end_gpu_frame`). 프레임의 명령 버퍼를 제출하거나 버린 뒤에 해제한다. 제출하지 않고 해제해도 문제는 없다. 열린 프레임은 렌더러 하나가 아니라 장치 묶음에 속한다. 프레임이 열려 있는 동안에는 같은 `RendererDevice`로 만든 어떤 렌더러도 회수하지 않으며, 해제하지 않은 가드(`std::mem::forget`)는 묶음 전체의 회수 대기 메모리를 붙잡아 둔다.
 - **자동 회수.** 프레임 밖에서 호출한 `prepare`, `prepare_registered`, `prepare_monotonic`은 자기 작업 전에 앞선 호출이 남긴 묶음부터 회수한다. 따라서 프레임을 끝내지 않는 호스트도 회수 대기 자원을 한 프레임 분량 정도만 보유한다. 매 프레임 400×300 래스터를 다시 그리는 200프레임 루프에서 GPU가 쉬는 시점의 회수 대기 바이트는 래스터 한 장 정도(lavapipe에서 1.7 MB)로 유지된다(`tests/host_wrappers.rs`). GPU가 이전 프레임을 끝내기 전까지는 `gpu_memory_usage()`가 넘겨받은 묶음도 함께 센다.
 - **`end_gpu_frame()`**: 가드가 호출하는 명시적 경계다. 여러 번 호출해도 안전하며, 이제 누수를 막으려고 꼭 호출할 필요는 없다.
 

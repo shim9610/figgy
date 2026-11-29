@@ -485,9 +485,19 @@ fn submitted_work_done(queue: &wgpu::Queue) -> impl std::future::Future<Output =
 
 /// Hand every retirement the ledger holds to the queue's completion: the
 /// resources are destroyed and their bytes credited once the work submitted
-/// before this call completes. One path for every renderer on a device
-/// bundle (#160).
+/// before this call completes. The one retirement path for every renderer
+/// on a device bundle (#160, #512).
+///
+/// It retires nothing while any renderer of the bundle holds a frame open
+/// ([`GpuLedger::open_frame`]): that frame may still hold commands it
+/// recorded and has not submitted, which refer to the retired resources.
+/// The batch waits for the last open frame on the bundle to end. A frame
+/// guard that is never dropped (`mem::forget`) therefore holds retirement
+/// for the whole bundle.
 pub(crate) fn retire_on_completion(ledger: &Arc<GpuLedger>, queue: &wgpu::Queue) {
+    if ledger.frame_open() {
+        return;
+    }
     let batch = ledger.take_retirement();
     if batch.is_empty() {
         return;

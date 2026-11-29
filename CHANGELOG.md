@@ -82,6 +82,31 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     guard, keeps each token alive until the submit or opens a guard for the
     whole frame.
 
+- **One frame owner per device bundle**
+  ([#512](https://github.com/shim9610/figgy/issues/512)).
+  - The open-frame fact moved from each `Renderer` to the device bundle,
+    next to its retirement ledger: an atomic count of the frames open on the
+    bundle, with no lock. Every retirement goes through one function, which
+    retires nothing while a frame is open on the bundle.
+  - Before, while renderer A held a `FrameGuard`, a `prepare` outside a
+    frame or an export on renderer B of the same `RendererDevice`, or a
+    `RadialRenderer::end_frame`, retired A's pending resources in the
+    middle of A's frame. A panel A prepared earlier in the frame could then
+    refer to destroyed resources when A submitted it. Now the batch waits
+    for the last open frame on the bundle to end.
+  - `begin_frame`, `FrameGuard`, `end_gpu_frame` and `frame_held_prepares`
+    keep their shape. Nested guards on one renderer still end nothing;
+    `end_gpu_frame` stays idempotent and closes only its renderer's frame.
+    `frame_held_prepares` also counts a renderer's prepares held by a frame
+    open on another renderer of the bundle.
+  - A guard that is never dropped (`mem::forget`) holds retired memory for
+    the whole bundle until `end_gpu_frame` is called on its renderer or the
+    renderer is dropped.
+  - Migration: nothing is required for a host with one renderer per
+    device. A host with several renderers on one bundle that keeps a guard
+    open on one while it draws with another sees the other's retired memory
+    released when the guard drops instead of at its own boundaries.
+
 - **Host wrapper fixes from the pre-release sweep**
   ([#469](https://github.com/shim9610/figgy/issues/469), items 4–7 and
   9–13).

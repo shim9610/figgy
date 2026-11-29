@@ -839,15 +839,25 @@ renderer and ends the frame (`end_gpu_frame`) when dropped. Inside it,
 `prepare*` retires nothing; outside one, each `prepare`, `prepare_registered`
 and `prepare_monotonic` first retires the batch earlier calls left. A guard
 opened through an open frame's guard ends nothing. `end_gpu_frame` is
-idempotent.
+idempotent and closes only this renderer's frame.
+
+The open frame belongs to the device bundle, not to one renderer (#512):
+while any renderer built from the same `RendererDevice` holds a guard open,
+no renderer of the bundle retires anything, neither through its `prepare*`,
+its exports or the radial `end_frame`, nor through its own `end_gpu_frame`.
+The batch waits for the last open frame on the bundle to end. A guard that is
+never dropped (`std::mem::forget`) therefore holds retired memory for the
+whole bundle until `end_gpu_frame` is called on its renderer or the renderer
+is dropped.
 
 `Renderer::frame_held_prepares()` reports how many prepares inside the open
-frame found retired resources still waiting for a boundary, and 0 outside a
-frame. A frame retires nothing until it ends, so a host that keeps a guard
+frame found retired resources still waiting for a boundary, and 0 when no
+frame is open on the bundle. A frame open on another renderer of the bundle
+(a forgotten guard, for instance) makes this renderer's prepares count too. A frame retires nothing until it ends, so a host that keeps a guard
 open across frames sees the count grow with every redraw, and its retired
 bytes with it. One frame that prepares each panel on its own reaches at most
-its panel count. Opening a frame, dropping its guard and `end_gpu_frame`
-reset it. It is a report, not a limit: no prepare is refused at any count.
+its panel count. Opening a frame, dropping its guard, `end_gpu_frame` and a
+prepare that retires reset it. It is a report, not a limit: no prepare is refused at any count.
 
 Cartesian `PreparedFrame` validity depends on captured renderer resources and
 revisions. If painting returns `StalePreparedFrame`, rebuild the inputs and
