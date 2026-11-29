@@ -11,23 +11,24 @@
 //!   [`MonotonicInterleaved`] are the built-in impls. Elements are `f64`,
 //!   `f32`, `i32`, `i16`, `u16` or `u8` ([`MonotonicElement`]). The source is
 //!   an argument to every call and is never retained.
-//! - **Calls.** [`MonotonicEnvelope::set_monotonic`] takes the source,
+//! - **Calls.** [`MonotonicEnvelope::set_monotonic`](crate::internal::monotonic::MonotonicEnvelope::set_monotonic) takes the source,
 //!   which carries `start` and `interval`, and reduces in full.
-//!   [`MonotonicEnvelope::append_monotonic`] takes only new samples and
+//!   [`MonotonicEnvelope::append_monotonic`](crate::internal::monotonic::MonotonicEnvelope::append_monotonic) takes only new samples and
 //!   merges them; with [`MonotonicAppend::sliding`] the window moves by the
 //!   same count. No call but the full one reads earlier samples.
 //! - **Staleness.** The envelope records the [`MonotonicMapping`] it was
-//!   built for. [`MonotonicEnvelope::check_mapping`] refuses any other
+//!   built for. [`MonotonicEnvelope::check_mapping`](crate::internal::monotonic::MonotonicEnvelope::check_mapping) refuses any other
 //!   mapping with [`MonotonicError::SourceRequired`]: only the source can
 //!   rebuild it.
 //!
 //! See `MONOTONIC.md` in this crate for the rules (M1–M7).
 
-mod config;
+pub(crate) mod config;
 mod element;
-mod envelope;
-mod grid;
-mod reduce;
+pub(crate) mod envelope;
+pub(crate) mod grid;
+pub(crate) mod mapping;
+pub(crate) mod reduce;
 mod source;
 
 #[cfg(test)]
@@ -35,80 +36,20 @@ mod bench;
 #[cfg(test)]
 mod tests;
 
-pub use config::{MonotonicAxis, MonotonicConfig, same_mapping};
+pub use config::{MonotonicAxis, MonotonicConfig};
 pub use element::MonotonicElement;
-pub use envelope::{MonotonicAppend, MonotonicEnvelope, MonotonicUpdate, MonotonicView};
-pub use grid::{MonotonicGrid, VisibleSlice};
-pub use reduce::{CELL_POINTS, EnvelopeCell};
+pub use envelope::{MonotonicAppend, MonotonicUpdate};
+// The cache behind the monotonic chart handle (rule M4): the renderer
+// reaches it through `crate::internal::monotonic`, a host never does.
+#[cfg(test)]
+use crate::internal::monotonic::{
+    EnvelopeCell, MonotonicEnvelope, MonotonicGrid, MonotonicView, same_mapping,
+};
+pub(crate) use mapping::MonotonicMapping;
 pub use source::{
     DynMonotonicSource, MonotonicInterleaved, MonotonicRun, MonotonicSlices, MonotonicSource,
     MonotonicSourceRef,
 };
-
-use crate::config::AxisScale;
-use crate::layout::BreakMap;
-
-/// The x-to-pixel mapping an envelope is built for: everything that decides
-/// the pixel column of a sample. A change to any field needs the source
-/// ([`MonotonicEnvelope::check_mapping`]); the y range, colours, styles and
-/// texts do not, since the envelope is in data units.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MonotonicMapping {
-    /// The x range, in data units.
-    pub x_min: f64,
-    pub x_max: f64,
-    /// The plot width in device pixels: a resize, a layout change that moves
-    /// the plot's edges, a DPI change and a 2x export all change it.
-    pub plot_width_px: u32,
-    /// The x axis scale. Only a linear axis is accepted.
-    pub x_scale: AxisScale,
-    /// The x axis breaks. Only an unbroken axis is accepted.
-    pub x_breaks: BreakMap,
-    /// Whether the x axis is inverted.
-    pub x_inverted: bool,
-    /// Whole pixel columns kept beyond each edge of the plot, reduced like
-    /// the columns inside it: a stroke reaches into the plot from samples
-    /// up to its half width (and its antialiasing) outside it, so a renderer
-    /// keeps a fixed number of them, set when the envelope is built. Zero
-    /// keeps only the edge samples.
-    pub margin_px: u32,
-}
-
-impl MonotonicMapping {
-    /// A linear, unbroken, not inverted mapping.
-    pub fn linear(x_min: f64, x_max: f64, plot_width_px: u32) -> Self {
-        Self {
-            x_min,
-            x_max,
-            plot_width_px,
-            x_scale: AxisScale::Linear,
-            x_breaks: BreakMap::IDENTITY,
-            x_inverted: false,
-            margin_px: 0,
-        }
-    }
-
-    /// The first field in which `current` differs from `self`, `None` when
-    /// they are equal. The x range compares bit for bit.
-    pub fn change_to(&self, current: &Self) -> Option<MappingChange> {
-        if self.x_min.to_bits() != current.x_min.to_bits()
-            || self.x_max.to_bits() != current.x_max.to_bits()
-        {
-            Some(MappingChange::XRange)
-        } else if self.plot_width_px != current.plot_width_px || self.margin_px != current.margin_px
-        {
-            Some(MappingChange::PlotWidth)
-        } else if self.x_scale != current.x_scale {
-            Some(MappingChange::XScale)
-        } else if self.x_breaks != current.x_breaks {
-            Some(MappingChange::XBreaks)
-        } else if self.x_inverted != current.x_inverted {
-            Some(MappingChange::XInversion)
-        } else {
-            None
-        }
-    }
-}
 
 /// Which part of the mapping changed since the envelope was built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +65,7 @@ pub enum MappingChange {
 
 /// Why a monotonic call failed.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum MonotonicError {
     /// The envelope was built for another mapping and holds no data to
     /// rebuild from: the call needs the source.

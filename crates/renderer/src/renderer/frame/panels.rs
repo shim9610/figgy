@@ -33,7 +33,7 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
     guides: crate::layout::SnapGuides,
 ) -> Result<crate::annotation::AnnotationRaster> {
     let config = chart.config();
-    let Config {
+    let model::internal::fields::ConfigFields {
         // The layer's raster covers the document area, which reads the
         // chart area and the subplots' areas (#414).
         chart_area: _,
@@ -68,7 +68,7 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
         layout_state: _,
         // An interaction option (#440): no raster, no view state.
         snap_to_guides: _,
-    } = config;
+    } = model::internal::fields::config(config);
     // The layer covers the whole document (#414): its overlay is the
     // document's top layer, over every panel, subplots and insets included.
     let area = config.document_area();
@@ -105,7 +105,7 @@ pub fn display_config_for_surface(
 
 /// `config` scaled by `scale` and moved so its parent's `chart_area` starts
 /// at `origin` on the surface: a held display placement
-/// ([`Renderer::hold_chart_display`], #205). Areas moved off the surface's
+/// ([`ChartMut::hold_display`], #205). Areas moved off the surface's
 /// top or left edge stop at it.
 pub(in crate::renderer) fn held_display_config(
     config: &Config,
@@ -179,7 +179,7 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
     }
     if !is_layered(config) {
         let mut panel = config.clone();
-        panel.active_layer = crate::LayerRef::Base;
+        panel.set_active_layer(crate::LayerRef::Base);
         return Ok(vec![panel]);
     }
     if config.validate_overlays().is_err() {
@@ -197,7 +197,7 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
     if let Err(reason) = config.validate_line_offset_layout() {
         return Err(FiggyError::InvalidConfig {
             field: "line_offsets",
-            kind: reason,
+            kind: reason.into_kind(),
         });
     }
     match config.expand() {
@@ -221,7 +221,7 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
             panel.overlays.clear();
             panel.subplots.clear();
             panel.line_offsets = None;
-            panel.active_layer = crate::LayerRef::Base;
+            panel.set_active_layer(crate::LayerRef::Base);
             Ok(vec![panel])
         }
         // A squeezed subplot holding an inset is refused by name (#419),
@@ -237,6 +237,10 @@ pub(crate) fn expand_for_render(config: &Config) -> Result<Vec<Config>> {
             kind: crate::RuleKind::LayerOutsideChart,
         }),
         Err(crate::layout::LayoutError::Infeasible) => Err(FiggyError::InvalidConfig {
+            field: "overlays",
+            kind: crate::RuleKind::NoFeasibleLayout,
+        }),
+        Err(_) => Err(FiggyError::InvalidConfig {
             field: "overlays",
             kind: crate::RuleKind::NoFeasibleLayout,
         }),

@@ -1,18 +1,26 @@
-//! The cache, the end of a frame and the raster exports.
+//! The cache, the export boundary and the raster exports.
 
 use super::*;
 
-impl RadialRenderer {
+impl RadialCache {
     /// Drop internal frame/annotation references. External frames stay valid.
-    /// Retired allocation credits are processed through [`Self::end_frame`].
-    pub fn clear_cache(&mut self) {
+    /// Their resources retire at the renderer's next boundary.
+    pub(crate) fn clear_cache(&mut self) {
         self.cached = None;
         self.annotations_cached = None;
         self.annotation_layer.clear();
     }
-    /// Call after submitting/discarding ALL recorded frames, including old
-    /// snapshots. Completion credits are asynchronous, as in Renderer.
-    pub fn end_frame(&self) {
+    /// The frame the last prepare cached, if any.
+    pub(crate) fn cached_frame(&self) -> Option<Arc<RadialFrame>> {
+        self.cached
+            .as_ref()
+            .map(|(_, _, _, _, frame)| Arc::clone(frame))
+    }
+    /// The boundary an export reports once its work completed: the
+    /// bundle's one retirement path (#512), which retires nothing while a
+    /// frame is open on the bundle; the batch then waits for that frame's
+    /// end.
+    pub(crate) fn retire(&self) {
         crate::renderer::retire_on_completion(self.gpu.ledger(), self.gpu.queue());
     }
     /// Render `chart` at logical `size` and `options.scale`, over
@@ -20,12 +28,12 @@ impl RadialRenderer {
     /// Available on native and WASM; includes the model's current
     /// hover/selection. A radial chart has one panel, so `options.scope` does
     /// not change the image. [`Self::export_png`] encodes it.
-    pub async fn export_rgba(
+    pub(crate) async fn export_rgba(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<RasterImage, RadialError> {
+    ) -> crate::Result<RasterImage> {
         self.export_rgba_with_background(chart, size, options, RadialExportBackground::Document)
             .await
     }
@@ -35,13 +43,13 @@ impl RadialRenderer {
     /// export's alone: the chart is read, never edited, and the frame
     /// [`Self::prepare`] returns for it keeps drawing the chart's
     /// background (the export binds its own copy of the frame's globals).
-    pub async fn export_rgba_with_background(
+    pub(crate) async fn export_rgba_with_background(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         background: RadialExportBackground,
-    ) -> Result<RasterImage, RadialError> {
+    ) -> crate::Result<RasterImage> {
         let frame = self.export_frame(chart, size, options.scale)?;
         let annotations = self.export_annotations(&frame, chart, options.scale)?;
         let bound = self.export_bind_group(&frame, background)?;
@@ -59,12 +67,12 @@ impl RadialRenderer {
     /// [`Self::export_rgba`], polling the device on this thread until the
     /// readback completes.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn export_rgba_blocking(
+    pub(crate) fn export_rgba_blocking(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<RasterImage, RadialError> {
+    ) -> crate::Result<RasterImage> {
         self.export_rgba_with_background_blocking(
             chart,
             size,
@@ -76,13 +84,13 @@ impl RadialRenderer {
     /// [`Self::export_rgba_with_background`], polling the device on this
     /// thread until the readback completes.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn export_rgba_with_background_blocking(
+    pub(crate) fn export_rgba_with_background_blocking(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         background: RadialExportBackground,
-    ) -> Result<RasterImage, RadialError> {
+    ) -> crate::Result<RasterImage> {
         let frame = self.export_frame(chart, size, options.scale)?;
         let annotations = self.export_annotations(&frame, chart, options.scale)?;
         let bound = self.export_bind_group(&frame, background)?;
@@ -98,39 +106,39 @@ impl RadialRenderer {
 
     /// [`Self::export_png`], polling the device on this thread.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn export_png_blocking(
+    pub(crate) fn export_png_blocking(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<Vec<u8>, RadialError> {
+    ) -> crate::Result<Vec<u8>> {
         let image = self.export_rgba_blocking(chart, size, options)?;
-        crate::encode_png(&image).map_err(radial_gpu_error)
+        crate::encode_png(&image)
     }
 
     /// [`Self::export_rgba`], encoded as PNG bytes in memory.
-    pub async fn export_png(
+    pub(crate) async fn export_png(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<Vec<u8>, RadialError> {
+    ) -> crate::Result<Vec<u8>> {
         let image = self.export_rgba(chart, size, options).await?;
-        crate::encode_png(&image).map_err(radial_gpu_error)
+        crate::encode_png(&image)
     }
 
     /// [`Self::export_rgba_with_background`], encoded as PNG bytes in memory.
-    pub async fn export_png_with_background(
+    pub(crate) async fn export_png_with_background(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         background: RadialExportBackground,
-    ) -> Result<Vec<u8>, RadialError> {
+    ) -> crate::Result<Vec<u8>> {
         let image = self
             .export_rgba_with_background(chart, size, options, background)
             .await?;
-        crate::encode_png(&image).map_err(radial_gpu_error)
+        crate::encode_png(&image)
     }
 
     /// Render `draw` into a cleared target of `width x height` physical
@@ -149,13 +157,13 @@ impl RadialRenderer {
         size: (u32, u32),
         clear: crate::color::Color,
         draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) -> Result<RasterImage, RadialError> {
-        self.gpu.health().check().map_err(radial_gpu_error)?;
+    ) -> crate::Result<RasterImage> {
+        self.gpu.health().check()?;
         #[cfg(not(target_arch = "wasm32"))]
         let result = crate::renderer::native_export_scoped(
             self.gpu.device(),
             self.render_rgba_inner(size, clear, draw),
-            radial_gpu_error,
+            std::convert::identity,
         )
         .await;
         #[cfg(target_arch = "wasm32")]
@@ -170,8 +178,8 @@ impl RadialRenderer {
         size: (u32, u32),
         clear: crate::color::Color,
         draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) -> Result<RasterImage, RadialError> {
-        self.gpu.health().check().map_err(radial_gpu_error)?;
+    ) -> crate::Result<RasterImage> {
+        self.gpu.health().check()?;
         let result = crate::renderer::native_export_scoped_blocking(
             self.gpu.device(),
             || {
@@ -181,7 +189,7 @@ impl RadialRenderer {
                     .map_err(radial_readback_error)?;
                 self.render_rgba_finish(job)
             },
-            radial_gpu_error,
+            std::convert::identity,
         );
         self.render_rgba_end(result)
     }
@@ -190,13 +198,10 @@ impl RadialRenderer {
     /// transient target and readback buffer are dropped: end the frame, and
     /// fail the export on a GPU error that reached the uncaptured-error
     /// handler meanwhile (a browser scope resolves asynchronously).
-    fn render_rgba_end(
-        &self,
-        result: Result<RasterImage, RadialError>,
-    ) -> Result<RasterImage, RadialError> {
-        self.end_frame();
+    fn render_rgba_end(&self, result: crate::Result<RasterImage>) -> crate::Result<RasterImage> {
+        self.retire();
         let image = result?;
-        self.gpu.health().check().map_err(radial_gpu_error)?;
+        self.gpu.health().check()?;
         Ok(image)
     }
 
@@ -205,15 +210,11 @@ impl RadialRenderer {
         size: (u32, u32),
         clear: crate::color::Color,
         draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) -> Result<RasterImage, RadialError> {
+    ) -> crate::Result<RasterImage> {
         let mut job = self.render_rgba_submit(size, clear, draw)?;
         #[cfg(target_arch = "wasm32")]
         if let Some(scopes) = job.scopes.take() {
-            scopes
-                .request_all()
-                .finish()
-                .await
-                .map_err(radial_gpu_error)?;
+            scopes.request_all().finish().await?;
         }
         job.readback.wait().await.map_err(radial_readback_error)?;
         self.render_rgba_finish(job)
@@ -226,17 +227,16 @@ impl RadialRenderer {
         (width, height): (u32, u32),
         clear: crate::color::Color,
         draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) -> Result<RadialRgbaJob, RadialError> {
+    ) -> crate::Result<RadialRgbaJob> {
         let stride = (u64::from(width) * 4).div_ceil(256) * 256;
         let bytes = stride * u64::from(height);
         if bytes > self.gpu.device().limits().max_buffer_size {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialReadbackLimit));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialReadbackLimit).into());
         }
         self.admit(u64::from(width) * u64::from(height) * 4 + bytes)?;
         let device = self.gpu.device();
         #[cfg(target_arch = "wasm32")]
-        let browser_scopes = crate::renderer::BrowserErrorScopes::push(device, "radial export")
-            .map_err(radial_gpu_error)?;
+        let browser_scopes = crate::renderer::BrowserErrorScopes::push(device, "radial export")?;
         // gpu-alloc: ExportTarget
         let target = crate::renderer::create_texture_checked(
             device,
@@ -250,13 +250,12 @@ impl RadialRenderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: self.format,
+                format: self.pipelines.format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             },
             "radial export target",
-        )
-        .map_err(radial_gpu_error)?;
+        )?;
         let target = TrackedTexture::new(self.gpu.ledger(), GpuResourceKind::ExportTarget, target);
         // gpu-alloc: Readback
         let buffer = gpu_created(device, "radial readback", || {
@@ -327,7 +326,7 @@ impl RadialRenderer {
 
     /// After the job's wait: read the target back as straight-alpha RGBA8
     /// (linear, whatever the format's encoding).
-    fn render_rgba_finish(&self, mut job: RadialRgbaJob) -> Result<RasterImage, RadialError> {
+    fn render_rgba_finish(&self, mut job: RadialRgbaJob) -> crate::Result<RasterImage> {
         let (width, height) = job.size;
         let stride = job.stride;
         let mut rgba = job
@@ -342,7 +341,7 @@ impl RadialRenderer {
             .map_err(radial_readback_error)?;
         for pixel in rgba.chunks_exact_mut(4) {
             if matches!(
-                self.format,
+                self.pipelines.format,
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             ) {
                 pixel.swap(0, 2);
@@ -351,7 +350,7 @@ impl RadialRenderer {
                 for i in 0..3 {
                     let alpha = f32::from(pixel[3]) / 255.0;
                     let mut c = f32::from(pixel[i]) / 255.0;
-                    if self.format.is_srgb() {
+                    if self.pipelines.format.is_srgb() {
                         c = if c <= 0.04045 {
                             c / 12.92
                         } else {
@@ -359,7 +358,7 @@ impl RadialRenderer {
                         };
                     }
                     c = (c / alpha).clamp(0.0, 1.0);
-                    if self.format.is_srgb() {
+                    if self.pipelines.format.is_srgb() {
                         c = if c <= 0.0031308 {
                             c * 12.92
                         } else {

@@ -24,7 +24,6 @@ use harness::{
 use std::f64::consts::{PI, TAU};
 
 use renderer::config::{AxisScale, Category, TickVisibility};
-use renderer::data::Column;
 use renderer::data_config::{
     ContourConfig, ContourLabelConfig, DataLineStyleConfig, FieldFillConfig, FieldSeries, FillMode,
     GridLayout, LineInterpolation, MatrixOrientation, MatrixRef, Shading,
@@ -32,12 +31,12 @@ use renderer::data_config::{
 use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::polar::{GridShape, PolarOptions};
 use renderer::{
     Anchor, Annotation, AnnotationKind, AnnotationSkip, BoxStyle, Chart, Color, ColorBarOptions,
     ColorMap, ColumnSource, DataRenderType, DataSelectionsConfig, PickedData, PickedDataRef,
     RasterImage, RenderWarning, Renderer, SeriesConfig, Subplot,
 };
+use renderer::{GridShape, PolarOptions};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 480;
@@ -79,7 +78,7 @@ fn upload(
     let ga = col(ga.to_vec());
     let gr = col(gr.to_vec());
     let ids: Vec<String> = (0..columns).map(|i| format!("z{i}")).collect();
-    let values: Vec<Column<f64>> = (0..columns)
+    let values: Vec<Vec<f64>> = (0..columns)
         .map(|i| col((0..rows).map(|j| z(i, j)).collect()))
         .collect();
     let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("ga", &ga), ("gr", &gr)];
@@ -175,14 +174,13 @@ fn field(
 fn contour(levels: Vec<f64>, width: f32, labels: Option<ContourLabelConfig>) -> ContourConfig {
     ContourConfig {
         levels,
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: LINE,
-            line_width: width,
-            fill: None,
-            fill_color: None,
-            interpolation: LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(LINE)
+            .with_line_width(width)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(LineInterpolation::Linear),
         per_level_color: None,
         labels,
     }
@@ -257,21 +255,28 @@ fn angle_diff(a: f64, b: f64) -> f64 {
 }
 
 fn pick_request(p: (f64, f64)) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [p.0 as f32, p.1 as f32],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [p.0 as f32, p.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    }
+        1.0,
+        0.0,
+    )
 }
 
 fn pick(r: &mut Renderer, id: renderer::ChartId, p: (f64, f64)) -> Option<PickedData> {
-    test_gpu::block_on(r.pick_chart_data(id, pick_request(p)).unwrap().resolve()).unwrap()
+    test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request(p))
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap()
 }
 
 fn cell_of(picked: Option<PickedData>) -> Option<(usize, usize)> {
@@ -485,7 +490,7 @@ fn repeating_the_first_column_closes_the_interpolated_seam() {
     let ga = col(vec![0.0, 90.0, 180.0, 270.0]);
     let closed = col(vec![0.0, 90.0, 180.0, 270.0, 360.0]);
     let gr = col(vec![0.0, 1.0]);
-    let zs: Vec<Column<f64>> = z.iter().map(|v| col(vec![*v, *v])).collect();
+    let zs: Vec<Vec<f64>> = z.iter().map(|v| col(vec![*v, *v])).collect();
     r.add_columns(&[
         ("ga", &ga as &dyn ColumnSource),
         ("ga_closed", &closed),
@@ -533,7 +538,7 @@ fn log_and_inverted_radius_axes_place_the_rings() {
     let ga = col(vec![0.0, 180.0, 360.0]);
     let decades = col(vec![1.0, 10.0, 100.0, 1000.0]);
     let linear = col(vec![0.0, 1.0, 2.0, 3.0]);
-    let zs: Vec<Column<f64>> = (0..2)
+    let zs: Vec<Vec<f64>> = (0..2)
         .map(|i| col((0..3).map(|j| (i * 3 + j) as f64).collect()))
         .collect();
     r.add_columns(&[
@@ -625,7 +630,8 @@ fn the_pick_answers_the_annular_cell_and_the_selection_steps() {
     let mut chart = chart((0.0, RINGS as f64), colorbar(0.0, 31.0));
     polar_mut(&mut chart).inner_radius_fraction = 0.2;
     polar_mut(&mut chart).sector = Some([0.0, 270.0]);
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let series = vec![field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
     let id = r
         .register_chart(chart.config().clone(), series.clone())
@@ -775,7 +781,7 @@ fn the_picked_highlight_outlines_the_annular_cell() {
 fn ring_field(r: &mut Renderer) -> Vec<String> {
     let ga = col((0..=12).map(|i| i as f64 * 30.0).collect());
     let gr = col((0..=4).map(|j| j as f64).collect());
-    let zs: Vec<Column<f64>> = (0..12)
+    let zs: Vec<Vec<f64>> = (0..12)
         .map(|_| col((0..=4).map(|j| j as f64).collect()))
         .collect();
     let ids: Vec<String> = (0..12).map(|i| format!("z{i}")).collect();
@@ -841,7 +847,7 @@ fn spoke_contours_keep_their_pixel_width() {
     let mut r = renderer();
     let ga = col((0..12).map(|i| i as f64 * 30.0).collect());
     let gr = col(vec![0.0, 4.0]);
-    let zs: Vec<Column<f64>> = (0..12).map(|i| col(vec![i as f64 * 30.0; 2])).collect();
+    let zs: Vec<Vec<f64>> = (0..12).map(|i| col(vec![i as f64 * 30.0; 2])).collect();
     let ids: Vec<String> = (0..12).map(|i| format!("z{i}")).collect();
     let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("ga", &ga), ("gr", &gr)];
     batch.extend(
@@ -907,7 +913,7 @@ fn contour_edges_follow_the_exact_pixel_distance() {
     let ring_ids = ring_field(&mut r);
     let ga = col((0..12).map(|i| i as f64 * 30.0).collect());
     let gr = col(vec![0.0, 4.0]);
-    let zs: Vec<Column<f64>> = (0..12).map(|i| col(vec![i as f64 * 30.0; 2])).collect();
+    let zs: Vec<Vec<f64>> = (0..12).map(|i| col(vec![i as f64 * 30.0; 2])).collect();
     let spoke_ids: Vec<String> = (0..12).map(|i| format!("w{i}")).collect();
     let mut batch: Vec<(&str, &dyn ColumnSource)> = vec![("sa", &ga), ("sr", &gr)];
     batch.extend(
@@ -1059,7 +1065,8 @@ fn a_ring_contour_picks_and_highlights_its_level() {
     let mut r = renderer();
     let ids = ring_field(&mut r);
     let mut chart = chart((0.0, 4.0), colorbar(0.0, 4.0));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let series = vec![field(
         &ids,
         GridLayout::Centers,
@@ -1201,7 +1208,11 @@ fn annotations_on_a_polar_heatmap() {
         .unwrap();
     save("polar-heatmap-annotations", &img);
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert_eq!(map.find(0), None);
@@ -1284,7 +1295,7 @@ fn sixty_five_thousand_angle_cells_draw_and_pick_the_last() {
     let gr_col = col(gr);
     r.add_columns(&[("ga", &ga_col as &dyn ColumnSource), ("gr", &gr_col)])
         .unwrap();
-    let zs: Vec<Column<f64>> = (0..n).map(|i| col(vec![(i % 7) as f64; rings])).collect();
+    let zs: Vec<Vec<f64>> = (0..n).map(|i| col(vec![(i % 7) as f64; rings])).collect();
     let ids: Vec<String> = (0..n).map(|i| format!("z{i}")).collect();
     let batch: Vec<(&str, &dyn ColumnSource)> = ids
         .iter()
@@ -1306,7 +1317,8 @@ fn sixty_five_thousand_angle_cells_draw_and_pick_the_last() {
         bar.color_for_z(((n - 1) % 7) as f64),
         "the last angle cell",
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let started = std::time::Instant::now();
     assert_eq!(cell_of(pick(&mut r, id, last)), Some((n - 1, 32)));
@@ -1322,7 +1334,7 @@ fn a_four_million_cell_polar_grid_draws() {
     let gr = col((0..=n).map(|j| j as f64).collect());
     r.add_columns(&[("ga", &ga as &dyn ColumnSource), ("gr", &gr)])
         .unwrap();
-    let zs: Vec<Column<f64>> = (0..n)
+    let zs: Vec<Vec<f64>> = (0..n)
         .map(|i| col((0..n).map(|j| ((i + j) % 2) as f64).collect()))
         .collect();
     let ids: Vec<String> = (0..n).map(|i| format!("z{i}")).collect();

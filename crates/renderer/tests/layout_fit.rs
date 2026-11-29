@@ -95,19 +95,14 @@ fn title_clears_labels(config: &Config) -> bool {
 /// margins whatever format the helpers choose for a new chart (#370 made
 /// that `Auto`, which writes `-0.6`).
 fn audit_chart_fixed(r: &mut Renderer) -> (Chart, [SeriesConfig; 1]) {
-    let config = Config {
-        layout_state: LayoutState::Fixed,
-        ..Chart::sized(800, 600).config().clone()
-    };
+    let config = (Chart::sized(800, 600).config().clone()).with_layout_state(LayoutState::Fixed);
     let documented = renderer::default::default_config();
-    let config = Config {
-        top_x: documented.top_x,
-        bottom_x: documented.bottom_x,
-        left_y: documented.left_y,
-        right_y: documented.right_y,
-        chart_title: documented.chart_title,
-        ..config
-    };
+    let config = config
+        .with_top_x(documented.top_x)
+        .with_bottom_x(documented.bottom_x)
+        .with_left_y(documented.left_y)
+        .with_right_y(documented.right_y)
+        .with_chart_title(documented.chart_title);
     let (chart, series) = audit_chart_in(r, Chart::new(config));
     (chart.with_label_format(LabelFormat::Decimal), series)
 }
@@ -155,7 +150,9 @@ fn draws_and_exports_never_change_the_config() {
         let _ = export(&mut r, &chart, &series, options);
         assert_eq!(chart.config(), &stored, "{options:?}");
     }
-    let mut view = r.create_chart_view(&chart, stored.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, stored.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     let _ = r
         .prepare(&mut [ChartDrawItem {
             view: &mut view,
@@ -249,7 +246,7 @@ fn a_registered_chart_is_fitted_when_registered_and_edited_never_when_drawn() {
     let mut unfitted = fixed.config().clone();
     unfitted.layout_state = LayoutState::Fitted;
     let id = r.register_chart(unfitted.clone(), series.to_vec()).unwrap();
-    let laid = r.chart_config(id).unwrap().clone();
+    let laid = r.chart(id).unwrap().config().clone();
     // Registration fits the new chart once: its ranges, then its layout to
     // them, as the host's own `fit_ranges` on the chart object does.
     let mut held = Chart::new(unfitted.clone());
@@ -258,8 +255,10 @@ fn a_registered_chart_is_fitted_when_registered_and_edited_never_when_drawn() {
     assert_eq!(laid, fitted(&laid), "with its layout fitted");
 
     // Draws and exports draw it as stored.
-    let stamp = r.chart_render_stamp(id).unwrap();
-    let mut view = r.create_chart_view(&fixed, laid.chart_area.0).unwrap();
+    let stamp = r.chart(id).unwrap().render_stamp();
+    let mut view = r
+        .create_chart_view(&fixed, laid.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     let _ = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
             chart_id: id,
@@ -272,28 +271,28 @@ fn a_registered_chart_is_fitted_when_registered_and_edited_never_when_drawn() {
             .block_on()
             .unwrap();
     }
-    assert_eq!(r.chart_config(id).unwrap(), &laid);
-    assert_eq!(r.chart_render_stamp(id).unwrap(), stamp);
+    assert_eq!(r.chart(id).unwrap().config(), &laid);
+    assert_eq!(r.chart(id).unwrap().render_stamp(), stamp);
 
     // An edit of the chart is fitted as part of the edit.
     let mut edited = laid.clone();
     edited.chart_title.text.segments =
         renderer::text::rich_segments_from_label("A longer title\nover two lines");
-    r.set_chart_config(id, edited.clone()).unwrap();
-    assert_eq!(r.chart_config(id).unwrap(), &fitted(&edited));
-    assert_ne!(r.chart_render_stamp(id).unwrap(), stamp);
+    r.chart_mut(id).unwrap().set_config(edited.clone()).unwrap();
+    assert_eq!(r.chart(id).unwrap().config(), &fitted(&edited));
+    assert_ne!(r.chart(id).unwrap().render_stamp(), stamp);
 
     // A host that sets a layout of its own keeps it.
-    let mut manual = r.chart_config(id).unwrap().clone();
+    let mut manual = r.chart(id).unwrap().config().clone();
     manual.left_y.out_margin += 30.0;
     manual.layout_state = LayoutState::Fixed;
-    r.set_chart_config(id, manual.clone()).unwrap();
-    assert_eq!(r.chart_config(id).unwrap(), &manual);
+    r.chart_mut(id).unwrap().set_config(manual.clone()).unwrap();
+    assert_eq!(r.chart(id).unwrap().config(), &manual);
     let _ = r
         .export_rgba(ExportSource::Registered(id), ExportOptions::panel(1.0))
         .block_on()
         .unwrap();
-    assert_eq!(r.chart_config(id).unwrap(), &manual);
+    assert_eq!(r.chart(id).unwrap().config(), &manual);
 }
 
 #[test]
@@ -306,12 +305,12 @@ fn an_identical_config_changes_nothing() {
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let laid = r.chart_config(id).unwrap().clone();
+    let laid = r.chart(id).unwrap().config().clone();
     assert_eq!(&laid, chart.config(), "a fitted chart registers as it is");
-    let stamp = r.chart_render_stamp(id).unwrap();
-    r.set_chart_config(id, laid.clone()).unwrap();
-    assert_eq!(r.chart_config(id).unwrap(), &laid);
-    assert_eq!(r.chart_render_stamp(id).unwrap(), stamp);
+    let stamp = r.chart(id).unwrap().render_stamp();
+    r.chart_mut(id).unwrap().set_config(laid.clone()).unwrap();
+    assert_eq!(r.chart(id).unwrap().config(), &laid);
+    assert_eq!(r.chart(id).unwrap().render_stamp(), stamp);
 }
 
 /// A saved fitted chart that is loaded and made into a chart again is
@@ -386,7 +385,7 @@ fn a_monotonic_chart_is_registered_fixed() {
     assert_eq!(config.layout_state, LayoutState::Fitted);
     let id = r.register_monotonic_chart(config, Vec::new()).unwrap();
     assert_eq!(
-        r.monotonic_config(id).unwrap().layout_state,
+        r.monotonic_chart_ref(id).unwrap().config().layout_state,
         LayoutState::Fixed
     );
 }

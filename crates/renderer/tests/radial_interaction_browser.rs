@@ -1,8 +1,8 @@
 //! Real WebGPU round trips through the common renderer interaction API.
 #![cfg(target_arch = "wasm32")]
 use renderer::{
-    Color, DecorationId, RadialChart, RadialFrame, RadialKind, RadialRenderer, RadialSlice,
-    RadialTarget, RendererDevice, layout::NudgeResult,
+    Color, DecorationId, RadialChart, RadialFrame, RadialKind, RadialSlice, RadialTarget, Renderer,
+    RendererDevice, layout::NudgeResult,
 };
 use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
@@ -44,15 +44,11 @@ fn edit_radial(frame: &RadialFrame, chart: &mut RadialChart, key: DecorationId) 
 #[wasm_bindgen_test(async)]
 async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     let instance = renderer::gpu::create_instance();
-    let adapter = renderer::gpu::request_adapter_async(&instance)
-        .await
-        .unwrap();
-    let (device, queue) = renderer::gpu::request_device_async(&adapter).await.unwrap();
+    let adapter = renderer::gpu::request_adapter(&instance).await.unwrap();
+    let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
     assert!(device.as_webgpu().is_some());
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
-    let mut r = RadialRenderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm)
-        .await
-        .unwrap();
+    let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
     let mut c = RadialChart {
         kind: RadialKind::Donut { inner_radius: 0.5 },
         slices: vec![
@@ -63,9 +59,10 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     };
     c.set_title_text("Radial");
     c.format_labels();
-    let frame = r.prepare(&c, (800, 520), 2.).unwrap();
-    let before = r
-        .export_rgba(&c, (800, 520), renderer::ExportOptions::document(2.))
+    let id = r.register_radial_chart_async(c.clone()).await.unwrap();
+    let frame = radial(&mut r, id, &c).prepare((800, 520), 2.).unwrap();
+    let before = radial(&mut r, id, &c)
+        .export_rgba((800, 520), renderer::ExportOptions::document(2.))
         .await
         .unwrap();
     edit_radial(
@@ -73,8 +70,8 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
         &mut c,
         DecorationId::RadialLabel(RadialTarget::main(0)),
     );
-    let after = r
-        .export_rgba(&c, (800, 520), renderer::ExportOptions::document(2.))
+    let after = radial(&mut r, id, &c)
+        .export_rgba((800, 520), renderer::ExportOptions::document(2.))
         .await
         .unwrap();
     assert_ne!(before.rgba, after.rgba);
@@ -83,7 +80,7 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
             .unwrap()
             .starts_with(b"\x89PNG\r\n\x1a\n")
     );
-    r.end_frame();
+    r.end_gpu_frame();
 }
 
 #[path = "support/radial_export.rs"]
@@ -91,10 +88,21 @@ mod radial_export;
 #[wasm_bindgen_test(async)]
 async fn radial_png_preserves_hover_progress_and_persistent_selection_on_webgpu() {
     let instance = renderer::gpu::create_instance();
-    let adapter = renderer::gpu::request_adapter_async(&instance)
-        .await
-        .unwrap();
-    let (device, queue) = renderer::gpu::request_device_async(&adapter).await.unwrap();
+    let adapter = renderer::gpu::request_adapter(&instance).await.unwrap();
+    let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
     assert!(device.as_webgpu().is_some());
     radial_export::check(RendererDevice::new(device, queue).expect("figgy poll thread")).await;
+}
+
+/// The radial chart's calls, on `chart` stored as its document first
+/// (#512): the check edits its own copy of the document and stores each
+/// edit before it draws.
+fn radial<'r>(
+    r: &'r mut renderer::Renderer,
+    id: renderer::RadialChartId,
+    chart: &renderer::RadialChart,
+) -> renderer::RadialChartMut<'r> {
+    let mut radial = r.radial_chart(id).unwrap();
+    radial.set_chart(chart.clone()).unwrap();
+    radial
 }

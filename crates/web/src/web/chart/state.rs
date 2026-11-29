@@ -5,7 +5,7 @@ use super::*;
 
 impl FiggyChart {
     /// What a radial chart created on this chart draws with (#313,
-    /// `FiggyBoundedChart.create_on`): this chart's device bundle (its
+    /// `FiggyBoundedChart.createOn`): this chart's device bundle (its
     /// device, queue, device-loss record, GPU ledger and budget) and the
     /// instance and adapter its own surface came from. Clones of handles:
     /// the device lives while either chart holds them.
@@ -19,24 +19,42 @@ impl FiggyChart {
 
     pub(in crate::web) fn chart_config(&self) -> Result<&renderer::Config, JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_config(id),
-            None => self.renderer.chart_config(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.config()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.config()),
         }
         .map_err(js_err)
     }
 
     pub(in crate::web) fn chart_series(&self) -> Result<&[SeriesConfig], JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_series(id),
-            None => self.renderer.chart_series(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.series()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.series()),
         }
         .map_err(js_err)
     }
 
     pub(in crate::web) fn chart_selection(&self) -> Result<Option<HitId>, JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_selection(id),
-            None => self.renderer.chart_selection(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.selection()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.selection()),
         }
         .map_err(js_err)
     }
@@ -51,7 +69,10 @@ impl FiggyChart {
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_selection(selected)),
-            None => self.renderer.set_chart_selection(self.chart_id, selected),
+            None => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_selection(selected)),
         }
         .map_err(js_err)
     }
@@ -61,8 +82,9 @@ impl FiggyChart {
     /// would move its x-to-pixel mapping.
     pub(in crate::web) fn write_chart_config(
         &mut self,
-        config: renderer::Config,
+        mut config: renderer::Config,
     ) -> Result<(), JsValue> {
+        crate::web::fill_annotation_ids(&mut config.annotations.items);
         match self.monotonic {
             Some(id) => self
                 .renderer
@@ -77,7 +99,8 @@ impl FiggyChart {
                 }),
             None => self
                 .renderer
-                .set_chart_config(self.chart_id, config)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_config(config))
                 .map_err(js_err),
         }
     }
@@ -117,7 +140,10 @@ impl FiggyChart {
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_series(series)),
-            None => self.renderer.set_chart_series(self.chart_id, series),
+            None => self
+                .renderer
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_series(series)),
         }
         .map_err(js_err)?;
         self.sync_hitmap()?;
@@ -126,9 +152,10 @@ impl FiggyChart {
 
     pub(in crate::web) fn replace_chart_state(
         &mut self,
-        config: renderer::Config,
+        mut config: renderer::Config,
         mut series: Vec<SeriesConfig>,
     ) -> Result<(), JsValue> {
+        crate::web::fill_annotation_ids(&mut config.annotations.items);
         place_feynman_vertices(&mut series)?;
         match self.monotonic {
             // The series first; a document the editor refuses puts them back.
@@ -149,7 +176,8 @@ impl FiggyChart {
             }
             None => self
                 .renderer
-                .set_chart_state(self.chart_id, config, series)
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_state(config, series))
                 .map_err(js_err)?,
         }
         self.sync_hitmap()?;
@@ -241,16 +269,28 @@ impl FiggyChart {
         &self,
     ) -> Result<(std::borrow::Cow<'_, renderer::config::Config>, Rect, f32), JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_display_config(id),
-            None => self.renderer.chart_display_config(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.display_config()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.display_config()),
         }
         .map_err(js_err)
     }
 
     pub(super) fn render_stamp(&self) -> Result<renderer::ChartRenderStamp, JsValue> {
         match self.monotonic {
-            Some(id) => self.renderer.monotonic_render_stamp(id),
-            None => self.renderer.chart_render_stamp(self.chart_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.render_stamp()),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .map(|chart| chart.render_stamp()),
         }
         .map_err(js_err)
     }
@@ -308,7 +348,7 @@ impl FiggyChart {
         self.renderer.logical_column(id).is_some() || self.renderer.pool().triangles(id).is_some()
     }
 
-    /// Keep an auto-managed legend on `new_cfg` as `set_config` does: a
+    /// Keep an auto-managed legend on `new_cfg` as `setConfig` does: a
     /// heatmap's legend mark shows the colour map, so an auto-managed legend
     /// follows a new map while a host-written one stays as written.
     /// Returns whether `new_cfg` writes its own legend content, which ends
@@ -342,10 +382,13 @@ impl FiggyChart {
         }
         for id in referenced_columns(cfg) {
             if !self.column_registered(id) {
-                return Err(js_err(format!(
-                    "series '{}' references unregistered column '{id}'",
-                    cfg.series_id
-                )));
+                return Err(web_error(
+                    "unknown_column",
+                    format!(
+                        "series '{}' references unregistered column '{id}'",
+                        cfg.series_id
+                    ),
+                ));
             }
         }
         Ok(())
@@ -356,129 +399,17 @@ impl FiggyChart {
 impl FiggyChart {
     // ---- series registry (id-keyed upsert / unregister) ----
 
-    /// Register or update a line series over two registered columns.
-    ///
-    /// Upsert by `series_id`: a new id takes the next color of the active
-    /// cycle; an existing id is replaced in place and keeps its color.
-    /// Non-empty `label` adds/updates the legend row; its `$…$` spans are
-    /// TeX and `\$` is a dollar sign.
-    pub fn add_line_series(
-        &mut self,
-        series_id: &str,
-        x_column: &str,
-        y_column: &str,
-        line_width: f32,
-        label: &str,
-    ) -> Result<(), JsValue> {
-        let current = self.chart_series()?.to_vec();
-        let existing = current.iter().position(|c| c.series_id == series_id);
-        let color = match existing {
-            // The series' own colour: its line's, or, with markers only,
-            // its markers' (a scatter, a stem or a series with errors).
-            Some(i) => match &current[i].render_type {
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    line: Some(line), ..
-                }) => line.line_color,
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter),
-                    ..
-                }) => scatter.point_color,
-                _ => self.cycle.color(i),
-            },
-            None => self.cycle.color(self.color_seq),
-        };
-        let next_color_seq = if existing.is_none() {
-            self.color_seq
-                .checked_add(1)
-                .ok_or_else(|| js_err("series color sequence exhausted"))?
-        } else {
-            self.color_seq
-        };
-        let label_changed = !label.is_empty();
-        let rich_label = if label_changed {
-            Some(self.label_text(label)?)
-        } else {
-            existing.and_then(|i| current[i].label.clone())
-        };
-
-        let cfg = SeriesConfig {
-            series_id: series_id.into(),
-            source_id: None,
-            label: rich_label.clone(),
-            x_column: x_column.into(),
-            y_column: y_column.into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: color,
-                    line_width: line_width.max(0.5),
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                }),
-                errors: None,
-                stem: None,
-            }),
-        };
-        self.ensure_columns_exist(&cfg)?;
-        let legend_entry = renderer::config::legend_entry_of_series(
-            &self.chart_config()?.legend.content,
-            &current,
-            series_id,
-        );
-        let mut proposed = current;
-        if let Some(index) = existing {
-            proposed[index] = cfg.clone();
-        } else {
-            proposed.try_reserve(1).map_err(js_err)?;
-            proposed.push(cfg.clone());
-        }
-        self.renderer
-            .preflight_chart_styles(&proposed)
-            .map_err(js_err)?;
-        let mut next_config = self.chart_config()?.clone();
-        if label_changed && let Some(label) = rich_label {
-            match legend_entry {
-                Some(index) => renderer::config::set_legend_entry_label(
-                    &mut next_config.legend.content,
-                    index,
-                    renderer::config::series_symbol_segments(
-                        &cfg,
-                        next_config.colorbar.as_ref().map(|bar| &bar.colormap),
-                    ),
-                    label.segments,
-                ),
-                None => renderer::config::append_legend_entry_rich(
-                    &mut next_config.legend.content,
-                    renderer::config::series_symbol_segments(
-                        &cfg,
-                        next_config.colorbar.as_ref().map(|bar| &bar.colormap),
-                    ),
-                    label.segments,
-                ),
-            }
-            next_config.legend.visible = true;
-        } else {
-            renderer::config::update_legend_symbols_preserving_text(
-                &mut next_config.legend.content,
-                &proposed,
-                next_config.colorbar.as_ref().map(|bar| &bar.colormap),
-            );
-        }
-
-        self.replace_chart_state(next_config, proposed)?;
-        self.color_seq = next_color_seq;
-        Ok(())
-    }
-
     /// Set / change / remove a series' legend label. `'\n'` breaks lines;
     /// unicode sub/superscripts (`₀`, `⁻`, …) map to styled segments;
     /// `$…$` spans are TeX and `\$` is a dollar sign.
     /// Empty string removes the legend row. Returns `true` when the
     /// series exists.
-    pub fn set_series_label(&mut self, series_id: &str, label: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = setSeriesLabel)]
+    pub fn set_series_label(
+        &mut self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        label: &str,
+    ) -> Result<bool, JsValue> {
         let mut series = self.chart_series()?.to_vec();
         let Some(i) = series.iter().position(|c| c.series_id == series_id) else {
             return Ok(false);
@@ -524,7 +455,11 @@ impl FiggyChart {
     /// remove its row; freely edited legends preserve their text and only
     /// synchronize recognized series symbols.
     /// Returns `true` when the series existed.
-    pub fn remove_series(&mut self, series_id: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = removeSeries)]
+    pub fn remove_series(
+        &mut self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+    ) -> Result<bool, JsValue> {
         let mut series = self.chart_series()?.to_vec();
         let Some(i) = series.iter().position(|c| c.series_id == series_id) else {
             return Ok(false);
@@ -553,60 +488,71 @@ impl FiggyChart {
 
     /// Replace one contour series' levels with axis-native nice levels.
     /// The resulting explicit values remain the series SSoT.
+    #[wasm_bindgen(js_name = setContourNiceLevels)]
     pub fn set_contour_nice_levels(
         &mut self,
-        series_id: &str,
-        target_count: usize,
-        use_colormap_colors: bool,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        #[wasm_bindgen(js_name = targetCount)] target_count: usize,
+        #[wasm_bindgen(js_name = useColormapColors)] use_colormap_colors: bool,
     ) -> Result<u32, JsValue> {
         let colorbar = self
             .chart_config()?
             .colorbar
             .clone()
-            .ok_or_else(|| js_err("contour levels need Config.colorbar"))?;
+            .ok_or_else(|| web_error("no_colorbar", "contour levels need Config.colorbar"))?;
         let mut series = self.chart_series()?.to_vec();
         let cfg = series
             .iter_mut()
             .find(|cfg| cfg.series_id == series_id)
-            .ok_or_else(|| js_err("no series with this id in the chart"))?;
+            .ok_or_else(|| web_error("not_found", "no series with this id in the chart"))?;
         let contour = match &mut cfg.render_type {
             DataRenderType::Field(renderer::data_config::FieldSeries {
                 contour: Some(contour),
                 ..
             }) => contour,
-            _ => return Err(js_err("series does not have contour levels")),
+            _ => {
+                return Err(web_error(
+                    "wrong_kind",
+                    "series does not have contour levels",
+                ));
+            }
         };
         contour
             .set_nice_levels(&colorbar.axis, target_count)
-            .map_err(|error| js_err(format!("{error:?}")))?;
+            .map_err(|error| web_error("invalid_argument", format!("{error:?}")))?;
         if use_colormap_colors {
             contour.set_colormap_colors(&colorbar);
         }
         let count = u32::try_from(contour.levels.len()).map_err(js_err)?;
-        let json = serde_json::to_string(&series).map_err(js_err)?;
-        self.set_series(&json)?;
+        self.set_series_value(series)?;
         self.request_host_redraw();
         Ok(count)
     }
 
     /// Report the effective primitive/grid extent currently drawn.
     ///
-    /// Returns JSON text (`FiggyJson`), not an object: parse it with
-    /// `JSON.parse`.
     /// `{ drawn_count, cols, rows, truncated }`: counts, not pixels.
-    #[wasm_bindgen(unchecked_return_type = "FiggyJson")]
-    pub fn series_draw_info(&self, series_id: &str) -> Result<String, JsValue> {
+    #[wasm_bindgen(js_name = seriesDrawInfo, unchecked_return_type = "FiggySeriesDrawInfo")]
+    pub fn series_draw_info(
+        &self,
+        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+    ) -> Result<JsValue, JsValue> {
         let info = match self.monotonic {
-            Some(id) => self.renderer.monotonic_series_draw_info(id, series_id),
-            None => self.renderer.series_draw_info(self.chart_id, series_id),
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .and_then(|chart| chart.series_draw_info(series_id)),
+            None => self
+                .renderer
+                .chart(self.chart_id)
+                .and_then(|chart| chart.series_draw_info(series_id)),
         }
         .map_err(js_err)?;
-        serde_json::to_string(&serde_json::json!({
+        to_js(&serde_json::json!({
             "drawn_count": info.drawn_count,
             "cols": info.cols,
             "rows": info.rows,
             "truncated": info.truncated,
         }))
-        .map_err(js_err)
     }
 }

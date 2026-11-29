@@ -129,7 +129,15 @@ impl Renderer {
     /// changes that invalidate the captured GPU work: target-pipeline rebuild,
     /// pool layout change, replacement of any captured column allocation, or
     /// another transform/axis write to a captured `ChartView`.
+    ///
+    /// Frames (#494): outside a frame opened by [`Self::begin_frame`], the
+    /// call first retires the batch earlier calls left, before it retires
+    /// anything itself, so a host that never ends a frame keeps about one
+    /// frame of retired resources. Inside a frame it retires nothing. A host
+    /// without a guard that records one token and prepares another before
+    /// submitting keeps the recorded token alive until the submit.
     pub fn prepare(&mut self, items: &mut [ChartDrawItem<'_>]) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let result = self.prepare_items_unreported(items);
         self.reported(result)
     }
@@ -267,13 +275,14 @@ impl Renderer {
     ///
     /// Each stale view's raster is redrawn first, as for [`Self::prepare`],
     /// from the stored chart, its display placement and its selection
-    /// ([`Self::set_chart_selection`]). Mutating or removing a captured chart
+    /// ([`ChartMut::set_selection`]). Mutating or removing a captured chart
     /// makes its token stale. Changes to unrelated charts do not invalidate
     /// the captured chart stamps.
     pub fn prepare_registered(
         &mut self,
         items: &mut [RegisteredChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let result = self.prepare_registered_items_unreported(items);
         self.reported(result)
     }
@@ -347,13 +356,12 @@ impl Renderer {
                     continue;
                 }
                 validate_contour_level_count(&series.series_id, &series.render_type)?;
-                state
-                    .config
-                    .validate_series_on_polar(series)
-                    .map_err(|reason| FiggyError::InvalidSeriesConfig {
+                model::internal::validate::series_on_polar(&state.config, series).map_err(
+                    |reason| FiggyError::InvalidSeriesConfig {
                         series_id: series.series_id.clone(),
                         kind: reason,
-                    })?;
+                    },
+                )?;
                 preflight_contour_label_spacing(
                     &series.series_id,
                     &series.render_type,
@@ -487,6 +495,13 @@ impl Renderer {
         preparation.label_sources = &label_sources;
         let mut frame = preparation.prepare(&draws)?;
         frame.registered_charts = stamps;
+        // The prepare drew each chart's ink masks: an inked pick may read
+        // them now (#498).
+        for id in &charts {
+            if let Some(state) = self.chart_states.get_mut(id) {
+                state.inked = true;
+            }
+        }
         self.frame_residency = drawn;
         Ok(frame)
     }
@@ -777,7 +792,7 @@ impl Renderer {
     /// still draws its series, creating the pipeline, which reports the
     /// error through the usual path. Natively, and with nothing pending, it
     /// resolves at once.
-    pub async fn series_ready(&self) -> std::result::Result<(), PipelineFailure> {
+    pub async fn series_ready(&self) -> Result<()> {
         #[cfg(target_arch = "wasm32")]
         if let Some(queue) = &self.compile_queue {
             return queue
@@ -786,7 +801,7 @@ impl Renderer {
                     crate::compile_schedule::Scope::Screen,
                 )
                 .await
-                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome));
+                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome).into());
         }
         Ok(())
     }
@@ -794,7 +809,7 @@ impl Renderer {
     /// Resolves once every background compile scheduled so far has ended
     /// (#299). `Err` is the first that ended other than compiled; see
     /// [`Self::pipeline_failures`] for all of them. It always ends.
-    pub async fn pipelines_ready(&self) -> std::result::Result<(), PipelineFailure> {
+    pub async fn pipelines_ready(&self) -> Result<()> {
         #[cfg(target_arch = "wasm32")]
         if let Some(queue) = &self.compile_queue {
             return queue
@@ -803,7 +818,7 @@ impl Renderer {
                     crate::compile_schedule::Scope::All,
                 )
                 .await
-                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome));
+                .map_err(|(label, outcome)| pipeline_failure(&label, &outcome).into());
         }
         Ok(())
     }

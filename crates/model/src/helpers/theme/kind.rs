@@ -12,6 +12,7 @@ use crate::layer::LayerRef;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
+#[non_exhaustive]
 pub enum ChartKind {
     /// Lines, areas and steps: x-y series that draw a line.
     Line,

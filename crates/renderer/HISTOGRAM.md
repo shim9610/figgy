@@ -15,7 +15,7 @@ source is refused with `RuleKind::StreamedHistogram` (#284).
 
 For N bins, provide N+1 edges and N counts. When the lengths disagree, only the
 bins that have both edges and a count are drawn, and
-`renderer.series_draw_info(chart_id, series_id)?.truncated` is `true`.
+`renderer.chart(chart_id)?.series_draw_info(series_id)?.truncated` is `true`.
 Orientation determines the roles; column length is never used to guess them.
 Counts may also represent weighted values; label the value axis accordingly.
 Each bin's style override and selection remain keyed by its bin index in either
@@ -30,8 +30,8 @@ together. Nothing needs to be uploaded again.
 ```rust,ignore
 use renderer::data_config::{BarOrientation, DataRenderType, HistogramSeries};
 
-let mut config = renderer.chart_config(chart_id)?.clone();
-let mut series = renderer.chart_series(chart_id)?.to_vec();
+let mut config = renderer.chart(chart_id)?.config().clone();
+let mut series = renderer.chart(chart_id)?.series().to_vec();
 for s in &mut series {
     let DataRenderType::Histogram(HistogramSeries { bar }) = &mut s.render_type else {
         return Err("this example expects a histogram-only chart".into());
@@ -50,7 +50,7 @@ config.left_y.min = -4.2;
 config.left_y.max = 4.2;
 config.bottom_x.title_option.text.segments = renderer::text::rich_segments_from_text("Count");
 config.left_y.title_option.text.segments = renderer::text::rich_segments_from_text("Measured value");
-renderer.set_chart_state(chart_id, config, series)?;
+renderer.chart_mut(chart_id)?.set_state(config, series)?;
 // The next `prepare_registered` redraws the view's axes from the registered
 // config, as after any other Config edit. Orientation does not request
 // auto-fit.
@@ -77,10 +77,10 @@ The example uploads the data once and reuses those columns for both directions.
 가로 히스토그램은 `bar.orientation = BarOrientation::Horizontal`로 설정한다.
 이때 X컬럼은 빈도, Y컬럼은 구간 경계다. 세로 히스토그램과 컬럼 연결이 반대이므로
 기존 차트에서 방향만 바꾸면 안 된다. 위 예제처럼 컬럼 연결과 방향, 축 범위·제목을
-함께 바꾸고 `set_chart_state`로 반영한다. 데이터는 다시 올릴 필요가 없다.
+함께 바꾸고 `ChartMut::set_state`로 반영한다. 데이터는 다시 올릴 필요가 없다.
 
 구간이 N개면 경계는 N+1개, 빈도는 N개를 전달한다. 길이가 맞지 않으면 경계와 빈도가
-모두 있는 구간만 그리고, `renderer.series_draw_info(chart_id, series_id)?.truncated`가
+모두 있는 구간만 그리고, `renderer.chart(chart_id)?.series_draw_info(series_id)?.truncated`가
 `true`가 된다. 집계는 호스트가 담당하며, 일반 컬럼 데이터 소스를 그대로 사용한다.
 컬럼은 구간마다 한 행이라 언제나 상주 컬럼으로 충분하므로, 스트리밍 원본은
 `RuleKind::StreamedHistogram`으로 거부한다(#284).

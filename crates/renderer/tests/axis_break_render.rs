@@ -83,14 +83,15 @@ fn line(id: &str, x: &str, y: &str, color: Color, fill: Option<LineFill>) -> Ser
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: color,
-                line_width: 2.0,
-                fill_color: fill.as_ref().map(|_| GREEN),
-                fill,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(color)
+                    .with_line_width(2.0)
+                    .with_fill_color(fill.as_ref().map(|_| GREEN))
+                    .with_fill(fill)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -206,7 +207,8 @@ fn markers_on_each_piece_land_where_the_chrome_places_them() {
 #[test]
 fn weighted_pieces_draw_and_pick_where_the_chrome_places_them() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let xs = [1.0, 2.5, 4.0, 5.5, 7.0, 8.5];
     // Clear of the pieces' edges, where a marker is cut by its piece.
     let ys = [2.0, 5.0, 8.0, 93.0, 95.0, 97.0];
@@ -356,25 +358,27 @@ fn pick_at(
     scale: f32,
 ) -> Option<(String, usize)> {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 6.0 * scale,
-    };
+        scale,
+        6.0 * scale,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match hit {
         Some(renderer::PickedData::Point {
             series_id,
@@ -389,7 +393,8 @@ fn pick_at(
 #[test]
 fn a_pick_hits_what_each_piece_draws_and_nothing_in_a_gap() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "mx", vec![2.0, 8.0]);
     upload(&mut r, "my", vec![5.0, 95.0]);
     upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -546,7 +551,8 @@ fn a_panels_line_keeps_its_own_slope_in_each_piece() {
 #[test]
 fn a_panels_pick_hits_what_each_piece_draws() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "mx", vec![2.0, 8.0]);
     upload(&mut r, "my", vec![5.0, 95.0]);
     upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -598,10 +604,15 @@ fn a_panels_pick_hits_what_each_piece_draws() {
 fn screen(r: &mut Renderer, config: &renderer::Config, series: &[SeriesConfig]) -> RasterImage {
     let chart = Chart::new(config.clone());
     let rect = config.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|cfg| r.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            r.create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = series
         .iter()
@@ -770,7 +781,7 @@ fn a_streamed_source_on_a_broken_axis_is_refused() {
             .register_chart(config, series.clone())
             .expect("registration admits the columns; the streaming inspector names the rule");
         let result = r.inspect_streaming_capability(id);
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
         match result {
             Err(renderer::FiggyError::InvalidSeriesConfig { series_id, kind }) => {
                 assert_eq!(series_id, "m");
@@ -798,7 +809,7 @@ fn a_streamed_source_on_a_broken_axis_is_refused() {
     plain.left_y.breaks = None;
     let id = r.register_chart(plain, series.clone()).unwrap();
     r.inspect_streaming_capability(id).unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 const BLACK: Color = Color::from_rgb8(0, 0, 0);
@@ -1074,7 +1085,8 @@ fn sixteen_pieces_over_a_million_points_draw_and_pick() {
         64 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     // A deterministic spread over 0..100 on both axes.
     let spread = |seed: u64| -> Vec<f64> {
         (0..N as u64)
@@ -1190,12 +1202,12 @@ fn category_bars_cross_a_value_axis_cut() {
                     ("val", "pos")
                 }
             };
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 mode: CategoryBarMode::Grouped,
                 direction,
                 group_width: 0.8,
                 bar_gap: 4.0,
-            });
+            }));
             let series = [SeriesConfig {
                 series_id: "bars".into(),
                 source_id: None,
@@ -1205,12 +1217,10 @@ fn category_bars_cross_a_value_axis_cut() {
                 z_column: None,
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                     color: RED,
-                    style: CategoryBarStyle {
-                        material: renderer::Material::Flat,
-                        corner_radius: 0.0,
-                        outline: false,
-                        ..CategoryBarStyle::default()
-                    },
+                    style: CategoryBarStyle::new()
+                        .with_material(renderer::Material::Flat)
+                        .with_corner_radius(0.0)
+                        .with_outline(false),
                     labels: Default::default(),
                     label_format: Default::default(),
                     overrides: None,
@@ -1364,7 +1374,7 @@ impl Feature {
         self.on_axis(&mut config.left_y);
         if self == Feature::Polar {
             config.overlays.clear();
-            config.set_polar(Some(renderer::polar::PolarOptions::default()));
+            config.set_polar(Some(renderer::PolarOptions::default()));
         }
     }
 }
@@ -1458,25 +1468,28 @@ fn polar_coordinates_on_any_layer_select_the_full_shaders() {
 fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
     // The feature on no layer: basic through every entry.
     let mut r = layered_renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     assert_eq!(r.shader_set(), ShaderSet::Basic);
     let (plain, series) = layered_document_with("none", feature);
     export_document(&mut r, &plain, &series);
     let id = r.register_chart(plain.clone(), series.clone()).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [40.0, 40.0],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [40.0, 40.0],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT * 2,
         },
-        display_scale: 1.0,
-        max_distance_px: 6.0,
-    };
+        1.0,
+        6.0,
+    );
     test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1502,35 +1515,43 @@ fn a_feature_on_any_layer_selects_the_full_shaders(feature: Feature) {
         assert_eq!(r.shader_set(), ShaderSet::Basic, "{tag}");
         r.register_chart(with.clone(), series.clone()).unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Full, "{tag}: registration");
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
 
         // The feature given to a registered chart, and a pick of it
         // afterwards.
         let mut r = layered_renderer();
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r.register_chart(plain.clone(), series.clone()).unwrap();
         test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
         .unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Basic, "{tag}");
-        r.set_chart_config(id, with.clone()).unwrap();
+        r.chart_mut(id).unwrap().set_config(with.clone()).unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Full, "{tag}: set_chart_config");
         test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
         .unwrap();
 
-        // The same through `set_chart_state`.
+        // The same through `ChartMut::set_state`.
         let mut r = layered_renderer();
         let id = r.register_chart(plain.clone(), series.clone()).unwrap();
-        r.set_chart_state(id, with.clone(), series.clone()).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_state(with.clone(), series.clone())
+            .unwrap();
         assert_eq!(r.shader_set(), ShaderSet::Full, "{tag}: set_chart_state");
     }
 
@@ -1668,7 +1689,8 @@ fn the_full_shaders_draw_the_basic_pixels(feature: Feature) {
 #[test]
 fn picks_answer_the_same_through_either_shader_set() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "mx", vec![2.0, 8.0]);
     upload(&mut r, "my", vec![5.0, 95.0]);
     upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -1720,7 +1742,8 @@ fn picks_answer_the_same_through_either_shader_set() {
 fn picks_answer_the_same_once_a_probability_or_polar_chart_was_picked() {
     for feature in [Feature::Probability, Feature::Polar] {
         let mut r = renderer();
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         upload(&mut r, "mx", vec![2.0, 8.0]);
         upload(&mut r, "my", vec![5.0, 95.0]);
         upload(&mut r, "lx", vec![1.0, 9.0]);
@@ -1832,10 +1855,10 @@ fn a_fit_is_the_same_through_either_shader_set() {
         r.fit_ranges(&mut chart, &mut series).unwrap();
         r.ensure_errorbar_extent_engine_blocking().unwrap();
         let id = r.register_chart(config.clone(), series).unwrap();
-        let ticket = r.begin_auto_fit_all(id, 0.0).unwrap();
+        let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.0).unwrap();
         let resolved = ticket.resolve_blocking().unwrap();
         r.commit_auto_fit_all(resolved).unwrap();
-        let fitted = r.chart_config(id).unwrap();
+        let fitted = r.chart(id).unwrap().config();
         (
             (chart.config().bottom_x.min, chart.config().bottom_x.max),
             (chart.config().left_y.min, chart.config().left_y.max),
@@ -1891,7 +1914,7 @@ fn a_stream_that_gains_a_break_is_refused() {
     let mut x_broken = with_x_cuts(config(0.0, 100.0, &[(10.0, 90.0)]), &[(4.0, 6.0)]);
     x_broken.left_y.breaks = None;
     for broken in [config(0.0, 100.0, &[(10.0, 90.0)]), x_broken] {
-        r.set_chart_config(id, broken).unwrap();
+        r.chart_mut(id).unwrap().set_config(broken).unwrap();
         match r.inspect_streaming_capability(id) {
             Err(renderer::FiggyError::InvalidSeriesConfig { series_id, kind }) => {
                 assert_eq!(series_id, "m");
@@ -1905,7 +1928,7 @@ fn a_stream_that_gains_a_break_is_refused() {
     }
     // The break is removed: the chart streams again, whatever the renderer
     // compiles by now.
-    r.set_chart_config(id, plain.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_config(plain.clone()).unwrap();
     r.inspect_streaming_capability(id).unwrap();
     // A resident broken chart on the same renderer moves it to the full
     // shaders; the unbroken stream is still admitted.

@@ -35,11 +35,9 @@ mod nist_csv;
 use gallery::*;
 use grotrian_sets::{configuration, derived_break, subscript, term_symbol};
 use renderer::config::Category;
-use renderer::energy_levels::{
-    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Transition,
-};
 use renderer::text::RichText;
 use renderer::{Chart, Color, Renderer, SeriesConfig, default};
+use renderer::{EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Transition};
 use std::path::{Path, PathBuf};
 
 /// One CSV record: the fields of one line, NIST's `="…"` quoting removed.
@@ -313,27 +311,17 @@ fn parse(levels_csv: &str, lines_csv: &str) -> Result<EnergyLevelSeries> {
             }
             continue;
         }
-        transitions.push(Transition {
-            id: format!("{wl:.2}"),
-            lower,
-            upper,
-            // The renderer writes the label from the wavelength (#258).
-            label: None,
-            label_offset: [0.0; 2],
-            value: a,
-            x_offset: 0.0,
-            color: None,
-            // The host chooses the column: the observed wavelength, else
-            // the Ritz one.
-            wavelength: Some(wl),
-            wavelength_uncertainty: None,
-            intensity: field(row, intens),
-            aki: a,
-            accuracy: field(row, acc),
-            line_type: String::new(),
-            tp_reference: String::new(),
-            line_reference: String::new(),
-        });
+        // The renderer writes the label from the wavelength (#258); the
+        // host chooses the column: the observed wavelength, else the Ritz
+        // one.
+        transitions.push(
+            Transition::new(format!("{wl:.2}"), lower, upper)
+                .with_value(a)
+                .with_wavelength(Some(wl))
+                .with_intensity(field(row, intens))
+                .with_aki(a)
+                .with_accuracy(field(row, acc)),
+        );
     }
     transitions.sort_by(|a, b| {
         b.aki
@@ -364,7 +352,7 @@ pub fn render(r: &mut Renderer, out: &Path, levels: &Path, lines: &Path) -> Resu
     series.style.transition.color = Color::from_rgb8(214, 120, 20);
     // Each line labelled with its wavelength to one decimal; the unit is
     // shown once, in a note in the plot's corner (#258).
-    series.style.wavelength_labels = Some(renderer::energy_levels::WavelengthLabels {
+    series.style.wavelength_labels = Some(renderer::WavelengthLabels {
         format: renderer::format::PlainNumberFormat {
             decimals: Some(1),
             trim_zeros: false,

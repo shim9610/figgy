@@ -94,16 +94,15 @@ fn histogram(
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: FILL,
-                border_color: BORDER,
-                border_width,
-                baseline: 0.0,
-                gap_px,
-                width_ratio: 1.0,
-                orientation,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(FILL)
+                .with_border_color(BORDER)
+                .with_border_width(border_width)
+                .with_baseline(0.0)
+                .with_gap_px(gap_px)
+                .with_width_ratio(1.0)
+                .with_orientation(orientation)
+                .with_bar_style_overrides(None),
         }),
     }
 }
@@ -303,16 +302,15 @@ fn bars_draw_their_border_in_the_border_colour() {
     // colour above is the border and not some incidental blue.
     let mut no_border = series.clone();
     no_border[0].render_type = DataRenderType::Histogram(HistogramSeries {
-        bar: DataBarStyleConfig {
-            fill_color: FILL,
-            border_color: BORDER,
-            border_width: 0.0,
-            baseline: 0.0,
-            gap_px: 2.0,
-            width_ratio: 1.0,
-            orientation: BarOrientation::Vertical,
-            bar_style_overrides: None,
-        },
+        bar: DataBarStyleConfig::new()
+            .with_fill_color(FILL)
+            .with_border_color(BORDER)
+            .with_border_width(0.0)
+            .with_baseline(0.0)
+            .with_gap_px(2.0)
+            .with_width_ratio(1.0)
+            .with_orientation(BarOrientation::Vertical)
+            .with_bar_style_overrides(None),
     });
     let plain = renderer
         .export_rgba(
@@ -600,16 +598,14 @@ fn envelope_uses_winner_style_bar_baseline_and_keeps_tiny_edges() {
     bar.baseline = 5.0;
     bar.bar_style_overrides = Some(vec![DataBarStyleOverride {
         index: 1,
-        style: DataBarBinStyleConfig {
-            fill_color: Some(Color {
+        style: DataBarBinStyleConfig::new()
+            .with_fill_color(Some(Color {
                 r: 0.0,
                 g: 1.0,
                 b: 0.0,
                 a: 1.0,
-            }),
-            border_width: Some(0.0),
-            ..Default::default()
-        },
+            }))
+            .with_border_width(Some(0.0)),
     }]);
     let image = renderer
         .export_rgba(
@@ -686,13 +682,12 @@ fn one_bin_override_controls_fill_outline_width_and_selection_geometry() {
     bar.width_ratio = 0.9;
     bar.bar_style_overrides = Some(vec![DataBarStyleOverride {
         index: 1,
-        style: DataBarBinStyleConfig {
-            fill_color: Some(Color::new(0.0, 1.0, 0.0, 1.0)),
-            border_color: Some(Color::new(1.0, 1.0, 0.0, 1.0)),
-            border_width: Some(4.0),
-            gap_px: Some(0.0),
-            width_ratio: Some(0.45),
-        },
+        style: DataBarBinStyleConfig::new()
+            .with_fill_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+            .with_border_color(Some(Color::new(1.0, 1.0, 0.0, 1.0)))
+            .with_border_width(Some(4.0))
+            .with_gap_px(Some(0.0))
+            .with_width_ratio(Some(0.45)),
     }]);
 
     let img = renderer
@@ -835,13 +830,12 @@ fn selected_override_bin_outline_is_exactly_its_painted_bar() {
             bar.width_ratio = 0.95;
             bar.bar_style_overrides = Some(vec![DataBarStyleOverride {
                 index: selected,
-                style: DataBarBinStyleConfig {
-                    fill_color: Some(Color::new(0.0, 1.0, 0.0, 1.0)),
-                    border_color: Some(Color::new(1.0, 1.0, 0.0, 1.0)),
-                    border_width: Some(if dense { 0.0 } else { 2.0 }),
-                    gap_px: Some(9.0),
-                    width_ratio: Some(0.4),
-                },
+                style: DataBarBinStyleConfig::new()
+                    .with_fill_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+                    .with_border_color(Some(Color::new(1.0, 1.0, 0.0, 1.0)))
+                    .with_border_width(Some(if dense { 0.0 } else { 2.0 }))
+                    .with_gap_px(Some(9.0))
+                    .with_width_ratio(Some(0.4)),
             }]);
             let series = [s];
             for scale in [1.0, 2.0] {
@@ -1037,11 +1031,9 @@ fn horizontal_signed_bars_keep_bin_override_and_selected_width() {
     bar.width_ratio = 0.8;
     bar.bar_style_overrides = Some(vec![DataBarStyleOverride {
         index: 1,
-        style: DataBarBinStyleConfig {
-            fill_color: Some(Color::new(0.0, 1.0, 0.0, 1.0)),
-            width_ratio: Some(0.5),
-            ..Default::default()
-        },
+        style: DataBarBinStyleConfig::new()
+            .with_fill_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+            .with_width_ratio(Some(0.5)),
     }]);
     let series = [s];
     let img = renderer
@@ -1125,7 +1117,11 @@ fn a_short_count_column_draws_fewer_bars_and_says_so() {
     let chart_id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
-    let info = renderer.series_draw_info(chart_id, "hist").unwrap();
+    let info = renderer
+        .chart(chart_id)
+        .unwrap()
+        .series_draw_info("hist")
+        .unwrap();
     assert_eq!(info.drawn_count, 2);
     assert!(info.truncated, "4 bins declared, 2 counts supplied");
 

@@ -146,7 +146,7 @@ impl RadialFrame {
     /// of the canvas and the plot area and to the edges and centres of the
     /// other decorations, within `snap`'s reach. `snap` is the gesture
     /// state the host keeps from press to release; it keeps the guides of
-    /// the move for [`RadialRenderer::prepare_with_guides`]. A gesture
+    /// the move for [`crate::RadialChartMut::prepare_with_guides`]. A gesture
     /// whose snapping is off ([`crate::layout::DragSnap::off`]) moves as
     /// [`Self::drag_decoration`] does.
     pub fn drag_decoration_snapped(
@@ -225,7 +225,7 @@ impl RadialFrame {
     /// The anchor space of this frame for the annotation layer, in logical
     /// pixels: the canvas and the plot area, without value axes (ratio
     /// anchors only).
-    pub fn annotation_space(&self) -> crate::annotation::PixelSpace {
+    pub fn annotation_space(&self) -> model::annotation::PixelSpace {
         self.space
     }
     /// Request the slice drawn under `position` (chart-local logical
@@ -234,23 +234,20 @@ impl RadialFrame {
     /// own sector ray-march and occlusion rule from this frame's sectors.
     /// Resolve the ticket with [`RadialPickTicket::resolve`]; a position
     /// outside the canvas, or not finite, resolves to `None` at once.
-    pub fn pick(self: &Arc<Self>, position: [f32; 2]) -> Result<RadialPickTicket, RadialError> {
+    pub fn pick(self: &Arc<Self>, position: [f32; 2]) -> crate::Result<RadialPickTicket> {
         self.request_pick(position, false)
     }
     /// [`Self::pick`] on the unlifted surfaces, for hover hysteresis: a host
     /// keeps the previous hover while the pointer is in its unraised
     /// footprint, even where the lifted surface moved away.
-    pub fn pick_at_rest(
-        self: &Arc<Self>,
-        position: [f32; 2],
-    ) -> Result<RadialPickTicket, RadialError> {
+    pub fn pick_at_rest(self: &Arc<Self>, position: [f32; 2]) -> crate::Result<RadialPickTicket> {
         self.request_pick(position, true)
     }
     fn request_pick(
         self: &Arc<Self>,
         position: [f32; 2],
         rest: bool,
-    ) -> Result<RadialPickTicket, RadialError> {
+    ) -> crate::Result<RadialPickTicket> {
         if position.iter().any(|v| !v.is_finite()) || self.targets.is_empty() {
             return Ok(RadialPickTicket::none());
         }
@@ -262,7 +259,7 @@ impl RadialFrame {
         {
             return Ok(RadialPickTicket::none());
         }
-        self.gpu.health().check().map_err(radial_gpu_error)?;
+        self.gpu.health().check()?;
         let device = self.gpu.device();
         // gpu-alloc: PickScratch
         let query = gpu_created(device, "radial pick query", || {
@@ -340,7 +337,7 @@ impl RadialFrame {
     }
     /// The CPU twin's pick on this frame's sectors, for the GPU pick's
     /// agreement test only.
-    #[cfg(feature = "cpu-twin")]
+    #[cfg(feature = "test-internals")]
     #[doc(hidden)]
     pub fn cpu_twin_pick(&self, position: [f32; 2], rest: bool) -> Option<RadialTarget> {
         crate::pick::cpu_twin::radial_pick(
@@ -364,7 +361,7 @@ impl RadialFrame {
         self.draw_bound(pass, &self.bind_group);
     }
     /// [`Self::draw`] with `bind_group` in place of the frame's own: an
-    /// export's background override ([`RadialRenderer::export_rgba_with_background`]).
+    /// export's background override ([`crate::RadialChartMut::export_rgba_with_background`]).
     pub(super) fn draw_bound(&self, pass: &mut wgpu::RenderPass<'_>, bind_group: &wgpu::BindGroup) {
         pass.set_viewport(0.0, 0.0, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, self.size.0, self.size.1);
@@ -381,7 +378,7 @@ impl RadialPickTicket {
     /// The slice the GPU picked, or `None` where no sector is drawn. The
     /// bundle's poll thread completes the wait on native (see
     /// [`RendererDevice::new`]).
-    pub async fn resolve(mut self) -> Result<Option<RadialTarget>, RadialError> {
+    pub async fn resolve(mut self) -> crate::Result<Option<RadialTarget>> {
         if let Some(pending) = &mut self.pending {
             pending
                 .readback
@@ -395,7 +392,7 @@ impl RadialPickTicket {
     /// [`Self::resolve`], polling the device on this thread until the pick
     /// completes.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn resolve_blocking(mut self) -> Result<Option<RadialTarget>, RadialError> {
+    pub fn resolve_blocking(mut self) -> crate::Result<Option<RadialTarget>> {
         if let Some(pending) = &mut self.pending {
             pending
                 .readback
@@ -406,9 +403,7 @@ impl RadialPickTicket {
     }
 
     /// The pick if it has completed, or the ticket back, without blocking.
-    pub fn try_resolve(
-        mut self,
-    ) -> Result<crate::TryResolve<Option<RadialTarget>, Self>, RadialError> {
+    pub fn try_resolve(mut self) -> crate::Result<crate::TryResolve<Option<RadialTarget>, Self>> {
         if let Some(pending) = &mut self.pending
             && !pending
                 .readback
@@ -421,7 +416,7 @@ impl RadialPickTicket {
     }
 
     /// After a wait: the sector the result names.
-    fn finish(&mut self) -> Result<Option<RadialTarget>, RadialError> {
+    fn finish(&mut self) -> crate::Result<Option<RadialTarget>> {
         let Some(mut pending) = self.pending.take() else {
             return Ok(None);
         };
@@ -438,6 +433,8 @@ impl RadialPickTicket {
             .get(result.index as usize)
             .copied()
             .map(Some)
-            .ok_or_else(|| RadialError::Gpu("radial pick returned no sector of the frame".into()))
+            .ok_or_else(|| {
+                RadialError::Gpu("radial pick returned no sector of the frame".into()).into()
+            })
     }
 }

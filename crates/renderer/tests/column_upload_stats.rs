@@ -5,11 +5,11 @@ use test_gpu::shared_device;
 use std::cell::Cell;
 use std::time::Duration;
 
-use renderer::data::{COLUMN_VALUE_BYTES, split_f64_to_f32_pair};
 use renderer::data_render::column_pool::ALIGN;
 use renderer::{
-    AllocError, Column, ColumnHandle, ColumnPairWriter, ColumnPool, ColumnSource, HiLoColumnSource,
+    AllocError, ColumnHandle, ColumnPairWriter, ColumnPool, ColumnSource, HiLoColumnSource,
 };
+use renderer::{COLUMN_VALUE_BYTES, split_f64_to_f32_pair};
 use wgpu::{BufferDescriptor, BufferUsages};
 
 fn scalar_upload(
@@ -18,13 +18,16 @@ fn scalar_upload(
     source: &dyn ColumnSource,
 ) -> (Vec<(f32, f32)>, Option<f64>) {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-    let mut pool =
-        ColumnPool::new(renderer::GpuAllocCtx::new(device, queue, &ledger), ALIGN).unwrap();
+    let mut pool = ColumnPool::new(
+        renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
+        ALIGN,
+    )
+    .unwrap();
     let handle = pool
         .add_column(
             "matrix".into(),
             source,
-            renderer::GpuAllocCtx::new(device, queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
         )
         .unwrap();
     let min_positive = pool.slot("matrix").unwrap().min_positive;
@@ -37,13 +40,16 @@ fn hilo_upload(
     source: &dyn HiLoColumnSource,
 ) -> (Vec<(f32, f32)>, Option<f64>) {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
-    let mut pool =
-        ColumnPool::new(renderer::GpuAllocCtx::new(device, queue, &ledger), ALIGN).unwrap();
+    let mut pool = ColumnPool::new(
+        renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
+        ALIGN,
+    )
+    .unwrap();
     let handle = pool
         .add_hilo_column(
             "matrix".into(),
             source,
-            renderer::GpuAllocCtx::new(device, queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(device, queue, &ledger),
         )
         .unwrap();
     let min_positive = pool.slot("matrix").unwrap().min_positive;
@@ -184,67 +190,60 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
     let (device, queue) = shared_device();
     let min_subnormal = f32::from_bits(1);
-    let f32_column = Column {
-        data: vec![
-            f32::NAN,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            0.0,
-            -0.0,
-            -min_subnormal,
-            min_subnormal,
-        ],
-    };
+    let f32_column = vec![
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -0.0,
+        -min_subnormal,
+        min_subnormal,
+    ];
     let (pairs, min_positive) = scalar_upload(&device, &queue, &f32_column);
-    let expected_pairs: Vec<_> = f32_column.data.iter().map(|&value| (value, 0.0)).collect();
+    let expected_pairs: Vec<_> = f32_column.iter().map(|&value| (value, 0.0)).collect();
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, Some(min_subnormal as f64));
 
-    let f64_column = Column {
-        data: vec![
-            f64::from_bits(1),
-            f64::MAX,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            0.0,
-            -0.0,
-            min_subnormal as f64,
-        ],
-    };
+    let f64_column = vec![
+        f64::from_bits(1),
+        f64::MAX,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        min_subnormal as f64,
+    ];
     let (pairs, min_positive) = scalar_upload(&device, &queue, &f64_column);
     let expected_pairs: Vec<_> = f64_column
-        .data
         .iter()
         .map(|&value| (value as f32, 0.0))
         .collect();
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, Some(min_subnormal as f64));
 
-    let optional = Column {
-        data: vec![None, Some(f64::NAN), Some(-0.0), Some(0.0)],
-    };
+    let optional = vec![None, Some(f64::NAN), Some(-0.0), Some(0.0)];
     let (pairs, min_positive) = scalar_upload(&device, &queue, &optional);
     let expected_pairs: Vec<_> = optional
-        .data
         .iter()
         .map(|value| (value.map(|value| value as f32).unwrap_or(f32::NAN), 0.0))
         .collect();
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, None);
 
-    let empty: Column<Option<f64>> = Column { data: Vec::new() };
-    let empty_f64 = Column {
-        data: Vec::<f64>::new(),
-    };
-    let mut empty_pool =
-        ColumnPool::new(renderer::GpuAllocCtx::new(&device, &queue, &ledger), ALIGN).unwrap();
+    let empty: Vec<Option<f64>> = Vec::new();
+    let empty_f64 = Vec::<f64>::new();
+    let mut empty_pool = ColumnPool::new(
+        renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
+        ALIGN,
+    )
+    .unwrap();
     assert_eq!(
         empty_pool
             .add_column(
                 "empty-option".into(),
                 &empty,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger)
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger)
             )
             .unwrap_err(),
         AllocError::EmptySource
@@ -254,7 +253,7 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
             .add_column(
                 "empty-f64".into(),
                 &empty_f64,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger)
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger)
             )
             .unwrap_err(),
         AllocError::EmptySource
@@ -264,7 +263,7 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
             .add_hilo_column(
                 "empty-hilo".into(),
                 &empty_f64,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger)
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger)
             )
             .unwrap_err(),
         AllocError::EmptySource
@@ -277,16 +276,9 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     let cancellation = 16_777_215.5_f64;
     let epoch_a = 1_700_000_000_000.125_f64;
     let epoch_b = epoch_a + 0.75;
-    let column = Column {
-        data: vec![cancellation, epoch_a, epoch_b],
-    };
+    let column = vec![cancellation, epoch_a, epoch_b];
     let (pairs, min_positive) = hilo_upload(&device, &queue, &column);
-    let expected_pairs: Vec<_> = column
-        .data
-        .iter()
-        .copied()
-        .map(split_f64_to_f32_pair)
-        .collect();
+    let expected_pairs: Vec<_> = column.iter().copied().map(split_f64_to_f32_pair).collect();
     assert_pair_bits(&pairs, &expected_pairs);
     let (cancel_hi, cancel_lo) = split_f64_to_f32_pair(cancellation);
     assert!(cancel_lo < 0.0);
@@ -294,20 +286,17 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     let epoch_delta = (pairs[2].0 - pairs[1].0) + (pairs[2].1 - pairs[1].1);
     assert!((epoch_delta as f64 - 0.75).abs() < 1.0e-3);
 
-    let extremes = Column {
-        data: vec![
-            f64::from_bits(1),
-            f64::MAX,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            0.0,
-            -0.0,
-        ],
-    };
+    let extremes = vec![
+        f64::from_bits(1),
+        f64::MAX,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+    ];
     let (pairs, min_positive) = hilo_upload(&device, &queue, &extremes);
     let expected_pairs: Vec<_> = extremes
-        .data
         .iter()
         .copied()
         .map(split_f64_to_f32_pair)
@@ -315,9 +304,7 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, None);
 
-    let optional = Column {
-        data: vec![None, Some(cancellation)],
-    };
+    let optional = vec![None, Some(cancellation)];
     let (pairs, min_positive) = hilo_upload(&device, &queue, &optional);
     assert_pair_bits(&pairs, &[(f32::NAN, 0.0), (cancel_hi, cancel_lo)]);
     assert_eq!(min_positive, Some(cancel_hi as f64 + cancel_lo as f64));
@@ -366,10 +353,10 @@ fn snapshot(pool: &ColumnPool, id: &str) -> PoolSnapshot {
             min_positive_bits: slot.min_positive.map(f64::to_bits),
         }),
         handle: pool.handle_for(id).map(|handle| HandleSnapshot {
-            generation: handle.generation,
-            offset: handle.offset,
-            byte_size: handle.byte_size,
-            len_values: handle.len_values,
+            generation: handle.generation(),
+            offset: handle.offset(),
+            byte_size: handle.byte_size(),
+            len_values: handle.len_values(),
         }),
     }
 }
@@ -382,19 +369,25 @@ fn read_pairs(
 ) -> Vec<(f32, f32)> {
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("column upload stats test readback"),
-        size: handle.byte_size,
+        size: handle.byte_size(),
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("column upload stats test encoder"),
     });
-    encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset, &readback, 0, handle.byte_size);
+    encoder.copy_buffer_to_buffer(
+        pool.buffer(),
+        handle.offset(),
+        &readback,
+        0,
+        handle.byte_size(),
+    );
     let (sender, receiver) = std::sync::mpsc::channel();
     encoder.map_buffer_on_submit(
         &readback,
         wgpu::MapMode::Read,
-        0..handle.byte_size,
+        0..handle.byte_size(),
         move |result| {
             let _ = sender.send(result);
         },
@@ -411,10 +404,10 @@ fn read_pairs(
         .expect("readback callback")
         .expect("readback map");
     let mapped = readback
-        .slice(..handle.byte_size)
+        .slice(..handle.byte_size())
         .get_mapped_range()
         .expect("readback is mapped");
-    let pairs = decode_pairs(&mapped[..handle.len_values * COLUMN_VALUE_BYTES]);
+    let pairs = decode_pairs(&mapped[..handle.len_values() * COLUMN_VALUE_BYTES]);
     drop(mapped);
     readback.unmap();
     pairs
@@ -425,7 +418,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
     let (device, queue) = shared_device();
     let mut pool = ColumnPool::new(
-        renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+        renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         3 * ALIGN,
     )
     .unwrap();
@@ -437,7 +430,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
         .add_column(
             "x".into(),
             &add_source,
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
     assert_eq!(add_source.calls.get(), 1);
@@ -454,7 +447,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
             .begin_upsert_hilo_column(
                 "x".into(),
                 &replacement,
-                renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+                renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
             )
             .unwrap();
         assert_eq!(replacement.calls.get(), 1);
@@ -471,7 +464,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
         let _ = pool.add_column(
             "panic".into(),
             &panic_add,
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         );
     }));
     assert!(add_result.is_err());
@@ -486,7 +479,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
         let _ = pool.begin_upsert_column(
             "x".into(),
             &panic_upsert,
-            renderer::GpuAllocCtx::new(&device, &queue, &ledger),
+            renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger),
         );
     }));
     assert!(upsert_result.is_err());
@@ -503,7 +496,7 @@ fn pool_calls_fused_writer_once_and_panics_roll_back() {
 fn pool_statistics_are_measured_from_the_written_values() {
     let ledger = std::sync::Arc::new(renderer::gpu_memory::GpuLedger::new());
     let (device, queue) = shared_device();
-    let ctx = || renderer::GpuAllocCtx::new(&device, &queue, &ledger);
+    let ctx = || renderer::data_render::GpuAllocCtx::new(&device, &queue, &ledger);
     let mut pool = ColumnPool::new(ctx(), ALIGN).unwrap();
     pool.add_column(
         "scalar".into(),

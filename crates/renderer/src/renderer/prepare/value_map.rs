@@ -148,7 +148,7 @@ impl PrepareContext<'_> {
             map.validate()
                 .map_err(|reason| FiggyError::InvalidSeriesConfig {
                     series_id: cfg.series_id.clone(),
-                    kind: reason,
+                    kind: reason.into_kind(),
                 })?;
             params.size_domain_min = pair(map.domain_min);
             params.size_domain_max = pair(map.domain_max);

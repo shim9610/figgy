@@ -76,6 +76,7 @@ pub(crate) fn apply_axis_range(
                 | LabelFormat::Radians
                 | LabelFormat::Percent
                 | LabelFormat::Plain(_) => {}
+                _ => {}
             }
         }
     }
@@ -277,6 +278,7 @@ impl FitAxes {
 /// Which series a linked axis of a scoped candidate fit reads
 /// (`Renderer::fit_config_scoped`, #334).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum LinkedFitData {
     /// A linked axis fits every series drawn against its link group, as
     /// `Renderer::fit_config` fits it ([`Config::series_fit_roles`]).
@@ -290,6 +292,7 @@ pub enum LinkedFitData {
 
 /// One axis of a layer, as a scoped fit names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FitAxis {
     X,
     Y,
@@ -315,6 +318,41 @@ pub struct FitScope<'a> {
     pub axes: FitAxes,
     pub linked: LinkedFitData,
     pub keep: &'a [FitAxisRef],
+}
+
+impl FitAxisRef {
+    /// Axis `axis` of layer `layer`.
+    pub fn new(layer: LayerRef, axis: FitAxis) -> Self {
+        Self { layer, axis }
+    }
+}
+
+impl<'a> FitScope<'a> {
+    /// Every axis of `layer` ([`FitAxes::ALL`]), each linked axis reading
+    /// its whole link group ([`LinkedFitData::Group`]), none kept (#498).
+    pub fn new(layer: LayerRef) -> Self {
+        Self {
+            layer,
+            axes: FitAxes::ALL,
+            linked: LinkedFitData::Group,
+            keep: &[],
+        }
+    }
+
+    /// This scope fitting only `axes`.
+    pub fn with_axes(self, axes: FitAxes) -> Self {
+        Self { axes, ..self }
+    }
+
+    /// This scope reading `linked` for a linked axis.
+    pub fn with_linked(self, linked: LinkedFitData) -> Self {
+        Self { linked, ..self }
+    }
+
+    /// This scope holding the axes `keep` names.
+    pub fn with_keep(self, keep: &'a [FitAxisRef]) -> Self {
+        Self { keep, ..self }
+    }
 }
 
 /// Validate the invariants required before a `Config` becomes renderer-owned.
@@ -468,7 +506,7 @@ fn partner_mirrors(config: &Config) -> bool {
 /// a negative value is refused when it is drawn. Stacked bars span
 /// `[Σ min(0, min_i), Σ max(0, max_i)]` over the group's value columns,
 /// `min_i` and `max_i` being each column's own statistics
-/// ([`ColumnSlot::min`] and [`ColumnSlot::max`]): positive values stack up
+/// (`ColumnSlot::min` and `ColumnSlot::max`): positive values stack up
 /// from zero and negative ones down, so no category's stack reaches past
 /// the sum of the series' extremes. That is an upper bound, exact when
 /// every series has its extremes in one category and wider when they sit in
@@ -476,17 +514,16 @@ fn partner_mirrors(config: &Config) -> bool {
 /// stacks reach 101). This function has no device, so it reads no value
 /// back; the renderer's fits measure the actual stacks on the GPU instead
 /// (#466): `Renderer::fit_ranges`, `Renderer::fit_config` and its scoped
-/// and Y-only forms on native, and `Renderer::begin_auto_fit_all` on every
+/// and Y-only forms on native, and `crate::ChartRef::begin_auto_fit_all` on every
 /// target. A layer without category bars gives the empty extent.
 ///
-/// [`ColumnSlot::min`]: crate::data_render::ColumnSlot::min
-/// [`ColumnSlot::max`]: crate::data_render::ColumnSlot::max
 pub fn category_bar_value_extent(
-    pool: &ColumnPool,
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
     config: &Config,
     layer: LayerRef,
     series: &[SeriesConfig],
 ) -> Result<(FitExtent, crate::data_config::CategoryBarDirection)> {
+    let pool = pool.as_ref();
     category_bar_value_extent_measured(pool, config, layer, series, None)
 }
 
@@ -592,7 +629,7 @@ pub(crate) fn category_bar_value_extent_measured(
 /// and is empty on a categorical axis, which no fit moves. Nothing per bar
 /// is read back.
 pub fn range_bar_extents(
-    pool: &ColumnPool,
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
     config: &Config,
     item: &SeriesConfig,
 ) -> Result<(
@@ -600,6 +637,7 @@ pub fn range_bar_extents(
     FitExtent,
     crate::data_config::CategoryBarDirection,
 )> {
+    let pool = pool.as_ref();
     let groups = config.bar_groups_of(config.layer_of_series(&item.series_id));
     let mut value = FitExtent::EMPTY;
     let mut position = FitExtent::EMPTY;
@@ -641,11 +679,12 @@ pub fn range_bar_extents(
 /// measured when the record and the outliers were written; nothing per box
 /// is read back. A layer without box plots gives the empty extent.
 pub fn box_plot_value_extent(
-    pool: &ColumnPool,
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
     config: &Config,
     layer: LayerRef,
     series: &[SeriesConfig],
 ) -> Result<(FitExtent, crate::data_config::CategoryBarDirection)> {
+    let pool = pool.as_ref();
     let groups = config.bar_groups_of(layer);
     let mut extent = FitExtent::EMPTY;
     let mut include = |min: f64, max: f64| {
@@ -735,6 +774,187 @@ pub(crate) fn feynman_fit_extents(item: &SeriesConfig) -> Result<Option<(FitExte
         part(box_[0][0], box_[1][0]),
         part(box_[0][1], box_[1][1]),
     )))
+}
+
+/// Whether the Feynman diagram `diagram` draws any label: a vertex's, a
+/// propagator's or a momentum arrow's.
+fn feynman_has_labels(diagram: &crate::FeynmanSeries) -> bool {
+    diagram.vertices.iter().any(|vertex| vertex.label.is_some())
+        || diagram
+            .propagators
+            .iter()
+            .any(|line| line.label.is_some() || line.momentum.is_some())
+}
+
+/// The placements [`Chart::fit_feynman_labels`] refines its widening over
+/// (#517): each places the labels in the widened layout again, where they
+/// move by a fraction of the step before (a label's outward direction and
+/// its leg clearance follow the diagram's aspect). A resolution bound, not
+/// a data count.
+const FEYNMAN_LABEL_FIT_STEPS: usize = 8;
+
+/// The gap, logical pixels, the label fit keeps between a Feynman
+/// diagram's labels and the plot's edges (#517), so a label's antialiased
+/// glyphs are not cut where the plot clips.
+const FEYNMAN_LABEL_FIT_MARGIN: f32 = 2.0;
+
+/// A sink that keeps the union of the text blocks emitted into it and
+/// nothing else: the bounds of a Feynman diagram's labels for the label
+/// fit (#517). One rectangle; nothing is stored per part (rules 2 and 3).
+#[derive(Default)]
+struct TextBounds(Option<crate::layout::RectF>);
+
+impl crate::sink::Sink for TextBounds {
+    fn text(&mut self, _slot: crate::sink::Slot, text: &crate::sink::PlacedText<'_>) {
+        let rect = text.rect();
+        if !(rect.x.is_finite()
+            && rect.y.is_finite()
+            && rect.width.is_finite()
+            && rect.height.is_finite())
+        {
+            return;
+        }
+        self.0 = Some(match self.0 {
+            None => rect,
+            Some(union) => {
+                let x0 = union.x.min(rect.x);
+                let y0 = union.y.min(rect.y);
+                let x1 = (union.x + union.width).max(rect.x + rect.width);
+                let y1 = (union.y + union.height).max(rect.y + rect.height);
+                crate::layout::RectF {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                }
+            }
+        });
+    }
+
+    fn stroke(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _a: [f32; 2],
+        _b: [f32; 2],
+        _style: &crate::sink::StrokeStyle<'_>,
+    ) {
+    }
+
+    fn rect(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _rect: crate::layout::RectF,
+        _fill: Option<Color>,
+        _border: Option<crate::sink::Border<'_>>,
+    ) {
+    }
+
+    fn triangle(&mut self, _slot: crate::sink::Slot, _points: [[f32; 2]; 3], _color: Color) {}
+
+    fn path(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _segments: &[crate::sink::PathSegment],
+        _style: &crate::sink::StrokeStyle<'_>,
+    ) {
+    }
+
+    fn polygon(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _points: &[[f32; 2]],
+        _fill: Option<Color>,
+        _border: Option<&crate::sink::StrokeStyle<'_>>,
+    ) {
+    }
+
+    fn ramp(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _rect: crate::layout::RectF,
+        _bar: &crate::config::ColorBarOptions,
+    ) {
+    }
+}
+
+/// The values along `axis` of `space` that a plot widened by `before`
+/// pixels at its low-pixel edge and `after` at its high-pixel edge spans
+/// (#517), as an extent; [`FitExtent::EMPTY`] when nothing overshoots or
+/// the labels would need more than the plot. `before` and `after` are the
+/// overshoots measured in the current layout: widening the range shrinks
+/// the diagram by `length / (length + before + after)` while the labels
+/// keep their size, so the step is scaled up by that factor and the next
+/// placement refines it. `before` and `after` are zero or positive.
+fn widened_extent(
+    space: &crate::annotation::PixelSpace,
+    axis: crate::annotation::AnnotationAxis,
+    before: f32,
+    after: f32,
+) -> FitExtent {
+    use crate::annotation::{AnnotationAxis, AnnotationSpace as _};
+    if before <= 0.0 && after <= 0.0 {
+        return FitExtent::EMPTY;
+    }
+    let plot = space.plot;
+    let (start, length) = match axis {
+        AnnotationAxis::X => (plot.x, plot.width),
+        AnnotationAxis::Y => (plot.y, plot.height),
+    };
+    let room = length - before - after;
+    if !(room > 0.0 && length > 0.0) {
+        return FitExtent::EMPTY;
+    }
+    let grow = length / room;
+    let (Some(a), Some(b)) = (
+        space.px_to_value(axis, start - before * grow),
+        space.px_to_value(axis, start + length + after * grow),
+    ) else {
+        return FitExtent::EMPTY;
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+        return FitExtent::EMPTY;
+    }
+    FitExtent {
+        min: lo,
+        max: hi,
+        min_positive: [lo, hi].into_iter().filter(|v| *v > 0.0).reduce(f64::min),
+    }
+}
+
+/// The y extent an energy-level series fits (#203, #500): the energies of
+/// the levels it draws (the records of its own or of its `source` among
+/// `series`, in its view, in a column on its panel's categorical
+/// `bottom_x`). A display parameter read from the SSOT, like
+/// [`feynman_fit_extents`]. Ionization limits are lines across the plot,
+/// as reference lines are, and do not widen the fit, so an inset over a
+/// multiplet fits its components; the categorical x axis is not fitted.
+/// `None` for any other series, and for one that draws no level.
+pub(crate) fn energy_level_fit_extent(
+    config: &Config,
+    item: &SeriesConfig,
+    series: &[SeriesConfig],
+) -> Option<FitExtent> {
+    let levels = item.render_type.energy_levels()?;
+    let records = crate::renderer::energy_level_records(levels, series)?;
+    let panel = match config.layer_of_series(&item.series_id) {
+        LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => config
+            .subplots
+            .get(index)
+            .map_or(config, |subplot| &subplot.config),
+        _ => config,
+    };
+    let categories = panel.bottom_x.categories.as_deref().unwrap_or(&[]);
+    let mut extent = FitExtent::EMPTY;
+    for level in &records.levels {
+        if level.energy.is_finite()
+            && level.role.drawn_in(levels.show)
+            && categories.iter().any(|c| c.id == level.column)
+        {
+            extent.union(&FitExtent::point(level.energy));
+        }
+    }
+    (extent != FitExtent::EMPTY).then_some(extent)
 }
 
 /// A single figgy chart panel: a `Config`, the decoration selection its
@@ -866,7 +1086,7 @@ impl Chart {
     /// Select the element `element_id` names (`Selectable::element_id`:
     /// `"axis_bottom"`, `"legend"`, `"overlay_0:legend"`, ...), or none.
     /// The next [`Renderer::prepare`](crate::Renderer::prepare) draws its
-    /// selection box, as [`Renderer::refresh_axis_with_selection`](crate::Renderer::refresh_axis_with_selection)
+    /// selection box, as [`Renderer::refresh_axis`](crate::Renderer::refresh_axis) with [`AxisRefresh::with_selected`](crate::AxisRefresh::with_selected)
     /// does. An id no element of the active layer has draws nothing.
     pub fn select(&mut self, element_id: Option<&str>) {
         if self.selected.as_deref() != element_id {
@@ -1181,11 +1401,12 @@ impl Chart {
     /// [`Self::auto_fit_overlay_y_union`].
     pub fn auto_fit_overlay_x_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: usize,
         x_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in x_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1199,11 +1420,12 @@ impl Chart {
     /// [`Self::auto_fit_y_union`].
     pub fn auto_fit_overlay_y_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: usize,
         y_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in y_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1285,11 +1507,12 @@ impl Chart {
     /// [`Self::auto_fit_x_union`].
     pub fn auto_fit_subplot_x_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         index: usize,
         x_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in x_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1302,11 +1525,12 @@ impl Chart {
     /// columns' cached statistics.
     pub fn auto_fit_subplot_y_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         index: usize,
         y_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in y_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1333,7 +1557,8 @@ impl Chart {
     /// single-column metadata path used by `auto_fit_x` / `auto_fit_y`.
     /// The web `auto_fit_all` path instead reduces each series' exact
     /// drawable x/y domain directly from the GPU column pool.
-    pub fn slot_extent(pool: &ColumnPool, id: &str) -> Result<FitExtent> {
+    pub fn slot_extent(pool: &(impl AsRef<ColumnPool> + ?Sized), id: &str) -> Result<FitExtent> {
+        let pool = pool.as_ref();
         let slot = pool
             .slot(id)
             .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
@@ -1397,10 +1622,11 @@ impl Chart {
     /// Auto-fit the colourbar to the union of matrix value columns.
     pub fn auto_fit_colorbar_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         z_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in z_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1411,7 +1637,13 @@ impl Chart {
 
     /// Auto-fit the X axis range from the pool's column metadata for `x_id`.
     /// Uses multiplicative (positive-preserving) padding for log scale.
-    pub fn auto_fit_x(&mut self, pool: &ColumnPool, x_id: &str, padding_ratio: f64) -> Result<()> {
+    pub fn auto_fit_x(
+        &mut self,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        x_id: &str,
+        padding_ratio: f64,
+    ) -> Result<()> {
+        let pool = pool.as_ref();
         let ext = Self::slot_extent(pool, x_id)?;
         self.auto_fit_x_extent(&ext, padding_ratio);
         Ok(())
@@ -1419,7 +1651,13 @@ impl Chart {
 
     /// Auto-fit the Y axis range from the pool's column metadata for `y_id`.
     /// Uses multiplicative padding for log scale.
-    pub fn auto_fit_y(&mut self, pool: &ColumnPool, y_id: &str, padding_ratio: f64) -> Result<()> {
+    pub fn auto_fit_y(
+        &mut self,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        y_id: &str,
+        padding_ratio: f64,
+    ) -> Result<()> {
+        let pool = pool.as_ref();
         let ext = Self::slot_extent(pool, y_id)?;
         self.auto_fit_y_extent(&ext, padding_ratio);
         Ok(())
@@ -1429,10 +1667,11 @@ impl Chart {
     /// several series share the same X axis.
     pub fn auto_fit_x_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         x_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in x_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1445,10 +1684,11 @@ impl Chart {
     /// several series share the same Y axis.
     pub fn auto_fit_y_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         y_ids: &[&str],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         let mut ext = FitExtent::EMPTY;
         for id in y_ids {
             ext.union(&Self::slot_extent(pool, id)?);
@@ -1552,11 +1792,12 @@ impl Chart {
     /// A ternary chart is left as it is ([`Self::auto_fit_layer_extent`]).
     pub fn auto_fit_layer_union(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: LayerRef,
         series: &[SeriesConfig],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         self.fit_layer_union_where(
             pool,
             layer,
@@ -1608,7 +1849,7 @@ impl Chart {
             let (fit_x, fit_y) = (fit_x && axes.x, fit_y && axes.y);
             // A DataLess series reads no column (#203, #234). A Feynman
             // diagram fits its vertices' positions; an energy-level series
-            // moves no axis.
+            // fits its value axis to its drawn energies (#500).
             if cfg.is_dataless() {
                 if let Some((own_x, own_y)) = feynman_fit_extents(cfg)? {
                     if fit_x {
@@ -1617,6 +1858,9 @@ impl Chart {
                     if fit_y {
                         y.union(&own_y);
                     }
+                }
+                if fit_y && let Some(own_y) = energy_level_fit_extent(&self.config, cfg, series) {
+                    y.union(&own_y);
                 }
                 continue;
             }
@@ -1742,9 +1986,110 @@ impl Chart {
         }
         if axes.x || axes.y {
             self.auto_fit_layer_extent(layer, &x, &y, padding_ratio);
+            self.fit_feynman_labels(layer, series, &include, axes)?;
         }
         if axes.z {
             self.fit_view_3d_z_where(pool, layer, series, &include, padding_ratio)?;
+        }
+        Ok(())
+    }
+
+    /// Widen `layer`'s fitted axes until every label of its Feynman
+    /// diagrams lies inside the plot, a margin from its edges (#517). A diagram fits its vertices'
+    /// positions ([`feynman_fit_extents`]); its labels are sized in pixels
+    /// and placed when the diagram is, so after that fit each diagram the
+    /// layer fits (the series `include` accepts, on the axes `axes` selects
+    /// and [`Config::series_fit_roles`] gives it) is placed in its fitted
+    /// panel by the path its raster, pick and vector export draw with
+    /// (`emit_feynman`: the same placement, label measure and #411 leg
+    /// clearance), and the axis it moves is widened by how far its labels
+    /// reach past the plot inset by [`FEYNMAN_LABEL_FIT_MARGIN`], converted
+    /// to values through the panel's pixel space. A few placements refine
+    /// it ([`FEYNMAN_LABEL_FIT_STEPS`]).
+    /// Labels that already fit, and labels wider than the plot, leave the
+    /// axes as the vertex fit left them. A display parameter chosen from
+    /// the SSOT (rule 1); the fitted ranges are the SSOT every export
+    /// reads, so PNG, SVG and PDF show the same fit.
+    pub(crate) fn fit_feynman_labels(
+        &mut self,
+        layer: LayerRef,
+        series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
+        axes: FitAxes,
+    ) -> Result<()> {
+        let layer = match layer {
+            LayerRef::Annotations => LayerRef::Base,
+            layer => layer,
+        };
+        let roles = |config: &Config, cfg: &SeriesConfig| {
+            let (x, y) = config.series_fit_roles(layer, &cfg.series_id);
+            (x && axes.x, y && axes.y)
+        };
+        let labelled = |config: &Config, cfg: &SeriesConfig| {
+            include(cfg) && cfg.render_type.feynman().is_some_and(feynman_has_labels) && {
+                let (x, y) = roles(config, cfg);
+                x || y
+            }
+        };
+        if !series.iter().any(|cfg| labelled(&self.config, cfg)) {
+            return Ok(());
+        }
+        for _ in 0..FEYNMAN_LABEL_FIT_STEPS {
+            // A document without a data area at its size draws no diagram.
+            let Ok(expansion) = self.config.expand() else {
+                return Ok(());
+            };
+            let mut x = FitExtent::EMPTY;
+            let mut y = FitExtent::EMPTY;
+            for cfg in series.iter().filter(|cfg| labelled(&self.config, cfg)) {
+                let Some(diagram) = cfg.render_type.feynman() else {
+                    continue;
+                };
+                // Each diagram is placed in the panel it draws in: on a
+                // linked axis that may be another layer's, whose range is
+                // the fitted one in the same values.
+                let Some(panel) = expansion.panel(self.config.layer_of_series(&cfg.series_id))
+                else {
+                    continue;
+                };
+                let panel = &panel.config;
+                if panel.ternary().is_some() || panel.view_3d().is_some() {
+                    continue;
+                }
+                let mut bounds = TextBounds::default();
+                crate::renderer::emit_feynman(panel, cfg, diagram, 1.0, &mut bounds)?;
+                let Some(labels) = bounds.0 else {
+                    continue;
+                };
+                let space = crate::annotation::pixel_space_for_config(panel);
+                let plot = space.plot;
+                // How far the labels reach past the plot inset by the
+                // margin, at each edge.
+                let over = |reach: f32| (reach + FEYNMAN_LABEL_FIT_MARGIN).max(0.0);
+                let (fit_x, fit_y) = roles(&self.config, cfg);
+                if fit_x {
+                    x.union(&widened_extent(
+                        &space,
+                        crate::annotation::AnnotationAxis::X,
+                        over(plot.x - labels.x),
+                        over(labels.x + labels.width - plot.x - plot.width),
+                    ));
+                }
+                if fit_y {
+                    y.union(&widened_extent(
+                        &space,
+                        crate::annotation::AnnotationAxis::Y,
+                        over(plot.y - labels.y),
+                        over(labels.y + labels.height - plot.y - plot.height),
+                    ));
+                }
+            }
+            if !(x.is_fittable() || y.is_fittable()) {
+                return Ok(());
+            }
+            // Each widened extent holds the range it widens: fitted with no
+            // padding, an axis only grows.
+            self.auto_fit_layer_extent(layer, &x, &y, 0.0);
         }
         Ok(())
     }
@@ -1754,15 +2099,18 @@ impl Chart {
     /// [`Self::auto_fit_layer_union`]: what `Renderer::fit_ranges` runs
     /// (#297). The fit is made on a copy of the configuration (SSOT
     /// configuration only, rule 2), so a refused fit leaves the chart as it
-    /// was, and a fit that moves nothing leaves its dirty flags alone.
+    /// was, and a fit that moves nothing leaves its dirty flags alone. A
+    /// series `include` refuses reads nothing.
     pub(crate) fn auto_fit_every_layer(
         &mut self,
         pool: &ColumnPool,
         series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
     ) -> Result<()> {
-        let fitted = Self::fitted_every_layer(&self.config, pool, series, padding_ratio, stacks)?;
+        let fitted =
+            Self::fitted_every_layer(&self.config, pool, series, include, padding_ratio, stacks)?;
         if fitted != self.config {
             self.with_axis_range_change(|config| *config = fitted);
         }
@@ -1776,11 +2124,12 @@ impl Chart {
     /// `Renderer::fit_y_axes_config` (#312) share. The fit works on a copy
     /// of the configuration (SSOT configuration only, rule 2) and reads the
     /// columns' cached statistics only, and `stacks` for a stacked
-    /// category-bar group (#466).
+    /// category-bar group (#466). A series `include` refuses reads nothing.
     pub(crate) fn fitted_every_layer(
         config: &Config,
         pool: &ColumnPool,
         series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
     ) -> Result<Config> {
@@ -1790,7 +2139,7 @@ impl Chart {
                 pool,
                 layer,
                 series,
-                |_| true,
+                include,
                 FitAxes::ALL,
                 padding_ratio,
                 stacks,
@@ -1841,10 +2190,11 @@ impl Chart {
     /// left as it is; a flat chart is left as it is.
     pub fn auto_fit_parallel_axes(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         series: &[SeriesConfig],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         self.fit_parallel_axes_where(pool, series, |_| true, padding_ratio)
     }
 
@@ -1894,11 +2244,12 @@ impl Chart {
     /// nothing is read back. A flat chart is left as it is.
     pub fn auto_fit_view_3d_z(
         &mut self,
-        pool: &ColumnPool,
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
         layer: LayerRef,
         series: &[SeriesConfig],
         padding_ratio: f64,
     ) -> Result<()> {
+        let pool = pool.as_ref();
         self.fit_view_3d_z_where(pool, layer, series, |_| true, padding_ratio)
     }
 

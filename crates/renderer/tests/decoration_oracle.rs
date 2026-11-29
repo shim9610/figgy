@@ -94,7 +94,7 @@ use renderer::sink::Parts;
 use renderer::text::{MeasureText, RichText};
 use renderer::{
     Chart, Color, ColorMap, Config, CpuTextMeasure, DecorationId, DecorationLayout, DrawnPart,
-    HitId, HitMap, LayerRef, OverlayLayer, RadialChart, RadialFrame, RadialRenderer, RasterImage,
+    HitId, HitMap, LayerRef, OverlayLayer, RadialChart, RadialChartId, RadialFrame, RasterImage,
     Renderer, RendererDevice, ResizeHandle, SelectionBox, SelectionGeometry, SelectionOutline,
     SeriesConfig,
 };
@@ -1972,7 +1972,7 @@ fn render_panels(doc: &Config) -> Vec<(LayerRef, Config)> {
         panel.overlays.clear();
         panel.subplots.clear();
         panel.line_offsets = None;
-        panel.active_layer = LayerRef::Base;
+        panel.set_active_layer(LayerRef::Base);
         vec![(LayerRef::Base, panel)]
     };
     if doc.overlays.is_empty() && doc.subplots.is_empty() && !doc.has_offset_members() {
@@ -3653,29 +3653,44 @@ const RADIAL_SCALE_SHARE: f64 = 0.004;
 /// The radial renderer of the sweep, at the scene's canvas. Its frame
 /// answers the decoration queries of `radial_decorations::Decorations`
 /// through its `HitMap<RadialChart>`.
-struct Radial(RadialRenderer);
+struct Radial(Renderer, RadialChartId);
 
 impl Radial {
     fn prepare(&mut self, c: &RadialChart, scale: f32) -> Result<Arc<RadialFrame>, String> {
         self.0
-            .prepare(c, RADIAL_SIZE, scale)
+            .radial_chart(self.1)
+            .and_then(|mut chart| {
+                chart.set_chart(c.clone())?;
+                chart.prepare(RADIAL_SIZE, scale)
+            })
             .map_err(|e| e.to_string())
     }
     fn export(&mut self, c: &RadialChart, scale: f32) -> Result<RasterImage, String> {
-        let image = self
-            .0
-            .export_rgba(c, RADIAL_SIZE, renderer::ExportOptions::document(scale))
-            .block_on()
-            .map_err(|e| e.to_string());
-        self.0.end_frame();
+        let id = self.1;
+        let image = async {
+            let mut chart = self.0.radial_chart(id)?;
+            chart.set_chart(c.clone())?;
+            chart
+                .export_rgba(RADIAL_SIZE, renderer::ExportOptions::document(scale))
+                .await
+        }
+        .block_on()
+        .map_err(|e| e.to_string());
+        self.0.end_gpu_frame();
         image
     }
 }
 
 fn radial_scene(report: &mut Report, gpu: &RendererDevice, kind: SceneKind) {
     let scene = scene_name(kind);
-    match RadialRenderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm) {
-        Ok(r) => sweep_radial(report, scene, Radial(r), scenes::radial::document(kind)),
+    let document = scenes::radial::document(kind);
+    let radial = Renderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)
+        .and_then(|mut r| {
+            r.register_radial_chart(document.clone())
+                .map(|id| Radial(r, id))
+        });
+    match radial {
+        Ok(radial) => sweep_radial(report, scene, radial, document),
         Err(e) => {
             let at = At {
                 scene,
@@ -4371,8 +4386,12 @@ fn export_annotations(
 
 /// The annotation map of `cfg` (already at its scale), from a chart view.
 fn annotation_view(r: &Renderer, cfg: &Config) -> Result<renderer::ChartView, String> {
-    r.create_chart_view(&Chart::new(cfg.clone()), cfg.chart_area.0)
-        .map_err(|e| e.to_string())
+    r.create_chart_view(
+        &Chart::new(cfg.clone()),
+        cfg.chart_area.0,
+        renderer::ViewOptions::new(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The ink of every item as a one-panel [`SceneInk`]: item `k` owns the
@@ -4645,9 +4664,16 @@ fn paint_view(
     let e = |e: renderer::FiggyError| e.to_string();
     let chart = Chart::new(cfg.clone());
     let rect = cfg.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).map_err(e)?;
-    r.refresh_annotations(&mut view, &chart, rect, selected)
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
         .map_err(e)?;
+    r.refresh_annotations(
+        &mut view,
+        &chart,
+        rect,
+        renderer::AnnotationRefresh::new().with_selected(selected),
+    )
+    .map_err(e)?;
     let mut items = [renderer::ChartDrawItem {
         view: &mut view,
         chart: &chart,

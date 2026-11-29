@@ -5,7 +5,7 @@ use super::*;
 impl Renderer {
     /// Insert or replace the record `id`: named scalar fields of one length,
     /// checked by name against `source.schema` and uploaded as one batch
-    /// transaction ([`ColumnPool::upsert_record`]). Records are resident
+    /// transaction (`ColumnPool::upsert_record`). Records are resident
     /// only: a streamed id is rejected, and so is an id that names a column
     /// or a ragged column. Failure-atomic, as [`Self::add_columns`]; the
     /// active picker is prepared against the final pool before publication.
@@ -66,7 +66,7 @@ impl Renderer {
     /// Insert or replace the ragged column `id`: groups of values with
     /// offsets, uploaded as one batch transaction whose write observer
     /// rejects offsets that do not start at 0, decrease, or do not end at the
-    /// value count ([`ColumnPool::upsert_ragged`]). Resident only, as
+    /// value count (`ColumnPool::upsert_ragged`). Resident only, as
     /// [`Self::upsert_record`].
     pub fn upsert_ragged(
         &mut self,
@@ -190,7 +190,7 @@ impl Renderer {
     /// indices per triangle, uploaded as one member column whose write
     /// observer rejects a length that is not a non-zero multiple of 3 or an
     /// index that is not an integer in `0..=u32::MAX`
-    /// ([`ColumnPool::upsert_triangles`]). Resident only, as
+    /// (`ColumnPool::upsert_triangles`). Resident only, as
     /// [`Self::upsert_record`].
     pub fn upsert_triangles(
         &mut self,
@@ -319,7 +319,7 @@ impl Renderer {
     /// series cascade. A missing column returns `false` without validating or
     /// publishing `next_config`. All fallible validation, revision, pool, and
     /// picker preparation completes before either authority is published.
-    pub fn remove_column_with_chart_config(
+    pub(crate) fn remove_column_with_chart_config(
         &mut self,
         id: &str,
         chart_id: ChartId,

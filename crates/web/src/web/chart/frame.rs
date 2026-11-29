@@ -2,21 +2,28 @@
 
 use super::*;
 
+#[cfg(feature = "debug-api")]
+#[wasm_bindgen]
+impl FiggyChart {
+    /// Wait until previously submitted GPU work has finished. Does not
+    /// draw. Used to separate an earlier compute submit from the next
+    /// render submit when measuring startup. A diagnostic: built with the
+    /// `debug-api` feature only (#499).
+    #[wasm_bindgen(js_name = waitSubmittedWork)]
+    pub async fn wait_submitted_work(&self) -> Result<(), JsValue> {
+        self.renderer.wait_submitted_work().await.map_err(js_err)
+    }
+}
+
 #[wasm_bindgen]
 impl FiggyChart {
     // ---- frame / resize / export ----
 
-    /// Wait until previously submitted GPU work has finished. Does not
-    /// draw. Used to separate an earlier compute submit from the next
-    /// render submit when measuring startup.
-    pub async fn wait_submitted_work(&self) -> Result<(), JsValue> {
-        self.renderer.wait_submitted_work().await.map_err(js_err)
-    }
-
     /// Compile the drawable-series fit-bound engine without drawing, and
     /// the stacked category-bar reduction when the chart draws a stacked
     /// group (#466). On wasm this uses `createComputePipelineAsync`. Series
-    /// registration and drawing do not do this; `auto_fit_all` does.
+    /// registration and drawing do not do this; `autoFitAll` does.
+    #[wasm_bindgen(js_name = ensureExtentEngine)]
     pub async fn ensure_extent_engine(&mut self) -> Result<(), JsValue> {
         self.renderer
             .ensure_errorbar_extent_engine()
@@ -32,12 +39,13 @@ impl FiggyChart {
     /// (#299); this draws again as they resolve and settles with the frame
     /// that holds every series.
     ///
-    /// JS: `await chart.first_frame_ready();`
+    /// JS: `await chart.firstFrameReady();`
+    #[wasm_bindgen(js_name = firstFrameReady)]
     pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
-        renderer::init::wait_browser_submitted_work(self.renderer.queue())
+        renderer::wait_browser_submitted_work(self.renderer.queue())
             .await
-            .map_err(js_err)?;
+            .map_err(|error| web_error("gpu_wait", error))?;
         Ok(())
     }
 
@@ -57,7 +65,8 @@ impl FiggyChart {
             if !self.renderer.frame_complete() && !self.renderer.compiles_pending() {
                 // Nothing is compiling, yet a series was left out: no
                 // compile will ever wake this wait.
-                return Err(JsValue::from_str(
+                return Err(web_error(
+                    "internal",
                     "a series waits for a pipeline that no compile is pending for",
                 ));
             }
@@ -71,30 +80,30 @@ impl FiggyChart {
     /// compiles failed (see [`Self::pipeline_failures`]); the chart still
     /// draws that series, and the draw reports the error as usual.
     ///
-    /// JS: `await chart.series_ready();`
+    /// JS: `await chart.seriesReady();`
+    #[wasm_bindgen(js_name = seriesReady)]
     pub async fn series_ready(&mut self) -> Result<(), JsValue> {
         self.draw_until_complete().await?;
-        self.renderer
-            .series_ready()
-            .await
-            .map_err(|failure| failure_error(&failure))
+        self.renderer.series_ready().await.map_err(readiness_error)
     }
 
     /// Resolves once every background compile scheduled so far has ended
     /// (#299). It rejects like [`Self::series_ready`] with the first that
     /// failed. It draws nothing.
     ///
-    /// JS: `await chart.pipelines_ready();`
+    /// JS: `await chart.pipelinesReady();`
+    #[wasm_bindgen(js_name = pipelinesReady)]
     pub async fn pipelines_ready(&mut self) -> Result<(), JsValue> {
         self.renderer
             .pipelines_ready()
             .await
-            .map_err(|failure| failure_error(&failure))
+            .map_err(readiness_error)
     }
 
     /// Whether the last frame drew every series of the chart (#299): false
     /// while a series waits for its pipelines' background compile, which
     /// the frames that follow draw as they resolve.
+    #[wasm_bindgen(js_name = frameComplete)]
     pub fn frame_complete(&self) -> bool {
         self.renderer.frame_complete()
     }
@@ -106,8 +115,8 @@ impl FiggyChart {
     /// needs a module compiled on demand. `compiling` counts the waiting
     /// compiles too.
     ///
-    /// JS: `const { screen, all, frame_complete } = chart.pipeline_status();`
-    #[wasm_bindgen(unchecked_return_type = "FiggyPipelineStatus")]
+    /// JS: `const { screen, all, frame_complete } = chart.pipelineStatus();`
+    #[wasm_bindgen(js_name = pipelineStatus, unchecked_return_type = "FiggyPipelineStatus")]
     pub fn pipeline_status(&self) -> Result<JsValue, JsValue> {
         let status = self.renderer.pipeline_status();
         let object = js_sys::Object::new();
@@ -126,10 +135,10 @@ impl FiggyChart {
     /// `"internal"` (the browser's `GPUPipelineError` reason), `"rejected"`
     /// (any other rejection), `"device_lost"` or `"cancelled"`.
     ///
-    /// JS: `for (const { label, kind } of chart.pipeline_failures()) …`
+    /// JS: `for (const { label, kind } of chart.pipelineFailures()) …`
     ///
     /// Returns an array of plain objects, not a JSON string.
-    #[wasm_bindgen(unchecked_return_type = "FiggyPipelineFailure[]")]
+    #[wasm_bindgen(js_name = pipelineFailures, unchecked_return_type = "FiggyPipelineFailure[]")]
     pub fn pipeline_failures(&self) -> Result<js_sys::Array, JsValue> {
         let array = js_sys::Array::new();
         for failure in self.renderer.pipeline_failures() {
@@ -140,12 +149,12 @@ impl FiggyChart {
 
     /// A handle on the chart's background pipeline compiles that does not
     /// borrow the chart (#315): see [`FiggyReadiness`]. Its waits leave the
-    /// chart free for `pipeline_status()`, `frame()`, `resize()` and
+    /// chart free for `pipelineStatus()`, `frame()`, `resize()` and
     /// `free()`; once the chart is freed they reject with a
-    /// `"chart disposed"` `Error`. `series_ready()`, `pipelines_ready()` and
-    /// `first_frame_ready()` on the chart keep working as before.
+    /// `"chart disposed"` `Error`. `seriesReady()`, `pipelinesReady()` and
+    /// `firstFrameReady()` on the chart keep working as before.
     ///
-    /// JS: `const readiness = chart.readiness(); await readiness.pipelines_ready();`
+    /// JS: `const readiness = chart.readiness(); await readiness.pipelinesReady();`
     pub fn readiness(&self) -> FiggyReadiness {
         FiggyReadiness {
             readiness: self.renderer.pipeline_readiness(),
@@ -161,15 +170,16 @@ impl FiggyChart {
     /// kernel from the callback. An exception the callback throws rejects
     /// the returned promise with it once the prewarm returns; later stages
     /// are not reported.
+    #[wasm_bindgen(js_name = prewarmAllWithProgress)]
     pub async fn prewarm_all_with_progress(
         &mut self,
-        on_event: js_sys::Function,
+        #[wasm_bindgen(js_name = onEvent)] on_event: js_sys::Function,
     ) -> Result<(), JsValue> {
         let mut failed = None;
         let mut observer = |event| observe_init_progress(Some(&on_event), event, &mut failed);
         let prewarmed = self
             .renderer
-            .prewarm_all_observed(&mut observer)
+            .prewarm_all(renderer::PrewarmOptions::new().with_observer(&mut observer))
             .await
             .map_err(js_err);
         if let Some(error) = failed {
@@ -183,8 +193,12 @@ impl FiggyChart {
     /// Prepare the same resident Cartesian groups as prewarm_all_with_progress,
     /// without a progress callback. The host must prevent other calls on this
     /// kernel until the Promise settles; wasm-bindgen does not queue them.
+    #[wasm_bindgen(js_name = prewarmAll)]
     pub async fn prewarm_all(&mut self) -> Result<(), JsValue> {
-        self.renderer.prewarm_all().await.map_err(js_err)?;
+        self.renderer
+            .prewarm_all(renderer::PrewarmOptions::new())
+            .await
+            .map_err(js_err)?;
         self.request_host_redraw();
         Ok(())
     }
@@ -251,18 +265,19 @@ impl FiggyChart {
             let (display_config, panel_rect, _) = self.display_config()?;
             let display_chart = Chart::new(display_config.into_owned());
             self.renderer
-                .refresh_annotations_with_guides(
+                .refresh_annotations(
                     &mut self.view,
                     &display_chart,
                     panel_rect,
-                    self.selected_annotation,
-                    self.annotation_guides,
+                    renderer::AnnotationRefresh::new()
+                        .with_selected(self.selected_annotation)
+                        .with_guides(self.annotation_guides),
                 )
                 .map_err(js_err)?;
         }
 
         // The renderer draws the chart at the display placement set by
-        // `set_chart_display`, skipping a series whose source is not
+        // `ChartMut::set_display`, skipping a series whose source is not
         // resident (#160).
         match self.monotonic {
             Some(chart) => self.renderer.draw_monotonic(
@@ -291,11 +306,41 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// Set the WebGPU surface clear color used behind the chart panel.
+    /// Set the WebGPU surface clear color used behind the chart panel:
+    /// `{ r, g, b, a }` (#499), the colour object `setBackground` takes.
     /// Components are linear 0..1 RGBA floats, each clamped to 0..1; a
     /// non-finite component (NaN, ±Infinity) is read as 0. This is
-    /// host/app state: it does not change the chart Config JSON.
-    pub fn set_clear_color(&mut self, r: f32, g: f32, b: f32, a: f32) {
+    /// host/app state: it does not change the chart config. Anything but
+    /// a colour object throws `code` `"clear_color"`.
+    #[wasm_bindgen(js_name = setClearColor)]
+    pub fn set_clear_color(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "FiggyColor")] color: JsValue,
+    ) -> Result<(), JsValue> {
+        // Read as numbers, not through JSON, so a non-finite component
+        // reaches the clamp below instead of failing as `null`.
+        let refused = || {
+            web_error(
+                "clear_color",
+                "the clear colour must be an { r, g, b, a } object of numbers",
+            )
+        };
+        if !color.is_object() {
+            return Err(refused());
+        }
+        let component = |name: &str| -> Result<f32, JsValue> {
+            js_sys::Reflect::get(&color, &JsValue::from_str(name))
+                .ok()
+                .and_then(|value| value.as_f64())
+                .map(|value| value as f32)
+                .ok_or_else(refused)
+        };
+        let (r, g, b, a) = (
+            component("r")?,
+            component("g")?,
+            component("b")?,
+            component("a")?,
+        );
         let unit = |c: f32| {
             if c.is_finite() {
                 c.clamp(0.0, 1.0)
@@ -305,6 +350,7 @@ impl FiggyChart {
         };
         self.clear_color = Color::from_rgba(unit(r), unit(g), unit(b), unit(a));
         self.request_host_redraw();
+        Ok(())
     }
 
     /// Refuses a surface the device cannot hold: a side past
@@ -314,9 +360,10 @@ impl FiggyChart {
     pub(in crate::web) fn check_surface_size(&self, w: u32, h: u32) -> Result<(), JsValue> {
         let max = self.renderer.device().limits().max_texture_dimension_2d;
         if w > max || h > max {
-            return Err(js_err(format!(
-                "a {w} x {h} surface exceeds the device's {max} px texture limit"
-            )));
+            return Err(web_error(
+                "invalid_chart_area",
+                format!("a {w} x {h} surface exceeds the device's {max} px texture limit"),
+            ));
         }
         Ok(())
     }
@@ -334,12 +381,14 @@ impl FiggyChart {
         }
         self.check_surface_size(w, h)?;
         self.renderer
-            .set_chart_display(self.chart_id, Some((w, h)))
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.set_display(Some((w, h))))
             .map_err(js_err)?;
         if let Err(error) = self.renderer.resize(w, h) {
             // Atomic: the display goes back to the surface it still has.
             self.renderer
-                .set_chart_display(self.chart_id, Some(self.surface_size))
+                .chart_mut(self.chart_id)
+                .and_then(|mut chart| chart.set_display(Some(self.surface_size)))
                 .map_err(js_err)?;
             return Err(js_err(error));
         }

@@ -67,14 +67,13 @@ fn line(
     fill_color: Option<Color>,
     interpolation: LineInterpolation,
 ) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: RED,
-        line_width: 2.0,
-        fill,
-        fill_color,
-        interpolation,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(RED)
+        .with_line_width(2.0)
+        .with_fill(fill)
+        .with_fill_color(fill_color)
+        .with_interpolation(interpolation)
 }
 
 fn series(id: &str, x: &str, y: &str, line: DataLineStyleConfig) -> SeriesConfig {
@@ -285,10 +284,7 @@ fn fill_between_two_series_follows_the_referenced_series() {
             "lower",
             "fb_x",
             "fb_lo",
-            DataLineStyleConfig {
-                line_color: BLUE,
-                ..line(None, None, LineInterpolation::Linear)
-            },
+            (line(None, None, LineInterpolation::Linear)).with_line_color(BLUE),
         ),
         filled(
             "upper",
@@ -433,10 +429,7 @@ fn fill_breaks_where_the_line_breaks() {
                 "lo",
                 "gap_x",
                 "gap_lo",
-                DataLineStyleConfig {
-                    line_color: BLUE,
-                    ..line(None, None, LineInterpolation::Linear)
-                },
+                (line(None, None, LineInterpolation::Linear)).with_line_color(BLUE),
             ),
             filled("gap", "gap_x", "gap_y", fill.clone(), GREEN),
         ];
@@ -845,7 +838,7 @@ fn streamed_series_reject_fill_and_step_interpolation() {
             }
             other => panic!("{name}: expected rejection, got {:?}", other.map(|_| ())),
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
     // A plain streamed line is still accepted.
     let id = r
@@ -1089,10 +1082,7 @@ fn dashed_step_lines_keep_their_pattern_along_the_stepped_path() {
                 "step",
                 "ds_x",
                 "ds_y",
-                DataLineStyleConfig {
-                    line_style: style,
-                    ..line(None, None, mode)
-                },
+                (line(None, None, mode)).with_line_style(style),
             )];
             r.export_rgba(
                 renderer::ExportSource::chart(&chart, &series),
@@ -1398,7 +1388,7 @@ fn pool_values(r: &Renderer, column: &str, indices: &[usize]) -> Vec<f64> {
     for (slot, index) in indices.iter().enumerate() {
         encoder.copy_buffer_to_buffer(
             r.pool().buffer(),
-            handle.offset + *index as u64 * 8,
+            handle.offset() + *index as u64 * 8,
             &buffer,
             slot as u64 * 8,
             8,
@@ -1434,7 +1424,8 @@ fn pool_values(r: &Renderer, column: &str, indices: &[usize]) -> Vec<f64> {
 fn offset_lines_report_unshifted_values() {
     use renderer::data_config::LineOffsets;
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let xs = vec![1.0, 3.0, 5.0, 7.0, 9.0];
     let ys = vec![2.0, 3.5, 2.5, 4.0, 3.0];
     r.add_column("x", &col_f64(xs.clone())).unwrap();
@@ -1477,15 +1468,12 @@ fn offset_lines_report_unshifted_values() {
             is_red(&pixel(&image, x, y)),
             "point {index} is not drawn shifted"
         );
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [x, y],
-            display_panel_px: chart.config().chart_area.0,
-            display_scale: 1.0,
-            max_distance_px: 2.0,
-        };
+        let request = renderer::GpuPickRequest::new([x, y], chart.config().chart_area.0, 1.0, 2.0);
         let hit = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1498,16 +1486,15 @@ fn offset_lines_report_unshifted_values() {
             .collect::<Vec<_>>();
         assert_eq!(values, [xs[index], ys[index]], "point {index}");
         // The unshifted place of the point is not `high`'s.
-        let unshifted = renderer::GpuPickRequest {
-            canvas_position_px: [
-                data_x_to_px(&chart, xs[index]),
-                data_y_to_px(&chart, ys[index]),
-            ],
-            ..request
-        };
+        let unshifted = request.with_canvas_position_px([
+            data_x_to_px(&chart, xs[index]),
+            data_y_to_px(&chart, ys[index]),
+        ]);
         let low = test_gpu::block_on(
             r.shown(id, &unshifted)
-                .pick_chart(id, unshifted)
+                .chart_mut(id)
+                .unwrap()
+                .pick(unshifted)
                 .unwrap()
                 .resolve(),
         )
@@ -1529,7 +1516,8 @@ fn forty_offset_members_draw_and_pick() {
     const MEMBERS: usize = 40;
     const STEP: f64 = 2.0;
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let xs = vec![1.0, 3.0, 5.0, 7.0, 9.0];
     let ys = vec![2.0, 3.5, 2.5, 4.0, 3.0];
     r.add_column("x", &col_f64(xs.clone())).unwrap();
@@ -1575,18 +1563,20 @@ fn forty_offset_members_draw_and_pick() {
     for k in [32, MEMBERS - 1] {
         let shift = STEP * k as f64;
         let index = 3;
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [
+        let request = renderer::GpuPickRequest::new(
+            [
                 data_x_to_px(&chart, xs[index]),
                 data_y_to_px(&chart, ys[index] + shift),
             ],
-            display_panel_px: chart.config().chart_area.0,
-            display_scale: 1.0,
-            max_distance_px: 2.0,
-        };
+            chart.config().chart_area.0,
+            1.0,
+            2.0,
+        );
         let hit = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )

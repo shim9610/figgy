@@ -95,7 +95,8 @@ fn x_px(chart: &Chart, x: f64) -> f32 {
 // colours at 1x and 2x, beside their legend swatches.
 #[test]
 fn uncoloured_series_draw_the_default_cycle_at_1x_and_2x() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (chart, series) = chart_and_series(&mut r);
     for (k, item) in series.iter().enumerate() {
         assert_eq!(line_color(item), ColorCycle::DEFAULT.color(k), "series {k}");
@@ -131,9 +132,10 @@ fn uncoloured_series_draw_the_default_cycle_at_1x_and_2x() {
 // draws, and step_selection moves along the series.
 #[test]
 fn cycled_series_pick_highlight_and_step() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (mut chart, series) = chart_and_series(&mut r);
-    let _ = r.enable_gpu_picking();
+    let _ = r.enable_gpu_picking_blocking(renderer::PickingOptions::new());
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
@@ -141,24 +143,26 @@ fn cycled_series_pick_highlight_and_step() {
     let index = 20;
     let x = index as f64 / (N - 1) as f64 * 10.0;
     let at = [x_px(&chart, x), y_px(&chart, 2.5)];
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: at,
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        at,
+        Rect {
             x: 0,
             y: 0,
             width: rect.width,
             height: rect.height,
         },
-        display_scale: 1.0,
-        max_distance_px: 4.0,
-    };
+        1.0,
+        4.0,
+    );
     let picked = r
         .shown(id, &request)
-        .pick_chart_data(id, request)
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(request)
         .unwrap()
         .resolve()
         .block_on();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match picked.unwrap() {
         Some(renderer::PickedData::Point {
             series_id,
@@ -205,7 +209,8 @@ fn cycled_series_pick_highlight_and_step() {
 // shape in its series colour.
 #[test]
 fn vector_exports_carry_the_cycle_colours() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (chart, series) = chart_and_series(&mut r);
     let options = ExportOptions::document(1.0);
     let svg = r
@@ -228,7 +233,8 @@ fn vector_exports_carry_the_cycle_colours() {
 #[cfg(feature = "serde")]
 #[test]
 fn a_saved_document_keeps_its_colours() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (mut chart, series) = chart_and_series(&mut r);
     let json = serde_json::to_string(&series).unwrap();
     let back: Vec<SeriesConfig> = serde_json::from_str(&json).unwrap();
@@ -265,7 +271,8 @@ fn a_saved_document_keeps_its_colours() {
 // ColorBrewer Dark2 draws its series in Dark2's colours.
 #[test]
 fn a_theme_takes_a_palette_preset() {
-    let mut r = Renderer::headless_blocking().expect("headless renderer");
+    let mut r =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (mut chart, mut series) = chart_and_series(&mut r);
     let theme = ThemeFamily::Gallery
         .theme(ChartKind::Line)

@@ -60,7 +60,7 @@ fn build_chart(style: DrawStyle) -> Chart {
 }
 
 fn main() {
-    let mut r = Renderer::headless_blocking().expect("renderer");
+    let mut r = Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("renderer");
 
     std::fs::create_dir_all("target/constellation_demo").expect("mkdir");
 

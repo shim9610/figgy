@@ -76,7 +76,8 @@ impl TitlePlacement {
     }
 }
 
-pub fn chart_title_placement(
+#[cfg(test)]
+pub(crate) fn chart_title_placement(
     chart_area: &ChartArea,
     top_margin: f32,
     offset: (f32, f32),
@@ -164,7 +165,7 @@ impl MeasuredTitle {
 ///
 /// `offset` then moves the title (a drag, or [`auto_layout`]'s shared
 /// baseline for a row of a grid); it is not held inside the band.
-pub fn chart_title_placement_in(
+pub(crate) fn chart_title_placement_in(
     chart_area: RectF,
     top_margin: f32,
     offset: (f32, f32),
@@ -213,7 +214,7 @@ pub(super) fn chart_title_band_padding() -> f32 {
 /// The title's height is its line: [`MeasuredTitle::ascent`] above the first
 /// baseline and [`MeasuredTitle::descent`] below it, the font's line or the
 /// ink where it reaches further. A band lower than that cannot hold the
-/// title on its baseline ([`chart_title_placement`]), and a band lower than
+/// title on its baseline (`chart_title_placement`), and a band lower than
 /// the ink clips its first line. Only in that case the band grows to the
 /// line's height plus the room the default band gives a single default-size
 /// line, rounded up to a whole pixel. A title that already fits is left
@@ -328,7 +329,8 @@ pub fn axis_title_placement(
 }
 
 /// Convert an axis-title local offset to its rotated screen-space offset.
-pub fn axis_title_offset_to_screen(side: Side, offset: (f32, f32)) -> (f32, f32) {
+#[cfg(test)]
+pub(crate) fn axis_title_offset_to_screen(side: Side, offset: (f32, f32)) -> (f32, f32) {
     match side {
         Side::Left => (offset.1, -offset.0),
         Side::Right => (-offset.1, offset.0),
@@ -337,7 +339,7 @@ pub fn axis_title_offset_to_screen(side: Side, offset: (f32, f32)) -> (f32, f32)
 }
 
 /// Convert a screen-space drag delta to an axis title's local offset frame.
-pub fn screen_offset_to_axis_title(side: Side, offset: (f32, f32)) -> (f32, f32) {
+pub(crate) fn screen_offset_to_axis_title(side: Side, offset: (f32, f32)) -> (f32, f32) {
     match side {
         Side::Left => (-offset.1, offset.0),
         Side::Right => (offset.1, -offset.0),

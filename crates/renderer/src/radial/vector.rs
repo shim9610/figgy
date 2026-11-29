@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl RadialRenderer {
+impl RadialCache {
     /// The vector export of `chart` at logical `size` and `scale` into
     /// `out` (#48): the frame's sectors and background as one image, from a
     /// frame laid out without labels and built uncached; then the title, the
@@ -17,7 +17,7 @@ impl RadialRenderer {
         scale: f32,
         clear: crate::color::Color,
         out: &mut dyn crate::vector_export::VectorOut,
-    ) -> Result<(), RadialError> {
+    ) -> crate::Result<()> {
         let frame = self.vector_frame(chart, size, scale)?;
         let image = self
             .render_rgba(frame.size, clear, |pass| {
@@ -36,7 +36,7 @@ impl RadialRenderer {
         scale: f32,
         clear: crate::color::Color,
         out: &mut dyn crate::vector_export::VectorOut,
-    ) -> Result<(), RadialError> {
+    ) -> crate::Result<()> {
         let frame = self.vector_frame(chart, size, scale)?;
         let image = self.render_rgba_blocking(frame.size, clear, |pass| {
             self.draw_vector_frame(pass, &frame)
@@ -51,11 +51,11 @@ impl RadialRenderer {
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
-    ) -> Result<RadialVectorFrame, RadialError> {
+    ) -> crate::Result<RadialVectorFrame> {
         // A lost device refuses here, before any buffer is created: wgpu's
         // `create_buffer_init` panics on a destroyed device (#469), as in
         // `prepare`.
-        self.gpu.health().check().map_err(radial_gpu_error)?;
+        self.gpu.health().check()?;
         let (width, height) = self.frame_size(chart, size, scale)?;
         let count = chart.node_count();
         self.admit(
@@ -83,10 +83,9 @@ impl RadialRenderer {
                 view_formats: &[],
             },
             "radial export label texture",
-        )
-        .map_err(radial_gpu_error)?;
+        )?;
         let labels = TrackedTexture::new(self.gpu.ledger(), GpuResourceKind::PanelTexture, labels);
-        let globals = frame_globals(chart, &l, (width, height), self.format);
+        let globals = frame_globals(chart, &l, (width, height), self.pipelines.format);
         let (uniform, sectors, bind_group) = self.bind_frame(&globals, &l, &labels)?;
         Ok(RadialVectorFrame {
             size: (width, height),
@@ -102,7 +101,7 @@ impl RadialRenderer {
         let (width, height) = frame.size;
         pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, width, height);
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines.pipeline);
         pass.set_bind_group(0, &frame.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -117,10 +116,10 @@ impl RadialRenderer {
         frame: &RadialVectorFrame,
         image: RasterImage,
         out: &mut dyn crate::vector_export::VectorOut,
-    ) -> Result<(), RadialError> {
+    ) -> crate::Result<()> {
         let (width, height) = frame.size;
         let l = &frame.layout;
-        let failed = |e: crate::FiggyError| RadialError::Gpu(e.to_string());
+        let failed = std::convert::identity::<crate::FiggyError>;
         out.image([0, 0], &image).map_err(failed)?;
         drop(image);
         let canvas = crate::layout::Rect {
@@ -172,7 +171,7 @@ impl RadialRenderer {
     }
 }
 
-impl RadialRenderer {
+impl RadialCache {
     /// Export the chart as an SVG document at logical `size` and
     /// `options.scale`, with the same checks as [`Self::prepare`]: the slices
     /// and background (`options.clear`) as one image at `scale ×`
@@ -182,47 +181,47 @@ impl RadialRenderer {
     /// logical size in points (1 px = 0.75 pt). Every inside label is drawn
     /// above every slice, at its place in the PNG, and no selection box is
     /// drawn.
-    pub async fn export_svg(
+    pub(crate) async fn export_svg(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<String, RadialError> {
+    ) -> crate::Result<String> {
         self.export_vector::<crate::vector_export::SvgOut>(chart, size, options)
             .await
     }
 
     /// [`Self::export_svg`] as a one-page PDF: the page is the logical size
     /// in points, the image a deflated RGB image with a soft mask.
-    pub async fn export_pdf(
+    pub(crate) async fn export_pdf(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<Vec<u8>, RadialError> {
+    ) -> crate::Result<Vec<u8>> {
         self.export_vector::<crate::vector_export::PdfOut>(chart, size, options)
             .await
     }
 
     /// [`Self::export_svg`], polling the device on this thread.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn export_svg_blocking(
+    pub(crate) fn export_svg_blocking(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<String, RadialError> {
+    ) -> crate::Result<String> {
         self.export_vector_blocking::<crate::vector_export::SvgOut>(chart, size, options)
     }
 
     /// [`Self::export_pdf`], polling the device on this thread.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn export_pdf_blocking(
+    pub(crate) fn export_pdf_blocking(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<Vec<u8>, RadialError> {
+    ) -> crate::Result<Vec<u8>> {
         self.export_vector_blocking::<crate::vector_export::PdfOut>(chart, size, options)
     }
 
@@ -232,12 +231,11 @@ impl RadialRenderer {
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<F::Output, RadialError> {
+    ) -> crate::Result<F::Output> {
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(physical, crate::vector_export::page_points(size));
         self.write_vector_blocking(chart, size, options.scale, options.clear, &mut out)?;
         out.finish_file()
-            .map_err(|e| RadialError::Gpu(e.to_string()))
     }
 
     async fn export_vector<F: crate::vector_export::VectorFile>(
@@ -245,32 +243,33 @@ impl RadialRenderer {
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
-    ) -> Result<F::Output, RadialError> {
+    ) -> crate::Result<F::Output> {
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(physical, crate::vector_export::page_points(size));
         self.write_vector(chart, size, options.scale, options.clear, &mut out)
             .await?;
         out.finish_file()
-            .map_err(|e| RadialError::Gpu(e.to_string()))
     }
 }
 
-/// Every part [`RadialRenderer::export_svg`] and
-/// [`RadialRenderer::export_pdf`] write for `chart` at logical `size`
+/// Every part [`crate::RadialChartMut::export_svg`] and
+/// [`crate::RadialChartMut::export_pdf`] write for `chart` at logical `size`
 /// and `scale`, in writing order, recorded through
 /// [`crate::sink::Parts`] from the same label emit: the frame image, then
 /// the title, labels, leader lines, split connectors and the annotation
-/// overlay. Test support (`cpu-twin`).
-#[cfg(feature = "cpu-twin")]
+/// overlay. Test support (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub fn written_vector_parts(
     chart: &RadialChart,
     size: (u32, u32),
     scale: f32,
     out: &mut dyn FnMut(crate::WrittenPart),
-) -> Result<(), RadialError> {
+) -> crate::Result<()> {
     // `layout::layout` reads a validated chart, as every other caller's.
-    chart.validate().map_err(RadialError::Invalid)?;
+    chart
+        .validate()
+        .map_err(|error| RadialError::Invalid(error.into_kind()))?;
     let canvas = crate::layout::Rect {
         x: 0,
         y: 0,

@@ -13,8 +13,10 @@
 use crate::config::{AxisOptions, AxisScale, Config};
 use crate::data_config::{DataRenderType, SeriesConfig};
 
-/// Why a chart's configuration or series list is refused.
+/// Why a chart's configuration or series list is refused: the series it is
+/// about, the field and the rule ([`ConfigError::kind`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigError {
     /// The series the rule refused, `None` for a rule on the chart itself.
     pub series_id: Option<String>,
@@ -26,12 +28,44 @@ pub struct ConfigError {
 }
 
 impl ConfigError {
-    fn chart(field: &'static str, kind: crate::RuleKind) -> Self {
+    /// A rule on the chart itself, or on a part that names no series.
+    pub(crate) fn chart(field: &'static str, kind: crate::RuleKind) -> Self {
         Self {
             series_id: None,
             field,
             kind,
         }
+    }
+
+    /// A rule on the series `series_id`.
+    pub(crate) fn series(series_id: &str, field: &'static str, kind: crate::RuleKind) -> Self {
+        Self {
+            series_id: Some(series_id.to_owned()),
+            field,
+            kind,
+        }
+    }
+
+    /// The series the rule refused, `None` for a rule on the chart itself.
+    pub fn series_id(&self) -> Option<&str> {
+        self.series_id.as_deref()
+    }
+
+    /// The config field or rule family that failed, such as `"bottom_x"`,
+    /// `"layout"` or `"category_bars"`.
+    pub fn field(&self) -> &'static str {
+        self.field
+    }
+
+    /// Which rule failed; its `Display` is the sentence, its
+    /// [`RuleKind::code`](crate::RuleKind::code) the stable code.
+    pub fn kind(&self) -> &crate::RuleKind {
+        &self.kind
+    }
+
+    /// The rule, by value.
+    pub fn into_kind(self) -> crate::RuleKind {
+        self.kind
     }
 
     /// The rule's sentence, for a host that only wants text.
@@ -56,20 +90,20 @@ impl std::error::Error for ConfigError {}
 /// logarithmic scale.
 fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), ConfigError> {
     let fail = |reason| Err(ConfigError::chart(field, reason));
-    if let Err(reason) = axis.validate_categories() {
+    if let Err(reason) = axis.validate_categories_rule() {
         return fail(reason);
     }
-    if let Err(reason) = axis.validate_breaks() {
+    if let Err(reason) = axis.validate_breaks_rule() {
         return fail(reason);
     }
-    if let Err(reason) = axis.validate_unit() {
+    if let Err(reason) = axis.validate_unit_rule() {
         return fail(reason);
     }
     if axis.cross_at.is_some_and(|v| !v.is_finite()) {
         return fail(crate::RuleKind::AxisCrossAt);
     }
     if let crate::format::LabelFormat::Timestamp(format) = &axis.label_style.format
-        && let Err(reason) = format.validate()
+        && let Err(reason) = format.validate_rule()
     {
         return fail(reason);
     }
@@ -211,7 +245,7 @@ impl Config {
         // checked against it sees at least two axes.
         if let Some(parallel) = self.parallel() {
             parallel
-                .validate_axis_count()
+                .validate_axis_count_rule()
                 .map_err(|reason| ConfigError::chart("parallel", reason))?;
         }
         self.validate()
@@ -248,9 +282,9 @@ impl Config {
         // non-finite values and anchors are not malformed, the raster skips
         // them.
         self.annotations
-            .validate()
+            .validate_rule()
             .map_err(|reason| ConfigError::chart("annotations", reason))?;
-        self.validate_line_offset_layout()
+        self.validate_line_offset_layout_rule()
             .map_err(|reason| ConfigError::chart("line_offsets", reason))?;
         if !self.overlays.is_empty() {
             self.expand()
@@ -294,8 +328,8 @@ impl Config {
             }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
-                DataRenderType::Xy(xy) => xy.validate(),
-                DataRenderType::Field(field) => field.validate(),
+                DataRenderType::Xy(xy) => xy.validate_rule(),
+                DataRenderType::Field(field) => field.validate_rule(),
                 _ => Ok(()),
             };
             composition.map_err(|reason| ConfigError {
@@ -360,7 +394,10 @@ impl Config {
     /// on a chart without them. Points, lines, radar series and category
     /// bars (as a rose, #133) are; a polar arc interpolation needs a
     /// linearly interpolated line, since a step draws chords.
-    pub fn validate_series_on_polar(&self, item: &SeriesConfig) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_series_on_polar(
+        &self,
+        item: &SeriesConfig,
+    ) -> Result<(), crate::RuleKind> {
         let Some(polar) = self.polar() else {
             return Ok(());
         };
@@ -717,5 +754,67 @@ mod tests {
         config.bottom_x.max = config.bottom_x.min;
         let error = config.validate_chart().unwrap_err();
         assert_eq!((error.series_id, error.field), (None, "bottom_x"));
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::ConfigError;
+    use crate::RuleKind;
+
+    #[test]
+    fn a_public_validator_names_its_field_and_keeps_the_rule() {
+        let mut groups = crate::defaults::bar_groups();
+        groups.group_width = 2.0;
+        let rule = groups
+            .validate_rule()
+            .expect_err("a group wider than its slot");
+        let error = groups
+            .validate()
+            .expect_err("the public validator refuses it too");
+        assert_eq!(error.field(), "bar_groups");
+        assert_eq!(error.series_id(), None);
+        assert_eq!(error.kind(), &rule);
+        assert_eq!(error.clone().into_kind(), rule);
+        assert_eq!(error.reason(), rule.to_string());
+    }
+
+    #[test]
+    fn a_series_validator_names_the_series() {
+        let error = ConfigError::series("s", "render_type", RuleKind::SeriesIdEmpty);
+        assert_eq!(error.series_id(), Some("s"));
+        assert_eq!(error.field(), "render_type");
+        assert!(
+            error
+                .to_string()
+                .starts_with("series \"s\" (render_type): ")
+        );
+    }
+
+    #[test]
+    fn layout_and_tick_errors_are_errors() {
+        let errors: [Box<dyn std::error::Error>; 4] = [
+            Box::new(crate::layout::LayoutError::EmptyDataArea),
+            Box::new(crate::layout::LayoutError::OverflowHorizontal {
+                required: 120.5,
+                available: 100,
+            }),
+            Box::new(crate::layout::LayoutError::InsetHostWithoutDataArea {
+                subplot: 0,
+                inset: 1,
+            }),
+            Box::new(crate::tick::TickError::NonPositiveLog),
+        ];
+        for error in errors {
+            assert!(!error.to_string().is_empty());
+        }
+        assert_eq!(
+            crate::layout::LayoutError::OverflowHorizontal {
+                required: 120.5,
+                available: 100
+            }
+            .to_string(),
+            "the layout needs 120.5 px across but the chart area has 100 px"
+        );
     }
 }

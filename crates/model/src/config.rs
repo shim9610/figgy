@@ -10,6 +10,16 @@ use crate::text::RichText;
 
 mod axis_options;
 mod picked_data;
+#[cfg(feature = "serde")]
+pub(crate) mod version;
+
+pub use version_const::DOCUMENT_VERSION;
+mod version_const {
+    /// The version of the document JSON this release writes and the
+    /// newest it reads (#499): the top-level `version` of a [`Config`](super::Config)
+    /// and of a [`SeriesConfig`](crate::data_config::SeriesConfig).
+    pub const DOCUMENT_VERSION: u32 = 1;
+}
 
 pub use axis_options::*;
 pub use picked_data::*;
@@ -22,12 +32,11 @@ pub struct ChartTitleOptions {
     pub offset_x: f32,
     pub offset_y: f32,
     /// Height of the title band at the top of the chart area; the title sits
-    /// on a baseline in it ([`chart_title_placement`]). The title helpers
+    /// on a baseline in it. The title helpers
     /// grow it through [`fit_chart_title_margin`] when the title is taller
     /// than the band; a value injected directly is kept as given.
     ///
     /// [`fit_chart_title_margin`]: crate::layout::fit_chart_title_margin
-    /// [`chart_title_placement`]: crate::layout::chart_title_placement
     pub top_margin: f32,
 }
 
@@ -244,6 +253,7 @@ impl ConstellationOptions {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "mode", rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DrawStyle {
     Precise,
     Sketch(SketchOptions),
@@ -439,8 +449,17 @@ impl ColorBarOptions {
     }
 }
 
+/// A chart document. Its JSON carries a top-level `version`
+/// ([`DOCUMENT_VERSION`], #499): written on every save, and read as the
+/// current version when absent, as in every document written before it. A
+/// subplot's nested config is written without one.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(remote = "Self")
+)]
+#[non_exhaustive]
 pub struct Config {
     pub chart_area: ChartArea,
     pub top_x: AxisOptions,
@@ -486,7 +505,7 @@ pub struct Config {
     /// it has always been written as. Read and set one system through
     /// [`Config::polar`] / [`Config::set_polar`] and their siblings.
     #[cfg_attr(feature = "serde", serde(flatten))]
-    pub coordinates: crate::coordinates::Coordinates,
+    pub(crate) coordinates: crate::coordinates::Coordinates,
     /// Overlay layers over the shared data area, each scaling the series it
     /// lists by axes of its own (a Y axis on the right and, with `link_x`
     /// off, an X axis on the top) or by the parent's. Empty (key absent in
@@ -521,7 +540,7 @@ pub struct Config {
             skip_serializing_if = "LayerRef::is_base"
         )
     )]
-    pub active_layer: LayerRef,
+    pub(crate) active_layer: LayerRef,
     /// The dedicated annotation layer. Default (key absent in JSON) is a
     /// visible, empty layer.
     #[cfg_attr(
@@ -546,7 +565,7 @@ pub struct Config {
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub bar_groups: Option<crate::data_config::BarGroups>,
+    pub(crate) bar_groups: Option<crate::data_config::BarGroups>,
     /// Offset spectra: line series drawn shifted from each other by a step
     /// per member, in stacking order
     /// ([`LineOffsets`](crate::data_config::LineOffsets)). `None` (key
@@ -600,7 +619,156 @@ pub struct Config {
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub snap_to_guides: Option<bool>,
+    pub(crate) snap_to_guides: Option<bool>,
+}
+
+impl Config {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `Config::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::host_config()
+    }
+
+    /// Sets [`Self::chart_area`], for chained construction.
+    pub fn with_chart_area(mut self, chart_area: ChartArea) -> Self {
+        self.chart_area = chart_area;
+        self
+    }
+
+    /// Sets [`Self::top_x`], for chained construction.
+    pub fn with_top_x(mut self, top_x: AxisOptions) -> Self {
+        self.top_x = top_x;
+        self
+    }
+
+    /// Sets [`Self::bottom_x`], for chained construction.
+    pub fn with_bottom_x(mut self, bottom_x: AxisOptions) -> Self {
+        self.bottom_x = bottom_x;
+        self
+    }
+
+    /// Sets [`Self::left_y`], for chained construction.
+    pub fn with_left_y(mut self, left_y: AxisOptions) -> Self {
+        self.left_y = left_y;
+        self
+    }
+
+    /// Sets [`Self::right_y`], for chained construction.
+    pub fn with_right_y(mut self, right_y: AxisOptions) -> Self {
+        self.right_y = right_y;
+        self
+    }
+
+    /// Sets [`Self::chart_title`], for chained construction.
+    pub fn with_chart_title(mut self, chart_title: ChartTitleOptions) -> Self {
+        self.chart_title = chart_title;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: GridOptions) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: Legend) -> Self {
+        self.legend = legend;
+        self
+    }
+
+    /// Sets [`Self::picked_data`], for chained construction.
+    pub fn with_picked_data(mut self, picked_data: Option<DataSelectionsConfig>) -> Self {
+        self.picked_data = picked_data;
+        self
+    }
+
+    /// Sets [`Self::colorbar`], for chained construction.
+    pub fn with_colorbar(mut self, colorbar: Option<ColorBarOptions>) -> Self {
+        self.colorbar = colorbar;
+        self
+    }
+
+    /// Sets [`Self::draw_style`], for chained construction.
+    pub fn with_draw_style(mut self, draw_style: DrawStyle) -> Self {
+        self.draw_style = draw_style;
+        self
+    }
+
+    /// Sets the coordinate system ([`Config::coordinates`]), for chained
+    /// construction.
+    pub fn with_coordinates(mut self, coordinates: crate::coordinates::Coordinates) -> Self {
+        self.coordinates = coordinates;
+        self
+    }
+
+    /// Sets [`Self::overlays`], for chained construction.
+    pub fn with_overlays(mut self, overlays: Vec<OverlayLayer>) -> Self {
+        self.overlays = overlays;
+        self
+    }
+
+    /// Sets [`Self::subplots`], for chained construction.
+    pub fn with_subplots(mut self, subplots: Vec<Subplot>) -> Self {
+        self.subplots = subplots;
+        self
+    }
+
+    /// Stores the interaction layer as given, for chained construction. Read
+    /// it with [`Config::active_layer`], which applies the out-of-range
+    /// fallback; [`Config::set_active_layer`] stores the resolved layer.
+    pub fn with_active_layer(mut self, active_layer: LayerRef) -> Self {
+        self.active_layer = active_layer;
+        self
+    }
+
+    /// Sets [`Self::annotations`], for chained construction.
+    pub fn with_annotations(mut self, annotations: AnnotationLayer) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Sets how category bar series share their axis
+    /// ([`Config::set_bar_groups`]), for chained construction.
+    pub fn with_bar_groups(mut self, bar_groups: Option<crate::data_config::BarGroups>) -> Self {
+        self.bar_groups = bar_groups;
+        self
+    }
+
+    /// Sets [`Self::line_offsets`], for chained construction.
+    pub fn with_line_offsets(
+        mut self,
+        line_offsets: Option<crate::data_config::LineOffsets>,
+    ) -> Self {
+        self.line_offsets = line_offsets;
+        self
+    }
+
+    /// Sets [`Self::plot_background`], for chained construction.
+    pub fn with_plot_background(mut self, plot_background: Option<crate::color::Color>) -> Self {
+        self.plot_background = plot_background;
+        self
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Option<crate::color::Color>) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Sets [`Self::layout_state`], for chained construction.
+    pub fn with_layout_state(mut self, layout_state: LayoutState) -> Self {
+        self.layout_state = layout_state;
+        self
+    }
+
+    /// Sets whether decoration drags snap to guides, for chained
+    /// construction ([`Config::set_snaps_while_dragging`]).
+    pub fn with_snaps_while_dragging(mut self, on: bool) -> Self {
+        self.set_snaps_while_dragging(on);
+        self
+    }
 }
 
 /// Who owns a chart's layout: the margins, axis bands, title band and
@@ -645,10 +813,50 @@ impl LayoutState {
 }
 
 impl Config {
-    /// Whether decoration drags snap to guides ([`Self::snap_to_guides`],
-    /// #440): on unless the option is `Some(false)`.
+    /// Whether decoration drags snap to guides (#440): on unless the
+    /// document stores `"snap_to_guides": false`.
     pub fn snaps_while_dragging(&self) -> bool {
         self.snap_to_guides.unwrap_or(true)
+    }
+
+    /// Turn decoration snapping on or off (#440). Off is stored as
+    /// `"snap_to_guides": false`; on is stored as the absent key, the
+    /// default.
+    pub fn set_snaps_while_dragging(&mut self, on: bool) {
+        self.snap_to_guides = (!on).then_some(false);
+    }
+
+    /// The coordinate system: rectangular, polar, ternary, a 3D box or
+    /// parallel axes. Read and set one system through [`Config::polar`] /
+    /// [`Config::set_polar`] and their siblings, or the whole value through
+    /// [`Config::set_coordinates`].
+    pub fn coordinates(&self) -> &crate::coordinates::Coordinates {
+        &self.coordinates
+    }
+
+    /// Replace the coordinate system.
+    pub fn set_coordinates(&mut self, coordinates: crate::coordinates::Coordinates) {
+        self.coordinates = coordinates;
+    }
+
+    /// The stored group layout of the category bar series, `None` when the
+    /// document leaves it to the default. Drawing reads
+    /// [`Config::effective_bar_groups`], which resolves `None`.
+    pub fn bar_groups(&self) -> Option<&crate::data_config::BarGroups> {
+        self.bar_groups.as_ref()
+    }
+
+    /// Store the group layout of the category bar series; `None` leaves it
+    /// to the documented default.
+    pub fn set_bar_groups(&mut self, bar_groups: Option<crate::data_config::BarGroups>) {
+        self.bar_groups = bar_groups;
+    }
+
+    /// The group layout to edit, the documented default stored first when
+    /// the document has none.
+    pub fn bar_groups_mut(&mut self) -> &mut crate::data_config::BarGroups {
+        self.bar_groups
+            .get_or_insert_with(crate::defaults::bar_groups)
     }
 
     /// The areas a decoration drag snaps to the centres of (#440): the

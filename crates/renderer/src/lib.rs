@@ -4,27 +4,30 @@
 #![doc = "\n```\n\nFor embedding, reuse your host's device/queue instead of the example's adapter setup. For editing, picking and exporting the current state, follow the workflow below.\n"]
 #![doc = include_str!("../API.md")]
 
-pub mod annotation;
+mod annotation;
 pub mod axis_render;
 #[cfg(target_arch = "wasm32")]
 mod browser_compile;
-pub mod chart;
+mod chart;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod compile_schedule;
-pub mod data;
+mod data;
 /// The GPU drawing internals: pipelines, uniforms, the column pool's
 /// machinery and the per-primitive draws the renderer issues. Public for the
-/// renderer's own tests and hosts that study it; nothing here is a stable
-/// API (#160). Device and surface setup is [`gpu`]; the column pool types a
-/// host names are re-exported at the crate root.
+/// renderer's own tests only (`test-internals`, #497); nothing here is a
+/// stable API (#160). Device and surface setup is [`gpu`]; the column pool
+/// types a host names are re-exported at the crate root.
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod data_render;
+#[cfg(not(feature = "test-internals"))]
+mod data_render;
 mod decoration_render;
 /// Sample data for the examples and the browser demo. Not part of the API
 /// (#160).
 #[doc(hidden)]
 pub mod demo;
-pub mod error;
+mod error;
 mod gpu_compile;
 
 /// GPU device and surface setup: the instance, adapter and device a
@@ -34,8 +37,9 @@ mod gpu_compile;
 pub mod gpu {
     pub use crate::data_render::{
         RenderOutcome, configure_surface, create_instance, create_surface_for_window,
-        reconfigure_surface, render_clear, request_adapter_async,
-        request_adapter_for_surface_async, request_device_async, try_configure_surface,
+        reconfigure_surface, render_clear, request_adapter_async as request_adapter,
+        request_adapter_for_surface_async as request_adapter_for_surface,
+        request_device_async as request_device, try_configure_surface,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::data_render::{
@@ -43,42 +47,76 @@ pub mod gpu {
         request_device_with_blocking,
     };
 }
-/// Contour label placement constants, for the renderer's own tests.
+/// Contour label placement constants, for the renderer's own tests
+/// (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod gpu_contour;
+#[cfg(not(feature = "test-internals"))]
+mod gpu_contour;
 mod gpu_data_pick;
-pub mod gpu_extent;
+mod gpu_extent;
+/// The GPU byte ledger's constructor and the tracked buffers, for the
+/// renderer's own tests (`test-internals`).
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 pub mod gpu_memory;
+#[cfg(not(feature = "test-internals"))]
+mod gpu_memory;
 mod gpu_pick;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_poller;
 mod gpu_readback;
-pub mod init;
+mod init;
 pub(crate) mod line_step;
+/// The CPU twins of the shader coverage (`pick::cpu_twin`), for the
+/// renderer's own tests (`test-internals` only).
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 pub mod pick;
+#[cfg(not(feature = "test-internals"))]
+mod pick;
+/// The radial renderer's vector parts, for the renderer's own tests
+/// (`test-internals` only).
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 pub mod radial;
+#[cfg(not(feature = "test-internals"))]
+mod radial;
 /// The CPU canvas the decoration raster draws on, for the renderer's own
-/// tests.
+/// tests (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod raster;
+#[cfg(not(feature = "test-internals"))]
+mod raster;
 mod render_warning;
-pub mod renderer;
+mod renderer;
 /// Compile-time WGSL module assembly (`wgsl_module!`) and the table of
-/// assembled modules, for the renderer's own tests.
+/// assembled modules, for the renderer's own tests (`test-internals`).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod shader_assembly;
+#[cfg(not(feature = "test-internals"))]
+mod shader_assembly;
 pub use shader_assembly::ShaderSet;
 // Hand-drawn geometry helpers + the `DecoStroker` strategy — consumed by the
 // deco layer (`axis_render`) when `Config::draw_style` selects a stylized
 // mode (`DrawStyle::Sketch`, …).
 mod sketch;
 mod streaming;
-pub mod streaming_source;
+mod streaming_source;
 mod streaming_upload;
+/// The canvas text draws, for the renderer's own tests (`test-internals`).
+/// The host's text calls are at the crate root.
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 pub mod text_render;
+#[cfg(not(feature = "test-internals"))]
+mod text_render;
 mod vector_export;
-/// Test support: the parts the vector export writes (`cpu-twin` only).
-#[cfg(feature = "cpu-twin")]
+/// Test support: the parts the vector export writes (`test-internals` only).
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub use vector_export::{WrittenPart, written_document_parts};
 
@@ -88,14 +126,21 @@ pub use vector_export::{WrittenPart, written_document_parts};
 // (`chart` and `data` are renderer modules: dirty-flag tracking and the
 // `ColumnSource` upload adapter are render-side machinery.)
 pub use ::model::bounded_sources::{BoxColumn, BoxField};
-/// The chart chrome's placement, from the model (#160): where every grid
-/// line, axis, tick and tick label goes. The renderer's machinery, public
-/// for its own tests.
-#[doc(hidden)]
-pub use ::model::chrome;
 /// The model's default builders, behind the `helpers` feature (#266).
 #[cfg(feature = "helpers")]
 pub use ::model::default;
+/// The chart chrome's placement, from the model (#160): where every grid
+/// line, axis, tick and tick label goes. The renderer's machinery, public
+/// for its own tests (`test-internals`).
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
+pub use ::model::internal::chrome;
+#[cfg(not(feature = "test-internals"))]
+pub(crate) use ::model::internal::chrome;
+/// The decoration sink the raster and vector writers draw through, from the
+/// model: the renderer's machinery, public for its own tests.
+#[doc(hidden)]
+pub use ::model::internal::sink;
 pub use ::model::monotonic;
 pub use ::model::monotonic::{
     MappingChange, MonotonicAppend, MonotonicError, MonotonicInterleaved, MonotonicSlices,
@@ -109,28 +154,34 @@ pub use ::model::{
     ConvertedColumnRole, ConvertedDocument, Coordinates, RuleKind, SeriesUpload, UploadValues,
 };
 pub use ::model::{
-    bounded_sources, boxplot, categorical, color, colormap, config, coordinates, data_config, drag,
-    format, layout, legend, line, preset, resize, select, sink, text, tick, validate,
+    bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
+    data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
 };
+pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 #[cfg(feature = "helpers")]
-pub mod helpers;
+mod helpers;
 #[cfg(feature = "helpers")]
-pub use helpers::{ExportFormat, HeadlessOptions, SaveError};
+pub use helpers::{ExportFormat, HeadlessOptions, SaveError, check_theme_draw_style};
 
 // Public API re-exports.
 pub use annotation::{
-    AnnotationMap, AnnotationPreview, BoundedAnnotationFrame, LayerHit, preview_annotation,
+    AnnotationGeometry, AnnotationMap, AnnotationPreview, BoundedAnnotationFrame, LayerHit,
+    pixel_space_for_config, preview_annotation,
 };
-pub use chart::{Chart, FitAxes, FitAxis, FitAxisRef, FitExtent, FitScope, LinkedFitData};
+pub use chart::{
+    Chart, FitAxes, FitAxis, FitAxisRef, FitExtent, FitScope, LinkedFitData, box_plot_value_extent,
+    category_bar_value_extent, range_bar_extents,
+};
 pub use color::Color;
-pub use colormap::{ColorMap, LUT_LEN};
+pub use colormap::ColorMap;
 pub use config::{
     BarAlign, ColorBarOptions, Config, DataSelectionsConfig, LayoutState, LegendMismatch,
     PickedDataRef,
 };
 pub use data::{
-    Column, ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
-    StreamColumnSource,
+    COLUMN_VALUE_BYTES, COLUMN_VALUE_F32S, ColumnId, ColumnLanes, ColumnPairWriter,
+    ColumnRangeWriteError, ColumnSource, HiLoColumnSource, StreamColumnSource,
+    split_f64_to_f32_pair,
 };
 pub use data_config::{
     BoxSeries, CategoryBarSeries, DataBarBinStyleConfig, DataBarStyleOverride,
@@ -141,43 +192,52 @@ pub use data_config::{
     ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows, StreamlineSeries, TernarySeries,
     VectorSeries, XySeries,
 };
+// The column pool: the sources a host registers, the growth and
+// defragmentation policies, the pool a renderer reads from and its handles
+// and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
-    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, ColumnStaging,
-    ColumnStagingError, DefragPolicy, GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedId,
-    RaggedRef, RaggedSlot, RaggedSource, RaggedStats, RecordId, RecordRef, RecordSchema,
-    RecordSlot, RecordSource, RecordStats, TriangleId, TriangleRef, TriangleSlot, TriangleSource,
-    TriangleStats,
+    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, GrowthPolicy,
+    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TriangleSource,
 };
 pub use drag::Draggable;
 pub use error::{FiggyError, Result, SurfaceAcquireKind};
 pub use gpu_data_pick::{DataPickResult, GpuDataPickTicket};
 pub use gpu_extent::{
-    GpuErrorbarExtent, GpuErrorbarExtentTicket, GpuExtentError, GpuFieldExtentMode,
-    GpuSeriesExtent, GpuSeriesExtentColumnIds, GpuSeriesExtentMode, GpuSeriesExtentTicket,
-    GpuSeriesFitMode,
+    GpuErrorbarExtent, GpuErrorbarExtentEngine, GpuErrorbarExtentTicket, GpuExtentError,
+    GpuFieldExtentMode, GpuSeriesExtent, GpuSeriesExtentColumnIds, GpuSeriesExtentMode,
+    GpuSeriesExtentTicket, GpuSeriesFitMode,
 };
 pub use gpu_memory::{
-    GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
-    ResidentAdmissionStatus,
+    GpuLedger, GpuMemoryUsage, GpuResourceKind, ResidentAdmission, ResidentAdmissionRequest,
+    ResidentAdmissionStatus, StreamedAdmission,
 };
-pub use gpu_pick::{GpuPickError, GpuPickTicket, NearestDatum, NearestPick, NearestPickTicket};
+pub use gpu_pick::{
+    GpuPickError, GpuPickTicket, InkOwner, NearestDatum, NearestPick, NearestPickTicket,
+};
 pub use gpu_readback::TryResolve;
-pub use init::{INIT_EVENT_SCHEMA_VERSION, InitEvent, InitPhase};
+#[cfg(target_arch = "wasm32")]
+pub use init::wait_browser_submitted_work;
+pub use init::{INIT_EVENT_SCHEMA_VERSION, InitEvent, InitPhase, PickingOptions, PrewarmOptions};
 pub use pick::{PickResult, PickedData, PickedPoint};
 pub use preset::{AxisPreset, ColorCycle};
 pub use render_warning::{
     AnnotationSkip, RenderWarning, SpacingRejection, SubplotAxis, WarningAxis,
 };
 pub use renderer::{
-    AxisViewState, ChartColumnsReplacement, ChartDrawItem, ChartId, ChartRenderStamp,
+    AnnotationRefresh, AutoFitAllTicket, AutoFitCommit, AxisRefresh, AxisViewState,
+    ChartColumnsReplacement, ChartDrawItem, ChartId, ChartMut, ChartRef, ChartRenderStamp,
     ChartSourcesReplacement, ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState,
-    ColumnUpload, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING, FitCommitToken,
-    GpuPickRequest, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
-    PipelineCounts, PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness,
-    PipelineStatus, PreparationFeature, PreparedFrame, PreparedPipelines, RasterImage,
-    ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer,
-    RendererDevice, RendererVisualStamp, Series, SeriesDrawInfo, StreamingOperation,
-    StreamingSelectionRequest, StreamingSelectionTicket, WindowedRenderer, clamp_export_scale,
+    ColumnUpload, DisplayHold, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING,
+    FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket,
+    LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
+    MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
+    PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
+    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialChartId,
+    RadialChartMut, RadialChartRef, RadialLabelFitTicket, RasterImage, ReadinessError,
+    ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert,
+    RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series,
+    SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket,
+    StyleOptions, ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale,
     display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
 };
@@ -189,33 +249,49 @@ pub use select::{
     OverlayLegendElement, OverlayXAxisElement, OverlayXAxisLabelElement, OverlayXAxisTitleElement,
     Selectable, SelectionBox, SelectionGeometry, SelectionOutline, SubplotElement,
 };
-pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 pub use streaming_source::{
     AutoStreamRange, AutoStreamSourceVersion, AutoStreamingProgress, AutoStreamingRangeRequest,
-    AutoStreamingRequest, LogicalColumn, RenderInterruptStatus, StreamBounds, StreamColumn,
-    StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding, StreamStatistics,
-    StreamingChartOptions, StreamingLimits, StreamingProgress, StreamingState, StreamingStatus,
-    StreamingUsage, ViewResidencyStatus,
+    AutoStreamingRequest, LogicalColumn, RenderInterruptStatus, StepDirection, StreamBounds,
+    StreamColumn, StreamEncoding, StreamRangeSourceBinding, StreamReplay, StreamSourceBinding,
+    StreamStatistics, StreamingChartOptions, StreamingLimits, StreamingProgress, StreamingState,
+    StreamingStatus, StreamingUsage, ViewResidencyStatus,
 };
 pub use text::{MeasureText, TextAlign};
-pub use text_render::{CpuTextMeasure, FontPolicy};
+pub use text_render::{
+    CpuTextMeasure, FontPolicy, TextMetrics, font_family_available, measure_plain_text,
+    measure_rich_text, register_font_bytes,
+};
 
 /// The surface material shared by bars, boxes and sectors.
 pub use model::Material;
-pub use model::categorical::*;
+pub use model::categorical::CategoricalChart;
+/// The series, selection and style types of the legacy chart documents,
+/// kept as readers for documents written before 0.13.
+pub use model::legacy;
+// The current types the legacy document modules also re-export.
+pub use model::{
+    BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,
+    CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
+    CategoryBarOverride, CategoryBarStyle, CategoryBarTarget, RadarLabels, RadarMarker,
+    RadarSeriesStyle,
+};
 pub use radial::{
-    InnerLabelFallback, RadialChart, RadialError, RadialFrame, RadialInteraction, RadialKind,
-    RadialLabelFormat, RadialLabels, RadialOutline, RadialPickTicket, RadialRenderer, RadialSlice,
-    RadialSplit, RadialStyle, RadialTarget,
+    InnerLabelFallback, MAX_RADIAL_SLICES, MAX_SUNBURST_DEPTH, RadialChart, RadialError,
+    RadialExportBackground, RadialFrame, RadialInteraction, RadialKind, RadialLabelFormat,
+    RadialLabels, RadialOutline, RadialPickTicket, RadialSlice, RadialSplit, RadialStyle,
+    RadialTarget,
 };
 
-pub use model::boxplot::*;
+pub use model::box_plot::BoxPlotChart;
 /// Polar coordinates for the Cartesian chart: `PolarOptions` for
 /// `Config.polar`, the angle unit and segment interpolation it reads, and the
 /// `PolarGeometry` circle the chart draws into.
 pub mod polar {
     #![doc = include_str!("../POLAR.md")]
-    pub use model::polar::*;
+    pub use model::polar::{
+        DEFAULT_RADIAL_LABEL_ANGLE_DEGREES, MAX_POLAR_ARC_PIECES, screen_to_spoke_offset,
+        spoke_offset_to_screen,
+    };
 }
 pub use model::polar::{
     AngleMap, AngleUnit, GridShape, PolarGeometry, PolarInterpolation, PolarOptions,
@@ -224,44 +300,43 @@ pub use model::polar::{
 /// `Config.ternary` and the `TernaryGeometry` triangle the chart draws into.
 pub mod ternary {
     #![doc = include_str!("../TERNARY.md")]
-    pub use model::ternary::*;
+    pub use model::ternary::{side_component, ternary_axis};
 }
 pub use model::ternary::{TernaryGeometry, TernaryOptions, TernaryRegionStyle};
 /// 3D charts: `View3d` for `Config.view_3d`, the camera a heatmap is drawn
 /// through as a surface, and `SurfaceStyle`, the surface's look.
 pub mod view3d {
     #![doc = include_str!("../SURFACE.md")]
-    pub use model::view3d::*;
+    pub use model::view3d::{BoxEdge, Projection3d, SurfaceWireframe, ViewMatrix, box_axis};
 }
 pub use model::view3d::{SurfaceStyle, View3d};
 /// Parallel coordinates for the Cartesian chart (#141): `ParallelOptions`
 /// for `Config.parallel`, one `ParallelAxis` range per category of the
 /// bottom axis.
 pub mod parallel {
-    pub use model::parallel::*;
+    pub use model::parallel::LABEL_BACKDROP_PAD;
 }
 pub use model::parallel::{ParallelAxis, ParallelOptions};
 /// Energy-level (Grotrian) diagrams (#203): the DataLess
 /// [`DataRenderType::EnergyLevels`]
 /// series' records, look and placement.
 pub mod energy_levels {
-    pub use model::energy_levels::*;
+    pub use model::energy_levels::{
+        InsetMarkerParts, LevelBand, LevelBandStyle, LevelHit, LevelLabelSide, LevelLayout,
+        LevelPlacement, LevelStrokeStyle, PickedRow, TransitionArrowStyle, drawn_records,
+    };
 }
 pub use model::energy_levels::{
     EnergyLevel, EnergyLevelSeries, EnergyLevelStyle, IonizationLimit, LabelPart, LevelRole,
     LevelView, SpectralColors, Transition, TransitionDirection, WavelengthLabels, WavelengthUnit,
 };
-/// Triangle mesh fields (#210): the [`DataRenderType::TriMesh`] series, its
-/// value location and look.
-pub mod tri_mesh {
-    pub use model::tri_mesh::*;
-}
+// Triangle mesh fields (#210): the `DataRenderType::TriMesh` series, its
+// value location and look.
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 /// Feynman diagrams (#234): a DataLess series kind, re-exported from the
 /// model.
 pub mod feynman {
     #![doc = include_str!("../FEYNMAN.md")]
-    pub use model::feynman::*;
 }
 pub use model::feynman::{
     FeynmanHit, FeynmanLabelPart, FeynmanLayout, FeynmanPicked, FeynmanSeries, FeynmanStyle,
@@ -272,20 +347,21 @@ pub use model::feynman::{
 /// axis, and the legacy `RadarChart` document `Config::from_radar` reads.
 pub mod radar {
     #![doc = include_str!("../RADAR.md")]
-    pub use model::radar::*;
 }
-pub use model::radar::*;
+pub use model::radar::{MIN_RADAR_CATEGORIES, RadarChart};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "../tests/support/gpu.rs"]
 mod test_gpu;
 
 pub use model::decoration::{DecorationId, DecorationLayout, DecorationOffset};
+#[doc(hidden)]
+pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, ExpandedPanel, Expansion, InsetAnchor, InsetMarker, LayerRef,
-    NoteAlign, OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
+    AxisSpace, BoxStyle, CellRef, InsetAnchor, InsetMarker, LayerRef, NoteAlign, OverlayLayer,
+    PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
 };
 pub mod decoration;
 

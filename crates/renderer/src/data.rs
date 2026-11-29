@@ -530,7 +530,7 @@ fn optional(value: Option<f64>) -> f64 {
 }
 
 // The values themselves: a slice of the host's memory, written straight into
-// mapped staging and never copied on the CPU (rules 2 and 5). A `Column`, a
+// mapped staging and never copied on the CPU (rules 2 and 5). A
 // `Vec` and a borrowed slice all upload through these, so
 // `add_column("x", &xs)` takes the host's vector as it is (#265).
 //
@@ -659,7 +659,7 @@ impl HiLoColumnSource for [Option<f64>] {
 }
 
 /// The containers a host holds its values in, each uploading through its
-/// slice: a [`Column`], a `Vec` and a borrowed slice (#265). Arrays are left
+/// slice: a `Vec` and a borrowed slice (#265). Arrays are left
 /// out on purpose: a trait `len` on `[T; N]` would shadow the slice's `len`
 /// in any scope that imports these traits.
 macro_rules! slice_backed_source {
@@ -672,24 +672,6 @@ macro_rules! slice_backed_source {
         slice_backed_source!(@one HiLoColumnSource, $value,);
     )+};
     (@one $trait:ident, $value:ty, $($lanes:ident)?) => {
-        impl $trait for Column<$value> {
-            fn len(&self) -> usize {
-                self.data.len()
-            }
-            fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
-                $trait::write_pairs(self.data.as_slice(), dst)
-            }
-            $(fn $lanes(&self) -> ColumnLanes {
-                $trait::$lanes(self.data.as_slice())
-            })?
-            fn write_pair_range(
-                &self,
-                start: u64,
-                dst: &mut ColumnPairWriter<'_>,
-            ) -> std::result::Result<(), ColumnRangeWriteError> {
-                $trait::write_pair_range(self.data.as_slice(), start, dst)
-            }
-        }
         impl $trait for Vec<$value> {
             fn len(&self) -> usize {
                 <[$value]>::len(self)
@@ -805,14 +787,12 @@ mod tests {
             .collect()
     }
 
-    // A `Vec`, a borrowed slice and a `Column` upload the same pairs and
+    // A `Vec` and a borrowed slice upload the same pairs and
     // statistics through both traits, whole and by range (#265).
     #[test]
     fn vecs_and_slices_upload_as_their_column_does() {
         let values = vec![1e9f64 + 0.25, -2.5, f64::NAN, 4.0];
-        let column = Column {
-            data: values.clone(),
-        };
+        let column = values.clone();
         let slice: &[f64] = &values;
         let expected = scalar_upload(&column);
         assert_eq!(
@@ -839,32 +819,23 @@ mod tests {
         assert_eq!(format!("{:?}", range(&slice)), format!("{expected:?}"));
 
         let narrow = vec![0.5f32, 1.5];
-        let narrow_column = Column {
-            data: narrow.clone(),
-        };
+        let narrow_column = narrow.clone();
         assert_eq!(scalar_upload(&narrow), scalar_upload(&narrow_column));
         assert_eq!(hilo_upload(&narrow.as_slice()), hilo_upload(&narrow_column));
         let gaps = vec![Some(1.5), None];
         assert_eq!(
             format!("{:?}", hilo_upload(&gaps)),
-            format!("{:?}", hilo_upload(&Column { data: gaps.clone() }))
+            format!("{:?}", hilo_upload(&gaps.clone()))
         );
         let indices = vec![0u32, u32::MAX];
-        assert_eq!(
-            scalar_upload(&indices),
-            scalar_upload(&Column {
-                data: indices.clone()
-            })
-        );
+        assert_eq!(scalar_upload(&indices), scalar_upload(&indices.clone()));
     }
 
     #[test]
     fn built_in_sources_write_requested_ranges_without_full_column_buffers() {
-        let source = Column {
-            data: vec![1.0f64, 2.25, 3.5, 4.75, 6.0],
-        };
+        let source = vec![1.0f64, 2.25, 3.5, 4.75, 6.0];
         let (scalar_pairs, scalar_bounds) = upload(2, |dst| {
-            <Column<f64> as ColumnSource>::write_pair_range(&source, 2, dst).unwrap()
+            <Vec<f64> as ColumnSource>::write_pair_range(&source, 2, dst).unwrap()
         });
         assert_eq!(scalar_pairs, vec![(3.5, 0.0), (4.75, 0.0)]);
         assert_eq!(
@@ -877,7 +848,7 @@ mod tests {
         );
 
         let (pairs, hilo_bounds) = upload(2, |dst| {
-            <Column<f64> as HiLoColumnSource>::write_pair_range(&source, 1, dst).unwrap()
+            <Vec<f64> as HiLoColumnSource>::write_pair_range(&source, 1, dst).unwrap()
         });
         assert_eq!(pairs.len(), 2);
         assert_eq!(pairs[0].0 as f64 + pairs[0].1 as f64, 2.25);
@@ -949,9 +920,7 @@ mod tests {
     #[test]
     fn built_in_scalar_stats_follow_recorded_f32_values() {
         let min_subnormal = f32::from_bits(1);
-        let source = Column {
-            data: vec![f64::from_bits(1), f64::MAX, min_subnormal as f64],
-        };
+        let source = vec![f64::from_bits(1), f64::MAX, min_subnormal as f64];
         let (pairs, bounds) = scalar_upload(&source);
 
         assert_eq!(pairs[0], (0.0, 0.0));
@@ -968,9 +937,7 @@ mod tests {
         let cancellation = 16_777_215.5_f64;
         let epoch_a = 1_700_000_000_000.125_f64;
         let epoch_b = epoch_a + 0.75;
-        let source = Column {
-            data: vec![cancellation, epoch_a, epoch_b],
-        };
+        let source = vec![cancellation, epoch_a, epoch_b];
         let (pairs, bounds) = hilo_upload(&source);
         let (cancel_hi, cancel_lo) = split_f64_to_f32_pair(cancellation);
 
@@ -1011,9 +978,7 @@ mod tests {
 
     #[test]
     fn optional_columns_leave_missing_values_out_of_the_statistics() {
-        let source = Column {
-            data: vec![None, Some(-3.0), None, Some(7.0)],
-        };
+        let source = vec![None, Some(-3.0), None, Some(7.0)];
         let (pairs, bounds) = scalar_upload(&source);
         assert!(pairs[0].0.is_nan() && pairs[2].0.is_nan());
         assert_eq!(
@@ -1024,9 +989,7 @@ mod tests {
                 min_positive: Some(7.0),
             })
         );
-        let all_missing = Column::<Option<f64>> {
-            data: vec![None, None],
-        };
+        let all_missing: Vec<Option<f64>> = vec![None, None];
         assert_eq!(scalar_upload(&all_missing).1, None);
     }
 

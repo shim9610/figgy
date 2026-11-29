@@ -19,7 +19,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::text::RichSegment;
 use renderer::{
-    Chart, ChartId, ChartView, Color, Column, Config, DataRenderType, LayerRef, LegendMismatch,
+    Chart, ChartId, ChartView, Color, Config, DataRenderType, LayerRef, LegendMismatch,
     RegisteredChartDrawItem, RenderWarning, Renderer, RendererDevice, SeriesConfig,
 };
 
@@ -34,20 +34,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.add_column(
-        "x",
-        &Column {
-            data: vec![0.0, 1.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "y",
-        &Column {
-            data: vec![0.0, 1.0],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0, 1.0]).unwrap();
+    r.add_column("y", &vec![0.0, 1.0]).unwrap();
     r
 }
 
@@ -61,14 +49,15 @@ fn line(id: &str, color: Color) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: color,
-                line_width: 2.0,
-                fill: None,
-                fill_color: None,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(color)
+                    .with_line_width(2.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -124,9 +113,14 @@ fn frame(r: &mut Renderer, id: ChartId, view: &mut ChartView) {
 }
 
 fn new_view(r: &Renderer, id: ChartId) -> ChartView {
-    let (config, panel, scale) = r.chart_display_config(id).unwrap();
+    let (config, panel, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    r.create_chart_view_at(&chart, panel, scale).unwrap()
+    r.create_chart_view(
+        &chart,
+        panel,
+        renderer::ViewOptions::new().with_display_scale(scale),
+    )
+    .unwrap()
 }
 
 fn legend_warnings(view: &ChartView) -> Vec<&RenderWarning> {
@@ -148,10 +142,10 @@ fn a_registered_view_reports_legend_symbols_that_do_not_draw_their_series() {
     assert!(legend_warnings(&view).is_empty());
 
     // The host recolours `b`'s symbol by hand.
-    let mut edited = r.chart_config(id).unwrap().clone();
+    let mut edited = r.chart(id).unwrap().config().clone();
     let start = symbol_start(&edited, "b");
     edited.legend.content.segments[start].color = Some(RED);
-    r.set_chart_config(id, edited.clone()).unwrap();
+    r.chart_mut(id).unwrap().set_config(edited.clone()).unwrap();
     frame(&mut r, id, &mut view);
     let expected = RenderWarning::LegendSymbolMismatch {
         layer: LayerRef::Base,
@@ -166,7 +160,10 @@ fn a_registered_view_reports_legend_symbols_that_do_not_draw_their_series() {
     assert_eq!(legend_warnings(&view), [&expected]);
 
     // A series edit re-derives it: `b` is gone, so its entry names nothing.
-    r.set_chart_series(id, vec![line("a", RED)]).unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_series(vec![line("a", RED)])
+        .unwrap();
     frame(&mut r, id, &mut view);
     assert_eq!(
         legend_warnings(&view),
@@ -179,7 +176,10 @@ fn a_registered_view_reports_legend_symbols_that_do_not_draw_their_series() {
     );
 
     // A legend that matches its series again clears it.
-    r.set_chart_config(id, config(&[line("a", RED)])).unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_config(config(&[line("a", RED)]))
+        .unwrap();
     frame(&mut r, id, &mut view);
     assert!(legend_warnings(&view).is_empty());
 }
@@ -195,7 +195,11 @@ fn a_view_of_a_held_chart_reports_no_legend_warning() {
     assert_eq!(config.legend_warnings(&series).len(), 1);
     let chart = Chart::new(config);
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     assert!(legend_warnings(&view).is_empty());
 }
@@ -220,7 +224,7 @@ fn every_entry_of_a_large_registered_legend_is_checked() {
     let last = format!("s{}", COUNT - 1);
     let start = symbol_start(&config, &last);
     config.legend.content.segments[start].color = Some(BLUE);
-    r.set_chart_config(id, config).unwrap();
+    r.chart_mut(id).unwrap().set_config(config).unwrap();
     frame(&mut r, id, &mut view);
     assert_eq!(
         legend_warnings(&view),

@@ -324,7 +324,7 @@ impl Renderer {
             Ok(chunk) => chunk,
             Err(error) => {
                 drop((encoder, buffers));
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -335,7 +335,7 @@ impl Renderer {
                 if let Err(error) = self.update_auto_stream_fit(ticket.job, config, false) {
                     drop((encoder, chunk, buffers, auxiliary));
                     self.discard_stream_recording(ticket)?;
-                    self.end_gpu_frame();
+                    self.retire_outside_frame();
                     return Err(error);
                 }
                 snapshot = self.auto_stream_snapshot(ticket.job);
@@ -343,7 +343,7 @@ impl Renderer {
             Err(error) => {
                 drop((encoder, chunk, buffers));
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
             Ok(None) => {}
@@ -397,7 +397,7 @@ impl Renderer {
             Err(error) => {
                 drop((encoder, chunk, buffers));
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -421,12 +421,12 @@ impl Renderer {
                 draw.offset += drawn;
                 draw.pending = None;
                 draw.display_dirty |= drawn != 0;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Ok(submission)
             }
             Err(error) => {
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Err(error)
             }
         }

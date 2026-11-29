@@ -186,6 +186,7 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
             // Never streamed either; its colours are its data.
             | DataRenderType::RgbImage(_)
             | DataRenderType::Field(crate::data_config::FieldSeries { fill: None, .. }) => false,
+            _ => false,
         })
             || match (&left.colorbar, &right.colorbar) {
                 (Some(a), Some(b)) => a.axis.min == b.axis.min
@@ -376,21 +377,17 @@ impl Renderer {
     /// from the bindings and accounts for the complete candidate slab required
     /// when promotion must compact or grow. It performs no upload and retains
     /// no borrowed source.
-    #[allow(clippy::too_many_arguments)]
     pub fn resident_admission_for_streamed_columns(
         &self,
         sources: &[crate::StreamSourceBinding<'_>],
-        already_resident_working_set_bytes: u64,
-        derived_buffer_sizes: &[u64],
-        transition_headroom_bytes: u64,
-        working_set_limit_bytes: u64,
+        admission: crate::StreamedAdmission<'_>,
     ) -> Result<ResidentAdmission> {
         let result = self.resident_admission_for_streamed_columns_unreported(
             sources,
-            already_resident_working_set_bytes,
-            derived_buffer_sizes,
-            transition_headroom_bytes,
-            working_set_limit_bytes,
+            admission.already_resident_working_set_bytes,
+            admission.derived_buffer_sizes,
+            admission.transition_headroom_bytes,
+            admission.working_set_limit_bytes,
         );
         self.reported(result)
     }
@@ -650,21 +647,17 @@ impl Renderer {
     /// Source writes, pool allocation, chart invalidation and picker rebuilding
     /// are all prepared before publication; any error keeps the streamed
     /// registrations, series, picker, and existing resident layout unchanged.
-    #[allow(clippy::too_many_arguments)]
     pub fn promote_streamed_columns_to_resident(
         &mut self,
         sources: &[crate::StreamSourceBinding<'_>],
-        already_resident_working_set_bytes: u64,
-        derived_buffer_sizes: &[u64],
-        transition_headroom_bytes: u64,
-        working_set_limit_bytes: u64,
+        admission: crate::StreamedAdmission<'_>,
     ) -> Result<ResidentAdmission> {
         let result = self.promote_streamed_columns_to_resident_unreported(
             sources,
-            already_resident_working_set_bytes,
-            derived_buffer_sizes,
-            transition_headroom_bytes,
-            working_set_limit_bytes,
+            admission.already_resident_working_set_bytes,
+            admission.derived_buffer_sizes,
+            admission.transition_headroom_bytes,
+            admission.working_set_limit_bytes,
         );
         self.reported(result)
     }

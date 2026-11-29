@@ -1,5 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
+mod support;
+
 use figgy::FiggyChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
@@ -63,7 +65,7 @@ async fn yield_to_browser() {
 /// The chart's plot area as the document stores it.
 fn plot_area(chart: &FiggyChart) -> renderer::layout::Rect {
     let config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("get config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get config")).expect("config json");
     config.data_area().expect("data area").0
 }
 
@@ -81,7 +83,13 @@ async fn decoration_change_preserves_wasm_stream_cursor_and_mixed_typed_sources(
         .set_title("decoration before streaming")
         .expect("initial title");
     chart
-        .configure_streaming(1, 2, 2, 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+        .configure_streaming(support::limits(
+            1,
+            2,
+            2,
+            1024.0 * 1024.0,
+            16.0 * 1024.0 * 1024.0,
+        ))
         .expect("configure streaming");
 
     let x = js_sys::Float32Array::from(&[0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0][..]);
@@ -91,9 +99,15 @@ async fn decoration_change_preserves_wasm_stream_cursor_and_mixed_typed_sources(
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&x, &y))
         .expect("register mixed streamed columns");
-    chart
-        .add_line_series("stream-line", "stream-x", "stream-y", 1.5, "stream")
-        .expect("stream series accepts logical non-resident columns");
+    support::add_line(
+        &mut chart,
+        "stream-line",
+        "stream-x",
+        "stream-y",
+        1.5,
+        "stream",
+    )
+    .expect("stream series accepts logical non-resident columns");
     chart.begin_streaming(2.0).expect("begin streaming");
 
     let first = chart
@@ -122,10 +136,10 @@ async fn decoration_change_preserves_wasm_stream_cursor_and_mixed_typed_sources(
     assert_eq!(chart.streaming_usage().active_charts(), 1);
 
     let mut config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("get config")).expect("config json");
+        serde_json::from_str(&chart.get_config_json().expect("get config")).expect("config json");
     config.bottom_x.min -= 1.0;
     chart
-        .set_config(&serde_json::to_string(&config).expect("serialize config"))
+        .set_config_json(&serde_json::to_string(&config).expect("serialize config"))
         .expect("geometry config change");
     assert!(
         chart
@@ -152,7 +166,13 @@ async fn automatic_streaming_collects_progressive_fit_and_completes_through_publ
         .expect("FiggyChart.create");
     let presentations = watch_presentations(&canvas);
     chart
-        .configure_streaming(1, 2, 2, 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+        .configure_streaming(support::limits(
+            1,
+            2,
+            2,
+            1024.0 * 1024.0,
+            16.0 * 1024.0 * 1024.0,
+        ))
         .expect("configure streaming");
 
     let x = js_sys::Float32Array::from(&[10.0f32, 11.0, 12.0, 13.0, 14.0, 15.0][..]);
@@ -162,9 +182,15 @@ async fn automatic_streaming_collects_progressive_fit_and_completes_through_publ
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&x, &y))
         .expect("register mixed streamed columns");
-    chart
-        .add_line_series("stream-line", "stream-x", "stream-y", 1.5, "stream")
-        .expect("stream series accepts logical non-resident columns");
+    support::add_line(
+        &mut chart,
+        "stream-line",
+        "stream-x",
+        "stream-y",
+        1.5,
+        "stream",
+    )
+    .expect("stream series accepts logical non-resident columns");
     chart.auto_fit_all(0.0).await.expect("request stream fit");
 
     let request = chart
@@ -222,7 +248,7 @@ async fn automatic_streaming_collects_progressive_fit_and_completes_through_publ
         "automatic stream did not reach terminal display state: {statuses:?}"
     );
     let config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("get fitted config"))
+        serde_json::from_str(&chart.get_config_json().expect("get fitted config"))
             .expect("fitted config json");
     assert_eq!((config.bottom_x.min, config.bottom_x.max), (10.0, 15.0));
     assert_eq!((config.left_y.min, config.left_y.max), (-20.0, -15.0));
@@ -243,7 +269,13 @@ async fn automatic_range_api_requests_only_exact_typed_array_slices() {
         .await
         .expect("FiggyChart.create");
     chart
-        .configure_streaming(1, 2, 2, 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+        .configure_streaming(support::limits(
+            1,
+            2,
+            2,
+            1024.0 * 1024.0,
+            16.0 * 1024.0 * 1024.0,
+        ))
         .expect("configure streaming");
 
     let x = js_sys::Float32Array::from(&[10.0f32, 11.0, 12.0, 13.0, 14.0, 15.0][..]);
@@ -258,9 +290,15 @@ async fn automatic_range_api_requests_only_exact_typed_array_slices() {
             vec!["f32".to_owned(), "f64".to_owned()],
         )
         .expect("register replayable range metadata");
-    chart
-        .add_line_series("range-line", "range-x", "range-y", 1.5, "stream")
-        .expect("range series accepts logical non-resident columns");
+    support::add_line(
+        &mut chart,
+        "range-line",
+        "range-x",
+        "range-y",
+        1.5,
+        "stream",
+    )
+    .expect("range series accepts logical non-resident columns");
     chart.auto_fit_all(0.0).await.expect("request range fit");
 
     let request = chart
@@ -344,7 +382,7 @@ async fn automatic_range_api_requests_only_exact_typed_array_slices() {
     );
 
     let config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("get fitted range config"))
+        serde_json::from_str(&chart.get_config_json().expect("get fitted range config"))
             .expect("fitted range config json");
     assert_eq!((config.bottom_x.min, config.bottom_x.max), (10.0, 15.0));
     assert_eq!((config.left_y.min, config.left_y.max), (-20.0, -15.0));
@@ -356,7 +394,13 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
         .await
         .expect("FiggyChart.create");
     chart
-        .configure_streaming(1, 2, 2, 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+        .configure_streaming(support::limits(
+            1,
+            2,
+            2,
+            1024.0 * 1024.0,
+            16.0 * 1024.0 * 1024.0,
+        ))
         .expect("configure streaming");
     chart
         .configure_auto_residency(256.0 * 1024.0 * 1024.0, 2000.0)
@@ -369,9 +413,15 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&x, &y))
         .expect("register source columns");
     for index in 0..9 {
-        chart
-            .add_line_series(&format!("batch-{index}"), "view-x", "view-y", 1.5, "")
-            .expect("line series forces another GPU page");
+        support::add_line(
+            &mut chart,
+            &format!("batch-{index}"),
+            "view-x",
+            "view-y",
+            1.5,
+            "",
+        )
+        .expect("line series forces another GPU page");
     }
     assert_eq!(
         chart.request_auto_streaming_chart(2.0).unwrap().status(),
@@ -384,7 +434,8 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
         let step = chart
             .auto_stream_chart_step(ids.clone(), revisions.clone(), sources(&x, &y))
             .expect("stream step");
-        let memory: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+        let memory: serde_json::Value =
+            serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
         let live_view_bytes = memory["resources"]
             .as_array()
             .unwrap()
@@ -421,13 +472,14 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
     assert!(status["view_residency"]["needed_bytes"].as_u64().unwrap() <= 2000);
     assert_eq!(status["view_residency"]["picking_available"], true);
 
-    let mut config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.bottom_x.min = 0.25;
     config.bottom_x.max = 0.65;
     config.left_y.min = 0.25;
     config.left_y.max = 0.65;
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("narrow view");
     assert_eq!(
         chart.request_auto_streaming_chart(2.0).unwrap().status(),
@@ -461,8 +513,7 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
         )
         .await
         .expect("GPU packed-view pick");
-    let hit: serde_json::Value =
-        serde_json::from_str(&picked.as_string().expect("point hit")).expect("point hit JSON");
+    let hit: serde_json::Value = support::value(&picked);
     assert_eq!(
         hit["point_index"], 3,
         "GPU pick must return the original source row"
@@ -480,7 +531,13 @@ async fn external_view_limits_disable_or_refuse_cache_without_stopping_exact_str
             .await
             .expect("FiggyChart.create");
         chart
-            .configure_streaming(1, 2, 2, 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+            .configure_streaming(support::limits(
+                1,
+                2,
+                2,
+                1024.0 * 1024.0,
+                16.0 * 1024.0 * 1024.0,
+            ))
             .expect("configure streaming");
         chart
             .configure_auto_residency(256.0 * 1024.0 * 1024.0, limit)
@@ -492,8 +549,7 @@ async fn external_view_limits_disable_or_refuse_cache_without_stopping_exact_str
         chart
             .register_streaming_columns(ids.clone(), revisions.clone(), sources(&x, &y))
             .expect("register source columns");
-        chart
-            .add_line_series("limit-line", "limit-x", "limit-y", 1.5, "")
+        support::add_line(&mut chart, "limit-line", "limit-x", "limit-y", 1.5, "")
             .expect("line series");
         assert_eq!(
             chart.request_auto_streaming_chart(2.0).unwrap().status(),
@@ -527,7 +583,8 @@ async fn external_view_limits_disable_or_refuse_cache_without_stopping_exact_str
             serde_json::from_str(&chart.stream_status().unwrap()).unwrap();
         assert_eq!(status["view_residency"]["state"], "streamed");
         assert_eq!(status["view_residency"]["refusal_reason"], reason);
-        let memory: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+        let memory: serde_json::Value =
+            serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
         let live_view_bytes = memory["resources"]
             .as_array()
             .unwrap()
@@ -548,7 +605,13 @@ async fn cancelling_after_gpu_page_upload_releases_unpublished_view_candidate() 
         .await
         .expect("FiggyChart.create");
     chart
-        .configure_streaming(1, 2, 2, 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+        .configure_streaming(support::limits(
+            1,
+            2,
+            2,
+            1024.0 * 1024.0,
+            16.0 * 1024.0 * 1024.0,
+        ))
         .expect("configure streaming");
     chart
         .configure_auto_residency(256.0 * 1024.0 * 1024.0, 1000.0)
@@ -560,12 +623,8 @@ async fn cancelling_after_gpu_page_upload_releases_unpublished_view_candidate() 
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&x, &y))
         .expect("register source columns");
-    chart
-        .add_line_series("first", "cancel-x", "cancel-y", 1.5, "")
-        .unwrap();
-    chart
-        .add_line_series("second", "cancel-x", "cancel-y", 1.5, "")
-        .unwrap();
+    support::add_line(&mut chart, "first", "cancel-x", "cancel-y", 1.5, "").unwrap();
+    support::add_line(&mut chart, "second", "cancel-x", "cancel-y", 1.5, "").unwrap();
     chart
         .request_auto_streaming_chart(2.0)
         .expect("start automatic stream");
@@ -575,7 +634,8 @@ async fn cancelling_after_gpu_page_upload_releases_unpublished_view_candidate() 
         let step = chart
             .auto_stream_chart_step(ids.clone(), revisions.clone(), sources(&x, &y))
             .expect("stream step before cancellation");
-        let memory: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+        let memory: serde_json::Value =
+            serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
         let live_view_bytes = memory["resources"]
             .as_array()
             .unwrap()
@@ -608,7 +668,8 @@ async fn cancelling_after_gpu_page_upload_releases_unpublished_view_candidate() 
         .cancel_streaming_and_wait()
         .await
         .expect("cancel and retire GPU page");
-    let memory: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+    let memory: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
     let view_row = memory["resources"]
         .as_array()
         .unwrap()
@@ -628,7 +689,13 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
         .await
         .expect("FiggyChart.create");
     chart
-        .configure_streaming(1, 2, 2, 4.0 * 1024.0 * 1024.0, 16.0 * 1024.0 * 1024.0)
+        .configure_streaming(support::limits(
+            1,
+            2,
+            2,
+            4.0 * 1024.0 * 1024.0,
+            16.0 * 1024.0 * 1024.0,
+        ))
         .expect("configure streaming");
     chart
         .configure_auto_residency(256.0 * 1024.0 * 1024.0, 20.0 * 1024.0 * 1024.0)
@@ -644,9 +711,7 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
     chart
         .register_streaming_columns(ids.clone(), revisions.clone(), sources(&x, &y))
         .expect("register large columns");
-    chart
-        .add_line_series("large-line", "large-x", "large-y", 1.0, "")
-        .expect("large line");
+    support::add_line(&mut chart, "large-line", "large-x", "large-y", 1.0, "").expect("large line");
     assert_eq!(
         chart
             .request_auto_streaming_chart(65_536.0)
@@ -661,7 +726,8 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
         let step = chart
             .auto_stream_chart_step(ids.clone(), revisions.clone(), sources(&x, &y))
             .expect("large stream step");
-        let memory: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+        let memory: serde_json::Value =
+            serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
         let live_view_bytes = memory["resources"]
             .as_array()
             .unwrap()
@@ -697,7 +763,7 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
     assert_eq!(status["view_residency"]["state"], "resident");
     let bytes = status["view_residency"]["needed_bytes"].as_u64().unwrap();
     assert!(bytes > 8 * 1024 * 1024 && bytes <= 20 * 1024 * 1024);
-    let config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: renderer::Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let area = config.data_area().unwrap().0;
     let picked = chart
         .pick_point(
@@ -707,8 +773,7 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
         )
         .await
         .expect("multi-page GPU pick");
-    let hit: serde_json::Value =
-        serde_json::from_str(&picked.as_string().expect("point hit")).expect("point hit JSON");
+    let hit: serde_json::Value = support::value(&picked);
     assert_eq!(hit["point_index"], ROWS - 1);
     let previous = chart
         .next_view_point_index(None, "large-line".into(), f64::from(ROWS - 1), false)
@@ -716,14 +781,14 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
     assert_eq!(previous.as_f64(), Some(f64::from(ROWS - 2)));
     chart
         .set_picked_data(
-            &serde_json::json!({
+            support::js_text(&serde_json::json!({
                 "visible": true,
                 "refs": [{"kind": "point", "source_id": null, "series_id": "large-line", "point_index": ROWS - 1}],
                 "highlight_color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0},
                 "outline_width_px": 3.0,
                 "point_radius_extra_px": 4.0,
             })
-            .to_string(),
+            .to_string()),
         )
         .expect("select packed point");
     assert_eq!(

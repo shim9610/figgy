@@ -26,14 +26,14 @@ vertex or per triangle; and `triangles` names a triangle index column,
 three vertex rows per triangle in triangle order, uploaded with
 `Renderer::upsert_triangles`. The coordinate and value columns enter through
 `ColumnSource` like any other column; the index column enters through
-`TriangleSource` over a `Column<u32>` (or any `ColumnSource` whose values
+`TriangleSource` over a `Vec<u32>` (or any `ColumnSource` whose values
 are integers up to `u32::MAX`). A `Config.colorbar` is required, as for a
 heatmap: it maps the values to colours.
 
 ```rust,no_run
 use renderer::{
-    Chart, Color, Renderer, SeriesConfig, TriangleSource,
-    data::Column,
+    Chart, Color, MeshValueLocation, MeshValues, Renderer, SeriesConfig, TriMeshSeries,
+    TriangleSource,
     data_config::{
         ContourConfig, DataLineStyleConfig, DataRenderType, FieldFillConfig, FillMode,
         LineInterpolation, Shading,
@@ -41,18 +41,17 @@ use renderer::{
     default,
     layout::{ChartArea, Rect},
     line::LineStylePreset,
-    tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries},
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     // The host's mesh: four vertices, two triangles, one value per vertex.
-    renderer.add_column("x", &Column { data: vec![0.0, 1.0, 0.0, 1.0] })?;
-    renderer.add_column("y", &Column { data: vec![0.0, 0.0, 1.0, 1.0] })?;
-    renderer.add_column("p", &Column { data: vec![0.0, 1.0, 1.0, 2.0] })?;
+    renderer.add_column("x", &vec![0.0, 1.0, 0.0, 1.0])?;
+    renderer.add_column("y", &vec![0.0, 0.0, 1.0, 1.0])?;
+    renderer.add_column("p", &vec![0.0, 1.0, 1.0, 2.0])?;
     // Three vertex rows per triangle, in triangle order.
     renderer.upsert_triangles(
         "tri",
-        &TriangleSource { indices: &Column { data: vec![0u32, 1, 3, 0, 3, 2] } },
+        &TriangleSource { indices: &vec![0u32, 1, 3, 0, 3, 2] },
     )?;
 
     let mut config = default::default_config();
@@ -67,14 +66,13 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     bar.axis.max = 2.0;
     let mut contour = ContourConfig {
         levels: vec![],
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: Color::from_rgb8(30, 30, 30),
-            line_width: 1.0,
-            fill: None,
-            fill_color: None,
-            interpolation: LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(Color::from_rgb8(30, 30, 30))
+            .with_line_width(1.0)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(LineInterpolation::Linear),
         per_level_color: None,
         labels: None, // contour labels are refused on a mesh
     };
@@ -121,7 +119,7 @@ drawn to what remains, dropping every triangle that names a vertex past it,
 and `series_draw_info` reports `truncated`. The fit (`auto_fit_all`) covers
 every registered vertex's coordinates, referenced by a triangle or not.
 
-In the browser the same mesh is `register_triangles(id, Uint32Array)` and a
+In the browser the same mesh is `registerTriangles(id, Uint32Array)` and a
 `"TriMesh"` series in the JSON schema
 ([SCHEMA.md](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md#trimesh-render_type),
 [WASM.md](WASM.md)).
@@ -209,7 +207,7 @@ in the box.
 Every interaction of a Cartesian chart applies
 ([INTERACTION.md](INTERACTION.md)).
 
-- **Hover and click.** On a flat chart `pick_chart_data` answers
+- **Hover and click.** On a flat chart `ChartMut::pick_data` answers
   `PickedData::MeshTriangle { series_id, triangle_index, vertex_index,
   distance_px }`: the triangle under the cursor's pixel (distance 0) or
   within one output pixel of its edge, where the fill paints; where
@@ -230,7 +228,7 @@ Every interaction of a Cartesian chart applies
 - **`step_selection`** moves a picked triangle by `dx` over the triangles
   of its series and by `dy` across the chart's mesh series in series order; a contour
   level does not step.
-- **`selection_details()`** reports the triangle's three vertex indices and
+- **`selectionDetails()`** reports the triangle's three vertex indices and
   their coordinates and values (and, on a 3D chart, their heights). The
   browser's details carry `index`, `vertices`, `x`, `y`, `values` (one per
   vertex; `value` for face values), `z` on a 3D chart and `at`.

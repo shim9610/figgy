@@ -29,28 +29,28 @@ fn histogram(id: &str, edges: &str, values: &str, orientation: BarOrientation) -
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: Color::BLACK,
-                border_color: Color::BLACK,
-                border_width: 0.0,
-                baseline: 0.0,
-                gap_px: 0.0,
-                width_ratio: 1.0,
-                orientation,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(Color::BLACK)
+                .with_border_color(Color::BLACK)
+                .with_border_width(0.0)
+                .with_baseline(0.0)
+                .with_gap_px(0.0)
+                .with_width_ratio(1.0)
+                .with_orientation(orientation)
+                .with_bar_style_overrides(None),
         }),
     }
 }
 
 fn select(chart: &mut FiggyChart, reference: PickedDataRef) {
-    let mut config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data = Some(DataSelectionsConfig {
         refs: vec![reference],
         ..Default::default()
     });
     chart
-        .set_config(&serde_json::to_string(&config).unwrap())
+        .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
 }
 
@@ -91,7 +91,7 @@ async fn histogram_selection_reads_live_gpu_bins_and_steps_in_both_orientations(
         ),
     ];
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     for (id, orientation, bin_move, series_move) in [
         ("vertical", "Vertical", (1, 0), (0, 1)),
@@ -162,21 +162,20 @@ async fn point_vector_selection_steps_along_its_anchors() {
                 v: "vv".into(),
                 w: None,
             },
-            style: VectorStyle {
-                color: Color::BLACK,
-                width_px: 2.0,
-                scale: VectorScale::Data { factor: 1.0 },
-                pivot: VectorPivot::Tail,
-                head_length_px: 8.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: VectorStyle::new()
+                .with_color(Color::BLACK)
+                .with_width_px(2.0)
+                .with_scale(VectorScale::Data { factor: 1.0 })
+                .with_pivot(VectorPivot::Tail)
+                .with_head_length_px(8.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     }];
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     select(
         &mut chart,
@@ -187,7 +186,8 @@ async fn point_vector_selection_steps_along_its_anchors() {
         },
     );
     let point_index = |chart: &FiggyChart| -> serde_json::Value {
-        let config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+        let config: serde_json::Value =
+            serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
         config["picked_data"]["refs"][0]["point_index"].clone()
     };
     assert!(chart.step_selection(1, 0).unwrap());
@@ -211,10 +211,7 @@ fn trace(id: &str) -> SeriesConfig {
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: None,
-            line: Some(renderer::DataLineStyleConfig {
-                line_width: 2.0,
-                ..Default::default()
-            }),
+            line: Some(renderer::DataLineStyleConfig::new().with_line_width(2.0)),
             errors: None,
             stem: None,
         }),
@@ -237,9 +234,10 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
         .register_column_f64("oy", &[2.0, 3.5, 2.5, 4.0, 3.0])
         .unwrap();
     chart
-        .set_series(&serde_json::to_string(&vec![trace("low"), trace("high")]).unwrap())
+        .set_series_json(&serde_json::to_string(&vec![trace("low"), trace("high")]).unwrap())
         .unwrap();
-    let mut config: renderer::Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     for (axis, max) in [(&mut config.bottom_x, 10.0), (&mut config.left_y, 12.0)] {
         axis.min = 0.0;
         axis.max = max;
@@ -250,8 +248,8 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
         step_x: 0.5,
     });
     let json = serde_json::to_string(&config).unwrap();
-    chart.set_config(&json).unwrap();
-    let back: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    chart.set_config_json(&json).unwrap();
+    let back: serde_json::Value = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     assert_eq!(
         back["line_offsets"],
         serde_json::json!({ "series": ["low", "high"], "step_y": 5.0, "step_x": 0.5 })
@@ -288,7 +286,7 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
     // Point 3 of `high` is drawn half a unit right and five up.
     let (x, y) = px(7.5, 9.0);
     let picked = chart.pick_point(x, y, 3.0).await.unwrap();
-    let picked: serde_json::Value = serde_json::from_str(&picked.as_string().unwrap()).unwrap();
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "high");
     assert_eq!(picked["point_index"], 3);
     select(

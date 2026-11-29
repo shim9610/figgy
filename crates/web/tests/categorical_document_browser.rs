@@ -50,10 +50,13 @@ fn canvas() -> HtmlCanvasElement {
 #[wasm_bindgen_test(async)]
 async fn a_categorical_document_opens_as_category_bars() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_categorical_document(DOCUMENT, None).unwrap();
+    chart
+        .set_categorical_document(support::js_text(DOCUMENT), None)
+        .unwrap();
 
-    let config: Config = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     assert_eq!(series.len(), 2);
     assert!(
         series
@@ -62,7 +65,7 @@ async fn a_categorical_document_opens_as_category_bars() {
     );
     assert_eq!(config.bottom_x.category_count(), Some(3));
     assert_eq!(
-        config.bar_groups.as_ref().map(|g| g.mode),
+        config.bar_groups().as_ref().map(|g| g.mode),
         Some(renderer::CategoryBarMode::Stacked)
     );
     // The value axis covers the largest stack, 30.
@@ -90,8 +93,11 @@ async fn a_categorical_document_opens_as_category_bars() {
     assert!(png.length() > 0);
 
     // A second document replaces the first one's series and columns.
-    chart.set_categorical_document(DOCUMENT, None).unwrap();
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    chart
+        .set_categorical_document(support::js_text(DOCUMENT), None)
+        .unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     assert_eq!(series.len(), 2);
 }
 
@@ -103,9 +109,12 @@ async fn a_categorical_document_opens_as_category_bars() {
 #[wasm_bindgen_test(async)]
 async fn a_value_label_picks_selects_and_drags() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_categorical_document(DOCUMENT, None).unwrap();
+    chart
+        .set_categorical_document(support::js_text(DOCUMENT), None)
+        .unwrap();
     chart.frame().unwrap();
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     // The reader wrote one string per category.
     assert_eq!(series[0].value_label_text().unwrap().len(), 3);
 
@@ -119,13 +128,14 @@ async fn a_value_label_picks_selects_and_drags() {
 
     chart.on_move(6.0, -4.0).unwrap();
     chart.on_release().unwrap();
-    let series: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     let [dx, dy] = series[0].value_label_offset(1);
     assert!(dx > 0.0 && dy < 0.0, "the drag wrote ({dx}, {dy})");
     assert_eq!(series[0].value_label_offset(0), [0.0, 0.0]);
     // After the release a move drags nothing.
     chart.on_move(6.0, -4.0).unwrap();
-    let after: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series().unwrap()).unwrap();
+    let after: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     assert_eq!(after, series);
     chart.frame().unwrap();
 }
@@ -135,14 +145,21 @@ async fn a_value_label_picks_selects_and_drags() {
 #[wasm_bindgen_test(async)]
 async fn a_rejected_categorical_document_keeps_the_previous_one() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_categorical_document(DOCUMENT, None).unwrap();
-    let config = chart.get_config().unwrap();
-    let series = chart.get_series().unwrap();
+    chart
+        .set_categorical_document(support::js_text(DOCUMENT), None)
+        .unwrap();
+    let config = chart.get_config_json().unwrap();
+    let series = chart.get_series_json().unwrap();
     // A budget at the current usage leaves no room for the new styles.
-    let status: serde_json::Value = serde_json::from_str(&chart.gpu_memory_status()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.gpu_memory_status().unwrap())).unwrap();
     let total = status["total_bytes"].as_f64().unwrap();
     chart.configure_auto_residency(total, total).unwrap();
-    assert!(chart.set_categorical_document(DOCUMENT, None).is_err());
-    assert_eq!(chart.get_config().unwrap(), config);
-    assert_eq!(chart.get_series().unwrap(), series);
+    assert!(
+        chart
+            .set_categorical_document(support::js_text(DOCUMENT), None)
+            .is_err()
+    );
+    assert_eq!(chart.get_config_json().unwrap(), config);
+    assert_eq!(chart.get_series_json().unwrap(), series);
 }

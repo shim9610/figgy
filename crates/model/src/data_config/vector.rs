@@ -19,12 +19,18 @@ pub struct StreamlineArrows {
 
 impl StreamlineArrows {
     /// The validation reason for a bad arrow size or spacing.
-    pub const INVALID_REASON: crate::RuleKind = crate::RuleKind::StreamlineArrows;
+    pub(crate) const INVALID_REASON: crate::RuleKind = crate::RuleKind::StreamlineArrows;
 
     /// Validate invariants owned by the arrows themselves: finite sizes, a
     /// positive spacing and no head longer than the spacing, so two heads
     /// never overlap along a straight path.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("arrows", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let finite_non_negative = |v: f32| v.is_finite() && v >= 0.0;
         if !(self.spacing_px.is_finite() && self.spacing_px > 0.0)
             || !finite_non_negative(self.head_length_px)
@@ -73,7 +79,15 @@ impl DataRenderType {
 /// interpolated line without a fill, valid arrows, and named coordinate and
 /// colour columns. The chart rules (no polar chart, a colourbar for a
 /// colour map) are checked with the chart.
-pub fn validate_streamline_series(series: &SeriesConfig) -> Result<(), crate::RuleKind> {
+pub fn validate_streamline_series(series: &SeriesConfig) -> Result<(), crate::ConfigError> {
+    validate_streamline_series_rule(series)
+        .map_err(|kind| crate::ConfigError::series(&series.series_id, "render_type", kind))
+}
+
+/// The rule behind [`validate_streamline_series`], as a bare [`crate::RuleKind`].
+pub(crate) fn validate_streamline_series_rule(
+    series: &SeriesConfig,
+) -> Result<(), crate::RuleKind> {
     let Some(streamlines) = series.render_type.streamlines() else {
         return Ok(());
     };
@@ -84,7 +98,7 @@ pub fn validate_streamline_series(series: &SeriesConfig) -> Result<(), crate::Ru
         return Err(crate::RuleKind::StreamlineFill);
     }
     if let Some(arrows) = &streamlines.arrows {
-        arrows.validate()?;
+        arrows.validate_rule()?;
     }
     if series.x_column.is_empty() || series.y_column.is_empty() {
         return Err(crate::RuleKind::StreamlineColumns);
@@ -194,6 +208,7 @@ pub enum VectorColorMap {
 /// `point_size`.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct VectorStyle {
     /// The arrow colour when `color_map` is `None`.
     pub color: Color,
@@ -240,10 +255,73 @@ pub struct VectorStyle {
 }
 
 impl VectorStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `VectorStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::vector_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width_px`], for chained construction.
+    pub fn with_width_px(mut self, width_px: f32) -> Self {
+        self.width_px = width_px;
+        self
+    }
+
+    /// Sets [`Self::scale`], for chained construction.
+    pub fn with_scale(mut self, scale: VectorScale) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Sets [`Self::pivot`], for chained construction.
+    pub fn with_pivot(mut self, pivot: VectorPivot) -> Self {
+        self.pivot = pivot;
+        self
+    }
+
+    /// Sets [`Self::head_length_px`], for chained construction.
+    pub fn with_head_length_px(mut self, head_length_px: f32) -> Self {
+        self.head_length_px = head_length_px;
+        self
+    }
+
+    /// Sets [`Self::head_width_px`], for chained construction.
+    pub fn with_head_width_px(mut self, head_width_px: f32) -> Self {
+        self.head_width_px = head_width_px;
+        self
+    }
+
+    /// Sets [`Self::min_length_px`], for chained construction.
+    pub fn with_min_length_px(mut self, min_length_px: f32) -> Self {
+        self.min_length_px = min_length_px;
+        self
+    }
+
+    /// Sets [`Self::color_map`], for chained construction.
+    pub fn with_color_map(mut self, color_map: Option<VectorColorMap>) -> Self {
+        self.color_map = color_map;
+        self
+    }
+
+    /// Sets [`Self::auto_scale`], for chained construction.
+    pub fn with_auto_scale(mut self, auto_scale: bool) -> Self {
+        self.auto_scale = auto_scale;
+        self
+    }
+}
+
+impl VectorStyle {
     /// The fraction of the spacing between arrows that an auto-scaled
     /// field's longest vector draws ([`Self::auto_scale_target_px`]): a
     /// little short of the spacing, so neighbouring arrows do not touch.
-    pub const AUTO_SCALE_SPACING: f64 = 0.9;
+    pub(crate) const AUTO_SCALE_SPACING: f64 = 0.9;
 
     /// The validation reason for a non-finite or negative pixel size.
     pub const INVALID_PIXELS_REASON: crate::RuleKind = crate::RuleKind::VectorPixels;
@@ -264,7 +342,7 @@ impl VectorStyle {
     /// longest vector to (#357): the mean spacing between `arrows` anchors
     /// spread over a `width` × `height` logical-pixel data area,
     /// `sqrt(width * height / arrows)`, times
-    /// [`Self::AUTO_SCALE_SPACING`], and never shorter than the head
+    /// `Self::AUTO_SCALE_SPACING`, and never shorter than the head
     /// (`head_length_px`), so the smallest fitted arrow still shows one.
     /// A display parameter chosen from the column statistics (rule 1): the
     /// arrow count is the component columns' registered length. `None` for
@@ -279,7 +357,13 @@ impl VectorStyle {
     }
 
     /// Validate invariants owned by the style itself.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let pixels = [
             self.width_px,
             self.head_length_px,

@@ -44,10 +44,14 @@ Tested revisions and results are in the
 
 ## Entry points and input contracts
 
-| Renderer | Input | Frame preparation |
+| Chart | Input | Frame preparation |
 | --- | --- | --- |
-| `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
-| `RadialRenderer` | `RadialChart`, slice values in the model | `prepare` |
+| Cartesian chart of a `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
+| Radial chart of a `Renderer` (`register_radial_chart`, `RadialChartId`) | `RadialChart` the renderer stores, slice values in the model | `radial_chart(id)?.prepare` |
+
+One `Renderer` draws both: a host needs one renderer per device and target
+format (#512). A radial chart is reached only through its `RadialChartId`;
+the Cartesian chart calls take a `ChartId` and cannot be given one.
 
 The radial chart is a DataLess chart: every value lives in the chart model
 instead of registered columns, up to fixed limits such as 64 slices. It takes
@@ -92,7 +96,7 @@ borrowed for the call only.
 
 A triangle mesh's triangles are a triangle index column:
 `Renderer::upsert_triangles(id, &TriangleSource { indices })` uploads three
-vertex rows per triangle from a `Column<u32>` (or any `ColumnSource` whose
+vertex rows per triangle from a `Vec<u32>` (or any `ColumnSource` whose
 values are integers up to `u32::MAX`), refusing a count that is not a
 non-zero multiple of three, and `remove_triangles` removes it; a `TriMesh`
 series names it in `triangles`. See the
@@ -129,8 +133,8 @@ A chart with monotonic series is a monotonic chart:
 handle reaches it; the general chart calls take a `ChartId`, which it never
 hands out (monotonic charts are not in `chart_order`), so no general call
 can change its config, view, display, fit or stream. A monotonic line series
-lives only there: `register_chart`, `set_chart_series`, `set_chart_state`
-and `begin_replace_chart_columns` / `begin_replace_chart_sources` refuse it with
+lives only there: `register_chart`, `ChartMut::set_series`, `ChartMut::set_state`
+and `ChartMut::begin_replace_columns` / `ChartMut::begin_replace_sources` refuse it with
 `FiggyError::InvalidSeriesConfig { kind: RuleKind::MonotonicGeneralChart, .. }`.
 A monotonic chart takes no Feynman series: `register_monotonic_chart` and
 `MonotonicChart::set_series` refuse one with `RuleKind::MonotonicFeynman`
@@ -150,11 +154,11 @@ A monotonic chart takes no Feynman series: `register_monotonic_chart` and
 | `pick_data(request)`, `pick(request)`, `pick_nearest(request)`, `prepare_picking()` | GPU picks; a monotonic series reports the logical sample index of a kept point. |
 | `remove()` | Removes the chart, its envelopes and their columns. |
 
-Reads take `&Renderer`: `monotonic_config`, `monotonic_series`,
-`monotonic_needs_source` (the series whose group was never supplied,
-`MappingChange::NotBuilt`), `monotonic_kept_point`, `monotonic_selection`,
-`monotonic_display_config`, `monotonic_render_stamp` and
-`monotonic_series_draw_info`. `prepare_monotonic(&mut
+Reads take `&Renderer`: `MonotonicChartRef::config`, `MonotonicChartRef::series`,
+`MonotonicChartRef::needs_source` (the series whose group was never supplied,
+`MappingChange::NotBuilt`), `MonotonicChartRef::kept_point`, `MonotonicChartRef::selection`,
+`MonotonicChartRef::display_config`, `MonotonicChartRef::render_stamp` and
+`MonotonicChartRef::series_draw_info`. `prepare_monotonic(&mut
 [MonotonicChartDrawItem])` (and `WindowedRenderer::draw_monotonic`) draws
 monotonic charts. `MonotonicGroupRef::new(group, &source)` lends a group's
 source to `resize`, `fit_layout` and an export at another scale,
@@ -185,9 +189,9 @@ overlapping, gapped, empty, past-the-end or mistyped chunk is
 (`None` for a new id); a different one, at begin or at commit, and an upload
 begun on another renderer are `FiggyError::StaleStateToken`. Dropping the
 upload cancels it. Several uploads and a chart's next config and series
-install together with `commit_column_uploads(chart, uploads, state)` (#334):
+install together with `chart_mut(chart).commit_column_uploads(uploads, state)` (#334):
 each upload is a `BatchSource::Staged(&ColumnUpload)` source of the
-`begin_replace_chart_sources` transaction, checked at commit as
+`ChartMut::begin_replace_sources` transaction, checked at commit as
 `commit_column_upload` checks one (`check_column_upload`, revision
 included), so one stale or incomplete upload refuses all of them and
 nothing changes. Without a state the chart keeps its config and series,
@@ -218,8 +222,8 @@ field setters:
 | `Renderer::fit_point_size_domain(&mut series)` / `fit_vector_scale(&config, &mut series, target)` | Write one series' `PointSizeMap` domain (`fit_domain`) or `VectorStyle` scale (`fit_scale`, `fit_scale_3d` for a point field `config` draws in 3D) from its columns' cached statistics, nothing read back ([#312](https://github.com/shim9610/figgy/issues/312)). An empty, non-finite or degenerate extent, a missing map, a non-vector series, a bad target and a streamed column are errors that leave the series unchanged. |
 | `with_title(...)` | Replace the title text and grow its band when the measured text is taller than the current band. The band never shrinks. `$…$` spans are TeX ([math in labels](USAGE.md#math-in-labels)). |
 | `with_x_title(...)` / `with_y_title(...)` | Replace the bottom/left axis title text, `$…$` spans as TeX; these helpers do not fit margins. |
-| `FeynmanSeries::place_vertices()` / `Renderer::place_feynman_vertices(chart, series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `chart_series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`Renderer::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
-| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `set_chart_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
+| `FeynmanSeries::place_vertices()` / `chart_mut(chart).place_feynman_vertices(series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `ChartRef::series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`ChartMut::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
+| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
 
 Fit padding is an explicit caller argument: `0.05` adds 5% on each side of a
 linear range, while `0.0` adds no padding. The renderer does not impose a global
@@ -245,7 +249,7 @@ Use `with_axis_range_change` for range/scale edits, `with_decoration_change` for
 decoration edits, or `config_mut` for general edits. For a title change that must
 keep the exact margin, assign `cfg.chart_title.text.segments` inside a decoration
 edit instead of calling `with_title`. Renderer-owned charts require submitting
-the edited config through `Renderer::set_chart_config`; changing a detached
+the edited config through `ChartMut::set_config`; changing a detached
 copy does not update the registered chart.
 
 Keeping tick settings does not keep ticks at the same screen coordinates or
@@ -345,7 +349,7 @@ natively `Renderer::fit_ranges`, `fit_config`, `fit_y_axes_config`,
 `fit_config_scoped` and `register_chart`'s first fit wait for them, and on
 every target `begin_auto_fit_all` resolves them with its ticket. A browser's
 synchronous fits cannot wait, and `Chart::auto_fit_layer_union` and
-`chart::category_bar_value_extent` have no device: these use the sum of
+`category_bar_value_extent` have no device: these use the sum of
 each series' largest positive and most negative value, which can be wider
 than the tallest stack. A bar is picked as
 `PickedData::HistogramBin` with the category row, and selected through
@@ -387,7 +391,7 @@ strings of `labels.text`, drawn as given. `format_labels`,
 `format_box_plot_labels` or `format_radar_labels` writes them into the
 series; call it again after editing the values or the format. A label sits
 at the bar end, past the top of the box or outside the vertex, moved by
-`labels.offsets`. A label is picked by `pick_chart_data` as
+`labels.offsets`. A label is picked by `ChartMut::pick_data` as
 `PickedData::ValueLabel` (series and category), selected through
 `PickedDataRef::ValueLabel` (its frame is outlined) and dragged with
 `SeriesConfig::drag_value_label`; its id for hosts is
@@ -409,15 +413,16 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 
 ## Native edit, pick and export workflow
 
-1. Create one `RendererDevice` from the host's matching wgpu device/queue handles.
-   Use `Renderer::try_new` for Cartesian charts or `RadialRenderer::try_new` for the radial chart.
+1. Create one `RendererDevice` from the host's matching wgpu device/queue handles
+   and one `Renderer` from it (`Renderer::try_new`). Register a radial chart on it
+   with `register_radial_chart(chart)`, which stores its document.
    Window helpers are optional; a headless application does not need a window.
 2. For Cartesian charts, upload columns, build `Chart`/`SeriesConfig`, create a
    `ChartView` and a `ChartStyle` for each series, then use `prepare` +
    `paint_prepared`, or the panel export helpers. Renderer-managed chart
-   IDs instead use `register_chart`, `set_chart_config`/`set_chart_series` and
+   IDs instead use `register_chart`, `ChartMut::set_config`/`ChartMut::set_series` and
    `prepare_registered`; editing an unrelated local `Config` does not edit that ID.
-   For the radial chart, edit the `RadialChart` passed to `prepare`. Normal edits do not require `clear_cache`.
+   For the radial chart, edit the stored document with `radial_chart(id)?.set_chart` or `edit_chart`, then `prepare`. Normal edits do not require `clear_cache`.
 3. Hit-test the frame currently displayed. The radial chart picks its slices
    on the GPU (`frame.pick(p)` returns a ticket, `resolve()` reads the slice
    back). Its title, slice labels and plot area use `frame.decorations()`, a
@@ -425,14 +430,14 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    (`frame.decoration_at(&chart, p)`). All take chart-local logical pixels. Cartesian decorations use
    `HitMap::for_active_layer(&config)`, or `ChartView::hit_test_active_layer` to
    include annotations, in the pixels of the config the view was refreshed with.
-   Cartesian data picks address a registered chart ID: `Renderer::pick_chart` /
-   `pick_chart_data` take a `GpuPickRequest` with a physical canvas position,
+   Cartesian data picks address a registered chart ID: `ChartMut::pick` /
+   `ChartMut::pick_data` take a `GpuPickRequest` with a physical canvas position,
    the physical display panel, the display scale and `max_distance_px`. Do not
    mix these coordinate conventions.
 4. Store the target in the model and edit its values/styles or decoration layout.
    For Cartesian charts, refresh the view's changed axes/decorations and rebuild
    affected caller-owned styles as described below, then prepare, draw and submit.
-   The radial renderer updates its derived resources in `prepare`.
+   A radial chart updates its derived resources in `prepare`.
    A stored frame is not a live view of the model.
    For a resize that may fail layout validation, prepare a trial model before
    replacing the displayed model. The host requests frames and advances animations.
@@ -442,8 +447,12 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    export clone while preserving data selection, offsets and `data_area`.
    Cartesian exports never draw decoration selection boxes. The caller stores
    PNG bytes.
-6. Release obsolete frame references. Custom render-pass hosts call
-   `end_gpu_frame` / `end_frame` after submitting or discarding their commands.
+6. Release obsolete frame references. Custom render-pass hosts prepare inside
+   `Renderer::begin_frame()` and drop the `FrameGuard` after submitting or
+   discarding their commands (or call `end_gpu_frame`). A
+   `prepare*` outside a frame, a radial chart's included, retires what earlier frames left, so a
+   missed boundary keeps about one frame of retired resources instead of
+   leaking them (USAGE "Frames").
    Cartesian window drawing and panel export handle their own submission boundary;
    submit pending external commands before invoking those helpers. Native hosts
    poll the device to process completion callbacks. Retained frames retain resources.
@@ -456,11 +465,11 @@ itself when its chart changed (#265); it does not rebuild the caller's styles.
 
 | Change | Required work before the next `prepare` |
 | --- | --- |
-| Axis range, ticks, grid, title, legend, decoration layout or panel size | Nothing: edit the `Chart` (its setters or `config_mut`) and `prepare` redraws the view, because every such edit moves the chart's raster stamp. To show a selection, `chart.select(Some(element_id))`: the renderer draws the box from the element's own placement, and `selection_box(chart, element_id)` returns the same box for host UI. `refresh_axis` and `refresh_axis_with_selection` serve a host that draws the raster itself. |
+| Axis range, ticks, grid, title, legend, decoration layout or panel size | Nothing: edit the `Chart` (its setters or `config_mut`) and `prepare` redraws the view, because every such edit moves the chart's raster stamp. To show a selection, `chart.select(Some(element_id))`: the renderer draws the box from the element's own placement, and `selection_box(chart, element_id)` returns the same box for host UI. `refresh_axis` serves a host that draws the raster itself. |
 | Series appearance, mapped styles or series identity | Recreate the affected `ChartStyle` with `create_style_for_series`, or its scaled variant at the display scale. Refresh decorations too if labels or legend appearance changed. |
 | Column values | Finish the upload/upsert before preparing. Refresh axes/decorations if the edit also changes their config. |
 | Annotation items or annotation selection only | Call `refresh_annotations(view, chart, panel_rect, selected)`; it leaves the axis and decoration textures alone. A `refresh_axis*` call redoes the annotation layer too. Toggling `annotations.visible` only skips the composite and needs no raster refresh. |
-| Renderer-owned chart ID | Commit edits with `set_chart_config` / `set_chart_series` (and the selection with `set_chart_selection`), then call `prepare_registered`: it redraws the caller-owned view from the stored chart, its display placement and its selection, and maintains the series-style cache itself. |
+| Renderer-owned chart ID | Commit edits with `ChartMut::set_config` / `ChartMut::set_series` (and the selection with `ChartMut::set_selection`), then call `prepare_registered`: it redraws the caller-owned view from the stored chart, its display placement and its selection, and maintains the series-style cache itself. |
 
 `prepare` updates transforms and derived GPU data and redraws a stale view; it
 does **not** recreate the `ChartStyle` values supplied by the caller. A view is
@@ -498,7 +507,7 @@ fn prepare_after_series_edit(
     configs: &[SeriesConfig],
 ) -> Result<(Vec<ChartStyle>, PreparedFrame), FiggyError> {
     let styles = configs.iter()
-        .map(|config| renderer.create_style_for_series(config))
+        .map(|config| renderer.create_style_for_series(config, renderer::StyleOptions::new()))
         .collect::<Result<Vec<_>, _>>()?;
     let series: Vec<_> = configs.iter().zip(&styles)
         .map(|(config, style)| Series { config, style })
@@ -537,13 +546,14 @@ example in the egui example crate demonstrates render-pass submission and pointe
 events.
 
 ```rust,no_run
-use renderer::{Color, RadialChart, RadialRenderer, RadialSlice, RendererDevice};
+use renderer::{Color, RadialChart, RadialSlice, Renderer, RendererDevice};
 
 async fn edit_and_export(
     gpu: RendererDevice,
     pointer: [f32; 2], // chart-local logical pixels
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut renderer = RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm)?;
+    // The column pool holds Cartesian data; a radial chart uses none.
+    let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)?;
     let mut chart = RadialChart {
         slices: vec![
             RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
@@ -553,28 +563,38 @@ async fn edit_and_export(
     };
     // The drawn label strings are written at edit time.
     chart.format_labels();
-    let displayed = renderer.prepare(&chart, (800, 600), 1.0)?;
+    // The renderer stores the document (#512).
+    let id = renderer.register_radial_chart(chart)?;
+    let displayed = renderer.radial_chart(id)?.prepare((800, 600), 1.0)?;
     // The radial chart picks on the GPU: request, then resolve.
-    chart.interaction.selected = displayed.pick(pointer)?.resolve().await?;
-    chart.slices[0].color = Color::from_rgb8(50, 180, 150);
-    // Export prepares the edited model at the requested resolution (1600 x 1200).
-    let image = renderer.export_rgba(&chart, (800, 600), renderer::ExportOptions::document(2.0)).await?;
+    let picked = displayed.pick(pointer)?.resolve().await?;
+    renderer.radial_chart(id)?.edit_chart(|chart| {
+        chart.interaction.selected = picked;
+        chart.slices[0].color = Color::from_rgb8(50, 180, 150);
+    })?;
+    // Export prepares the edited document at the requested resolution (1600 x 1200).
+    let image = renderer
+        .radial_chart(id)?
+        .export_rgba((800, 600), renderer::ExportOptions::document(2.0))
+        .await?;
     drop(displayed);
-    renderer.end_frame();
+    renderer.end_gpu_frame();
     Ok(renderer::encode_png(&image)?)
 }
 ```
 
 ## Errors
 
-Cartesian operations return `FiggyError`; the radial renderer uses
-`RadialError`. Handle validation/layout/budget errors before replacing the
+Every operation returns `FiggyError`, the radial chart's included: its own
+refusals are `FiggyError::Radial(RadialError)` (an invalid chart, a budget
+refusal, a GPU failure reported as text), and a lost device is
+`FiggyError::DeviceLost` as for every chart. Handle validation/layout/budget errors before replacing the
 last valid display.
 
 A refused rule is a value, not a string ([#215](https://github.com/shim9610/figgy/issues/215)):
 `FiggyError::InvalidConfig { field, kind }`, `FiggyError::InvalidSeriesConfig
 { series_id, kind }`, the model's `ConfigError { series_id, field, kind }`,
-`RadialError::Invalid(kind)` and every model `validate` method carry a
+`FiggyError::Radial(RadialError::Invalid(kind))` and every model `validate` method carry a
 `RuleKind`, one `#[non_exhaustive]` enum for the model and the renderer. A
 host matches the rule it reacts to, for example
 `Err(FiggyError::InvalidSeriesConfig { kind: RuleKind::PolarImage, .. })`;
@@ -586,20 +606,40 @@ browser product puts in a thrown error's `code`. A rule checked while JSON is
 deserialized surfaces as the deserializer's error, whose text is the same
 sentence followed by the position.
 
-`WindowedRenderer::pick_chart_at`, `pick_chart_data_at`,
-`compile_pick_pipelines_at` and `compile_data_pick_pipelines_at` place the
+`WindowedRenderer::pick_window_point`, `pick_window_data`,
+`compile_window_pick_pipelines` and `compile_window_data_pick_pipelines` place the
 chart as its draws do ([#469](https://github.com/shim9610/figgy/issues/469)):
-the display set with `set_chart_display` (fitted to that surface, or held by
-`hold_chart_display`), or the stored document at scale 1 when no display is
-set, as `chart_display_config` returns it. The window's own surface size
+the display set with `ChartMut::set_display` (fitted to that surface, or held by
+`ChartMut::hold_display`), or the stored document at scale 1 when no display is
+set, as `ChartRef::display_config` returns it. The window's own surface size
 plays no part, so a cursor on drawn ink picks that datum.
+
+Every `Renderer`, `WindowedRenderer` and `MonotonicChart` call returns
+`FiggyError` ([#497](https://github.com/shim9610/figgy/issues/497)). The
+errors of the parts it is built from are its sources: `FiggyError::Pool`
+(`AllocError`), `GpuPick` (`GpuPickError`), `GpuExtent` (`GpuExtentError`)
+and `Radial` (`RadialError`), each with a `From` impl, so `?` converts them.
+The pick and fit tickets (`GpuPickTicket`, `NearestPickTicket`,
+`GpuDataPickTicket`, `AutoFitAllTicket` and the extent tickets) keep their
+own error, which `?` converts the same way.
+
+Picking enables itself on the first pick that needs it (#498): a host that
+never called `enable_gpu_picking` gets no `GpuPickError::PickerDisabled`.
+A pick that reads the drawn ink before the chart's first on-screen prepare
+(`prepare_registered`, `prepare_monotonic`, `draw_registered`,
+`draw_monotonic`) is refused with `FiggyError::NotPrepared { id }` instead of
+hitting nothing: `ChartMut::pick`, `MonotonicChart::pick` and
+`WindowedRenderer::pick_window_point` always read it, and `pick_data` /
+`pick_window_data` read it when the chart has a line or scatter series. A
+typed pick of bars, boxes, fields, meshes or a 3D chart answers before the
+first prepare; `pick_nearest` reads no ink.
 
 A lost device is one typed variant on every call
 ([#469](https://github.com/shim9610/figgy/issues/469)): `FiggyError::DeviceLost
-{ reason }` from the renderer's calls and `GpuPickError::DeviceLost { reason }`
-from the picks (`pick_chart`, `pick_chart_at`, a ticket's `try_resolve`,
-`resolve` and `resolve_blocking`). A pick error converted into a `FiggyError`
-(`From<GpuPickError>`, as the typed data pick returns it) is
+{ reason }` from the renderer's calls, the picks included (`ChartMut::pick`,
+`pick_window_point`), and `GpuPickError::DeviceLost { reason }` from a pick
+ticket's `try_resolve`, `resolve` and `resolve_blocking`. A pick error
+converted into a `FiggyError` (`From<GpuPickError>`) is
 `FiggyError::DeviceLost` again, so a host handles the loss in one place: it
 recreates the device and the renderer. `RadialError` keeps reporting the
 loss as `RadialError::Gpu` (its message reads `wgpu device lost: ...`).
@@ -612,7 +652,7 @@ can be acquired. `kind` (`SurfaceAcquireKind`) says what the host does:
 | --- | --- | --- |
 | `Skip` | `Timeout`, `Occluded`, or `Validation` (an error the device has not reported otherwise) | Skip the frame; the next draw tries again. |
 | `Reconfigure` | `Outdated` after one reconfiguration | The draw already reconfigured the surface once at its configured size and acquired again; call `resize` with the window's current size and draw again. |
-| `Lost` | `Lost` | Call `replace_surface(window, size)` with the window and its current size, then draw again. The device, the column pool, the charts, their views and caches are kept. If it fails, drop the `WindowedRenderer` and build a new one for the window (`Renderer::for_window_*`), then register its columns and charts again. |
+| `Lost` | `Lost` | Call `replace_surface(window, size)` with the window and its current size, then draw again. The device, the column pool, the charts, their views and caches are kept. If it fails, drop the `WindowedRenderer` and build a new one for the window (`Renderer::for_window`), then register its columns and charts again. |
 
 A lost device reports `FiggyError::DeviceLost` instead, before any acquire;
 the host then rebuilds the renderer.
@@ -638,10 +678,11 @@ Construction and full Cartesian prewarming are separate operations:
 | Entry point | Work performed |
 | --- | --- |
 | `Renderer::try_new` | Validate device capabilities and create the initial column pool, shared layouts/sampler, shader modules, unit quad and axis pipeline. The optional resident data and style, path-length (dash) scan, fit reduction, contour-label and picking pipelines are created on first use. |
-| Native `for_window_async` / `for_window_async_observed` | Create and retain instance/adapter/device/queue, configure a surface and optional MSAA target, then initialize the same base renderer resources. |
-| Browser `for_window_async` / `for_window_async_observed` | In addition to window setup, await temporary JavaScript warmup pipelines for the Cartesian render entries. Those temporary pipelines are discarded; they do not populate the renderer's retained optional caches. |
-| `for_window_with_shader_set_async_observed` | Start on the given `ShaderSet`. In a browser, await no pipeline compile: create the fullscreen textured pipeline directly, issue the asynchronous compile of every resident render pipeline at once and return while the browser compiles them. On native targets it has the same base initialization as the ordinary async constructor. It installs no preparation group. |
-| `prewarm_all` / `prewarm_all_observed` | Compile and retain the resident Cartesian graphics/style pipelines, contour-label compute, path-length scans, fit reduction and GPU picking machinery for the current renderer/target generation. |
+| Native `for_window(target, size, WindowOptions)` / `for_window_blocking` | Create and retain instance/adapter/device/queue, configure a surface and optional MSAA target, then initialize the same base renderer resources. `WindowOptions` holds the column pool's initial size, the shader set, the adapter preference and the startup observer. |
+| Browser `for_window` with `FirstFrame::AfterWarmup` (the default) | In addition to window setup, await temporary JavaScript warmup pipelines for the Cartesian render entries. Those temporary pipelines are discarded; they do not populate the renderer's retained optional caches. |
+| Browser `for_window` with `FirstFrame::Immediately` | Start on `WindowOptions::shader_set` and await no pipeline compile: create the fullscreen textured pipeline directly, issue the asynchronous compile of every resident render pipeline at once and return while the browser compiles them. Native ignores `FirstFrame`. It installs no preparation group. |
+| `headless(HeadlessOptions)` / `headless_blocking` | A renderer with its own device and no window (`helpers` feature). |
+| `prewarm_all(PrewarmOptions)` / `prewarm_all_blocking` | Compile and retain the resident Cartesian graphics/style pipelines, contour-label compute, path-length scans, fit reduction and GPU picking machinery for the current renderer/target generation. |
 
 Normal preparation creates missing pipelines lazily. To move that work before
 first use, await `prewarm_all`, or compile and install the required detached
@@ -655,6 +696,103 @@ atlases or result buffers, and is not a guarantee of allocation-free or
 compilation-free first drawing. The separate radial
 renderer and nonresident matrix/tile streaming pipelines are outside this prewarm scope.
 
+## Async calls and their blocking twins
+
+One rule covers every call that waits for the GPU (#498): it is an `async fn`
+on every target, and native has one `_blocking` twin of it, with the same
+arguments and result, where a host needs one. No call carries an `_async` or
+`_observed` suffix: the startup observer is a field of the call's options
+struct. A call that never waits (a prepare, a draw, an edit, a pick
+submission) is a plain `fn`; its result is awaited through the ticket it
+returns.
+
+| Async (every target) | Native twin |
+| --- | --- |
+| `Renderer::for_window(target, size, WindowOptions)` | `for_window_blocking` |
+| `Renderer::headless(HeadlessOptions)` | `headless_blocking` |
+| `Renderer::try_new_async`, `register_radial_chart_async` (the browser's async compile) | `Renderer::try_new`, `register_radial_chart` |
+| `RendererDevice::request(&adapter)` | none: `RendererDevice::new` / `blocking` bundle a device the host requested |
+| `gpu::request_adapter`, `gpu::request_adapter_for_surface`, `gpu::request_device` | `request_adapter_blocking`, `request_adapter_for_surface_blocking`, `request_device_blocking` |
+| `prewarm_all(PrewarmOptions)` | `prewarm_all_blocking` |
+| `enable_gpu_picking(PickingOptions)` (a warm-up: the first pick enables picking) | `enable_gpu_picking_blocking` |
+| `ensure_errorbar_extent_engine()` | `ensure_errorbar_extent_engine_blocking` |
+| `export_rgba` / `export_png` / `export_svg` / `export_pdf` / `export_bytes` | each `_blocking`, plus `save_blocking` and `save_as_blocking` |
+| `release_unused_pool_memory`, `read_column_words`, `wait_submitted_work` | each `_blocking` |
+| `WindowedRenderer::first_frame_ready` | `first_frame_ready_blocking` |
+| `ticket.resolve()` (pick, nearest, data pick, extent and fit tickets) | `resolve_blocking`; `try_resolve` checks without waiting |
+| `PipelinePreparation::compile` | `compile_blocking`; `series_ready` and `pipelines_ready` wait for the browser's background compiles |
+| `ChartMut::compile_pick_pipelines` / `compile_data_pick_pipelines`, `WindowedRenderer::compile_window_pick_pipelines` / `compile_window_data_pick_pipelines` | none: browser only, they move compiles off the page's thread |
+
+**Which device bundle answers an async wait.** `RendererDevice::new` and
+`RendererDevice::request` start a poll thread on native, so both forms work
+on every renderer built from them. `RendererDevice::blocking` starts no
+thread: on it the `_blocking` twins work and an awaited wait fails with
+`FiggyError::AsyncWaitUnavailable` instead of never completing. The split is
+documented rather than typed: a renderer type per bundle kind would double
+every signature for a choice a host makes once, at startup.
+
+## Chart handles
+
+A registered chart is read and edited through a handle (#498), the way
+`MonotonicChart` groups a monotonic chart's calls:
+
+- `renderer.chart(id)?` is a `ChartRef<'_>`. `config()`, `series()`,
+  `selection()`, `render_stamp()`, `view_state()` and `display_config()`
+  return plain values, since the handle exists only for a chart the renderer
+  holds; `series_draw_info(series_id)`, `active_layer()`,
+  `begin_fit_commit()` and `begin_auto_fit_all(padding)` return `Result`.
+  The reads borrow the renderer, not the handle:
+  `let config = renderer.chart(id)?.config();` is a `&Config`.
+- `renderer.chart_mut(id)?` is a `ChartMut<'_>`: `set_config`, `set_series`,
+  `set_state`, `set_display`, `hold_display(DisplayHold)`,
+  `set_view_state`, `set_selection`, `set_snap_guides`, `step_selection`,
+  `set_active_layer`, `place_feynman_vertices`, `drag_feynman`,
+  `fit_link_exits`, `fit_radial_labels`, `prepare_picking`, `pick`,
+  `pick_nearest`, `pick_data`, the browser's `compile_pick_pipelines` /
+  `compile_data_pick_pipelines`, `remove_column_with_config`,
+  `begin_replace_columns`, `begin_replace_sources`, `commit_column_uploads`
+  and `remove`.
+- `renderer.monotonic_chart(id)?` (a `MonotonicChart`) edits a monotonic
+  chart and `renderer.monotonic_chart_ref(id)?` (a `MonotonicChartRef`)
+  reads it: `config`, `series`, `selection`, `needs_source`, `kept_point`,
+  `display_config`, `render_stamp`, `series_draw_info`.
+- `WindowedRenderer::pick_window_point(id, ..)` and `pick_window_data(id, ..)`
+  stay on the windowed renderer: they place the chart in the window's own
+  pixels.
+
+Both handles refuse an unknown chart with `FiggyError::UnknownChart` when
+they are made; every call on them validates, reports and invalidates as the
+registry always has.
+
+**The streaming calls are not part of the chart handle.**
+`begin_streaming_chart`, `request_auto_streaming_chart*`,
+`auto_stream_chart_step`, `stream_chart_step`, `cancel_streaming_chart*`,
+`stream_status`, `view_residency_status`, `set_stream_chunk_budget`,
+`interrupt_render`, `request_stream_auto_fit` and the `begin_stream_*`
+operations take a `ChartId` on `Renderer` on purpose: streaming is frozen
+(rule 8), and #498 changed only the streaming signatures it names.
+
+## Input structs: constructors and literals
+
+The options structs a call takes (`WindowOptions`, `HeadlessOptions`,
+`PrewarmOptions`, `PickingOptions`, `ViewOptions`, `StyleOptions`,
+`AxisRefresh`, `AnnotationRefresh`, `ExportOptions`, `GpuPickRequest`,
+`StreamedAdmission`, `AutoFitCommit`) are `#[non_exhaustive]`: a host builds
+them with `new()` (or a named constructor) and `with_*` setters, so a new
+field never breaks it. `FitScope::new(layer)` (with `with_axes`,
+`with_linked`, `with_keep`) and `FitAxisRef::new(layer, axis)` construct
+the scoped fit's inputs. These stay plain structs built with a literal, on
+purpose:
+
+| Struct | Why a literal |
+| --- | --- |
+| `ChartDrawItem`, `RegisteredChartDrawItem`, `MonotonicChartDrawItem`, `Series` | A frame's borrow bundle: every field is required and names what the frame draws, and a new field would be an input every host supplies anyway. |
+| `RaggedSource`, `RecordSource`, `TriangleSource` | A borrowed view of host data, field for field; no field has a default. |
+| `FitExtent`, `FitAxes` | Values the fit reads and returns, compared and folded by the host (`FitExtent::EMPTY`, `FitAxes::ALL`); their fields are their meaning. |
+| `FitScope`, `FitAxisRef` | Literals keep working; the constructors above are the form that survives a new field. |
+| `GpuSeriesExtentColumnIds`, `ResidentAdmissionRequest` | Every field is required by the call that takes them. |
+| `StreamingChartOptions`, `StreamingLimits`, `StreamSourceBinding`, `StreamRangeSourceBinding`, `StreamColumn`, `AutoStreamRange`, `AutoStreamSourceVersion` | Streaming inputs, frozen by rule 8. |
+
 ## Pipeline cache (native)
 
 A native host can keep the pipelines' compiled form between runs, so a
@@ -663,7 +801,7 @@ the host saves and loads bytes.
 
 | Call | Effect |
 | --- | --- |
-| `gpu::request_device_async` / `request_device_blocking` | Ask for `Features::PIPELINE_CACHE` whenever the adapter has it. `RendererDevice::request_async` and the window constructors open their device this way. |
+| `gpu::request_device` / `request_device_blocking` | Ask for `Features::PIPELINE_CACHE` whenever the adapter has it. `RendererDevice::request` and the window constructors open their device this way. |
 | `RendererDevice::new` / `blocking` | Start the bundle with an empty pipeline cache when the device has the feature, none otherwise. Every renderer built from the bundle creates its pipelines through it. |
 | `RendererDevice::with_pipeline_cache(Some(bytes))` | Load a cache an earlier run saved for the same adapter and driver. Bytes wgpu cannot use (another adapter, driver or wgpu version, truncated, not a cache) are discarded and the cache starts empty. No effect without the feature. |
 | `RendererDevice::without_pipeline_cache()` | Create the pipelines with no cache. |
@@ -713,6 +851,32 @@ The host may share them across renderers. Their originating device must match;
 wgpu exposes no general parent-device identity check for a queue. Window helpers
 also retain the instance, adapter and surface needed for their own lifetime.
 
+`Renderer::begin_frame()` returns a `FrameGuard<'_>` that derefs to the
+renderer and ends the frame (`end_gpu_frame`) when dropped. Inside it,
+`prepare*` retires nothing; outside one, each `prepare`, `prepare_registered`,
+`prepare_monotonic` and radial chart `prepare*` first retires the batch earlier
+calls left. A guard
+opened through an open frame's guard ends nothing. `end_gpu_frame` is
+idempotent and closes only this renderer's frame.
+
+The open frame belongs to the device bundle, not to one renderer (#512):
+while any renderer built from the same `RendererDevice` holds a guard open,
+no renderer of the bundle retires anything, neither through its `prepare*`
+or its exports, nor through its own `end_gpu_frame`.
+The batch waits for the last open frame on the bundle to end. A guard that is
+never dropped (`std::mem::forget`) therefore holds retired memory for the
+whole bundle until `end_gpu_frame` is called on its renderer or the renderer
+is dropped.
+
+`Renderer::frame_held_prepares()` reports how many prepares inside the open
+frame found retired resources still waiting for a boundary, and 0 when no
+frame is open on the bundle. A frame open on another renderer of the bundle
+(a forgotten guard, for instance) makes this renderer's prepares count too. A frame retires nothing until it ends, so a host that keeps a guard
+open across frames sees the count grow with every redraw, and its retired
+bytes with it. One frame that prepares each panel on its own reaches at most
+its panel count. Opening a frame, dropping its guard, `end_gpu_frame` and a
+prepare that retires reset it. It is a report, not a limit: no prepare is refused at any count.
+
 Cartesian `PreparedFrame` validity depends on captured renderer resources and
 revisions. If painting returns `StalePreparedFrame`, rebuild the inputs and
 prepare again. A radial chart frame (`Arc<RadialFrame>`) owns an immutable GPU snapshot:
@@ -722,18 +886,20 @@ Do not retain every historical frame in a live-edit loop.
 ## GPU memory accounting and budget scope
 
 `gpu_memory_usage()` reports the ledger of the device bundle a renderer was
-built from. Every `Renderer`, `WindowedRenderer` and `RadialRenderer` built from
-one `RendererDevice` or its clones charges that one ledger, column pools
-included, so each of them reports the same total. Live and retired bytes both
+built from: its radial charts and its Cartesian charts alike. Every `Renderer`
+and `WindowedRenderer` built from one `RendererDevice` or its clones charges
+that one ledger, column pools included, so each of them reports the same
+total. Live and retired bytes both
 count.
 Dropping the final tracked owner retires its resources; a submission boundary
 captures them, and GPU completion releases their handles and byte credits.
-`end_gpu_frame()` alone does not make those bytes available for reuse.
+`end_gpu_frame()` (or dropping a `FrameGuard`, or a `prepare*` outside a
+frame) alone does not make those bytes available for reuse.
 
 `set_memory_budget` sets the device bundle's budget: one allocation policy,
 shared by every renderer built from the bundle, used by checked allocation and
-admission paths, including pool growth. `RadialRenderer::set_memory_budget`
-sets the same budget. It is **not a hard ceiling on all GPU
+admission paths, including pool growth, and the radial charts' frames and
+exports. It is **not a hard ceiling on all GPU
 memory** or an interception of every device allocation. The initial pool is
 created before a budget is set. Lowering the budget does not shrink or evict
 resources: the setter applies the policy and returns `Some(current_total)` if
@@ -746,18 +912,20 @@ GPU targets, renderers built from another `RendererDevice` and shader/pipeline/d
 also outside this report. Counts describe requested tracked bytes, not measured
 physical VRAM residency. Admission checks do not reserve future allocations.
 
-Build one `RendererDevice` per device and clone it for every renderer, so one
-budget bounds them all. When a device also serves other bundles or host
+Build one `RendererDevice` per device and one `Renderer` from it: it draws
+the Cartesian and the radial charts, so one budget and one frame boundary
+cover them all. A host that needs a second renderer on the device (another
+target format, say) clones the bundle, and the one budget bounds both. When a device also serves other bundles or host
 allocations, leave headroom for them and for untracked resources. Device limits and a passing budget check do not
 guarantee driver allocation success; handle allocation failure and device loss.
 A host that holds only a built renderer, such as a `WindowedRenderer` from
 `Renderer::for_window`, gets its bundle back with `Renderer::renderer_device()`
-(#313): a `RadialRenderer` built from it shares the device, the queue, the
-device-loss record, the ledger and the budget. `WindowedRenderer::instance()`
+(#313): a renderer built from it shares the device, the queue, the
+device-loss record, the ledger, the budget and the open frame (#512). `WindowedRenderer::instance()`
 and `adapter()` give the handles another surface on that device is created
 and configured from. Dropping any of these renderers or bundles never destroys
 the device while another of them holds it. In the browser, the last holder of
-a device figgy requested itself (`RendererDevice::request_async`, a windowed or
+a device figgy requested itself (`RendererDevice::request`, a windowed or
 headless renderer) destroys it on drop, after the work submitted on it (#322);
 a device from `RendererDevice::new` stays the host's and is never destroyed.
 
@@ -779,9 +947,9 @@ Each module documents its accepted size/scale bounds; the Cartesian export scale
 contract differs from the radial chart contract.
 
 RGBA export returns pixels; PNG encoding returns bytes. The SVG export
-(`export_svg`, `RadialRenderer::export_svg`) returns a
+(`export_svg`, `RadialChartMut::export_svg`) returns a
 `String` and the PDF export (`export_pdf`,
-`RadialRenderer::export_pdf`) bytes: decorations as vector content, the
+`RadialChartMut::export_pdf`) bytes: decorations as vector content, the
 data layer as images of the PNG export's pixels (see the
 [usage guide](USAGE.md#svg-and-pdf-export)). The caller decides where
 to send or store them. Native blocking helpers and async variants are both
@@ -789,15 +957,21 @@ available. No project file persistence or application event loop is required.
 
 ## Compatibility policy
 
-The public Rust surface includes struct literals and exhaustive enums. Removing
-or changing fields, adding required fields or enum variants, changing trait
-requirements, and adding `non_exhaustive` to existing types can break consumers.
-Incompatible changes require a new 0.x minor version and migration notes; patch
-updates must preserve the supported contract. Public low-level modules such as
-`gpu` (device and surface setup) and `axis_render` follow the same policy. The
-modules hidden from the documentation (`data_render`, `gpu_contour`, `raster`,
-`shader_assembly`) are the renderer's internals, public for its own tests, and
-carry no compatibility promise. Moving to a new
+The enums and result structs that grow are `#[non_exhaustive]` (#497), so a
+new variant or field is not a breaking change; a `match` on one of them
+outside the crate has a wildcard arm, and a result struct is read, not built
+with a literal. Removing or changing fields or variants and changing trait
+requirements can break consumers. Incompatible changes require a new 0.x
+minor version and migration notes; patch updates must preserve the supported
+contract. The low-level `gpu` module (device and surface setup) follows the
+same policy. `axis_render` carries no compatibility promise: it holds the
+chrome layer kinds and the snap guide colour, and its CPU raster entry points
+are test support. The `test-internals` feature, which makes the renderer's
+machinery public for its own tests (`data_render`, `gpu_contour`, `raster`,
+`shader_assembly`, the chart chrome placement, the canvas text draws, the
+axis raster entry points, the CPU twins, the vector export's written parts
+and the GPU ledger's constructor and tracked buffers), is unstable and
+carries no compatibility promise. Moving to a new
 wgpu major changes public wgpu types such as the `RendererDevice` handles, so it
 ships in a new 0.x minor.
 
@@ -832,7 +1006,7 @@ does not know and rejects enum variants it does not know.
 
 ## Detached Cartesian pipeline preparation
 
-`Renderer::for_window_with_shader_set_async_observed` starts the temporary browser render
+`Renderer::for_window` starts the temporary browser render
 warmup without waiting for it, as described above. A host using detached preparation to gate first use
 must compile and install `PreparationFeature::Basic` (which also includes path-length
 scans and fit reduction), plus the groups needed by its charts. Construction
@@ -850,7 +1024,7 @@ per renderer and feature, serialize installation with other renderer calls, and
 ignore results after their renderer has been disposed.
 
 **Background compiles in a browser** ([#299](https://github.com/shim9610/figgy/issues/299)).
-A renderer built by `for_window_with_shader_set_async_observed` compiles the
+A renderer built by `for_window` compiles the
 render pipelines of its
 shader set in the background, at most as many at once as the browser reports cores
 (`navigator.hardwareConcurrency`, four when it reports none), and issues what a screen
@@ -896,11 +1070,11 @@ nearest-datum kernel of the chart's projection, and the typed data pick kernels 
 series' families. Each is scheduled once per chart revision and shader set, and the
 frames that follow create each in the picker's cache as its compile resolves. A
 monotonic chart and a chart with a streamed series are not warmed.
-`enable_gpu_picking_async`, `WindowedRenderer::compile_pick_pipelines_at` (or
-`Renderer::compile_pick_pipelines_async`) and `compile_data_pick_pipelines_at` wait for
+`enable_gpu_picking`, `WindowedRenderer::compile_window_pick_pipelines` (or
+`ChartMut::compile_pick_pipelines`) and `compile_window_data_pick_pipelines` wait for
 a scheduled compile instead of starting their own, and otherwise compile, through
 `createComputePipelineAsync`, what a pick at that position needs and has not created
-yet, then create it from the browser's cache. The web `pick_point` and `pick_data` call
+yet, then create it from the browser's cache. The web `pickPoint` and `pickData` call
 them before they submit, so a first pick compiles nothing on the page's thread. Fit needs nothing of this: in a
 browser `fit_ranges` reads column statistics only, and the GPU auto-fit awaits its compute
 pipelines through `createComputePipelineAsync` already. Natively every frame is complete,
@@ -932,7 +1106,7 @@ the cut remap of a broken axis, the probability scale and polar coordinates.
   preparation begun before it is rejected by `install_preparation` like one
   for another target generation. A `PreparedFrame` prepared before it stays
   valid. In a browser, a renderer that started its pipelines' asynchronous
-  compiles when it was built (`for_window_with_shader_set_async_observed`) starts
+  compiles when it was built (`for_window`) starts
   the full set's the same way at the upgrade.
 - **`Renderer::require_shader_set(ShaderSet)`** asks for the upgrade early,
   before such a chart arrives. It only moves up and is idempotent: asking
@@ -941,10 +1115,11 @@ the cut remap of a broken axis, the probability scale and polar coordinates.
   renderer on it, so no basic module is created or compiled:
   `RendererDevice::with_shader_set(ShaderSet::Full)` for the constructors
   that take a device bundle (`Renderer::try_new` and its siblings), and
-  `Renderer::for_window_with_shader_set_async_observed(target, size,
-  pool_capacity_bytes, set, observer)` for a window or canvas, which
-  returns before any pipeline compile. The other constructors
-  are unchanged and start on the basic set.
+  `Renderer::for_window(target, size, WindowOptions::new()
+  .with_shader_set(ShaderSet::Full)).await` for a window or canvas (add
+  `.with_column_pool_bytes(bytes)` and `.with_observer(observer)` as needed;
+  `.with_first_frame(FirstFrame::Immediately)` returns before any pipeline
+  compile). Constructors given no shader set start on the basic set.
 
 `PreparationFeature::ALL`, `for_chart(config, series)` and `preparation_ready`
 provide the host's feature inventory and gating contract. Background compilation
@@ -979,7 +1154,7 @@ spans, text boxes, arrows). A Cartesian `ChartView` draws it with its axes:
 `Renderer::refresh_annotations(view, chart, panel_rect, selected)` redraws it
 alone, which a host does when `ChartRenderStamp::needs_annotation_raster_since`
 reports a change or the annotation selection changed; `ChartView::annotation_map()` is the layer's hit map. The
-radial renderer returns the layer as `prepare_annotations(chart, size, scale)` →
+radial chart returns the layer as `radial_chart(id)?.prepare_annotations(size, scale)` →
 `Arc<BoundedAnnotationFrame>`, drawn after the frame with `draw_overlay` (the
 radial chart has no value axes, so it draws no span below the slices). Items
 the raster could not place are `RenderWarning::AnnotationSkipped` on

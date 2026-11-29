@@ -9,16 +9,18 @@
 //! and adapter are not kept: the device holds what it needs for as long as
 //! the renderer lives.
 
-use crate::{FiggyError, Renderer, RendererDevice, Result};
+use crate::{FiggyError, PowerPreference, Renderer, RendererDevice, Result};
 
 /// What [`Renderer::headless`] asks the GPU for.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HeadlessOptions {
     /// The initial GPU column pool in bytes; it grows on demand, as
     /// [`Renderer::try_new`] documents.
     pub column_pool_bytes: u64,
-    /// The adapter to prefer: `None` takes the first the system offers.
-    pub power_preference: wgpu::PowerPreference,
+    /// The adapter to prefer: [`PowerPreference::None`] takes the first the
+    /// system offers.
+    pub power_preference: PowerPreference,
 }
 
 /// A 16 MiB column pool on whatever adapter the system offers first.
@@ -26,7 +28,31 @@ impl Default for HeadlessOptions {
     fn default() -> Self {
         Self {
             column_pool_bytes: 16 * 1024 * 1024,
-            power_preference: wgpu::PowerPreference::None,
+            power_preference: PowerPreference::None,
+        }
+    }
+}
+
+impl HeadlessOptions {
+    /// The default options: a 16 MiB column pool on whatever adapter the
+    /// system offers first.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options with an initial column pool of `column_pool_bytes`.
+    pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
+        Self {
+            column_pool_bytes,
+            ..self
+        }
+    }
+
+    /// These options preferring `power_preference`.
+    pub fn with_power_preference(self, power_preference: PowerPreference) -> Self {
+        Self {
+            power_preference,
+            ..self
         }
     }
 }
@@ -41,14 +67,14 @@ async fn headless_device(options: HeadlessOptions) -> Result<(wgpu::Device, wgpu
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: options.power_preference,
+            power_preference: options.power_preference.wgpu(),
             force_fallback_adapter: false,
             compatible_surface: None,
             apply_limit_buckets: false,
         })
         .await
         .map_err(|_| FiggyError::AdapterUnavailable)?;
-    crate::gpu::request_device_async(&adapter)
+    crate::gpu::request_device(&adapter)
         .await
         .map_err(|error| FiggyError::DeviceCreationFailed {
             reason: format!("{error}"),
@@ -75,17 +101,11 @@ impl Renderer {
         .await
     }
 
-    /// [`Self::headless`] with [`HeadlessOptions::default`], without an
-    /// executor (native): wgpu completes the adapter and device requests
-    /// when they are made. Blocking and asynchronous calls both work on it.
+    /// [`Self::headless`] without an executor (native): wgpu completes the
+    /// adapter and device requests when they are made. Blocking and
+    /// asynchronous calls both work on it.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn headless_blocking() -> Result<Self> {
-        Self::headless_blocking_with(HeadlessOptions::default())
-    }
-
-    /// [`Self::headless_blocking`] with the host's `options`.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn headless_blocking_with(options: HeadlessOptions) -> Result<Self> {
+    pub fn headless_blocking(options: HeadlessOptions) -> Result<Self> {
         let (device, queue) = crate::gpu_readback::ready_now(headless_device(options)).ok_or(
             FiggyError::internal("a native wgpu adapter and device request completes at once"),
         )??;
@@ -95,37 +115,4 @@ impl Renderer {
             options.column_pool_bytes,
         )
     }
-}
-
-impl crate::radial::RadialRenderer {
-    /// A radial renderer with its own GPU device and no window, as
-    /// [`Renderer::headless`] makes the cartesian one. A failed adapter or
-    /// device request is [`RadialError::Gpu`](crate::radial::RadialError::Gpu).
-    pub async fn headless(
-        options: HeadlessOptions,
-    ) -> std::result::Result<Self, crate::radial::RadialError> {
-        let gpu = headless_device(options)
-            .await
-            .and_then(|(device, queue)| RendererDevice::requested(device, queue))
-            .map_err(radial_gpu)?;
-        Self::try_new(gpu, HEADLESS_FORMAT)
-    }
-
-    /// [`Self::headless`] with [`HeadlessOptions::default`], without an
-    /// executor (native).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn headless_blocking() -> std::result::Result<Self, crate::radial::RadialError> {
-        let gpu = crate::gpu_readback::ready_now(headless_device(HeadlessOptions::default()))
-            .ok_or(FiggyError::internal(
-                "a native wgpu adapter and device request completes at once",
-            ))
-            .and_then(|request| request)
-            .and_then(|(device, queue)| RendererDevice::requested(device, queue))
-            .map_err(radial_gpu)?;
-        Self::try_new(gpu, HEADLESS_FORMAT)
-    }
-}
-
-fn radial_gpu(error: FiggyError) -> crate::radial::RadialError {
-    crate::radial::RadialError::Gpu(error.to_string())
 }

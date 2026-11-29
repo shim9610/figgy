@@ -14,8 +14,6 @@
 //! - the annotation selection ends with the list it indexed (item 6);
 //! - a column upload committed on another chart is closed (item 10);
 //! - a non-finite clear colour component reads as 0 (item 11);
-//! - `add_line_series` keeps the colour of an existing marker series
-//!   (item 12);
 //! - a monotonic transfer chunk that cannot be allocated refuses the call
 //!   (item 13);
 //! - a surface past the device limit is refused and changes nothing, a
@@ -23,9 +21,9 @@
 //!   release never came (suspicions confirmed in #468).
 
 use figgy::FiggyChart;
-use renderer::feynman::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Color, DataRenderType, SeriesConfig};
+use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -76,11 +74,11 @@ macro_rules! to_json {
 }
 
 fn series_of(chart: &FiggyChart) -> Vec<SeriesConfig> {
-    serde_json::from_str(&chart.get_series().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_series_json().unwrap()).unwrap()
 }
 
 fn config_of(chart: &FiggyChart) -> renderer::Config {
-    serde_json::from_str(&chart.get_config().unwrap()).unwrap()
+    serde_json::from_str(&chart.get_config_json().unwrap()).unwrap()
 }
 
 fn message(error: &JsValue) -> String {
@@ -93,7 +91,8 @@ fn message(error: &JsValue) -> String {
 
 /// The shown document as JSON, without its legend.
 fn without_legend(chart: &FiggyChart) -> serde_json::Value {
-    let mut value: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     value.as_object_mut().unwrap().remove("legend");
     value
 }
@@ -187,11 +186,9 @@ fn text_note(text: &str) -> String {
 async fn remove_column_edits_the_shown_monotonic_chart_and_keeps_the_general_document() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     register_xy(&mut chart);
-    chart.set_config(&to_json!(&config())).unwrap();
+    chart.set_config_json(&to_json!(&config())).unwrap();
     chart.set_title("GENERAL").unwrap();
-    chart
-        .add_line_series("g", "x", "y", 1.0, "general")
-        .unwrap();
+    support::add_line(&mut chart, "g", "x", "y", 1.0, "general").unwrap();
     let general = config_of(&chart);
     assert!(legend_names(&general, "g"));
     let general_doc = without_legend(&chart);
@@ -201,7 +198,10 @@ async fn remove_column_edits_the_shown_monotonic_chart_and_keeps_the_general_doc
         SeriesConfig::line("l", "x", "y"),
     ];
     chart
-        .set_monotonic_document(&to_json!(&config()), &to_json!(&series))
+        .set_monotonic_document(
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&series)),
+        )
         .unwrap();
     chart.set_title("MONO").unwrap();
     assert!(chart.set_series_label("l", "line").unwrap());
@@ -248,8 +248,10 @@ async fn every_streamed_call_refuses_a_monotonic_chart() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart
         .set_monotonic_document(
-            &to_json!(&config()),
-            &to_json!(&vec![SeriesConfig::monotonic_line("m", "daq", 0)]),
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&vec![SeriesConfig::monotonic_line(
+                "m", "daq", 0
+            )])),
         )
         .unwrap();
     let streamed = || {
@@ -324,28 +326,32 @@ async fn every_streamed_call_refuses_a_monotonic_chart() {
 async fn the_general_chart_is_placed_again_after_a_monotonic_resize() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     register_xy(&mut chart);
-    chart.set_config(&to_json!(&config())).unwrap();
-    chart.add_line_series("g", "x", "y", 1.0, "").unwrap();
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    support::add_line(&mut chart, "g", "x", "y", 1.0, "").unwrap();
     chart.frame().unwrap();
 
     let values = wave();
     chart
         .set_monotonic_document(
-            &to_json!(&config()),
-            &to_json!(&vec![SeriesConfig::monotonic_line("m", "daq", 0)]),
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&vec![SeriesConfig::monotonic_line(
+                "m", "daq", 0
+            )])),
         )
         .unwrap();
     let channels = js_sys::Array::new();
     channels.push(&js_sys::Float64Array::from(values.as_slice()));
     chart
         .set_monotonic(
-            "daq",
-            0.0,
-            1.0 / (N - 1) as f64,
-            channels.into(),
+            support::mono_source(
+                "daq",
+                0.0,
+                1.0 / (N - 1) as f64,
+                channels.into(),
+                None,
+                None,
+            ),
             "autoscale".into(),
-            None,
-            None,
         )
         .unwrap();
     chart
@@ -354,7 +360,8 @@ async fn the_general_chart_is_placed_again_after_a_monotonic_resize() {
     chart.clear_monotonic_document().unwrap();
 
     // The document is fitted to the 2x surface it is drawn on now.
-    let rects: serde_json::Value = serde_json::from_str(&chart.data_area_rect().unwrap()).unwrap();
+    let rects: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.data_area_rect().unwrap())).unwrap();
     let (document, canvas) = (&rects["document"], &rects["canvas"]);
     let width = |rect: &serde_json::Value| rect[2].as_f64().unwrap();
     assert!(
@@ -371,19 +378,23 @@ async fn set_series_takes_monotonic_series_before_their_first_reduction() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     let one = vec![SeriesConfig::monotonic_line("a", "daq", 0)];
     // The general chart names the rule.
-    let error = chart.set_series(&to_json!(&one)).unwrap_err();
-    assert_eq!(code(&error).as_deref(), Some("MonotonicGeneralChart"));
+    let error = chart.set_series_json(&to_json!(&one)).unwrap_err();
+    assert_eq!(code(&error).as_deref(), Some("monotonic_general_chart"));
 
     chart
-        .set_monotonic_document(&to_json!(&config()), &to_json!(&one))
+        .set_monotonic_document(
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&one)),
+        )
         .unwrap();
     let two = vec![
         SeriesConfig::monotonic_line("a", "daq", 0),
         SeriesConfig::monotonic_line("b", "daq", 1),
     ];
-    chart.set_series(&to_json!(&two)).unwrap();
+    chart.set_series_json(&to_json!(&two)).unwrap();
     assert_eq!(series_of(&chart).len(), 2);
-    let needs: serde_json::Value = serde_json::from_str(&chart.needs_source().unwrap()).unwrap();
+    let needs: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.needs_source().unwrap())).unwrap();
     assert_eq!(needs.as_array().unwrap().len(), 2, "{needs}");
     chart.frame().unwrap();
 }
@@ -395,35 +406,44 @@ async fn a_monotonic_chart_refuses_a_feynman_series() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     let with_diagram = vec![SeriesConfig::monotonic_line("m", "daq", 0), s_channel()];
     let error = chart
-        .set_monotonic_document(&to_json!(&config()), &to_json!(&with_diagram))
+        .set_monotonic_document(
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&with_diagram)),
+        )
         .unwrap_err();
-    assert_eq!(code(&error).as_deref(), Some("MonotonicFeynman"));
+    assert_eq!(code(&error).as_deref(), Some("monotonic_feynman"));
     // Nothing was shown: the general chart is still the kernel's.
-    assert_eq!(chart.monotonic_groups().unwrap(), "[]");
+    assert_eq!(support::text_of(&chart.monotonic_groups().unwrap()), "[]");
 
     chart
         .set_monotonic_document(
-            &to_json!(&config()),
-            &to_json!(&vec![SeriesConfig::monotonic_line("m", "daq", 0)]),
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&vec![SeriesConfig::monotonic_line(
+                "m", "daq", 0
+            )])),
         )
         .unwrap();
-    let error = chart.set_series(&to_json!(&with_diagram)).unwrap_err();
-    assert_eq!(code(&error).as_deref(), Some("MonotonicFeynman"));
+    let error = chart.set_series_json(&to_json!(&with_diagram)).unwrap_err();
+    assert_eq!(code(&error).as_deref(), Some("monotonic_feynman"));
     assert_eq!(series_of(&chart).len(), 1, "the chart keeps its series");
     chart.frame().unwrap();
 
     // The general chart takes the diagram.
     chart.clear_monotonic_document().unwrap();
-    chart.set_config(&to_json!(&config())).unwrap();
-    chart.set_series(&to_json!(&vec![s_channel()])).unwrap();
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    chart
+        .set_series_json(&to_json!(&vec![s_channel()]))
+        .unwrap();
     chart.frame().unwrap();
 }
 
 #[wasm_bindgen_test(async)]
 async fn a_press_ends_a_feynman_drag_whose_release_never_came() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_config(&to_json!(&config())).unwrap();
-    chart.set_series(&to_json!(&vec![s_channel()])).unwrap();
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    chart
+        .set_series_json(&to_json!(&vec![s_channel()]))
+        .unwrap();
     chart.frame().unwrap();
     let diagram = |chart: &FiggyChart| series_of(chart)[0].render_type.feynman().unwrap().clone();
     // A drag moves the vertex.
@@ -455,16 +475,23 @@ async fn a_press_ends_a_feynman_drag_whose_release_never_came() {
 #[wasm_bindgen_test(async)]
 async fn the_annotation_selection_ends_with_the_list_it_indexed() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_config(&to_json!(&config())).unwrap();
-    for text in ["a", "b", "c"] {
-        chart.add_annotation(&text_note(text)).unwrap();
-    }
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    let ids: Vec<String> = ["a", "b", "c"]
+        .into_iter()
+        .map(|text| {
+            chart
+                .add_annotation(support::js_text(&text_note(text)))
+                .unwrap()
+        })
+        .collect();
     chart.frame().unwrap();
 
     // The same list keeps the selection.
-    chart.select_annotation(Some(2)).unwrap();
-    chart.set_config(&chart.get_config().unwrap()).unwrap();
-    assert_eq!(chart.selected_annotation(), Some(2));
+    chart.select_annotation(Some(ids[2].clone())).unwrap();
+    chart
+        .set_config_json(&chart.get_config_json().unwrap())
+        .unwrap();
+    assert_eq!(chart.selected_annotation().unwrap(), Some(ids[2].clone()));
 
     // Another item at an index ends it.
     let mut swapped = config_of(&chart);
@@ -473,30 +500,32 @@ async fn the_annotation_selection_ends_with_the_list_it_indexed() {
         swapped.annotations.items[2].id
     );
     swapped.annotations.items.swap(1, 2);
-    chart.set_config(&to_json!(&swapped)).unwrap();
-    assert_eq!(chart.selected_annotation(), None);
-    chart.select_annotation(Some(2)).unwrap();
+    chart.set_config_json(&to_json!(&swapped)).unwrap();
+    assert_eq!(chart.selected_annotation().unwrap(), None);
+    chart.select_annotation(Some(ids[2].clone())).unwrap();
 
     // Another list ends it.
     let mut one = config_of(&chart);
     one.annotations.items.truncate(1);
-    chart.set_config(&to_json!(&one)).unwrap();
-    assert_eq!(chart.selected_annotation(), None);
+    chart.set_config_json(&to_json!(&one)).unwrap();
+    assert_eq!(chart.selected_annotation().unwrap(), None);
     assert!(!chart.has_selection().unwrap());
     chart.frame().unwrap();
 
     // A document load ends it too.
-    chart.select_annotation(Some(0)).unwrap();
+    chart.select_annotation(Some(ids[0].clone())).unwrap();
     chart
         .set_categorical_document(
-            r#"{"categories": [{"id": "q1", "label": "Q1"}],
+            support::js_text(
+                r#"{"categories": [{"id": "q1", "label": "Q1"}],
                 "series": [{"id": "n", "label": "N", "values": [1.0],
                             "color": {"r": 0.3, "g": 0.5, "b": 0.8, "a": 1.0}}],
                 "mode": "Grouped"}"#,
+            ),
             None,
         )
         .unwrap();
-    assert_eq!(chart.selected_annotation(), None);
+    assert_eq!(chart.selected_annotation().unwrap(), None);
     chart.frame().unwrap();
 }
 
@@ -507,7 +536,7 @@ async fn an_upload_committed_on_another_chart_is_closed() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     let mut other = FiggyChart::create(canvas()).await.unwrap();
     let mut upload = chart
-        .begin_column_upload("n", 1.0, "f64", None, 64.0)
+        .begin_column_upload(support::upload_spec("n", 1.0, "f64", None, 64.0))
         .unwrap();
     upload
         .push(0.0, js_sys::Float64Array::from(&[1.0][..]).into())
@@ -522,32 +551,21 @@ async fn an_upload_committed_on_another_chart_is_closed() {
 #[wasm_bindgen_test(async)]
 async fn a_non_finite_clear_colour_component_reads_as_zero() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_config(&to_json!(&config())).unwrap();
-    chart.set_clear_color(0.0, 0.0, 0.0, 1.0);
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    chart
+        .set_clear_color(support::color(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
     let black = chart.export_png(1.0).await.unwrap().to_vec();
-    chart.set_clear_color(f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0);
+    chart
+        .set_clear_color(support::color(
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            1.0,
+        ))
+        .unwrap();
     let read = chart.export_png(1.0).await.unwrap().to_vec();
     assert_eq!(read, black);
-    chart.frame().unwrap();
-}
-
-#[wasm_bindgen_test(async)]
-async fn add_line_series_keeps_the_colour_of_an_existing_marker_series() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    register_xy(&mut chart);
-    let red = Color::from_rgba(0.9, 0.1, 0.1, 1.0);
-    let series = vec![
-        SeriesConfig::line("a", "x", "y"),
-        SeriesConfig::line("b", "x", "y"),
-        SeriesConfig::scatter("s", "x", "y").style_markers(|m| m.point_color = red),
-    ];
-    chart.set_series(&to_json!(&series)).unwrap();
-    chart.add_line_series("s", "x", "y", 1.0, "").unwrap();
-    let line = match &series_of(&chart)[2].render_type {
-        DataRenderType::Xy(xy) => xy.line.clone().unwrap(),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(line.line_color, red);
     chart.frame().unwrap();
 }
 
@@ -558,8 +576,10 @@ async fn monotonic_sources_that_cannot_be_read_refuse_the_call() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart
         .set_monotonic_document(
-            &to_json!(&config()),
-            &to_json!(&vec![SeriesConfig::monotonic_line("m", "daq", 0)]),
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&vec![SeriesConfig::monotonic_line(
+                "m", "daq", 0
+            )])),
         )
         .unwrap();
     // A transfer chunk of 32768 values for each of 100 000 channels does
@@ -571,13 +591,8 @@ async fn monotonic_sources_that_cannot_be_read_refuse_the_call() {
     }
     let error = chart
         .set_monotonic(
-            "daq",
-            0.0,
-            1.0,
-            channels.into(),
+            support::mono_source("daq", 0.0, 1.0, channels.into(), None, None),
             "autoscale".into(),
-            None,
-            None,
         )
         .unwrap_err();
     assert!(
@@ -585,7 +600,8 @@ async fn monotonic_sources_that_cannot_be_read_refuse_the_call() {
         "{}",
         message(&error)
     );
-    let needs: serde_json::Value = serde_json::from_str(&chart.needs_source().unwrap()).unwrap();
+    let needs: serde_json::Value =
+        serde_json::from_str(&support::text_of(&chart.needs_source().unwrap())).unwrap();
     assert_eq!(needs[0]["change"], "NotBuilt", "nothing was reduced");
 
     // `columns` is an array of frame columns; a number is refused.
@@ -612,26 +628,126 @@ async fn monotonic_sources_that_cannot_be_read_refuse_the_call() {
 #[wasm_bindgen_test(async)]
 async fn a_surface_past_the_device_limit_is_refused_and_changes_nothing() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    chart.set_config(&to_json!(&config())).unwrap();
-    let before = chart.data_area_rect().unwrap();
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    let before = support::text_of(&chart.data_area_rect().unwrap());
     assert!(chart.resize(100_000, 100).is_err());
     // A negative JavaScript number arrives as a huge u32.
     assert!(chart.resize(u32::MAX, 100).is_err());
-    assert_eq!(chart.data_area_rect().unwrap(), before);
+    assert_eq!(support::text_of(&chart.data_area_rect().unwrap()), before);
     chart.frame().unwrap();
 
     chart
         .set_monotonic_document(
-            &to_json!(&config()),
-            &to_json!(&vec![SeriesConfig::monotonic_line("m", "daq", 0)]),
+            support::js_text(&to_json!(&config())),
+            support::js_text(&to_json!(&vec![SeriesConfig::monotonic_line(
+                "m", "daq", 0
+            )])),
         )
         .unwrap();
-    let before = chart.data_area_rect().unwrap();
+    let before = support::text_of(&chart.data_area_rect().unwrap());
     assert!(
         chart
             .resize_monotonic(100_000, 100, js_sys::Array::new(), JsValue::UNDEFINED)
             .is_err()
     );
-    assert_eq!(chart.data_area_rect().unwrap(), before);
+    assert_eq!(support::text_of(&chart.data_area_rect().unwrap()), before);
     chart.frame().unwrap();
+}
+
+/// Whether `code` is snake_case: lower-case words joined by underscores.
+fn is_snake_case(code: &str) -> bool {
+    !code.is_empty()
+        && !code.starts_with('_')
+        && !code.ends_with('_')
+        && !code.contains("__")
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Every refusal throws an `Error` with a stable snake_case `code` (#499
+/// item 1): JSON that does not parse, a rule refusal, a renderer
+/// refusal, an unknown id and a malformed argument alike. Nothing throws a
+/// bare string, and a rule's code is its variant name in snake case.
+#[wasm_bindgen_test(async)]
+async fn every_refusal_throws_an_error_with_a_snake_case_code() {
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    register_xy(&mut chart);
+    chart.set_config_json(&to_json!(&config())).unwrap();
+    let mut inverted = config();
+    inverted.bottom_x.min = 5.0;
+    inverted.bottom_x.max = 5.0;
+    let cases = [
+        (
+            "config JSON",
+            chart.set_config_json("not json").unwrap_err(),
+            Some("json"),
+        ),
+        (
+            "config rule",
+            chart.set_config_json(&to_json!(&inverted)).unwrap_err(),
+            Some("axis_bounds_order"),
+        ),
+        (
+            "annotation JSON",
+            chart
+                .add_annotation(support::js_text(r#"{"kind": 5}"#))
+                .unwrap_err(),
+            Some("json"),
+        ),
+        (
+            "unknown annotation",
+            chart.remove_annotation("no-such-id").unwrap_err(),
+            Some("not_found"),
+        ),
+        (
+            "non-finite drag",
+            chart.drag_annotation("a", f32::NAN, 0.0, None).unwrap_err(),
+            Some("invalid_argument"),
+        ),
+        (
+            "no subplot",
+            chart.subplot_area(3).unwrap_err(),
+            Some("subplot_index"),
+        ),
+        (
+            "no colorbar",
+            chart.set_contour_nice_levels("none", 5, false).unwrap_err(),
+            Some("no_colorbar"),
+        ),
+        (
+            "draw style mode",
+            figgy::draw_style_param_specs("NoSuchMode").unwrap_err(),
+            Some("invalid_argument"),
+        ),
+        (
+            "unknown column",
+            chart.auto_fit_x("missing", 0.05).unwrap_err(),
+            None,
+        ),
+        (
+            "fit padding",
+            chart
+                .fit_config(support::js_text(&to_json!(&config())), f64::NAN)
+                .unwrap_err(),
+            Some("fit_padding"),
+        ),
+    ];
+    for (what, error, expected) in cases {
+        assert!(
+            error.as_string().is_none(),
+            "{what}: a bare string was thrown"
+        );
+        assert!(
+            error.is_instance_of::<js_sys::Error>(),
+            "{what}: {error:?} is not an Error"
+        );
+        let found = code(&error).unwrap_or_else(|| panic!("{what}: the Error has no code"));
+        assert!(is_snake_case(&found), "{what}: {found:?} is not snake_case");
+        if let Some(expected) = expected {
+            assert_eq!(found, expected, "{what}");
+        }
+        let message = message(&error);
+        assert!(!message.is_empty(), "{what}: the Error has no message");
+    }
 }

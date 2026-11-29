@@ -17,7 +17,7 @@ pub(crate) const ROWS_PER_SLOT: usize = 2 * CELL_POINTS;
 pub(crate) const MARGIN_PX: u32 = 64;
 
 /// A monotonic series that draws nothing until its group's first full call
-/// ([`Renderer::monotonic_needs_source`]).
+/// ([`MonotonicChartRef::needs_source`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonotonicSourceNeed {
     /// The series.
@@ -66,6 +66,7 @@ impl<'a> MonotonicGroupRef<'a> {
 /// The x range [`crate::renderer::MonotonicChart::set_monotonic`] sets: the only call that sets
 /// the x range of a monotonic series' axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum MonotonicRange {
     /// This x range, in data units, written to the x axis the group's
     /// series are drawn against as a slide writes it: the rest of the axis
@@ -798,7 +799,11 @@ pub(super) struct EnvelopeRows<'a> {
 
 impl EnvelopeRows<'_> {
     /// The value a row holds for point `(index, value)`.
-    fn coordinate(&self, grid: &crate::monotonic::MonotonicGrid, point: (usize, f64)) -> f64 {
+    fn coordinate(
+        &self,
+        grid: &model::internal::monotonic::MonotonicGrid,
+        point: (usize, f64),
+    ) -> f64 {
         if self.x { grid.x(point.0) } else { point.1 }
     }
 }

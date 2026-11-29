@@ -54,8 +54,7 @@ mod looks;
 use renderer::config::DrawStyle;
 use renderer::theme::{ChartKind, RadialTheme, Theme, ThemeError, ThemeFamily, ThemeScope};
 use renderer::{
-    Chart, Color, Config, ExportOptions, LayerRef, RadialRenderer, RasterImage, Renderer,
-    SeriesConfig,
+    Chart, Color, Config, ExportOptions, LayerRef, RasterImage, Renderer, SeriesConfig,
 };
 
 use scenes::SceneKind;
@@ -266,10 +265,7 @@ fn gallery_looks() -> [(&'static str, Theme); 9] {
 /// The custom themes of `kind`: its documented look, then the gallery's
 /// looks of that kind.
 fn custom_themes(kind: ChartKind) -> Vec<(&'static str, Theme)> {
-    let documented = Theme {
-        kind,
-        ..Theme::default()
-    };
+    let documented = Theme::new().with_kind(kind);
     std::iter::once(("documented", documented))
         .chain(
             gallery_looks()
@@ -542,7 +538,8 @@ fn radial_themes() -> Vec<(&'static str, RadialTheme)> {
 // of the canvas in colours that are not the background.
 #[test]
 fn radial_scenes_take_their_themes() {
-    let mut r = RadialRenderer::headless_blocking().expect("headless radial renderer");
+    let mut r = Ok::<_, renderer::FiggyError>(harness::RadialHost::headless())
+        .expect("headless radial renderer");
     for &kind in RADIAL_SCENES {
         let declared = scenes::radial::document(kind);
         for (name, theme) in radial_themes() {
@@ -579,13 +576,13 @@ fn radial_scenes_take_their_themes() {
             let mut size = None;
             for scale in [1.0f32, 2.0] {
                 let image = r
+                    .radial_with(&chart)
                     .export_rgba_blocking(
-                        &chart,
                         RADIAL_SIZE,
                         ExportOptions::document(scale).with_clear(bg),
                     )
                     .unwrap_or_else(|error| panic!("{at} at {scale}x: {error}"));
-                r.end_frame();
+                r.end_gpu_frame();
                 let pixels = (image.width * image.height) as usize;
                 let drawn = image
                     .rgba

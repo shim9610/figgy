@@ -1,7 +1,10 @@
 //! Native SSOT editor. Click a slice, change its color/style/label, or edit the chart.
 //! cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor
 use eframe::egui_wgpu::RenderState;
-use renderer::{Color, Material, RendererDevice, radial::*};
+use renderer::{
+    Color, Material, RadialChart, FiggyError, RadialFrame, RadialKind, RadialLabelFormat,
+    RadialChartId, RadialLabels, RadialSlice, RadialStyle, RadialTarget, Renderer, RendererDevice,
+};
 use std::sync::Arc;
 const MATERIALS: &[Material] = &[
     Material::Flat,
@@ -81,8 +84,9 @@ fn style(ui: &mut egui::Ui, s: &mut RadialStyle) {
 }
 struct Editor {
     state: RenderState,
-    renderer: RadialRenderer,
-    chart: RadialChart,
+    renderer: Renderer,
+    /// The radial chart: the renderer owns its document (#512).
+    radial: RadialChartId,
     frame: Option<Arc<RadialFrame>>,
     target: Option<(wgpu::Texture, egui::TextureId)>,
     error: String,
@@ -94,10 +98,13 @@ impl Editor {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         cc.egui_ctx.set_visuals(egui::Visuals::light());
         let state = cc.wgpu_render_state.clone().ok_or("wgpu required")?;
-        let renderer = RadialRenderer::try_new(
+        // The editor draws no Cartesian chart, so the column pool stays
+        // small; the radial chart is a chart kind of the renderer.
+        let mut renderer = Renderer::try_new(
             RendererDevice::new(state.device.clone(), state.queue.clone())
                 .expect("figgy poll thread"),
             wgpu::TextureFormat::Rgba8Unorm,
+            64 * 1024,
         )?;
         let chart = RadialChart {
             kind: RadialKind::Donut { inner_radius: 0.5 },
@@ -112,18 +119,28 @@ impl Editor {
             ..Default::default()
         }
         .with_title("Select a slice to edit");
+        let radial = renderer.register_radial_chart(chart)?;
         Ok(Self {
             state,
             renderer,
-            chart,
+            radial,
             frame: None,
             target: None,
             error: String::new(),
             resize_handle: None,
         })
     }
-    fn draw(&mut self, size: (u32, u32), scale: f32) -> Result<(), RadialError> {
-        let frame = self.renderer.prepare(&self.chart, size, scale)?;
+    /// Replace the stored document with the inspector's edited copy.
+    fn store(&mut self, chart: &RadialChart) -> Result<(), FiggyError> {
+        self.renderer
+            .radial_chart(self.radial)?
+            .set_chart(chart.clone())
+    }
+    fn draw(&mut self, size: (u32, u32), scale: f32) -> Result<(), FiggyError> {
+        let frame = self
+            .renderer
+            .radial_chart(self.radial)?
+            .prepare(size, scale)?;
         if self
             .frame
             .as_ref()
@@ -189,17 +206,26 @@ impl Editor {
         }
         self.state.queue.submit([encoder.finish()]);
         self.frame = Some(frame);
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
         Ok(())
     }
 }
 /// A radial pick request resolved on the spot; a failed pick reads as a miss.
-fn resolved(ticket: Result<renderer::RadialPickTicket, RadialError>) -> Option<RadialTarget> {
+fn resolved(ticket: Result<renderer::RadialPickTicket, FiggyError>) -> Option<RadialTarget> {
     ticket.ok()?.resolve_blocking().ok()?
 }
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // The inspector edits this frame's copy of the stored document,
+        // which replaces it before every draw (#512).
+        let Ok(mut chart) = self
+            .renderer
+            .radial_chart_ref(self.radial)
+            .map(|radial| radial.chart().clone())
+        else {
+            return;
+        };
         egui::Panel::left("options")
             .resizable(false)
             .exact_size(280.0)
@@ -208,30 +234,30 @@ impl eframe::App for Editor {
                     ui.heading("Radial chart editor");
                     ui.label("Click a slice, or choose one below.");
                     if ui
-                        .selectable_label(self.chart.interaction.selected.is_none(), "Whole chart")
+                        .selectable_label(chart.interaction.selected.is_none(), "Whole chart")
                         .clicked()
                     {
-                        self.chart.interaction.selected = None;
+                        chart.interaction.selected = None;
                     }
-                    for (i, slice) in self.chart.slices.iter().enumerate() {
+                    for (i, slice) in chart.slices.iter().enumerate() {
                         let target = RadialTarget::main(i);
                         if ui
                             .selectable_label(
-                                self.chart.interaction.selected == Some(target),
+                                chart.interaction.selected == Some(target),
                                 &slice.label,
                             )
                             .clicked()
                         {
-                            self.chart.interaction.selected = Some(target);
+                            chart.interaction.selected = Some(target);
                         }
                     }
                     ui.separator();
-                    let selected = self.chart.interaction.selected;
+                    let selected = chart.interaction.selected;
                     if let Some(target) = selected {
-                        let default_style = self.chart.style.clone();
-                        let default_labels = self.chart.labels;
-                        let default_format = self.chart.label_format;
-                        let slice = self.chart.slice_mut(target).unwrap();
+                        let default_style = chart.style.clone();
+                        let default_labels = chart.labels;
+                        let default_format = chart.label_format;
+                        let slice = chart.slice_mut(target).unwrap();
                         ui.text_edit_singleline(&mut slice.label);
                         color(ui, "Slice color", &mut slice.color);
                         let mut custom = slice.style.is_some();
@@ -268,8 +294,7 @@ impl eframe::App for Editor {
                     } else {
                         // The title as plain text; an edit sets it again in
                         // the chart's font.
-                        let mut title: String = self
-                            .chart
+                        let mut title: String = chart
                             .resolved_title()
                             .text
                             .segments
@@ -277,46 +302,46 @@ impl eframe::App for Editor {
                             .map(|segment| segment.text)
                             .collect();
                         if ui.text_edit_singleline(&mut title).changed() {
-                            self.chart.set_title_text(&title);
+                            chart.set_title_text(&title);
                         }
                         choice(
                             ui,
                             "placement",
-                            &mut self.chart.labels,
+                            &mut chart.labels,
                             &[
                                 RadialLabels::None,
                                 RadialLabels::Inside,
                                 RadialLabels::Outside,
                             ],
                         );
-                        choice(ui, "label content", &mut self.chart.label_format, FORMATS);
+                        choice(ui, "label content", &mut chart.label_format, FORMATS);
                         ui.add(
-                            egui::Slider::new(&mut self.chart.label_decimals, 0..=6)
+                            egui::Slider::new(&mut chart.label_decimals, 0..=6)
                                 .text("Decimals"),
                         );
-                        ui.text_edit_singleline(&mut self.chart.value_suffix);
-                        if let RadialKind::Donut { inner_radius } = &mut self.chart.kind {
+                        ui.text_edit_singleline(&mut chart.value_suffix);
+                        if let RadialKind::Donut { inner_radius } = &mut chart.kind {
                             ui.add(egui::Slider::new(inner_radius, 0.1..=0.85).text("Hole"));
                         }
-                        style(ui, &mut self.chart.style);
+                        style(ui, &mut chart.style);
                     }
                     let editing_area =
-                        self.chart.decorations.selected == Some(renderer::DecorationId::DataArea);
+                        chart.decorations.selected == Some(renderer::DecorationId::DataArea);
                     if ui
                         .selectable_label(editing_area, "Edit plot area")
                         .clicked()
                     {
-                        self.chart.decorations.selected = if editing_area {
+                        chart.decorations.selected = if editing_area {
                             None
                         } else {
                             Some(renderer::DecorationId::DataArea)
                         };
-                        self.chart.interaction.selected = None;
+                        chart.interaction.selected = None;
                     }
-                    if let Some(selected) = self.chart.decorations.selected.clone() {
+                    if let Some(selected) = chart.decorations.selected.clone() {
                         ui.label(format!("Decoration: {}", selected.element_id()));
                         if ui.button("Reset position").clicked() {
-                            self.chart.decorations.reset(&selected);
+                            chart.decorations.reset(&selected);
                         }
                     }
                     if !self.error.is_empty() {
@@ -338,19 +363,22 @@ impl eframe::App for Editor {
             // The inspector may have edited names, values or formats: write the
             // drawn label strings, then prepare before picking so resize and
             // inspector edits never use old bounds.
-            self.chart.format_labels();
-            if let Err(e) = self.draw(logical, ctx.pixels_per_point()) {
+            chart.format_labels();
+            if let Err(e) = self
+                .store(&chart)
+                .and_then(|()| self.draw(logical, ctx.pixels_per_point()))
+            {
                 self.error = e.to_string();
             }
             let decoration = response.interact_pointer_pos().and_then(|p| {
                 let frame = self.frame.as_ref()?;
                 let hit =
-                    frame.decoration_at(&self.chart, [p.x - rect.left(), p.y - rect.top()])?;
-                let key = frame.decoration_id(&self.chart, hit)?;
+                    frame.decoration_at(&chart, [p.x - rect.left(), p.y - rect.top()])?;
+                let key = frame.decoration_id(&chart, hit)?;
                 // Foreground labels win; otherwise data wins over the area
                 // until the user explicitly selects the area for editing.
                 if key == renderer::DecorationId::DataArea
-                    && self.chart.decorations.selected != Some(key.clone())
+                    && chart.decorations.selected != Some(key.clone())
                     && resolved(frame.pick([p.x - rect.left(), p.y - rect.top()])).is_some()
                 {
                     return None;
@@ -360,36 +388,40 @@ impl eframe::App for Editor {
             if response.drag_started() {
                 self.resize_handle = ctx.input(|i| i.pointer.press_origin()).and_then(|p| {
                     let frame = self.frame.as_ref()?;
-                    let id = frame.decoration(self.chart.decorations.selected.as_ref()?)?;
+                    let id = frame.decoration(chart.decorations.selected.as_ref()?)?;
                     frame.decoration_resize_handle(
-                        &self.chart,
+                        &chart,
                         id,
                         [p.x - rect.left(), p.y - rect.top()],
                     )
                 });
             }
             if (response.clicked() || response.drag_started()) && self.resize_handle.is_none() {
-                self.chart.decorations.selected = decoration.clone();
+                chart.decorations.selected = decoration.clone();
             }
             if response.dragged() {
                 if let (Some(frame), Some(selected)) =
-                    (&self.frame, &self.chart.decorations.selected.clone())
+                    (&self.frame, &chart.decorations.selected.clone())
                 {
                     if let Some(id) = frame.decoration(selected) {
                         let delta = ctx.input(|i| i.pointer.delta());
-                        let previous = self.chart.decorations.clone();
+                        let previous = chart.decorations.clone();
                         if let Some(handle) = self.resize_handle {
-                            frame.resize_decoration(&mut self.chart, id, handle, delta.x, delta.y);
+                            frame.resize_decoration(&mut chart, id, handle, delta.x, delta.y);
                         } else {
-                            frame.drag_decoration(&mut self.chart, id, delta.x, delta.y);
+                            frame.drag_decoration(&mut chart, id, delta.x, delta.y);
                         }
                         // Keep the last feasible model when text no longer fits.
                         if self
-                            .renderer
-                            .prepare(&self.chart, logical, ctx.pixels_per_point())
+                            .store(&chart)
+                            .and_then(|()| {
+                                self.renderer
+                                    .radial_chart(self.radial)?
+                                    .prepare(logical, ctx.pixels_per_point())
+                            })
                             .is_err()
                         {
-                            self.chart.decorations = previous;
+                            chart.decorations = previous;
                         }
                     }
                 }
@@ -407,17 +439,20 @@ impl eframe::App for Editor {
                     // from the answer in the same frame.
                     resolved(frame.pick(point)).or_else(|| {
                         resolved(frame.pick_at_rest(point))
-                            .filter(|t| Some(*t) == self.chart.interaction.hovered)
+                            .filter(|t| Some(*t) == chart.interaction.hovered)
                     })
                 });
             if response.clicked() {
-                self.chart.interaction.selected = hovered;
+                chart.interaction.selected = hovered;
             }
             let dt = ctx.input(|i| i.stable_dt).min(0.1);
-            if self.chart.interaction.animate_hover(hovered, dt, 0.16) {
+            if chart.interaction.animate_hover(hovered, dt, 0.16) {
                 ctx.request_repaint();
             }
-            match self.draw(logical, ctx.pixels_per_point()) {
+            match self
+                .store(&chart)
+                .and_then(|()| self.draw(logical, ctx.pixels_per_point()))
+            {
                 Ok(()) => self.error.clear(),
                 Err(e) => self.error = e.to_string(),
             }
@@ -440,8 +475,10 @@ impl Drop for Editor {
             self.state.renderer.write().free_texture(&id);
         }
         self.frame = None;
-        self.renderer.clear_cache();
-        self.renderer.end_frame();
+        if let Ok(mut radial) = self.renderer.radial_chart(self.radial) {
+            let _ = radial.clear_cache();
+        }
+        self.renderer.end_gpu_frame();
         let _ = self.state.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: None,

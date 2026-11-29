@@ -187,7 +187,13 @@ impl ParallelOptions {
     /// The axis count every reader of a parallel chart relies on: at least
     /// two. Checked when a chart is set (the renderer's registration), where
     /// the other rules of [`Self::validate`] wait for the draw.
-    pub fn validate_axis_count(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_axis_count(&self) -> Result<(), crate::ConfigError> {
+        self.validate_axis_count_rule()
+            .map_err(|kind| crate::ConfigError::chart("parallel", kind))
+    }
+
+    /// The rule behind [`Self::validate_axis_count`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_axis_count_rule(&self) -> Result<(), crate::RuleKind> {
         if self.axes.len() < 2 {
             return Err(crate::RuleKind::ParallelAxisCount);
         }
@@ -195,8 +201,14 @@ impl ParallelOptions {
     }
 
     /// Validate against the axes the coordinate system reads.
-    pub fn validate(&self, config: &Config) -> Result<(), crate::RuleKind> {
-        self.validate_axis_count()?;
+    pub fn validate(&self, config: &Config) -> Result<(), crate::ConfigError> {
+        self.validate_rule(config)
+            .map_err(|kind| crate::ConfigError::chart("parallel", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self, config: &Config) -> Result<(), crate::RuleKind> {
+        self.validate_axis_count_rule()?;
         for axis in &self.axes {
             axis.validate()?;
         }
@@ -243,9 +255,15 @@ impl ParallelOptions {
 
 impl Config {
     /// Validate `parallel` against the axes it reads; `None` always passes.
-    pub fn validate_parallel(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_parallel(&self) -> Result<(), crate::ConfigError> {
+        self.validate_parallel_rule()
+            .map_err(|kind| crate::ConfigError::chart("parallel", kind))
+    }
+
+    /// The rule behind [`Self::validate_parallel`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_parallel_rule(&self) -> Result<(), crate::RuleKind> {
         match self.parallel() {
-            Some(parallel) => parallel.validate(self),
+            Some(parallel) => parallel.validate_rule(self),
             None => Ok(()),
         }
     }
@@ -257,7 +275,10 @@ impl Config {
     /// being its first two (so every reader of a series' coordinate
     /// columns sees registered columns); its line is solid and linear
     /// without a fill; a colour column maps through `Config.colorbar`.
-    pub fn validate_parallel_series(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_parallel_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         for item in series {
             let chart = self.series_chart(&item.series_id);
             match (&item.render_type, chart.parallel()) {
@@ -433,7 +454,7 @@ mod tests {
     #[test]
     fn the_rules_name_each_rejection() {
         let config = chart();
-        assert_eq!(config.validate_parallel(), Ok(()));
+        assert_eq!(config.validate_parallel_rule(), Ok(()));
         assert_eq!(
             config.validate_parallel_series(&[series(&["a", "b", "c"])]),
             Ok(())
@@ -441,7 +462,7 @@ mod tests {
         let reject = |edit: &dyn Fn(&mut Config)| {
             let mut c = chart();
             edit(&mut c);
-            c.validate_parallel().unwrap_err()
+            c.validate_parallel_rule().unwrap_err()
         };
         assert_eq!(
             reject(&|c| c.parallel_mut().unwrap().axes.truncate(1)),
@@ -558,7 +579,7 @@ mod tests {
             let mut config = chart();
             config.parallel_mut().unwrap().axes.truncate(count);
             assert_eq!(
-                config.validate_parallel(),
+                config.validate_parallel_rule(),
                 Err(crate::RuleKind::ParallelAxisCount)
             );
             let columns: Vec<String> = ["a"].iter().take(count).map(|c| c.to_string()).collect();

@@ -155,9 +155,6 @@ struct LabState {
     last_error: Option<String>,
     data_variant: u32,
     points_per_series: usize,
-    /// The egui frame whose first prepare last called
-    /// `Renderer::end_gpu_frame`.
-    ended_frame: Option<u64>,
 }
 
 impl LabState {
@@ -193,7 +190,7 @@ impl LabState {
         }
         self.points_per_series = xs.len();
         for (i, panel) in self.panels.iter_mut().enumerate() {
-            let _ = panel.chart.auto_fit_y(self.renderer.pool(), Y_IDS[i], 0.10);
+            let _ = panel.chart.auto_fit_y(&self.renderer, Y_IDS[i], 0.10);
         }
     }
 }
@@ -218,8 +215,6 @@ fn one_series<'a>(cfg: &'a SeriesConfig, style: &'a ChartStyle) -> [Series<'a>; 
 struct LabCallback {
     panel_idx: usize,
     panel_rect_px: Rect,
-    /// `Context::cumulative_frame_nr` of the frame this callback draws.
-    frame_nr: u64,
 }
 
 impl CallbackTrait for LabCallback {
@@ -234,15 +229,6 @@ impl CallbackTrait for LabCallback {
         let Some(state) = callback_resources.get_mut::<LabState>() else {
             return Vec::new();
         };
-        // Report the previous frame's GPU boundary once, at the first
-        // panel prepare of a new frame: egui submitted that frame before it
-        // started this one, and the other panels of this frame have not
-        // recorded anything yet (USAGE "end_gpu_frame"). Without it the
-        // resources a redraw retires are never released.
-        if state.ended_frame != Some(self.frame_nr) {
-            state.renderer.end_gpu_frame();
-            state.ended_frame = Some(self.frame_nr);
-        }
         let Some(panel) = state.panels.get_mut(self.panel_idx) else {
             return Vec::new();
         };
@@ -264,7 +250,13 @@ impl CallbackTrait for LabCallback {
                 chart: &panel.chart,
                 series: &series,
             }];
-            state.renderer.prepare(&mut items)
+            // One frame per callback (USAGE "Frames"): egui records no
+            // figgy command until every callback has prepared, and it
+            // submits each frame before the next one prepares, so nothing
+            // recorded refers to what this frame retires when the guard
+            // ends it.
+            let mut frame = state.renderer.begin_frame();
+            frame.prepare(&mut items)
         };
         let panel = &mut state.panels[self.panel_idx];
         match prepared {
@@ -416,13 +408,19 @@ impl LabApp {
                 .with_x_title("x [rad]")
                 .with_y_title("y");
             chart.set_x_range(0.0, X_SPAN);
-            let _ = chart.auto_fit_y(renderer.pool(), Y_IDS[i], 0.10);
+            let _ = chart.auto_fit_y(&renderer, Y_IDS[i], 0.10);
             // Fit the margins to the labels and titles.
             chart.fit_layout();
             let view = renderer
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    renderer::ViewOptions::new(),
+                )
                 .map_err(|e| format!("create_chart_view failed: {e}"))?;
-            let style = renderer.create_style_for_series(&series).unwrap();
+            let style = renderer
+                .create_style_for_series(&series, renderer::StyleOptions::new())
+                .unwrap();
             panels.push(PanelEntry {
                 chart,
                 view,
@@ -439,7 +437,6 @@ impl LabApp {
             last_error: None,
             data_variant: 0,
             points_per_series: n,
-            ended_frame: None,
         })
     }
 
@@ -505,7 +502,6 @@ impl eframe::App for LabApp {
 
         let time = ctx.input(|i| i.time);
         let pixels_per_point = ctx.pixels_per_point();
-        let frame_nr = ctx.cumulative_frame_nr();
 
         // -- Sidebar + per-frame SSoT edits (x-linked pan). ------------------
         {
@@ -635,7 +631,6 @@ impl eframe::App for LabApp {
                                     LabCallback {
                                         panel_idx,
                                         panel_rect_px,
-                                        frame_nr,
                                     },
                                 ));
                         }

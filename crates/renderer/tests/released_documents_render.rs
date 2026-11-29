@@ -16,8 +16,8 @@ use harness::{SCALES, gpu as device};
 use renderer::config::Config;
 use renderer::{
     BOX_PLOT_RECORD, BoxPlotChart, CategoricalChart, Chart, ColumnSource, ExportOptions,
-    ExportSource, RadarChart, RadialChart, RadialRenderer, RaggedSource, RecordSource, Renderer,
-    SeriesConfig, SeriesUpload, UploadValues,
+    ExportSource, RadarChart, RadialChart, RaggedSource, RecordSource, Renderer, SeriesConfig,
+    SeriesUpload, UploadValues,
 };
 
 /// The canvas a radial document is exported on; its documents carry no size.
@@ -160,14 +160,22 @@ fn check_radial(file: &str) {
     // written before the strings existed draw them once loaded.
     before.normalize_labels();
     after.normalize_labels();
-    let mut r = RadialRenderer::try_new(device(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut r =
+        harness::RadialHost::with_format(device(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let mut export = |chart: &RadialChart, scale: f32| {
-        let image = r
-            .export_rgba(chart, RADIAL_SIZE, ExportOptions::document(scale))
-            .block_on()
+        // A document the renderer refuses is refused when it is stored
+        // (#512), with the reason an export gave before.
+        let mut radial = r.radial();
+        let image = radial
+            .set_chart(chart.clone())
+            .and_then(|()| {
+                radial
+                    .export_rgba(RADIAL_SIZE, ExportOptions::document(scale))
+                    .block_on()
+            })
             .map(|image| image.rgba)
             .map_err(|e| e.to_string());
-        r.end_frame();
+        r.end_gpu_frame();
         image
     };
     for scale in SCALES {

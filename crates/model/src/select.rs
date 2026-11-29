@@ -56,14 +56,14 @@ pub const SELECTION_STROKE_WIDTH: f32 = 1.5;
 pub const SELECTION_PADDING: f32 = 2.0;
 /// Least half width of the box a stroke is outlined and grabbed with where
 /// an element hits on its parts (see [`segment_grab_half_width`]).
-pub const STROKE_GRAB_HALF_WIDTH: f32 = 3.0;
+pub(crate) const STROKE_GRAB_HALF_WIDTH: f32 = 3.0;
 /// How far, px, a point may stand from an element's own geometry and still
 /// count as on it where [`HitMap::hit_test`] arbitrates (#272): one pixel,
 /// the reach of what is drawn past the geometry it is placed with (an
 /// antialiased edge, a border stroke straddling its box, glyph extents
 /// rounded to whole pixels). Within it two elements tie and the topmost
 /// wins, as before.
-pub const INK_FRINGE: f32 = 1.0;
+pub(crate) const INK_FRINGE: f32 = 1.0;
 
 /// What a selection highlight outlines.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -270,7 +270,7 @@ pub trait SelectionGeometry<C: DragConfig = Config> {
     /// (#272). 0 where the point is on the element's own, unpadded
     /// geometry: inside its bounds, or, for an element that
     /// [`Selectable::outlines_parts`], on one of its parts
-    /// ([`part_ink_distance`]); otherwise the distance its selection
+    /// (`part_ink_distance`); otherwise the distance its selection
     /// padding bridges to the nearest of them. [`HitMap::hit_test`]
     /// arbitrates with it, so a click goes to the element the pointer is
     /// visually on.
@@ -293,7 +293,7 @@ fn part_extent(part: &DrawnPart) -> RectF {
 /// the hit test, the renderer's highlight and a host's outline. A text block
 /// or rectangle is its box grown by [`SELECTION_PADDING`]; a stroke is the
 /// box [`segment_grab_half_width`] either side of its line and the padding
-/// beyond its ends; a triangle is its [`padded_triangle`].
+/// beyond its ends; a triangle is its `padded_triangle`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PartOutline {
     Quad([[f32; 2]; 4]),
@@ -333,7 +333,7 @@ impl PartOutline {
 
 /// Whether `(x, y)` is inside the closed polygon `c` by the non-zero
 /// winding rule, or on one of its edges.
-pub fn polygon_contains(c: &[[f32; 2]], x: f32, y: f32) -> bool {
+pub(crate) fn polygon_contains(c: &[[f32; 2]], x: f32, y: f32) -> bool {
     let mut winding = 0i32;
     for i in 0..c.len() {
         let (a, b) = (c[i], c[(i + 1) % c.len()]);
@@ -417,7 +417,7 @@ fn part_contains(part: &DrawnPart, x: f32, y: f32) -> bool {
 /// padding (#272): 0 inside a text block, a rectangle, a triangle or a
 /// polygon, or on a stroke (within half its width of its line); otherwise
 /// the distance to it. A path is read as its extent, as its outline is.
-pub fn part_ink_distance(part: &DrawnPart, x: f32, y: f32) -> f32 {
+pub(crate) fn part_ink_distance(part: &DrawnPart, x: f32, y: f32) -> f32 {
     match part {
         &DrawnPart::Text(r) | &DrawnPart::Rect(r) => rect_distance(&r, x, y),
         DrawnPart::Path { .. } => rect_distance(&part.extent(), x, y),
@@ -466,7 +466,7 @@ fn polygon_ink_distance(c: &[[f32; 2]], width: f32, x: f32, y: f32) -> f32 {
 
 /// Half the width of the box a stroke `width` across is outlined and
 /// grabbed with: half the stroke plus [`SELECTION_PADDING`], at least
-/// [`STROKE_GRAB_HALF_WIDTH`].
+/// `STROKE_GRAB_HALF_WIDTH`.
 pub fn segment_grab_half_width(width: f32) -> f32 {
     (width * 0.5 + SELECTION_PADDING).max(STROKE_GRAB_HALF_WIDTH)
 }
@@ -477,7 +477,7 @@ pub fn segment_grab_half_width(width: f32) -> f32 {
 /// the stroke and its antialiasing are inside the grab region. A degenerate
 /// polygon (no area, a zero-length edge, a reflex spike too sharp to miter)
 /// is returned as it is.
-pub fn padded_polygon(points: &[[f32; 2]], pad: f32) -> Vec<[f32; 2]> {
+pub(crate) fn padded_polygon(points: &[[f32; 2]], pad: f32) -> Vec<[f32; 2]> {
     let n = points.len();
     if n < 3 {
         return points.to_vec();
@@ -520,7 +520,7 @@ pub fn padded_polygon(points: &[[f32; 2]], pad: f32) -> Vec<[f32; 2]> {
 /// The triangle `t` with every edge moved [`SELECTION_PADDING`] px outward:
 /// the outline of a triangle part. A degenerate triangle is returned as it
 /// is.
-pub fn padded_triangle(t: [[f32; 2]; 3]) -> [[f32; 2]; 3] {
+pub(crate) fn padded_triangle(t: [[f32; 2]; 3]) -> [[f32; 2]; 3] {
     let cx = (t[0][0] + t[1][0] + t[2][0]) / 3.0;
     let cy = (t[0][1] + t[1][1] + t[2][1]) / 3.0;
     // The unit normal of the edge `a`..`b` that points away from the centroid.

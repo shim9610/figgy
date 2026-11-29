@@ -6,7 +6,7 @@
 //! address ([`LayerRef`]), the annotation container ([`AnnotationLayer`]),
 //! the overlay layer ([`OverlayLayer`]) and the subplot ([`Subplot`], whose
 //! axis links name a chart by [`CellRef`]). Expansion into internal panels
-//! lives in [`crate::expand`], hit-map routing in
+//! lives in `crate::expand`, hit-map routing in
 //! [`crate::select::HitMap::for_active_layer`], and the annotation item kinds
 //! in [`crate::annotation`]. Every chart family carries the same
 //! `active_layer` / `annotations` pair so one selection API covers all of them.
@@ -240,7 +240,9 @@ pub enum CellRef {
 pub struct Subplot {
     /// The subplot's chart. Its own `subplots` must be empty (one level of
     /// nesting), its `annotations` default (the document has one annotation
-    /// layer) and its `active_layer` is ignored.
+    /// layer) and its `active_layer` is ignored. Written without the
+    /// document's `version` (#499).
+    #[cfg_attr(feature = "serde", serde(with = "crate::config::version::nested"))]
     pub config: crate::config::Config,
     /// Ids of the series this subplot draws, including the ones its own
     /// overlays scale. Each id may belong to at most one subplot and to no

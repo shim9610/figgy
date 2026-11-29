@@ -14,21 +14,19 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{col, pixel_at_polar as pixel, renderer_bgra as renderer, save};
-use test_gpu::shared_device;
-
-use renderer::data::Column;
 use renderer::data_config::{
     DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, GridLayout,
     LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
-use renderer::view3d::{SurfaceStyle, SurfaceWireframe, View3d};
 use renderer::{
     Chart, Color, ColorMap, Config, DataRenderType, DataSelectionsConfig, PickedDataRef,
     RasterImage, Renderer, RendererDevice, SeriesConfig, TriangleSource, VectorSeries,
 };
+use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
+use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
+use test_gpu::shared_device;
 
 const WIDTH: u32 = 520;
 const HEIGHT: u32 = 440;
@@ -154,24 +152,32 @@ fn the_id_pick_answers_the_sample_under_the_cursor() {
     upload_grid(&mut r, 21, 17, ridge);
     let config = chart_3d();
     let series = vec![surface_series(21, Shading::Interpolated, None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
         let pick = |r: &mut Renderer, at: [f64; 3]| {
             let p = displayed.project_3d(at).unwrap();
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [p[0] as f32, p[1] as f32],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [p[0] as f32, p[1] as f32],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (WIDTH as f32 * scale) as u32,
                     height: (HEIGHT as f32 * scale) as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+                scale,
+                0.0,
+            );
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let cell = |picked| match picked {
             Some(renderer::PickedData::MatrixCell {
@@ -197,18 +203,25 @@ fn the_id_pick_answers_the_sample_under_the_cursor() {
         // Above the box: nothing.
         let above = displayed.project_3d([0.5, 0.5, 1.0]).unwrap();
         let p = [above[0], above[1] - 60.0 * f64::from(scale)];
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [p[0] as f32, p[1] as f32],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [p[0] as f32, p[1] as f32],
+            Rect {
                 x: 0,
                 y: 0,
                 width: (WIDTH as f32 * scale) as u32,
                 height: (HEIGHT as f32 * scale) as u32,
             },
-            display_scale: scale,
-            max_distance_px: 0.0,
-        };
-        let miss = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+            scale,
+            0.0,
+        );
+        let miss = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         assert_eq!(miss, None, "{scale}x");
     }
 }
@@ -259,14 +272,13 @@ fn the_picked_sample_patch_is_highlighted() {
 fn contour_config(levels: Vec<f64>) -> renderer::data_config::ContourConfig {
     renderer::data_config::ContourConfig {
         levels,
-        line: renderer::DataLineStyleConfig {
-            line_style: renderer::line::LineStylePreset::Solid,
-            line_color: Color::new(1.0, 0.0, 0.0, 1.0),
-            line_width: 2.5,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        },
+        line: renderer::DataLineStyleConfig::new()
+            .with_line_style(renderer::line::LineStylePreset::Solid)
+            .with_line_color(Color::new(1.0, 0.0, 0.0, 1.0))
+            .with_line_width(2.5)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(renderer::data_config::LineInterpolation::Linear),
         per_level_color: None,
         labels: None,
     }
@@ -316,21 +328,30 @@ fn contours_draw_and_pick_on_the_floor() {
         "no stroke at the centre: {c:?}"
     );
 
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let on = config.project_3d([0.5 + radius, 0.4, 0.0]).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [on[0] as f32, on[1] as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [on[0] as f32, on[1] as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
-    match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+        1.0,
+        0.0,
+    );
+    match test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap()
+    {
         Some(renderer::PickedData::ContourLevel {
             series_id,
             level_index,
@@ -465,10 +486,15 @@ fn a_translucent_surface_shows_its_floor_contours() {
 fn paint_screen(r: &mut Renderer, config: &Config, series: &[SeriesConfig]) -> RasterImage {
     let chart = Chart::new(config.clone());
     let rect = config.chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|cfg| r.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            r.create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     let drawn: Vec<_> = series
         .iter()
@@ -737,7 +763,7 @@ fn the_z_fit_spans_the_heights() {
     let mut chart = Chart::new(chart_3d());
     let series = [surface_series(11, Shading::Interpolated, None)];
     chart
-        .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     let z = &chart.config().right_y;
     let lo = (0..11)
@@ -852,27 +878,25 @@ fn helix_point(n: usize, i: usize) -> [f64; 3] {
 }
 
 fn red_points(size: f32) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: RED,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: size,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(RED)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(size)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn red_line(width: f32, line_style: LineStylePreset) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style,
-        line_color: RED,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(line_style)
+        .with_line_color(RED)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn point_series(id: &str, x: &str, y: &str, z: &str, render_type: DataRenderType) -> SeriesConfig {
@@ -1033,24 +1057,32 @@ fn the_id_pick_answers_markers_and_segment_ends() {
             }),
         ),
     ];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
         let pick = |r: &mut Renderer, at: [f64; 3], offset: [f64; 2]| {
             let p = displayed.project_3d(at).unwrap();
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [(p[0] + offset[0]) as f32, (p[1] + offset[1]) as f32],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [(p[0] + offset[0]) as f32, (p[1] + offset[1]) as f32],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (WIDTH as f32 * scale) as u32,
                     height: (HEIGHT as f32 * scale) as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+                scale,
+                0.0,
+            );
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let point = |picked: Option<renderer::PickedData>| match picked {
             Some(renderer::PickedData::Point {
@@ -1291,20 +1323,28 @@ fn a_million_row_trajectory_draws_and_picks() {
         "the last row draws: {:?} at {p:?}",
         pixel(&img, (p[0], p[1]))
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [p[0] as f32, p[1] as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [p[0] as f32, p[1] as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
-    let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        1.0,
+        0.0,
+    );
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     // The nearest mark under the cursor answers: a row whose marker covers
     // the last row's pixel and lies no deeper than it (the end of the helix
     // is where its strands cross on screen).
@@ -1353,12 +1393,12 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
     let id = r
         .register_chart(config.clone(), vec![dots("tz_short")])
         .unwrap();
-    let info = r.series_draw_info(id, "dots").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("dots").unwrap();
     assert_eq!((info.drawn_count, info.truncated), (12, true), "{info:?}");
     let flat_id = r
         .register_chart(flat.clone(), vec![dots("tz_short")])
         .unwrap();
-    let info = r.series_draw_info(flat_id, "dots").unwrap();
+    let info = r.chart(flat_id).unwrap().series_draw_info("dots").unwrap();
     assert_eq!((info.drawn_count, info.truncated), (20, false), "{info:?}");
 
     // `step_selection` stops at the same last row.
@@ -1391,8 +1431,8 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
 
     // Removing the height column removes the series from both charts.
     assert!(r.remove_column("tz_short").unwrap());
-    assert!(r.chart_series(id).unwrap().is_empty());
-    assert!(r.chart_series(flat_id).unwrap().is_empty());
+    assert!(r.chart(id).unwrap().series().is_empty());
+    assert!(r.chart(flat_id).unwrap().series().is_empty());
 
     // A streamed height column is refused with the explicit error.
     r.register_streamed_columns(vec![renderer::StreamColumn {
@@ -1457,7 +1497,7 @@ fn a_3d_point_series_needs_its_height_and_fits_the_z_axis() {
         }),
     )];
     chart
-        .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     let z = &chart.config().right_y;
     assert!(
@@ -1502,17 +1542,16 @@ fn arrows_3d(
                 v: "vv".into(),
                 w: Some("vw".into()),
             },
-            style: renderer::data_config::VectorStyle {
-                color: RED,
-                width_px: 2.0,
-                scale,
-                pivot,
-                head_length_px: 10.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: renderer::data_config::VectorStyle::new()
+                .with_color(RED)
+                .with_width_px(2.0)
+                .with_scale(scale)
+                .with_pivot(pivot)
+                .with_head_length_px(10.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     )
 }
@@ -1621,24 +1660,32 @@ fn the_id_pick_answers_the_arrow_under_the_cursor() {
             renderer::data_config::VectorPivot::Tail,
         ),
     ];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
         let pick = |r: &mut Renderer, at: [f64; 3], offset: [f64; 2]| {
             let p = displayed.project_3d(at).unwrap();
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [(p[0] + offset[0]) as f32, (p[1] + offset[1]) as f32],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [(p[0] + offset[0]) as f32, (p[1] + offset[1]) as f32],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (WIDTH as f32 * scale) as u32,
                     height: (HEIGHT as f32 * scale) as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+                scale,
+                0.0,
+            );
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let row = |picked: Option<renderer::PickedData>| match picked {
             Some(renderer::PickedData::Point {
@@ -1765,18 +1812,25 @@ fn pick_at(
     at: [f64; 2],
     scale: f32,
 ) -> Option<renderer::PickedData> {
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at[0] as f32, at[1] as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at[0] as f32, at[1] as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    };
-    test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+        scale,
+        0.0,
+    );
+    test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap()
 }
 
 /// All three pivots put their point of the arrow on the anchor: `Tail`
@@ -2059,9 +2113,10 @@ fn a_million_arrows_draw_pick_and_step() {
         "the first row draws"
     );
 
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
-    let info = r.series_draw_info(id, "arrows").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("arrows").unwrap();
     assert_eq!(
         (info.drawn_count, info.truncated),
         (n as u64, false),
@@ -2125,12 +2180,16 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
     let id = r
         .register_chart(config.clone(), vec![with_w("vw_short")])
         .unwrap();
-    let info = r.series_draw_info(id, "arrows").unwrap();
+    let info = r.chart(id).unwrap().series_draw_info("arrows").unwrap();
     assert_eq!((info.drawn_count, info.truncated), (12, true), "{info:?}");
     let flat_id = r
         .register_chart(flat.clone(), vec![with_w("vw_short")])
         .unwrap();
-    let info = r.series_draw_info(flat_id, "arrows").unwrap();
+    let info = r
+        .chart(flat_id)
+        .unwrap()
+        .series_draw_info("arrows")
+        .unwrap();
     assert_eq!((info.drawn_count, info.truncated), (20, false), "{info:?}");
 
     let series = [with_w("vw_short")];
@@ -2162,8 +2221,8 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
 
     // Removing w removes the series from both charts.
     assert!(r.remove_column("vw_short").unwrap());
-    assert!(r.chart_series(id).unwrap().is_empty());
-    assert!(r.chart_series(flat_id).unwrap().is_empty());
+    assert!(r.chart(id).unwrap().series().is_empty());
+    assert!(r.chart(flat_id).unwrap().series().is_empty());
 
     // An unregistered w: refused on the 3D chart, kept unused on the flat.
     let err = r
@@ -2215,7 +2274,7 @@ fn the_z_fit_spans_the_arrow_tips() {
         let mut chart = Chart::new(chart_3d());
         let series = [arrows_3d(scale.clone(), VectorPivot::Tail)];
         chart
-            .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+            .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
             .unwrap();
         let z = &chart.config().right_y;
         assert!(
@@ -2261,13 +2320,8 @@ fn upload_mesh(r: &mut Renderer, n: usize, f: impl Fn(f64, f64) -> f64) {
     r.upsert_column("mx", &col(xs)).unwrap();
     r.upsert_column("my", &col(ys)).unwrap();
     r.upsert_column("mz", &col(zs)).unwrap();
-    r.upsert_triangles(
-        "mtri",
-        &TriangleSource {
-            indices: &Column { data: tris },
-        },
-    )
-    .unwrap();
+    r.upsert_triangles("mtri", &TriangleSource { indices: &tris })
+        .unwrap();
 }
 
 /// The lower triangle `(a, b, d)` of cell `(i, j)` of an `n × n` lattice.
@@ -2328,17 +2382,17 @@ fn mesh_surface_series(
 }
 
 fn pick_request(p: [f64; 2], scale: f32) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [p[0] as f32, p[1] as f32],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [p[0] as f32, p[1] as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    }
+        scale,
+        0.0,
+    )
 }
 
 /// A triangle mesh on a 3D chart draws as a surface over its triangles,
@@ -2382,14 +2436,17 @@ fn the_id_pick_answers_the_triangle_under_the_cursor() {
     upload_mesh(&mut r, MESH_N, ridge);
     let config = chart_3d();
     let series = vec![mesh_surface_series(None, true, None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     for scale in [1.0f32, 2.0] {
         let displayed = config.scaled(scale);
         let pick = |r: &mut Renderer, at: [f64; 3]| {
             let p = displayed.project_3d(at).unwrap();
             test_gpu::block_on(
-                r.pick_chart_data(id, pick_request([p[0], p[1]], scale))
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(pick_request([p[0], p[1]], scale))
                     .unwrap()
                     .resolve(),
             )
@@ -2436,7 +2493,9 @@ fn the_id_pick_answers_the_triangle_under_the_cursor() {
         let above = displayed.project_3d([0.5, 0.5, 1.0]).unwrap();
         let p = [above[0], above[1] - 60.0 * f64::from(scale)];
         let miss = test_gpu::block_on(
-            r.pick_chart_data(id, pick_request(p, scale))
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(pick_request(p, scale))
                 .unwrap()
                 .resolve(),
         )
@@ -2527,11 +2586,14 @@ fn mesh_contours_draw_and_pick_on_the_floor() {
         "no stroke at the centre: {c:?}"
     );
 
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let on = config.project_3d([0.5 + radius, 0.4, 0.0]).unwrap();
     match test_gpu::block_on(
-        r.pick_chart_data(id, pick_request([on[0], on[1]], 1.0))
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request([on[0], on[1]], 1.0))
             .unwrap()
             .resolve(),
     )
@@ -2664,7 +2726,7 @@ fn the_z_fit_spans_the_mesh_heights() {
     let mut chart = Chart::new(chart_3d());
     let series = [mesh_surface_series(None, true, None)];
     chart
-        .auto_fit_view_3d_z(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     let z = &chart.config().right_y;
     let at = |k: usize| k as f64 / (MESH_N - 1) as f64;

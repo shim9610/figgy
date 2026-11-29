@@ -1,5 +1,8 @@
 //! Shared native/WebGPU check of interaction state in actual decoded PNGs.
-use renderer::{Color, RasterImage, RendererDevice, radial::*};
+use renderer::{
+    Color, RadialChart, RadialKind, RadialLabels, RadialSlice, RadialStyle, RadialTarget,
+    RasterImage, Renderer, RendererDevice,
+};
 
 fn decoded(image: &RasterImage) -> Vec<u8> {
     let bytes = renderer::encode_png(image).unwrap();
@@ -21,7 +24,7 @@ fn red_top(rgba: &[u8], width: u32) -> usize {
 }
 
 pub async fn check(gpu: RendererDevice) {
-    let mut r = RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
     let mut chart = RadialChart {
         kind: RadialKind::Donut { inner_radius: 0.45 },
         labels: RadialLabels::Inside,
@@ -40,27 +43,30 @@ pub async fn check(gpu: RendererDevice) {
         ..Default::default()
     };
     chart.format_labels();
+    let id = r.register_radial_chart_async(chart.clone()).await.unwrap();
     for scale in [1., 2.] {
         chart.interaction = Default::default();
-        let rest = r
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let rest = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         let rest_png = decoded(&rest);
-        r.end_frame();
+        r.end_gpu_frame();
         chart.interaction.hovered = Some(RadialTarget::main(0));
         chart.interaction.hover_progress = 0.5;
-        let partial = r
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let partial = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         let partial_png = decoded(&partial);
         assert_ne!(rest_png, partial_png, "PNG lost partial hover");
-        r.end_frame();
+        r.end_gpu_frame();
         chart.interaction.hover_progress = 1.;
-        let hover_frame = r.prepare(&chart, (400, 320), scale).unwrap();
-        let hover = r
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let hover_frame = radial(&mut r, id, &chart)
+            .prepare((400, 320), scale)
+            .unwrap();
+        let hover = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         let hover_png = decoded(&hover);
@@ -70,15 +76,17 @@ pub async fn check(gpu: RendererDevice) {
                 > red_top(&hover_png, hover.width) + (5. * scale) as usize,
             "export did not preserve the actual raised geometry"
         );
-        r.end_frame();
+        r.end_gpu_frame();
         // Click selection survives pointer leave and must export the same lift
         // as a completed hover, without needing an active hovered target.
         chart.interaction.selected = chart.interaction.hovered.take();
         chart.interaction.hover_progress = 0.;
-        let selected_frame = r.prepare(&chart, (400, 320), scale).unwrap();
+        let selected_frame = radial(&mut r, id, &chart)
+            .prepare((400, 320), scale)
+            .unwrap();
         assert!(selected_frame.shares_annotations_with(&hover_frame));
-        let selected = r
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let selected = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         assert_eq!(
@@ -99,17 +107,31 @@ pub async fn check(gpu: RendererDevice) {
         }
         drop(hover_frame);
         drop(selected_frame);
-        r.end_frame();
+        r.end_gpu_frame();
         chart.interaction.selected = None;
         assert_eq!(
             decoded(
-                &r.export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+                &radial(&mut r, id, &chart)
+                    .export_rgba((400, 320), renderer::ExportOptions::document(scale))
                     .await
                     .unwrap()
             ),
             rest_png,
             "export retained a cleared selection"
         );
-        r.end_frame();
+        r.end_gpu_frame();
     }
+}
+
+/// The radial chart's calls, on `chart` stored as its document first
+/// (#512): the check edits its own copy of the document and stores each
+/// edit before it draws.
+fn radial<'r>(
+    r: &'r mut renderer::Renderer,
+    id: renderer::RadialChartId,
+    chart: &renderer::RadialChart,
+) -> renderer::RadialChartMut<'r> {
+    let mut radial = r.radial_chart(id).unwrap();
+    radial.set_chart(chart.clone()).unwrap();
+    radial
 }

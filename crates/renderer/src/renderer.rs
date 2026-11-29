@@ -35,16 +35,17 @@ pub use series::*;
 mod window;
 pub use window::*;
 mod composite;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) use composite::DataPieces;
 pub(crate) use composite::DataSteps;
+#[cfg(feature = "test-internals")]
 pub use composite::draw_chart_panel_columnar;
 mod frame;
 pub(crate) use frame::series_panel_index;
 pub use frame::*;
 mod prepare;
 pub use prepare::energy_levels::energy_level_records;
-pub(crate) use prepare::energy_levels::{emit_dataless, feynman_error};
+pub(crate) use prepare::energy_levels::{emit_dataless, emit_feynman, feynman_error};
 pub(crate) use prepare::value_label::draws_value_labels;
 use prepare::*;
 mod preparation;
@@ -58,8 +59,14 @@ mod monotonic;
 pub(crate) use monotonic::MonotonicPickRows;
 use monotonic::{Lender, Placement, lend_none};
 pub use monotonic::{MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed};
+mod chart_handle;
+pub use chart_handle::{ChartMut, ChartRef, DisplayHold};
 mod monotonic_chart;
-pub use monotonic_chart::{MonotonicChart, MonotonicChartDrawItem, MonotonicChartId};
+pub use monotonic_chart::{
+    MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef,
+};
+mod radial_chart;
+pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
 mod selection_prepare;
 mod surface_pick;
 
@@ -101,8 +108,8 @@ use crate::gpu_memory::{
     ResidentAdmissionStatus, TrackedBuffer, TrackedTexture,
 };
 use crate::init::{
-    InitEvent, finished, observe_result, observe_result_async, observe_value, observe_value_async,
-    started,
+    InitEvent, PickingOptions, PrewarmOptions, finished, observe_result, observe_result_async,
+    observe_value, observe_value_async, started,
 };
 use crate::layout::Rect;
 use crate::line::LineStylePreset;
@@ -207,8 +214,21 @@ pub struct ReadinessStatus {
     pub renderer_dropped: bool,
 }
 
+/// What [`Renderer::service_gpu_completions`] found (#497): whether
+/// submitted GPU work was still in flight when it polled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GpuCompletions {
+    /// No submission was in flight: every completion callback has run.
+    Idle,
+    /// Submissions were still in flight; their callbacks run on a later
+    /// poll.
+    Pending,
+}
+
 /// Why a [`PipelineReadiness`] wait did not end ready (#315).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReadinessError {
     /// A compile the wait covers ended other than compiled.
     Failed(PipelineFailure),
@@ -230,6 +250,7 @@ impl std::error::Error for ReadinessError {}
 
 /// Counts of background compiles, by how they stand (#299).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PipelineCounts {
     /// Pipelines scheduled.
     pub total: usize,
@@ -244,6 +265,7 @@ pub struct PipelineCounts {
 
 /// How a background compile failed (#299).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PipelineFailureKind {
     /// The browser rejected it with a `GPUPipelineError` of reason
     /// `"validation"`.
@@ -279,8 +301,9 @@ impl std::fmt::Display for PipelineFailure {
 
 impl std::error::Error for PipelineFailure {}
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RendererVisualStamp {
+pub(crate) struct RendererVisualStamp {
     revision: RenderRevision,
     font_generation: u64,
 }
@@ -481,7 +504,7 @@ pub struct Renderer {
     arc_pipelines: Option<data_render::line_arc::ArcScanPipelines>,
     /// The background compiles of this renderer's render pipelines in the
     /// browser (#299): a renderer built by
-    /// `for_window_with_shader_set_async_observed` has one; any other
+    /// `for_window` with `FirstFrame::Immediately` has one; any other
     /// renderer creates each
     /// pipeline when it first draws it, as before.
     #[cfg(target_arch = "wasm32")]
@@ -533,6 +556,12 @@ pub struct Renderer {
     /// another thread, and `WindowedRenderer` owns its tracked MSAA target
     /// outside this struct. Credits return after submission completion.
     gpu_ledger: Arc<GpuLedger>,
+    /// The radial chart's pipelines for the target format (#512), created
+    /// with the first radial chart and again after a format change.
+    radial_pipelines: Option<crate::radial::RadialPipelines>,
+    /// The registered radial charts' caches (#512), by issued id: one per
+    /// chart, so several radial charts keep their own.
+    radial_charts: HashMap<ChartId, radial_chart::RadialEntry>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
     /// `None` keeps native callers in explicit-control mode. This is separate
@@ -540,6 +569,9 @@ pub struct Renderer {
     /// this cap decides whether one complete chart-column closure belongs in
     /// the resident representation.
     auto_resident_working_set_limit: Option<u64>,
+
+    /// The frame a [`FrameGuard`] holds open, if any (#494).
+    frame: FrameState,
 }
 
 /// In the browser a dropped renderer cannot wait for its submitted work, so
@@ -550,6 +582,14 @@ pub struct Renderer {
 #[cfg(target_arch = "wasm32")]
 impl Drop for Renderer {
     fn drop(&mut self) {
+        // A frame this renderer held open (a forgotten guard) no longer holds
+        // the bundle's retirement once the renderer is gone (#512).
+        if self.frame.open {
+            self.gpu_ledger.close_frame();
+        }
+        // The radial charts' bundle handles go first, so the release below
+        // sees whether this renderer is the device's last holder (#322).
+        self.radial_charts.clear();
         release_after_submitted_work(&self.health, &self.device, &self.queue);
     }
 }
@@ -589,9 +629,11 @@ impl Renderer {
     //      — pure recording, repeatable, no lock required. Returns
     //      `FiggyError::StalePreparedFrame` if an invalidating `&mut` call
     //      interleaved; recover by re-preparing next frame.
-    //   4. After submitting every panel command buffer, call
-    //      `renderer.end_gpu_frame()` once. Never call it per-panel during the
-    //      prepare sweep: later panels can still own unsubmitted work.
+    //   4. Prepare the panels through one `renderer.begin_frame()` guard and
+    //      drop it after submitting every panel command buffer (or call
+    //      `end_gpu_frame()` once). Never end the frame per panel during the
+    //      prepare sweep: later panels can still own unsubmitted work. A
+    //      prepare outside any frame retires what earlier frames left (#494).
     //
     // No `Mutex` is needed for the paint callback: `Renderer` is Send + Sync
     // and `paint_prepared` never mutates. Hosts that own the renderer
@@ -611,7 +653,7 @@ impl Renderer {
     // fn prepare(&self, _dev, _queue, _enc, res: &mut CallbackResources) -> Vec<CommandBuffer> {
     //     let s = res.get_mut::<FiggyState>().unwrap();
     //     if s.chart.consume_raster_dirty() {
-    //         s.renderer.refresh_axis(&mut s.view, &s.chart, rect).unwrap();
+    //         s.renderer.refresh_axis(&mut s.view, &s.chart, rect, crate::AxisRefresh::new()).unwrap();
     //     }
     //     let items = build_items(&s.view, &s.chart, &s.series);
     //     s.prepared = s.renderer.prepare(&items).ok(); // token into a state field

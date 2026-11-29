@@ -33,14 +33,17 @@ pub(crate) const TRI_MESH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
 );
 /// The full assembly of [`TRI_MESH_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const TRI_MESH_SHADER: crate::shader_assembly::Assembled = TRI_MESH_SHADER_BY_SET.full;
 
 /// Vertices per triangle instance.
 pub const TRI_MESH_VERTICES: u32 = 3;
 
 /// The grid table entry of a mesh's value column (`MESH_VALUES`).
+#[cfg(any(test, feature = "test-internals"))]
 pub const MESH_TABLE_VALUES: usize = 0;
 /// The grid table entry of a mesh's triangle index column (`MESH_INDICES`).
+#[cfg(any(test, feature = "test-internals"))]
 pub const MESH_TABLE_INDICES: usize = 1;
 
 /// Which triangle mesh pipeline.

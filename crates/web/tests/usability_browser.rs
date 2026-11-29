@@ -179,48 +179,94 @@ fn ids(chart: &FiggyChart) -> Vec<String> {
         .collect()
 }
 
-/// An annotation is found and selected by its id, which stays with it when
-/// an earlier item is removed and its index shifts. A missing, empty or
-/// shared id is refused, leaving the selection as it was.
+/// Every annotation call takes the annotation's id (#499), which stays with
+/// it when an earlier item is removed and its index shifts. An item added
+/// without an id takes the first free `"annotation-<n>"`; an unknown, empty
+/// or shared id is refused, leaving the document and the selection as they
+/// were.
 #[wasm_bindgen_test(async)]
-async fn an_annotation_is_selected_by_its_stable_id() {
+async fn an_annotation_is_addressed_by_its_stable_id() {
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    for id in ["peak", "", "note"] {
-        chart.add_annotation(&annotation(id)).unwrap();
-    }
-    assert_eq!(ids(&chart), ["peak", "", "note"]);
-    assert_eq!(chart.annotation_index("note").unwrap(), Some(2));
-    assert_eq!(chart.annotation_index("missing").unwrap(), None);
-    assert!(
-        chart.annotation_index("").is_err(),
-        "an empty id is refused"
-    );
+    let added: Vec<String> = ["peak", "", "note"]
+        .into_iter()
+        .map(|id| {
+            chart
+                .add_annotation(support::js_text(&annotation(id)))
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(added, ["peak", "annotation-1", "note"]);
+    assert_eq!(ids(&chart), ["peak", "annotation-1", "note"]);
 
-    chart.select_annotation_by_id("note").unwrap();
-    assert_eq!(chart.selected_annotation(), Some(2));
+    chart.select_annotation(Some("note".into())).unwrap();
+    assert_eq!(
+        chart.selected_annotation().unwrap().as_deref(),
+        Some("note")
+    );
 
     // Removing an earlier item shifts the index; the id still finds it and
     // the selection follows.
-    chart.remove_annotation(0).unwrap();
-    assert_eq!(ids(&chart), ["", "note"]);
-    assert_eq!(chart.annotation_index("note").unwrap(), Some(1));
-    assert_eq!(chart.selected_annotation(), Some(1));
+    chart.remove_annotation("peak").unwrap();
+    assert_eq!(ids(&chart), ["annotation-1", "note"]);
+    assert_eq!(
+        chart.selected_annotation().unwrap().as_deref(),
+        Some("note")
+    );
+
+    // A replacement without an id keeps the one it replaces; a replacement
+    // that takes another item's id is refused.
+    chart
+        .set_annotation("annotation-1", support::js_text(&annotation("")))
+        .unwrap();
+    assert_eq!(ids(&chart), ["annotation-1", "note"]);
+    let code = |error: JsValue| support::code(&error);
+    assert_eq!(
+        chart
+            .set_annotation("annotation-1", support::js_text(&annotation("note")))
+            .map_err(code),
+        Err(Some("duplicate_id".into()))
+    );
+    assert_eq!(
+        chart
+            .add_annotation(support::js_text(&annotation("note")))
+            .map_err(code),
+        Err(Some("duplicate_id".into()))
+    );
 
     // Refusals leave the selection unchanged.
-    assert!(chart.select_annotation_by_id("missing").is_err());
-    assert!(chart.select_annotation_by_id("").is_err());
-    chart.add_annotation(&annotation("note")).unwrap();
-    assert!(
-        chart.annotation_index("note").is_err(),
-        "an id two items share is ambiguous"
+    for id in ["missing", ""] {
+        assert!(chart.select_annotation(Some(id.into())).is_err(), "{id:?}");
+        assert!(chart.remove_annotation(id).is_err(), "{id:?}");
+        assert!(chart.drag_annotation(id, 1.0, 1.0, None).is_err(), "{id:?}");
+    }
+    assert_eq!(
+        chart
+            .select_annotation(Some("missing".into()))
+            .map_err(code),
+        Err(Some("not_found".into()))
     );
-    assert!(chart.select_annotation_by_id("note").is_err());
-    assert_eq!(chart.selected_annotation(), Some(1));
+    assert_eq!(
+        chart.selected_annotation().unwrap().as_deref(),
+        Some("note")
+    );
+
+    // A document can still hold a shared id; the id calls refuse it as
+    // ambiguous instead of guessing.
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    config.annotations.items[0].id = "note".into();
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    assert_eq!(
+        chart.select_annotation(Some("note".into())).map_err(code),
+        Err(Some("duplicate_id".into()))
+    );
 
     // The ids survive a serialization round trip of the config.
-    let config = chart.get_config().unwrap();
-    chart.set_config(&config).unwrap();
-    assert_eq!(ids(&chart), ["", "note", "note"]);
+    let config = chart.get_config_json().unwrap();
+    chart.set_config_json(&config).unwrap();
+    assert_eq!(ids(&chart), ["note", "note"]);
 }
 
 /// `FiggyBoundedChart` opens only the radial family; each family that moved
@@ -233,11 +279,19 @@ async fn the_bounded_chart_lists_its_families() {
         .collect();
     assert_eq!(families, ["radial"]);
     for (family, setter) in [
-        ("categorical", "set_categorical_document"),
-        ("boxplot", "set_boxplot_document"),
-        ("radar", "set_radar_document"),
+        ("categorical", "setCategoricalDocument"),
+        ("boxplot", "setBoxplotDocument"),
+        ("radar", "setRadarDocument"),
     ] {
-        let error = match FiggyRadialChart::create(canvas(), family, "{}", 320, 240).await {
+        let error = match FiggyRadialChart::create(
+            canvas(),
+            family,
+            support::js_text("{}"),
+            320,
+            240,
+        )
+        .await
+        {
             Ok(_) => panic!("{family} is not a bounded family"),
             Err(error) => error,
         };
@@ -247,4 +301,47 @@ async fn the_bounded_chart_lists_its_families() {
             error_message(&error)
         );
     }
+}
+
+/// A document whose annotations carry no id (one saved before ids, or a
+/// config built without them) gets ids as it is set (#499), so each item
+/// can be selected, dragged and removed; an item that has an id keeps it.
+#[wasm_bindgen_test(async)]
+async fn a_document_without_annotation_ids_stays_editable() {
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    for id in ["", "annotation-1", ""] {
+        config
+            .annotations
+            .items
+            .push(serde_json::from_str(&annotation(id)).unwrap());
+    }
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    assert_eq!(
+        ids(&chart),
+        ["annotation-2", "annotation-1", "annotation-3"]
+    );
+
+    chart
+        .select_annotation(Some("annotation-3".into()))
+        .unwrap();
+    assert_eq!(
+        chart.selected_annotation().unwrap().as_deref(),
+        Some("annotation-3")
+    );
+    // A drag moves a drawn item.
+    chart.frame().unwrap();
+    chart
+        .drag_annotation("annotation-2", 1.0, 1.0, None)
+        .unwrap();
+    chart.remove_annotation("annotation-2").unwrap();
+    assert_eq!(ids(&chart), ["annotation-1", "annotation-3"]);
+
+    // The ids are part of the saved document and read back unchanged.
+    let saved = chart.get_config_json().unwrap();
+    chart.set_config_json(&saved).unwrap();
+    assert_eq!(chart.get_config_json().unwrap(), saved);
 }

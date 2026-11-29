@@ -5,11 +5,11 @@
 #[path = "support/gpu.rs"]
 mod test_gpu;
 
-use renderer::radial::{RadialChart, RadialLabels, RadialRenderer, RadialSlice};
 use renderer::{
     Chart, Color, ExportFormat, ExportOptions, ExportSource, Renderer, RendererDevice, SaveError,
     SeriesConfig,
 };
+use renderer::{FiggyError, RadialChart, RadialLabels, RadialSlice};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let directory = std::env::temp_dir().join(format!("figgy-helpers-{}", std::process::id()));
@@ -27,7 +27,8 @@ fn sine() -> (Vec<f64>, Vec<f64>) {
 // format's file holds what that format's export returns.
 #[test]
 fn a_headless_renderer_saves_each_format() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -69,19 +70,19 @@ fn a_headless_renderer_saves_each_format() {
     assert!(std::fs::read(&named).unwrap().starts_with(b"\x89PNG"));
     assert!(matches!(
         renderer.save_blocking(source(), options, scratch("sine.jpeg")),
-        Err(SaveError::UnknownFormat(_))
+        Err(renderer::FiggyError::UnknownExportFormat { .. })
     ));
     assert!(matches!(
         renderer.save_blocking(source(), options, scratch("missing/dir/sine.png")),
-        Err(SaveError::Write { .. })
+        Err(renderer::FiggyError::WriteFailed { .. })
     ));
 }
 
 #[test]
-fn the_radial_renderer_saves_by_format() {
+fn a_radial_chart_saves_by_format() {
     let (device, queue) = test_gpu::device();
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
-    let mut renderer = RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
     let chart = RadialChart {
         labels: RadialLabels::None,
         slices: vec![
@@ -90,19 +91,19 @@ fn the_radial_renderer_saves_by_format() {
         ],
         ..Default::default()
     };
+    let id = renderer.register_radial_chart(chart).unwrap();
+    let mut renderer = renderer.radial_chart(id).unwrap();
     let options = ExportOptions::document(1.0);
     let path = scratch("pie.png");
-    renderer
-        .save_blocking(&chart, (240, 240), options, &path)
-        .unwrap();
+    renderer.save_blocking((240, 240), options, &path).unwrap();
     assert_eq!(
         std::fs::read(&path).unwrap(),
         renderer
-            .export_bytes_blocking(&chart, (240, 240), options, ExportFormat::Png)
+            .export_bytes_blocking((240, 240), options, ExportFormat::Png)
             .unwrap()
     );
     let svg = renderer
-        .export_bytes_blocking(&chart, (240, 240), options, ExportFormat::Svg)
+        .export_bytes_blocking((240, 240), options, ExportFormat::Svg)
         .unwrap();
     assert!(String::from_utf8(svg).unwrap().contains("<svg"));
 
@@ -110,15 +111,15 @@ fn the_radial_renderer_saves_by_format() {
     // and the refusal of the extension says so.
     let named = scratch("pie.image");
     let refused = renderer
-        .save_blocking(&chart, (240, 240), options, &named)
+        .save_blocking((240, 240), options, &named)
         .unwrap_err();
-    assert!(matches!(refused, SaveError::UnknownFormat(_)));
+    assert!(matches!(refused, FiggyError::UnknownExportFormat { .. }));
     assert!(
         refused.to_string().contains("save_as_blocking"),
         "{refused}"
     );
     renderer
-        .save_as_blocking(&chart, (240, 240), options, &named, ExportFormat::Png)
+        .save_as_blocking((240, 240), options, &named, ExportFormat::Png)
         .unwrap();
     assert_eq!(
         std::fs::read(&named).unwrap(),
@@ -132,7 +133,8 @@ fn the_radial_renderer_saves_by_format() {
 /// A headless renderer with five columns of eleven values: `t` 0..10, `a`
 /// -1..1, `b` 100..200, `u` 20..30 and `z` 5..10.
 fn fit_renderer() -> Renderer {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let column = |from: f64, step: f64| -> Vec<f64> {
         (0..=10).map(|i| from + step * f64::from(i)).collect()
     };
@@ -180,7 +182,7 @@ fn fit_ranges_fits_the_base_chart_and_marks_it_changed() {
     let mut by_layer = Chart::sized(480, 320);
     by_layer
         .auto_fit_layer_union(
-            renderer.pool(),
+            &renderer,
             renderer::LayerRef::Base,
             &series,
             renderer::FIT_RANGES_PADDING,
@@ -385,7 +387,7 @@ fn a_chart_redraws_with_the_fitted_ranges() {
     let id = renderer
         .register_chart_as_given(chart.config().clone(), series.to_vec())
         .unwrap();
-    let stamp = renderer.chart_render_stamp(id).unwrap();
+    let stamp = renderer.chart(id).unwrap().render_stamp();
     let placeholder = renderer
         .export_png_blocking(ExportSource::chart(&chart, &series), options)
         .unwrap();
@@ -410,12 +412,14 @@ fn a_chart_redraws_with_the_fitted_ranges() {
     }
 
     renderer
-        .set_chart_config(id, chart.config().clone())
+        .chart_mut(id)
+        .unwrap()
+        .set_config(chart.config().clone())
         .unwrap();
-    let after = renderer.chart_render_stamp(id).unwrap();
+    let after = renderer.chart(id).unwrap().render_stamp();
     assert!(after.needs_draw_since(Some(&stamp)));
     assert!(after.needs_raster_since(Some(&stamp)));
-    assert_eq!(renderer.chart_config(id).unwrap(), chart.config());
+    assert_eq!(renderer.chart(id).unwrap().config(), chart.config());
 }
 
 // The fit writes ranges only: the fitted document and its series
@@ -485,7 +489,8 @@ fn chart_conveniences_build_the_document() {
 // colour. A document without the key reads it as `None` and writes no key.
 #[test]
 fn the_chart_background_fills_the_chart_area() {
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -553,7 +558,8 @@ fn the_chart_background_is_an_additive_key() {
 #[test]
 fn a_themed_chart_exports_with_its_look() {
     use renderer::theme::{ChartKind, ThemeFamily};
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -1124,7 +1130,8 @@ fn chart_placement_overlay_swatch_and_png_save() {
     );
     assert!(config.validate().is_ok());
 
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -1150,11 +1157,12 @@ fn chart_placement_overlay_swatch_and_png_save() {
     ));
 }
 
-// The radial renderer makes its own device, and a radial chart takes the
-// title `with_title` gives it.
+// A headless renderer makes its own device and draws a radial chart, and
+// a radial chart takes the title `with_title` gives it.
 #[test]
-fn a_headless_radial_renderer_draws_a_titled_chart() {
-    let mut renderer = RadialRenderer::headless_blocking().expect("headless radial renderer");
+fn a_headless_renderer_draws_a_titled_radial_chart() {
+    let mut headless =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let chart = RadialChart {
         labels: RadialLabels::None,
         slices: vec![
@@ -1169,13 +1177,10 @@ fn a_headless_radial_renderer_draws_a_titled_chart() {
         (title.top_margin, title.offset_x, title.offset_y),
         (0.0, 0.0, 0.0)
     );
+    let id = headless.register_radial_chart(chart).unwrap();
+    let mut renderer = headless.radial_chart(id).unwrap();
     let png = renderer
-        .export_bytes_blocking(
-            &chart,
-            (240, 240),
-            ExportOptions::document(1.0),
-            ExportFormat::Png,
-        )
+        .export_bytes_blocking((240, 240), ExportOptions::document(1.0), ExportFormat::Png)
         .unwrap();
     assert!(png.starts_with(b"\x89PNG"));
 }
@@ -1230,7 +1235,8 @@ fn chart_part_builders_write_the_document() {
     assert!(!grid.show_minor_x && !grid.show_minor_y);
     assert!(config.validate().is_ok(), "{:?}", config.validate());
 
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let (x, y) = sine();
     renderer.add_column("x", &x).unwrap();
     renderer.add_column("y", &y).unwrap();
@@ -1254,10 +1260,10 @@ fn chart_part_builders_write_the_document() {
     // that keeps its layout fitted fits the bar's band to the title too
     // (#357), as `fit_layout` would.
     let fixed = || {
-        Chart::new(renderer::Config {
-            layout_state: renderer::LayoutState::Fixed,
-            ..Chart::sized(200, 120).config().clone()
-        })
+        Chart::new(
+            (Chart::sized(200, 120).config().clone())
+                .with_layout_state(renderer::LayoutState::Fixed),
+        )
     };
     let mut barred = fixed();
     barred.config_mut().colorbar = Some(renderer::default::default_colorbar_options());
@@ -1287,10 +1293,9 @@ fn chart_part_builders_write_the_document() {
     // A `Fixed` document, so the subplot is compared as given: a document
     // that keeps its layout fitted fits the cell's bands with its own
     // (#357).
-    let document = Chart::new(renderer::Config {
-        layout_state: renderer::LayoutState::Fixed,
-        ..Chart::sized(960, 320).config().clone()
-    })
+    let document = Chart::new(
+        (Chart::sized(960, 320).config().clone()).with_layout_state(renderer::LayoutState::Fixed),
+    )
     .with_overlay(overlay, &["current"])
     .with_subplot(Subplot::new(cell.clone(), &["b"]).with_link_x(CellRef::Parent));
     let config = document.config();
@@ -1371,7 +1376,8 @@ fn chart_unit_helpers_print_the_axes_in_shown_units() {
     );
 
     // Drawn at 1x and 2x.
-    let mut renderer = Renderer::headless_blocking().expect("headless renderer");
+    let mut renderer =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
     let x: Vec<f64> = (0..64).map(|i| f64::from(i) * 512.0).collect();
     let y: Vec<f64> = (0..64).map(|i| 250.0 + f64::from(i) * 1.5).collect();
     renderer.add_column("counts", &x).unwrap();

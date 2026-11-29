@@ -34,6 +34,16 @@ pub struct MonotonicChart<'r> {
     id: ChartId,
 }
 
+/// The read-only calls of one monotonic chart (#498), from
+/// [`Renderer::monotonic_chart_ref`]: what [`MonotonicChart`] reads, through
+/// a shared borrow. The reads borrow the renderer for `'r`.
+#[derive(Clone, Copy)]
+pub struct MonotonicChartRef<'r> {
+    renderer: &'r Renderer,
+    id: ChartId,
+    state: &'r ChartRenderState,
+}
+
 impl Renderer {
     /// Registers a monotonic chart (#271): `config` and `series`, which may
     /// hold monotonic line series ([`SeriesConfig::monotonic_line`]) and any
@@ -69,61 +79,18 @@ impl Renderer {
         })
     }
 
-    /// Monotonic chart `id`'s document, read only.
-    pub fn monotonic_config(&self, id: MonotonicChartId) -> Result<&Config> {
-        self.chart_config(id.0)
-    }
-
-    /// Monotonic chart `id`'s series, read only.
-    pub fn monotonic_series(&self, id: MonotonicChartId) -> Result<&[SeriesConfig]> {
-        self.chart_series(id.0)
-    }
-
-    /// The series of monotonic chart `id` whose group was never supplied:
-    /// they draw nothing until its first [`MonotonicChart::set_monotonic`].
-    pub fn monotonic_needs_source(&self, id: MonotonicChartId) -> Result<Vec<MonotonicSourceNeed>> {
-        self.needs_source(id.0)
-    }
-
-    /// The kept point of series `series_id` of monotonic chart `id` with
-    /// logical sample index `index`, `(x, y)` in data units, read from its
-    /// envelope; `None` when the envelope does not keep it.
-    pub fn monotonic_kept_point(
-        &self,
-        id: MonotonicChartId,
-        series_id: &str,
-        index: usize,
-    ) -> Result<Option<(f64, f64)>> {
-        self.kept_point_of(id.0, series_id, index)
-    }
-
-    /// Monotonic chart `id`'s selected element ([`Self::chart_selection`]).
-    pub fn monotonic_selection(&self, id: MonotonicChartId) -> Result<Option<HitId>> {
-        self.chart_selection(id.0)
-    }
-
-    /// Monotonic chart `id`'s document as drawn on its display
-    /// ([`Self::chart_display_config`]).
-    pub fn monotonic_display_config(
-        &self,
-        id: MonotonicChartId,
-    ) -> Result<(std::borrow::Cow<'_, Config>, Rect, f32)> {
-        self.chart_display_config(id.0)
-    }
-
-    /// Monotonic chart `id`'s render stamp ([`Self::chart_render_stamp`]).
-    pub fn monotonic_render_stamp(&self, id: MonotonicChartId) -> Result<ChartRenderStamp> {
-        self.chart_render_stamp(id.0)
-    }
-
-    /// What one series of monotonic chart `id` draws
-    /// ([`Self::series_draw_info`]).
-    pub fn monotonic_series_draw_info(
-        &self,
-        id: MonotonicChartId,
-        series_id: &str,
-    ) -> Result<SeriesDrawInfo> {
-        self.series_draw_info(id.0, series_id)
+    /// The read-only calls of monotonic chart `id` (#498): what
+    /// [`MonotonicChart`] reads, through a shared borrow.
+    pub fn monotonic_chart_ref(&self, id: MonotonicChartId) -> Result<MonotonicChartRef<'_>> {
+        let state = self
+            .chart_states
+            .get(&id.0)
+            .ok_or(FiggyError::UnknownChart { id: id.0 })?;
+        Ok(MonotonicChartRef {
+            renderer: self,
+            id: id.0,
+            state,
+        })
     }
 
     /// [`Self::prepare_registered`] for monotonic charts: each item's chart
@@ -132,6 +99,7 @@ impl Renderer {
         &mut self,
         items: &mut [MonotonicChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
+        self.frame_prepare();
         let mut registered = Vec::new();
         let result = registered
             .try_reserve_exact(items.len())
@@ -150,7 +118,68 @@ impl Renderer {
     }
 }
 
+impl<'r> MonotonicChartRef<'r> {
+    /// The chart's handle.
+    pub fn id(&self) -> MonotonicChartId {
+        MonotonicChartId(self.id)
+    }
+
+    /// The document.
+    pub fn config(&self) -> &'r Config {
+        &self.state.config
+    }
+
+    /// The series.
+    pub fn series(&self) -> &'r [SeriesConfig] {
+        self.state.series.as_slice()
+    }
+
+    /// The selected element.
+    pub fn selection(&self) -> Option<HitId> {
+        self.state.selected
+    }
+
+    /// The series whose group was never supplied: they draw nothing until
+    /// its first [`MonotonicChart::set_monotonic`].
+    pub fn needs_source(&self) -> Result<Vec<MonotonicSourceNeed>> {
+        self.renderer.needs_source(self.id)
+    }
+
+    /// The kept point of series `series_id` with logical sample index
+    /// `index`, `(x, y)` in data units, read from its envelope; `None` when
+    /// the envelope does not keep it.
+    pub fn kept_point(&self, series_id: &str, index: usize) -> Result<Option<(f64, f64)>> {
+        self.renderer.kept_point_of(self.id, series_id, index)
+    }
+
+    /// The document as drawn on its display ([`ChartRef::display_config`]).
+    pub fn display_config(&self) -> (std::borrow::Cow<'r, Config>, Rect, f32) {
+        super::chart_handle::display_config_of(self.state)
+    }
+
+    /// The render stamp ([`ChartRef::render_stamp`]).
+    pub fn render_stamp(&self) -> ChartRenderStamp {
+        ChartRenderStamp {
+            renderer_identity: self.renderer.renderer_identity,
+            chart_id: self.id,
+            desired: self.state.revisions.desired,
+            raster: self.state.revisions.raster,
+            annotation: self.state.revisions.annotation,
+        }
+    }
+
+    /// What one series draws ([`ChartRef::series_draw_info`]).
+    pub fn series_draw_info(&self, series_id: &str) -> Result<SeriesDrawInfo> {
+        self.renderer.series_draw_info(self.id, series_id)
+    }
+}
+
 impl MonotonicChart<'_> {
+    /// The selected element.
+    pub fn selection(&self) -> Result<Option<HitId>> {
+        self.renderer.chart_selection(self.id)
+    }
+
     /// The chart's handle.
     pub fn id(&self) -> MonotonicChartId {
         MonotonicChartId(self.id)
@@ -168,7 +197,7 @@ impl MonotonicChart<'_> {
 
     /// Edits the document through a [`MonotonicConfig`]: everything but the
     /// x-to-pixel mapping (#271). The edit applies when it keeps the mapping
-    /// ([`crate::monotonic::same_mapping`]); otherwise it is refused with
+    /// ([`model::internal::monotonic::same_mapping`]); otherwise it is refused with
     /// `RuleKind::MonotonicMappingEdit` and changes nothing.
     pub fn edit_config<R>(
         &mut self,
@@ -185,7 +214,7 @@ impl MonotonicChart<'_> {
         let current = self.renderer.chart_config(self.id)?;
         let mut config = current.clone();
         let value = edit(&mut MonotonicConfig::new(&mut config));
-        if !crate::monotonic::same_mapping(current, &config) {
+        if !model::internal::monotonic::same_mapping(current, &config) {
             return Err(FiggyError::InvalidConfig {
                 field: "config",
                 kind: crate::RuleKind::MonotonicMappingEdit,
@@ -263,58 +292,57 @@ impl MonotonicChart<'_> {
         self.renderer.fit_layout(self.id, monotonic)
     }
 
-    /// Steps the selection ([`Renderer::step_chart_selection`]): a monotonic
+    /// Steps the selection ([`ChartMut::step_selection`]): a monotonic
     /// point over the kept points.
     pub fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool> {
         self.renderer.step_chart_selection(self.id, dx, dy)
     }
 
-    /// Selects a chart element ([`Renderer::set_chart_selection`]).
+    /// Selects a chart element ([`ChartMut::set_selection`]).
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
     }
 
     /// Shows the snap guides of the decoration drag in progress with the
-    /// selection box ([`Renderer::set_chart_snap_guides`], #440). Chrome
+    /// selection box ([`ChartMut::set_snap_guides`], #440). Chrome
     /// only: the x-to-pixel mapping and the document are untouched.
     pub fn set_snap_guides(&mut self, guides: crate::layout::SnapGuides) -> Result<()> {
         self.renderer.set_chart_snap_guides(self.id, guides)
     }
 
-    /// A typed data pick ([`Renderer::pick_chart_data`]): a monotonic
+    /// A typed data pick ([`ChartMut::pick_data`]): a monotonic
     /// series reports the logical sample index of a kept point.
     pub fn pick_data(&mut self, request: GpuPickRequest) -> Result<crate::GpuDataPickTicket> {
         self.renderer.pick_chart_data(self.id, request)
     }
 
-    /// A point pick ([`Renderer::pick_chart`]).
+    /// A point pick ([`ChartMut::pick`]).
     pub fn pick(
         &mut self,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
+    ) -> crate::Result<crate::gpu_pick::GpuPickTicket> {
         self.renderer.pick_chart(self.id, request)
     }
 
-    /// The nearest-datum pick ([`Renderer::pick_chart_nearest`], #381): a
+    /// The nearest-datum pick ([`ChartMut::pick_nearest`], #381): a
     /// monotonic series answers the logical sample index of the kept point
     /// nearest to the cursor, mapped through the envelope its columns were
     /// written from, without the source.
     pub fn pick_nearest(
         &mut self,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::NearestPickTicket, crate::gpu_pick::GpuPickError>
-    {
+    ) -> crate::Result<crate::gpu_pick::NearestPickTicket> {
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
     /// Builds the chart's GPU picker
-    /// ([`Renderer::prepare_gpu_picking_for_chart`]).
-    pub fn prepare_picking(&mut self) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+    /// ([`ChartMut::prepare_picking`]).
+    pub fn prepare_picking(&mut self) -> crate::Result<()> {
         self.renderer.prepare_gpu_picking_for_chart(self.id)
     }
 
     /// Removes the chart, its envelopes and their columns
-    /// ([`Renderer::remove_chart`]).
+    /// ([`ChartMut::remove`]).
     pub fn remove(self) -> Result<()> {
         self.renderer.remove_chart(self.id)
     }

@@ -2,6 +2,55 @@
 
 use super::*;
 
+/// Whether a [`FrameGuard`] holds a frame open, and how many of its
+/// prepares found retired resources waiting
+/// ([`Renderer::frame_held_prepares`]).
+#[derive(Debug, Default, Clone, Copy)]
+pub(in crate::renderer) struct FrameState {
+    pub(in crate::renderer) open: bool,
+    pub(in crate::renderer) held_prepares: u32,
+}
+
+/// A frame opened by [`Renderer::begin_frame`]. It derefs to the renderer for
+/// `prepare*` and `paint_prepared`, and ends the frame
+/// ([`Renderer::end_gpu_frame`]) when dropped, so drop it after the frame's
+/// command buffers are submitted.
+#[must_use = "dropping the guard ends the frame at once; keep it until the frame is submitted"]
+pub struct FrameGuard<'r> {
+    renderer: &'r mut Renderer,
+    /// False for a guard opened inside an open frame: the outer guard ends it.
+    opened: bool,
+}
+
+/// The renderer's column statistics, for the fits of [`crate::Chart`]
+/// (#497), as for a [`Renderer`].
+impl AsRef<ColumnPool> for FrameGuard<'_> {
+    fn as_ref(&self) -> &ColumnPool {
+        self.renderer.as_ref()
+    }
+}
+
+impl std::ops::Deref for FrameGuard<'_> {
+    type Target = Renderer;
+    fn deref(&self) -> &Renderer {
+        self.renderer
+    }
+}
+
+impl std::ops::DerefMut for FrameGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Renderer {
+        self.renderer
+    }
+}
+
+impl Drop for FrameGuard<'_> {
+    fn drop(&mut self) {
+        if self.opened {
+            self.renderer.end_gpu_frame();
+        }
+    }
+}
+
 pub(in crate::renderer) struct MsaaTarget {
     /// Charged to the ledger for as long as this target lives; the sample
     /// count multiplies the bytes, which is why it is worth its own row.
@@ -67,9 +116,10 @@ impl Renderer {
     /// The device bundle this renderer was built from (#313): the same
     /// device and queue, the same device-lost and error record and the same
     /// GPU ledger and memory budget, starting on this renderer's shader set.
-    /// A [`crate::radial::RadialRenderer`] (or another [`Renderer`]) built
-    /// from it shares the device, its loss and the one budget with this
-    /// renderer. Dropping the renderer built from it, or the bundle, never
+    /// Another [`Renderer`] built from it (for another target format, say)
+    /// shares the device, its loss, the one budget and the open frame with
+    /// this renderer; radial charts need none, they register on this one
+    /// ([`Self::register_radial_chart`], #512). Dropping the renderer built from it, or the bundle, never
     /// destroys the device while another holder of it remains: the device
     /// lives while any holder of it does. In the browser, the last renderer
     /// dropped on a device figgy requested itself (a windowed or headless
@@ -149,10 +199,122 @@ impl Renderer {
     /// buffer recorded before retired owners were released. Snapshot those
     /// bytes now, but keep counting them until the queue reports completion.
     ///
-    /// Split prepare/paint hosts call this once, after submitting all panels in
-    /// the frame. Calling it from `prepare` would be too early because a host
-    /// may still hold an unsubmitted command buffer. Idempotent.
+    /// Closes this renderer's frame opened by [`Self::begin_frame`];
+    /// dropping the [`FrameGuard`] calls this. It is no longer required to
+    /// avoid a leak: a `prepare*` outside a frame retires what an earlier
+    /// frame left (#494). Calling it from inside a frame, before the host
+    /// submitted the commands recorded in it, would be too early.
+    /// Idempotent: a second call with nothing retired since registers
+    /// nothing.
+    ///
+    /// The frame state belongs to the device bundle (#512): while another
+    /// renderer built from the same [`RendererDevice`] holds a frame open,
+    /// this closes only this renderer's frame and retires nothing; the
+    /// batch waits for the last open frame on the bundle to end.
     pub fn end_gpu_frame(&mut self) {
+        if self.frame.open {
+            self.gpu_ledger.close_frame();
+        }
+        self.frame = FrameState::default();
+        self.retire_frame_batch();
+    }
+
+    /// The submission boundary the renderer's own calls report after they
+    /// submitted and finished their work (an export, a pool relayout, a
+    /// streaming step): retire what is waiting, unless a frame is open on
+    /// the bundle. Inside a frame the host may still hold commands it
+    /// recorded from an earlier prepare and has not submitted, so the batch
+    /// waits for the frame's end (#494, #512), and the frame stays open.
+    pub(crate) fn retire_outside_frame(&mut self) {
+        self.retire_frame_batch();
+    }
+
+    /// Open a frame: the [`FrameGuard`] it returns derefs to the renderer for
+    /// `prepare*` and `paint_prepared`, and ends the frame
+    /// ([`Self::end_gpu_frame`]) when dropped.
+    ///
+    /// Opening the frame retires what earlier frames left: the host submits
+    /// or discards a frame's commands before it opens the next. Inside the
+    /// frame, `prepare*` retires nothing, so commands the host recorded from
+    /// one panel's token stay valid while it prepares the next. Drop the guard
+    /// after the frame's command buffers are submitted (or discarded):
+    ///
+    /// ```ignore
+    /// let mut frame = renderer.begin_frame();
+    /// let prepared = frame.prepare(&mut items)?;
+    /// // record `frame.paint_prepared(&mut pass, size, &prepared)`, then
+    /// queue.submit([encoder.finish()]);
+    /// drop(frame); // or let it go out of scope
+    /// ```
+    ///
+    /// A guard dropped without a submit is harmless: the work submitted
+    /// before the boundary completes, the retired resources are destroyed
+    /// after it, and no recorded command refers to them once the host
+    /// discarded its commands. A guard opened inside an open frame (through
+    /// the outer guard) ends nothing; the outer guard ends the frame.
+    ///
+    /// An open frame holds retirement for the whole device bundle (#512):
+    /// no renderer built from the same [`RendererDevice`] retires anything
+    /// until the last open frame on the bundle ends, since the retired
+    /// resources may belong to commands this frame recorded. A guard that is
+    /// never dropped (`mem::forget`) holds every renderer's retired memory
+    /// on the bundle until [`Self::end_gpu_frame`] is called on this
+    /// renderer or it is dropped; [`Self::frame_held_prepares`] reports it.
+    pub fn begin_frame(&mut self) -> FrameGuard<'_> {
+        let opened = !self.frame.open;
+        if opened {
+            self.retire_frame_batch();
+            self.gpu_ledger.open_frame();
+            self.frame = FrameState {
+                open: true,
+                held_prepares: 0,
+            };
+        }
+        FrameGuard {
+            renderer: self,
+            opened,
+        }
+    }
+
+    /// The frame step every public `prepare*` takes first (#494). With no
+    /// frame open on the bundle each call starts one: it retires the batch
+    /// earlier frames left, before this call retires anything, so a host
+    /// that never ends a frame keeps at most one frame of retired resources.
+    /// While a frame is open on the bundle, this renderer's or another's
+    /// (#512), it retires nothing and counts the prepares that find retired
+    /// resources waiting ([`Self::frame_held_prepares`]).
+    pub(in crate::renderer) fn frame_prepare(&mut self) {
+        if !self.gpu_ledger.frame_open() {
+            self.frame.held_prepares = 0;
+            self.retire_frame_batch();
+            return;
+        }
+        if self.gpu_ledger.has_pending_retirement() {
+            self.frame.held_prepares = self.frame.held_prepares.saturating_add(1);
+        }
+    }
+
+    /// How many of this renderer's prepares found retired resources still
+    /// waiting for a boundary because a frame was open on the device bundle;
+    /// 0 when no frame is open on it (#494, #512).
+    ///
+    /// A frame retires nothing until it ends, so a host that keeps a
+    /// [`FrameGuard`] open across frames sees this grow with every redraw,
+    /// and its retired bytes with it. One frame that prepares each panel on
+    /// its own reaches at most its panel count. A frame held open on
+    /// another renderer of the bundle, such as a forgotten guard, makes this
+    /// renderer's prepares count too. Every boundary of this renderer
+    /// resets it: opening a frame, dropping its guard, [`Self::end_gpu_frame`],
+    /// and a prepare that retires. It is a report, not a limit; nothing is
+    /// refused or stopped at any count.
+    pub fn frame_held_prepares(&self) -> u32 {
+        self.frame.held_prepares
+    }
+
+    /// The renderer's one retirement step, through the bundle's one
+    /// retirement path ([`retire_on_completion`]), which retires nothing
+    /// while a frame is open on the bundle (#512).
+    fn retire_frame_batch(&mut self) {
         // Cached bodies whose view and tokens are gone retire with this
         // frame's batch instead of waiting for the next prepare.
         self.resident_displays
@@ -168,8 +330,13 @@ impl Renderer {
     /// they need retired memory to become available without another submission.
     /// On WebGPU the browser delivers completion callbacks asynchronously.
     /// Polling errors are returned to the host rather than treated as completion.
-    pub fn service_gpu_completions(&self) -> Result<wgpu::PollStatus> {
-        gpu_poll(&self.health, &self.device, wgpu::PollType::Poll)
+    pub fn service_gpu_completions(&self) -> Result<GpuCompletions> {
+        let status = gpu_poll(&self.health, &self.device, wgpu::PollType::Poll)?;
+        Ok(if status.is_queue_empty() {
+            GpuCompletions::Idle
+        } else {
+            GpuCompletions::Pending
+        })
     }
 
     /// Handle onto the ledger, for resources this renderer creates but does
@@ -295,7 +462,7 @@ impl Renderer {
     /// nothing: a renderer never goes back. To start on the full set
     /// without creating the basic modules at all, build the renderer with it
     /// ([`RendererDevice::with_shader_set`],
-    /// [`Self::for_window_with_shader_set_async_observed`]).
+    /// [`Self::for_window`] with [`WindowOptions::with_shader_set`]).
     pub fn require_shader_set(&mut self, set: ShaderSet) {
         self.admit_full_shaders(set == ShaderSet::Full);
     }
@@ -304,7 +471,7 @@ impl Renderer {
     /// as `set_chart_state` does when it stores a config: the full set for
     /// an axis break, a probability axis or polar coordinates on any layer,
     /// nothing otherwise. A host that installs a chart through
-    /// [`Self::begin_replace_chart_sources`] calls it with the candidate
+    /// [`ChartMut::begin_replace_sources`] calls it with the candidate
     /// config first, so the pipelines are compiled for it from the start.
     pub fn require_shaders_for(&mut self, config: &Config) {
         self.admit_full_shaders(config_needs_full_shaders(config));
@@ -427,10 +594,6 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn axis_pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.pipelines.axis
-    }
-
     /// Wait until previously submitted GPU work has finished executing.
     ///
     /// This does not submit a frame. Hosts that have not drawn yet should call
@@ -480,10 +643,6 @@ impl Renderer {
             }
         }
         self.health.check()
-    }
-
-    pub fn sampler(&self) -> &wgpu::Sampler {
-        &self.sampler
     }
 }
 

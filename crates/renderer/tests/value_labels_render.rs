@@ -24,13 +24,13 @@ use harness::{
 };
 use test_gpu::shared_device;
 
+use renderer::PolarOptions;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, BoxPlotLabels, BoxPlotSeriesLabels, BoxPlotStyle, CategoryBarDirection,
     CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, CategoryBarStyle,
 };
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::PolarOptions;
 use renderer::raster::Canvas;
 use renderer::select::{SELECTION_PADDING, SELECTION_STROKE_WIDTH};
 use renderer::text_render::{FontPolicy, draw_plain_text, measure_plain_text};
@@ -110,7 +110,8 @@ fn renderer() -> Renderer {
     r.add_column("cat", &col(vec![0.0, 1.0, 2.0, 3.0])).unwrap();
     r.add_column("radar", &col(RADAR.to_vec())).unwrap();
     r.add_column("radar.b", &col(RADAR_B.to_vec())).unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 
@@ -159,12 +160,12 @@ fn bar_chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64
         CategoryBarDirection::Vertical => config.bottom_x.categories = cats,
         CategoryBarDirection::Horizontal => config.left_y.categories = cats,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -193,12 +194,10 @@ fn bars(
         z_column: None,
         render_type: DataRenderType::CategoryBars(CategoryBarSeries {
             color,
-            style: CategoryBarStyle {
-                material: Material::Flat,
-                corner_radius: 0.0,
-                outline: false,
-                ..CategoryBarStyle::default()
-            },
+            style: CategoryBarStyle::new()
+                .with_material(Material::Flat)
+                .with_corner_radius(0.0)
+                .with_outline(false),
             labels: CategoryBarSeriesLabels {
                 placement,
                 text: text.iter().map(|t| t.to_string()).collect(),
@@ -590,12 +589,12 @@ fn box_chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = cats,
         CategoryBarDirection::Horizontal => config.left_y.categories = cats,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction,
         group_width: 0.6,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -605,11 +604,9 @@ fn box_chart(direction: CategoryBarDirection) -> Chart {
 }
 
 fn boxes(direction: CategoryBarDirection, text: &[&str]) -> SeriesConfig {
-    let style = BoxPlotStyle {
-        material: Material::Flat,
-        outline: false,
-        ..BoxPlotStyle::default()
-    };
+    let style = BoxPlotStyle::new()
+        .with_material(Material::Flat)
+        .with_outline(false);
     let _ = direction;
     SeriesConfig {
         series_id: "box".into(),
@@ -649,8 +646,8 @@ fn box_labels_sit_beside_the_median() {
     ] {
         // Narrow boxes: every label has room on its own side, in its slot.
         let mut chart = box_chart(direction);
-        if let Some(groups) = chart.config_mut().bar_groups.as_mut() {
-            groups.group_width = 0.2;
+        if chart.config().bar_groups().is_some() {
+            chart.config_mut().bar_groups_mut().group_width = 0.2;
         }
         let series = [boxes(direction, &["30", "45", "25"])];
         for scale in SCALES {
@@ -797,17 +794,15 @@ fn radar_series(id: &str, column: &str, values: &[f64], placement: RadarLabels) 
         z_column: None,
         render_type: DataRenderType::Radar(RadarPolygonSeries {
             color: RED,
-            style: RadarSeriesStyle {
-                line_width_px: Some(2.0),
-                fill: Some(Color {
+            style: RadarSeriesStyle::new()
+                .with_line_width_px(Some(2.0))
+                .with_fill(Some(Color {
                     r: 0.0,
                     g: 0.0,
                     b: 0.0,
                     a: 0.0,
-                }),
-                marker: Some(RadarMarker::None),
-                ..Default::default()
-            },
+                }))
+                .with_marker(Some(RadarMarker::None)),
             labels: RadarSeriesLabels {
                 placement,
                 text: values.iter().map(|v| format!("{v}")).collect(),
@@ -1417,29 +1412,38 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, (x, y): (f32, f32)| {
-            let request = GpuPickRequest {
-                canvas_position_px: [x, y],
-                display_panel_px: Rect {
+            let request = GpuPickRequest::new(
+                [x, y],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+                scale,
+                0.0,
+            );
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         // The overlay's label picks on the overlay's layer.
         let mut config = parent.config().clone();
         config.set_active_layer(renderer::LayerRef::Overlay(0));
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
         match pick(&mut r, centre(first)) {
             Some(PickedData::ValueLabel { series_id, .. }) => assert_eq!(series_id, "two"),
             other => panic!("{scale}x: the overlay's label picked {other:?}"),
         }
         // The subplot's label picks in the subplot's panel.
-        r.set_active_layer(id, renderer::LayerRef::Subplot(0))
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(renderer::LayerRef::Subplot(0))
             .unwrap();
         let sub_first = bbox(&img, (first_slot.0, h / 2, first_slot.2, h), is_label)
             .expect("the subplot's first label");
@@ -1451,7 +1455,7 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
             }) => assert_eq!((series_id.as_str(), category_index), ("sub", 0)),
             other => panic!("{scale}x: the subplot's label picked {other:?}"),
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1486,18 +1490,25 @@ fn a_label_picks_with_its_series_and_category_over_the_data_under_it() {
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, (x, y): (f32, f32)| {
-            let request = GpuPickRequest {
-                canvas_position_px: [x, y],
-                display_panel_px: Rect {
+            let request = GpuPickRequest::new(
+                [x, y],
+                Rect {
                     x: 0,
                     y: 0,
                     width: img.width,
                     height: img.height,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+                scale,
+                0.0,
+            );
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         for k in 0..3 {
             let region = slot(&chart, direction, k, scale);
@@ -1538,7 +1549,7 @@ fn a_label_picks_with_its_series_and_category_over_the_data_under_it() {
                 other => panic!("{scale}x category {k}: the bar picked {other:?}"),
             }
         }
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1560,19 +1571,26 @@ fn pick_at(
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: img.width,
             height: img.height,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    };
-    let picked = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+        scale,
+        0.0,
+    );
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 
@@ -1707,14 +1725,14 @@ fn an_edge_box_label_flips_to_the_other_side() {
         CategoryBarDirection::Horizontal,
     ] {
         let mut roomy = box_chart(direction);
-        if let Some(groups) = roomy.config_mut().bar_groups.as_mut() {
-            groups.group_width = 0.2;
+        if roomy.config().bar_groups().is_some() {
+            roomy.config_mut().bar_groups_mut().group_width = 0.2;
         }
         // The last box (the rightmost, or the top one) nearly fills its
         // slot: its side is a few pixels short of the data area's edge.
         let mut edge = box_chart(direction);
-        if let Some(groups) = edge.config_mut().bar_groups.as_mut() {
-            groups.group_width = 0.95;
+        if edge.config().bar_groups().is_some() {
+            edge.config_mut().bar_groups_mut().group_width = 0.95;
         }
         let series = [boxes(direction, &["", "", "25"])];
         for scale in SCALES {

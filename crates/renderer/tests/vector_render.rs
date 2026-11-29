@@ -17,13 +17,13 @@ use harness::{
     is_selection, pixel, to8, try_renderer,
 };
 
+use renderer::GpuSeriesExtent;
 use renderer::config::{AxisOptions, AxisScale};
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, LineInterpolation,
     MatrixOrientation, MatrixRef, PointColorMap, Shading, StreamlineArrows, VectorColorMap,
     VectorComponents, VectorPivot, VectorScale, VectorStyle,
 };
-use renderer::gpu_extent::GpuSeriesExtent;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::{
@@ -56,17 +56,16 @@ fn bare_chart() -> Chart {
 }
 
 fn style(scale: VectorScale) -> VectorStyle {
-    VectorStyle {
-        color: RED,
-        width_px: 4.0,
-        scale,
-        pivot: VectorPivot::Tail,
-        head_length_px: 10.0,
-        head_width_px: 10.0,
-        min_length_px: 0.0,
-        color_map: None,
-        auto_scale: false,
-    }
+    VectorStyle::new()
+        .with_color(RED)
+        .with_width_px(4.0)
+        .with_scale(scale)
+        .with_pivot(VectorPivot::Tail)
+        .with_head_length_px(10.0)
+        .with_head_width_px(10.0)
+        .with_min_length_px(0.0)
+        .with_color_map(None)
+        .with_auto_scale(false)
 }
 
 fn pixels(px_per_unit: f64) -> VectorStyle {
@@ -775,7 +774,11 @@ fn grid_extent_is_the_smallest_common_grid_and_reports_truncation() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(whole, "quiver").unwrap();
+    let info = renderer
+        .chart(whole)
+        .unwrap()
+        .series_draw_info("quiver")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(3), Some(2)));
     assert_eq!(info.drawn_count, 6);
     assert!(!info.truncated);
@@ -792,7 +795,11 @@ fn grid_extent_is_the_smallest_common_grid_and_reports_truncation() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(short_v, "quiver").unwrap();
+    let info = renderer
+        .chart(short_v)
+        .unwrap()
+        .series_draw_info("quiver")
+        .unwrap();
     assert_eq!(
         (info.cols, info.rows),
         (Some(3), Some(1)),
@@ -813,12 +820,16 @@ fn grid_extent_is_the_smallest_common_grid_and_reports_truncation() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(fewer_v, "quiver").unwrap();
+    let info = renderer
+        .chart(fewer_v)
+        .unwrap()
+        .series_draw_info("quiver")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(2), Some(2)));
     assert!(info.truncated, "the third u column has no v");
 
     // The image agrees with the report: only the first row of arrows.
-    let series = renderer.chart_series(short_v).unwrap().to_vec();
+    let series = renderer.chart(short_v).unwrap().series().to_vec();
     let img = export(&mut renderer, &chart, &series);
     assert_red(&img, data_to_px(&chart, 0.5, 0.5), 6.0, 0.0, "row 0");
     assert_clear(&img, data_to_px(&chart, 0.5, 1.5), 6.0, 0.0, "row 1");
@@ -873,14 +884,13 @@ fn grid_arrows_draw_over_a_heatmap_and_contour_on_the_same_grid() {
             }),
             contour: Some(ContourConfig {
                 levels: vec![5.0],
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: BLUE,
-                    line_width: 3.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(BLUE)
+                    .with_line_width(3.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
                 per_level_color: None,
                 labels: None,
             }),
@@ -929,12 +939,7 @@ fn pick_request(chart: &Chart, x: f64, y: f64, dx: f64, dy: f64, max: f32) -> Gp
     let (_, panel, scale) = display_config_for_surface(chart.config(), (WIDTH, HEIGHT));
     assert_eq!(scale, 1.0);
     let a = data_to_px(chart, x, y);
-    GpuPickRequest {
-        canvas_position_px: [(a.0 + dx) as f32, (a.1 + dy) as f32],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: max,
-    }
+    GpuPickRequest::new([(a.0 + dx) as f32, (a.1 + dy) as f32], panel, scale, max)
 }
 
 /// A point vector is picked on the arrow it draws, shaft and head (#381):
@@ -951,14 +956,24 @@ fn point_vectors_pick_on_the_drawn_arrow() {
     let id = renderer
         .register_chart(chart.config().clone(), vec![points("arrows", pixels(1.0))])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     harness::show_for_pick(
         &mut renderer,
         id,
         &pick_request(&chart, 1.0, 1.0, 0.0, 0.0, 0.0),
     );
     let pick = |renderer: &mut Renderer, request| {
-        test_gpu::block_on(renderer.pick_chart(id, request).unwrap().resolve()).unwrap()
+        test_gpu::block_on(
+            renderer
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
     };
 
     // A 40 px arrow along +x: a 4 px shaft to x = 30, then a 10 px head.
@@ -1032,9 +1047,19 @@ fn grid_vectors_pick_the_arrow_drawn_for_each_cell() {
                 vec![grid(u, v, orientation, &GridLayout::Edges, pixels(1.0))],
             )
             .unwrap();
-        renderer.enable_gpu_picking().unwrap();
+        renderer
+            .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let pick = |renderer: &mut Renderer, request| {
-            test_gpu::block_on(renderer.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            test_gpu::block_on(
+                renderer
+                    .chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
         };
         let what = format!("{orientation:?}");
 
@@ -1072,7 +1097,7 @@ fn grid_vectors_pick_the_arrow_drawn_for_each_cell() {
             None,
             "{what}: outside the grid"
         );
-        renderer.remove_chart(id).unwrap();
+        renderer.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1467,14 +1492,14 @@ fn removing_a_component_column_removes_the_series() {
 
     assert!(renderer.remove_column("v").unwrap());
     assert!(
-        renderer.chart_series(point_chart).unwrap().is_empty(),
+        renderer.chart(point_chart).unwrap().series().is_empty(),
         "the point series read the removed v column"
     );
-    assert_eq!(renderer.chart_series(grid_chart_id).unwrap().len(), 1);
+    assert_eq!(renderer.chart(grid_chart_id).unwrap().series().len(), 1);
 
     assert!(renderer.remove_column("vx1").unwrap());
     assert!(
-        renderer.chart_series(grid_chart_id).unwrap().is_empty(),
+        renderer.chart(grid_chart_id).unwrap().series().is_empty(),
         "the grid series read the removed v column"
     );
 }
@@ -1483,14 +1508,13 @@ fn removing_a_component_column_removes_the_series() {
 
 fn streamline_style(arrows: Option<StreamlineArrows>, color: Option<&str>) -> DataRenderType {
     DataRenderType::Streamlines(StreamlineSeries {
-        line: DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: RED,
-            line_width: 4.0,
-            fill: None,
-            fill_color: None,
-            interpolation: LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(RED)
+            .with_line_width(4.0)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(LineInterpolation::Linear),
         arrows,
         color_map: color.map(|column| PointColorMap {
             column: column.into(),
@@ -2013,7 +2037,7 @@ fn colour_mapped_vectors_in_a_subplot_read_its_own_colorbar() {
         .register_chart(document(None, Some(bar.clone())), series.clone())
         .expect("the subplot's colourbar colours its arrows");
     let sub = Chart::new(
-        renderer.chart_config(id).unwrap().subplots[0]
+        renderer.chart(id).unwrap().config().subplots[0]
             .config
             .clone(),
     );
@@ -2027,7 +2051,7 @@ fn colour_mapped_vectors_in_a_subplot_read_its_own_colorbar() {
     let a = data_to_px(&sub, 2.0, 2.0);
     assert!(a.0 >= WIDTH as f64, "the anchor lies in the subplot");
     assert_colour_at(&img, (a.0, a.1 - 15.0), bar.color_for_z(10.0), "z = max");
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
     let error = renderer
         .register_chart(document(Some(bar), None), series)
         .unwrap_err();
@@ -2119,7 +2143,7 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
             .register_chart(document(&id, None, Some(bar.clone())), vec![series.clone()])
             .unwrap_or_else(|error| panic!("{id}: {error}"));
         let sub = Chart::new(
-            renderer.chart_config(chart).unwrap().subplots[0]
+            renderer.chart(chart).unwrap().config().subplots[0]
                 .config
                 .clone(),
         );
@@ -2133,7 +2157,7 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
         let px = data_to_px(&sub, at.0, at.1);
         assert!(px.0 >= WIDTH as f64, "{id}: drawn in the subplot");
         assert_colour_at(&img, px, bar.color_for_z(10.0), &id);
-        renderer.remove_chart(chart).unwrap();
+        renderer.chart_mut(chart).unwrap().remove().unwrap();
         let error = renderer
             .register_chart(document(&id, Some(bar.clone()), None), vec![series])
             .unwrap_err();

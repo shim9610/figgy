@@ -327,6 +327,7 @@ impl DecoStroker {
             DrawStyle::Precise | DrawStyle::Milkyway(_) | DrawStyle::Constellation(_) => {
                 DecoStroker::Precise
             }
+            _ => DecoStroker::Precise,
         }
     }
 

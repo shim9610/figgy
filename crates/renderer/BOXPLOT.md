@@ -33,8 +33,8 @@ use renderer::{
     RaggedSource, RecordSource, Renderer, SeriesConfig,
 };
 /// A host column (NaN is a missing value); the renderer measures its range.
-fn column(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 # fn open(r: &mut Renderer, config: renderer::config::Config,
 #         template: SeriesConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -80,7 +80,7 @@ let series = [SeriesConfig {
     ..template
 }];
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 # Ok(())
 # }
 ```
@@ -90,11 +90,11 @@ in place; `remove_record` and `remove_ragged` delete one. `record_stats` and
 `ragged_stats` report their statistics.
 
 A ragged column can hold as many values as `u32` offsets can index.
-`Column<f64>` writes each value as an `f32`, which is exact only up to 2^24,
+`Vec<f64>` writes each value as an `f32`, which is exact only up to 2^24,
 so a host with more outliers than that in one ragged column writes its
 offsets through a `ColumnSource` that writes the `(hi, lo)` pair of
-`renderer::data::split_f64_to_f32_pair`. The uploads of
-`Config::from_boxplot` and the WASM `register_ragged` already do.
+`renderer::split_f64_to_f32_pair`. The uploads of
+`Config::from_boxplot` and the WASM `registerRagged` already do.
 
 ## Box groups and layout
 
@@ -169,11 +169,9 @@ the `Option` to inherit again.
 let target = BoxPlotTarget::new("control", "response");
 let mut individual = BoxPlotOverride::new(target.clone());
 individual.color = Some(Color::from_rgb8(42, 168, 162));
-individual.style = Some(BoxPlotStyle {
-    material: Material::Matte,
-    outline: false,
-    ..style.clone()
-});
+individual.style = Some(style.clone()
+    .with_material(Material::Matte)
+    .with_outline(false));
 // Replace an existing override with the same target instead of adding a duplicate.
 overrides.retain(|o| o.target != target);
 overrides.push(individual);
@@ -230,11 +228,9 @@ let violin = Violin {
 let points = BoxPoints {
     positions: "sample.category".into(),
     values: "sample.value".into(),
-    style: BoxPointsStyle {
-        offset: -0.5,
-        jitter: 0.35,
-        ..BoxPointsStyle::default()
-    },
+    style: BoxPointsStyle::new()
+        .with_offset(-0.5)
+        .with_jitter(0.35),
 };
 # let _ = (violin, points);
 ```
@@ -274,15 +270,15 @@ the data and the pick are clipped to the plot.
 
 ## Picking, selection and interaction
 
-`pick_chart_data` answers a box with `PickedData::HistogramBin`, its category
+`ChartMut::pick_data` answers a box with `PickedData::HistogramBin`, its category
 row as `bin_index`. Every drawn part answers its box: the body, the whiskers
 and caps, the median, the mean and each outlier marker. Select a box through
 `Config.picked_data` with `PickedDataRef::HistogramBin`; the selected box
 draws an inside outline in the highlight colour around its painted shape
 (the notch included) and gains its emphasis brightness. A host's hover and
-click use the same pick (`pick_data` in the WASM wrapper); no statistic moves
-on hover or selection. In the browser, `step_selection` walks the categories and the series of
-the box group (the boxes, never their outliers), and `selection_details()`
+click use the same pick (`pickData` in the WASM wrapper); no statistic moves
+on hover or selection. In the browser, `stepSelection` walks the categories and the series of
+the box group (the boxes, never their outliers), and `selectionDetails()`
 reports the box's category and the statistics read back from its record.
 
 A violin answers its category as a box does (`PickedData::HistogramBin`):
@@ -298,7 +294,7 @@ selects follows the series that owns the ink under the cursor (#381): its
 nearest raw point, also on its violin or box, which stays the typed hit
 (`DataPickResult::data`); a series without points selects its box or violin.
 `step_selection` walks the points
-(`dx`) and the box plot series with points (`dy`), and `selection_details()`
+(`dx`) and the box plot series with points (`dy`), and `selectionDetails()`
 reports a point's `position`, `value` and category.
 
 The title, legend, axes, tick labels and axis titles are selected and dragged,
@@ -314,7 +310,7 @@ is the category index (the first category centred at 0) and `Y` the value.
 ```rust,no_run
 use renderer::{
     BOX_PLOT_RECORD, Chart, ColumnSource, LayerRef, RaggedSource, RecordSource, Renderer,
-    UploadValues, boxplot::BoxPlotChart,
+    UploadValues, box_plot::BoxPlotChart,
 };
 # fn open(r: &mut Renderer, json: &str) -> Result<(), Box<dyn std::error::Error>> {
 let document: BoxPlotChart = serde_json::from_str(json)?;
@@ -350,7 +346,7 @@ for upload in &uploads {
 }
 let mut chart = Chart::new(config);
 if document.value_range.is_none() {
-    chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.1)?;
+    chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 }
 # Ok(())
 # }
@@ -370,9 +366,9 @@ their Cartesian options. An explicit `decorations.data_area` becomes the plot
 area through the margins (`Config::fit_legacy_data_area`, edges rounded to
 whole pixels; #334); one the layout cannot hold keeps the automatic layout and
 is reported as dropped with the reason. The hover state and the background
-colour (the host's clear colour draws) are not carried; the data label offsets become the series' `labels.offsets`. In the browser, `FiggyChart.set_boxplot_document(json, options?)`
+colour (the host's clear colour draws) are not carried; the data label offsets become the series' `labels.offsets`. In the browser, `FiggyChart.setBoxplotDocument(json, options?)`
 does the same and returns the conversion report (`{ config, series,
-uploads, columns, notes }`), which `convert_boxplot_document(json,
+uploads, columns, notes }`), which `convertBoxplotDocument(json,
 {chart_area})` previews without a chart; its `{ "refuse": [...] | "any" }`
 option refuses a lossy document with `code: "conversion_loss"` before
 anything changes (#334; see [WASM.md](WASM.md#model-api)).
@@ -436,7 +432,7 @@ document in `FiggyChart`.
 평균·이상치·신뢰구간까지 포함해 값 축을 맞추므로 표시 옵션을 켜고 끄는 것만으로 축이 바뀌지 않는다.
 직접 범위를 지정하면 영역 밖의 도형과 선택 판정을 함께 자른다.
 
-상자는 `pick_chart_data`가 `PickedData::HistogramBin`(범주 행이 `bin_index`)으로 고른다. 상자 몸통,
+상자는 `ChartMut::pick_data`가 `PickedData::HistogramBin`(범주 행이 `bin_index`)으로 고른다. 상자 몸통,
 수염, 캡, 중앙값, 평균, 이상치 모두 자기 상자를 가리킨다. `Config.picked_data`의
 `PickedDataRef::HistogramBin`으로 선택하면 그린 모양 안쪽에 강조 테두리를 그린다. 값 라벨 문자열은
 `labels.text`에 두며, 렌더러는 상자 꼭대기(높은 수염·평균·노치·이상치 중 가장 높은 곳)에서 10px 위에
@@ -455,7 +451,7 @@ document in `FiggyChart`.
 제목·범례·축·눈금 라벨·축 제목의 선택과 이동, 그리기 영역 이동·크기 조정, 오버레이와 서브플롯,
 PNG 내보내기는 직교 좌표 차트와 같다. 좌표 단위, 요소별 이동 규칙, 캐시·저장 복원 및 웹 연결은
 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md)를 참고한다.
-브라우저에서는 `FiggyChart.set_boxplot_document(json, options?)`로 문서를 열고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 받는다. 차트 없이 이 보고서를 미리 보려면 `convert_boxplot_document(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
+브라우저에서는 `FiggyChart.setBoxplotDocument(json, options?)`로 문서를 열고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 받는다. 차트 없이 이 보고서를 미리 보려면 `convertBoxplotDocument(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
 
 ### 주석 층
 

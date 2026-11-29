@@ -18,10 +18,10 @@ mod styled;
 use gallery::{Result, looks};
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Color, Renderer, SeriesConfig,
+    Color, RadialChart, RadialKind, RadialSlice, Renderer, SeriesConfig,
     categorical::*,
     data_config::{MatrixRef, Shading},
-    radial::*,
+    legacy::*,
     theme::ChartKind,
 };
 use std::path::Path;
@@ -95,14 +95,16 @@ fn editorial(r: &mut Renderer, out: &Path) -> Result {
 fn revenue(r: &mut Renderer, out: &Path) -> Result {
     let theme = looks::revenue();
     let bg = background(&theme);
-    let chart = CategoricalChart {
-        title: "Revenue mix / by region".into(),
-        categories: ["North America", "Europe", "Asia Pacific", "Latin America"]
-            .iter()
-            .enumerate()
-            .map(|(i, name)| Category::new(format!("region-{i}"), *name))
-            .collect(),
-        series: vec![
+    let chart = CategoricalChart::new()
+        .with_title("Revenue mix / by region".into())
+        .with_categories(
+            ["North America", "Europe", "Asia Pacific", "Latin America"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| Category::new(format!("region-{i}"), *name))
+                .collect(),
+        )
+        .with_series(vec![
             BarSeries::new(
                 "team",
                 "Team",
@@ -121,15 +123,13 @@ fn revenue(r: &mut Renderer, out: &Path) -> Result {
                 vec![Some(19.), Some(17.), Some(12.), Some(9.)],
                 Color::BLACK,
             ),
-        ],
-        direction: CategoryBarDirection::Horizontal,
-        mode: CategoryBarMode::Stacked,
-        labels: CategoryBarLabels::Inside,
-        label_decimals: 0,
-        value_title: "Monthly revenue (USD thousands)".into(),
-        group_width: 0.55,
-        ..Default::default()
-    };
+        ])
+        .with_direction(CategoryBarDirection::Horizontal)
+        .with_mode(CategoryBarMode::Stacked)
+        .with_labels(CategoryBarLabels::Inside)
+        .with_label_decimals(0)
+        .with_value_title("Monthly revenue (USD thousands)".into())
+        .with_group_width(0.55);
     let (config, mut specs, uploads) = renderer::config::Config::from_categorical(&chart);
     // The positions, then the value columns as one batch.
     let (positions, values) = uploads.split_first().expect("the positions column");
@@ -169,8 +169,8 @@ fn revenue(r: &mut Renderer, out: &Path) -> Result {
 
 // 4–5. The same named-value contract, with two very different material choices.
 fn radial_concepts(out: &Path) -> Result {
-    // The radial renderer takes a device of its own making.
-    let mut r = RadialRenderer::headless_blocking()?;
+    // A headless renderer makes its own device and draws the radial chart.
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let slice = |label: &str, value: f64| RadialSlice::new(label, value, Color::BLACK);
     let theme = ThemeFamily::WarmPaper.radial();
     let mut chart = RadialChart {
@@ -186,9 +186,11 @@ fn radial_concepts(out: &Path) -> Result {
     .with_title("Studio time / a creative week");
     theme.apply(&mut chart);
     chart.format_labels();
-    let image = r.export_rgba_blocking(&chart, SIZE, renderer::ExportOptions::document(1.))?;
+    // The renderer stores the radial document; a later edit replaces it.
+    let id = renderer.register_radial_chart(chart.clone())?;
+    let mut r = renderer.radial_chart(id)?;
+    let image = r.export_rgba_blocking(SIZE, renderer::ExportOptions::document(1.))?;
     save(&image, chart.background, &out.join("concept-pop-art.png"))?;
-    r.end_frame();
 
     let theme = ThemeFamily::Midnight.radial();
     chart.kind = RadialKind::Donut { inner_radius: 0.57 };
@@ -201,9 +203,9 @@ fn radial_concepts(out: &Path) -> Result {
     ];
     theme.apply(&mut chart);
     chart.format_labels();
-    let image = r.export_rgba_blocking(&chart, SIZE, renderer::ExportOptions::document(1.))?;
+    r.set_chart(chart.clone())?;
+    let image = r.export_rgba_blocking(SIZE, renderer::ExportOptions::document(1.))?;
     save(&image, chart.background, &out.join("concept-portfolio.png"))?;
-    r.end_frame();
     Ok(())
 }
 

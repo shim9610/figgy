@@ -18,15 +18,15 @@ use harness::{
     save_png as save, to8,
 };
 
+use renderer::ColumnSource;
+use renderer::View3d;
 use renderer::config::AxisScale;
-use renderer::data::{Column, ColumnSource};
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, DataSelectionsConfig, GpuPickRequest,
     PickedDataRef, RasterImage, Renderer, SeriesConfig,
@@ -104,7 +104,7 @@ fn upload(r: &mut Renderer, orientation: &MatrixOrientation) -> Vec<String> {
         MatrixOrientation::ColumnsAreX => (COLS, ROWS, false),
         MatrixOrientation::ColumnsAreY => (ROWS, COLS, true),
     };
-    let grid: Vec<Column<f64>> = (0..count)
+    let grid: Vec<Vec<f64>> = (0..count)
         .map(|k| {
             col_f64(
                 (0..depth)
@@ -361,7 +361,7 @@ fn a_stretched_lattice_draws_stretched_hexagons() {
     let mut r = renderer();
     let x = col_f64(xs());
     let y = col_f64(ys().into_iter().map(|v| v * S).collect());
-    let grid: Vec<Column<f64>> = (0..COLS)
+    let grid: Vec<Vec<f64>> = (0..COLS)
         .map(|c| col_f64((0..ROWS).map(|row| z(c, row)).collect()))
         .collect();
     let ids: Vec<String> = (0..COLS).map(|k| format!("hz{k}")).collect();
@@ -473,17 +473,17 @@ fn the_2x_export_doubles_the_lattice() {
 }
 
 fn request(at: (f64, f64)) -> GpuPickRequest {
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    }
+        1.0,
+        0.0,
+    )
 }
 
 /// The pick answers the cell the fill painted: the centre, both sides of
@@ -494,10 +494,20 @@ fn the_pick_answers_the_painted_cell() {
     let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
     let chart = chart();
     let series = vec![hexbin(&ids, MatrixOrientation::ColumnsAreX)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let mut pick = |at: (f64, f64)| {
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        cell(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for c in 0..COLS {
         for row in 0..ROWS {
@@ -733,14 +743,13 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
             }),
             contour: Some(ContourConfig {
                 levels: vec![5.0],
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: Color::BLACK,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: None,
                 labels: None,
             }),
@@ -786,7 +795,7 @@ fn a_four_million_cell_lattice_draws() {
     let (cols, rows) = (2050usize, 2049usize);
     let x = col_f64((0..cols).map(|c| c as f64).collect());
     let y = col_f64((0..rows).map(|r| r as f64 * py()).collect());
-    let grid: Vec<Column<f64>> = (0..cols)
+    let grid: Vec<Vec<f64>> = (0..cols)
         .map(|c| col_f64((0..rows).map(|r| ((c * 7 + r * 3) % 20) as f64).collect()))
         .collect();
     let ids: Vec<String> = (0..cols).map(|c| format!("big{c}")).collect();

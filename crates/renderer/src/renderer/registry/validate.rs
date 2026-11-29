@@ -105,7 +105,7 @@ pub(in crate::renderer) fn validate_renderer_series(
                 map.validate()
                     .map_err(|reason| FiggyError::InvalidSeriesConfig {
                         series_id: item.series_id.clone(),
-                        kind: reason,
+                        kind: reason.into_kind(),
                     })?;
             }
         }
@@ -186,7 +186,7 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
     pool: &impl ColumnRegistration,
     config: &Config,
     item: &SeriesConfig,
-    mesh: &crate::tri_mesh::TriMeshSeries,
+    mesh: &crate::TriMeshSeries,
 ) -> Result<()> {
     let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
         series_id: item.series_id.clone(),
@@ -218,7 +218,7 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
         }));
     }
     let len = |id: &str| pool.column_len(id).unwrap_or(0);
-    let faces = mesh.values.at == crate::tri_mesh::MeshValueLocation::Faces;
+    let faces = mesh.values.at == crate::MeshValueLocation::Faces;
     let mut shortest = (len(&item.x_column), item.x_column.as_str());
     let values = (!faces).then(|| (len(&mesh.values.column), mesh.values.column.as_str()));
     let heights = height.map(|z| (len(z), z));
@@ -267,7 +267,8 @@ pub(in crate::renderer) fn validate_streamline_series(
         series_id: item.series_id.clone(),
         kind: reason,
     };
-    crate::data_config::validate_streamline_series(item).map_err(invalid)?;
+    crate::data_config::validate_streamline_series(item)
+        .map_err(|error| invalid(error.into_kind()))?;
     if let Some(map) = &streamlines.color_map {
         validate_registered_column(pool, &map.column)?;
         if config.series_chart(&item.series_id).colorbar.is_none() {
@@ -284,25 +285,25 @@ pub(in crate::renderer) fn validate_polar_config(config: &Config) -> Result<()> 
         .validate_polar()
         .map_err(|reason| FiggyError::InvalidConfig {
             field: "polar",
-            kind: reason,
+            kind: reason.into_kind(),
         })?;
     config
         .validate_ternary()
         .map_err(|reason| FiggyError::InvalidConfig {
             field: "ternary",
-            kind: reason,
+            kind: reason.into_kind(),
         })?;
     config
         .validate_view_3d()
         .map_err(|reason| FiggyError::InvalidConfig {
             field: "view_3d",
-            kind: reason,
+            kind: reason.into_kind(),
         })?;
     config
         .validate_parallel()
         .map_err(|reason| FiggyError::InvalidConfig {
             field: "parallel",
-            kind: reason,
+            kind: reason.into_kind(),
         })
 }
 
@@ -342,7 +343,9 @@ pub(in crate::renderer) fn validate_vector_series(
         series_id: item.series_id.clone(),
         kind: reason,
     };
-    style.validate().map_err(|reason| invalid(reason))?;
+    style
+        .validate()
+        .map_err(|reason| invalid(reason.into_kind()))?;
     let grid = match components {
         VectorComponents::Points { u, v, w } => {
             validate_registered_column(pool, u)?;

@@ -2,6 +2,17 @@
 
 use crate::{FiggyError, Result};
 
+/// Which way a step through a sequence goes (#498), for
+/// [`crate::Renderer::next_view_point_index`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum StepDirection {
+    /// To the next item.
+    Forward,
+    /// To the previous item.
+    Backward,
+}
+
 /// Borrowed host source bound to one registered stream revision. The renderer
 /// keeps neither the trait object nor its payload after a step returns.
 #[derive(Clone, Copy)]

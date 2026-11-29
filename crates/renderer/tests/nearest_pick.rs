@@ -1,4 +1,4 @@
-//! The nearest-datum pick (#381, `Renderer::pick_chart_nearest`) through
+//! The nearest-datum pick (#381, `ChartMut::pick_nearest`) through
 //! the public renderer API, at 1x and 2x: every pickable layer at the
 //! cursor in one pick (an overlay with axes of its own included), the tie
 //! rule between layers, no pick reach, a subplot under the cursor, a 3D
@@ -16,11 +16,11 @@ mod test_gpu;
 use harness::{BLUE, RED, markers, upload};
 use test_gpu::shared_device;
 
+use renderer::MonotonicRange;
+use renderer::View3d;
 use renderer::config::AxisOptions;
 use renderer::layout::{ChartArea, Rect};
 use renderer::monotonic::MonotonicSlices;
-use renderer::renderer::MonotonicRange;
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Config, GpuPickError, GpuPickRequest, LayerRef, NearestPick, OverlayLayer, RasterImage,
     Renderer, RendererDevice, SeriesConfig,
@@ -42,7 +42,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     r
 }
 
@@ -137,17 +138,17 @@ fn overlay_axes(c: &Config) -> (AxisOptions, AxisOptions) {
 
 fn request(config: &Config, at: (f32, f32), scale: f32) -> GpuPickRequest {
     let document = config.document_area();
-    GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: ((document.x + document.width) as f32 * scale) as u32,
             height: ((document.y + document.height) as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    }
+        scale,
+        0.0,
+    )
 }
 
 fn pick(
@@ -159,11 +160,13 @@ fn pick(
 ) -> NearestPick {
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     let picked = r
-        .pick_chart_nearest(id, request(config, at, scale))
+        .chart_mut(id)
+        .unwrap()
+        .pick_nearest(request(config, at, scale))
         .unwrap()
         .resolve_blocking()
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 
@@ -479,8 +482,11 @@ fn a_streamed_source_is_refused() {
         .unwrap();
     let at = placed(&config, base_axes, 5.0, 50.0, 1.0);
     assert!(matches!(
-        r.pick_chart_nearest(id, request(&config, at, 1.0)),
-        Err(GpuPickError::ColumnNotResident(_))
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.pick_nearest(request(&config, at, 1.0))),
+        Err(renderer::FiggyError::GpuPick(
+            GpuPickError::ColumnNotResident(_)
+        ))
     ));
 }
 

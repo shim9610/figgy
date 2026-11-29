@@ -104,7 +104,11 @@ fn build_state(
     ];
     let styles: Vec<ChartStyle> = series
         .iter()
-        .map(|cfg| renderer.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            renderer
+                .create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
 
     let mut config = default::default_config();
@@ -140,7 +144,11 @@ fn build_state(
     chart.fit_layout();
 
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .map_err(|e| format!("create_chart_view failed: {e}"))?;
 
     Ok(FiggyState {
@@ -175,12 +183,6 @@ impl CallbackTrait for LabCallback {
         let Some(state) = callback_resources.get_mut::<FiggyState>() else {
             return Vec::new();
         };
-        // One callback per frame: report the previous frame's GPU boundary
-        // here, before this frame records anything. egui submitted that
-        // frame before it started this one (USAGE "end_gpu_frame"); without
-        // it the resources a redraw retires are never released.
-        state.renderer.end_gpu_frame();
-
         // Slider → SSoT. Only on change, so the chart does not churn.
         // `Renderer::prepare` below redraws what the change made stale and
         // rewrites the transform uniform every frame.
@@ -205,7 +207,7 @@ impl CallbackTrait for LabCallback {
             if changed {
                 state.styles[idx] = state
                     .renderer
-                    .create_style_for_series(&state.series[idx])
+                    .create_style_for_series(&state.series[idx], renderer::StyleOptions::new())
                     .unwrap();
             }
         }
@@ -232,7 +234,12 @@ impl CallbackTrait for LabCallback {
                 chart: &state.chart,
                 series: &series,
             }];
-            state.renderer.prepare(&mut items)
+            // One frame per callback (USAGE "Frames"): egui records no
+            // figgy command until the callback has prepared, and it submits
+            // each frame before the next one prepares, so nothing recorded
+            // refers to what this frame retires when the guard ends it.
+            let mut frame = state.renderer.begin_frame();
+            frame.prepare(&mut items)
         };
         state.prepared = match prepared {
             Ok(token) => Some(token),

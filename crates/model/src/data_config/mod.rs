@@ -1,7 +1,7 @@
 //! Declarative series configuration types.
 //!
 //! Mapping layer between chart layout (`config::Config`) and raw data
-//! (`data::Column`). Each `SeriesConfig` says which columns are X/Y/error
+//! (columns registered by id). Each `SeriesConfig` says which columns are X/Y/error
 //! and which render type / style to use.
 
 use crate::color::Color;
@@ -14,7 +14,7 @@ use crate::text::RichText;
 use crate::tick::TickError;
 use crate::view3d::SurfaceStyle;
 
-mod box_plot;
+pub(crate) mod box_plot;
 mod category_bars;
 mod field;
 mod histogram;
@@ -47,8 +47,16 @@ pub use xy::*;
 /// `ColumnPool`. `Renderer::prepare` resolves them to allocation-stamped GPU
 /// handles; the resulting `PreparedFrame` owns those handles for immutable
 /// paint recording.
+///
+/// Its JSON carries a top-level `version`
+/// ([`DOCUMENT_VERSION`](crate::config::DOCUMENT_VERSION), #499): written on
+/// every save, and read as the current version when absent.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(remote = "Self")
+)]
 pub struct SeriesConfig {
     pub series_id: String,
     #[cfg_attr(
@@ -101,6 +109,7 @@ pub enum ErrorRef {
     derive(serde::Deserialize),
     serde(from = "WireRenderType")
 )]
+#[non_exhaustive]
 pub enum DataRenderType {
     /// Markers, a line and error bars over the series' x and y columns, in
     /// any combination [`XySeries::validate`] accepts.
@@ -123,7 +132,7 @@ pub enum DataRenderType {
     /// is read: the colours are the data. `Flat` paints each cell its
     /// colour, `Interpolated` blends each channel between sample points; a
     /// cell with a non-finite value in any channel is unpainted. Drawn flat
-    /// only; see [`Config::validate_rgb_image_series`](crate::config::Config::validate_rgb_image_series).
+    /// only; see `Config::validate_rgb_image_series`.
     RgbImage(RgbImageSeries),
     /// A vector field (quiver plot): one arrow per sample, with the direction
     /// and length given by the host's `u` / `v` components.
@@ -333,7 +342,7 @@ pub enum DataRenderType {
     /// column's value through `Config.colorbar`; without, the line's
     /// colour. Drawn in the precise draw style only, solid and linear
     /// without a fill; the columns must be GPU resident. See
-    /// [`Config::validate_parallel_series`](crate::config::Config::validate_parallel_series).
+    /// `Config::validate_parallel_series`.
     Parallel(ParallelSeries),
     /// An energy-level (Grotrian) diagram (#203): levels as strokes across
     /// the slots of a categorical `bottom_x` at their energies on `left_y`,
@@ -343,7 +352,7 @@ pub enum DataRenderType {
     /// `x_column` and `y_column` stay empty and nothing is registered. Drawn
     /// through the CPU sink and composited after the GPU data. See
     /// [`crate::energy_levels`] and
-    /// [`Config::validate_energy_levels`](crate::config::Config::validate_energy_levels).
+    /// `Config::validate_energy_levels`.
     EnergyLevels(crate::energy_levels::EnergyLevelSeries),
     /// A field over host-given triangles (#210): a fill, contour lines or
     /// both over the triangles of a triangle index column, whose vertices
@@ -352,7 +361,7 @@ pub enum DataRenderType {
     /// renderer interpolates given vertex values across each triangle and
     /// draws the level set of that interpolant, and computes nothing the
     /// reader reads as data. See [`crate::tri_mesh`] and
-    /// [`Config::validate_tri_mesh_series`](crate::config::Config::validate_tri_mesh_series).
+    /// `Config::validate_tri_mesh_series`.
     TriMesh(crate::tri_mesh::TriMeshSeries),
     /// A Feynman diagram (#234): vertices, the propagators that join them
     /// and their particles. DataLess: every value is SSOT configuration
@@ -360,7 +369,7 @@ pub enum DataRenderType {
     /// `y_column` stay empty and nothing is registered. A vertex position
     /// is optional; the automatic layout places the rest. Drawn through the
     /// CPU sink and composited after the GPU data. See [`crate::feynman`]
-    /// and [`Config::validate_feynman`](crate::config::Config::validate_feynman).
+    /// and `Config::validate_feynman`.
     Feynman(crate::feynman::FeynmanSeries),
     /// One channel of a monotonic group (#271): evenly spaced data the host
     /// lends on every call, drawn as a line through its M4 envelope per

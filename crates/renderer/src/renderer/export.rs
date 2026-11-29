@@ -168,6 +168,7 @@ pub(crate) fn pop_scope_now(scope: wgpu::ErrorScopeGuard) -> Result<Option<wgpu:
 /// produce byte-identical images. Vector exports (SVG, PDF) render the whole
 /// document. A radial chart has one panel, so both scopes are the same there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ExportScope {
     Panel,
     Document,
@@ -183,6 +184,7 @@ pub enum ExportScope {
 /// - `clear` is the background, fully transparent by default. A vector
 ///   export draws it as a rectangle under everything.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ExportOptions {
     pub scope: ExportScope,
     pub scale: f32,
@@ -215,11 +217,22 @@ impl ExportOptions {
     pub fn with_clear(self, clear: crate::color::Color) -> Self {
         Self { clear, ..self }
     }
+
+    /// These options with another scope.
+    pub fn with_scope(self, scope: ExportScope) -> Self {
+        Self { scope, ..self }
+    }
+
+    /// These options at another scale.
+    pub fn with_scale(self, scale: f32) -> Self {
+        Self { scale, ..self }
+    }
 }
 
 /// The chart an export renders: a chart the caller holds, or one registered
 /// with the renderer.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub enum ExportSource<'a> {
     /// A chart and its series as the caller holds them.
     Chart {
@@ -691,7 +704,7 @@ impl Renderer {
     /// GPU error that reached the uncaptured-error handler meanwhile (a
     /// browser scope resolves asynchronously).
     fn export_end<T>(&mut self, result: Result<T>) -> Result<T> {
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         let value = result?;
         self.health.check()?;
         Ok(value)
@@ -881,15 +894,14 @@ impl Renderer {
         for config in series {
             validate_contour_level_count(config.series_id.as_str(), &config.render_type)?;
             validate_line_fill(&self.pool, series.iter(), config)?;
-            chart
-                .config()
-                .validate_series_on_polar(config)
-                .map_err(|reason| FiggyError::InvalidSeriesConfig {
+            model::internal::validate::series_on_polar(chart.config(), config).map_err(
+                |reason| FiggyError::InvalidSeriesConfig {
                     series_id: config.series_id.clone(),
                     kind: reason,
-                })?;
+                },
+            )?;
         }
-        chart.config().validate_radar(series).map_err(|reason| {
+        model::internal::validate::radar(chart.config(), series).map_err(|reason| {
             FiggyError::InvalidSeriesConfig {
                 series_id: series
                     .iter()
@@ -898,15 +910,14 @@ impl Renderer {
                 kind: reason,
             }
         })?;
-        chart
-            .config()
-            .validate_view3d_series(series)
-            .map_err(|reason| FiggyError::InvalidSeriesConfig {
+        model::internal::validate::view3d_series(chart.config(), series).map_err(|reason| {
+            FiggyError::InvalidSeriesConfig {
                 series_id: series
                     .first()
                     .map_or_else(String::new, |s| s.series_id.clone()),
                 kind: reason,
-            })?;
+            }
+        })?;
         let scale = clamp_export_scale(scale);
         // A document export covers every area; a panel export the parent's.
         let orig = match scope {
@@ -937,7 +948,11 @@ impl Renderer {
         let scaled_chart = Chart::stored(scaled_config);
 
         // 2) Temp ChartView with scaled axis textures, at the export scale.
-        let view = self.create_chart_view_at(&scaled_chart, panel_rect, scale)?;
+        let view = self.create_chart_view(
+            &scaled_chart,
+            panel_rect,
+            crate::ViewOptions::new().with_display_scale(scale),
+        )?;
 
         // 3) Series styles — line_width also scales (extracted from render_type).
         let scaled_styles: Vec<ChartStyle> = series

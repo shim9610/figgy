@@ -20,7 +20,7 @@ pub(in crate::renderer) trait ColumnRegistration {
 
     /// The statistics of resident triangle index column `id` (#210); `None`
     /// when `id` is not one. Triangle columns are resident only.
-    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::TriangleStats>;
+    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats>;
 }
 
 impl ColumnRegistration for ColumnPool {
@@ -43,7 +43,7 @@ impl ColumnRegistration for ColumnPool {
             .and_then(|slot| slot.uniform_step)
     }
 
-    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::TriangleStats> {
+    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
         ColumnPool::triangle_stats(self, id)
     }
 }
@@ -67,7 +67,7 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
         self.0.uniform_step(id)
     }
 
-    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::TriangleStats> {
+    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
         self.0.triangle_stats(id)
     }
 }
@@ -245,7 +245,7 @@ pub(in crate::renderer) fn prepare_chart_replacement_plan(
     // normalized and the subplot links synced, and an element selection
     // ended when the registration it was made in changes.
     let mut config = config;
-    config.set_active_layer(config.active_layer);
+    config.set_active_layer(config.active_layer());
     config.sync_subplot_links(Some(&target.config));
     let clear_selection =
         registration_changed(&target.config, &config) && target.selected.is_some();

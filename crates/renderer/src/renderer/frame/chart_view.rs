@@ -42,8 +42,8 @@ pub struct ChartView {
     /// Panel pixel rect in surface coordinates.
     pub(in crate::renderer) panel_rect: Rect,
     /// The display or export scale the view's rasters were drawn at
-    /// ([`Renderer::create_chart_view_at`],
-    /// [`Renderer::refresh_axis_with_selection_at`]; 1 otherwise), the one a
+    /// ([`Renderer::create_chart_view`] with [`ViewOptions::with_display_scale`];
+    /// 1 otherwise; [`Renderer::refresh_axis`] redraws at it), the one a
     /// broken axis' piece frames snapped on (#205).
     pub(in crate::renderer) display_scale: f32,
     /// Generation of the renderer's cached constellation backdrop currently
@@ -233,7 +233,7 @@ impl ChartView {
 
     /// The snap guides the annotation overlay currently draws with its
     /// selection box (#440), as last passed to
-    /// [`Renderer::refresh_annotations_with_guides`].
+    /// [`Renderer::refresh_annotations`] ([`AnnotationRefresh::with_guides`]).
     pub fn annotation_snap_guides(&self) -> crate::layout::SnapGuides {
         self.annotation_guides
     }
@@ -273,7 +273,7 @@ impl ChartView {
     /// decade step. Empty when every setting is drawn as written.
     ///
     /// [`Renderer::create_chart_view`] sets it, and every successful
-    /// [`Renderer::refresh_axis`] / [`Renderer::refresh_axis_with_selection`]
+    /// [`Renderer::refresh_axis`]
     /// re-derives it from the chart it rasterized; nothing else changes it.
     /// A host that refreshes only when its dirty flag or
     /// [`ChartRenderStamp::needs_raster_since`] says the raster changed reads

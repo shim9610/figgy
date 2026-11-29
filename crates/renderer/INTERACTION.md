@@ -66,7 +66,7 @@ recomputes hit regions or label positions.
 
 ### 데카르트 차트의 데이터 픽 / Cartesian data pick ([#381](https://github.com/shim9610/figgy/issues/381))
 
-- 등록 차트의 `pick_chart`와 `pick_chart_data`(WASM의 `pick_point`, `pick_data`)는 그려진 잉크로 판정한다.
+- 등록 차트의 `ChartMut::pick`와 `ChartMut::pick_data`(WASM의 `pickPoint`, `pickData`)는 그려진 잉크로 판정한다.
   커서에서 `max_distance_px` 안에 잉크가 있으면 적중이고, 가장 가까운 잉크 텍셀을 그린 맨 위
   시리즈(소유자, `PickResult::owner`)가 무엇을 고를지 정한다. 거리가 같으면 활성 레이어, 그다음
   나중에 그린 패널과 시리즈가 이긴다.
@@ -77,7 +77,7 @@ recomputes hit regions or label positions.
 - 사거리 안에 잉크가 없으면 빗나감이다. 값 라벨과 DataLess 시리즈는 마스크에 없으므로 typed 적중이
   그대로 답한다. 몸체 소유자가 활성 레이어가 아닌 레이어에 있으면, 그 레이어의 typed 커널만 돌려
   그 typed 적중을 고른다. 오버레이가 활성이어도 기본 레이어의 막대를 누르면 막대가 선택된다.
-- Registered charts' `pick_chart` and `pick_chart_data` (`pick_point` and `pick_data` in the WASM
+- Registered charts' `ChartMut::pick` and `ChartMut::pick_data` (`pickPoint` and `pickData` in the WASM
   wrapper) decide by drawn ink. The cursor hits when ink lies within `max_distance_px` of it, and the
   topmost series drawn at the nearest inked texel (the owner, `PickResult::owner`) decides what is
   selected. An exact tie goes to the active layer, then to the panel and series drawn later.
@@ -103,7 +103,7 @@ recomputes hit regions or label positions.
 | 축 제목 | `AxisTitle(Side)` | 회전된 제목도 포인터의 화면 방향으로 이동 |
 | 범례 | `Legend` | 기호와 모든 행을 함께 이동 |
 | 원형 조각 라벨 | `RadialLabel(RadialTarget)` | 이름·수치 줄을 함께 이동. 외부 라벨의 연결선은 라벨의 일부로, 조각에서 시작해 옮긴 글자까지 이어진다. 선택 테두리와 판정 영역은 글자 줄과 연결선을 각각 감싼다 |
-| 막대·박스·레이더 값 라벨 | `PickedDataRef::ValueLabel { series_id, category_index }`(선택), 이동량은 시리즈의 `labels.offsets` | 해당 값 라벨만 이동. 데이터 선택(`pick_chart_data`)으로 고르며, 아래 "Value labels" 참고 |
+| 막대·박스·레이더 값 라벨 | `PickedDataRef::ValueLabel { series_id, category_index }`(선택), 이동량은 시리즈의 `labels.offsets` | 해당 값 라벨만 이동. 데이터 선택(`ChartMut::pick_data`)으로 고르며, 아래 "Value labels" 참고 |
 
 원형 차트는 축과 범례를 그리지 않으므로 그 히트 영역도 없다. 레이더 차트는 극좌표
 차트이므로 아래 극좌표 축 드래그 규칙을 따른다. 숨긴 제목·라벨·범례는
@@ -131,16 +131,16 @@ axes, tick and category labels and axis titles are selected and dragged as
 on any Cartesian chart, the plot area is dragged and resized, the annotation
 layer and the active layer route as below, and overlays and subplots carry
 their own bar groups. A bar is picked by the typed data pick
-(`pick_chart_data`) as `PickedData::HistogramBin { series_id, bin_index }`,
+(`ChartMut::pick_data`) as `PickedData::HistogramBin { series_id, bin_index }`,
 `bin_index` the category row, through the bar's drawn shape (rounded
 corners and overrides included); a host's hover and click use this pick
-(`pick_data` in the WASM wrapper), as for histogram bins. A selected bar
+(`pickData` in the WASM wrapper), as for histogram bins. A selected bar
 (`PickedDataRef::HistogramBin` in `Config.picked_data`) draws an inside
 outline in the highlight colour and gains its emphasis brightness. In the
-WASM wrapper `step_selection(dx, dy)` (the model's `Config::step_selection`,
+WASM wrapper `stepSelection(dx, dy)` (the model's `Config::step_selection`,
 which native hosts call with their column lengths) moves along the categories on the
 category axis' pointer direction and across the series of the bar group on
-the other, and `selection_details()` reports the category id and label and
+the other, and `selectionDetails()` reports the category id and label and
 the bar's value. An axis line that crosses
 the value axis (`AxisOptions::cross_at`) is hit and dragged where it is
 drawn. The bars' value labels are pick and drag targets of their own
@@ -152,13 +152,13 @@ with the same Cartesian interactions: decoration selection and drag, the
 plot area, the annotation layer and the active layer, and overlays and
 subplots with their own box groups. Every drawn part of a box (the body,
 the whiskers and caps, the median, the mean and each outlier) is picked by
-`pick_chart_data` as `PickedData::HistogramBin { series_id, bin_index }`
+`ChartMut::pick_data` as `PickedData::HistogramBin { series_id, bin_index }`
 for its box, `bin_index` the category row; a host's hover and click use
 this pick. A selected box (`PickedDataRef::HistogramBin`) draws an inside
 outline around its painted body, the notch included, and gains its
-emphasis brightness. In the WASM wrapper `step_selection(dx, dy)` walks the
+emphasis brightness. In the WASM wrapper `stepSelection(dx, dy)` walks the
 categories and the series of the box group (the boxes, never their
-outliers), and `selection_details()` reports the category and the box's
+outliers), and `selectionDetails()` reports the category and the box's
 statistics read back from its record. The boxes' value labels are pick and
 drag targets of their own (Value labels, below). A box plot's violin
 answers its category the same way, inside its fill or on its outline, a
@@ -177,13 +177,13 @@ dragged as on any polar chart (each category label is its own element,
 `category_label_<i>`, and its selection shows the dashed ring that moves
 them all, #309), the plot area is dragged and resized, the
 annotation layer places ratio anchors, and polar subplots carry their own
-radar groups. A vertex is picked by `pick_chart_data` as
+radar groups. A vertex is picked by `ChartMut::pick_data` as
 `PickedData::Point { series_id, point_index }`, `point_index` the category row; the
 outline, its closing segment from the last category back to the first and
 the fill pick the series too, with the vertex markers over the outline and
 the outline over the fill. A picked vertex (`PickedDataRef::Point`) draws the
-picked ring. In the WASM wrapper `step_selection(dx, dy)` steps the vertices
-of the series and across the radar series, and `selection_details()`
+picked ring. In the WASM wrapper `stepSelection(dx, dy)` steps the vertices
+of the series and across the radar series, and `selectionDetails()`
 reports the category id and label. The vertices' value labels are pick and
 drag targets of their own (Value labels, below).
 
@@ -192,7 +192,7 @@ Range bars are a Cartesian series kind as well (`DataRenderType::RangeBars`,
 with the same interactions: decoration selection and drag, the plot area,
 the annotation layer and the active layer, and overlays and subplots with
 range groups of their own. The body, the whisker and the connector of a bar
-are picked by `pick_chart_data` as `PickedData::HistogramBin { series_id,
+are picked by `ChartMut::pick_data` as `PickedData::HistogramBin { series_id,
 bin_index }` for the bar, `bin_index` its row; the picked bar's highlight
 rings its body, and `step_selection` moves along the rows and across the
 range series of the layer.
@@ -204,7 +204,7 @@ and region fills are picked where they paint as
 `PickedData::Point { point_index }` (a fill's index is the lowest of an
 edge the cursor's ray crosses, and a fill loses every tie to a mark);
 the picked ring is drawn on the marker, `step_selection` walks the points
-(bounded by the shortest of the three columns), and `selection_details()`
+(bounded by the shortest of the three columns), and `selectionDetails()`
 reports `x`, `y` and `c`. An edge drags along its outward normal
 (`line_offset`), its tick labels drag along the edge (`label_offset_x`) and
 along the normal (`label_offset_y`), and the titles drag in screen space.
@@ -217,10 +217,10 @@ rejected.
 Parallel coordinates (`Config.parallel`, `DataRenderType::Parallel`,
 [configuration](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md#parallel-coordinates))
 keep the rectangular chart's interactions and add the axes' own. A row is
-picked by `pick_chart_data` as `PickedData::Point { point_index }` where its
+picked by `ChartMut::pick_data` as `PickedData::Point { point_index }` where its
 nearest segment is within the distance; the picked row is redrawn in the
 selection's colour and width over every row; `step_selection` walks the
-rows (bounded by the shortest column); `selection_details()` reports
+rows (bounded by the shortest column); `selectionDetails()` reports
 `values` (one per axis) and, mapped, `color_value`. Each parallel axis's
 tick labels are their own element (`Element::ParallelAxisLabel(i)`, hit id
 `parallel_axis_labels_{i}`) and drag into the axis's `label_offset`; the
@@ -232,7 +232,7 @@ band `0..1`); parallel subplots carry their own axes; overlays and streamed
 sources are rejected.
 
 Triangle mesh series (`DataRenderType::TriMesh`, #210) are picked by
-`pick_chart_data` as `PickedData::MeshTriangle { series_id, triangle_index,
+`ChartMut::pick_data` as `PickedData::MeshTriangle { series_id, triangle_index,
 vertex_index }`: the triangle under the cursor's pixel, or within one output
 pixel of its edge, where the fill paints, the later triangle on overlap;
 `vertex_index` is its vertex nearest the cursor and is not kept in the
@@ -240,7 +240,7 @@ selection. A contour stroke within the pick distance answers first, as
 `PickedData::ContourLevel` with the triangle in `x_index`. The picked
 triangle is outlined inside its edges and a picked level redrawn wider.
 `step_selection` walks the triangles with `dx` and the mesh series with
-`dy`; `selection_details()` reports the triangle's vertex indices and their
+`dy`; `selectionDetails()` reports the triangle's vertex indices and their
 coordinates and values. Decorations, the plot area, the annotation layer,
 overlays and subplots work as on any Cartesian chart. On a 3D chart
 (`Config.view_3d`, [triangle mesh guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/TRIMESH.md))
@@ -262,7 +262,7 @@ and a floor contour answers its level; a scatter or line series with a
 under the cursor, never a mark behind a surface. The picked sample's patch is
 outlined and brightened over anything in front of it, and a picked point is
 ringed at its projected place. `step_selection`
-walks the samples and `selection_details()` reports the sample's values. A
+walks the samples and `selectionDetails()` reports the sample's values. A
 data-area drag orbits the camera (`Config::orbit_view`) and
 `Config::zoom_view` zooms it; the data area's edges still resize it. A box
 axis drags along its edge's outward screen normal (`line_offset`), its tick
@@ -285,14 +285,14 @@ next to its own vertex (inside it or beside it,
 categorical axis staggers its category labels over rows
 ([#205](https://github.com/shim9610/figgy/issues/205)).
 
-- **Hover and click.** A label is a typed pick target: `pick_chart_data`
+- **Hover and click.** A label is a typed pick target: `ChartMut::pick_data`
   answers `PickedData::ValueLabel { series_id, category_index, distance_px }`
   within the pick distance of its selection box (0 inside it). A label is
   drawn over every series of its panel, so it wins every tie against the
   data under it: the pick of an inside label's pixels names the label, not
-  its bar. `pick_chart` (points and lines) does not see labels. In the WASM
-  wrapper `pick_data` reports `{ "kind": "value_label", series_id,
-  category_index, label_id, distance_px }` and `pick_point` reports a label
+  its bar. `ChartMut::pick` (points and lines) does not see labels. In the WASM
+  wrapper `pickData` reports `{ "kind": "value_label", series_id,
+  category_index, label_id, distance_px }` and `pickPoint` reports a label
   under the pointer before any point, as `{ source_id, series_id,
   point_index: category, distance_px, label_id }`.
 - **Selection.** A selected label is the typed selection
@@ -301,7 +301,7 @@ categorical axis staggers its category labels over rows
   box: its content box grown by `SELECTION_PADDING` (2 px), stroked
   `SELECTION_STROKE_WIDTH` (1.5 px) wide in `SELECTION_COLOR`.
   `step_selection` does not step a label (it returns `false`), and
-  `selection_details()` reports its category, string, offset and
+  `selectionDetails()` reports its category, string, offset and
   `label_id`. A radar series with `Emphasized` labels shows them while it has
   a selection.
 - **Drag.** A drag writes the label's offset through
@@ -309,12 +309,12 @@ categorical axis staggers its category labels over rows
   deltas; the first drag fills `labels.offsets` with one zero offset per
   category); the next frame draws the label there. A drag is bounded only
   by `MAX_VALUE_LABEL_OFFSET` (4096 px) along either axis. The decoration
-  hit map (`hit_test`, `on_press`) does not report labels; find them with
+  hit map (`hitTest`, `onPress`) does not report labels; find them with
   the data pick. A WASM host presses a label by
   the id a pick reported, `"series:<series_id>:label:<index>"`
   (`value_label_id` / `parse_value_label_id`):
-  `press_value_label(label_id)` selects it and starts the drag, `on_move`
-  moves it and `on_release` ends it. A legacy document's `DataLabel`
+  `pressValueLabel(label_id)` selects it and starts the drag, `onMove`
+  moves it and `onRelease` ends it. A legacy document's `DataLabel`
   offsets are read into `labels.offsets`.
 - **Export, overlays and subplots.** PNG export draws the labels at the
   export scale, so a 2x export renders the strings sharply at twice the
@@ -331,29 +331,35 @@ Use the displayed frame's decoration hit map to select and drag labels. Each
 radial label can move independently; axis tick labels move together as a group. Drag deltas are
 floating-point logical pixels, so small fractional adjustments are supported. Store selection in `decorations.selected`,
 apply `drag_by` to `chart.decorations`, and prepare a new frame before drawing or
-using the updated hit map. Export uses the same stored offsets.
+using the updated hit map. Export uses the same stored offsets. A radial
+chart's document is the renderer's (#512): its edits go through
+`RadialChartMut::edit_chart`, and the frame's decoration calls take the
+stored document (`chart()`).
 
 Reset an element with `decorations.reset(&id)` to restore its automatic position.
 
 ## 호출 순서
 
 ```rust,no_run
-use renderer::{RadialChart, RadialRenderer, DecorationId};
-# fn edit(renderer: &mut RadialRenderer, chart: &mut RadialChart) -> Result<(), renderer::RadialError> {
+use renderer::{RadialChartMut, DecorationId};
+# fn edit(renderer: &mut RadialChartMut<'_>) -> Result<(), renderer::FiggyError> {
 // 실제 모델/크기/DPR에 맞춰 준비한 프레임으로만 선택한다.
-let frame = renderer.prepare(chart, (800, 520), 2.0)?;
-// 원형 차트의 장식 요소는 차트에서 위치를 다시 계산하므로 프레임을 준비한 차트를 넘긴다.
-if let Some(hit) = frame.decoration_at(chart, [120.0, 180.0]) {
-    let target: DecorationId = frame.decoration_id(chart, hit).unwrap();
-    chart.decorations.selected = Some(target);
-
-    // 프레임별 포인터 이동량. 누적 drag_delta를 매번 더하지 않는다.
-    let result = frame.drag_decoration(chart, hit, 8.0, -4.0);
+let frame = renderer.prepare((800, 520), 2.0)?;
+// 원형 차트의 장식 요소는 차트에서 위치를 다시 계산하므로 프레임을 준비한 문서를 넘긴다.
+// 문서는 렌더러가 저장한다(#512).
+if let Some(hit) = frame.decoration_at(renderer.chart()?, [120.0, 180.0]) {
+    let target: DecorationId = frame.decoration_id(renderer.chart()?, hit).unwrap();
+    // 편집은 저장된 문서에 검증을 거쳐 반영한다.
+    let result = renderer.edit_chart(|chart| {
+        chart.decorations.selected = Some(target);
+        // 프레임별 포인터 이동량. 누적 drag_delta를 매번 더하지 않는다.
+        frame.drag_decoration(chart, hit, 8.0, -4.0)
+    })?;
     // result: Some(Moved), Some(Rejected(OutOfBounds)), 또는 없는 hit면 None.
     // 거절 시 상태는 바뀌지 않는다.
     let _ = result;
 }
-let next_frame = renderer.prepare(chart, (800, 520), 2.0)?;
+let next_frame = renderer.prepare((800, 520), 2.0)?;
 // next_frame.draw(...) 또는 renderer.export_rgba(...).
 # Ok(()) }
 ```
@@ -386,21 +392,23 @@ let result = element.as_draggable().unwrap()
 감싼 메서드다.
 
 ```rust,no_run
-# fn resize(renderer: &mut renderer::RadialRenderer, chart: &mut renderer::RadialChart)
-# -> Result<(), renderer::RadialError> {
+# fn resize(renderer: &mut renderer::RadialChartMut<'_>)
+# -> Result<(), renderer::FiggyError> {
 use renderer::{DecorationId, layout::NudgeResult, resize::ResizeHandle};
-let displayed = renderer.prepare(chart, (800, 520), 2.0)?;
+let displayed = renderer.prepare((800, 520), 2.0)?;
 let id = displayed.decoration(&DecorationId::DataArea).unwrap();
-let mut trial = chart.clone();
-trial.decorations.selected = Some(DecorationId::DataArea);
-if displayed.resize_decoration(&mut trial, id, ResizeHandle::SE, -80., -60.)
-    == Some(NudgeResult::Moved)
-{
-    // 글자가 들어갈 공간까지 검사한 뒤 편집 결과를 확정한다.
-    let next = renderer.prepare(&trial, (800, 520), 2.0)?;
-    *chart = trial;
-    // next.draw(...)
-    let _ = next;
+let previous = renderer.chart()?.clone();
+let moved = renderer.edit_chart(|chart| {
+    chart.decorations.selected = Some(DecorationId::DataArea);
+    displayed.resize_decoration(chart, id, ResizeHandle::SE, -80., -60.)
+})?;
+if moved == Some(NudgeResult::Moved) {
+    // 글자가 들어갈 공간까지 검사하고, 맞지 않으면 앞의 문서로 되돌린다.
+    match renderer.prepare((800, 520), 2.0) {
+        // next.draw(...)
+        Ok(next) => drop(next),
+        Err(_) => renderer.set_chart(previous)?,
+    }
 }
 # Ok(()) }
 ```
@@ -453,9 +461,9 @@ Cartesian 차트(범주형 막대·박스플롯 포함)는 `Config`를, 원형 �
 Cartesian용 `FiggyChart`와 별도로 WASM 래퍼는 원형 차트를 위한
 `FiggyBoundedChart`를 제공한다. 이 클래스는 히트맵·ID·선택·드래그·크기 조정·출력을 노출하며,
 호스트는 포인터 이벤트를 연결하고 문서를 바꾼 뒤 새 프레임을 그린다. 초기 표시는
-`first_frame_ready()`를 기다린다. 장식을 원래 자리로 돌리는 `reset_decoration_position(id)`는
+`firstFrameReady()`를 기다린다. 장식을 원래 자리로 돌리는 `resetDecorationPosition(id)`는
 `decorations.reset(&id)`를 그대로 감싸며(#313), 반대 방향으로 끄는 것과 달리 오프셋을 남기지 않는다. [WASM API](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host)를 참고한다.
-레이더 문서는 극좌표 차트이므로 `FiggyChart.set_radar_document`로 연다.
+레이더 문서는 극좌표 차트이므로 `FiggyChart.setRadarDocument`로 연다.
 
 네이티브 연결 예제는 저장소의 [egui 예제 크레이트](https://github.com/shim9610/figgy/blob/master/examples/egui)에 있는 `radial_editor`다.
 저장소 루트에서 `cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor`처럼 실행한다.
@@ -470,7 +478,7 @@ Cartesian용 `FiggyChart`와 별도로 WASM 래퍼는 원형 차트를 위한
 `Draggable::drag_from(cfg, measure, at, dx, dy)`와 `Config::nudge_from(element, measure, Some(at), dx, dy)`에
 이동량을 잰 기준 포인터 위치 `at`(차트 내부 논리 픽셀)을 함께 넘긴다. `drag_from`의 기본 구현은
 `at`을 무시하고 `drag_by`를 호출하므로, 극좌표 축과 눈금 라벨이 아닌 요소는 `drag_by`와 똑같이
-움직인다. 웹 래퍼의 `on_move`는 누른 지점에 이동량을 누적한 포인터 위치를 넘긴다. 상단·우측 축은
+움직인다. 웹 래퍼의 `onMove`는 누른 지점에 이동량을 누적한 포인터 위치를 넘긴다. 상단·우측 축은
 그리지 않으므로 축 선·눈금 라벨·제목 모두 히트 영역이 없다. 각도나 반지름 눈금 라벨을 선택하면
 원 전체를 감싸는 상자 하나 대신 라벨마다 그려진 자리에 선택 상자를 그린다
 (`SelectionBox::outline()`이 `SelectionOutline::Parts`이고, 반직선도 선과 눈금마다 그려진 자리에 상자를 그린다). 차트 제목, 하단·좌측 축 제목, 범례,
@@ -600,10 +608,10 @@ top side while its `link_x` is off). `ChartView::render_warnings` merges every
 panel's tick warnings, overlay ones tagged `WarningAxis::OverlayY(index)` and
 `WarningAxis::OverlayX(index)`.
 
-**Interaction target.** `Renderer::set_active_layer(chart, LayerRef)` and
-`active_layer(chart)` choose the layer the hit map addresses; the model has the
+**Interaction target.** `chart_mut(chart).set_active_layer(LayerRef)` and
+`chart(chart).active_layer()` choose the layer the hit map addresses; the model has the
 same `Config::set_active_layer` / `active_layer()` for low-level hosts and the
-WASM wrapper exposes `set_active_layer(json)` / `active_layer()`. Build the hit
+WASM wrapper exposes `setActiveLayer(json)` / `activeLayer()`. Build the hit
 map with `HitMap::for_active_layer(&config)`: `Base` is exactly
 `standard_chart()`. An active overlay registers the shared elements first: the
 data area, the parent's axes it shares with their label bands and titles,
@@ -631,13 +639,13 @@ previous layer's map — and advances the raster revision when there was one, so
 the selection chrome is redrawn; the data revision is untouched. An `Overlay`
 index past the overlay list is stored as `Base` by the setter and by every
 config replacement, so deleting the active overlay recovers to `Base`. GPU
-data picking (`pick_chart`, `pick_chart_data`) addresses the active layer: it
+data picking (`ChartMut::pick`, `ChartMut::pick_data`) addresses the active layer: it
 uses that layer's panel (the ranges it scales by, the group data area) and
 only the series it scales; the base layer answers while the annotation layer is active.
 
 **Linked axes.** Each overlay links or unlinks its X and Y axes
 (`OverlayLayer::link_x`, `link_y`). A linked side follows the parent's axis,
-so one `set_chart_config` or `set_chart_view_state` call moves every layer
+so one `ChartMut::set_config` or `ChartMut::set_view_state` call moves every layer
 linked to it; an unlinked side moves on its own. `ChartViewState::overlay_y`
 and `overlay_x` carry each overlay's own Y and X range and must each have
 exactly as many entries as the document has overlays. Every panel takes its
@@ -646,9 +654,9 @@ the base moved and an overlay not. Overlay axes are fitted from the
 registered columns' statistics: `Chart::auto_fit_overlay_y_extent` /
 `auto_fit_overlay_y_union` / `set_overlay_y_range` and their `_x_` twins
 natively (a linked side fits or sets the parent's axis),
-`auto_fit_overlay_y(layer, column, padding)` and `auto_fit_overlay_x` in the
+`autoFitOverlayY(layer, column, padding)` and `autoFitOverlayX` in the
 WASM wrapper.
-The WASM `auto_fit_all(padding)` (also on `<figgy-chart>`) fits only the axes
+The WASM `autoFitAll(padding)` (also on `<figgy-chart>`) fits only the axes
 of the active layer, each from the series drawn against it
 (`Config::layer_of_series`). With `Base` or `Annotations` active (the
 annotation layer draws on the base axes) it fits the parent's `bottom_x` and
@@ -658,14 +666,14 @@ towards `bottom_x` while its `link_x` is on and towards `left_y` while its
 its series: its Y axis (or, with `link_y` on, the parent's Y axes with every
 series drawn against them) and its X axis while `link_x` is off. Series of a subplot count only where an axis is linked (see
 "Subplots"). To fit every layer, a host sets each layer active in turn
-(`set_active_layer`, then `auto_fit_all`) or calls `auto_fit_overlay_y` /
-`auto_fit_overlay_x` / `auto_fit_subplot` with explicit columns.
+(`setActiveLayer`, then `autoFitAll`) or calls `autoFitOverlayY` /
+`autoFitOverlayX` / `autoFitSubplot` with explicit columns.
 
 **Export.** `export_rgba` / `export_png`
 (and their `_with_clear` and blocking native variants) render the whole group
 into one image; the panel exports (`ExportScope::Panel`) render the
 base panel only. For a document without overlays both produce byte-identical
-images. The WASM `export_png` exports the document.
+images. The WASM `exportPng` exports the document.
 
 **Annotations on a layered document.** The document has one annotation layer.
 It is drawn once, with anchors in the parent's own axes (`bottom_x` /
@@ -745,24 +753,24 @@ and half a handle, so it is drawn with the subplot wherever the subplot
 is. The registration does not depend on where the
 subplots are, so a frame moved over or out of another panel keeps its ids.
 A host that scales the document to its surface holds the placement for the
-drag (`Renderer::hold_chart_display(id, true)` on the press that starts
+drag (`chart_mut(id).hold_display(DisplayHold::Held)` on the press that starts
 it, `false` on the release): the document keeps the scale and the position
 of its parent chart it had when the hold began, so a frame dragged past the
 document's edge, which grows the document, does not rescale the page under
 the pointer; parts that leave the surface are cut, and the release fits the
-document again. The WASM wrapper does this in `on_press` / `on_release`,
+document again. The WASM wrapper does this in `onPress` / `onRelease`,
 the playground in its pointer handlers.
 
 **Linked axes.** `ChartViewState::subplots` carries one view state per
 subplot (a linked axis reads as its root's range) and must match the
-document's subplot and subplot-overlay counts. One `set_chart_view_state`,
-`set_chart_config` or `set_chart_state` call carries an edit of any linked
+document's subplot and subplot-overlay counts. One `ChartMut::set_view_state`,
+`ChartMut::set_config` or `ChartMut::set_state` call carries an edit of any linked
 axis to the root of its group and moves every member in the same call
 (`Config::sync_subplot_links`), so no frame can show one linked chart moved and
 another not. Auto-fit writes the root of a linked axis, so a fit moves the
 whole link group: `Chart::auto_fit_subplot_{x,y}_{extent,union}` natively,
-`auto_fit_subplot(index, axis, columns, padding)` in the WASM wrapper, fitted
-to the columns the host names. The WASM `auto_fit_all(padding)` chooses the
+`autoFitSubplot(index, axis, columns, padding)` in the WASM wrapper, fitted
+to the columns the host names. The WASM `autoFitAll(padding)` chooses the
 series itself. With `Subplot(i)` active it fits subplot `i`'s X and Y axes;
 with `SubplotOverlay(i, n)` active, that overlay's Y axis (with `link_y` on,
 the subplot's `left_y`) and its own X axis while its `link_x` is off. A linked axis
@@ -786,8 +794,8 @@ whole document (`Config::document_area`, the union of every chart area) to the
 surface and returns the rect where the parent's area lands;
 `GpuPickRequest::display_panel_px` is the displayed document rect
 (`fit_display_panel` of the document area), or the held placement while a
-subplot frame drags (above). A base-layer pick (`pick_chart`,
-`pick_chart_data`) whose cursor lies in a subplot's frame runs on that
+subplot frame drags (above). A base-layer pick (`ChartMut::pick`,
+`ChartMut::pick_data`) whose cursor lies in a subplot's frame runs on that
 subplot, as if it were the active layer (`Config::subplot_at`); on any
 other active layer the host has chosen the layer itself. The document export renders the
 union; the panel export (`ExportScope::Panel`) keeps the parent's area. The document's one annotation
@@ -857,10 +865,10 @@ nearest to the cursor within `max_distance_px`, an exact tie goes to the panel
 drawn later, so where members overlap the last member in `line_offsets.series`
 order painted there owns the ink, since the member panels composite in that
 order and a later member's fill covers an earlier member's line. The owner
-member's nearest datum is the hit, and a typed pick (`pick_chart_data`)
-selects that datum too; with no ink in reach `pick_chart` misses. A pick names
+member's nearest datum is the hit, and a typed pick (`ChartMut::pick_data`)
+selects that datum too; with no ink in reach `ChartMut::pick` misses. A pick names
 the source index;
-`selection_details` in the WASM wrapper reports the column's own, unshifted
+`selectionDetails` in the WASM wrapper reports the column's own, unshifted
 values, and
 `step_selection` walks the source indices and the series order as without a
 group.
@@ -876,7 +884,7 @@ scene labels each trace at its start).
 **Fit and export.** `Chart::auto_fit_layer_union` fits the base range from
 every member's extents plus its shift (a factor of `10^shift` on a
 logarithmic axis, `Chart::line_offset_fit_extents`), and the WASM
-`auto_fit_all` does the same. The document export
+`autoFitAll` does the same. The document export
 (PNG at any scale, SVG and PDF) draws every member; the panel export (`ExportScope::Panel`) keeps
 the base panel.
 
@@ -928,7 +936,7 @@ nothing else (`ChartView::layer_stamps()` counts each layer's writes).
 axes and the data area, so a host that refreshes the axis raster needs no
 second call for the same frame. Toggling `visible` moves no raster revision;
 the next draw simply shows or hides the annotations. On the radial chart
-`prepare_annotations(chart, size, scale)` returns an
+`prepare_annotations(size, scale)` returns an
 `Arc<BoundedAnnotationFrame>` cached beside the frame: an item edit or a
 selection change returns the same `Arc<Frame>` with the same label raster and
 a new annotation frame; a `visible` toggle returns an annotation frame that
@@ -1012,29 +1020,34 @@ tool.
 
 ```rust,no_run
 use renderer::{Anchor, Annotation, AnnotationKind, DecorationId};
-# fn edit(renderer: &mut renderer::RadialRenderer, chart: &mut renderer::RadialChart)
-# -> Result<(), renderer::RadialError> {
-chart.annotations.items.push(Annotation::new(AnnotationKind::Arrow {
-    from: Anchor::Ratio { x: 0.2, y: 0.8 },
-    to: Anchor::Ratio { x: 0.4, y: 0.6 },
-    style: Default::default(),
-    text: None,
-}));
-chart.annotations.items.push(Annotation::new(AnnotationKind::Text {
-    anchor: Anchor::Ratio { x: 0.6, y: 0.1 },
-    text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 12., ""),
-    box_style: Some(Default::default()),
-    align: Default::default(),
-}));
-let frame = renderer.prepare(chart, (800, 520), 2.0)?;
-let layer = renderer.prepare_annotations(chart, (800, 520), 2.0)?;
+# fn edit(renderer: &mut renderer::RadialChartMut<'_>)
+# -> Result<(), renderer::FiggyError> {
+// The renderer stores the document (#512): edits go through `edit_chart`.
+renderer.edit_chart(|chart| {
+    chart.annotations.items.push(Annotation::new(AnnotationKind::Arrow {
+        from: Anchor::Ratio { x: 0.2, y: 0.8 },
+        to: Anchor::Ratio { x: 0.4, y: 0.6 },
+        style: Default::default(),
+        text: None,
+    }));
+    chart.annotations.items.push(Annotation::new(AnnotationKind::Text {
+        anchor: Anchor::Ratio { x: 0.6, y: 0.1 },
+        text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 12., ""),
+        box_style: Some(Default::default()),
+        align: Default::default(),
+    }));
+})?;
+let frame = renderer.prepare((800, 520), 2.0)?;
+let layer = renderer.prepare_annotations((800, 520), 2.0)?;
 if let Some(hit) = layer.annotations().hit_test([400.0, 60.0]) {
     let index = layer.annotations().element(hit).unwrap().index;
-    chart.decorations.selected = Some(DecorationId::Annotation(index));
-    // Frame delta in logical pixels; the anchor is written back through the frame's space.
-    let _ = layer.annotations().drag_by(&mut chart.annotations, hit, 8.0, -4.0);
+    renderer.edit_chart(|chart| {
+        chart.decorations.selected = Some(DecorationId::Annotation(index));
+        // Frame delta in logical pixels; the anchor is written back through the frame's space.
+        layer.annotations().drag_by(&mut chart.annotations, hit, 8.0, -4.0)
+    })?;
 }
-let layer = renderer.prepare_annotations(chart, (800, 520), 2.0)?;
+let layer = renderer.prepare_annotations((800, 520), 2.0)?;
 // In the pass: frame.draw(pass); layer.draw_overlay(pass).
 # let _ = frame; let _ = layer;
 # Ok(()) }
@@ -1048,17 +1061,17 @@ draws the layer at the export scale, measured like the axes, so 1× and 2×
 exports place each item where their hit maps do.
 
 The WASM wrappers expose the layer on both classes (`FiggyChart`,
-`FiggyBoundedChart`): `annotations()`, `hit_annotation(x, y)`,
-`select_annotation(index | null)`, `selected_annotation()`,
-`annotation_handle(index, x, y)`, `drag_annotation(index, dx, dy, handle)`,
-`add_annotation(json)`, `set_annotation(index, json)`,
-`remove_annotation(index)`, `set_annotations_visible(bool)`,
-`pointer_to_anchor(x, y, "Data" | "Ratio")`, `annotation_warnings()` and
-`annotation_preview(json)` (#312, #334: where an item not added yet would be
+`FiggyBoundedChart`): `annotations()`, `hitAnnotation(x, y)`,
+`selectAnnotation(index | null)`, `selectedAnnotation()`,
+`annotationHandle(index, x, y)`, `dragAnnotation(index, dx, dy, handle)`,
+`addAnnotation(json)`, `setAnnotation(index, json)`,
+`removeAnnotation(index)`, `setAnnotationsVisible(bool)`,
+`pointerToAnchor(x, y, "Data" | "Ratio")`, `annotationWarnings()` and
+`annotationPreview(json)` (#312, #334: where an item not added yet would be
 drawn, read-only); see
-[the WASM guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host). Their pointer methods (`hit_test`, `on_press`,
-`on_move` and `decoration_bounds` on `FiggyChart`; `hit_decoration`,
-`select_decoration`, `resize_handle` and `drag` on `FiggyBoundedChart`) follow
+[the WASM guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host). Their pointer methods (`hitTest`, `onPress`,
+`onMove` and `decorationBounds` on `FiggyChart`; `hitTest`, `onPress`,
+`onMove`, `selectDecoration`, `resizeHandle` and `dragDecoration` on `FiggyBoundedChart`) follow
 the route above and name items as `"annotation_<n>"`.
 
 ## SVG and PDF export
@@ -1093,8 +1106,8 @@ step pieces (`DataLineStyleConfig.interpolation`); see the
 [configuration reference](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md#area-fill-and-step-lines).
 Interaction contracts:
 
-- The fill is a property of the line and picks as part of it. `pick_chart`
-  and `pick_chart_data` (`pick_point` and `pick_data` in the WASM wrapper)
+- The fill is a property of the line and picks as part of it. `ChartMut::pick`
+  and `ChartMut::pick_data` (`pickPoint` and `pickData` in the WASM wrapper)
   hit a fill only where the cursor lies inside a trapezoid it paints
   (distance zero), and resolve the hit to the line's samples: the filled
   segment's nearer endpoint, by the stepped-path rule below. Every fill is
@@ -1139,14 +1152,14 @@ competes by distance. A layout that fails is the pick's error. The picked
 part is drawn in the series' `style.picked` colour, `width_extra_px` wider;
 a picked label is boxed. `step_selection` walks the vertices or the
 propagators by `dx` and the Feynman series by `dy`; a label does not step.
-`Renderer::drag_feynman(chart, series_id, hit, dx, dy)` drags a
+`chart_mut(chart).drag_feynman(series_id, hit, dx, dy)` drags a
 `FeynmanHit` in the series' panel space: `Vertex(i)` moves a vertex through
 the axes, committing the whole layout on the first drag so no other vertex
 moves; `Propagator(i)` sets a line's bend to the arc through its moved
 middle. A label moves in logical pixels through the value-label drag,
 `FeynmanSeries::drag_label` on the host's series, and `drag_feynman`
-refuses it. The web wrapper's `press_feynman` starts these drags, a label's
-through the same pointer as `press_value_label`. These drags are general
+refuses it. The web wrapper's `pressFeynman` starts these drags, a label's
+through the same pointer as `pressValueLabel`. These drags are general
 chart calls, so a Feynman series lives on a general chart or a subplot: a
 monotonic chart refuses one (`RuleKind::MonotonicFeynman`, [API.md](API.md#entry-points-and-input-contracts)). See
 [Feynman diagrams](FEYNMAN.md).

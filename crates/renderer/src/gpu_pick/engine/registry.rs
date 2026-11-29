@@ -462,7 +462,7 @@ impl GpuPickEngine {
         PreparedPickRegistryTransition { engine: self, next }.commit();
     }
 
-    /// Rebind registered columns after an in-place [`ColumnPool::defragment`].
+    /// Rebind registered columns after an in-place `ColumnPool::defragment`.
     ///
     /// Defragmentation changes the backing buffer, offsets, and generations,
     /// but preserves every value. This method verifies every referenced column

@@ -1,9 +1,9 @@
 //! Tick planning: the "nice" spacing rule every axis shares.
 //!
-//! [`nice_linear_step`] and [`nice_log_step`] are the one spacing rule. The
+//! `nice_linear_step` and `nice_log_step` are the one spacing rule. The
 //! Cartesian axis helpers (`Chart::set_x_range` and the fits) call it through
-//! [`axis_major_spacing`] with [`AXIS_LINEAR_TARGET`] and
-//! [`AXIS_LOG_TARGET`]; [`AxisOptions::compute_nice_ticks`] calls it with the
+//! [`axis_major_spacing`] with `AXIS_LINEAR_TARGET` and
+//! `AXIS_LOG_TARGET`; `AxisOptions::compute_nice_ticks` calls it with the
 //! caller's target and also widens the range to whole steps, which is what
 //! the legacy document readers' fixed value axes and contour levels use.
 
@@ -19,6 +19,7 @@ pub struct TickPlan {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TickError {
     InvalidRange,
     NonPositiveLog,
@@ -27,26 +28,39 @@ pub enum TickError {
     OutsideProbability,
 }
 
+impl std::fmt::Display for TickError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidRange => "the axis range is not finite and increasing",
+            Self::NonPositiveLog => "a logarithmic axis range must be positive",
+            Self::ZeroTargetCount => "the target tick count must be positive",
+            Self::OutsideProbability => "a probability axis range must lie inside (0, 1)",
+        })
+    }
+}
+
+impl std::error::Error for TickError {}
+
 /// Major ticks a linear Cartesian axis aims for: with
 /// [`LooseRange::Above`] the step is 0.2, 0.5 or 1 × 10^k of the span, so a
 /// span gets 5 to 10 major intervals.
-pub const AXIS_LINEAR_TARGET: usize = 10;
+pub(crate) const AXIS_LINEAR_TARGET: usize = 10;
 
 /// Major ticks a logarithmic Cartesian axis aims for: 1 decade per major
 /// tick up to 6 decades, 2 up to 12, then `ceil(decades / 6)`.
-pub const AXIS_LOG_TARGET: usize = 7;
+pub(crate) const AXIS_LOG_TARGET: usize = 7;
 
-/// How the first stage of [`nice_linear_step`] rounds the span up to a
+/// How the first stage of `nice_linear_step` rounds the span up to a
 /// 1·2·5 × 10^k "loose range" before dividing it into steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LooseRange {
     /// The smallest of 1, 2, 5 and 10 × 10^k at least the span (Heckbert's
-    /// closed classes). [`AxisOptions::compute_nice_ticks`] uses it, and
+    /// closed classes). `AxisOptions::compute_nice_ticks` uses it, and
     /// with it the legacy document readers and contour levels.
     AtLeast,
     /// The smallest of 2, 5 and 10 × 10^k strictly above the span's leading
     /// digit class: a span of exactly 1, 2 or 5 × 10^k rounds up to the next
-    /// class. With [`AXIS_LINEAR_TARGET`] this is the Cartesian axis rule.
+    /// class. With `AXIS_LINEAR_TARGET` this is the Cartesian axis rule.
     Above,
 }
 
@@ -112,7 +126,7 @@ fn finite_nice_value(value: f64, fallback: f64) -> f64 {
 /// 10^k. `None` when `span` is not finite and positive. A span too small for
 /// the arithmetic (subnormal) is its own step; the result is always finite
 /// and positive.
-pub fn nice_linear_step(span: f64, target: usize, loose: LooseRange) -> Option<f64> {
+pub(crate) fn nice_linear_step(span: f64, target: usize, loose: LooseRange) -> Option<f64> {
     if !(span.is_finite() && span > 0.0) {
         return None;
     }
@@ -136,7 +150,7 @@ pub fn nice_linear_step(span: f64, target: usize, loose: LooseRange) -> Option<f
 /// Whole decades per major tick for a log axis spanning `decades` decades,
 /// aiming for about `target` ticks: `ceil(decades / (target - 1))`, at least
 /// 1. `None` when `decades` is not finite and positive.
-pub fn nice_log_step(decades: f64, target: usize) -> Option<f64> {
+pub(crate) fn nice_log_step(decades: f64, target: usize) -> Option<f64> {
     if !(decades.is_finite() && decades > 0.0) {
         return None;
     }
@@ -146,10 +160,10 @@ pub fn nice_log_step(decades: f64, target: usize) -> Option<f64> {
 
 /// The major spacing a Cartesian axis helper writes for `min..max`.
 ///
-/// Linear: [`nice_linear_step`] of the span with [`AXIS_LINEAR_TARGET`] and
+/// Linear: `nice_linear_step` of the span with `AXIS_LINEAR_TARGET` and
 /// [`LooseRange::Above`] (span 72 → 10, 8 → 1, 0.7 → 0.1, 10 → 2).
-/// Logarithmic: [`nice_log_step`] of the whole decades the range touches
-/// with [`AXIS_LOG_TARGET`], in decades per major tick. Never fails: a range
+/// Logarithmic: `nice_log_step` of the whole decades the range touches
+/// with `AXIS_LOG_TARGET`, in decades per major tick. Never fails: a range
 /// the rule cannot measure gets 1.0.
 pub fn axis_major_spacing(scale: &AxisScale, min: f64, max: f64) -> f64 {
     match scale {
@@ -277,7 +291,7 @@ fn compute_log(data_min: f64, data_max: f64, target_count: usize) -> Result<Tick
 }
 
 impl AxisOptions {
-    pub fn compute_nice_ticks(
+    pub(crate) fn compute_nice_ticks(
         scale: AxisScale,
         data_min: f64,
         data_max: f64,
@@ -303,7 +317,7 @@ impl AxisOptions {
     }
 
     /// Set the range to `data_min..data_max` widened to whole steps, with
-    /// the spacing and minor count of [`Self::compute_nice_ticks`]. With a
+    /// the spacing and minor count of `Self::compute_nice_ticks`. With a
     /// [`Self::unit`] (#273) the steps are planned in shown units and the
     /// widened range is mapped back to data units.
     pub fn auto_ticks(
@@ -335,7 +349,8 @@ fn shown_plan(
 }
 
 impl Config {
-    pub fn auto_ticks_all(
+    #[cfg(test)]
+    pub(crate) fn auto_ticks_all(
         &mut self,
         top_x: (f64, f64),
         bottom_x: (f64, f64),
@@ -374,7 +389,7 @@ fn apply_plan(axis: &mut AxisOptions, p: TickPlan) {
 
 /// Slack, in steps, that keeps a tick landing on a range end through
 /// floating-point noise (`floor(2.9999999999999996)`) on the grid.
-pub const GRID_EPSILON: f64 = 1.0e-9;
+pub(crate) const GRID_EPSILON: f64 = 1.0e-9;
 
 /// Hard ceiling on majors the linear walker may emit. A finite-but-tiny
 /// spacing (a mis-typed magnitude arriving through the SSoT) would otherwise
@@ -439,7 +454,7 @@ pub fn walkable_range(axis: &AxisOptions) -> bool {
 /// not walkable, the spacing is not finite and positive, or the count does
 /// not fit an `f64`. Shown units: the [`AxisOptions::shown_range`] in a
 /// spacing read in shown units (#273).
-pub fn range_in_spacing_units(axis: &AxisOptions, spacing: f64) -> Option<f64> {
+pub(crate) fn range_in_spacing_units(axis: &AxisOptions, spacing: f64) -> Option<f64> {
     if !walkable_range(axis) || !spacing.is_finite() || spacing <= 0.0 {
         return None;
     }
@@ -457,7 +472,7 @@ pub fn range_in_spacing_units(axis: &AxisOptions, spacing: f64) -> Option<f64> {
 
 /// Whether one `spacing` moves either end of the axis range at `f64`
 /// precision, in shown units ([`AxisOptions::shown_range`]).
-pub fn spacing_advances_range(axis: &AxisOptions, spacing: f64) -> bool {
+pub(crate) fn spacing_advances_range(axis: &AxisOptions, spacing: f64) -> bool {
     let (min, max) = axis.shown_range();
     spacing_advances(min, max, spacing)
 }
@@ -465,7 +480,7 @@ pub fn spacing_advances_range(axis: &AxisOptions, spacing: f64) -> bool {
 /// The spacing the linear walkers fall back to: [`axis_major_spacing`] for
 /// the current range, or the span itself when that does not advance the
 /// range at `f64` precision. Shown units ([`AxisOptions::shown_range`]).
-pub fn automatic_linear_spacing(axis: &AxisOptions) -> f64 {
+pub(crate) fn automatic_linear_spacing(axis: &AxisOptions) -> f64 {
     if !walkable_range(axis) {
         return 1.0;
     }
@@ -497,7 +512,7 @@ pub fn automatic_linear_spacing(axis: &AxisOptions) -> f64 {
 /// so the guard lives here, in the one place shared by tick marks, grid
 /// lines, minors, and label decimals, which therefore can never disagree. A
 /// non-finite or ≤ 0 spacing, or one that would emit an absurd tick count,
-/// falls back to [`automatic_linear_spacing`] instead of blanking the axis.
+/// falls back to `automatic_linear_spacing` instead of blanking the axis.
 /// Callers must have validated the range as finite and non-empty.
 pub fn effective_major_spacing(axis: &AxisOptions) -> f64 {
     // Pieces with scales of their own (#205) format their labels at the
@@ -699,12 +714,12 @@ impl LinearGrid {
     }
 
     /// The index of the first multiple, `ceil(min / step - GRID_EPSILON)`.
-    pub fn first_index(&self) -> f64 {
+    pub(crate) fn first_index(&self) -> f64 {
         self.first
     }
 
     /// The index of the last multiple, `floor(max / step + GRID_EPSILON)`.
-    pub fn last_index(&self) -> f64 {
+    pub(crate) fn last_index(&self) -> f64 {
         self.last
     }
 
@@ -993,7 +1008,7 @@ pub fn log_multiple(value: f64) -> Option<u8> {
 /// `m · 10^k` within 1e-9 of the tail because `1 − p` of an upper tick is
 /// not the walked tail exactly, and 1 for 0.5, which every ladder keeps.
 /// `None` on a linear axis.
-pub fn ladder_multiple(value: f64, scale: &AxisScale) -> Option<u8> {
+pub(crate) fn ladder_multiple(value: f64, scale: &AxisScale) -> Option<u8> {
     match scale {
         AxisScale::Linear => None,
         AxisScale::Logarithmic => log_multiple(value),
@@ -1182,7 +1197,7 @@ pub struct PieceTicks {
 /// own (#205), each with the spacing its ticks walk, in axis order; `None`
 /// when the pieces share one scale (they walk the axis' one grid) or the
 /// axis is not a walkable linear one. A piece's target is its share of
-/// [`AXIS_LINEAR_TARGET`] majors, at least two. It walks the axis'
+/// `AXIS_LINEAR_TARGET` majors, at least two. It walks the axis'
 /// `major_spacing` when that places between half and twice its target in
 /// it, otherwise the nice step for its own span and target: a short span
 /// drawn tall reads at its own scale.
@@ -1459,7 +1474,7 @@ enum MinorWalk {
     Probability(ProbabilityTicks),
 }
 
-/// The minor tick values of an axis, from [`minor_ticks`].
+/// The minor tick values of an axis, from `minor_ticks`.
 #[derive(Debug, Clone)]
 pub struct MinorTicks(MinorWalk, Option<AxisUnit>);
 
@@ -1529,7 +1544,7 @@ impl MinorWalk {
 /// [`crate::layout::guarded_log_range`] of the axis range: [`LogMinors`] for
 /// [`LogLadder::Decades`], 3, 4, 6, 7, 8 and 9 × 10^k for
 /// [`LogLadder::OneTwoFive`], none for [`LogLadder::AllMantissas`].
-pub fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
+pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
     if axis.minor_count == 0 || axis.categories.is_some() {
         return MinorTicks(MinorWalk::Empty, None);
     }

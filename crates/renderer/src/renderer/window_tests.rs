@@ -12,12 +12,8 @@ use super::{surface_status, unpresentable_surface};
 
 /// A 400x300 chart over x 0..10, y 0..100, with markers at x 2 and 8.
 fn two_marker_chart(r: &mut Renderer) -> ChartId {
-    let x = crate::Column {
-        data: vec![2.0f64, 8.0],
-    };
-    let y = crate::Column {
-        data: vec![50.0f64, 50.0],
-    };
+    let x = vec![2.0f64, 8.0];
+    let y = vec![50.0f64, 50.0];
     r.add_column("x", &x).unwrap();
     r.add_column("y", &y).unwrap();
     let mut config = crate::default::default_config();
@@ -42,7 +38,13 @@ fn two_marker_chart(r: &mut Renderer) -> ChartId {
 fn draw(r: &mut Renderer, id: ChartId) {
     let (config, panel, scale) = r.chart_display_config(id).unwrap();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, panel, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            panel,
+            crate::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,
@@ -80,7 +82,7 @@ fn a_window_pick_uses_the_placement_the_draw_used() {
         1 << 20,
     )
     .unwrap();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_now().unwrap();
     let id = two_marker_chart(&mut r);
     for (display, hold) in [
         (None, false),

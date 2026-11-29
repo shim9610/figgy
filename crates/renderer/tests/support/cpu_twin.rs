@@ -3,7 +3,7 @@
 //! dash, styled-marker, arrow and polar projection functions, and the radial
 //! sector ray-march the radial pick module runs, so the parity tests can
 //! compare the two. Compiled into the renderer as
-//! `renderer::pick::cpu_twin` under the `cpu-twin` feature, which the
+//! `renderer::cpu_twin` under the `test-internals` feature, which the
 //! crate's own tests enable; it is not part of the public API.
 //!
 //! The twins live beside the product owners they mirror: the marker
@@ -168,12 +168,7 @@ pub fn pick_nearest_point<L: PointColumnLookup>(
                     series_index,
                     PrimitiveKind::Marker,
                     dist_sq,
-                    PickedPoint {
-                        source_id: cfg.source_id.clone(),
-                        series_id: cfg.series_id.clone(),
-                        point_index: i,
-                        distance_px: hit_dist,
-                    },
+                    PickedPoint::new(cfg.source_id.clone(), cfg.series_id.clone(), i, hit_dist),
                 );
             }
         }
@@ -271,12 +266,12 @@ pub fn pick_nearest_point<L: PointColumnLookup>(
                 series_index,
                 PrimitiveKind::Line,
                 dist_sq,
-                PickedPoint {
-                    source_id: cfg.source_id.clone(),
-                    series_id: cfg.series_id.clone(),
+                PickedPoint::new(
+                    cfg.source_id.clone(),
+                    cfg.series_id.clone(),
                     point_index,
-                    distance_px: dist,
-                },
+                    dist,
+                ),
             );
         }
     }
@@ -317,12 +312,12 @@ fn pick_anchor(
         series_index,
         PrimitiveKind::Marker,
         dist_sq,
-        PickedPoint {
-            source_id: cfg.source_id.clone(),
-            series_id: cfg.series_id.clone(),
-            point_index: index,
-            distance_px: hit_dist,
-        },
+        PickedPoint::new(
+            cfg.source_id.clone(),
+            cfg.series_id.clone(),
+            index,
+            hit_dist,
+        ),
     );
 }
 
@@ -581,6 +576,7 @@ fn extract_line(rt: &DataRenderType) -> Option<&DataLineStyleConfig> {
         // A monotonic series' rows are its envelope, not its samples: its
         // GPU pick is held to the paint by `monotonic_render` (#271).
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -607,6 +603,7 @@ fn extract_scatter(rt: &DataRenderType) -> Option<&DataScatterStyleConfig> {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -863,6 +860,7 @@ impl DrawnStyle {
             DrawStyle::Sketch(_) => DrawnKind::Sketch,
             DrawStyle::Milkyway(_) => DrawnKind::Milkyway,
             DrawStyle::Constellation(_) => DrawnKind::Constellation,
+            _ => DrawnKind::Precise,
         };
         Self {
             kind,
@@ -1617,14 +1615,15 @@ mod tests {
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
-                line: Some(DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: Color::BLACK,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: crate::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::BLACK)
+                        .with_line_width(1.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
@@ -1650,16 +1649,17 @@ mod tests {
             y_column: y.into(),
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::BLACK,
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::BLACK)
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(point_size)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: None,
                 stem: None,
@@ -1682,31 +1682,31 @@ mod tests {
             y_column: y.into(),
             z_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: Color::BLACK,
-                    point_shape: ScatterShape::CircleFilled,
-                    point_size,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(Color::BLACK)
+                        .with_point_shape(ScatterShape::CircleFilled)
+                        .with_point_size(point_size)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
                 line: None,
                 errors: Some(crate::data_config::ErrorBars {
                     x: None,
                     y: Some(ErrorRef::Symmetric {
                         column: err_y.into(),
                     }),
-                    style: DataErrorBarStyleConfig {
-                        error_bar_color: Color::BLACK,
-                        error_bar_width: 1.0,
-                        error_bar_cap_size: 6.0,
-                        cap_width: 1.0,
-                        error_bar_style_table: None,
-                        error_bar_style_index_column: None,
-                        error_bar_style_overrides: None,
-                    },
+                    style: DataErrorBarStyleConfig::new()
+                        .with_error_bar_color(Color::BLACK)
+                        .with_error_bar_width(1.0)
+                        .with_error_bar_cap_size(6.0)
+                        .with_cap_width(1.0)
+                        .with_error_bar_style_table(None)
+                        .with_error_bar_style_index_column(None)
+                        .with_error_bar_style_overrides(None),
                 }),
                 stem: None,
             }),
@@ -1885,14 +1885,8 @@ mod tests {
         };
         scatter.point_style_index_column = Some("style".into());
         scatter.point_style_table = Some(vec![
-            DataScatterPointStyleConfig {
-                point_size: Some(0.0),
-                ..Default::default()
-            },
-            DataScatterPointStyleConfig {
-                point_size: Some(10.0),
-                ..Default::default()
-            },
+            DataScatterPointStyleConfig::new().with_point_size(Some(0.0)),
+            DataScatterPointStyleConfig::new().with_point_size(Some(10.0)),
         ]);
 
         // Point 0's table size is zero: a filled marker of radius zero is a
@@ -1921,17 +1915,16 @@ mod tests {
                     v: v.into(),
                     w: None,
                 },
-                style: crate::data_config::VectorStyle {
-                    color: Color::BLACK,
-                    width_px: 4.0,
-                    scale: crate::data_config::VectorScale::Pixels { px_per_unit: 1.0 },
-                    pivot: crate::data_config::VectorPivot::Tail,
-                    head_length_px: 10.0,
-                    head_width_px: 10.0,
-                    min_length_px: 0.0,
-                    color_map: None,
-                    auto_scale: false,
-                },
+                style: crate::data_config::VectorStyle::new()
+                    .with_color(Color::BLACK)
+                    .with_width_px(4.0)
+                    .with_scale(crate::data_config::VectorScale::Pixels { px_per_unit: 1.0 })
+                    .with_pivot(crate::data_config::VectorPivot::Tail)
+                    .with_head_length_px(10.0)
+                    .with_head_width_px(10.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(None)
+                    .with_auto_scale(false),
             }),
         }
     }

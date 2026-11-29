@@ -21,12 +21,12 @@ use harness::{
 
 use renderer::config::{AxisScale, Category, DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::layout::{ChartArea, Element, NudgeResult, Rect, Side};
-use renderer::parallel::{ParallelAxis, ParallelOptions};
 use renderer::{
     Chart, Color, ColorMap, Config, CpuTextMeasure, DataLineStyleConfig, DataRenderType,
     FiggyError, GpuPickRequest, HitMap, ParallelSeries, PickedData, RasterImage, Renderer,
     SeriesConfig,
 };
+use renderer::{ParallelAxis, ParallelOptions};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -192,17 +192,17 @@ fn is_background(p: [u8; 4], background: [u8; 4]) -> bool {
 }
 
 fn request(at: (f64, f64)) -> GpuPickRequest {
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 3.0,
-    }
+        1.0,
+        3.0,
+    )
 }
 
 fn row_of(picked: Option<PickedData>) -> Option<(String, usize)> {
@@ -421,7 +421,8 @@ fn a_registered_parallel_subplot_beside_a_cartesian_root_draws_and_picks() {
         ..renderer::Subplot::default()
     });
     assert!(root.parallel().is_none(), "the root stays rectangular");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(root, vec![series("rows", &columns, RED, None)])
         .expect("validated against the parallel subplot");
@@ -438,13 +439,20 @@ fn a_registered_parallel_subplot_beside_a_cartesian_root_draws_and_picks() {
         assert_colour_at(&img, mid, RED, &format!("row {k}"));
         assert_eq!(
             row_of(
-                test_gpu::block_on(r.pick_chart_data(id, request(mid)).unwrap().resolve()).unwrap()
+                test_gpu::block_on(
+                    r.chart_mut(id)
+                        .unwrap()
+                        .pick_data(request(mid))
+                        .unwrap()
+                        .resolve()
+                )
+                .unwrap()
             ),
             Some(("rows".to_owned(), k)),
             "row {k}"
         );
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// The GPU pick answers the row whose segment is under the cursor, within
@@ -456,10 +464,20 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
     let config = bare_config();
     let columns = upload(&mut r, "rows", &ROWS);
     let series = vec![series("rows", &columns, RED, None)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
     let mut pick = |at: (f64, f64)| {
-        row_of(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        row_of(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for (k, row) in ROWS.iter().enumerate() {
         for i in 0..AXES - 1 {
@@ -477,7 +495,7 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
         None,
         "between the rows"
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     let mut highlighted = config.clone();
     let width_px = 3.0f32;
@@ -622,9 +640,7 @@ fn the_fit_takes_each_axis_range_from_its_column_statistics() {
     let columns = upload(&mut r, "rows", &ROWS);
     let series = [series("rows", &columns, RED, None)];
     let mut chart = Chart::new(config);
-    chart
-        .auto_fit_parallel_axes(r.pool(), &series, 0.0)
-        .unwrap();
+    chart.auto_fit_parallel_axes(&r, &series, 0.0).unwrap();
     let axes = &chart.config().parallel().unwrap().axes;
     assert_eq!((axes[0].min, axes[0].max), (2.0, 8.0));
     assert_eq!((axes[1].min, axes[1].max), (20.0, 75.0));
@@ -640,15 +656,13 @@ fn the_fit_takes_each_axis_range_from_its_column_statistics() {
         (0.0, 1.0)
     );
     let mut padded = Chart::new(bare_config());
-    padded
-        .auto_fit_parallel_axes(r.pool(), &series, 0.1)
-        .unwrap();
+    padded.auto_fit_parallel_axes(&r, &series, 0.1).unwrap();
     let axis = &padded.config().parallel().unwrap().axes[0];
     assert!((axis.min - 1.4).abs() < 1e-9 && (axis.max - 8.6).abs() < 1e-9);
     // The layer fit of a parallel chart fits its axes too.
     let mut layered = Chart::new(bare_config());
     layered
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     assert_eq!(layered.config().parallel().unwrap().axes[3].max, 4.0);
     assert_eq!(
@@ -953,7 +967,7 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
     // A chart has one coordinate system (#160): a polar chart is not a
     // parallel one, so a parallel series is refused there.
     let mut polar = bare_config();
-    polar.set_polar(Some(renderer::polar::PolarOptions::default()));
+    polar.set_polar(Some(renderer::PolarOptions::default()));
     assert_eq!(
         reason(&mut r, &polar, vec![series("rows", &columns, RED, None)]),
         renderer::RuleKind::ParallelSeriesNotParallel
@@ -1032,16 +1046,16 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
             other.map(|_| ())
         ),
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     // The well-formed chart registers.
     let id = r
         .register_chart(config, vec![series("rows", &columns, RED, None)])
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A parallel chart with fewer than two axes is refused when it is set
-/// (registration, `set_chart_config`, `set_chart_state`), not first when it
+/// (registration, `ChartMut::set_config`, `ChartMut::set_state`), not first when it
 /// is drawn, and the series checked against it never indexes a missing
 /// column (#152): each call returns an error and the stored chart is
 /// unchanged.
@@ -1071,10 +1085,15 @@ fn a_chart_with_fewer_than_two_axes_is_refused_when_it_is_set() {
             other => panic!("{what} with {count} axes: {other:?}"),
         };
         refused(
-            r.set_chart_state(id, short.clone(), vec![item.clone()]),
+            r.chart_mut(id)
+                .and_then(|mut chart| chart.set_state(short.clone(), vec![item.clone()])),
             "set_chart_state",
         );
-        refused(r.set_chart_config(id, short.clone()), "set_chart_config");
+        refused(
+            r.chart_mut(id)
+                .and_then(|mut chart| chart.set_config(short.clone())),
+            "set_chart_config",
+        );
         refused(
             r.register_chart(short.clone(), vec![item.clone()])
                 .map(|_| ()),
@@ -1082,15 +1101,18 @@ fn a_chart_with_fewer_than_two_axes_is_refused_when_it_is_set() {
         );
         // The stored chart keeps its four axes, so the series checked
         // against it is refused by its column count.
-        match r.set_chart_series(id, vec![item]) {
+        match r
+            .chart_mut(id)
+            .and_then(|mut chart| chart.set_series(vec![item]))
+        {
             Err(FiggyError::InvalidSeriesConfig { kind: reason, .. }) => {
                 assert_eq!(reason, renderer::RuleKind::ParallelSeriesColumnCount);
             }
             other => panic!("set_chart_series with {count} columns: {other:?}"),
         }
-        assert_eq!(r.chart_config(id).unwrap().parallel(), config.parallel());
+        assert_eq!(r.chart(id).unwrap().config().parallel(), config.parallel());
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A million rows over eight axes draw and pick: no count limit (rule 10);
@@ -1155,11 +1177,20 @@ fn a_million_rows_over_eight_axes_draw_and_pick() {
         f64::from(da.y + da.height) - 0.5 * f64::from(da.height),
     );
     assert_colour_at(&img, at, RED, "the first axis at 50");
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(config, vec![series]).unwrap();
     let started = std::time::Instant::now();
-    let picked =
-        row_of(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap());
+    let picked = row_of(
+        test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request(at))
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap(),
+    );
     eprintln!("picked in {:?}", started.elapsed());
     assert!(picked.is_some(), "a row under the cursor");
 }
@@ -1211,7 +1242,8 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
     let coloured = || vec![series("rows", &columns, RED, Some("rows_class"))];
 
     let (root, cell) = document(None, Some(bar.clone()));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(root, coloured())
         .expect("the subplot's colourbar colours its rows");
@@ -1234,10 +1266,19 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
         "the row at the colourbar's maximum",
     );
     assert_eq!(
-        row_of(test_gpu::block_on(r.pick_chart_data(id, request(low)).unwrap().resolve()).unwrap()),
+        row_of(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(low))
+                    .unwrap()
+                    .resolve()
+            )
+            .unwrap()
+        ),
         Some(("rows".to_owned(), 0))
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     let (root, _) = document(Some(bar), None);
     let error = r.register_chart(root, coloured()).unwrap_err();

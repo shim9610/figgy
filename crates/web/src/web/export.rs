@@ -9,7 +9,7 @@ impl FiggyChart {
     /// layer and every overlay layer composited into one image, exactly
     /// as the canvas shows them. A document without overlays exports the
     /// same bytes as the per-panel renderer export.
-    /// JS: `const png = await chart.export_png(2.0);`
+    /// JS: `const png = await chart.exportPng(2.0);`
     /// Holds a mutable borrow of this WASM object until the Promise settles.
     /// wasm-bindgen checks borrows; it does not queue concurrent calls.
     /// While awaiting export, the host must prevent every other call on the
@@ -22,6 +22,7 @@ impl FiggyChart {
     /// export scale is clamped. Explicit placement does not multiply spacing.
     /// Scale-product overflow or an atlas beyond the adapter texture limit
     /// rejects the export before contour GPU state changes.
+    #[wasm_bindgen(js_name = exportPng)]
     pub async fn export_png(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
         let source = self.export_source();
         let bytes = self
@@ -39,10 +40,11 @@ impl FiggyChart {
     /// decorations, annotations and text as vector content (glyphs as
     /// outlines) over each panel group's data embedded as a PNG image, with
     /// the clear colour as its background.
-    /// JS: `const svg = await chart.export_svg(2.0);`
+    /// JS: `const svg = await chart.exportSvg(2.0);`
     /// The same borrow and gate rules as [`Self::export_png`]. A chart with a
     /// streamed source is rejected; the `<figgy-chart>` facade rejects it
     /// before calling.
+    #[wasm_bindgen(js_name = exportSvg)]
     pub async fn export_svg(&mut self, scale: f32) -> Result<String, JsValue> {
         let source = self.export_source();
         self.renderer
@@ -55,7 +57,8 @@ impl FiggyChart {
     }
 
     /// [`Self::export_svg`] as one-page PDF bytes.
-    /// JS: `const pdf = await chart.export_pdf(2.0);`
+    /// JS: `const pdf = await chart.exportPdf(2.0);`
+    #[wasm_bindgen(js_name = exportPdf)]
     pub async fn export_pdf(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
         let source = self.export_source();
         let bytes = self
@@ -71,10 +74,11 @@ impl FiggyChart {
 
     /// Begin an independent replay of the completed stream. The facade
     /// supplies only renderer-requested ranges between these calls.
+    #[wasm_bindgen(js_name = _beginStreamExport)]
     pub fn begin_stream_export(
         &mut self,
         scale: f32,
-        max_primitives_per_chunk: f64,
+        #[wasm_bindgen(js_name = maxPrimitivesPerChunk)] max_primitives_per_chunk: f64,
     ) -> Result<StreamingOperationHandle, JsValue> {
         self.refuse_streaming()?;
         let max_chunk = js_safe_u64(max_primitives_per_chunk, "max_primitives_per_chunk")?;
@@ -94,6 +98,7 @@ impl FiggyChart {
         })
     }
 
+    #[wasm_bindgen(js_name = _finishStreamExport)]
     pub async fn finish_stream_export(
         &mut self,
         handle: &StreamingOperationHandle,

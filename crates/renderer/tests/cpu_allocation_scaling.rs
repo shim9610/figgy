@@ -22,8 +22,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use renderer::{
-    Chart, ChartDrawItem, Column, ColumnSource, DefragPolicy, GrowthPolicy, Renderer,
-    RendererDevice,
+    Chart, ChartDrawItem, ColumnSource, DefragPolicy, GrowthPolicy, Renderer, RendererDevice,
 };
 
 static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
@@ -199,12 +198,7 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
     };
     renderer.set_defrag_policy(DefragPolicy::OnAllocFailure);
     renderer
-        .add_column(
-            "warm",
-            &Column {
-                data: (0..1024).map(|i| i as f32).collect(),
-            },
-        )
+        .add_column("warm", &(0..1024).map(|i| i as f32).collect::<Vec<f32>>())
         .unwrap();
     renderer.end_gpu_frame();
     settle_gpu(&renderer);
@@ -221,9 +215,7 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
         let values = ((step * STEP_INPUT_BYTES) / 4) as usize;
         // The caller's buffer is built before the baseline: it is the host's
         // own data, and counting it would hide whether the renderer copies it.
-        let column = Column {
-            data: (0..values).map(|i| i as f32).collect(),
-        };
+        let column = (0..values).map(|i| i as f32).collect::<Vec<f32>>();
         settle_gpu(&renderer);
         let bytes_before = reset_peak_live_bytes();
         let calls_before = calls();
@@ -340,7 +332,11 @@ fn a_warm_prepare_costs_a_constant_per_panel_and_nothing_for_no_panels() {
     let mut views: Vec<_> = (0..4)
         .map(|_| {
             renderer
-                .create_chart_view(&chart, chart.config().chart_area.0)
+                .create_chart_view(
+                    &chart,
+                    chart.config().chart_area.0,
+                    renderer::ViewOptions::new(),
+                )
                 .unwrap()
         })
         .collect();
@@ -419,19 +415,18 @@ fn prepare_cost_is_independent_of_series_length() {
     let long = 262_144usize;
     for (id, len) in [("x", long), ("y", long), ("sx", short), ("sy", short)] {
         renderer
-            .add_column(
-                id,
-                &Column {
-                    data: (0..len).map(|i| i as f32).collect(),
-                },
-            )
+            .add_column(id, &(0..len).map(|i| i as f32).collect::<Vec<f32>>())
             .unwrap();
     }
     renderer.end_gpu_frame();
 
     let chart = Chart::new(panel_config(320, 240));
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
 
     let mut counts = Vec::new();
@@ -445,19 +440,22 @@ fn prepare_cost_is_independent_of_series_length() {
             z_column: None,
             render_type: renderer::DataRenderType::Xy(renderer::XySeries {
                 scatter: None,
-                line: Some(renderer::DataLineStyleConfig {
-                    line_style: renderer::line::LineStylePreset::Solid,
-                    line_color: renderer::Color::new(0.1, 0.2, 0.3, 1.0),
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                }),
+                line: Some(
+                    renderer::DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(renderer::Color::new(0.1, 0.2, 0.3, 1.0))
+                        .with_line_width(1.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
         };
-        let style = renderer.create_style_for_series(&series_config).unwrap();
+        let style = renderer
+            .create_style_for_series(&series_config, renderer::StyleOptions::new())
+            .unwrap();
         let series = [renderer::Series {
             config: &series_config,
             style: &style,
@@ -512,26 +510,22 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
         renderer
             .add_column(
                 &format!("{prefix}a"),
-                &Column {
-                    data: (0..=columns).map(|i| i as f32 * 22.5).collect(),
-                },
+                &(0..=columns).map(|i| i as f32 * 22.5).collect::<Vec<f32>>(),
             )
             .unwrap();
         renderer
             .add_column(
                 &format!("{prefix}r"),
-                &Column {
-                    data: (0..=rows).map(|j| j as f32).collect(),
-                },
+                &(0..=rows).map(|j| j as f32).collect::<Vec<f32>>(),
             )
             .unwrap();
         for i in 0..columns {
             renderer
                 .add_column(
                     &format!("{prefix}z{i}"),
-                    &Column {
-                        data: (0..rows).map(|j| ((i + j) % 7) as f32).collect(),
-                    },
+                    &(0..rows)
+                        .map(|j| ((i + j) % 7) as f32)
+                        .collect::<Vec<f32>>(),
                 )
                 .unwrap();
         }
@@ -539,7 +533,7 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
     renderer.end_gpu_frame();
 
     let mut config = panel_config(320, 240);
-    config.set_polar(Some(renderer::polar::PolarOptions::default()));
+    config.set_polar(Some(renderer::PolarOptions::default()));
     let mut bar = renderer::default::default_colorbar_options();
     bar.axis.min = 0.0;
     bar.axis.max = 6.0;
@@ -551,7 +545,11 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
         chart.set_x_range(0.0, 360.0);
         chart.set_y_range(0.0, rows as f64);
         let mut view = renderer
-            .create_chart_view(&chart, chart.config().chart_area.0)
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                renderer::ViewOptions::new(),
+            )
             .unwrap();
         let series_config = renderer::SeriesConfig {
             series_id: format!("field-{rows}"),
@@ -575,7 +573,9 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
                 surface: None,
             }),
         };
-        let style = renderer.create_style_for_series(&series_config).unwrap();
+        let style = renderer
+            .create_style_for_series(&series_config, renderer::StyleOptions::new())
+            .unwrap();
         let series = [renderer::Series {
             config: &series_config,
             style: &style,
@@ -617,20 +617,13 @@ fn pool_growth_allocates_a_bounded_amount() {
     // Warm-up upload inside the initial capacity, so the measured upload is the
     // one that grows.
     renderer
-        .add_column(
-            "warm",
-            &Column {
-                data: (0..256).map(|i| i as f32).collect(),
-            },
-        )
+        .add_column("warm", &(0..256).map(|i| i as f32).collect::<Vec<f32>>())
         .unwrap();
     renderer.end_gpu_frame();
     settle_gpu(&renderer);
 
     let values = 1 << 18;
-    let column = Column {
-        data: (0..values).map(|i| i as f32).collect(),
-    };
+    let column = (0..values).map(|i| i as f32).collect::<Vec<f32>>();
     let capacity_before = renderer.pool().capacity();
     let before = calls();
     let bytes_before = reset_peak_live_bytes();
@@ -690,12 +683,7 @@ fn a_batch_upload_costs_less_host_heap_per_column_than_one_at_a_time() {
         return;
     };
     renderer
-        .add_column(
-            "warm",
-            &Column {
-                data: (0..1024).map(|i| i as f32).collect(),
-            },
-        )
+        .add_column("warm", &(0..1024).map(|i| i as f32).collect::<Vec<f32>>())
         .unwrap();
     renderer.end_gpu_frame();
     settle_gpu(&renderer);
@@ -709,10 +697,8 @@ fn a_batch_upload_costs_less_host_heap_per_column_than_one_at_a_time() {
     for values in [64usize, 4096] {
         // The caller's data is built before any baseline: it is the host's own
         // buffer, and counting it would hide whether the renderer copies it.
-        let sources: Vec<Column<f32>> = (0..COLUMNS)
-            .map(|c| Column {
-                data: (0..values).map(|i| (i + c) as f32).collect(),
-            })
+        let sources: Vec<Vec<f32>> = (0..COLUMNS)
+            .map(|c| (0..values).map(|i| (i + c) as f32).collect())
             .collect();
         let single_ids: Vec<String> = (0..COLUMNS).map(|c| format!("s{values}_{c}")).collect();
         let batch_ids: Vec<String> = (0..COLUMNS).map(|c| format!("b{values}_{c}")).collect();
@@ -797,12 +783,12 @@ fn categorical_chart(
             .map(|k| Category::new(format!("category-{k}"), format!("Category {k}")))
             .collect(),
     );
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction: CategoryBarDirection::Vertical,
         group_width: 0.8,
         bar_gap: 0.0,
-    });
+    }));
     let render_type = match kind {
         CategoricalKind::Bars => {
             renderer::DataRenderType::CategoryBars(renderer::CategoryBarSeries {
@@ -842,9 +828,7 @@ fn categorical_chart(
 fn categorical_renderer(n: usize) -> Renderer {
     let pool = (n as u64) * 3 * COLUMN_VALUE_BYTES + (1 << 20);
     let mut renderer = renderer_with_pool(pool).expect("renderer");
-    let column = |f: &dyn Fn(usize) -> f32| Column {
-        data: (0..n).map(f).collect::<Vec<f32>>(),
-    };
+    let column = |f: &dyn Fn(usize) -> f32| (0..n).map(f).collect::<Vec<f32>>();
     renderer.add_column("pos", &column(&|k| k as f32)).unwrap();
     renderer
         .add_column("value", &column(&|k| 1.0 + (k % 10) as f32))
@@ -852,15 +836,23 @@ fn categorical_renderer(n: usize) -> Renderer {
     renderer
         .add_column("start", &column(&|k| 0.5 * (k % 3) as f32))
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     renderer
 }
 
 /// One on-screen prepare of registered chart `id`, as a host's frame runs it.
 fn draw_registered(renderer: &mut Renderer, id: renderer::ChartId) {
-    let (config, panel, scale) = renderer.chart_display_config(id).unwrap();
+    let (config, panel, scale) = renderer.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    let mut view = renderer.create_chart_view_at(&chart, panel, scale).unwrap();
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            panel,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     renderer
         .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
             chart_id: id,
@@ -873,17 +865,17 @@ fn draw_registered(renderer: &mut Renderer, id: renderer::ChartId) {
 /// The request of a pick at the middle of chart `id`'s data area as
 /// displayed.
 fn centre_pick(renderer: &Renderer, id: renderer::ChartId) -> renderer::GpuPickRequest {
-    let (config, panel, scale) = renderer.chart_display_config(id).unwrap();
+    let (config, panel, scale) = renderer.chart(id).unwrap().display_config();
     let area = config.data_area().unwrap().0;
-    renderer::GpuPickRequest {
-        canvas_position_px: [
+    renderer::GpuPickRequest::new(
+        [
             area.x as f32 + area.width as f32 * 0.5,
             area.y as f32 + area.height as f32 * 0.9,
         ],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: 4.0,
-    }
+        panel,
+        scale,
+        4.0,
+    )
 }
 
 /// The host interactions #442 measures on a categorical chart of `n`
@@ -899,18 +891,26 @@ fn categorical_interaction_costs(
     let mut renderer = categorical_renderer(n);
     let (config, series) = categorical_chart(n, kind);
     let id = renderer.register_chart(config, series).unwrap();
-    renderer.set_chart_display(id, Some((1200, 700))).unwrap();
+    renderer
+        .chart_mut(id)
+        .unwrap()
+        .set_display(Some((1200, 700)))
+        .unwrap();
     // Warm: every pipeline, kernel and cache the interactions reach.
     for _ in 0..2 {
         draw_registered(&mut renderer, id);
         let request = centre_pick(&renderer, id);
         let _ = renderer
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         let _ = renderer
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
@@ -928,42 +928,49 @@ fn categorical_interaction_costs(
     let request = centre_pick(&renderer, id);
     measure("hover pick", &mut renderer, &|r| {
         let _ = r
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
     });
     measure("click: typed pick and select", &mut renderer, &|r| {
         let picked = r
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         let reference = picked.picked.expect("the pick lands on a bar").to_ref();
-        let mut config = r.chart_config(id).unwrap().clone();
+        let mut config = r.chart(id).unwrap().config().clone();
         let selections = config
             .picked_data
             .get_or_insert_with(renderer::DataSelectionsConfig::empty);
         selections.refs.clear();
         selections.refs.push(reference);
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
     });
     measure("step_selection", &mut renderer, &|r| {
-        let mut config = r.chart_config(id).unwrap().clone();
+        let mut config = r.chart(id).unwrap().config().clone();
         let moved = config
-            .step_selection(r.chart_series(id).unwrap(), 1, 0, |_| Some(n))
+            .step_selection(r.chart(id).unwrap().series(), 1, 0, |_| Some(n))
             .unwrap();
         assert!(moved, "the selection steps to the next category");
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
     });
     measure("config edit (title)", &mut renderer, &|r| {
-        let mut config = r.chart_config(id).unwrap().clone();
+        let mut config = r.chart(id).unwrap().config().clone();
         config.chart_title.offset_x += 3.0;
-        r.set_chart_config(id, config).unwrap();
+        r.chart_mut(id).unwrap().set_config(config).unwrap();
     });
     measure("resize", &mut renderer, &|r| {
-        r.set_chart_display(id, Some((1100, 640))).unwrap();
-        let (config, panel, scale) = r.chart_display_config(id).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((1100, 640)))
+            .unwrap();
+        let (config, panel, scale) = r.chart(id).unwrap().display_config();
         let chart = Chart::new(config.into_owned());
         std::hint::black_box((chart, panel, scale));
     });
@@ -1039,7 +1046,7 @@ fn categorical_interactions_do_not_copy_the_categories() {
 /// (#443), on a renderer of its own: its chart and a view of it.
 fn labelled_candles(n: usize) -> (Renderer, renderer::ChartId, renderer::ChartView, Chart) {
     let mut renderer = renderer_with_pool(16 << 20).expect("required GPU test: renderer");
-    let column = |data: Vec<f32>| Column { data };
+    let column = |data: Vec<f32>| data;
     renderer
         .add_column("pos", &column((0..n).map(|i| i as f32).collect()))
         .unwrap();
@@ -1080,10 +1087,16 @@ fn labelled_candles(n: usize) -> (Renderer, renderer::ChartId, renderer::ChartVi
     let id = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();
-    renderer.enable_gpu_picking().unwrap();
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let chart = Chart::new(config);
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     (renderer, id, view, chart)
 }
@@ -1101,27 +1114,31 @@ fn labelled_step_costs(n: usize) -> [(i64, u64); 3] {
         settle_gpu(renderer);
     };
     let rect = chart.config().chart_area.0;
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [rect.width as f32 * 0.75, rect.height as f32 * 0.75],
-        display_panel_px: renderer::layout::Rect {
+    let request = renderer::GpuPickRequest::new(
+        [rect.width as f32 * 0.75, rect.height as f32 * 0.75],
+        renderer::layout::Rect {
             x: 0,
             y: 0,
             width: rect.width * 3 / 2,
             height: rect.height * 3 / 2,
         },
-        display_scale: 1.5,
-        max_distance_px: 4.0,
-    };
+        1.5,
+        4.0,
+    );
     let pick = |renderer: &mut Renderer| {
-        let ticket = renderer.pick_chart_data(id, request).unwrap();
+        let ticket = renderer.chart_mut(id).unwrap().pick_data(request).unwrap();
         let _ = test_gpu::block_on(ticket.resolve());
         settle_gpu(renderer);
     };
     let pan = |renderer: &mut Renderer, view: &mut renderer::ChartView, by: f64| {
-        let mut state = renderer.chart_view_state(id).unwrap();
+        let mut state = renderer.chart(id).unwrap().view_state();
         state.bottom_x.min += by;
         state.bottom_x.max += by;
-        renderer.set_chart_view_state(id, state).unwrap();
+        renderer
+            .chart_mut(id)
+            .unwrap()
+            .set_view_state(state)
+            .unwrap();
         draw(renderer, view);
     };
     // Warm every step: the first of each bakes, compiles and fills caches.
@@ -1138,10 +1155,14 @@ fn labelled_step_costs(n: usize) -> [(i64, u64); 3] {
         (peak_live_bytes() - start, calls() - before)
     };
     let edit = measure(&mut |renderer, _| {
-        let mut state = renderer.chart_view_state(id).unwrap();
+        let mut state = renderer.chart(id).unwrap().view_state();
         state.bottom_x.min += 0.5;
         state.bottom_x.max += 0.5;
-        renderer.set_chart_view_state(id, state).unwrap();
+        renderer
+            .chart_mut(id)
+            .unwrap()
+            .set_view_state(state)
+            .unwrap();
     });
     let after_edit = measure(&mut |renderer, view| draw(renderer, view));
     println!("DIAG {n}: edit {edit:?} frame after edit {after_edit:?}");

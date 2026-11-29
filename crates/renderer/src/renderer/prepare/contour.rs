@@ -48,7 +48,7 @@ pub(in crate::renderer) fn validate_contour_label_config(
         .validate()
         .map_err(|reason| FiggyError::InvalidSeriesConfig {
             series_id: series_id.to_owned(),
-            kind: reason,
+            kind: reason.into_kind(),
         })
 }
 
@@ -208,7 +208,7 @@ impl PrepareContext<'_> {
     /// `ensure_field_scratches` does. Automatic label anchors are the only
     /// contour compute dispatch and remain frame-dependent.
     /// `scale` is the export DPI multiplier — the same one
-    /// `create_style_for_series_scaled` applies to every other pixel dimension.
+    /// `create_style_for_series` at a display scale applies to every other pixel dimension.
     /// It rides in the signature, so switching between a window frame and an
     /// export rebuilds the level styles rather than drawing one at the other's
     /// stroke width.
@@ -492,7 +492,7 @@ impl PrepareContext<'_> {
     /// snapshot per panel/item + series occurrence.
     ///
     /// `scale` is the export DPI multiplier, applied to the stroke width and the
-    /// label font exactly as `create_style_for_series_scaled` applies it
+    /// label font exactly as `create_style_for_series` at a display scale applies it
     /// everywhere else.
     pub(in crate::renderer) fn ensure_contour_scratch(
         &mut self,
@@ -809,7 +809,7 @@ impl Renderer {
     /// `ensure_field_scratches` does. Automatic label anchors are the only
     /// contour compute dispatch and remain frame-dependent.
     /// `scale` is the export DPI multiplier — the same one
-    /// `create_style_for_series_scaled` applies to every other pixel dimension.
+    /// `create_style_for_series` at a display scale applies to every other pixel dimension.
     /// It rides in the signature, so switching between a window frame and an
     /// export rebuilds the level styles rather than drawing one at the other's
     /// stroke width.
@@ -836,7 +836,7 @@ impl Renderer {
     /// snapshot per panel/item + series occurrence.
     ///
     /// `scale` is the export DPI multiplier, applied to the stroke width and the
-    /// label font exactly as `create_style_for_series_scaled` applies it
+    /// label font exactly as `create_style_for_series` at a display scale applies it
     /// everywhere else.
     pub(in crate::renderer) fn ensure_contour_scratch(
         &mut self,

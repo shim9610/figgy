@@ -137,26 +137,20 @@ fn half(curve: &str, fill: Color) -> ViolinHalf {
         curve: curve.into(),
         density: format!("{curve}.density"),
         density_scale: 1.0,
-        style: ViolinStyle {
-            fill: Some(fill),
-            outline: false,
-            ..ViolinStyle::default()
-        },
+        style: ViolinStyle::new().with_fill(Some(fill)).with_outline(false),
     }
 }
 
 fn flat_style() -> BoxPlotStyle {
-    BoxPlotStyle {
-        material: Material::Flat,
-        outline: false,
-        median_width: 2.0,
-        median_color: GREEN,
-        whisker_width: 2.0,
-        whisker_color: YELLOW,
-        caps: false,
-        show_outliers: false,
-        ..BoxPlotStyle::default()
-    }
+    BoxPlotStyle::new()
+        .with_material(Material::Flat)
+        .with_outline(false)
+        .with_median_width(2.0)
+        .with_median_color(GREEN)
+        .with_whisker_width(2.0)
+        .with_whisker_color(YELLOW)
+        .with_caps(false)
+        .with_show_outliers(false)
 }
 
 /// A box plot series over the positions and the record with `violin` (and
@@ -188,14 +182,13 @@ fn with_points(mut series: SeriesConfig, offset: f32, jitter: f32) -> SeriesConf
     *points = Some(BoxPoints {
         positions: "pt.cat".into(),
         values: "pt.value".into(),
-        style: BoxPointsStyle {
-            color: ORANGE,
-            size: 4.0,
-            shape: BoxOutlierShape::Circle,
-            filled: true,
-            jitter,
-            offset,
-        },
+        style: BoxPointsStyle::new()
+            .with_color(ORANGE)
+            .with_size(4.0)
+            .with_shape(BoxOutlierShape::Circle)
+            .with_filled(true)
+            .with_jitter(jitter)
+            .with_offset(offset),
     });
     series
 }
@@ -237,12 +230,12 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction,
         group_width: 0.8,
         bar_gap: 0.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -328,29 +321,32 @@ fn pick(
     scale: f32,
     at: (f32, f32),
 ) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    };
+        scale,
+        0.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     hit
 }
 
@@ -764,7 +760,7 @@ fn the_fit_covers_curves_and_points_and_mismatched_columns_are_errors() {
         0.5,
     )];
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let y = &chart.config().left_y;
     // The curve covers 10..90, the record 20..80, the points 30..70.
@@ -1109,24 +1105,27 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         assert!(is_red(pixel(&img, x, y)), "violin {k} paints");
     }
     let x = da.x as f32 + da.width as f32 * (N as f32 - 0.5) / N as f32;
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1138,7 +1137,9 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
     let started = std::time::Instant::now();
     let _ = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
@@ -1147,7 +1148,7 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         "violin pick over {N} categories of {POINTS} curve points: {:?}",
         started.elapsed()
     );
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
 
     // A million and three million raw points over the three categories.
     let chart = self::chart(CategoryBarDirection::Vertical);
@@ -1172,12 +1173,10 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         *points = Some(BoxPoints {
             positions: "big.cat".into(),
             values: "big.value".into(),
-            style: BoxPointsStyle {
-                color: ORANGE,
-                size: 2.0,
-                jitter: 0.9,
-                ..BoxPointsStyle::default()
-            },
+            style: BoxPointsStyle::new()
+                .with_color(ORANGE)
+                .with_size(2.0)
+                .with_jitter(0.9),
         });
         let series = [series];
         let started = std::time::Instant::now();
@@ -1190,28 +1189,31 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
             .unwrap();
         let draw = started.elapsed();
         assert!(img.rgba.chunks(4).filter(|p| is_orange(p)).count() > 1000);
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(chart.config().clone(), series.to_vec())
             .unwrap();
         let (centre, _) = member(&chart, CategoryBarDirection::Vertical, 1, 1.0);
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [
+        let request = renderer::GpuPickRequest::new(
+            [
                 centre,
                 along(&chart, CategoryBarDirection::Vertical, 50.0, 1.0),
             ],
-            display_panel_px: Rect {
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDTH,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 4.0,
-        };
+            1.0,
+            4.0,
+        );
         let _ = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1219,7 +1221,9 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         let started = std::time::Instant::now();
         let hit = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve(),
         )
@@ -1230,7 +1234,7 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
             "a point under the cursor among {count}: {hit:?}"
         );
         eprintln!("{count} raw points: export {draw:?}, pick {pick:?}");
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1386,28 +1390,31 @@ fn pick_full(
     series: &[SeriesConfig],
     at: (f32, f32),
 ) -> renderer::DataPickResult {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let result = r
         .shown(id, &request)
-        .pick_chart_data(id, request)
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(request)
         .unwrap()
         .resolve_full_blocking()
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     result
 }
 

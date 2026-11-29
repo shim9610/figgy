@@ -2,19 +2,48 @@
 //!
 //! Every failure reaches the caller as a value: product code has no panic
 //! path (#152). An internal invariant that does not hold is a figgy bug and
-//! returns [`FiggyError::Internal`]. `From` conversions propagate sub-errors
-//! (e.g. [`AllocError`] from the column pool).
+//! returns [`FiggyError::Internal`]. Every `Renderer`, `WindowedRenderer`
+//! and `MonotonicChart` call returns it (#497). The errors of the parts it
+//! is built from are its sources, and `From` conversions let `?` propagate
+//! them: [`AllocError`] from the column pool, `GpuPickError` from the
+//! picker, `GpuExtentError` from the fit reductions and `RadialError` from
+//! the radial renderer.
 
 use crate::data_render::AllocError;
 
 /// Public error type returned across the figgy API.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FiggyError {
     /// Column pool allocation / management error.
     Pool(AllocError),
 
     /// Renderer-owned exact GPU picking failed.
     GpuPick(crate::gpu_pick::GpuPickError),
+
+    /// A GPU extent reduction (a fit's column extents) failed.
+    GpuExtent(crate::gpu_extent::GpuExtentError),
+
+    /// A radial chart call failed.
+    Radial(crate::radial::RadialError),
+
+    /// A background pipeline compile that a readiness wait covers
+    /// (`Renderer::series_ready`, `Renderer::pipelines_ready`) ended other
+    /// than compiled.
+    PipelineFailed(crate::renderer::PipelineFailure),
+
+    /// A save's file name has an extension that names no export format
+    /// (`Renderer::save_blocking`): use a `.png`, `.svg` or `.pdf` name, or
+    /// name the format with `Renderer::save_as_blocking`.
+    UnknownExportFormat {
+        path: std::path::PathBuf,
+    },
+
+    /// Writing an exported file failed.
+    WriteFailed {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
 
     /// `Config.chart_area` has zero size (cannot raster).
     InvalidChartArea {
@@ -111,6 +140,14 @@ pub enum FiggyError {
         id: crate::renderer::ChartId,
     },
 
+    /// A pick that reads the drawn ink came before the chart's first
+    /// on-screen prepare (#498): the ink masks it reads are drawn by
+    /// [`crate::Renderer::prepare_registered`] (and the windowed draws), so
+    /// the host prepares or draws the chart once, then picks.
+    NotPrepared {
+        id: crate::renderer::ChartId,
+    },
+
     /// A checked identity/revision issuer has no successor.
     CounterExhausted {
         counter: &'static str,
@@ -133,6 +170,13 @@ pub enum FiggyError {
         series_id: String,
         /// Which rule failed; its `Display` is the sentence (#215).
         kind: crate::RuleKind,
+    },
+
+    /// A read of value `index` of a column of `len` values
+    /// (`Renderer::read_column_words`, #497).
+    ColumnIndexOutOfRange {
+        index: usize,
+        len: usize,
     },
 
     /// Handle generation no longer matches after an invalidating pool mutation.
@@ -221,6 +265,15 @@ impl std::fmt::Display for FiggyError {
         match self {
             Self::Pool(e) => write!(f, "column pool: {e}"),
             Self::GpuPick(e) => write!(f, "GPU pick: {e}"),
+            Self::GpuExtent(e) => write!(f, "GPU extent: {e}"),
+            Self::Radial(e) => write!(f, "radial chart: {e}"),
+            Self::PipelineFailed(failure) => write!(f, "pipeline compile failed: {failure}"),
+            Self::UnknownExportFormat { path } => write!(
+                f,
+                "no export format for the file name {path:?}: use a .png, .svg or .pdf name, or \
+                 name the format with save_as_blocking"
+            ),
+            Self::WriteFailed { path, source } => write!(f, "writing {path:?} failed: {source}"),
             Self::InvalidChartArea { width, height } => {
                 write!(f, "invalid chart area: {width}x{height}")
             }
@@ -278,6 +331,10 @@ impl std::fmt::Display for FiggyError {
                 write!(f, "column id is reserved for renderer maintenance: {id}")
             }
             Self::UnknownChart { id } => write!(f, "unknown chart id: {id:?}"),
+            Self::NotPrepared { id } => write!(
+                f,
+                "chart {id:?} has not been prepared on screen yet: prepare or draw it before picking"
+            ),
             Self::CounterExhausted { counter } => {
                 write!(f, "renderer counter exhausted: {counter}")
             }
@@ -295,6 +352,9 @@ impl std::fmt::Display for FiggyError {
                 f,
                 "stale column handle (handle generation {generation}, pool generation {current})"
             ),
+            Self::ColumnIndexOutOfRange { index, len } => {
+                write!(f, "value index {index} is outside a column of {len} values")
+            }
             Self::StalePreparedFrame { reason } => {
                 write!(f, "stale prepared frame: {reason}")
             }
@@ -331,6 +391,10 @@ impl std::error::Error for FiggyError {
         match self {
             Self::Pool(e) => Some(e),
             Self::GpuPick(e) => Some(e),
+            Self::GpuExtent(e) => Some(e),
+            Self::Radial(e) => Some(e),
+            Self::PipelineFailed(failure) => Some(failure),
+            Self::WriteFailed { source, .. } => Some(source),
             Self::Monotonic { error, .. } => Some(error),
             _ => None,
         }
@@ -343,8 +407,27 @@ impl From<AllocError> for FiggyError {
     }
 }
 
+impl From<crate::gpu_extent::GpuExtentError> for FiggyError {
+    fn from(error: crate::gpu_extent::GpuExtentError) -> Self {
+        Self::GpuExtent(error)
+    }
+}
+
+impl From<crate::radial::RadialError> for FiggyError {
+    fn from(error: crate::radial::RadialError) -> Self {
+        Self::Radial(error)
+    }
+}
+
+impl From<crate::renderer::PipelineFailure> for FiggyError {
+    fn from(failure: crate::renderer::PipelineFailure) -> Self {
+        Self::PipelineFailed(failure)
+    }
+}
+
 /// What a host does after [`FiggyError::SurfaceAcquireFailed`] (#469).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SurfaceAcquireKind {
     /// No frame this time (a timeout, an occluded window, or a validation
     /// error wgpu has already reported): skip the frame and draw the next
@@ -359,8 +442,9 @@ pub enum SurfaceAcquireKind {
     /// `WindowedRenderer::replace_surface` with the window and its current
     /// size (#474), which keeps the device, the columns and the charts. If
     /// that fails the renderer is unchanged; the host then drops it and
-    /// builds a new one for the window (`Renderer::for_window_*`). A device
-    /// that is lost as well reports [`FiggyError::DeviceLost`] instead.
+    /// builds a new one for the window (`Renderer::for_window` or
+    /// `Renderer::for_window_blocking`). A device that is lost as well
+    /// reports [`FiggyError::DeviceLost`] instead.
     Lost,
 }
 

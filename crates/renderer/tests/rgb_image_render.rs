@@ -19,12 +19,12 @@ use harness::{
     save_png as save, to8,
 };
 
-use renderer::data::{Column, ColumnSource};
+use renderer::ColumnSource;
+use renderer::View3d;
 use renderer::data_config::{
     FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
-use renderer::view3d::View3d;
 use renderer::{
     Chart, Color, DataRenderType, DataSelectionsConfig, FiggyError, GpuPickRequest, PickedDataRef,
     RasterImage, Renderer, RgbImageSeries, SeriesConfig,
@@ -88,7 +88,7 @@ fn upload(
         MatrixOrientation::ColumnsAreX => (COLS, ROWS, false),
         MatrixOrientation::ColumnsAreY => (ROWS, COLS, true),
     };
-    let channel = |k: usize| -> Vec<Column<f64>> {
+    let channel = |k: usize| -> Vec<Vec<f64>> {
         (0..count)
             .map(|n| {
                 col_f64(
@@ -565,17 +565,17 @@ fn a_hexagonal_lattice_paints_its_centres() {
 }
 
 fn request(at: (f64, f64)) -> GpuPickRequest {
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    }
+        1.0,
+        0.0,
+    )
 }
 
 /// The pick answers the cell the fill painted (the centre, both sides of a
@@ -587,10 +587,20 @@ fn the_pick_answers_the_cell_and_the_selection_steps_the_grid() {
     let ids = upload(&mut r, "img", &MatrixOrientation::ColumnsAreX, 1.0);
     let chart = chart();
     let series = vec![flat("img", &ids)];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r.register_chart(chart.config().clone(), series).unwrap();
     let mut pick = |at: (f64, f64)| {
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap())
+        cell(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
     };
     for c in 0..COLS {
         for row in 0..ROWS {
@@ -800,7 +810,7 @@ fn registration_names_what_an_image_cannot_read() {
         renderer::RuleKind::View3dImage
     );
     let mut polar = chart.config().clone();
-    polar.set_polar(Some(renderer::polar::PolarOptions::default()));
+    polar.set_polar(Some(renderer::PolarOptions::default()));
     assert_eq!(
         reason(&mut r, &polar, flat("img", &ids)),
         renderer::RuleKind::PolarImage
@@ -844,7 +854,7 @@ fn registration_names_what_an_image_cannot_read() {
             other.map(|_| ())
         ),
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     // No colourbar is needed: the chart has none and the image registers
     // and exports, where a heatmap over the same grid asks for one.
     let heatmap = SeriesConfig {
@@ -868,7 +878,7 @@ fn registration_names_what_an_image_cannot_read() {
     let id = r
         .register_chart(chart.config().clone(), vec![flat("img", &ids)])
         .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     r.export_rgba(
         renderer::ExportSource::chart(&chart, &[flat("img", &ids)]),
         renderer::ExportOptions::panel(1.0),
@@ -899,7 +909,7 @@ fn a_two_thousand_square_image_draws_and_picks() {
     let (cols, rows) = (2048usize, 2048usize);
     let x = col_f64((0..cols).map(|c| c as f64).collect());
     let y = col_f64((0..rows).map(|r| r as f64).collect());
-    let channel = |k: usize| -> Vec<Column<f64>> {
+    let channel = |k: usize| -> Vec<Vec<f64>> {
         (0..cols)
             .map(|c| col_f64((0..rows).map(|r| big_channel(c, r, k)).collect()))
             .collect()
@@ -953,14 +963,23 @@ fn a_two_thousand_square_image_draws_and_picks() {
         ),
         "the middle of block (7, 7)",
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), vec![series])
         .unwrap();
     let started = std::time::Instant::now();
     let at = data_to_px(&chart, c as f64, row as f64, 1.0);
-    let picked =
-        cell(test_gpu::block_on(r.pick_chart_data(id, request(at)).unwrap().resolve()).unwrap());
+    let picked = cell(
+        test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request(at))
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap(),
+    );
     eprintln!("picked in {:?}", started.elapsed());
     // The pixel covers several cells at this size; the pick answers one of
     // the cells under it.

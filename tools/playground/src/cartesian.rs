@@ -1,8 +1,8 @@
 //! Cartesian scenes: one registered chart, drawn into a viewport texture.
 //!
-//! The registry (`Renderer::chart_config`) holds the logical document; the
+//! The registry (`ChartRef::config`) holds the logical document; the
 //! viewport shows it scaled and letterboxed at the chart's display placement
-//! (`Renderer::set_chart_display`), drawn by `prepare_registered` or
+//! (`ChartMut::set_display`), drawn by `prepare_registered` or
 //! `prepare_monotonic`, the same split the WASM host uses, so the ink masks
 //! a pick reads are recorded (#381). The viewport texture is the display
 //! surface: pointer positions are taken relative to its origin. Pointer
@@ -155,7 +155,7 @@ pub struct CartesianHost {
     /// from it, polar axes turn by its angle.
     drag_pointer: [f32; 2],
     /// While a subplot frame drags (#205): the chart's display placement
-    /// is held from the press (`Renderer::hold_chart_display`), so a
+    /// is held from the press (`ChartMut::hold_display`), so a
     /// document the drag grows does not rescale under the pointer.
     hold: bool,
     mode: PointerMode,
@@ -296,8 +296,10 @@ impl CartesianHost {
             return None;
         }
         let (config, panel, scale) = match self.id {
-            HostChart::General(id) => r.chart_display_config(id),
-            HostChart::Monotonic(id) => r.monotonic_display_config(id),
+            HostChart::General(id) => r.chart(id).map(|chart| chart.display_config()),
+            HostChart::Monotonic(id) => r
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.display_config()),
         }
         .ok()?;
         let config = config.into_owned();
@@ -318,14 +320,18 @@ impl CartesianHost {
         let vp = self.viewport_px;
         match self.id {
             HostChart::General(id) => {
-                r.set_chart_display(id, Some((vp.width, vp.height)))?;
-                r.hold_chart_display(id, self.hold)?;
-                if r.chart_selection(id)? != self.selected {
-                    r.set_chart_selection(id, self.selected)?;
+                r.chart_mut(id)?.set_display(Some((vp.width, vp.height)))?;
+                r.chart_mut(id)?.hold_display(if self.hold {
+                    renderer::DisplayHold::Held
+                } else {
+                    renderer::DisplayHold::Released
+                })?;
+                if r.chart(id)?.selection() != self.selected {
+                    r.chart_mut(id)?.set_selection(self.selected)?;
                 }
             }
             HostChart::Monotonic(id) => {
-                if r.monotonic_selection(id)? != self.selected {
+                if r.monotonic_chart_ref(id)?.selection() != self.selected {
                     r.monotonic_chart(id)?.set_selection(self.selected)?;
                 }
             }
@@ -398,11 +404,11 @@ impl CartesianHost {
             .zip(&views)
             .map(|(group, view)| renderer::MonotonicSlices::new(group.start, group.interval, view))
             .collect();
-        let refs: Vec<renderer::renderer::MonotonicGroupRef<'_>> = self
+        let refs: Vec<renderer::MonotonicGroupRef<'_>> = self
             .monotonic
             .iter()
             .zip(&slices)
-            .map(|(group, source)| renderer::renderer::MonotonicGroupRef::new(&group.group, source))
+            .map(|(group, source)| renderer::MonotonicGroupRef::new(&group.group, source))
             .collect();
         let vp = self.viewport_px;
         let area = self.config(r).chart_area.0;
@@ -426,12 +432,12 @@ impl CartesianHost {
         };
         r.monotonic_chart(id)?
             .resize(area, None, Some((vp.width, vp.height)), &refs)?;
-        let needs = r.monotonic_needs_source(id)?;
+        let needs = r.monotonic_chart_ref(id)?.needs_source()?;
         let mut chart = r.monotonic_chart(id)?;
         for (group, source) in self.monotonic.iter().zip(&slices) {
             if needs.iter().any(|need| need.group == group.group) {
                 let (min, max) = range_of(&group.group);
-                let range = renderer::renderer::MonotonicRange::X { min, max };
+                let range = renderer::MonotonicRange::X { min, max };
                 chart.set_monotonic(&group.group, source, range)?;
             }
         }
@@ -469,7 +475,11 @@ impl CartesianHost {
         let chart: &Chart = self.display_chart.as_ref()?;
         let mut view = match self.view.take() {
             Some(v) => v,
-            None => match r.create_chart_view_at(chart, d.panel, d.scale) {
+            None => match r.create_chart_view(
+                chart,
+                d.panel,
+                renderer::ViewOptions::new().with_display_scale(d.scale),
+            ) {
                 Ok(v) => v,
                 Err(e) => {
                     self.error = Some(format!("view: {e}"));
@@ -478,8 +488,12 @@ impl CartesianHost {
             },
         };
         if view.annotation_selected() != self.selected_annotation
-            && let Err(e) =
-                r.refresh_annotations(&mut view, chart, d.panel, self.selected_annotation)
+            && let Err(e) = r.refresh_annotations(
+                &mut view,
+                chart,
+                d.panel,
+                renderer::AnnotationRefresh::new().with_selected(self.selected_annotation),
+            )
         {
             self.error = Some(format!("annotations: {e}"));
         }
@@ -828,14 +842,11 @@ impl CartesianHost {
         p: [f32; 2],
         ppp: f32,
     ) -> Option<PickedData> {
-        let request = GpuPickRequest {
-            canvas_position_px: p,
-            display_panel_px: d.document,
-            display_scale: d.scale,
-            max_distance_px: 10.0 * ppp,
-        };
+        let request = GpuPickRequest::new(p, d.document, d.scale, 10.0 * ppp);
         let ticket = match self.id {
-            HostChart::General(id) => r.pick_chart_data(id, request),
+            HostChart::General(id) => r
+                .chart_mut(id)
+                .and_then(|mut chart| chart.pick_data(request)),
             HostChart::Monotonic(id) => r
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.pick_data(request)),
@@ -1320,7 +1331,8 @@ impl CartesianHost {
             }
             // How the category bar series share a slot. The direction stays:
             // it decides which columns and axes the series read.
-            if let Some(groups) = config.bar_groups.as_mut() {
+            if config.bar_groups().is_some() {
+                let groups = config.bar_groups_mut();
                 choice(
                     ui,
                     "bar mode",
@@ -1488,6 +1500,7 @@ impl CartesianHost {
                             slider(ui, "border width", &mut style.border.width, 0.0..=6.0);
                             ui.checkbox(&mut style.below, "below the data");
                         }
+                        _ => {}
                     }
                     if ui.button("Delete annotation").clicked() {
                         config.annotations.items.remove(i);
@@ -1874,6 +1887,7 @@ fn draw_style_index(style: &DrawStyle) -> usize {
         DrawStyle::Sketch(_) => 1,
         DrawStyle::Milkyway(_) => 2,
         DrawStyle::Constellation(_) => 3,
+        _ => 0,
     }
 }
 
@@ -1912,6 +1926,7 @@ fn render_type_name(t: &DataRenderType) -> &'static str {
         },
         DataRenderType::Feynman(_) => "Feynman diagram",
         DataRenderType::MonotonicLine(_) => "monotonic line",
+        _ => "series",
     }
 }
 
@@ -2001,7 +2016,7 @@ fn scatter_controls(
                 .button("fit")
                 .on_hover_text("Domain from the column's resident statistics")
                 .clicked()
-                && let Ok(ext) = Chart::slot_extent(r.pool(), &map.column)
+                && let Ok(ext) = Chart::slot_extent(&r, &map.column)
             {
                 map.fit_domain(ext.min, ext.max);
             }
@@ -2055,58 +2070,30 @@ fn vector_point_columns(t: &DataRenderType) -> Option<(&String, &String, Option<
 }
 
 /// Read `samples` (column, index) straight from the GPU column pool, the
-/// same values the draw used. The CPU keeps no copy of column data.
+/// same values the draw used (`Renderer::read_column_words`). The CPU keeps
+/// no copy of column data.
 fn read_samples(r: &Renderer, samples: &[(String, usize)]) -> Result<Vec<f64>, String> {
-    let mut offsets = Vec::with_capacity(samples.len());
+    let mut reads = Vec::with_capacity(samples.len());
     for (column, index) in samples {
         let handle = r
             .pool()
             .handle_for(column)
             .ok_or_else(|| format!("column {column} is not resident"))?;
-        if *index >= handle.len_values {
+        if *index >= handle.len_values() {
             return Err(format!("index {index} is outside {column}"));
         }
-        offsets.push(handle.offset + *index as u64 * 8);
+        reads.push((handle, *index));
     }
-    let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("playground picked values"),
-        size: (offsets.len().max(1) * 8) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = r.device().create_command_encoder(&Default::default());
-    for (i, offset) in offsets.iter().enumerate() {
-        encoder.copy_buffer_to_buffer(r.pool().buffer(), *offset, &buffer, i as u64 * 8, 8);
-    }
-    r.queue().submit([encoder.finish()]);
-    let slice = buffer.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    r.device()
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        })
+    let words = r
+        .read_column_words_blocking(&reads)
         .map_err(|e| e.to_string())?;
-    rx.recv()
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    let mapped = slice.get_mapped_range().map_err(|e| e.to_string())?;
-    let values = mapped
-        .as_chunks::<8>()
-        .0
+    Ok(words
         .iter()
-        .take(offsets.len())
-        .map(|pair| {
-            f64::from(f32::from_le_bytes(pair[..4].try_into().unwrap()))
-                + f64::from(f32::from_le_bytes(pair[4..].try_into().unwrap()))
+        .map(|[h0, h1, h2, h3, l0, l1, l2, l3]| {
+            f64::from(f32::from_le_bytes([*h0, *h1, *h2, *h3]))
+                + f64::from(f32::from_le_bytes([*l0, *l1, *l2, *l3]))
         })
-        .collect();
-    drop(mapped);
-    buffer.unmap();
-    Ok(values)
+        .collect())
 }
 
 /// The picked point's coordinates and, when its series maps colour or size,
@@ -2459,6 +2446,7 @@ fn series_controls(
                 arrows.spacing_px = arrows.spacing_px.max(arrows.head_length_px);
             }
         }
+        _ => {}
     }
 }
 
@@ -2700,7 +2688,7 @@ fn fit_layer(config: &mut Config, series: &[SeriesConfig], r: &Renderer, layer: 
 fn fit_link_group(config: &mut Config, series: &[SeriesConfig], r: &Renderer, layer: LayerRef) {
     let mut chart = Chart::new(config.clone());
     if chart
-        .auto_fit_layer_union(r.pool(), layer, series, PADDING)
+        .auto_fit_layer_union(&r, layer, series, PADDING)
         .is_ok()
     {
         *config = chart.config().clone();
@@ -3191,9 +3179,10 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut step = 0;
     let mut commit = |r: &mut Renderer, name: &str, config: Config| -> Result<(), String> {
-        r.set_chart_config(id, config)
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.set_config(config))
             .map_err(|e| format!("{name}: {e}"))?;
-        let chart = Chart::new(r.chart_config(id).unwrap().clone());
+        let chart = Chart::new(r.chart(id).unwrap().config().clone());
         let png = r
             .export_png_blocking(
                 renderer::ExportSource::chart(&chart, &series),
@@ -3206,7 +3195,7 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
         println!("ok  {name} -> {}", path.display());
         Ok(())
     };
-    let mut c = r.chart_config(id).unwrap().clone();
+    let mut c = r.chart(id).unwrap().config().clone();
 
     c.overlays.push(new_overlay(0));
     c.right_y.line_visible = false;
@@ -3244,7 +3233,9 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
     c.subplots.clear();
     retile(&mut c);
     commit(r, "remove_all_subplots", c.clone())?;
-    r.remove_chart(id).map_err(e)?;
+    r.chart_mut(id)
+        .and_then(|chart| chart.remove())
+        .map_err(e)?;
 
     // The field scene with its label workarounds: no box, no level 0.
     {
@@ -3328,7 +3319,8 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
     // the registered prepare, which records the ink masks the pick reads,
     // on a viewport away from the window's origin; a point under the
     // pointer then picks, for a general and a monotonic chart.
-    r.enable_gpu_picking().map_err(|e| e.to_string())?;
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .map_err(|e| e.to_string())?;
     for kind in [SceneKind::Scatter, SceneKind::Monotonic] {
         let mut host = CartesianHost::new(r, kind).map_err(e)?;
         host.viewport_px = Rect {
@@ -3379,7 +3371,8 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
         ];
         for (name, edit) in edits {
             edit(c.line_offsets.as_mut().expect("the scene has a group"));
-            r.set_chart_config(id, c.clone())
+            r.chart_mut(id)
+                .and_then(|mut chart| chart.set_config(c.clone()))
                 .map_err(|e| format!("{name}: {e}"))?;
             let png = r
                 .export_png_blocking(
@@ -3400,10 +3393,15 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
             errors: None,
             stem: None,
         });
-        if r.set_chart_series(id, scatter).is_ok() {
+        if r.chart_mut(id)
+            .and_then(|mut chart| chart.set_series(scatter))
+            .is_ok()
+        {
             return Err("a line offset member without a line was accepted".into());
         }
-        r.remove_chart(id).map_err(e)?;
+        r.chart_mut(id)
+            .and_then(|chart| chart.remove())
+            .map_err(e)?;
         println!("ok  offset spectra edits");
     }
 
@@ -3420,8 +3418,10 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
         if renderer::layout::auto_layout(&laid_out, &measure) != laid_out {
             return Err("auto_layout is not idempotent on the long-label scene".into());
         }
-        r.set_chart_config(id, laid_out).map_err(e)?;
-        let chart = Chart::new(r.chart_config(id).map_err(e)?.clone());
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.set_config(laid_out))
+            .map_err(e)?;
+        let chart = Chart::new(r.chart(id).map(|chart| chart.config()).map_err(e)?.clone());
         for scale in [1.0f32, 2.0] {
             let png = r
                 .export_png_blocking(
@@ -3432,7 +3432,9 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
             let path = dir.join(format!("scene_longlabels_auto_layout_{scale}x.png"));
             std::fs::write(&path, png).map_err(|e| e.to_string())?;
         }
-        r.remove_chart(id).map_err(e)?;
+        r.chart_mut(id)
+            .and_then(|chart| chart.remove())
+            .map_err(e)?;
         println!("ok  long labels through auto_layout");
     }
     Ok(())
@@ -3462,21 +3464,23 @@ enum HostChart {
 impl HostChart {
     fn config<'r>(&self, r: &'r Renderer) -> Result<&'r Config, renderer::FiggyError> {
         match *self {
-            Self::General(id) => r.chart_config(id),
-            Self::Monotonic(id) => r.monotonic_config(id),
+            Self::General(id) => r.chart(id).map(|chart| chart.config()),
+            Self::Monotonic(id) => r.monotonic_chart_ref(id).map(|chart| chart.config()),
         }
     }
 
     fn series<'r>(&self, r: &'r Renderer) -> Result<&'r [SeriesConfig], renderer::FiggyError> {
         match *self {
-            Self::General(id) => r.chart_series(id),
-            Self::Monotonic(id) => r.monotonic_series(id),
+            Self::General(id) => r.chart(id).map(|chart| chart.series()),
+            Self::Monotonic(id) => r.monotonic_chart_ref(id).map(|chart| chart.series()),
         }
     }
 
     fn set_config(&self, r: &mut Renderer, config: Config) -> Result<(), renderer::FiggyError> {
         match *self {
-            Self::General(id) => r.set_chart_config(id, config),
+            Self::General(id) => r
+                .chart_mut(id)
+                .and_then(|mut chart| chart.set_config(config)),
             Self::Monotonic(id) => r
                 .monotonic_chart(id)?
                 .edit_config(|editor| editor.assign(config))?
@@ -3493,14 +3497,16 @@ impl HostChart {
         series: Vec<SeriesConfig>,
     ) -> Result<(), renderer::FiggyError> {
         match *self {
-            Self::General(id) => r.set_chart_series(id, series),
+            Self::General(id) => r
+                .chart_mut(id)
+                .and_then(|mut chart| chart.set_series(series)),
             Self::Monotonic(id) => r.monotonic_chart(id)?.set_series(series),
         }
     }
 
     fn remove(&self, r: &mut Renderer) -> Result<(), renderer::FiggyError> {
         match *self {
-            Self::General(id) => r.remove_chart(id),
+            Self::General(id) => r.chart_mut(id).and_then(|chart| chart.remove()),
             Self::Monotonic(id) => r.monotonic_chart(id)?.remove(),
         }
     }

@@ -22,7 +22,7 @@ use std::future::Future;
 
 use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::RendererDevice;
-use renderer::radial::{RadialChart, RadialRenderer, RadialSlice};
+use renderer::{RadialChart, RadialSlice, Renderer};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -153,7 +153,7 @@ async fn line_chart() -> FiggyChart {
     let ys: Vec<f32> = xs.iter().map(|x| (x * 0.01).sin()).collect();
     chart.register_column_f32("x", &xs).unwrap();
     chart.register_column_f32("y", &ys).unwrap();
-    chart.add_line_series("s", "x", "y", 2.0, "").unwrap();
+    support::add_line(&mut chart, "s", "x", "y", 2.0, "").unwrap();
     chart.first_frame_ready().await.unwrap();
     chart
 }
@@ -167,7 +167,7 @@ async fn a_chart_freed_with_work_in_flight_does_not_hang_the_page() {
         let xs: Vec<f32> = (0..1_000_000).map(|i| i as f32).collect();
         chart.register_column_f32("x", &xs).unwrap();
         chart.register_column_f32("y", &values).unwrap();
-        chart.add_line_series("s", "x", "y", 8.0, "").unwrap();
+        support::add_line(&mut chart, "s", "x", "y", 8.0, "").unwrap();
         // The first frame waits for the pipelines; the next frames submit
         // their work and return before the GPU finishes it.
         chart.first_frame_ready().await.unwrap();
@@ -229,10 +229,15 @@ async fn a_shared_device_outlives_the_chart_freed_first() {
 async fn a_radial_chart_freed_with_work_in_flight_destroys_its_device() {
     count_destroys();
     for round in 0..4 {
-        let mut chart =
-            FiggyRadialChart::create(small_canvas(), "radial", &radial_document(), 480, 360)
-                .await
-                .unwrap();
+        let mut chart = FiggyRadialChart::create(
+            small_canvas(),
+            "radial",
+            support::js_text(&radial_document()),
+            480,
+            360,
+        )
+        .await
+        .unwrap();
         chart.first_frame_ready().await.unwrap();
         for _ in 0..4 {
             chart.frame().unwrap();
@@ -256,12 +261,18 @@ async fn a_radial_chart_freed_with_work_in_flight_destroys_its_device() {
 async fn a_host_supplied_device_is_never_destroyed() {
     count_destroys();
     let instance = renderer::gpu::create_instance();
-    let adapter = renderer::gpu::request_adapter_async(&instance)
+    let adapter = renderer::gpu::request_adapter(&instance).await.unwrap();
+    let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
+    let gpu = RendererDevice::new(device.clone(), queue.clone()).unwrap();
+    let mut renderer = Renderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)
         .await
         .unwrap();
-    let (device, queue) = renderer::gpu::request_device_async(&adapter).await.unwrap();
-    let gpu = RendererDevice::new(device.clone(), queue.clone()).unwrap();
-    let renderer = RadialRenderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm)
+    // A radial chart's bundle handles go with the renderer (#512).
+    renderer
+        .register_radial_chart_async(RadialChart {
+            slices: vec![RadialSlice::new("A", 1.0, renderer::Color::BLACK)],
+            ..Default::default()
+        })
         .await
         .unwrap();
     drop(renderer);

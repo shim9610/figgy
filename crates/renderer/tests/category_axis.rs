@@ -177,16 +177,17 @@ fn markers(id: &str, x: &str, y: &str) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::from_rgb8(31, 119, 180),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 12.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::from_rgb8(31, 119, 180))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(12.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -257,7 +258,8 @@ fn a_categorical_chart_exports_like_its_numeric_twin() {
 #[test]
 fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
     let mut r = Renderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm, 16 << 20).unwrap();
-    r.enable_gpu_picking().expect("GPU picking");
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     let (cfg, series) = data_chart(&mut r);
     let da = cfg.data_area().unwrap();
     let plot = RectF::from_rect(&da);
@@ -270,20 +272,22 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
     let id = r.register_chart(cfg.clone(), series.clone()).unwrap();
     for i in [0, 3, 6] {
         let (x, y) = at(i);
-        let request = GpuPickRequest {
-            canvas_position_px: [x, y],
-            display_panel_px: Rect {
+        let request = GpuPickRequest::new(
+            [x, y],
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDTH,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 3.0,
-        };
+            1.0,
+            3.0,
+        );
         let picked = test_gpu::block_on(
             r.shown(id, &request)
-                .pick_chart(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick(request)
                 .unwrap()
                 .resolve(),
         )
@@ -337,7 +341,7 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
     assert!(changed > 0, "the highlight drew nothing");
 
     // The annotation space maps data x `i` to category `i`.
-    let space = renderer::annotation::pixel_space_for_config(&cfg);
+    let space = renderer::pixel_space_for_config(&cfg);
     for i in 0..7 {
         let t = space.x.fraction(i as f64).unwrap() as f32;
         assert!(

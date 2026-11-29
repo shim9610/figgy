@@ -2,11 +2,6 @@
 
 pub mod bounded_sources;
 pub mod categorical;
-/// Where the chart's chrome goes: the grid, axes, ticks and tick labels,
-/// placed through a [`sink::Sink`] (#160). The renderer's machinery, not a
-/// host API.
-#[doc(hidden)]
-pub mod chrome;
 pub mod color;
 pub mod colormap;
 pub mod config;
@@ -25,14 +20,6 @@ pub use helpers::theme;
 pub mod drag;
 pub use decoration::{DecorationElement, DecorationId, DecorationLayout, DecorationOffset};
 pub mod annotation;
-/// How a document expands into the panels the renderer draws (overlays,
-/// subplots, line offsets). Public because the renderer crate reads it; it
-/// is the renderer's machinery, not a host API, and carries no
-/// compatibility promise (#160).
-#[doc(hidden)]
-pub mod expand;
-#[doc(hidden)]
-pub use expand::{ExpandedPanel, Expansion};
 pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
@@ -44,6 +31,11 @@ pub use layer::{
     SubplotTextScale,
 };
 pub mod format;
+/// The renderer's machinery, not a host API (#496).
+#[doc(hidden)]
+pub mod internal;
+// The crate's own paths to the machinery `internal` holds.
+pub(crate) use internal::{chrome, sink};
 pub mod layout;
 pub mod legend;
 pub mod line;
@@ -54,7 +46,6 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
-pub mod sink;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;
@@ -67,13 +58,13 @@ pub use bounded_sources::{
     ConvertedDocument, SeriesUpload, UploadValues,
 };
 pub use color::Color;
-pub use colormap::{ColorMap, LUT_LEN};
+pub use colormap::ColorMap;
 pub use config::{
     AxisBreak, AxisBreakStyle, AxisBreaks, BarAlign, BreakMark, ColorBarOptions, Config,
-    DataSelectionsConfig, LayoutState, MAX_AXIS_BREAK_GAP_PX, MAX_AXIS_BREAKS, PickedDataRef,
-    PieceSizing,
+    DOCUMENT_VERSION, DataSelectionsConfig, LayoutState, MAX_AXIS_BREAK_GAP_PX, MAX_AXIS_BREAKS,
+    PickedDataRef, PieceSizing,
 };
-pub use data::{Column, ColumnId};
+pub use data::ColumnId;
 pub use data_config::{
     BarGroups, BoxPlotSeriesLabels, BoxSeries, CategoryBarSeries, CategoryBarSeriesLabels,
     DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
@@ -96,22 +87,41 @@ pub use select::{
     OverlayLegendElement, OverlayXAxisElement, OverlayXAxisLabelElement, OverlayXAxisTitleElement,
     Selectable, SelectionBox, SelectionGeometry, SelectionOutline, SubplotElement,
 };
-pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 pub use text::{MeasureText, TextAlign, TextExtents};
 
 pub mod material;
 pub use material::Material;
 
-pub use categorical::*;
+pub use categorical::CategoricalChart;
 pub use radial::{
     InnerLabelFallback, RadialChart, RadialInteraction, RadialKind, RadialLabelFormat,
     RadialLabels, RadialOutline, RadialSlice, RadialSplit, RadialStyle, RadialTarget,
 };
 
-pub mod boxplot;
-pub use boxplot::*;
+pub mod box_plot;
+pub use box_plot::BoxPlotChart;
+/// The module's former name, kept for one release (#496).
+#[doc(hidden)]
+pub mod boxplot {
+    #![allow(deprecated)]
+    #[deprecated(note = "renamed to `box_plot::BoxPlotChart`")]
+    pub type BoxPlotChart = crate::box_plot::BoxPlotChart;
+    #[deprecated(note = "renamed to `box_plot::BoxOutlierShape`")]
+    pub type BoxOutlierShape = crate::box_plot::BoxOutlierShape;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotLabels`")]
+    pub type BoxPlotLabels = crate::box_plot::BoxPlotLabels;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotOverride`")]
+    pub type BoxPlotOverride = crate::box_plot::BoxPlotOverride;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotStyle`")]
+    pub type BoxPlotStyle = crate::box_plot::BoxPlotStyle;
+    #[deprecated(note = "renamed to `box_plot::BoxPlotTarget`")]
+    pub type BoxPlotTarget = crate::box_plot::BoxPlotTarget;
+}
 pub mod energy_levels;
 pub mod feynman;
+/// The series, selection and style types of the legacy chart documents,
+/// kept as readers for documents written before 0.13 (#496).
+pub mod legacy;
 pub mod parallel;
 pub mod polar;
 pub mod ternary;
@@ -134,7 +144,15 @@ pub use polar::{
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;
-pub use radar::*;
+pub use radar::{MIN_RADAR_CATEGORIES, RadarChart};
+// The current types the legacy document modules also re-export.
+pub use config::Category;
+pub use data_config::{
+    BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget,
+    CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
+    CategoryBarOverride, CategoryBarStyle, CategoryBarTarget, RadarLabels, RadarMarker,
+    RadarSeriesStyle,
+};
 
 pub mod bounded_title;
 pub use bounded_title::{BoundedTitleOptions, DocumentTextSizes};

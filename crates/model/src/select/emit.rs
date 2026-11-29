@@ -74,7 +74,7 @@ fn emit_chart_title(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink
 
 /// The one placement of a chart title: `title` centred across `chart_area`
 /// and on its baseline in the band `top_margin` high at its top
-/// ([`chart_title_placement_in`]), moved by the title's offsets. A Cartesian chart passes its chart area and the title's own
+/// (`chart_title_placement_in`), moved by the title's offsets. A Cartesian chart passes its chart area and the title's own
 /// band; a chart that lays out its own title band (the radial chart) passes
 /// its canvas and that band. Places nothing for a hidden or empty title.
 pub fn emit_chart_title_in(

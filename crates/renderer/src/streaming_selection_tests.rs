@@ -3,8 +3,8 @@ use crate::config::DataSelectionsConfig;
 use crate::data_config::DataScatterPointStyleOverride;
 use crate::test_gpu::BlockOn as _;
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
 fn fixture() -> (
@@ -14,7 +14,7 @@ fn fixture() -> (
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    Vec<(&'static str, crate::Column<f32>)>,
+    Vec<(&'static str, Vec<f32>)>,
 ) {
     fixture_with_slots(3)
 }
@@ -28,7 +28,7 @@ fn fixture_with_slots(
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    Vec<(&'static str, crate::Column<f32>)>,
+    Vec<(&'static str, Vec<f32>)>,
 ) {
     fixture_with_display(max_slots, 1.0)
 }
@@ -43,7 +43,7 @@ fn fixture_with_display(
     ChartView,
     Chart,
     Vec<SeriesConfig>,
-    Vec<(&'static str, crate::Column<f32>)>,
+    Vec<(&'static str, Vec<f32>)>,
 ) {
     let (device, queue) = data_render::shared_device().unwrap();
     let make = || {
@@ -77,7 +77,7 @@ fn fixture_with_display(
                 .iter()
                 .map(|(id, values)| crate::StreamColumn {
                     id: (*id).into(),
-                    len: values.data.len() as u64,
+                    len: values.len() as u64,
                     revision: 1,
                     encoding: crate::StreamEncoding::ScalarF32,
                     replay: crate::StreamReplay::RandomAccess,
@@ -103,25 +103,22 @@ fn fixture_with_display(
         y_column: "y".into(),
         z_column: None,
         render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::new(0.0, 0.2, 0.7, 0.4),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 0.0,
-                point_style_index_column: Some("index".into()),
-                point_style_table: Some(vec![DataScatterPointStyleConfig {
-                    point_size: Some(9.0),
-                    ..Default::default()
-                }]),
-                point_style_overrides: Some(vec![DataScatterPointStyleOverride {
-                    index: 10,
-                    style: DataScatterPointStyleConfig {
-                        point_size: Some(17.0),
-                        ..Default::default()
-                    },
-                }]),
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::new(0.0, 0.2, 0.7, 0.4))
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(0.0)
+                    .with_point_style_index_column(Some("index".into()))
+                    .with_point_style_table(Some(vec![
+                        DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
+                    ]))
+                    .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                        index: 10,
+                        style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
+                    }]))
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -143,7 +140,11 @@ fn fixture_with_display(
         .unwrap();
     let display = Chart::new(chart.config().scaled(display_scale));
     let view = stream
-        .create_chart_view(&display, display.config().chart_area.0)
+        .create_chart_view(
+            &display,
+            display.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     stream
         .request_auto_streaming_chart_with_display_scale(
@@ -185,17 +186,12 @@ fn supply(
     r: &mut Renderer,
     ticket: StreamingSelectionTicket,
     ranges: &[crate::AutoStreamRange],
-    values: &[(&str, crate::Column<f32>)],
+    values: &[(&str, Vec<f32>)],
 ) {
     let payload: Vec<_> = ranges
         .iter()
         .map(|range| {
-            let values = &values
-                .iter()
-                .find(|(id, _)| *id == range.id)
-                .unwrap()
-                .1
-                .data;
+            let values = &values.iter().find(|(id, _)| *id == range.id).unwrap().1;
             column(values[range.offset as usize..(range.offset + range.len) as usize].to_vec())
         })
         .collect();
@@ -213,7 +209,7 @@ fn supply(
     r.submit_stream_selection_ranges(ticket, &bindings).unwrap();
 }
 
-fn pump(r: &mut Renderer, id: ChartId, values: &[(&str, crate::Column<f32>)]) {
+fn pump(r: &mut Renderer, id: ChartId, values: &[(&str, Vec<f32>)]) {
     loop {
         match r.request_stream_selection_ranges(id).unwrap() {
             StreamingSelectionRequest::Ready { ticket, ranges, .. } => {
@@ -230,7 +226,7 @@ fn pump(r: &mut Renderer, id: ChartId, values: &[(&str, crate::Column<f32>)]) {
 fn finish_export(
     r: &mut Renderer,
     operation: crate::StreamingOperation,
-    values: &[(&str, crate::Column<f32>)],
+    values: &[(&str, Vec<f32>)],
 ) -> crate::RasterImage {
     loop {
         match r.request_stream_operation_ranges(operation).unwrap() {
@@ -238,12 +234,7 @@ fn finish_export(
                 let payload: Vec<_> = ranges
                     .iter()
                     .map(|range| {
-                        let data = &values
-                            .iter()
-                            .find(|(id, _)| *id == range.id)
-                            .unwrap()
-                            .1
-                            .data;
+                        let data = &values.iter().find(|(id, _)| *id == range.id).unwrap().1;
                         column(
                             data[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
@@ -294,10 +285,15 @@ fn resident_screen(
 ) -> Vec<u8> {
     let display = Chart::new(chart.config().scaled(scale));
     let area = display.config().chart_area.0;
-    let mut view = r.create_chart_view(&display, area).unwrap();
+    let mut view = r
+        .create_chart_view(&display, area, crate::ViewOptions::new())
+        .unwrap();
     let styles: Vec<_> = series
         .iter()
-        .map(|config| r.create_style_for_series_scaled(config, scale).unwrap())
+        .map(|config| {
+            r.create_style_for_series(config, crate::StyleOptions::new().with_display_scale(scale))
+                .unwrap()
+        })
         .collect();
     let series: Vec<_> = series
         .iter()
@@ -915,12 +911,7 @@ fn a_removed_chart_refuses_its_pending_selection_ticket() {
     let payload: Vec<_> = ranges
         .iter()
         .map(|range| {
-            let values = &values
-                .iter()
-                .find(|(id, _)| *id == range.id)
-                .unwrap()
-                .1
-                .data;
+            let values = &values.iter().find(|(id, _)| *id == range.id).unwrap().1;
             column(values[range.offset as usize..(range.offset + range.len) as usize].to_vec())
         })
         .collect();

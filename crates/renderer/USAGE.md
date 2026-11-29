@@ -90,14 +90,17 @@ Cartesian hosts own the derived `ChartView` and, with `prepare`, the series'
 `ChartStyle` values. After changing axes, grid, labels, legend or panel size
 through the `Chart`, just prepare: `prepare` redraws the view's text and axis
 raster when the chart changed since the view was drawn, with the element
-`chart.select(..)` names drawn selected. `refresh_axis` (or
-`refresh_axis_with_selection`) is for a host that redraws the raster itself.
-After changing a series' appearance, mapped styles or identity, recreate its
-`ChartStyle` with `create_style_for_series` (or `create_style_for_series_scaled`
-at the display scale the style was built for); `prepare` does not rebuild it.
-Charts registered with `Renderer::register_chart` keep their own style cache,
-updated by `set_chart_config` / `set_chart_series`, and `prepare_registered`
-redraws the caller-owned `ChartView` from the stored chart and its selection.
+`chart.select(..)` names drawn selected. `refresh_axis(view, chart, rect,
+AxisRefresh::new())` (with `.with_selected(Some(id))` for a highlight) is for
+a host that redraws the raster itself. After changing a series' appearance,
+mapped styles or identity, recreate its `ChartStyle` with
+`create_style_for_series(&series, StyleOptions::new())` (with
+`.with_display_scale(scale)` at the display scale the style was built for);
+`prepare` does not rebuild it. Charts registered with
+`Renderer::register_chart` keep their own style cache, updated through their
+handle (`renderer.chart_mut(id)?.set_config(..)` / `.set_series(..)`), and
+`prepare_registered` redraws the caller-owned `ChartView` from the stored
+chart and its selection.
 
 Every value the renderer fits is fitted once, where the renderer first holds
 the chart and its series ([#357](https://github.com/shim9610/figgy/issues/357)).
@@ -162,10 +165,12 @@ let window = Arc::new(event_loop.create_window(winit::window::Window::default_at
 let size = window.inner_size();
 
 // One-line setup — figgy owns instance/adapter/device/queue/surface/swap chain.
+// `WindowOptions::new()`: a 16 MiB column pool that grows on demand, the
+// basic shader set, the first adapter that presents to the window.
 let mut renderer = Renderer::for_window_blocking(
     Arc::clone(&window),
     (size.width, size.height),
-    16 * 1024 * 1024,   // initial GPU column pool, 16 MiB; grows on demand
+    renderer::WindowOptions::new(),
 ).unwrap();
 
 // renderer.add_column takes `&dyn ColumnSource`. A `Vec` or slice of f64,
@@ -189,21 +194,20 @@ let mut cfg = SeriesConfig {
     series_id: "sin".into(), label: None,
     source_id: None,
     x_column: "x".into(), y_column: "y".into(), z_column: None,
-    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: Color::from_rgb8(20, 110, 230),
-            line_width: 2.0,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        }), errors: None, stem: None }),
+    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 110, 230))
+        .with_line_width(2.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
 };
 // A chart starts at a 0..1 placeholder range: fit every axis the series use
 // to the registered columns (5% padding). For one axis or another padding,
-// use `chart.auto_fit_x(renderer.pool(), "x", 0.02)` and its family.
+// use `chart.auto_fit_x(&renderer, "x", 0.02)` and its family.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
-let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
-let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
+let style = renderer.create_style_for_series(&cfg, renderer::StyleOptions::new()).unwrap();   // budget-checked ChartStyle
+let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, renderer::ViewOptions::new()).unwrap();
 
 // frame loop:
 let series = [Series { config: &cfg, style: &style }];
@@ -221,6 +225,28 @@ whether to skip the frame, resize, or replace a lost surface with
 `replace_surface` (which keeps the columns and charts). A lost device is
 `FiggyError::DeviceLost`, and the host rebuilds the renderer
 ([Errors](API.md#errors)). `winit_simple.rs` handles each case.
+
+A chart the renderer holds is picked through its id. Register it, draw it
+once (the pick reads the ink that draw leaves), then pick at a window pixel;
+picking enables itself on the first pick:
+
+```rust,ignore
+let id = renderer.register_chart(chart.config().clone(), vec![cfg.clone()])?;
+let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, ViewOptions::new())?;
+renderer.draw_registered(Color::WHITE, &mut [RegisteredChartDrawItem { chart_id: id, view: &mut view }])?;
+// On a click at window pixel (x, y), within 6 px of the ink:
+let hit = renderer.pick_window_data(id, [x, y], 6.0)?.resolve_blocking()?;
+// Highlight it: the selection is part of the document.
+let mut config = renderer.chart(id)?.config().clone();
+let mut selections = DataSelectionsConfig::empty();
+selections.refs = hit.picked.iter().map(PickedData::to_ref).collect();
+config.picked_data = Some(selections);
+renderer.chart_mut(id)?.set_config(config)?;
+```
+
+A pick before the chart's first on-screen prepare is refused with
+`FiggyError::NotPrepared` instead of hitting nothing.
+`examples/winit_pick.rs` runs this loop end to end.
 
 ### `ColumnSource` — the data adapter trait
 
@@ -258,7 +284,7 @@ pub trait ColumnSource {
 }
 ```
 
-**Built-in implementors**: `Column<T>`, `Vec<T>`, `[T]` and `&[T]` for `T` = `f64`, `f32`, `u32` and `Option<f64>` (`None` → NaN). Arrays are not implementors: pass `&arr.as_slice()`. The `f32` ones return `ColumnLanes::Single`.
+**Built-in implementors**: `Vec<T>`, `Vec<T>`, `[T]` and `&[T]` for `T` = `f64`, `f32`, `u32` and `Option<f64>` (`None` → NaN). Arrays are not implementors: pass `&arr.as_slice()`. The `f32` ones return `ColumnLanes::Single`.
 
 ```rust
 pub trait HiLoColumnSource {
@@ -279,8 +305,8 @@ pub trait HiLoColumnSource {
 
 The `f64`, `f32` and `Option<f64>` implementors also implement
 `HiLoColumnSource`; browser hosts should pass a
-`Float64Array` through `register_column_f64` for the first upload and
-`update_register_column_f64` for an explicit replacement when using timestamp
+`Float64Array` through `registerColumnF64` for the first upload and
+`updateRegisterColumnF64` for an explicit replacement when using timestamp
 axes with large Unix epoch values.
 
 `write_pairs` has no default: every source implements it. The column's
@@ -337,8 +363,8 @@ Each example shows:
 ### Browser timestamp axes demo
 
 `crates/web/timestamp-demo.html` exercises the browser timestamp path with
-absolute Unix time values uploaded through `register_column_f64(Float64Array)`
-and explicitly replaced through `update_register_column_f64`.
+absolute Unix time values uploaded through `registerColumnF64(Float64Array)`
+and explicitly replaced through `updateRegisterColumnF64`.
 It lets you change the visible time window, data unit, timezone, fractional
 second policy, label pattern, chart width, and export scale while the x axis
 uses `LabelFormat::Timestamp` + `AutoCalendar` to choose non-overlapping labels.
@@ -388,8 +414,10 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
         // No raster or transform handling: prepare redraws a stale raster and
         // updates the transform itself. The panel lends its view
         // mutably and its chart and series immutably (disjoint fields), so
-        // `state.renderer` stays free for this `&mut` call.
-        let prepared = state.renderer.prepare(&mut items).unwrap();
+        // `state.renderer` stays free for this `&mut` call. The guard ends
+        // this panel's frame when it drops (see "Frames" below).
+        let mut frame = state.renderer.begin_frame();
+        let prepared = frame.prepare(&mut items).unwrap();
         // store the token per panel — egui runs every callback's prepare before
         // any paint, so one shared token would be overwritten by later panels
         state.panels[self.panel_idx].prepared = Some(prepared);
@@ -404,12 +432,57 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 }
 ```
 
-After the host submits every command buffer for the frame, call
-`renderer.end_gpu_frame()` exactly once. With callback schedulers such as egui,
-the frame coordinator may make that call before the first prepare of the next
-frame, after the previous frame is known to have been submitted. It must not be
-called once per panel prepare: other panels may still hold recorded but
-unsubmitted resources.
+#### Frames
+
+A redraw retires the resources it replaced (the previous raster's textures
+and buffers). They are destroyed, and their bytes credited, once the GPU
+finishes the work submitted before the frame boundary that hands them to
+the queue. The boundaries are:
+
+- **A frame guard.** `renderer.begin_frame()` returns a `FrameGuard` that
+  derefs to the renderer for `prepare*` and `paint_prepared`. Opening it
+  retires what earlier frames left; inside it, `prepare*` retires nothing, so
+  commands already recorded from one panel's token stay valid while the next
+  panel prepares. Dropping the guard ends the frame (`end_gpu_frame`). Drop it
+  after the frame's command buffers are submitted, or discarded: a guard
+  dropped without a submit is harmless. The open frame belongs to the device
+  bundle: while it is open, no renderer built from the same `RendererDevice`
+  retires anything, and a guard that is never dropped (`std::mem::forget`)
+  holds retired memory for the whole bundle.
+
+  ```rust
+  let mut frame = renderer.begin_frame();
+  let prepared = frame.prepare(&mut items)?;
+  // record frame.paint_prepared(&mut pass, size, &prepared), then
+  queue.submit([encoder.finish()]);
+  drop(frame); // or let it go out of scope
+  ```
+
+- **Automatic retirement.** A `prepare`, `prepare_registered` or
+  `prepare_monotonic` outside a frame first retires the batch held over from
+  earlier calls, before it retires anything itself. A host that never ends a
+  frame therefore keeps at most about one frame of retired resources: over
+  200 paced frames that each redraw a 400×300 raster, the retired bytes stay
+  at about one raster (1.7 MB on lavapipe) once the GPU is idle, where they
+  grew by every frame before (`tests/host_wrappers.rs`). Until the GPU
+  finishes the previous frame, `gpu_memory_usage()` still counts the held-over
+  batch beside what this frame retired.
+- **`end_gpu_frame()`**, the explicit boundary the guard calls. It is
+  idempotent and no longer needed to avoid the leak.
+
+Without a guard, each prepare call is a frame of its own. A host that
+records one panel's token and then prepares the next panel before
+submitting keeps that token alive until the submit (a dropped token whose
+resources were replaced would be retired by the next prepare), or opens a
+guard for the whole frame. Memory safety never rests on this timing: wgpu
+keeps a resource alive while a submitted command buffer uses it. Getting it
+wrong shows as a validation error at the host's submit, not as a use after
+free.
+
+`renderer.frame_held_prepares()` reports how many prepares inside the open
+frame found retired resources still waiting. A host that keeps a guard open
+across frames sees it grow with every redraw, and its retired bytes with
+it; every boundary resets it. It is a report, not a limit.
 
 Renderer-owned submit paths (`WindowedRenderer::draw*` and panel export) report
 that boundary themselves. A host that also records external passes must submit
@@ -437,10 +510,12 @@ the renderer exclusively during their frame (winit loop, wasm wrapper): it
 runs both phases back to back.
 
 Full version: [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs). Every
-egui example calls `end_gpu_frame` once per frame, at the first panel prepare
-of a new egui frame (`Context::cumulative_frame_nr`), for the frame egui has
-already submitted; [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)
-is a host that calls it once after its own `queue.submit`.
+egui example prepares each panel inside its own frame guard, dropped at the
+end of the callback: egui records no figgy command until every callback has
+prepared and submits each frame before the next one prepares, so nothing
+recorded refers to what the guard retires;
+[tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)
+is a host that ends its frame after its own `queue.submit`.
 
 ### GPU results: awaited, blocking or checked
 
@@ -460,6 +535,9 @@ thread parks while nothing is pending and exits once all of them are gone. A
 host that makes blocking calls only builds the bundle with
 `RendererDevice::blocking`, which starts no thread; an awaited wait on it
 fails with `FiggyError::AsyncWaitUnavailable` instead of never completing.
+One rule covers both forms: a call that waits is an `async fn`, and native
+has one `_blocking` twin of it where a host needs one
+([async calls and their blocking twins](API.md#async-calls-and-their-blocking-twins)).
 A ticket on a streamed series resolves by `resolve` only
 (`GpuPickError::Streamed`).
 
@@ -756,7 +834,7 @@ Beyond lines, scatter, error bars, histograms, heatmaps and contours:
   contour lines over triangles the host gives, and a surface in the box of a
   3D chart. Upload the vertex coordinates and values as columns and the
   triangles with `Renderer::upsert_triangles(id, &TriangleSource { indices })`
-  (three vertex rows per triangle, from a `Column<u32>`); the renderer never
+  (three vertex rows per triangle, from a `Vec<u32>`); the renderer never
   triangulates. [Guide](TRIMESH.md) and the `TriMesh` / `TriSurface`
   playground scenes.
 - **Overlay axes, subplots and annotations**: each overlay layer draws its series
@@ -795,7 +873,7 @@ number of samples. The samples stay with the host: every call lends them through
 the call.
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::layout::Side;
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
@@ -845,7 +923,7 @@ an edit that would move them is refused (`RuleKind::MonotonicMappingEdit`).
 A line width is a plain style edit (`set_series`). Strokes up to about 120
 device pixels wide draw their edges exactly; a wider one may miss ink at the
 plot edges. Frames and picks never need the source.
-`renderer.monotonic_needs_source(id)` lists the series whose group was never
+`renderer.monotonic_chart_ref(id)?.needs_source()` lists the series whose group was never
 supplied. `prepare_monotonic` draws `MonotonicChartDrawItem`s, and an export
 takes `ExportSource::Monotonic { chart: id, monotonic: &groups }` (`&[]` at
 the screen's scale).
@@ -910,11 +988,14 @@ a chart. See the [bar guide](CATEGORICAL.md) or run
 
 ### Radial charts
 
-`RadialRenderer` draws pie, donut, and pie-of-pie charts from the slices held in a
+A radial chart of a `Renderer` (`register_radial_chart`, then
+`radial_chart(id)`) draws pie, donut, and pie-of-pie charts from the slices held in a
 `RadialChart`, with procedural matte, ceramic, satin/brushed-metal, toon, and other
 surfaces. Rounded sector corners, outlines, hover/selection, per-slice colors and
-styles, and label content are fields of that model. It shares the host wgpu device
-and does not use the column pool or column streams.
+styles, and label content are fields of that model, which the renderer stores
+(`register_radial_chart(chart)`, `set_chart`, `edit_chart`). It is drawn by the same
+`Renderer` as the Cartesian charts, on the host's wgpu device, and does not use
+the column pool or column streams.
 Try the [native editor](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/radial_editor.rs) with
 `cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor`.
 The [radial chart guide](RADIAL.md) covers the API with an example,
@@ -929,9 +1010,9 @@ one call exports and writes a file in the format its name gives. The steps
 stay explicit: create, upload, set the document, save.
 
 ```rust
-use renderer::{Chart, ExportOptions, ExportSource, Renderer, SeriesConfig};
+use renderer::{Chart, ExportOptions, ExportSource, HeadlessOptions, Renderer, SeriesConfig};
 
-let mut renderer = Renderer::headless_blocking()?;        // instance, adapter, device, pipelines
+let mut renderer = Renderer::headless_blocking(HeadlessOptions::new())?; // instance, adapter, device, pipelines
 renderer.add_column("x", &xs)?;                          // a Vec<f64> or a slice, no wrapper
 renderer.add_column("y", &ys)?;
 let series = [SeriesConfig::line("sine", "x", "y").label("sin x")];
@@ -941,19 +1022,23 @@ let source = ExportSource::Chart { chart: &chart, series: &series };
 renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // or .svg / .pdf
 ```
 
-- `Renderer::headless_blocking()` (native) and `Renderer::headless(options).await`
-  (also in the browser) honour `WGPU_BACKEND`; `HeadlessOptions` sets the
-  initial column pool (16 MiB by default) and the power preference
-  (`headless_blocking_with`).
+- `Renderer::headless_blocking(options)` (native) and
+  `Renderer::headless(options).await` (also in the browser) honour
+  `WGPU_BACKEND`; `HeadlessOptions` sets the initial column pool (16 MiB by
+  default) and the power preference.
 - `ExportFormat` is `Png`, `Svg` or `Pdf`; `ExportFormat::from_path` reads it
   from the extension in any letter case. `export_bytes` (async) and
   `export_bytes_blocking` return the bytes; `save_blocking` picks the format
   from the extension and `save_as_blocking` takes it explicitly. Each routes
   to the export below, so the file is exactly what that export returns.
-- A save fails with `SaveError`: the export's own error, an extension that
-  names no format, or the file write.
-- `RadialRenderer` has the same `export_bytes`, `export_bytes_blocking` and
-  `save_blocking`, with the chart and its size.
+- A save fails with `FiggyError`: the export's own error,
+  `UnknownExportFormat` for an extension that names no format, or
+  `WriteFailed` for the file write. `RasterImage::save_png` returns
+  `SaveError`, with the same three cases.
+- A radial chart's handle (`renderer.radial_chart(id)?`) has the same
+  `export_bytes`, `export_bytes_blocking`, `save_blocking` and
+  `save_as_blocking`, with the size; they export the document the renderer
+  stores, and its saves fail with `FiggyError` too.
 - `Chart::sized(width, height)` starts from the documented default look with
   that chart area; `with_legend_from(&series)` adds one legend entry per
   labelled series with the series' own symbol; `fit_layout()` fits the axis
@@ -965,7 +1050,7 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   write: they draw the config as stored. An edit through `config_mut()` is
   not fitted; call `fit_layout()` after it. A drag or a placed data area
   sets `Fixed`, which no later edit refits.
-- `RadialRenderer::headless_blocking()` makes a radial renderer the same way,
+- A headless renderer draws radial charts too (`register_radial_chart`),
   `RadialChart::with_title(text)` gives the chart a title in its own font and
   label colour, and `RasterImage::save_png(path)` writes an `export_rgba`
   image as a PNG file, for a host that inspects the pixels before saving.
@@ -1068,12 +1153,12 @@ chart.apply_custom_theme(&theme, &mut series)?;
   Every message says what to do next. `theme.apply(&mut config, &mut series,
   scope)` on a bare `Config` refuses as `apply_custom_theme_to` does,
   without the draw-style check, which the renderer answers
-  (`renderer::helpers::check_theme_draw_style`).
+  (`renderer::check_theme_draw_style`).
 - **What a theme writes.** The chrome (`ChromeTheme`): the chart and plot
   fills, the draw style, the axis frame (`AxisPreset`, and `ticks: false` for
   a frame without its ticks), axis, tick-label, title and legend colours,
   fonts and sizes, the grid, the legend box and its padding, the colourbar
-  (`ColorbarTheme`: border, thickness, length, gap, ticks and text sizes) and
+  (`ColorBarTheme`: border, thickness, length, gap, ticks and text sizes) and
   the selection highlight. Each series takes its family's part of
   `SeriesTheme`: a colour from `palette` (series `i` takes
   `palette[i % len]`; an empty palette keeps every colour), then `lines`,
@@ -1208,10 +1293,9 @@ document recolours it. So a document saved by an earlier release, with its
 black series, reads back and draws the same. A palette is applied only by
 an explicit call where the chart is built: the constructors' starting
 colour, `Config::apply_palette` (which `default::config_for_series` calls)
-on the list the host builds, and in the browser `add_line_series`, whose
-new series take the next colour of the chart's cycle (now `Balanced`; it
-was `Classic`, which starts in black), and `apply_color_cycle`, which
-applies a cycle through the same method.
+on the list the host builds, and in the browser `applyColorCycle`, which
+applies a cycle through the same method (a new chart's cycle is now
+`Balanced`; it was `Classic`, which starts in black).
 
 `Config::apply_palette` writes colours only: series `i` takes colour
 `i % len` in its line, markers, error bars, stems, fill or series colour,
@@ -1301,7 +1385,7 @@ also call its `_blocking` twin (see
 source is rejected with `FiggyError::ColumnNotResident`, as by the PNG
 export.
 
-The radial chart exports with `RadialRenderer::export_svg(&chart, size,
+The radial chart exports with `renderer.radial_chart(id)?.export_svg(size,
 options)` and `export_pdf` (blocking: `export_svg_blocking` /
 `export_pdf_blocking`): the
 slices and background are one image, the title, labels, leader lines, split
@@ -1383,10 +1467,12 @@ iced 0.14는 wgpu 27을 사용하므로, wgpu 30과 호환되는 iced 버전이 
 직교 차트 호스트는 파생 상태인 `ChartView`를 보관하고, `prepare`를 쓸 때는 시리즈별
 `ChartStyle`도 보관한다. 축·격자·라벨·범례·패널 크기를 `Chart`로 바꿨다면 그대로 prepare하면
 된다. `prepare`는 뷰를 그린 뒤로 차트가 바뀌었으면 글자·축 래스터를 다시 그리고,
-`chart.select(..)`로 지정한 요소를 선택 상태로 그린다. `refresh_axis`(또는
-`refresh_axis_with_selection`)는 래스터를 직접 다시 그리려는 호스트가 쓴다. 시리즈의
-모양·매핑 스타일·식별자를 바꿨다면 `create_style_for_series`로 `ChartStyle`을 다시 만든다.
-특정 표시 배율로 만든 스타일은 같은 배율로 `create_style_for_series_scaled`를 호출한다.
+`chart.select(..)`로 지정한 요소를 선택 상태로 그린다. `refresh_axis(view, chart, rect,
+AxisRefresh::new())`(강조할 요소는 `.with_selected(Some(id))`)는 래스터를 직접 다시 그리려는
+호스트가 쓴다. 시리즈의 모양·매핑 스타일·식별자를 바꿨다면
+`create_style_for_series(&series, StyleOptions::new())`로 `ChartStyle`을 다시 만든다. 특정 표시
+배율로 만든 스타일은 `.with_display_scale(scale)`로 같은 배율을 준다. `register_chart`로 등록한
+차트는 핸들(`renderer.chart_mut(id)?.set_config(..)` / `.set_series(..)`)로 고친다.
 렌더러가 맞추는 값은 렌더러가 차트와 시리즈를 처음 함께 받을 때 한 번만 맞춘다(#357). 새 차트
 설정(`LayoutState::Fitted`: `Chart::sized`, `default::config_for_series`, 계열 프리셋)을 받은
 `register_chart`는 축 범위(`fit_ranges` 경로), 레이아웃, 자동 배율 벡터 시리즈의 배율, 에너지 준위 시리즈의 칸 폭 비율(`slot_fraction`, 준위 레이블이 제 칸에 들어가도록 좁힘)을 맞춰 차트의
@@ -1397,7 +1483,7 @@ iced 0.14는 wgpu 27을 사용하므로, wgpu 30과 호환되는 iced 버전이 
 거부한다. 이때는 그대로 등록한다.
 
 `prepare`는 스타일을 다시 만들지 않는다. `Renderer::register_chart`로 등록한 차트는 자체
-스타일 캐시를 두고 `set_chart_config` / `set_chart_series`로 갱신하며, `prepare_registered`가
+스타일 캐시를 두고 `ChartMut::set_config` / `ChartMut::set_series`로 갱신하며, `prepare_registered`가
 저장된 차트와 그 선택 상태로 호출자의 `ChartView`를 다시 그린다.
 [편집 표와 컴파일되는 예제](API.md#cartesian-edits-update-the-derived-inputs-before-preparing)를
 참고한다.
@@ -1437,10 +1523,12 @@ let window = Arc::new(event_loop.create_window(winit::window::Window::default_at
 let size = window.inner_size();
 
 // 한 줄로 초기화한다. instance·adapter·device·queue·surface·swap chain은 모두 figgy가 소유한다.
+// `WindowOptions::new()`: 처음 16 MiB이고 필요하면 늘어나는 컬럼 풀, 기본 셰이더 묶음,
+// 창에 표시할 수 있는 첫 어댑터.
 let mut renderer = Renderer::for_window_blocking(
     Arc::clone(&window),
     (size.width, size.height),
-    16 * 1024 * 1024,   // GPU column pool 초기 16 MiB, 필요하면 늘어난다
+    renderer::WindowOptions::new(),
 ).unwrap();
 
 // renderer.add_column은 `&dyn ColumnSource`를 받는다. f64, f32, u32, Option<f64>의
@@ -1464,20 +1552,19 @@ let mut cfg = SeriesConfig {
     series_id: "sin".into(), label: None,
     source_id: None,
     x_column: "x".into(), y_column: "y".into(), z_column: None,
-    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig {
-            line_style: LineStylePreset::Solid,
-            line_color: Color::from_rgb8(20, 110, 230),
-            line_width: 2.0,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        }), errors: None, stem: None }),
+    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 110, 230))
+        .with_line_width(2.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
 };
 // 새 차트의 범위는 0..1 자리표시자다. 시리즈가 쓰는 모든 축을 등록된 컬럼에 맞춘다(여백 5%).
-// 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(renderer.pool(), "x", 0.02)` 계열을 쓴다.
+// 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(&renderer, "x", 0.02)` 계열을 쓴다.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
-let style = renderer.create_style_for_series(&cfg).unwrap();   // budget-checked ChartStyle
-let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0).unwrap();
+let style = renderer.create_style_for_series(&cfg, renderer::StyleOptions::new()).unwrap();   // budget-checked ChartStyle
+let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, renderer::ViewOptions::new()).unwrap();
 
 // frame loop:
 let series = [Series { config: &cfg, style: &style }];
@@ -1494,6 +1581,26 @@ renderer.draw(Color::WHITE, &mut items).unwrap();   // surface frame 획득 → 
 맞출지, 잃어버린 surface를 `replace_surface`로 바꿀지(컬럼과 차트는 그대로) 알려 준다. 장치를
 잃으면 `FiggyError::DeviceLost`이고, 이때는 렌더러를 다시 만든다 ([오류](API.md#errors)). `winit_simple.rs`가 각 경우를 처리한다.
 
+렌더러가 보관하는 차트는 id로 피킹한다. 차트를 등록하고 한 번 그린 다음(피킹은 그 그리기가 남긴
+잉크를 읽는다) 창 픽셀에서 피킹한다. 피킹은 첫 피킹에서 스스로 켜진다.
+
+```rust,ignore
+let id = renderer.register_chart(chart.config().clone(), vec![cfg.clone()])?;
+let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, ViewOptions::new())?;
+renderer.draw_registered(Color::WHITE, &mut [RegisteredChartDrawItem { chart_id: id, view: &mut view }])?;
+// 창 픽셀 (x, y)를 클릭했을 때, 잉크에서 6 px 이내:
+let hit = renderer.pick_window_data(id, [x, y], 6.0)?.resolve_blocking()?;
+// 강조 표시한다. 선택은 문서의 일부다.
+let mut config = renderer.chart(id)?.config().clone();
+let mut selections = DataSelectionsConfig::empty();
+selections.refs = hit.picked.iter().map(PickedData::to_ref).collect();
+config.picked_data = Some(selections);
+renderer.chart_mut(id)?.set_config(config)?;
+```
+
+차트를 화면용으로 처음 prepare하기 전의 피킹은 아무것도 맞지 않은 것처럼 끝나지 않고
+`FiggyError::NotPrepared`로 거부된다. `examples/winit_pick.rs`가 이 흐름 전체를 실행한다.
+
 <a id="columnsource--데이터-어댑터-trait"></a>
 <a id="columnsource--데이터-어댑터-트레이트"></a>
 
@@ -1503,7 +1610,7 @@ renderer.draw(Color::WHITE, &mut items).unwrap();   // surface frame 획득 → 
 
 데이터 소스는 값만 기록한다. 소스가 값을 쓰는 `ColumnPairWriter`가 같은 순회에서 컬럼 통계, 즉 유한한 최솟값과 최댓값, 0보다 큰 가장 작은 유한값을 기록한다. `writer.write_value(index, v)`로 f64를 쓰면 `(hi, lo)`로 나눠 저장하고 통계에는 `v` 자체를 반영한다. `writer.write_pair(index, hi, lo)`는 `hi as f64 + lo as f64`를 반영한다. GPU가 0으로 읽는 값(f32 범위보다 작은 값)은 0으로 기록하고, 유한하지 않은 값은 통계에서 뺀다. 자동 맞춤이 이 통계를 읽으며, 데이터에 0이나 음수가 있으면 로그축 자동 맞춤은 0보다 큰 가장 작은 값을 하한으로 쓴다. 스트리밍 소스도 청크마다 같은 방식으로 통계를 낸다.
 
-큰 Unix 시각이나 절대 좌표처럼 f32로는 작은 차이가 사라지는 값은 `Renderer::add_hilo_column`에 `&dyn HiLoColumnSource`를 넘겨 등록한다. 기본 제공 구현체 중 `f64`, `f32`, `Option<f64>`를 담는 것은 이 트레이트도 구현한다. 브라우저에서 큰 Unix 시각을 시간축에 쓸 때는 처음 등록할 때 `register_column_f64`, 교체할 때 `update_register_column_f64`에 `Float64Array`를 넘긴다.
+큰 Unix 시각이나 절대 좌표처럼 f32로는 작은 차이가 사라지는 값은 `Renderer::add_hilo_column`에 `&dyn HiLoColumnSource`를 넘겨 등록한다. 기본 제공 구현체 중 `f64`, `f32`, `Option<f64>`를 담는 것은 이 트레이트도 구현한다. 브라우저에서 큰 Unix 시각을 시간축에 쓸 때는 처음 등록할 때 `registerColumnF64`, 교체할 때 `updateRegisterColumnF64`에 `Float64Array`를 넘긴다.
 
 `add_column` / `add_hilo_column`은 새 ID를 등록할 때 사용한다. 기존 ID의 데이터를 원자적으로 교체하려면 `upsert_column` / `upsert_hilo_column`을 사용한다. 교체에 실패하면 오류를 돌려주고, 기존 컬럼과 그 컬럼을 쓰는 차트, 피킹은 그대로 남는다.
 
@@ -1532,7 +1639,7 @@ pub trait ColumnSource {
 }
 ```
 
-**기본 제공 구현체**: `T`가 `f64`, `f32`, `u32`, `Option<f64>`일 때의 `Column<T>`, `Vec<T>`, `[T]`, `&[T]` (`None` → NaN). 배열은 구현체가 아니므로 `&arr.as_slice()`로 넘긴다. `f32` 구현체는 `ColumnLanes::Single`을 반환한다.
+**기본 제공 구현체**: `T`가 `f64`, `f32`, `u32`, `Option<f64>`일 때의 `Vec<T>`, `Vec<T>`, `[T]`, `&[T]` (`None` → NaN). 배열은 구현체가 아니므로 `&arr.as_slice()`로 넘긴다. `f32` 구현체는 `ColumnLanes::Single`을 반환한다.
 
 `write_pairs`에는 기본 구현이 없으므로 모든 소스가 직접 구현한다. 컬럼 통계는 언제나 소스가 쓴 값에서 나온다. `HiLoColumnSource`도 같은 이름의 메서드로 `(hi, lo)` 쌍을 기록한다.
 
@@ -1582,7 +1689,7 @@ cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 
 ### 브라우저 시간축 데모
 
-`crates/web/timestamp-demo.html`은 Unix 시간 값을 `register_column_f64(Float64Array)`로 등록하고 `update_register_column_f64`로 교체하는 예제다. 시간 범위, 데이터 단위, 시간대, 소수 초 표시, 라벨 형식, 차트 너비, 출력 배율을 바꿔 볼 수 있다. X축에는 `LabelFormat::Timestamp`와 `AutoCalendar`를 사용해 눈금 간격을 자동으로 조절한다.
+`crates/web/timestamp-demo.html`은 Unix 시간 값을 `registerColumnF64(Float64Array)`로 등록하고 `updateRegisterColumnF64`로 교체하는 예제다. 시간 범위, 데이터 단위, 시간대, 소수 초 표시, 라벨 형식, 차트 너비, 출력 배율을 바꿔 볼 수 있다. X축에는 `LabelFormat::Timestamp`와 `AutoCalendar`를 사용해 눈금 간격을 자동으로 조절한다.
 
 ```bash
 npx wasm-pack@0.15.0 build crates/web --release --target web --locked
@@ -1621,7 +1728,9 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
         // 래스터와 transform은 따로 처리하지 않는다. prepare가 오래된 래스터를 다시 그리고
         // transform도 직접 갱신한다. 패널은 뷰를 쓰기 가능하게, 차트와 시리즈는 읽기 전용으로
         // 빌려준다(서로 다른 필드). 그래서 이 `&mut` 호출에 `state.renderer`를 그대로 쓸 수 있다.
-        let prepared = state.renderer.prepare(&mut items).unwrap();
+        // 가드는 해제될 때 이 패널의 프레임을 끝낸다(아래 "프레임" 참고).
+        let mut frame = state.renderer.begin_frame();
+        let prepared = frame.prepare(&mut items).unwrap();
         // 토큰은 패널마다 따로 저장한다. egui는 모든 콜백의 prepare를 실행한 뒤 paint를
         // 실행하므로, 토큰 하나를 공유하면 뒤 패널의 prepare가 앞 패널의 토큰을 덮어쓴다
         state.panels[self.panel_idx].prepared = Some(prepared);
@@ -1636,7 +1745,17 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 }
 ```
 
-호스트는 한 프레임의 명령 버퍼를 모두 GPU 큐에 제출한 뒤 `renderer.end_gpu_frame()`을 한 번 호출한다. egui처럼 콜백 실행을 관리하는 호스트에서는 이전 프레임의 제출이 끝났음을 확인한 뒤 다음 프레임의 첫 prepare 직전에 호출해도 된다. 패널마다 호출하면 아직 제출하지 않은 다른 패널의 자원을 너무 일찍 회수 대상으로 넘길 수 있다.
+#### 프레임
+
+다시 그리면 교체된 자원(이전 래스터의 텍스처와 버퍼)이 회수 대상이 된다. 이 자원은 프레임 경계에서 큐에 넘겨지고, 그 경계 전에 제출한 GPU 작업이 끝나면 해제되며 바이트도 반환된다. 경계는 다음과 같다.
+
+- **프레임 가드.** `renderer.begin_frame()`은 `FrameGuard`를 반환하며, 가드는 `prepare*`와 `paint_prepared`에 쓸 수 있도록 렌더러로 역참조된다. 가드를 열면 이전 프레임이 남긴 자원을 회수한다. 가드 안의 `prepare*`는 아무것도 회수하지 않으므로, 한 패널의 토큰으로 이미 기록한 명령은 다음 패널을 준비하는 동안에도 유효하다. 가드를 해제하면 프레임이 끝난다(`end_gpu_frame`). 프레임의 명령 버퍼를 제출하거나 버린 뒤에 해제한다. 제출하지 않고 해제해도 문제는 없다. 열린 프레임은 렌더러 하나가 아니라 장치 묶음에 속한다. 프레임이 열려 있는 동안에는 같은 `RendererDevice`로 만든 어떤 렌더러도 회수하지 않으며, 해제하지 않은 가드(`std::mem::forget`)는 묶음 전체의 회수 대기 메모리를 붙잡아 둔다.
+- **자동 회수.** 프레임 밖에서 호출한 `prepare`, `prepare_registered`, `prepare_monotonic`은 자기 작업 전에 앞선 호출이 남긴 묶음부터 회수한다. 따라서 프레임을 끝내지 않는 호스트도 회수 대기 자원을 한 프레임 분량 정도만 보유한다. 매 프레임 400×300 래스터를 다시 그리는 200프레임 루프에서 GPU가 쉬는 시점의 회수 대기 바이트는 래스터 한 장 정도(lavapipe에서 1.7 MB)로 유지된다(`tests/host_wrappers.rs`). GPU가 이전 프레임을 끝내기 전까지는 `gpu_memory_usage()`가 넘겨받은 묶음도 함께 센다.
+- **`end_gpu_frame()`**: 가드가 호출하는 명시적 경계다. 여러 번 호출해도 안전하며, 이제 누수를 막으려고 꼭 호출할 필요는 없다.
+
+가드가 없으면 prepare 호출 하나가 프레임 하나다. 한 패널의 토큰으로 기록한 뒤 제출 전에 다음 패널을 준비하는 호스트는 제출할 때까지 그 토큰을 유지하거나 프레임 전체에 가드를 연다. 메모리 안전성은 이 시점에 의존하지 않는다. wgpu는 제출된 명령 버퍼가 쓰는 자원을 살려 둔다. 시점을 잘못 잡으면 해제 후 사용이 아니라 호스트 제출 시점의 검증 오류로 나타난다.
+
+`renderer.frame_held_prepares()`는 열린 프레임 안에서 회수 대기 자원이 남아 있는 채로 실행된 prepare 횟수를 알려 준다. 가드를 여러 프레임에 걸쳐 열어 두는 호스트는 다시 그릴 때마다 이 값과 회수 대기 바이트가 함께 늘어나는 것을 볼 수 있다. 경계를 지날 때마다 0으로 돌아가며, 제한이 아니라 보고용 값이다.
 
 `WindowedRenderer::draw*`나 패널 내보내기(`ExportScope::Panel`)처럼 렌더러가 직접 제출하는 경로에서는 이 처리를 내부에서 수행한다. 외부 렌더 패스 기록과 이 경로를 함께 쓴다면 미리 기록해 둔 명령 버퍼를 먼저 모두 제출해야 한다. 렌더러는 wgpu 명령 버퍼의 내부 참조를 볼 수 없으므로 호스트가 아직 제출하지 않은 자원만 따로 골라 보호할 수 없다.
 
@@ -1646,7 +1765,7 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 
 토큰으로 기록한 명령 버퍼는 그 토큰의 `ChartView`를 다시 바꾸기 전에 제출해야 한다. `refresh_axis`, `update_transform`, 같은 뷰로 실행하는 다음 `prepare`가 여기에 해당한다. 렌더러는 기록하기 전에 오래된 입력을 거부하지만, 호스트에 넘어간 명령 버퍼는 검사하거나 순서를 정할 수 없다.
 
-winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 예제는 [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs)를 참고한다. egui 예제는 모두 새 egui 프레임의 첫 패널 prepare에서(`Context::cumulative_frame_nr`) egui가 이미 제출한 이전 프레임에 대해 `end_gpu_frame`을 한 번 호출한다. 자기 `queue.submit` 뒤에 한 번 호출하는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
+winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 예제는 [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs)를 참고한다. egui 예제는 모두 패널마다 프레임 가드 안에서 prepare하고 콜백이 끝날 때 가드를 해제한다. egui는 모든 콜백의 prepare가 끝나기 전에는 figgy 명령을 기록하지 않고, 다음 프레임을 준비하기 전에 각 프레임을 제출하므로 가드가 회수하는 자원을 참조하는 기록은 없다. 자기 `queue.submit` 뒤에 프레임을 끝내는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
 
 ### GPU 결과: 비동기, 동기, 확인
 
@@ -1663,7 +1782,9 @@ winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사
 복제본, 묶음으로 만든 렌더러, 기다리는 티켓이 이 스레드를 함께 소유한다. 기다리는 작업이
 없으면 스레드는 잠들고, 소유자가 모두 사라지면 끝난다. 동기 함수만 쓰는 호스트는
 `RendererDevice::blocking`으로 스레드 없는 묶음을 만든다. 이 묶음에서 비동기 대기를
-부르면 끝나지 않는 대신 `FiggyError::AsyncWaitUnavailable`을 돌려준다. 스트리밍
+부르면 끝나지 않는 대신 `FiggyError::AsyncWaitUnavailable`을 돌려준다. 두 형태의 규칙은
+하나다. 기다리는 호출은 `async fn`이고, 호스트에 필요한 곳에만 네이티브 전용 `_blocking` 쌍이
+하나 있다([비동기 호출과 동기 쌍](API.md#async-calls-and-their-blocking-twins)). 스트리밍
 시리즈의 티켓은 `resolve`로만 읽는다(`GpuPickError::Streamed`).
 
 즉시 모드 UI의 호버 픽에는 `try_resolve`가 맞는다. 포인터가 움직일 때 픽을 제출하고,
@@ -1910,7 +2031,7 @@ let title = RichText::from_tex(r"$E = mc^2$", Color::BLACK, 18.0, "")?;
 - **삼각 메시**: `DataRenderType::TriMesh`는 호스트가 준 삼각형 위에 색 채움과 등고선을
   그리고, 3D 차트에서는 상자 안의 표면으로 그린다. 정점 좌표와 값은 컬럼으로 올리고 삼각형은
   `Renderer::upsert_triangles(id, &TriangleSource { indices })`로 올린다(삼각형마다 정점
-  번호 세 개, `Column<u32>`). 렌더러는 삼각분할을 하지 않는다. [가이드](TRIMESH.md)와
+  번호 세 개, `Vec<u32>`). 렌더러는 삼각분할을 하지 않는다. [가이드](TRIMESH.md)와
   플레이그라운드의 `TriMesh`, `TriSurface` 장면.
 - **오버레이 축·서브플롯·주석**: 오버레이 레이어는 같은 플롯 위에 시리즈를 그린다. Y는 오른쪽의
   자기 축이나 부모의 축(`link_y`)을, X는 부모의 축이나 위쪽의 자기 축(`link_x`)을 따르므로, 다른
@@ -1941,7 +2062,7 @@ cargo run --locked -p figgy-renderer --example subplots -- target/subplots
 `f32`, `i32`, `i16`, `u16`, `u8`), 호출이 끝난 뒤에는 소스를 붙잡아 두지 않는다.
 
 ```rust,ignore
-use renderer::renderer::{MonotonicGroupRef, MonotonicRange};
+use renderer::{MonotonicGroupRef, MonotonicRange};
 use renderer::layout::Side;
 use renderer::{MonotonicAppend, MonotonicSlices, SeriesConfig};
 
@@ -1983,7 +2104,7 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 눈금, 눈금 라벨과 형식, 색, 주석, 선택, 꾸밈 요소 끌기를 고치며 x 범위, x 스케일, 플롯 영역을
 쓰는 메서드는 없다. 이를 옮길 수정은 거부한다(`RuleKind::MonotonicMappingEdit`). 선 굵기는
 일반 스타일 수정이다(`set_series`). 굵기가 장치 픽셀 약 120까지인 선은 가장자리를 정확히 그리고,
-더 굵은 선은 플롯 가장자리에서 일부가 빠질 수 있다. 프레임과 피킹에는 소스가 필요 없다. `renderer.monotonic_needs_source(id)`는 묶음
+더 굵은 선은 플롯 가장자리에서 일부가 빠질 수 있다. 프레임과 피킹에는 소스가 필요 없다. `renderer.monotonic_chart_ref(id)?.needs_source()`는 묶음
 데이터를 한 번도 받지 않은 시리즈를 알려 준다. `prepare_monotonic`은
 `MonotonicChartDrawItem`을 그리고, 내보내기는
 `ExportSource::Monotonic { chart: id, monotonic: &groups }`를 받는다(화면 배율이면 `&[]`).
@@ -2036,10 +2157,10 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 
 ### 원형 차트
 
-`RadialRenderer`는 파이·도넛 차트와, 한 조각을 옆의 작은 원으로 펼치는 분할 원(pie-of-pie)을
-그린다. 무광·세라믹·새틴 금속·툰 등의 재질, 둥근 모서리, 외곽선, 호버·선택을 지원한다.
-조각별 색·스타일·표기 내용은 `RadialChart` 모델에서 직접 편집한다. 호스트의 wgpu 장치를 공유하며
-컬럼 풀이나 컬럼 스트림은 쓰지 않는다.
+`Renderer`의 원형 차트(`register_radial_chart`로 등록하고 `radial_chart(id)`로 다룬다)는
+파이·도넛 차트와, 한 조각을 옆의 작은 원으로 펼치는 분할 원(pie-of-pie)을 그린다. 무광·세라믹·새틴 금속·툰 등의 재질, 둥근 모서리, 외곽선, 호버·선택을 지원한다.
+조각별 색·스타일·표기 내용은 `RadialChart` 모델에서 직접 편집한다. 직교 좌표 차트와 같은
+`Renderer`가 호스트의 wgpu 장치에서 그리며, 컬럼 풀이나 컬럼 스트림은 쓰지 않는다.
 [네이티브 편집기](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/radial_editor.rs)는
 저장소 루트에서 `cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor`로 실행한다.
 [사용법과 예제](RADIAL.md#한국어-사용법)에서 [옵션 기본값과 범위](RADIAL.md#스타일-옵션-기본값과-범위),
@@ -2055,9 +2176,9 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 저장하기 순서다.
 
 ```rust
-use renderer::{Chart, ExportOptions, ExportSource, Renderer, SeriesConfig};
+use renderer::{Chart, ExportOptions, ExportSource, HeadlessOptions, Renderer, SeriesConfig};
 
-let mut renderer = Renderer::headless_blocking()?;        // 인스턴스, 어댑터, 장치, 파이프라인
+let mut renderer = Renderer::headless_blocking(HeadlessOptions::new())?; // 인스턴스, 어댑터, 장치, 파이프라인
 renderer.add_column("x", &xs)?;                          // Vec<f64>나 슬라이스를 감싸지 않고 넘긴다
 renderer.add_column("y", &ys)?;
 let series = [SeriesConfig::line("sine", "x", "y").label("sin x")];
@@ -2067,21 +2188,22 @@ let source = ExportSource::Chart { chart: &chart, series: &series };
 renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .svg, .pdf도 된다
 ```
 
-- `Renderer::headless_blocking()`(네이티브)과 `Renderer::headless(options).await`(브라우저 포함)은
+- `Renderer::headless_blocking(options)`(네이티브)과 `Renderer::headless(options).await`(브라우저 포함)은
   `WGPU_BACKEND`를 따른다. `HeadlessOptions`로 처음 컬럼 풀 크기(기본 16 MiB)와 전력 선호를
-  정한다(`headless_blocking_with`).
+  정한다.
 - `ExportFormat`은 `Png`, `Svg`, `Pdf`다. `ExportFormat::from_path`는 확장자를 대소문자 구분 없이
   읽는다. `export_bytes`(비동기)와 `export_bytes_blocking`은 바이트를 돌려준다. `save_blocking`은
   확장자로 형식을 고르고 `save_as_blocking`은 형식을 직접 받는다. 모두 아래의 내보내기 함수를 그대로
   부르므로 파일 내용은 그 내보내기 결과와 같다.
-- 저장이 실패하면 `SaveError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자, 파일 쓰기
-  오류 중 하나다.
-- `RadialRenderer`에도 같은 `export_bytes`, `export_bytes_blocking`, `save_blocking`이 있고, 차트와
-  크기를 받는다.
+- 저장이 실패하면 `FiggyError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자
+  (`UnknownExportFormat`), 파일 쓰기 오류(`WriteFailed`) 중 하나다. `RasterImage::save_png`는
+  같은 세 경우를 `SaveError`로 돌려준다.
+- 원형 차트 핸들(`renderer.radial_chart(id)?`)에도 같은 `export_bytes`, `export_bytes_blocking`,
+  `save_blocking`, `save_as_blocking`이 있고, 크기를 받아 렌더러가 저장한 문서를 내보낸다. 저장 실패도 `FiggyError`다.
 - `Chart::sized(width, height)`는 기본 모양에 그 크기의 차트 영역을 준 차트다.
   `with_legend_from(&series)`는 라벨이 있는 시리즈마다 그 시리즈의 기호로 범례 항목을 하나씩 더하고,
   `fit_layout()`은 축 띠와 여백을 라벨과 제목에 맞춘다(`layout::auto_layout`).
-- `RadialRenderer::headless_blocking()`은 원형 차트 렌더러를 같은 방식으로 만든다.
+- 헤드리스 렌더러도 원형 차트를 그린다(`register_radial_chart`).
   `RadialChart::with_title(text)`는 차트 자체의 글꼴과 라벨 색으로 제목을 주고,
   `RasterImage::save_png(path)`는 `export_rgba`로 받은 이미지를 PNG 파일로 쓴다. 저장하기 전에
   픽셀을 검사하려는 호스트가 쓴다.
@@ -2166,10 +2288,10 @@ chart.apply_custom_theme(&theme, &mut series)?;
 
   모든 메시지는 다음에 할 일을 알려 준다. `Config`에 바로 쓰는
   `theme.apply(&mut config, &mut series, scope)`는 `apply_custom_theme_to`처럼 거부하되 그리기
-  스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::helpers::check_theme_draw_style`).
+  스타일은 검사하지 않는다. 그 검사는 렌더러가 한다(`renderer::check_theme_draw_style`).
 - **테마가 쓰는 것.** 크롬(`ChromeTheme`)을 쓴다. 차트와 플롯 배경, 그리기 스타일, 축
   틀(`AxisPreset`, 눈금 없는 틀은 `ticks: false`), 축·눈금 라벨·제목·범례의 색과 글꼴과 크기,
-  격자, 범례 상자와 안쪽 여백, 색상 막대(`ColorbarTheme`: 테두리, 두께, 길이, 간격, 눈금, 글자
+  격자, 범례 상자와 안쪽 여백, 색상 막대(`ColorBarTheme`: 테두리, 두께, 길이, 간격, 눈금, 글자
   크기), 선택 강조가 여기에 든다. 시리즈는 `SeriesTheme`에서 자기 계열의 부분을 받는다. 먼저
   `palette`의 색을 받고(시리즈 `i`는 `palette[i % len]`, 빈 팔레트는 모든 색을 그대로 둔다),
   이어서 `lines`, `bars`, `boxes`, `fields`, `vectors`, `radar`, `range_bars`, `ternary`,
@@ -2275,6 +2397,6 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
 
-원형 차트는 `RadialRenderer::export_svg(&chart, size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
+원형 차트는 `renderer.radial_chart(id)?.export_svg(size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 
 ---

@@ -131,26 +131,24 @@ fn renderer() -> Renderer {
 }
 
 fn flat_style() -> BoxPlotStyle {
-    BoxPlotStyle {
-        material: Material::Flat,
-        corner_radius: 0.0,
-        outline: false,
-        median_width: 2.0,
-        median_color: GREEN,
-        whisker_width: 2.0,
-        whisker_color: YELLOW,
-        caps: true,
-        cap_ratio: 0.5,
-        notched: false,
-        show_mean: true,
-        mean_size: 8.0,
-        mean_color: CYAN,
-        show_outliers: true,
-        outlier_size: 8.0,
-        outlier_color: ORANGE,
-        outlier_filled: true,
-        ..BoxPlotStyle::default()
-    }
+    BoxPlotStyle::new()
+        .with_material(Material::Flat)
+        .with_corner_radius(0.0)
+        .with_outline(false)
+        .with_median_width(2.0)
+        .with_median_color(GREEN)
+        .with_whisker_width(2.0)
+        .with_whisker_color(YELLOW)
+        .with_caps(true)
+        .with_cap_ratio(0.5)
+        .with_notched(false)
+        .with_show_mean(true)
+        .with_mean_size(8.0)
+        .with_mean_color(CYAN)
+        .with_show_outliers(true)
+        .with_outlier_size(8.0)
+        .with_outlier_color(ORANGE)
+        .with_outlier_filled(true)
 }
 
 fn boxes(id: &str, color: Color) -> SeriesConfig {
@@ -223,12 +221,12 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -534,11 +532,7 @@ fn overrides_and_materials_restyle_only_their_box() {
     // A style override: its median is magenta and its body Matte.
     let mut styled = plain.clone();
     let mut o = BoxPlotOverride::new(BoxPlotTarget::new("a", "two"));
-    o.style = Some(BoxPlotStyle {
-        median_color: MAGENTA,
-        caps: false,
-        ..flat_style()
-    });
+    o.style = Some(flat_style().with_median_color(MAGENTA).with_caps(false));
     overrides(&mut styled[1]).push(o);
     let before = r
         .export_rgba(
@@ -618,12 +612,12 @@ fn the_selection_outline_traces_an_overridden_box() {
         }
         let mut o = BoxPlotOverride::new(BoxPlotTarget::new("b", "two"));
         o.color = Some(GREEN);
-        o.style = Some(BoxPlotStyle {
-            corner_radius: 3.0,
-            median_width: 0.0,
-            show_mean: false,
-            ..flat_style()
-        });
+        o.style = Some(
+            flat_style()
+                .with_corner_radius(3.0)
+                .with_median_width(0.0)
+                .with_show_mean(false),
+        );
         overrides(&mut series[1]).push(o);
         for scale in [1.0f32, 2.0] {
             let case = format!("{direction:?} {scale}x");
@@ -695,7 +689,7 @@ fn the_value_axis_fits_the_record_and_outlier_statistics() {
         // Hidden outliers still count, as they did.
         style(&mut series[0]).show_outliers = false;
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
             .unwrap();
         let config = chart.config();
         let (min, max) = match direction {
@@ -713,7 +707,7 @@ fn the_value_axis_fits_the_record_and_outlier_statistics() {
         // Without the outliers the second series' whiskers decide.
         let mut chart = self::chart(direction);
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series[1..], 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series[1..], 0.0)
             .unwrap();
         let config = chart.config();
         let (min, max) = match direction {
@@ -895,23 +889,32 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
             bbox(&img, (first.0, h / 2, first.2, h), is_green).expect("the subplot's boxes");
         assert_eq!(bbox(&img, top, is_green), None);
 
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, x: u32, y: u32| {
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [x as f32 + 0.5, y as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+                scale,
+                0.0,
+            );
+            match test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
                 Some(renderer::PickedData::HistogramBin {
                     series_id,
                     bin_index,
@@ -924,13 +927,19 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
         let blue_first = bbox(&img, (first.0, 0, first.2, h / 2), is_blue).unwrap();
         let (x, y) = (blue_first.0 + 1, blue_first.3 - 2);
         assert!(is_blue(pixel(&img, x, y)));
-        r.set_active_layer(id, LayerRef::Overlay(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Overlay(0))
+            .unwrap();
         assert_eq!(pick(&mut r, x, y), Some(("two".into(), 0)), "{scale}x");
-        r.set_active_layer(id, LayerRef::Subplot(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Subplot(0))
+            .unwrap();
         let (x, y) = (green.0 + 1, green.3 - 2);
         assert!(is_green(pixel(&img, x, y)));
         assert_eq!(pick(&mut r, x, y).map(|p| p.0).as_deref(), Some("below"));
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1207,7 +1216,7 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
+        config.bar_groups_mut().bar_gap = 0.0;
     }
     let region = |chart: &Chart, k: usize, scale: f32| -> Region {
         let da = chart.config().data_area().expect("data area");
@@ -1260,7 +1269,8 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
     assert_eq!(bbox(&outlined, region(&chart, 0, 1.0), is_magenta), None);
     chart.config_mut().picked_data = None;
     // A pick inside the last box's body names its series and row.
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1277,18 +1287,25 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
     let x = body.2 - 1;
     let y = (da.y as f32 + da.height as f32 * 0.7).round() as u32;
     assert!(is_blue(pixel(&img, x, y)), "{body:?}");
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        1.0,
+        0.0,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,
@@ -1320,11 +1337,7 @@ fn overrides_on_a_hundred_boxes_all_apply() {
     upload_record(&mut r, "s.record", &stats);
     let mut series = boxes("s", RED);
     style(&mut series).show_mean = false;
-    let restyled = BoxPlotStyle {
-        median_color: YELLOW,
-        show_mean: false,
-        ..flat_style()
-    };
+    let restyled = flat_style().with_median_color(YELLOW).with_show_mean(false);
     *overrides(&mut series) = (0..N)
         .map(|k| BoxPlotOverride {
             color: Some(BLUE),
@@ -1424,7 +1437,7 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
+        config.bar_groups_mut().bar_gap = 0.0;
     }
     let region = |chart: &Chart, k: usize, scale: f32| -> Region {
         let da = chart.config().data_area().expect("data area");
@@ -1495,7 +1508,8 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
     assert!(bbox(&outlined, region(&chart, N - 1, 1.0), is_magenta).is_some());
     assert_eq!(bbox(&outlined, region(&chart, 0, 1.0), is_magenta), None);
     chart.config_mut().picked_data = None;
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1510,18 +1524,25 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
     let x = (body.0 + body.2) / 2;
     let y = value_px(&chart, direction, 65.0, 1.0).round() as u32;
     assert!(is_red(pixel(&img, x, y)), "{body:?}");
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        1.0,
+        0.0,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,

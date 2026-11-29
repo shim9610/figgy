@@ -10,10 +10,10 @@ use crate::decoration_render::CanvasSink;
 use crate::raster::Canvas;
 use crate::sketch::DecoStroker;
 use crate::text_render::{FontPolicy, font_line_metrics, measure_plain_text, measure_rich_text};
+use model::internal::sink::{DrawnPart, Parts, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use model::layout::{NudgeReject, NudgeResult, RectF};
 use model::resize::{Resizable, ResizeHandle};
 use model::select::{Selectable, SelectionGeometry};
-use model::sink::{DrawnPart, Parts, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use model::{Color, DecorationElement, DecorationId, Draggable, HitMap, MeasureText, TextExtents};
 use std::f32::consts::TAU;
 
@@ -26,7 +26,7 @@ pub(super) struct Layout {
     pub targets: Vec<RadialTarget>,
     /// Anchor space for the annotation layer: the plot area with no value
     /// axes, so only ratio anchors can be placed on a radial chart.
-    pub space: crate::annotation::PixelSpace,
+    pub space: model::annotation::PixelSpace,
 }
 /// The radial layout's text measure: a text measured at the frame's scale
 /// and expressed in logical pixels, as the label raster draws it.
@@ -100,7 +100,7 @@ struct Frame {
     automatic: RectF,
     area: RectF,
 }
-fn frame(chart: &RadialChart, size: (u32, u32), scale: f32) -> Result<Frame, RadialError> {
+fn frame(chart: &RadialChart, size: (u32, u32), scale: f32) -> crate::Result<Frame> {
     let (w, h) = (size.0 as f32, size.1 as f32);
     let band = title_band(&chart.resolved_title(), &FrameMeasure { scale });
     let bottom = h - 24.0;
@@ -234,14 +234,15 @@ impl<'a> Circle<'a> {
         )
     }
 }
-fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> Result<Circle<'a>, RadialError> {
+fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> crate::Result<Circle<'a>> {
     let sunburst = chart.is_sunburst();
     if g >= chart.group_count() {
         return Err(RadialError::Invalid(if sunburst {
             crate::RuleKind::SunburstRing
         } else {
             crate::RuleKind::RadialNoDetail
-        }));
+        })
+        .into());
     }
     let (slices, kind, start) = match (sunburst, g, &chart.split) {
         (true, _, _) => (
@@ -260,7 +261,7 @@ fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> Result<Circle<'a
             -std::f32::consts::FRAC_PI_2,
         ),
         (false, _, None) => {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialNoDetail));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialNoDetail).into());
         }
     };
     let (top, bottom) = (area.y, area.y + area.height);
@@ -443,9 +444,7 @@ fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> Result<Circle<'a
         radius = shrunk;
     }
     if radius < 32.0 {
-        return Err(RadialError::Invalid(
-            crate::RuleKind::RadialDataAreaTooSmall,
-        ));
+        return Err(RadialError::Invalid(crate::RuleKind::RadialDataAreaTooSmall).into());
     }
     let center = [
         (left + right) * 0.5,
@@ -1197,7 +1196,7 @@ impl RadialDecoration {
                     &self.id,
                     &mut Parts(&mut |part| {
                         if let DrawnPart::Text(r) = part {
-                            text = Some(text.map_or(r, |u| model::sink::union(u, r)));
+                            text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
                         }
                     }),
                 );
@@ -1383,7 +1382,7 @@ pub(super) fn layout(
     size: (u32, u32),
     scale: f32,
     labels: Labels<'_>,
-) -> Result<Layout, RadialError> {
+) -> crate::Result<Layout> {
     let guides = match labels {
         Labels::Raster(guides) => Some(guides),
         _ => None,
@@ -1412,11 +1411,11 @@ pub(super) fn layout(
         annotations: Vec::new(),
         decorations: HitMap::for_state(),
         targets: Vec::new(),
-        space: crate::annotation::PixelSpace {
+        space: model::annotation::PixelSpace {
             panel: f.canvas,
             plot: f.area,
-            x: crate::annotation::AxisSpace::NONE,
-            y: crate::annotation::AxisSpace::NONE,
+            x: model::annotation::AxisSpace::NONE,
+            y: model::annotation::AxisSpace::NONE,
         },
     };
     let element = |id: DecorationId| RadialDecoration {
@@ -1531,7 +1530,12 @@ pub(super) fn layout(
             // The guides of the drag in progress go with the selection box
             // (#440); an export lays out without them (`Labels::Into`).
             let selection = selection.with_snap_guides(guides.unwrap_or_default());
-            crate::axis_render::draw_selection_box(&mut canvas, &selection, [0.0, 0.0], scale);
+            crate::decoration_render::draw_selection_box(
+                &mut canvas,
+                &selection,
+                [0.0, 0.0],
+                scale,
+            );
         }
         out.annotations = canvas.into_rgba();
     }
@@ -1558,7 +1562,7 @@ mod title_tests {
             &crate::CpuTextMeasure::default(),
             &mut Parts(&mut |part| {
                 if let DrawnPart::Text(r) = part {
-                    text = Some(text.map_or(r, |u| model::sink::union(u, r)));
+                    text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
                 }
             }),
         );

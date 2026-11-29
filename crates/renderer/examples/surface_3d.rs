@@ -24,11 +24,10 @@ use gallery::Result;
 use gallery::looks;
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Chart, LayerRef, Renderer, SeriesConfig,
+    Chart, LayerRef, Renderer, SeriesConfig, View3d,
     data_config::{ContourConfig, MatrixRef, Shading, VectorColorMap, VectorPivot, VectorScale},
     text::RichText,
     theme::ChartKind,
-    view3d::View3d,
 };
 use std::path::Path;
 use styled::{background, export, extent, save, scene_chart, themed};
@@ -184,7 +183,7 @@ fn terrain(r: &mut Renderer, out: &Path) -> Result {
         SeriesConfig::scatter("waypoints", "stop-x", "stop-y").z("stop-z"),
     ];
     themed(&mut chart, &theme, &mut specs)?;
-    chart.auto_fit_view_3d_z(r.pool(), LayerRef::Base, &specs, 0.)?;
+    chart.auto_fit_view_3d_z(&r, LayerRef::Base, &specs, 0.)?;
     nice_z(&mut chart, 1.);
     // The floor sits at sea level, well below the massif's base.
     chart.config_mut().right_y.min = 0.;
@@ -281,7 +280,7 @@ fn vortex(r: &mut Renderer, out: &Path) -> Result {
         ..View3d::default()
     }));
     themed(&mut chart, &theme, &mut specs)?;
-    chart.auto_fit_view_3d_z(r.pool(), LayerRef::Base, &specs, 0.)?;
+    chart.auto_fit_view_3d_z(&r, LayerRef::Base, &specs, 0.)?;
     nice_z(&mut chart, 1.);
     short_labels(&mut chart);
     let image = export(r, &mut chart, &specs, bg)?;

@@ -27,11 +27,10 @@ use harness::{
 };
 use test_gpu::shared_device;
 
+use renderer::PolarOptions;
 use renderer::config::TickVisibility;
-use renderer::data::Column;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode};
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::PolarOptions;
 use renderer::{
     CategoryBarSeries, Chart, Color, ColumnSource, DataRenderType, DataSelectionsConfig,
     PickedDataRef, RasterImage, Renderer, RendererDevice, SeriesConfig, Subplot,
@@ -58,7 +57,7 @@ fn renderer(columns: &[(&str, &[f64])]) -> Renderer {
     let n = columns[0].1.len();
     r.add_column("pos", &col((0..n).map(|i| i as f64).collect()))
         .unwrap();
-    let values: Vec<Column<f64>> = columns.iter().map(|(_, v)| col(v.to_vec())).collect();
+    let values: Vec<Vec<f64>> = columns.iter().map(|(_, v)| col(v.to_vec())).collect();
     let batch: Vec<(&str, &dyn ColumnSource)> = columns
         .iter()
         .zip(&values)
@@ -116,12 +115,12 @@ fn chart(mode: CategoryBarMode, n: usize, value: (f64, f64)) -> Chart {
         clockwise: true,
         ..PolarOptions::default()
     }));
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction: CategoryBarDirection::Vertical,
         group_width: GROUP_WIDTH,
         bar_gap: BAR_GAP,
-    });
+    }));
     let mut chart = Chart::new(config);
     chart.set_y_range(value.0, value.1);
     chart
@@ -195,17 +194,17 @@ fn bbox(img: &RasterImage, pred: fn([u8; 4]) -> bool) -> Option<(u32, u32, u32, 
 }
 
 fn pick_request(x: f64, y: f64, w: u32, h: u32, scale: f32) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [x as f32, y as f32],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [x as f32, y as f32],
+        Rect {
             x: 0,
             y: 0,
             width: w,
             height: h,
         },
-        display_scale: scale,
-        max_distance_px: 0.0,
-    }
+        scale,
+        0.0,
+    )
 }
 
 /// Grouped wedges span zero to their value side by side in their
@@ -433,14 +432,23 @@ fn the_pick_answers_the_wedge_and_the_selection_steps_the_categories() {
     let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
     let series = [bars("one", RED), bars("two", BLUE)];
     let chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let (centre, _, _) = geometry(&chart, 1.0);
     let pick = |r: &mut Renderer, (x, y): (f64, f64)| {
         let request = pick_request(x, y, WIDTH, HEIGHT, 1.0);
-        match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+        match test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
+        {
             Some(renderer::PickedData::HistogramBin {
                 series_id,
                 bin_index,
@@ -759,12 +767,13 @@ fn a_horizontal_group_on_a_polar_chart_is_refused() {
     let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
     let series = [bars("one", RED), bars("two", BLUE)];
     let mut chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
-    assert_eq!(chart.config().validate_category_bars(&series), Ok(()));
-    chart.config_mut().bar_groups.as_mut().unwrap().direction = CategoryBarDirection::Horizontal;
+    assert_eq!(chart.config().validate_series(&series), Ok(()));
+    chart.config_mut().bar_groups_mut().direction = CategoryBarDirection::Horizontal;
     let reason = chart
         .config()
-        .validate_category_bars(&series)
-        .expect_err("a horizontal rose is refused");
+        .validate_series(&series)
+        .expect_err("a horizontal rose is refused")
+        .kind;
     assert!(
         matches!(reason, renderer::RuleKind::RoseDirection),
         "{reason}"
@@ -820,7 +829,7 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
             height: SIDE,
         });
         config.bottom_x.label_style.visible = false;
-        let groups = config.bar_groups.as_mut().unwrap();
+        let groups = config.bar_groups_mut();
         groups.group_width = 0.95;
         groups.bar_gap = 0.0;
     }
@@ -852,13 +861,16 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
         is_blue(pixel(&img, p)),
         "the last category's top segment at {p:?}"
     );
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     let started = std::time::Instant::now();
     let hit = test_gpu::block_on(
-        r.pick_chart_data(id, pick_request(p.0, p.1, SIDE, SIDE, 1.0))
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(pick_request(p.0, p.1, SIDE, SIDE, 1.0))
             .unwrap()
             .resolve(),
     )

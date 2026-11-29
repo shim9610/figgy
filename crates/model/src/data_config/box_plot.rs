@@ -47,6 +47,7 @@ pub enum BoxOutlierShape {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::box_plot_style")
 )]
+#[non_exhaustive]
 pub struct BoxPlotStyle {
     /// A box is a flat body: [`Material::supported_on_flat_body`] decides.
     pub material: Material,
@@ -83,6 +84,165 @@ pub struct BoxPlotStyle {
 }
 
 impl BoxPlotStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `BoxPlotStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::box_plot_style()
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::corner_radius`], for chained construction.
+    pub fn with_corner_radius(mut self, corner_radius: f32) -> Self {
+        self.corner_radius = corner_radius;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: bool) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: f32) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Color) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::median_width`], for chained construction.
+    pub fn with_median_width(mut self, median_width: f32) -> Self {
+        self.median_width = median_width;
+        self
+    }
+
+    /// Sets [`Self::median_color`], for chained construction.
+    pub fn with_median_color(mut self, median_color: Color) -> Self {
+        self.median_color = median_color;
+        self
+    }
+
+    /// Sets [`Self::whisker_width`], for chained construction.
+    pub fn with_whisker_width(mut self, whisker_width: f32) -> Self {
+        self.whisker_width = whisker_width;
+        self
+    }
+
+    /// Sets [`Self::whisker_color`], for chained construction.
+    pub fn with_whisker_color(mut self, whisker_color: Color) -> Self {
+        self.whisker_color = whisker_color;
+        self
+    }
+
+    /// Sets [`Self::caps`], for chained construction.
+    pub fn with_caps(mut self, caps: bool) -> Self {
+        self.caps = caps;
+        self
+    }
+
+    /// Sets [`Self::cap_ratio`], for chained construction.
+    pub fn with_cap_ratio(mut self, cap_ratio: f32) -> Self {
+        self.cap_ratio = cap_ratio;
+        self
+    }
+
+    /// Sets [`Self::notched`], for chained construction.
+    pub fn with_notched(mut self, notched: bool) -> Self {
+        self.notched = notched;
+        self
+    }
+
+    /// Sets [`Self::notch_depth`], for chained construction.
+    pub fn with_notch_depth(mut self, notch_depth: f32) -> Self {
+        self.notch_depth = notch_depth;
+        self
+    }
+
+    /// Sets [`Self::show_mean`], for chained construction.
+    pub fn with_show_mean(mut self, show_mean: bool) -> Self {
+        self.show_mean = show_mean;
+        self
+    }
+
+    /// Sets [`Self::mean_size`], for chained construction.
+    pub fn with_mean_size(mut self, mean_size: f32) -> Self {
+        self.mean_size = mean_size;
+        self
+    }
+
+    /// Sets [`Self::mean_color`], for chained construction.
+    pub fn with_mean_color(mut self, mean_color: Color) -> Self {
+        self.mean_color = mean_color;
+        self
+    }
+
+    /// Sets [`Self::show_outliers`], for chained construction.
+    pub fn with_show_outliers(mut self, show_outliers: bool) -> Self {
+        self.show_outliers = show_outliers;
+        self
+    }
+
+    /// Sets [`Self::outlier_size`], for chained construction.
+    pub fn with_outlier_size(mut self, outlier_size: f32) -> Self {
+        self.outlier_size = outlier_size;
+        self
+    }
+
+    /// Sets [`Self::outlier_color`], for chained construction.
+    pub fn with_outlier_color(mut self, outlier_color: Color) -> Self {
+        self.outlier_color = outlier_color;
+        self
+    }
+
+    /// Sets [`Self::outlier_shape`], for chained construction.
+    pub fn with_outlier_shape(mut self, outlier_shape: BoxOutlierShape) -> Self {
+        self.outlier_shape = outlier_shape;
+        self
+    }
+
+    /// Sets [`Self::outlier_filled`], for chained construction.
+    pub fn with_outlier_filled(mut self, outlier_filled: bool) -> Self {
+        self.outlier_filled = outlier_filled;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::texture_scale`], for chained construction.
+    pub fn with_texture_scale(mut self, texture_scale: f32) -> Self {
+        self.texture_scale = texture_scale;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::emphasis_brightness`], for chained construction.
+    pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
+        self.emphasis_brightness = emphasis_brightness;
+        self
+    }
+}
+
+impl BoxPlotStyle {
     /// The rules a box style is held to at every level (series, override):
     /// a material with a look on a flat body, a corner radius in `0..=3`,
     /// outline, median and whisker widths in `0..=8`, a cap ratio in `0..=1`,
@@ -90,7 +250,13 @@ impl BoxPlotStyle {
     /// texture strength and gloss in `0..=1`, a texture scale in `0.1..=8`,
     /// an emphasis brightness in `0..=0.5` and colours with channels in
     /// `0..=1`.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let Self {
             material,
             corner_radius,
@@ -194,7 +360,7 @@ pub struct Violin {
 
 impl Violin {
     /// The box takes a quarter of the slot by default.
-    pub const DEFAULT_BOX_WIDTH: f32 = crate::defaults::violin_box_width();
+    pub(crate) const DEFAULT_BOX_WIDTH: f32 = crate::defaults::violin_box_width();
 
     /// A violin of `body` with the default box width.
     pub fn new(body: ViolinBody) -> Self {
@@ -299,6 +465,7 @@ impl ViolinHalf {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::violin_style")
 )]
+#[non_exhaustive]
 pub struct ViolinStyle {
     /// The fill, opaque; `None` takes the series' colour (or a box
     /// override's, for its category).
@@ -307,6 +474,39 @@ pub struct ViolinStyle {
     pub outline: bool,
     pub outline_width: f32,
     pub outline_color: Color,
+}
+
+impl ViolinStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ViolinStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::violin_style()
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<Color>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: bool) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: f32) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Color) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
 }
 
 /// The raw points of a [`DataRenderType::BoxPlot`] series: one marker per
@@ -337,6 +537,7 @@ pub struct BoxPoints {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::box_points_style")
 )]
+#[non_exhaustive]
 pub struct BoxPointsStyle {
     pub color: Color,
     /// The marker's diameter, `1..=24`.
@@ -351,8 +552,53 @@ pub struct BoxPointsStyle {
     pub offset: f32,
 }
 
+impl BoxPointsStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `BoxPointsStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::box_points_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::size`], for chained construction.
+    pub fn with_size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Sets [`Self::shape`], for chained construction.
+    pub fn with_shape(mut self, shape: BoxOutlierShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// Sets [`Self::filled`], for chained construction.
+    pub fn with_filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+
+    /// Sets [`Self::jitter`], for chained construction.
+    pub fn with_jitter(mut self, jitter: f32) -> Self {
+        self.jitter = jitter;
+        self
+    }
+
+    /// Sets [`Self::offset`], for chained construction.
+    pub fn with_offset(mut self, offset: f32) -> Self {
+        self.offset = offset;
+        self
+    }
+}
+
 /// The most characters one drawn box label may have.
-pub const MAX_BOX_PLOT_LABEL_CHARS: usize = 160;
+pub(crate) const MAX_BOX_PLOT_LABEL_CHARS: usize = 160;
 
 /// The value labels of a [`DataRenderType::BoxPlot`] series: which labels
 /// its boxes show, how a value is written, and the drawn text of every box.
@@ -544,7 +790,7 @@ impl SeriesConfig {
 /// category, a record id, an outlier column id that is not empty when set,
 /// and overrides that name one of the categories and this series, at most
 /// one per box, with an opaque colour and a valid style.
-pub fn validate_box_plot_series(
+pub(crate) fn validate_box_plot_series(
     series: &SeriesConfig,
     categories: &[Category],
 ) -> Result<(), crate::RuleKind> {
@@ -554,7 +800,7 @@ pub fn validate_box_plot_series(
     if !valid_bar_color(boxes.color, true) {
         return Err(crate::RuleKind::BoxColor);
     }
-    boxes.style.validate()?;
+    boxes.style.validate_rule()?;
     if boxes.labels.decimals > 6 || !single_line_within(&boxes.labels.value_suffix, 24) {
         return Err(crate::RuleKind::BoxLabelFormat);
     }
@@ -628,7 +874,7 @@ pub fn validate_box_plot_series(
             return Err(crate::RuleKind::BoxColor);
         }
         if let Some(style) = &o.style {
-            style.validate()?;
+            style.validate_rule()?;
         }
     }
     Ok(())
@@ -650,7 +896,10 @@ impl crate::config::Config {
     /// Horizontal boxes cannot sit on an overlay layer, and a polar chart
     /// draws no box plots. Whether the record holds one row per category is
     /// data: the renderer checks it against the pool when it prepares.
-    pub fn validate_box_plots(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_box_plots(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let boxes = || series.iter().filter(|s| s.render_type.box_plot().is_some());
         if boxes().next().is_none() {

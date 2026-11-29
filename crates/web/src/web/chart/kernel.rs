@@ -18,12 +18,14 @@ pub(in crate::web) async fn create_chart_kernel(
         // shader set's render pipelines on its compile queue, which the
         // browser works through in the background, and the first frame
         // draws with the one pipeline an empty chart needs.
-        let renderer = Renderer::for_window_with_shader_set_async_observed(
+        let renderer = Renderer::for_window(
             wgpu::SurfaceTarget::Canvas(canvas),
             (w, h),
-            POOL_CAPACITY,
-            shader_set,
-            &mut observer,
+            renderer::WindowOptions::new()
+                .with_column_pool_bytes(POOL_CAPACITY)
+                .with_shader_set(shader_set)
+                .with_first_frame(renderer::FirstFrame::Immediately)
+                .with_observer(&mut observer),
         )
         .await
         .map_err(js_err);
@@ -56,7 +58,8 @@ pub(in crate::web) async fn create_chart_kernel(
         .map_err(js_err)?;
     // The canvas shows the document scaled to its surface (#160).
     renderer
-        .set_chart_display(chart_id, Some((w, h)))
+        .chart_mut(chart_id)
+        .and_then(|mut chart| chart.set_display(Some((w, h))))
         .map_err(js_err)?;
     let chart = Chart::new(config);
     let view = renderer
@@ -68,6 +71,7 @@ pub(in crate::web) async fn create_chart_kernel(
                 width: w,
                 height: h,
             },
+            renderer::ViewOptions::new(),
         )
         .map_err(js_err)?;
 

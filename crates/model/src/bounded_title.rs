@@ -108,7 +108,13 @@ impl BoundedTitleOptions {
         })
     }
 
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("chart_title", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         self.text
             .validate_math()
             .map_err(|error| crate::RuleKind::InvalidMath { error })?;
@@ -177,21 +183,21 @@ mod tests {
     #[test]
     fn validates_independent_base_and_segment_styles() {
         let base = BoundedTitleOptions::from_legacy("Title", "", 16., Color::BLACK);
-        base.validate().unwrap();
+        base.validate_rule().unwrap();
         for size in [f32::NAN, f32::INFINITY, -1., 0., 161.] {
             let mut title = base.clone();
             title.text.font_size = size;
-            assert!(title.validate().is_err());
+            assert!(title.validate_rule().is_err());
             title = base.clone();
             title.text.segments[0].font_size = Some(size);
-            assert!(title.validate().is_err());
+            assert!(title.validate_rule().is_err());
         }
         let mut title = base.clone();
         title.text.segments[0].field_em = Some(f32::INFINITY);
-        assert!(title.validate().is_err());
+        assert!(title.validate_rule().is_err());
         title = base.clone();
         title.text.segments[0].color = Some(Color::new(1., 0., 0., f32::NAN));
-        assert!(title.validate().is_err());
+        assert!(title.validate_rule().is_err());
     }
     /// A radial document written before 0.19 with a plain `title`: the
     /// title is read in the document's font, keeps that look when the font

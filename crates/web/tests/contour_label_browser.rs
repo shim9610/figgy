@@ -155,14 +155,13 @@ fn automatic_series(levels: Vec<f64>) -> SeriesConfig {
             fill: None,
             contour: Some(ContourConfig {
                 levels,
-                line: DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: transparent,
-                    line_width: 1.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(transparent)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: Some(vec![transparent; count]),
                 labels: Some(ContourLabelConfig {
                     visible: true,
@@ -192,13 +191,19 @@ async fn chrome_webgpu_keeps_all_1024_automatic_contour_labels() {
         .map(|index| 0.1 + 3.8 * index as f64 / (renderer::MAX_CONTOUR_LEVELS - 1) as f64)
         .collect();
     let config = automatic_series(all_levels);
-    let style = renderer.create_style_for_series(&config).unwrap();
+    let style = renderer
+        .create_style_for_series(&config, renderer::StyleOptions::new())
+        .unwrap();
     let series = [Series {
         config: &config,
         style: &style,
     }];
     let mut view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .expect("1024-label browser view");
     let mut items = [ChartDrawItem {
         view: &mut view,
@@ -354,7 +359,7 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
             .expect("register fixture column");
     }
     let mut config: serde_json::Value =
-        serde_json::from_str(&chart.get_config().expect("get config")).expect("config JSON");
+        serde_json::from_str(&chart.get_config_json().expect("get config")).expect("config JSON");
     config["chart_area"] = serde_json::json!({"x": 0, "y": 0, "width": 200, "height": 160});
     config["bottom_x"]["min"] = serde_json::json!(0.0);
     config["bottom_x"]["max"] = serde_json::json!(2.0);
@@ -380,12 +385,12 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
         "axis": colorbar_axis
     });
     chart
-        .set_config(&config.to_string())
+        .set_config_json(&config.to_string())
         .expect("set contour config");
 
     let accepted = facade_series(80.0, true, false).to_string();
-    chart.set_series(&accepted).expect("set valid labels");
-    let accepted_snapshot = chart.get_series().expect("normalized valid series");
+    chart.set_series_json(&accepted).expect("set valid labels");
+    let accepted_snapshot = chart.get_series_json().expect("normalized valid series");
     chart.frame().expect("initial labelled frame");
     chart
         .export_png(1.0)
@@ -394,19 +399,24 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
 
     let rejected = facade_series(-1.0, false, true).to_string();
     let error = chart
-        .set_series(&rejected)
+        .set_series_json(&rejected)
         .expect_err("invalid spacing must reject");
     // `spacing_px` is checked while the JSON is parsed, so the refusal is a
-    // JSON parse error: it throws a string and carries no rule `code` (#215).
+    // JSON parse error: an `Error` with `code` `"json"` (#215, #499).
+    let message = js_sys::Reflect::get(&error, &JsValue::from_str("message"))
+        .ok()
+        .and_then(|message| message.as_string())
+        .unwrap_or_default();
+    let code = js_sys::Reflect::get(&error, &JsValue::from_str("code"))
+        .ok()
+        .and_then(|code| code.as_string());
     assert!(
-        error
-            .as_string()
-            .unwrap_or_default()
-            .contains("spacing_px must be finite"),
+        message.contains("spacing_px must be finite"),
         "unexpected spacing error: {error:?}"
     );
+    assert_eq!(code.as_deref(), Some("json"), "{error:?}");
     assert_eq!(
-        chart.get_series().expect("series after rejection"),
+        chart.get_series_json().expect("series after rejection"),
         accepted_snapshot
     );
     chart.frame().expect("frame after rejected spacing");
@@ -429,7 +439,7 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
     // (An unbounded scale fails on the target's size first, since f27296a.)
     let automatic_overflow = facade_series(f32::MAX, true, false).to_string();
     chart
-        .set_series(&automatic_overflow)
+        .set_series_json(&automatic_overflow)
         .expect("finite automatic spacing");
     chart
         .frame()
@@ -442,7 +452,7 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
 
     let explicit = facade_series(f32::MAX, true, true).to_string();
     chart
-        .set_series(&explicit)
+        .set_series_json(&explicit)
         .expect("finite explicit spacing");
     chart
         .export_png(4.0)

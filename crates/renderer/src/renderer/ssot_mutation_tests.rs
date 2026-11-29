@@ -55,7 +55,11 @@ impl Host {
         let (mut r, id) = fixture(config, true, false);
         r.set_chart_series(id, series.to_vec()).unwrap();
         let view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let mut host = Self {
             r,
@@ -74,11 +78,21 @@ impl Host {
         let chart = Chart::new(config.clone());
         if stamp.needs_raster_since(self.stamp.as_ref()) {
             self.r
-                .refresh_axis(&mut self.view, &chart, config.chart_area.0)
+                .refresh_axis(
+                    &mut self.view,
+                    &chart,
+                    config.chart_area.0,
+                    crate::AxisRefresh::new(),
+                )
                 .unwrap();
         } else if stamp.needs_annotation_raster_since(self.stamp.as_ref()) {
             self.r
-                .refresh_annotations(&mut self.view, &chart, config.chart_area.0, None)
+                .refresh_annotations(
+                    &mut self.view,
+                    &chart,
+                    config.chart_area.0,
+                    crate::AnnotationRefresh::new().with_selected(None),
+                )
                 .unwrap();
         }
         self.stamp = Some(stamp);
@@ -111,7 +125,11 @@ fn stream_prefix(oracle: &mut Renderer, config: &Config) -> Option<Vec<u8>> {
         .register_chart(config.clone(), vec![declaration("s", "x", "a")])
         .ok()?;
     let view = oracle
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     if oracle
         .request_auto_streaming_chart(id, &view, options())
@@ -146,16 +164,17 @@ fn picked_suite() -> (Config, Vec<SeriesConfig>) {
         .unwrap()
         .into_owned();
     series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(DataScatterStyleConfig {
-            point_color: Color::BLACK,
-            point_size: 4.0,
-            point_shape: ScatterShape::CircleFilled,
-            point_style_index_column: None,
-            point_style_table: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::BLACK)
+                .with_point_size(4.0)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_style_index_column(None)
+                .with_point_style_table(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: Some(line),
         errors: None,
         stem: None,
@@ -315,9 +334,7 @@ fn every_annotation_leaf_of_a_loaded_demo_reaches_the_first_frame() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let config = baseline_with_annotations();
     let series = vec![declaration("s", "x", "a")];
-    let demo = |values: [f32; 3]| crate::Column {
-        data: values.to_vec(),
-    };
+    let demo = |values: [f32; 3]| values.to_vec();
     let columns = [
         demo([0.0, 1.0, 2.0]),
         demo([20.0, 50.0, 80.0]),

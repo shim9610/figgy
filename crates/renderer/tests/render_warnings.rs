@@ -24,7 +24,9 @@ const PANEL: Rect = Rect {
 fn host_frame(renderer: &mut Renderer, view: &mut ChartView, chart: &mut Chart) -> bool {
     let raster_dirty = chart.consume_raster_dirty();
     if raster_dirty {
-        renderer.refresh_axis(view, chart, PANEL).unwrap();
+        renderer
+            .refresh_axis(view, chart, PANEL, renderer::AxisRefresh::new())
+            .unwrap();
     }
     raster_dirty
 }
@@ -45,7 +47,9 @@ fn a_refreshed_view_reports_the_substituted_spacing_until_it_is_fixed() {
     config.bottom_x.max = 10.0;
     config.bottom_x.major_spacing = 2.0;
     let mut chart = Chart::new(config);
-    let mut view = renderer.create_chart_view(&chart, PANEL).unwrap();
+    let mut view = renderer
+        .create_chart_view(&chart, PANEL, renderer::ViewOptions::new())
+        .unwrap();
     assert!(view.render_warnings().is_empty());
     assert!(host_frame(&mut renderer, &mut view, &mut chart));
 
@@ -71,7 +75,9 @@ fn a_refreshed_view_reports_the_substituted_spacing_until_it_is_fixed() {
     assert_eq!(view.render_warnings(), replaced);
 
     // A view created from the same chart reports the same.
-    let created = renderer.create_chart_view(&chart, PANEL).unwrap();
+    let created = renderer
+        .create_chart_view(&chart, PANEL, renderer::ViewOptions::new())
+        .unwrap();
     assert_eq!(created.render_warnings(), replaced);
 
     // Fixing the config and refreshing clears the warning.

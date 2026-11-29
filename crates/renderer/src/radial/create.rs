@@ -1,18 +1,43 @@
-//! Creating a radial renderer, and its memory budget.
+//! The radial pipelines, a radial chart's caches, and the budget check.
 
 use super::*;
 
-impl RadialRenderer {
-    /// Initialize browser pipelines through WebGPU's asynchronous compiler.
-    /// Uses the checked production pipeline descriptors before publishing the
-    /// wgpu-owned pipeline. Native hosts use the ordinary synchronous constructor.
-    pub async fn try_new_async(
-        gpu: RendererDevice,
+/// The radial chart's pipelines for one target format (#512), shared by
+/// every radial chart of a [`crate::Renderer`]: created with its first
+/// radial chart, and again when the renderer's target format changes.
+#[derive(Clone, Debug)]
+pub(crate) struct RadialPipelines {
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) layout: wgpu::BindGroupLayout,
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) pick_layout: wgpu::BindGroupLayout,
+    pub(crate) pick_pipeline: wgpu::ComputePipeline,
+}
+
+impl RadialPipelines {
+    /// Whether a radial chart draws into `format`: RGBA8/BGRA8, linear or
+    /// sRGB.
+    pub(crate) fn supports(format: wgpu::TextureFormat) -> bool {
+        matches!(
+            format,
+            wgpu::TextureFormat::Rgba8Unorm
+                | wgpu::TextureFormat::Rgba8UnormSrgb
+                | wgpu::TextureFormat::Bgra8Unorm
+                | wgpu::TextureFormat::Bgra8UnormSrgb
+        )
+    }
+
+    /// Compile the radial modules through WebGPU's asynchronous compiler,
+    /// with the checked production pipeline descriptors, before
+    /// [`Self::create`] publishes the wgpu-owned pipelines: the browser's
+    /// compile path. Native hosts create them synchronously.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) async fn compile_async(
+        device: &wgpu::Device,
         format: wgpu::TextureFormat,
-    ) -> Result<Self, RadialError> {
-        #[cfg(target_arch = "wasm32")]
+    ) -> crate::Result<()> {
         crate::browser_compile::render(
-            gpu.device(),
+            device,
             &[(
                 RADIAL_SHADER.source,
                 &[("radial surfaces", "radial surfaces")],
@@ -24,39 +49,29 @@ impl RadialRenderer {
         )
         .await
         .map_err(RadialError::Gpu)?;
-        #[cfg(target_arch = "wasm32")]
         crate::browser_compile::compute(
-            gpu.device(),
+            device,
             "renderer.radial_pick",
             RADIAL_PICK_SHADER.source,
             &[("radial pick", "pick")],
             &mut |_| {},
         )
         .await
-        .map_err(RadialError::Gpu)?;
-        Self::try_new(gpu, format)
+        .map_err(|error| RadialError::Gpu(error).into())
     }
 
-    /// Share the host device/queue. Supports RGBA8/BGRA8, linear or sRGB targets.
-    /// Charges the bundle's ledger and spends its budget, which every renderer
-    /// built from `gpu` shares (#160).
-    pub fn try_new(gpu: RendererDevice, format: wgpu::TextureFormat) -> Result<Self, RadialError> {
-        if !matches!(
-            format,
-            wgpu::TextureFormat::Rgba8Unorm
-                | wgpu::TextureFormat::Rgba8UnormSrgb
-                | wgpu::TextureFormat::Bgra8Unorm
-                | wgpu::TextureFormat::Bgra8UnormSrgb
-        ) {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialTargetFormat));
+    /// The pipelines for `format`, through the bundle's pipeline cache
+    /// (#478). Supports RGBA8/BGRA8, linear or sRGB targets.
+    pub(crate) fn create(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        format: wgpu::TextureFormat,
+    ) -> crate::Result<Self> {
+        if !Self::supports(format) {
+            return Err(RadialError::Invalid(crate::RuleKind::RadialTargetFormat).into());
         }
-        // A lost device refuses here (#469), as every later call would.
-        gpu.health().check().map_err(radial_gpu_error)?;
-        let device = gpu.device();
-        // The bundle's pipeline cache (#478).
-        let cache = gpu.pipeline_cache();
         let layout = crate::gpu_compile::bind_group_layout(
-            &device,
+            device,
             &wgpu::BindGroupLayoutDescriptor {
                 label: Some("radial chart"),
                 entries: &[
@@ -96,7 +111,7 @@ impl RadialRenderer {
             },
         );
         let pl = crate::gpu_compile::pipeline_layout(
-            &device,
+            device,
             &wgpu::PipelineLayoutDescriptor {
                 label: Some("radial chart"),
                 bind_group_layouts: &[Some(&layout)],
@@ -104,14 +119,14 @@ impl RadialRenderer {
             },
         );
         let shader = crate::gpu_compile::shader_module(
-            &device,
+            device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("radial surfaces"),
                 source: wgpu::ShaderSource::Wgsl(RADIAL_SHADER.source.into()),
             },
         );
         let pipeline = crate::gpu_compile::render_pipeline(
-            &device,
+            device,
             cache,
             &wgpu::RenderPipelineDescriptor {
                 label: Some("radial surfaces"),
@@ -142,7 +157,7 @@ impl RadialRenderer {
         // The pick module's own bindings: its query, the frame's sectors and
         // its result.
         let pick_layout = crate::gpu_compile::bind_group_layout(
-            &device,
+            device,
             &wgpu::BindGroupLayoutDescriptor {
                 label: Some("radial pick"),
                 entries: &[
@@ -185,7 +200,7 @@ impl RadialRenderer {
             },
         );
         let pick_pipeline_layout = crate::gpu_compile::pipeline_layout(
-            &device,
+            device,
             &wgpu::PipelineLayoutDescriptor {
                 label: Some("radial pick"),
                 bind_group_layouts: &[Some(&pick_layout)],
@@ -193,14 +208,14 @@ impl RadialRenderer {
             },
         );
         let pick_shader = crate::gpu_compile::shader_module(
-            &device,
+            device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("radial pick"),
                 source: wgpu::ShaderSource::Wgsl(RADIAL_PICK_SHADER.source.into()),
             },
         );
         let pick_pipeline = crate::gpu_compile::compute_pipeline(
-            &device,
+            device,
             cache,
             &wgpu::ComputePipelineDescriptor {
                 label: Some("radial pick"),
@@ -212,47 +227,47 @@ impl RadialRenderer {
             },
         );
         Ok(Self {
-            gpu,
             format,
             layout,
             pipeline,
             pick_layout,
             pick_pipeline,
-            cached: None,
-            annotations_cached: None,
-            annotation_layer: crate::annotation::RadialAnnotationCache::new(format),
         })
     }
 }
 
-impl RadialRenderer {
-    /// Accounted live resources plus resources awaiting submission
-    /// completion, for every renderer built from this device bundle.
-    pub fn gpu_memory_usage(&self) -> GpuMemoryUsage {
-        self.gpu.ledger().snapshot()
+impl RadialCache {
+    /// The caches of a radial chart registered on a renderer of `gpu`,
+    /// drawing with `pipelines`.
+    pub(crate) fn new(gpu: RendererDevice, pipelines: &RadialPipelines) -> Self {
+        Self {
+            gpu,
+            pipelines: pipelines.clone(),
+            cached: None,
+            annotations_cached: None,
+            annotation_layer: crate::annotation::RadialAnnotationCache::new(pipelines.format),
+        }
     }
-    /// The device bundle's memory budget, if any.
-    pub fn memory_budget(&self) -> Option<u64> {
-        self.gpu.ledger().budget()
+
+    /// The pipelines this chart draws with, `pipelines` once the renderer's
+    /// target format changed: the caches, built for the old format, go.
+    pub(crate) fn use_pipelines(&mut self, pipelines: &RadialPipelines) {
+        if self.pipelines.format != pipelines.format {
+            self.pipelines = pipelines.clone();
+            self.annotation_layer = crate::annotation::RadialAnnotationCache::new(pipelines.format);
+            self.cached = None;
+            self.annotations_cached = None;
+        }
     }
-    /// Set the device bundle's memory budget, as
-    /// [`crate::Renderer::set_memory_budget`] does: `None` leaves device
-    /// limits as the only bound. Never evicts existing frames or resources.
-    /// Returns the current total when the new ceiling is already below it.
-    #[must_use = "a returned total means the new ceiling is already exceeded"]
-    pub fn set_memory_budget(&mut self, budget: Option<u64>) -> Option<u64> {
-        let ledger = self.gpu.ledger();
-        ledger.set_budget(budget);
-        let ceiling = budget?;
-        let current = ledger.total_bytes();
-        (current > ceiling).then_some(current)
-    }
-    pub(super) fn admit(&self, extra: u64) -> Result<(), RadialError> {
+}
+
+impl RadialCache {
+    pub(super) fn admit(&self, extra: u64) -> crate::Result<()> {
         let ledger = self.gpu.ledger();
         let needed = ledger.total_bytes().saturating_add(extra);
         let limit = ledger.budget_limit();
         if needed > limit {
-            Err(RadialError::Budget { needed, limit })
+            Err(RadialError::Budget { needed, limit }.into())
         } else {
             Ok(())
         }

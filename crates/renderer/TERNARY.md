@@ -16,7 +16,6 @@ A ternary series names three columns: `x_column`, `y_column` and
 ```rust,no_run
 use renderer::{
     Chart, Color, Renderer, ScatterShape, SeriesConfig, TernaryOptions,
-    data::Column,
     data_config::{DataRenderType, DataScatterStyleConfig, TernarySeries},
     default,
     layout::{ChartArea, Rect},
@@ -24,9 +23,9 @@ use renderer::{
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     // Upload the components as they are; they need not sum to 100.
-    renderer.add_column("fe", &Column { data: vec![70.0, 20.0, 10.0] })?;
-    renderer.add_column("ni", &Column { data: vec![20.0, 70.0, 20.0] })?;
-    renderer.add_column("cr", &Column { data: vec![10.0, 10.0, 70.0] })?;
+    renderer.add_column("fe", &vec![70.0, 20.0, 10.0])?;
+    renderer.add_column("ni", &vec![20.0, 70.0, 20.0])?;
+    renderer.add_column("cr", &vec![10.0, 10.0, 70.0])?;
 
     let mut config = default::default_config();
     config.chart_area = ChartArea(Rect { x: 0, y: 0, width: 800, height: 640 });
@@ -49,16 +48,15 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
         z_column: None,
         render_type: DataRenderType::Ternary(TernarySeries {
             c_column: "cr".into(), // c: the bottom-right corner
-            scatter: Some(DataScatterStyleConfig {
-                point_color: Color::from_rgb8(40, 90, 200),
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 6.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(40, 90, 200))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(6.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None)),
             line: None,
             region: None, // Some(TernaryRegionStyle { .. }) fills the polygons the samples outline
         }),
@@ -71,7 +69,7 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
 
 A sample is placed at `(x·L + y·T + c·R) / (x + y + c)`: the triangle's
 corners weighted by its components. The sum is used only to place the
-sample: hover, selection and `selection_details()` report the components
+sample: hover, selection and `selectionDetails()` report the components
 as uploaded.
 
 A sample with a negative or non-finite component, or a sum of zero or less,
@@ -96,7 +94,7 @@ The three axes span the whole triangle: each has `min` 0 and the same
 `max`, 1 or 100 (which only scales the labels). The axes must be linear,
 not inverted and not categorical. The renderer checks these rules when it
 draws the chart, as for a polar chart. A fit (`auto_fit_layer_union`,
-`auto_fit_x_extent`, the browser's `auto_fit_all`) leaves the axes as they
+`auto_fit_x_extent`, the browser's `autoFitAll`) leaves the axes as they
 are: their range is the triangle, not a data extent.
 
 ## Series
@@ -165,7 +163,7 @@ export is the 1x layout doubled.
   radius.
 - **`step_selection`** walks the points; the count is the shortest of the
   three columns.
-- **`selection_details()`** reports `x`, `y` and `c`, plus `color_value` or
+- **`selectionDetails()`** reports `x`, `y` and `c`, plus `color_value` or
   `size_value` when mapped.
 - **Decoration drags.**
   - An edge (`Element::Axis`) moves along its outward normal by the drag's
@@ -195,5 +193,5 @@ draws Fe/Ni/Cr alloy compositions coloured by hardness through a colourbar, with
 a dashed tie-line and a filled, outlined phase field with a hole.
 
 ```sh
-cargo test --locked -p figgy-renderer --features serde,cpu-twin --test ternary_render
+cargo test --locked -p figgy-renderer --features serde,test-internals --test ternary_render
 ```

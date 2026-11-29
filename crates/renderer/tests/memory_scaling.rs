@@ -31,7 +31,7 @@
 mod test_gpu;
 use test_gpu::shared_device;
 
-use renderer::{Column, GpuResourceKind, GrowthPolicy, Renderer, RendererDevice};
+use renderer::{GpuResourceKind, GrowthPolicy, Renderer, RendererDevice};
 
 /// Resident set size in bytes, for information only.
 fn rss_bytes() -> Option<u64> {
@@ -154,7 +154,7 @@ fn sample_f32(values: usize, grow_from_small_pool: bool) -> Option<Sample> {
     let input_bytes = (values as u64) * 4;
     let stored_bytes = (values as u64) * COLUMN_VALUE_BYTES;
     let data: Vec<f32> = (0..values).map(|i| i as f32).collect();
-    let column = Column { data };
+    let column = data;
 
     // "Before": no growth, so the host must size the pool for the data up
     // front — exactly how a 0.9 host works. "After": a small pool that grows.
@@ -313,9 +313,7 @@ fn f64_input_costs_one_stored_byte_per_input_byte() {
             return;
         };
         renderer.end_gpu_frame();
-        let column = Column {
-            data: (0..values).map(|i| i as f64).collect(),
-        };
+        let column = (0..values).map(|i| i as f64).collect::<Vec<f64>>();
         let rss_before = rss_bytes().unwrap_or(0) as i64;
         renderer.add_column("scale", &column).unwrap();
         renderer.end_gpu_frame();
@@ -366,7 +364,7 @@ fn upload_peak_stays_within_settled_plus_one_staging_buffer() {
 fn releasing_the_data_returns_the_pool_to_empty() {
     let values = (SMALL_INPUT_BYTES / 4) as usize;
     let data: Vec<f32> = (0..values).map(|i| i as f32).collect();
-    let column = Column { data };
+    let column = data;
     let stored = (values as u64) * COLUMN_VALUE_BYTES;
     let Some(mut renderer) = renderer_with_pool(stored + 64 * 1024) else {
         eprintln!("no GPU adapter; skipping release measurement");

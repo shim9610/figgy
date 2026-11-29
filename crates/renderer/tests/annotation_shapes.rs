@@ -18,9 +18,6 @@ mod svg_parts;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{BLUE, GREEN, RED, is_blue_rgba as is_blue, is_red_rgba as is_red, save};
-use test_gpu::shared_device;
-
-use renderer::data::Column;
 use renderer::layout::{ChartArea, Rect, RectF};
 use renderer::resize::ResizeHandle;
 use renderer::{
@@ -28,6 +25,7 @@ use renderer::{
     DataLineStyleConfig, DataRenderType, DrawnPart, LayerRef, RasterImage, RenderWarning, Renderer,
     RendererDevice, SeriesConfig, ShapeStyle, layout::NudgeResult,
 };
+use test_gpu::shared_device;
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
@@ -40,20 +38,8 @@ fn renderer() -> Renderer {
         4 * 1024 * 1024,
     )
     .expect("renderer init");
-    r.add_column(
-        "x",
-        &Column {
-            data: vec![0.0, 10.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "y",
-        &Column {
-            data: vec![5.0, 5.0],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0, 10.0]).unwrap();
+    r.add_column("y", &vec![5.0, 5.0]).unwrap();
     r
 }
 
@@ -68,11 +54,11 @@ fn line() -> SeriesConfig {
         y_column: "y".into(),
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: None,
-            line: Some(DataLineStyleConfig {
-                line_color: Color::BLACK,
-                line_width: 4.0,
-                ..Default::default()
-            }),
+            line: Some(
+                DataLineStyleConfig::new()
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(4.0),
+            ),
             errors: None,
             stem: None,
         }),
@@ -275,7 +261,11 @@ fn a_shape_is_clipped_to_the_plot() {
         (p.x + p.width + 3.0, at(&chart, 1.0, 0.0, 0.3).1)
     )));
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert!(map.find(0).is_some(), "the straddling rectangle is drawn");
@@ -328,7 +318,9 @@ fn shapes_hit_drag_resize_and_move_their_vertices() {
     let r = renderer();
     let chart = chart(shapes());
     let area = chart.config().chart_area.0;
-    let view = r.create_chart_view(&chart, area).unwrap();
+    let view = r
+        .create_chart_view(&chart, area, renderer::ViewOptions::new())
+        .unwrap();
     let map = view.annotation_map();
     let at1 = |rx: f32, ry: f32| {
         let (x, y) = at(&chart, 1.0, rx, ry);
@@ -356,7 +348,9 @@ fn shapes_hit_drag_resize_and_move_their_vertices() {
     );
     let mut moved = chart.config().clone();
     moved.annotations = layer;
-    let view2 = r.create_chart_view(&Chart::new(moved), area).unwrap();
+    let view2 = r
+        .create_chart_view(&Chart::new(moved), area, renderer::ViewOptions::new())
+        .unwrap();
     let after = view2
         .annotation_map()
         .bounds(view2.annotation_map().find(2).unwrap())
@@ -383,7 +377,9 @@ fn shapes_hit_drag_resize_and_move_their_vertices() {
     );
     let mut resized = chart.config().clone();
     resized.annotations = layer;
-    let view3 = r.create_chart_view(&Chart::new(resized), area).unwrap();
+    let view3 = r
+        .create_chart_view(&Chart::new(resized), area, renderer::ViewOptions::new())
+        .unwrap();
     let rect_after = view3
         .annotation_map()
         .bounds(view3.annotation_map().find(0).unwrap())
@@ -482,7 +478,11 @@ fn data_anchored_shapes_are_skipped_on_a_polar_chart() {
     save("shapes-polar", &img);
     assert!(is_green(pixel(&img, at(&chart, 1.0, 0.5, 0.5))));
     let view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     assert_eq!(map.find(0), None);

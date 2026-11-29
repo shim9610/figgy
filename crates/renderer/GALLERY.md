@@ -283,7 +283,7 @@ page. The case outputs of `radial_gallery`, `categorical_gallery`,
 `target/radial-gallery/ceramic.png` → `assets/gallery-donut.png` and
 `target/nist_grotrian_gallery/he-i-1x.png` → `assets/gallery-grotrian.png`; the feature
 examples and `gallery_concepts` already write their final names. The
-radial example draws with `RadialRenderer`. `categorical_gallery`, `boxplot_gallery` and
+radial example draws a radial chart registered on a `Renderer`. `categorical_gallery`, `boxplot_gallery` and
 `radar_gallery` open their documents with `Config::from_categorical`,
 `Config::from_boxplot` and `Config::from_radar` and draw them with the
 Cartesian `Renderer`, value labels included (the documents' `labels`

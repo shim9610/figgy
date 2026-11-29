@@ -19,11 +19,11 @@ const PANEL: Rect = Rect {
 };
 const POINTS: usize = 200;
 
-fn column(data: Vec<f32>) -> crate::Column<f32> {
-    crate::Column { data }
+fn column(data: Vec<f32>) -> Vec<f32> {
+    data
 }
 
-fn wave(phase: f32, scale: f32) -> crate::Column<f32> {
+fn wave(phase: f32, scale: f32) -> Vec<f32> {
     column(
         (0..POINTS)
             .map(|i| scale * (0.5 + 0.4 * (i as f32 * 0.07 + phase).sin()))
@@ -88,16 +88,17 @@ fn series(id: &str, y: &str) -> SeriesConfig {
         unreachable!("the declaration is a line")
     };
     s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(crate::data_config::DataScatterStyleConfig {
-            point_color: Color::new(0.1, 0.3, 0.9, 0.8),
-            point_shape: crate::ScatterShape::Circle,
-            point_size: 6.0,
-            point_style_table: None,
-            point_style_index_column: None,
-            point_style_overrides: None,
-            point_color_map: None,
-            point_size_map: None,
-        }),
+        scatter: Some(
+            crate::data_config::DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.1, 0.3, 0.9, 0.8))
+                .with_point_shape(crate::ScatterShape::Circle)
+                .with_point_size(6.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ),
         line: Some(line),
         errors: None,
         stem: None,
@@ -220,8 +221,13 @@ fn painted_like_direct(r: &Renderer, mut frame: PreparedFrame, samples: u32) -> 
 /// (`None` clears the selection).
 fn refresh(r: &mut Renderer, id: ChartId, view: &mut ChartView, selected: Option<&str>) {
     let config = r.chart_config(id).unwrap().clone();
-    r.refresh_axis_with_selection(view, &Chart::new(config), PANEL, selected)
-        .unwrap();
+    r.refresh_axis(
+        view,
+        &Chart::new(config),
+        PANEL,
+        crate::AxisRefresh::new().with_selected(selected),
+    )
+    .unwrap();
 }
 
 fn edit(r: &mut Renderer, id: ChartId, view: &mut ChartView, apply: impl FnOnce(&mut Config)) {
@@ -253,7 +259,7 @@ fn an_unchanged_repaint_never_draws_the_bodies_again() {
                 .register_chart(base_config(), vec![series("s0", "a")])
                 .unwrap();
             let mut view = r
-                .create_chart_view(&Chart::new(base_config()), PANEL)
+                .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
                 .unwrap();
             let frame = prepare(&mut r, id, &mut view);
             let drawn = r.resident_display_serial(&view);
@@ -286,7 +292,7 @@ fn chrome_annotation_selection_and_pick_edits_never_draw_the_bodies_again() {
         .register_chart(base_config(), vec![series("s0", "a")])
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     let drawn = r.resident_display_serial(&view).unwrap();
@@ -387,7 +393,7 @@ fn data_edits_draw_the_bodies_exactly_once() {
         .register_chart(base_config(), vec![series("s0", "a")])
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     let mut previous = painted_like_direct(&r, frame, 1);
@@ -487,7 +493,11 @@ fn each_layer_keeps_its_own_bodies() {
         )
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     assert_eq!(r.resident_display_count(), 3, "one entry per panel");
@@ -523,7 +533,9 @@ fn each_layer_keeps_its_own_bodies() {
         ),
         (
             "active layer",
-            Edit::Config(|c| c.active_layer = LayerRef::Overlay(1)),
+            Edit::Config(|c| {
+                c.set_active_layer(LayerRef::Overlay(1));
+            }),
             [false, false, false],
         ),
         (
@@ -575,7 +587,7 @@ fn clipped_styled_stale_and_dropped_panels() {
         .register_chart(base_config(), vec![series("s0", "a")])
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
 
     // Clipped by a smaller target: the cached frame paints what the direct
@@ -618,7 +630,7 @@ fn clipped_styled_stale_and_dropped_panels() {
         "the bodies' texture is no longer charged as live"
     );
     let mut other = r
-        .create_chart_view(&Chart::new(base_config()), PANEL)
+        .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
     prepare(&mut r, id, &mut other);
     assert_eq!(r.resident_display_count(), 1);
@@ -629,7 +641,9 @@ fn clipped_styled_stale_and_dropped_panels() {
     let styled = r
         .register_chart(sketch.clone(), vec![series("s9", "a")])
         .unwrap();
-    let mut styled_view = r.create_chart_view(&Chart::new(sketch), PANEL).unwrap();
+    let mut styled_view = r
+        .create_chart_view(&Chart::new(sketch), PANEL, crate::ViewOptions::new())
+        .unwrap();
     let frame = prepare(&mut r, styled, &mut styled_view);
     assert!(
         frame
@@ -681,9 +695,9 @@ impl Scene {
         Self {
             columns: vec![
                 ("x", x),
-                ("a", wave(0.0, 1.0).data),
-                ("b", wave(1.3, 60.0).data),
-                ("z", wave(2.1, 1.0).data),
+                ("a", wave(0.0, 1.0)),
+                ("b", wave(1.3, 60.0)),
+                ("z", wave(2.1, 1.0)),
             ],
             config,
             series: vec![series("s0", "a"), series("s1", "b")],
@@ -698,7 +712,7 @@ impl Scene {
     }
 }
 
-fn column_of(data: &[f32]) -> crate::Column<f32> {
+fn column_of(data: &[f32]) -> Vec<f32> {
     column(data.to_vec())
 }
 
@@ -710,13 +724,17 @@ fn fresh_pixels(scene: &Scene, format: wgpu::TextureFormat, samples: u32) -> Vec
         .register_chart(scene.config.clone(), scene.series.clone())
         .unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(scene.config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(scene.config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
-    r.refresh_axis_with_selection(
+    r.refresh_axis(
         &mut view,
         &Chart::new(scene.config.clone()),
         PANEL,
-        scene.selection,
+        crate::AxisRefresh::new().with_selected(scene.selection),
     )
     .unwrap();
     let frame = prepare(&mut r, id, &mut view);
@@ -809,10 +827,10 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
             ("selection box", [false, false])
         }
         8 => {
-            c.active_layer = match c.active_layer {
+            c.set_active_layer(match c.active_layer() {
                 LayerRef::Base => LayerRef::Overlay(0),
                 _ => LayerRef::Base,
-            };
+            });
             ("active layer", [false, false])
         }
         9 => {
@@ -860,15 +878,15 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
             ("overlay series", [false, true])
         }
         14 => {
-            scene.columns[1].1 = wave(rng.step(0.0, 6.0) as f32, 1.0).data;
+            scene.columns[1].1 = wave(rng.step(0.0, 6.0) as f32, 1.0);
             ("base column", [true, false])
         }
         15 => {
-            scene.columns[2].1 = wave(rng.step(0.0, 6.0) as f32, 60.0).data;
+            scene.columns[2].1 = wave(rng.step(0.0, 6.0) as f32, 60.0);
             ("overlay column", [false, true])
         }
         16 => {
-            scene.columns[3].1 = wave(rng.step(0.0, 6.0) as f32, 1.0).data;
+            scene.columns[3].1 = wave(rng.step(0.0, 6.0) as f32, 1.0);
             ("unread column", [false, false])
         }
         _ => {
@@ -903,7 +921,11 @@ fn random_edit_sequences_match_a_render_from_nothing_bit_for_bit() {
             .register_chart(scene.config.clone(), scene.series.clone())
             .unwrap();
         let mut view = r
-            .create_chart_view(&Chart::new(scene.config.clone()), PANEL)
+            .create_chart_view(
+                &Chart::new(scene.config.clone()),
+                PANEL,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         prepare(&mut r, id, &mut view);
         let serials = |r: &Renderer, view: &ChartView| {
@@ -922,11 +944,11 @@ fn random_edit_sequences_match_a_render_from_nothing_bit_for_bit() {
             }
             r.set_chart_series(id, scene.series.clone()).unwrap();
             r.set_chart_config(id, scene.config.clone()).unwrap();
-            r.refresh_axis_with_selection(
+            r.refresh_axis(
                 &mut view,
                 &Chart::new(scene.config.clone()),
                 PANEL,
-                scene.selection,
+                crate::AxisRefresh::new().with_selected(scene.selection),
             )
             .unwrap();
             let frame = prepare(&mut r, id, &mut view);
@@ -979,13 +1001,18 @@ fn a_registered_display_paints_the_placed_document_at_its_scale() {
         assert_eq!((display_rect, display_scale), (panel_rect, scale));
 
         let chart = Chart::new(placed.clone());
-        let mut view = r.create_chart_view(&chart, panel_rect).unwrap();
+        let mut view = r
+            .create_chart_view(&chart, panel_rect, crate::ViewOptions::new())
+            .unwrap();
         let registered = prepare(&mut r, id, &mut view);
         let registered = try_paint(&r, &registered, 1, surface).unwrap();
 
         let styles: Vec<ChartStyle> = declarations
             .iter()
-            .map(|s| r.create_style_for_series_scaled(s, scale).unwrap())
+            .map(|s| {
+                r.create_style_for_series(s, crate::StyleOptions::new().with_display_scale(scale))
+                    .unwrap()
+            })
             .collect();
         let direct_series: Vec<Series<'_>> = declarations
             .iter()
@@ -996,7 +1023,13 @@ fn a_registered_display_paints_the_placed_document_at_its_scale() {
         // draw passes it to its view, as a host showing a placed document
         // does: the rasters snap at that scale and text is hinted only at
         // 1x (#357).
-        let mut direct_view = r.create_chart_view_at(&chart, panel_rect, scale).unwrap();
+        let mut direct_view = r
+            .create_chart_view(
+                &chart,
+                panel_rect,
+                crate::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
         let direct = r
             .prepare(&mut [ChartDrawItem {
                 view: &mut direct_view,
@@ -1062,7 +1095,9 @@ fn a_registered_draw_skips_a_series_without_a_resident_source() {
         .unwrap();
     r.set_chart_display(id, Some((320, 240))).unwrap();
     let chart = Chart::new(r.chart_config(id).unwrap().clone());
-    let mut view = r.create_chart_view(&chart, PANEL).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, PANEL, crate::ViewOptions::new())
+        .unwrap();
     let frame = prepare(&mut r, id, &mut view);
     assert_eq!(frame.items.len(), 1);
     assert_eq!(

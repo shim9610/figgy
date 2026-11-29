@@ -24,6 +24,7 @@ pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
 );
 /// The full assembly of [`FIELD_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.full;
 
 /// Vertices per field draw. The field is **one** quad for the whole grid, not
@@ -153,7 +154,7 @@ const _: () = assert!(std::mem::size_of::<FieldParamsGpu>() == 80);
 /// Bind group layout for the field's own data (group 2).
 ///
 /// No textures: the colour ramp travels as its control points and the shader
-/// reimplements `model::colormap::sample` over them, so the GPU field and the
+/// reimplements `ColorMap::sample` over them, so the GPU field and the
 /// CPU-drawn colourbar strip agree by construction instead of by resampling a
 /// quantized LUT. The pool is bound whole in both stages — the vertex stage
 /// needs nothing from it, but a single layout for one shader is simpler than two.

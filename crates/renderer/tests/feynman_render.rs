@@ -9,11 +9,9 @@ mod harness;
 mod test_gpu;
 use harness::{export, renderer_rgba as renderer};
 
-use renderer::feynman::{
-    FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexMarker, VertexRole,
-};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Color, DataRenderType, RasterImage, Renderer, SeriesConfig};
+use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexMarker, VertexRole};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
@@ -196,15 +194,23 @@ fn a_provisional_layout_draws_as_its_commit() {
         assert!(near(&provisional, at(&chart, 0.25, 0.5, scale), 1));
         assert!(near(&provisional, at(&chart, 0.75, 0.5, scale), 1));
         let committed = if scale == 1.0 {
-            assert!(r.place_feynman_vertices(id, "d").unwrap());
-            let diagram = r.chart_series(id).unwrap()[0]
+            assert!(
+                r.chart_mut(id)
+                    .unwrap()
+                    .place_feynman_vertices("d")
+                    .unwrap()
+            );
+            let diagram = r.chart(id).unwrap().series()[0]
                 .render_type
                 .feynman()
                 .unwrap()
                 .clone();
             assert!(diagram.vertices.iter().all(|v| v.at.is_some()), "committed");
             assert!(
-                !r.place_feynman_vertices(id, "d").unwrap(),
+                !r.chart_mut(id)
+                    .unwrap()
+                    .place_feynman_vertices("d")
+                    .unwrap(),
                 "nothing left to place"
             );
             r.export_rgba(
@@ -226,7 +232,11 @@ fn a_provisional_layout_draws_as_its_commit() {
             "{scale}x: the commit draws what was drawn"
         );
     }
-    assert!(r.place_feynman_vertices(id, "missing").is_err());
+    assert!(
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.place_feynman_vertices("missing"))
+            .is_err()
+    );
 }
 
 #[test]
@@ -249,7 +259,10 @@ fn an_ssot_edit_of_the_diagram_redraws_it() {
         assert!(near(&before, at(&chart, 0.25, 0.5, scale), 1));
         let mut moved = diagram.clone();
         moved.vertices[2].at = Some([0.25, 0.9]);
-        r.set_chart_series(id, vec![series("d", moved)]).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", moved)])
+            .unwrap();
         let after = r
             .export_rgba(
                 renderer::ExportSource::Registered(id),
@@ -265,7 +278,9 @@ fn an_ssot_edit_of_the_diagram_redraws_it() {
             !near(&after, at(&chart, 0.25, 0.5, scale), 1),
             "{scale}x old place cleared"
         );
-        r.set_chart_series(id, vec![series("d", diagram.clone())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", diagram.clone())])
             .unwrap();
     }
 }
@@ -279,10 +294,10 @@ fn auto_fit_all_fits_the_vertices() {
     let id = r
         .register_chart(chart.config().clone(), vec![series("d", s_channel())])
         .unwrap();
-    let ticket = r.begin_auto_fit_all(id, 0.0).unwrap();
+    let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.0).unwrap();
     let resolved = ticket.resolve_blocking().unwrap();
     r.commit_auto_fit_all(resolved).unwrap();
-    let config = r.chart_config(id).unwrap();
+    let config = r.chart(id).unwrap().config();
     let (x, y) = (&config.bottom_x, &config.left_y);
     assert!(
         x.min <= 0.0 && x.min > -1.0 && x.max >= 1.0 && x.max < 2.0,
@@ -510,23 +525,31 @@ fn pick(
     scale: f32,
     at: (u32, u32),
 ) -> Option<renderer::PickedData> {
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale) as u32,
             height: (HEIGHT as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 4.0 * scale,
-    };
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+        scale,
+        4.0 * scale,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     hit
 }
 
@@ -614,9 +637,9 @@ fn around((x, y): (u32, u32), r: u32) -> (u32, u32, u32, u32) {
 fn every_label() -> FeynmanSeries {
     let mut diagram = labelled();
     diagram.vertices[2].label = Some(renderer::text::RichText::plain("v", Color::BLACK, 16.0, ""));
-    diagram.propagators[2].momentum = Some(renderer::feynman::MomentumArrow {
+    diagram.propagators[2].momentum = Some(renderer::MomentumArrow {
         label: renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""),
-        side: renderer::feynman::MomentumSide::Right,
+        side: renderer::MomentumSide::Right,
         reversed: false,
         label_offset: [0.0; 2],
     });
@@ -633,7 +656,7 @@ fn every_picked_part_is_drawn_in_the_picked_style() {
     // The label blocks in drawing order: the photon's, its momentum's,
     // then v1's, in logical pixels.
     let config = chart.config().clone();
-    let space = renderer::annotation::pixel_space_for_config(&config);
+    let space = renderer::pixel_space_for_config(&config);
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     let mut texts = Vec::new();
     diagram
@@ -828,10 +851,12 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
     // Up a fifth of the plot.
     let dy = -(da.height as f32) * 0.2;
     let moved = r
-        .drag_feynman(id, "d", renderer::FeynmanHit::Vertex(2), 0.0, dy)
+        .chart_mut(id)
+        .unwrap()
+        .drag_feynman("d", renderer::FeynmanHit::Vertex(2), 0.0, dy)
         .unwrap();
     assert_eq!(moved, renderer::layout::NudgeResult::Moved);
-    let diagram = r.chart_series(id).unwrap()[0]
+    let diagram = r.chart(id).unwrap().series()[0]
         .render_type
         .feynman()
         .unwrap()
@@ -866,12 +891,14 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
     }
     // A bend and a label drag.
     assert_eq!(
-        r.drag_feynman(id, "d", renderer::FeynmanHit::Propagator(2), 0.0, -30.0)
+        r.chart_mut(id)
+            .unwrap()
+            .drag_feynman("d", renderer::FeynmanHit::Propagator(2), 0.0, -30.0)
             .unwrap(),
         renderer::layout::NudgeResult::Moved
     );
     assert!(
-        r.chart_series(id).unwrap()[0]
+        r.chart(id).unwrap().series()[0]
             .render_type
             .feynman()
             .unwrap()
@@ -883,16 +910,16 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
     // host edits its series and registers it again. The panel drag
     // refuses it.
     assert!(
-        r.drag_feynman(
-            id,
-            "d",
-            renderer::FeynmanHit::Label(renderer::FeynmanLabelPart::Vertex, 0),
-            3.0,
-            4.0
-        )
-        .is_err()
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.drag_feynman(
+                "d",
+                renderer::FeynmanHit::Label(renderer::FeynmanLabelPart::Vertex, 0),
+                3.0,
+                4.0
+            ))
+            .is_err()
     );
-    let mut list = r.chart_series(id).unwrap().to_vec();
+    let mut list = r.chart(id).unwrap().series().to_vec();
     assert_eq!(
         list[0].render_type.feynman_mut().unwrap().drag_label(
             renderer::FeynmanLabelPart::Vertex,
@@ -902,9 +929,9 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
         ),
         renderer::layout::NudgeResult::Moved
     );
-    r.set_chart_series(id, list).unwrap();
+    r.chart_mut(id).unwrap().set_series(list).unwrap();
     assert_eq!(
-        r.chart_series(id).unwrap()[0]
+        r.chart(id).unwrap().series()[0]
             .render_type
             .feynman()
             .unwrap()
@@ -913,7 +940,13 @@ fn a_vertex_drag_moves_its_lines_and_the_first_drag_commits() {
         [3.0, 4.0]
     );
     assert!(
-        r.drag_feynman(id, "missing", renderer::FeynmanHit::Vertex(0), 1.0, 1.0)
+        r.chart_mut(id)
+            .and_then(|mut chart| chart.drag_feynman(
+                "missing",
+                renderer::FeynmanHit::Vertex(0),
+                1.0,
+                1.0
+            ))
             .is_err()
     );
 }
@@ -942,7 +975,7 @@ fn a_pick_inside_a_break_gap_answers_nothing() {
     };
     let list = [series("d", diagram)];
     for scale in [1.0f32, 2.0] {
-        let space = renderer::annotation::pixel_space_for_config(&chart.config().scaled(scale));
+        let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
         use renderer::AnnotationSpace as _;
         let below = space
             .value_to_px(renderer::AnnotationAxis::Y, 0.5499)
@@ -1015,15 +1048,15 @@ fn vertex_and_momentum_labels_pick_with_their_part() {
     let chart = chart();
     let mut diagram = labelled();
     diagram.vertices[2].label = Some(renderer::text::RichText::plain("v", Color::BLACK, 16.0, ""));
-    diagram.propagators[2].momentum = Some(renderer::feynman::MomentumArrow {
+    diagram.propagators[2].momentum = Some(renderer::MomentumArrow {
         label: renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""),
-        side: renderer::feynman::MomentumSide::Right,
+        side: renderer::MomentumSide::Right,
         reversed: false,
         label_offset: [0.0; 2],
     });
     let list = [series("d", diagram.clone())];
     let config = chart.config();
-    let space = renderer::annotation::pixel_space_for_config(config);
+    let space = renderer::pixel_space_for_config(config);
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     // The emit's text blocks in drawing order: the propagator label (row
     // 2), the momentum label (row 2), then the vertex label (row 0).
@@ -1114,12 +1147,10 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
         .unwrap();
     // Each series is placed in its own panel's space.
     let document = chart.config();
-    let over_space =
-        renderer::annotation::pixel_space_for_config(&document.overlay_panel(0).unwrap());
-    let below_space =
-        renderer::annotation::pixel_space_for_config(&document.subplot_config(0).unwrap());
+    let over_space = renderer::pixel_space_for_config(&document.overlay_panel(0).unwrap());
+    let below_space = renderer::pixel_space_for_config(&document.subplot_config(0).unwrap());
     use renderer::AnnotationSpace as _;
-    let point = |space: &renderer::annotation::PixelSpace, p: [f64; 2]| {
+    let point = |space: &renderer::PixelSpace, p: [f64; 2]| {
         (
             space
                 .value_to_px(renderer::AnnotationAxis::X, p[0])
@@ -1152,13 +1183,16 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
     // 20 px of the subplot's y axis.
     let plot = below_space.plot_rect();
     assert_eq!(
-        r.drag_feynman(id, "below", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
+        r.chart_mut(id)
+            .unwrap()
+            .drag_feynman("below", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
             .unwrap(),
         renderer::layout::NudgeResult::Moved
     );
     let moved = r
-        .chart_series(id)
+        .chart(id)
         .unwrap()
+        .series()
         .iter()
         .find(|s| s.series_id == "below")
         .and_then(|s| s.render_type.feynman())
@@ -1170,11 +1204,14 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
     assert!((moved[1] - want).abs() < 1e-3, "{moved:?} want {want}");
     // In the overlay, 20 px is 20 px of its 0..2 axis.
     let plot = over_space.plot_rect();
-    r.drag_feynman(id, "over", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
+    r.chart_mut(id)
+        .unwrap()
+        .drag_feynman("over", renderer::FeynmanHit::Vertex(0), 0.0, -20.0)
         .unwrap();
     let moved = r
-        .chart_series(id)
+        .chart(id)
         .unwrap()
+        .series()
         .iter()
         .find(|s| s.series_id == "over")
         .and_then(|s| s.render_type.feynman())
@@ -1247,7 +1284,7 @@ fn a_bent_scalar_is_one_dashed_curve_in_every_output() {
         // The arc as the emit draws it, in export pixels: a move, then
         // cubics of (control, control, end) each.
         let config = chart.config().scaled(scale);
-        let space = renderer::annotation::pixel_space_for_config(&config);
+        let space = renderer::pixel_space_for_config(&config);
         let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
         let mut arc = Vec::new();
         bent_scalar()
@@ -1386,11 +1423,13 @@ fn a_leg_end_picks_through_the_renderer_and_drags() {
         .unwrap();
     let height = chart.config().data_area().unwrap().0.height as f64;
     assert_eq!(
-        r.drag_feynman(id, "d", renderer::FeynmanHit::Vertex(4), 0.0, -10.0)
+        r.chart_mut(id)
+            .unwrap()
+            .drag_feynman("d", renderer::FeynmanHit::Vertex(4), 0.0, -10.0)
             .unwrap(),
         renderer::layout::NudgeResult::Moved
     );
-    let moved = r.chart_series(id).unwrap()[0]
+    let moved = r.chart(id).unwrap().series()[0]
         .render_type
         .feynman()
         .unwrap()
@@ -1471,7 +1510,7 @@ fn a_diagram_zoomed_a_million_times_draws_and_picks_at_1x_and_2x() {
 /// pixels.
 fn label_rects(chart: &Chart, diagram: &FeynmanSeries) -> Vec<renderer::layout::RectF> {
     let config = chart.config();
-    let space = renderer::annotation::pixel_space_for_config(config);
+    let space = renderer::pixel_space_for_config(config);
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     let mut texts = Vec::new();
     diagram
@@ -1580,14 +1619,18 @@ fn labels_draw_pick_drag_and_export_at_the_label_scale() {
             .unwrap()
         };
         // Drawn at its scale, and redrawn when the SSOT's scale changes.
-        r.set_chart_series(id, vec![series("d", small.clone())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", small.clone())])
             .unwrap();
         assert!(ink_in(&registered(&mut r), one, scale), "{scale}x small");
         assert!(
             !ink_in(&registered(&mut r), beyond, scale),
             "{scale}x small"
         );
-        r.set_chart_series(id, vec![series("d", large.clone())])
+        r.chart_mut(id)
+            .unwrap()
+            .set_series(vec![series("d", large.clone())])
             .unwrap();
         assert!(ink_in(&registered(&mut r), beyond, scale), "{scale}x large");
         // Hover and click pick the scaled block.
@@ -1625,7 +1668,7 @@ fn labels_draw_pick_drag_and_export_at_the_label_scale() {
             edge(scale)
         ));
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     // A label drag moves the scaled block by the drag, logical pixels.
     let mut dragged = large.clone();
     dragged.drag_label(renderer::FeynmanLabelPart::Propagator, 2, 10.0, 5.0);
@@ -1903,26 +1946,34 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
     // The label picks at its drawn centre and drags from there.
     let rect = rects[2];
     let list = [series("qed", diagram.clone())];
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), list.to_vec())
         .unwrap();
     for scale in [1.0f32, 2.0] {
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [
+        let request = renderer::GpuPickRequest::new(
+            [
                 (rect.x + rect.width / 2.0) * scale,
                 (rect.y + rect.height / 2.0) * scale,
             ],
-            display_panel_px: Rect {
+            Rect {
                 x: 0,
                 y: 0,
                 width: (1000.0 * scale) as u32,
                 height: (800.0 * scale) as u32,
             },
-            display_scale: scale,
-            max_distance_px: 4.0 * scale,
-        };
-        let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+            scale,
+            4.0 * scale,
+        );
+        let hit = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         assert!(
             matches!(
                 hit,
@@ -1935,9 +1986,165 @@ fn external_labels_keep_a_gap_from_their_legs_at_1x_and_2x() {
             "{scale}x: {hit:?}"
         );
     }
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     let mut dragged = diagram.clone();
     dragged.drag_label(renderer::FeynmanLabelPart::Vertex, 4, 10.0, -6.0);
     let moved = label_rects(&chart, &dragged)[2];
     assert!((moved.x - rect.x - 10.0).abs() < 1e-3 && (moved.y - rect.y + 6.0).abs() < 1e-3);
+}
+
+/// #517: the electron–muon scattering fixture of the issue on a 1080 × 720
+/// chart with its title and a fitted layout: the automatic layout
+/// committed, then `e_out` moved to (1.15, 0.68), so the diagram's vertices
+/// span x 0..1.15 and its incoming labels sit left of x 0.
+fn electron_muon() -> (Chart, FeynmanSeries) {
+    use renderer::text::RichText;
+    let mut chart = chart();
+    chart.set_area(0, 0, 1080, 720);
+    chart.config_mut().chart_title.visible = true;
+    chart.config_mut().chart_title.text =
+        RichText::plain("Electron–muon scattering", Color::BLACK, 16.0, "");
+    chart.fit_layout();
+    let label = |text: &str| Some(RichText::plain(text, Color::BLACK, 12.0, ""));
+    let labelled = |id: &str, role, text: &str| FeynmanVertex {
+        label: label(text),
+        ..FeynmanVertex::new(id, role)
+    };
+    let mut diagram = FeynmanSeries {
+        vertices: vec![
+            labelled("e_in", VertexRole::Incoming, "e⁻  p₁"),
+            labelled("mu_in", VertexRole::Incoming, "μ⁻  p₂"),
+            FeynmanVertex::new("e", VertexRole::Internal),
+            FeynmanVertex::new("mu", VertexRole::Internal),
+            labelled("e_out", VertexRole::Outgoing, "e⁻  p₃"),
+            labelled("mu_out", VertexRole::Outgoing, "μ⁻  p₄"),
+        ],
+        propagators: vec![
+            Propagator::new("electron_in", "e_in", "e", ParticleLine::Fermion),
+            Propagator::new("muon_in", "mu_in", "mu", ParticleLine::Fermion),
+            Propagator::new("exchange", "e", "mu", ParticleLine::Photon),
+            Propagator::new("electron_out", "e", "e_out", ParticleLine::Fermion),
+            Propagator::new("muon_out", "mu", "mu_out", ParticleLine::Fermion),
+        ],
+        ..FeynmanSeries::default()
+    };
+    diagram.place_vertices().unwrap();
+    diagram.vertices[4].at = Some([1.15, 0.68]);
+    (chart, diagram)
+}
+
+/// The data area of `chart`, logical pixels.
+fn plot_rect(chart: &Chart) -> renderer::layout::RectF {
+    renderer::pixel_space_for_config(chart.config()).plot
+}
+
+/// Whether `inner` lies inside `outer`.
+fn rect_inside(inner: renderer::layout::RectF, outer: renderer::layout::RectF) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
+}
+
+/// Whether two exports have the same pixels in the column `x` (export
+/// pixels) between the rows `y0..y1`.
+fn same_column(a: &RasterImage, b: &RasterImage, x: u32, y0: u32, y1: u32) -> bool {
+    (y0..y1.min(a.height)).all(|y| {
+        let i = ((y * a.width + x) * 4) as usize;
+        a.rgba[i..i + 4] == b.rgba[i..i + 4]
+    })
+}
+
+/// #517: after a fit, every label of the issue's diagram is inside the
+/// plot, through both fit paths, and an export at 1x and 2x draws them
+/// whole: each label's ink is in its block, and the plot's left and right
+/// edge columns, where a clipped label would be cut, are the unlabelled
+/// diagram's.
+#[test]
+fn an_automatic_fit_keeps_external_labels_inside_the_plot() {
+    let (chart, diagram) = electron_muon();
+    let list = [series("scattering", diagram.clone())];
+    let mut unlabelled = diagram.clone();
+    for vertex in &mut unlabelled.vertices {
+        vertex.label = None;
+    }
+    let bare = [series("scattering", unlabelled)];
+    // The vertex extent alone, padded, leaves the incoming labels outside
+    // the plot: the issue's clipping.
+    let mut vertices_only = Chart::new(chart.config().clone());
+    vertices_only.auto_fit_layer_extent(
+        renderer::LayerRef::Base,
+        &renderer::FitExtent {
+            min: 0.0,
+            max: 1.15,
+            min_positive: Some(1.15),
+        },
+        &renderer::FitExtent::EMPTY,
+        renderer::FIT_RANGES_PADDING,
+    );
+    let before = label_rects(&vertices_only, &diagram);
+    assert!(
+        before
+            .iter()
+            .any(|rect| !rect_inside(*rect, plot_rect(&vertices_only))),
+        "the fixture reproduces the issue: {before:?}"
+    );
+
+    let mut r = renderer();
+    let mut fitted = Chart::new(chart.config().clone());
+    fitted.set_x_range(-10.0, 10.0);
+    let mut specs = list.clone();
+    r.fit_ranges(&mut fitted, &mut specs).unwrap();
+    let id = r
+        .register_chart(chart.config().clone(), list.to_vec())
+        .unwrap();
+    let ticket = r.chart(id).unwrap().begin_auto_fit_all(0.05).unwrap();
+    let resolved = ticket.resolve_blocking().unwrap();
+    r.commit_auto_fit_all(resolved).unwrap();
+    let committed = Chart::new(r.chart(id).unwrap().config().clone());
+    r.chart_mut(id).unwrap().remove().unwrap();
+
+    for (path, fitted) in [("fit_ranges", &fitted), ("auto_fit_all", &committed)] {
+        let plot = plot_rect(fitted);
+        let x = &fitted.config().bottom_x;
+        // The vertices stay in, with at least the padding of their fit.
+        assert!(x.min < 0.0 && x.max > 1.15, "{path}: {:?}", (x.min, x.max));
+        let rects = label_rects(fitted, &diagram);
+        assert_eq!(rects.len(), 4, "{path}");
+        // The incoming labels (rows 0 and 1) and the outgoing ones.
+        for (k, rect) in rects.iter().enumerate() {
+            assert!(
+                rect_inside(*rect, plot),
+                "{path}: label {k} {rect:?} outside the plot {plot:?}"
+            );
+        }
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, fitted, &list, scale);
+            for (k, rect) in rects.iter().enumerate() {
+                assert!(ink_in(&img, *rect, scale), "{path} {scale}x: label {k}");
+            }
+            let (y0, y1) = (
+                (plot.y * scale) as u32,
+                ((plot.y + plot.height) * scale) as u32,
+            );
+            let left = (plot.x * scale).ceil() as u32;
+            let right = ((plot.x + plot.width) * scale).floor() as u32 - 1;
+            let plain = export(&mut r, fitted, &bare, scale);
+            assert!(
+                [left, right]
+                    .into_iter()
+                    .all(|x| same_column(&img, &plain, x, y0, y1)),
+                "{path} {scale}x: a label reaches the plot's edge"
+            );
+        }
+    }
+    // A second fit keeps the fitted range.
+    let mut again = Chart::new(fitted.config().clone());
+    r.fit_ranges(&mut again, &mut specs).unwrap();
+    let (a, b) = (&again.config().bottom_x, &fitted.config().bottom_x);
+    assert!(
+        (a.min - b.min).abs() < 1e-9 && (a.max - b.max).abs() < 1e-9,
+        "{:?}",
+        ((a.min, a.max), (b.min, b.max))
+    );
 }

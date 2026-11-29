@@ -46,17 +46,25 @@ impl PrewarmMeshStage {
     ];
 }
 
-pub(super) fn prewarm_extent_failure(error: crate::gpu_extent::GpuExtentError) -> FiggyError {
+pub(super) fn prewarm_extent_failure(error: FiggyError) -> FiggyError {
+    let reason = match error {
+        FiggyError::GpuExtent(error) => error.to_string(),
+        other => other.to_string(),
+    };
     FiggyError::GpuResourceAllocationFailed {
         resource: "fit extent compute pipelines",
-        reason: error.to_string(),
+        reason,
     }
 }
 
-pub(super) fn prewarm_picking_failure(error: crate::gpu_pick::GpuPickError) -> FiggyError {
+pub(super) fn prewarm_picking_failure(error: FiggyError) -> FiggyError {
+    let reason = match error {
+        FiggyError::GpuPick(error) => error.to_string(),
+        other => other.to_string(),
+    };
     FiggyError::GpuResourceAllocationFailed {
         resource: "point picking compute pipelines",
-        reason: error.to_string(),
+        reason,
     }
 }
 
@@ -68,16 +76,16 @@ impl Renderer {
     /// streaming pipelines are outside this scope. Chart-specific data, views,
     /// styles, atlases and result buffers can still require allocation afterwards.
     ///
-    /// The observer receives a started/finished pair around each independently
-    /// scheduled stage. On wasm every finished stage yields to the browser so
+    /// The observer in `options` receives a started/finished pair around
+    /// each independently scheduled stage. On wasm every finished stage yields to the browser so
     /// host UI and file parsing remain live while the renderer is preparing.
     /// Repeated calls reuse installed caches while their target generation remains
     /// valid. A target-format or sample-count change can require new pipelines.
     /// This does not guarantee zero driver compilation cost on the first draw.
-    pub async fn prewarm_all_observed(
-        &mut self,
-        observer: &mut dyn FnMut(InitEvent),
-    ) -> Result<()> {
+    /// Native hosts without an executor call `prewarm_all_blocking`.
+    pub async fn prewarm_all(&mut self, mut options: PrewarmOptions<'_>) -> Result<()> {
+        let mut noop = |_| {};
+        let observer = options.observer_or(&mut noop);
         let result = self.prewarm_all_observed_unreported(observer).await;
         self.reported(result)
     }
@@ -174,31 +182,25 @@ impl Renderer {
             ));
         }
         started(observer, "renderer.prewarm", "point picking compute");
-        self.enable_gpu_picking_observed_async(observer)
-            .await
+        let result = self
+            .enable_gpu_picking_observed_async_unreported(observer)
+            .await;
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
             .map_err(prewarm_picking_failure)?;
         finished(observer, "renderer.prewarm", "point picking compute");
         crate::init::yield_init_frame().await;
         Ok(())
     }
 
-    /// [`Self::prewarm_all_observed`], creating every pipeline on this thread
+    /// [`Self::prewarm_all`], creating every pipeline on this thread
     /// without waiting: on native nothing in a prewarm waits but the
     /// browser's yields, which this one has none of.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn prewarm_all_observed_blocking(
-        &mut self,
-        observer: &mut dyn FnMut(InitEvent),
-    ) -> Result<()> {
+    pub fn prewarm_all_blocking(&mut self, mut options: PrewarmOptions<'_>) -> Result<()> {
+        let mut noop = |_| {};
+        let observer = options.observer_or(&mut noop);
         let result = self.prewarm_all_observed_blocking_unreported(observer);
         self.reported(result)
-    }
-
-    /// [`Self::prewarm_all`], without waiting.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn prewarm_all_blocking(&mut self) -> Result<()> {
-        let mut noop = |_| {};
-        self.prewarm_all_observed_blocking(&mut noop)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -351,17 +353,5 @@ impl Renderer {
                 finished(observer, "renderer.prewarm", "ternary region");
             }
         }
-    }
-
-    /// Prepare the resident Cartesian groups described by [`Self::prewarm_all_observed`]
-    /// without progress callbacks.
-    pub async fn prewarm_all(&mut self) -> Result<()> {
-        let result = self.prewarm_all_unreported().await;
-        self.reported(result)
-    }
-
-    pub(super) async fn prewarm_all_unreported(&mut self) -> Result<()> {
-        let mut noop = |_| {};
-        self.prewarm_all_observed(&mut noop).await
     }
 }

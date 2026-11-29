@@ -1002,14 +1002,15 @@ mod tests {
                 z_column: None,
                 render_type: DataRenderType::Xy(crate::data_config::XySeries {
                     scatter: None,
-                    line: Some(crate::data_config::DataLineStyleConfig {
-                        line_color: crate::Color::BLACK,
-                        line_width: 2.0,
-                        line_style: LineStylePreset::Solid,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: crate::data_config::LineInterpolation::Linear,
-                    }),
+                    line: Some(
+                        crate::data_config::DataLineStyleConfig::new()
+                            .with_line_color(crate::Color::BLACK)
+                            .with_line_width(2.0)
+                            .with_line_style(LineStylePreset::Solid)
+                            .with_fill(None)
+                            .with_fill_color(None)
+                            .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                    ),
                     errors: None,
                     stem: None,
                 }),

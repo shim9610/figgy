@@ -52,7 +52,8 @@ fn unhook() {
 
 /// Horizontal bars over a numeric position axis.
 fn config(chart: &FiggyChart) -> serde_json::Value {
-    let mut config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bar_groups"] = serde_json::to_value(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction: CategoryBarDirection::Horizontal,
@@ -78,7 +79,7 @@ fn show(chart: &mut FiggyChart, with_links: bool) {
     ] {
         chart.register_column_f64(id, &data).unwrap();
     }
-    chart.set_config(&config(chart).to_string()).unwrap();
+    chart.set_config_json(&config(chart).to_string()).unwrap();
     let bars = SeriesConfig::range_bars("bars", "pos", "start", "end")
         .color(Color::from_rgb8(0, 255, 0))
         .style_range_bars(|bars| {
@@ -99,12 +100,13 @@ fn show(chart: &mut FiggyChart, with_links: bool) {
         vec![bars]
     };
     chart
-        .set_series(&serde_json::to_string(&series).unwrap())
+        .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
 }
 
 fn ranges(chart: &FiggyChart) -> [f64; 4] {
-    let config: serde_json::Value = serde_json::from_str(&chart.get_config().unwrap()).unwrap();
+    let config: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     [
         config["bottom_x"]["min"].as_f64().unwrap(),
         config["bottom_x"]["max"].as_f64().unwrap(),

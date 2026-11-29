@@ -734,7 +734,7 @@ fn an_auto_laid_out_document_round_trips_through_json() {
     }
 }
 
-// Applied through `set_chart_config`, the result invalidates the chart's
+// Applied through `ChartMut::set_config`, the result invalidates the chart's
 // raster like any config edit, the exported pixels change, the hit map of
 // the stored document names the moved title, and applying it again is an
 // identical config that invalidates nothing.
@@ -753,12 +753,15 @@ fn set_chart_config_applies_an_auto_laid_out_document_as_any_edit() {
         )
         .block_on()
         .expect("export");
-    let stamp = r.chart_render_stamp(id).expect("stamp");
+    let stamp = r.chart(id).expect("stamp").render_stamp();
 
     let out = laid_out(&scene.config);
-    r.set_chart_config(id, out.clone()).expect("apply");
-    assert_eq!(r.chart_config(id).unwrap(), &out);
-    let applied = r.chart_render_stamp(id).expect("stamp");
+    r.chart_mut(id)
+        .expect("apply")
+        .set_config(out.clone())
+        .expect("apply");
+    assert_eq!(r.chart(id).unwrap().config(), &out);
+    let applied = r.chart(id).expect("stamp").render_stamp();
     assert_ne!(applied, stamp, "the edit invalidates the chart");
     let after = r
         .export_png(
@@ -769,14 +772,17 @@ fn set_chart_config_applies_an_auto_laid_out_document_as_any_edit() {
         .expect("export");
     assert_ne!(after, before);
 
-    r.set_chart_config(id, laid_out(&out)).expect("apply again");
+    r.chart_mut(id)
+        .expect("apply again")
+        .set_config(laid_out(&out))
+        .expect("apply again");
     assert_eq!(
-        r.chart_render_stamp(id).unwrap(),
+        r.chart(id).unwrap().render_stamp(),
         applied,
         "idempotent: no change"
     );
 
-    let stored = r.chart_config(id).unwrap().clone();
+    let stored = r.chart(id).unwrap().config().clone();
     let map = HitMap::for_active_layer(&stored);
     let title = rects(&stored, Element::AxisTitle(Side::Left))[0];
     let (x, y) = title.center();
@@ -1045,7 +1051,7 @@ fn a_scaled_subplots_decorations_are_hit_and_dragged_where_they_are_drawn() {
     // A registered chart follows a resized cell: the edit invalidates it
     // and the stored sizes are drawn at the new factor.
     let id = r.register_chart(doc.clone(), Vec::new()).expect("register");
-    let stamp = r.chart_render_stamp(id).expect("stamp");
+    let stamp = r.chart(id).expect("stamp").render_stamp();
     let mut resized = doc.clone();
     resized
         .set_subplot_area(
@@ -1058,9 +1064,12 @@ fn a_scaled_subplots_decorations_are_hit_and_dragged_where_they_are_drawn() {
             }),
         )
         .expect("a larger cell");
-    r.set_chart_config(id, resized.clone()).expect("apply");
-    assert_ne!(r.chart_render_stamp(id).expect("stamp"), stamp);
-    let stored = r.chart_config(id).unwrap();
+    r.chart_mut(id)
+        .expect("apply")
+        .set_config(resized.clone())
+        .expect("apply");
+    assert_ne!(r.chart(id).expect("stamp").render_stamp(), stamp);
+    let stored = r.chart(id).unwrap().config();
     assert!((stored.subplot_text_factor(0) - 0.75f32.cbrt()).abs() < 1e-6);
     assert_eq!(
         stored.subplots[0].config.chart_title.text,

@@ -2,13 +2,12 @@
 //! order around the data and the chrome, and cache parity with fresh renders.
 use super::super::*;
 use super::{declaration, read_draw_target};
-use crate::annotation::{
-    Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationKind, AnnotationSpace, BoxStyle,
-};
+use crate::annotation::AnnotationSpace;
 use crate::config::LegendCorner;
 use crate::layout::{ChartArea, NudgeResult, RectF};
 use crate::test_gpu::BlockOn as _;
 use crate::text::RichText;
+use crate::{Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationKind, BoxStyle};
 use crate::{AnnotationSkip, LayerRef, RenderWarning, SelectionGeometry};
 
 const PANEL: Rect = Rect {
@@ -94,20 +93,8 @@ fn fixture(config: &Config) -> (Renderer, ChartId) {
     )
     .unwrap();
     // A flat line at y = 0.5 so a span's tint can be told from the data.
-    r.add_column(
-        "x",
-        &crate::Column {
-            data: vec![0.0f32, 2.0],
-        },
-    )
-    .unwrap();
-    r.add_column(
-        "a",
-        &crate::Column {
-            data: vec![0.5f32, 0.5],
-        },
-    )
-    .unwrap();
+    r.add_column("x", &vec![0.0f32, 2.0]).unwrap();
+    r.add_column("a", &vec![0.5f32, 0.5]).unwrap();
     let mut series = declaration("s", "x", "a");
     if let DataRenderType::Xy(crate::data_config::XySeries {
         scatter: None,
@@ -167,7 +154,11 @@ fn paint(r: &mut Renderer, id: ChartId, view: &mut ChartView) -> Vec<u8> {
 fn fresh(config: &Config) -> Vec<u8> {
     let (mut r, id) = fixture(config);
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     paint(&mut r, id, &mut view)
 }
@@ -198,7 +189,11 @@ fn annotation_edits_refresh_only_their_layer_and_match_fresh_renders() {
     let config = annotated_config();
     let (mut r, id) = fixture(&config);
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert!(view.render_warnings().is_empty());
     assert_eq!(view.annotation_map().entries().count(), 4);
@@ -231,8 +226,13 @@ fn annotation_edits_refresh_only_their_layer_and_match_fresh_renders() {
     assert!(after.needs_draw_since(Some(&before)));
     assert!(!after.needs_raster_since(Some(&before)));
     assert!(after.needs_annotation_raster_since(Some(&before)));
-    r.refresh_annotations(&mut view, &Chart::new(edited.clone()), PANEL, None)
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(edited.clone()),
+        PANEL,
+        crate::AnnotationRefresh::new().with_selected(None),
+    )
+    .unwrap();
     assert_eq!(
         view.layer_stamps(),
         ChartViewLayerStamps {
@@ -285,8 +285,13 @@ fn annotation_edits_refresh_only_their_layer_and_match_fresh_renders() {
     let after = r.chart_render_stamp(id).unwrap();
     assert!(after.needs_raster_since(Some(&before)));
     assert!(!after.needs_annotation_raster_since(Some(&before)));
-    r.refresh_axis(&mut view, &Chart::new(chrome.clone()), PANEL)
-        .unwrap();
+    r.refresh_axis(
+        &mut view,
+        &Chart::new(chrome.clone()),
+        PANEL,
+        crate::AxisRefresh::new(),
+    )
+    .unwrap();
     assert_eq!(
         view.layer_stamps(),
         ChartViewLayerStamps {
@@ -315,7 +320,11 @@ fn spans_sit_below_the_data_and_text_boxes_above_the_legend() {
     let config = annotated_config();
     let (mut r, id) = fixture(&config);
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let with = paint(&mut r, id, &mut view);
     let without = fresh(&plain);
@@ -379,7 +388,11 @@ fn view_map_drags_write_anchors_that_round_trip() {
     let mut config = annotated_config();
     let (mut r, id) = fixture(&config);
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let map = view.annotation_map();
     let space = *map.space();
@@ -426,8 +439,13 @@ fn view_map_drags_write_anchors_that_round_trip() {
         _ => unreachable!(),
     }
     r.set_chart_config(id, config.clone()).unwrap();
-    r.refresh_annotations(&mut view, &Chart::new(config.clone()), PANEL, Some(2))
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(config.clone()),
+        PANEL,
+        crate::AnnotationRefresh::new().with_selected(Some(2)),
+    )
+    .unwrap();
     let after = view
         .annotation_map()
         .bounds(view.annotation_map().find(2).unwrap())
@@ -436,8 +454,13 @@ fn view_map_drags_write_anchors_that_round_trip() {
     assert_eq!(view.annotation_selected(), Some(2));
     // The selection box lives on the overlay: pixels change, no other layer.
     let selected = paint(&mut r, id, &mut view);
-    r.refresh_annotations(&mut view, &Chart::new(config.clone()), PANEL, None)
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(config.clone()),
+        PANEL,
+        crate::AnnotationRefresh::new().with_selected(None),
+    )
+    .unwrap();
     assert_ne!(selected, paint(&mut r, id, &mut view));
     assert_eq!(view.layer_stamps().decoration, 1);
     // JSON keeps the dragged anchors to the parser's precision (serde_json
@@ -501,7 +524,11 @@ fn export_scales_annotations_and_reports_unplaceable_items() {
         }));
     let (mut r, id) = fixture(&config);
     let view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert_eq!(
         view.render_warnings(),
@@ -543,7 +570,11 @@ fn export_scales_annotations_and_reports_unplaceable_items() {
     // Hit bounds measured through a scaled config are the 1x bounds doubled.
     let scaled = config.scaled(2.0);
     let scaled_view = r
-        .create_chart_view(&Chart::new(scaled.clone()), scaled.chart_area.0)
+        .create_chart_view(
+            &Chart::new(scaled.clone()),
+            scaled.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     for index in 0..4 {
         let a = view
@@ -606,10 +637,19 @@ fn routed_name(map: &crate::HitMap, hit: Option<crate::LayerHit>) -> Option<Stri
 fn fresh_selected(config: &Config, selected: Option<usize>) -> Vec<u8> {
     let (mut r, id) = fixture(config);
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), PANEL)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
-    r.refresh_annotations(&mut view, &Chart::new(config.clone()), PANEL, selected)
-        .unwrap();
+    r.refresh_annotations(
+        &mut view,
+        &Chart::new(config.clone()),
+        PANEL,
+        crate::AnnotationRefresh::new().with_selected(selected),
+    )
+    .unwrap();
     paint(&mut r, id, &mut view)
 }
 
@@ -628,7 +668,11 @@ fn active_layer_routes_pointer_hits_to_annotations_and_lets_others_pass() {
         let layered = !document.overlays.is_empty();
         let (r, _) = fixture(&document);
         let base_view = r
-            .create_chart_view(&Chart::new(document.clone()), PANEL)
+            .create_chart_view(
+                &Chart::new(document.clone()),
+                PANEL,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let items: Vec<(usize, RectF)> = base_view
             .annotation_map()
@@ -654,7 +698,11 @@ fn active_layer_routes_pointer_hits_to_annotations_and_lets_others_pass() {
         for scale in [1.0f32, 2.0] {
             let mut config = document.scaled(scale);
             let view = r
-                .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+                .create_chart_view(
+                    &Chart::new(config.clone()),
+                    config.chart_area.0,
+                    crate::ViewOptions::new(),
+                )
                 .unwrap();
             let at = |p: [f32; 2]| [p[0] * scale, p[1] * scale];
             for layer in &layers {
@@ -752,7 +800,11 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
     for config in routed_documents() {
         let (mut r, id) = fixture(&config);
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), PANEL)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                PANEL,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         let first = paint(&mut r, id, &mut view);
         assert_eq!(first, fresh(&config));
@@ -790,8 +842,13 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
         else {
             panic!("the text box did not answer");
         };
-        r.refresh_annotations(&mut view, &Chart::new(active.clone()), PANEL, Some(2))
-            .unwrap();
+        r.refresh_annotations(
+            &mut view,
+            &Chart::new(active.clone()),
+            PANEL,
+            crate::AnnotationRefresh::new().with_selected(Some(2)),
+        )
+        .unwrap();
         chrome_unchanged(&view);
         assert_eq!(view.layer_stamps().annotations, stamps.annotations + 1);
         let selected = paint(&mut r, id, &mut view);
@@ -848,8 +905,13 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
         let after = r.chart_render_stamp(id).unwrap();
         assert!(!after.needs_raster_since(Some(&before)));
         assert!(after.needs_annotation_raster_since(Some(&before)));
-        r.refresh_annotations(&mut view, &Chart::new(edited.clone()), PANEL, Some(2))
-            .unwrap();
+        r.refresh_annotations(
+            &mut view,
+            &Chart::new(edited.clone()),
+            PANEL,
+            crate::AnnotationRefresh::new().with_selected(Some(2)),
+        )
+        .unwrap();
         chrome_unchanged(&view);
         assert_eq!(
             paint(&mut r, id, &mut view),
@@ -860,7 +922,7 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
             let json = serde_json::to_string(&edited).unwrap();
             assert!(json.contains(r#""active_layer":"Annotations""#), "{json}");
             let restored: Config = serde_json::from_str(&json).unwrap();
-            assert_eq!(restored.active_layer, LayerRef::Annotations);
+            assert_eq!(restored.active_layer(), LayerRef::Annotations);
             for (a, b) in restored
                 .annotations
                 .items
@@ -889,8 +951,13 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
         assert!(!after.needs_raster_since(Some(&before)));
         assert!(!after.needs_annotation_raster_since(Some(&before)));
         let last = r.chart_config(id).unwrap().clone();
-        r.refresh_annotations(&mut view, &Chart::new(last.clone()), PANEL, None)
-            .unwrap();
+        r.refresh_annotations(
+            &mut view,
+            &Chart::new(last.clone()),
+            PANEL,
+            crate::AnnotationRefresh::new().with_selected(None),
+        )
+        .unwrap();
         chrome_unchanged(&view);
         assert_eq!(paint(&mut r, id, &mut view), fresh(&last));
         let map = crate::HitMap::for_active_layer(&last);

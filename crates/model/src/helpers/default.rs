@@ -24,9 +24,7 @@ use crate::config::{
     TickVisibility,
 };
 use crate::data_config::{BarGroups, CategoryBarDirection, SeriesConfig};
-use crate::format::{
-    AutoNumberFormat, CalendarStep, LabelFormat, TimestampLabelFormat, TimestampLabelMode, Weekday,
-};
+use crate::format::{CalendarStep, LabelFormat, TimestampLabelFormat, TimestampLabelMode, Weekday};
 use crate::parallel::ParallelOptions;
 use crate::preset::AxisPreset;
 
@@ -35,42 +33,26 @@ use crate::preset::AxisPreset;
 /// `-3`, `10`), and an exponent form for very large or small ranges.
 /// A document that omits nothing keeps the format it stores.
 pub fn default_label_format() -> LabelFormat {
-    LabelFormat::Auto(AutoNumberFormat::DEFAULT)
-}
-
-/// `axis` with the helpers' tick label format.
-pub(crate) fn with_default_label_format(mut axis: AxisOptions) -> AxisOptions {
-    axis.label_style.format = default_label_format();
-    axis
+    crate::defaults::host_label_format()
 }
 
 /// `config` with the helpers' tick label format on its four axes and its
 /// colourbar.
-pub(crate) fn config_with_default_label_format(mut config: Config) -> Config {
-    for axis in [
-        &mut config.top_x,
-        &mut config.bottom_x,
-        &mut config.left_y,
-        &mut config.right_y,
-    ] {
-        axis.label_style.format = default_label_format();
-    }
-    if let Some(bar) = config.colorbar.as_mut() {
-        bar.axis.label_style.format = default_label_format();
-    }
-    config
+#[cfg(test)]
+pub(crate) fn config_with_default_label_format(config: Config) -> Config {
+    crate::defaults::config_with_host_label_format(config)
 }
 
 /// X axis options. Range is a 0..1 placeholder — replace with
 /// `Chart::set_x_range` or `auto_fit_x`.
 pub fn default_axis_options_x() -> AxisOptions {
-    with_default_label_format(crate::defaults::axis_options_x())
+    crate::defaults::host_axis_options_x()
 }
 
 /// Y axis options. Range is a 0..1 placeholder — replace with
 /// `Chart::set_y_range` or `auto_fit_y`.
 pub fn default_axis_options_y() -> AxisOptions {
-    with_default_label_format(crate::defaults::axis_options_y())
+    crate::defaults::host_axis_options_y()
 }
 
 /// Colourbar defaults — visible, on the right, three quarters of the data
@@ -82,7 +64,7 @@ pub fn default_axis_options_y() -> AxisOptions {
 /// meaningful as a starting point a caller replaces.
 pub fn default_colorbar_options() -> ColorBarOptions {
     let mut bar = crate::defaults::color_bar_options();
-    bar.axis = with_default_label_format(bar.axis);
+    bar.axis.label_style.format = default_label_format();
     bar
 }
 
@@ -100,7 +82,7 @@ pub fn default_legend() -> Legend {
 ///   labels and axis title off. Enable those for special charts (e.g. dual-axis).
 /// - `chart_title`: title band reserved; text empty until `Chart::with_title`.
 pub fn default_config() -> Config {
-    config_with_default_label_format(crate::defaults::config())
+    crate::defaults::host_config()
 }
 
 /// The default config for a chart of `series`: [`default_config`] in the

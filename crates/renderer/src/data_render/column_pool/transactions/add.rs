@@ -3,21 +3,23 @@
 use super::*;
 
 impl ColumnPool {
-    /// The failure-atomic form of [`Self::add_columns`].
-    ///
-    /// Everything fallible — id checks, sizing, registry storage, the region,
-    /// staging, the upload submission — happens here; the columns become
-    /// visible to the rest of the renderer only on
-    /// [`ColumnBatchInsert::commit`]. Dropping the guard un-inserts them and
-    /// returns the region, so a caller that still has fallible work of its own
-    /// (rebuilding a picker, publishing chart revisions) can do it against the
-    /// provisional pool and abandon the whole batch on failure.
-    pub fn begin_add_columns<'a>(
-        &'a mut self,
-        columns: &[(&str, &dyn ColumnSource)],
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnBatchInsert<'a>, AllocError> {
-        self.begin_add_columns_observed(columns, ctx, None, None)
+    test_internals_pub! {
+        /// The failure-atomic form of [`Self::add_columns`].
+        ///
+        /// Everything fallible — id checks, sizing, registry storage, the region,
+        /// staging, the upload submission — happens here; the columns become
+        /// visible to the rest of the renderer only on
+        /// `ColumnBatchInsert::commit`. Dropping the guard un-inserts them and
+        /// returns the region, so a caller that still has fallible work of its own
+        /// (rebuilding a picker, publishing chart revisions) can do it against the
+        /// provisional pool and abandon the whole batch on failure.
+        fn begin_add_columns<'a>(
+            &'a mut self,
+            columns: &[(&str, &dyn ColumnSource)],
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnBatchInsert<'a>, AllocError> {
+            self.begin_add_columns_observed(columns, ctx, None, None)
+        }
     }
 
     /// [`Self::begin_add_columns`] with an observer of every written pair:
@@ -356,72 +358,76 @@ impl ColumnPool {
         Ok(())
     }
 
-    /// Begin a failure-atomic scalar insert or same-id replacement.
-    ///
-    /// The returned guard exposes the exact post-commit pool view.  Dropping
-    /// it restores the old view; committing it is infallible and allocation
-    /// free.  Unlike `add_column`, an existing id is replaced.
-    pub fn begin_upsert_column<'a>(
-        &'a mut self,
-        id: ColumnId,
-        source: &dyn ColumnSource,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnUpsert<'a>, AllocError> {
-        let device = ctx.device;
-        self.begin_upsert_column_pairs_with(
-            ColumnInputMeta {
-                id,
-                len_values: source.len(),
-                lanes: source.lanes(),
-            },
-            ctx,
-            |dst| source.write_pairs(dst),
-            |byte_size| {
-                create_buffer_checked(
-                    device,
-                    ctx.ledger,
-                    &BufferDescriptor {
-                        label: Some("figgy column upsert staging"),
-                        size: byte_size,
-                        usage: BufferUsages::COPY_SRC,
-                        mapped_at_creation: true,
-                    },
-                    "column staging buffer",
-                )
-            },
-        )
+    test_internals_pub! {
+        /// Begin a failure-atomic scalar insert or same-id replacement.
+        ///
+        /// The returned guard exposes the exact post-commit pool view.  Dropping
+        /// it restores the old view; committing it is infallible and allocation
+        /// free.  Unlike `add_column`, an existing id is replaced.
+        fn begin_upsert_column<'a>(
+            &'a mut self,
+            id: ColumnId,
+            source: &dyn ColumnSource,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnUpsert<'a>, AllocError> {
+            let device = ctx.device;
+            self.begin_upsert_column_pairs_with(
+                ColumnInputMeta {
+                    id,
+                    len_values: source.len(),
+                    lanes: source.lanes(),
+                },
+                ctx,
+                |dst| source.write_pairs(dst),
+                |byte_size| {
+                    create_buffer_checked(
+                        device,
+                        ctx.ledger,
+                        &BufferDescriptor {
+                            label: Some("figgy column upsert staging"),
+                            size: byte_size,
+                            usage: BufferUsages::COPY_SRC,
+                            mapped_at_creation: true,
+                        },
+                        "column staging buffer",
+                    )
+                },
+            )
+        }
     }
 
-    /// Begin a failure-atomic hi/lo insert or same-id replacement.
-    pub fn begin_upsert_hilo_column<'a>(
-        &'a mut self,
-        id: ColumnId,
-        source: &dyn HiLoColumnSource,
-        ctx: GpuAllocCtx<'_>,
-    ) -> Result<ColumnUpsert<'a>, AllocError> {
-        let device = ctx.device;
-        self.begin_upsert_column_pairs_with(
-            ColumnInputMeta {
-                id,
-                len_values: source.len(),
-                lanes: crate::ColumnLanes::Pair,
-            },
-            ctx,
-            |dst| source.write_pairs(dst),
-            |byte_size| {
-                create_buffer_checked(
-                    device,
-                    ctx.ledger,
-                    &BufferDescriptor {
-                        label: Some("figgy column upsert staging"),
-                        size: byte_size,
-                        usage: BufferUsages::COPY_SRC,
-                        mapped_at_creation: true,
-                    },
-                    "column staging buffer",
-                )
-            },
-        )
+    test_internals_pub! {
+        /// Begin a failure-atomic hi/lo insert or same-id replacement.
+        fn begin_upsert_hilo_column<'a>(
+            &'a mut self,
+            id: ColumnId,
+            source: &dyn HiLoColumnSource,
+            ctx: GpuAllocCtx<'_>,
+        ) -> Result<ColumnUpsert<'a>, AllocError> {
+            let device = ctx.device;
+            self.begin_upsert_column_pairs_with(
+                ColumnInputMeta {
+                    id,
+                    len_values: source.len(),
+                    lanes: crate::ColumnLanes::Pair,
+                },
+                ctx,
+                |dst| source.write_pairs(dst),
+                |byte_size| {
+                    create_buffer_checked(
+                        device,
+                        ctx.ledger,
+                        &BufferDescriptor {
+                            label: Some("figgy column upsert staging"),
+                            size: byte_size,
+                            usage: BufferUsages::COPY_SRC,
+                            mapped_at_creation: true,
+                        },
+                        "column staging buffer",
+                    )
+                },
+            )
+        }
     }
 
     /// The const-length plain-column form of

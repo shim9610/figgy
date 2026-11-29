@@ -41,6 +41,7 @@ pub const SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate:
 );
 /// The full assembly of [`SURFACE_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const SURFACE_SHADER: crate::shader_assembly::Assembled = SURFACE_SHADER_BY_SET.full;
 
 /// The assembled surface module of a triangle mesh (#210): the grid's list
@@ -68,6 +69,7 @@ pub const TRI_SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 );
 /// The full assembly of [`TRI_SURFACE_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub const TRI_SURFACE_SHADER: crate::shader_assembly::Assembled = TRI_SURFACE_SHADER_BY_SET.full;
 
 /// What a surface pass draws: the heatmap grid's quads

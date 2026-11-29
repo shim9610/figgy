@@ -46,16 +46,15 @@ fn bare_chart(width: u32, height: u32) -> Chart {
 }
 
 fn blue_points(size: f32) -> DataScatterStyleConfig {
-    DataScatterStyleConfig {
-        point_color: BLUE,
-        point_shape: ScatterShape::CircleFilled,
-        point_size: size,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
-    }
+    DataScatterStyleConfig::new()
+        .with_point_color(BLUE)
+        .with_point_shape(ScatterShape::CircleFilled)
+        .with_point_size(size)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None)
 }
 
 fn red_stem(baseline: f64, direction: CategoryBarDirection, width: f32) -> Stem {
@@ -311,30 +310,32 @@ fn pick_at(
     series: &[SeriesConfig],
     at: (f32, f32),
 ) -> Option<renderer::PickedData> {
-    let _ = r.enable_gpu_picking();
+    let _ = r.enable_gpu_picking_blocking(renderer::PickingOptions::new());
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let rect = chart.config().chart_area.0;
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: rect.width,
             height: rect.height,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
+        1.0,
+        0.0,
+    );
     let picked = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve(),
     )
     .unwrap();
-    r.remove_chart(id).unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     picked
 }
 
@@ -409,7 +410,7 @@ fn the_baseline_joins_the_auto_fit() {
     )];
     let mut chart = bare_chart(400, 300);
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &series, 0.0)
         .unwrap();
     assert!(
         chart.config().left_y.min <= -10.0,
@@ -426,7 +427,7 @@ fn the_baseline_joins_the_auto_fit() {
     )];
     let mut chart = bare_chart(400, 300);
     chart
-        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &horizontal, 0.0)
+        .auto_fit_layer_union(&r, renderer::LayerRef::Base, &horizontal, 0.0)
         .unwrap();
     assert!(
         chart.config().bottom_x.min <= -10.0,
@@ -645,11 +646,11 @@ fn a_line_offset_member_shifts_its_stems_and_baseline() {
     let member = |id: &str, x: &str, y: &str| {
         let mut series = stem_series(id, x, y, red_stem(0.0, CategoryBarDirection::Vertical, 3.0));
         if let DataRenderType::Xy(xy) = &mut series.render_type {
-            xy.line = Some(renderer::DataLineStyleConfig {
-                line_color: BLUE,
-                line_width: 1.0,
-                ..renderer::DataLineStyleConfig::default()
-            });
+            xy.line = Some(
+                renderer::DataLineStyleConfig::default()
+                    .with_line_color(BLUE)
+                    .with_line_width(1.0),
+            );
         }
         series
     };

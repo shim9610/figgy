@@ -55,7 +55,11 @@ fn prepare_redraws_a_changed_chart_once() {
     };
     let mut chart = Chart::new(config());
     let mut view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let made = view.layer_stamps();
     prepare(&mut r, &mut view, &chart);
@@ -85,7 +89,11 @@ fn prepare_draws_the_chart_selection() {
     };
     let mut chart = Chart::new(config());
     let mut view = r
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     assert_eq!(drawn_selection(&view), 0);
     chart.select(Some("axis_bottom"));
@@ -107,16 +115,21 @@ fn a_hand_refresh_of_the_chart_as_it_stands_is_kept() {
     };
     let mut chart = Chart::new(config());
     let rect = chart.config().chart_area.0;
-    let mut view = r.create_chart_view(&chart, rect).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, rect, crate::ViewOptions::new())
+        .unwrap();
     chart.set_y_range(-2.0, 2.0);
-    r.refresh_axis(&mut view, &chart, rect).unwrap();
+    r.refresh_axis(&mut view, &chart, rect, crate::AxisRefresh::new())
+        .unwrap();
     let refreshed = view.layer_stamps();
     prepare(&mut r, &mut view, &chart);
     assert_eq!(view.layer_stamps(), refreshed);
 
     // A view another chart drew is redrawn for this one.
     let other = Chart::new(config());
-    let mut borrowed = r.create_chart_view(&other, rect).unwrap();
+    let mut borrowed = r
+        .create_chart_view(&other, rect, crate::ViewOptions::new())
+        .unwrap();
     let before = view_source(&borrowed);
     prepare(&mut r, &mut borrowed, &chart);
     assert_ne!(
@@ -140,7 +153,7 @@ fn prepare_registered_redraws_from_the_stored_chart() {
     let rect = config.chart_area.0;
     let id = r.register_chart(config.clone(), vec![]).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), rect)
+        .create_chart_view(&Chart::new(config.clone()), rect, crate::ViewOptions::new())
         .unwrap();
     let prepare = |r: &mut Renderer, view: &mut ChartView| {
         drop(
@@ -182,7 +195,9 @@ fn prepare_registered_redraws_an_annotation_edit_alone() {
     let config = config();
     let rect = config.chart_area.0;
     let id = r.register_chart(config.clone(), vec![]).unwrap();
-    let mut view = r.create_chart_view(&Chart::new(config), rect).unwrap();
+    let mut view = r
+        .create_chart_view(&Chart::new(config), rect, crate::ViewOptions::new())
+        .unwrap();
     let prepare = |r: &mut Renderer, view: &mut ChartView| {
         drop(
             r.prepare_registered(&mut [RegisteredChartDrawItem { chart_id: id, view }])

@@ -42,14 +42,13 @@ use harness::{SCALES, fresh_gpu as gpu};
 use renderer::axis_render::{AxisLayerKind, try_raster_chart_layer_to_rgba_with_selection_at};
 use renderer::config::{AxisOptions, DrawStyle, SketchOptions, TickVisibility};
 use renderer::layout::Rect;
-use renderer::radial::{
-    RadialChart, RadialKind, RadialRenderer, RadialSlice, RadialSplit, written_vector_parts,
-};
+use renderer::radial::written_vector_parts;
 use renderer::{
     Anchor, Annotation, AnnotationKind, Chart, Color, Config, DecorationId, FiggyError,
     RasterImage, Renderer, RendererDevice, SeriesConfig, WrittenPart, encode_png, place_document,
     written_document_parts,
 };
+use renderer::{RadialChart, RadialKind, RadialSlice, RadialSplit};
 use scenes::SceneKind;
 use svg_parts::{ReadPart, assert_parts_match};
 
@@ -515,7 +514,7 @@ fn reach(scale: f32) -> u32 {
 /// One energy level in the box plot scene's `Mid` column at 40, drawn
 /// 7 px wide: the only stroke of that width in its file.
 fn mid_level() -> SeriesConfig {
-    use renderer::energy_levels::{EnergyLevel, EnergyLevelSeries, LevelRole};
+    use renderer::{EnergyLevel, EnergyLevelSeries, LevelRole};
     let mut levels = EnergyLevelSeries {
         levels: vec![EnergyLevel {
             id: "mid".into(),
@@ -1039,7 +1038,8 @@ fn radial_cases() -> Vec<(&'static str, RadialChart)> {
 #[test]
 fn the_radial_chart_reads_back_as_its_emitted_parts() {
     let gpu = gpu();
-    let mut rr = RadialRenderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut rr =
+        harness::RadialHost::with_format(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let size = (800, 520);
     let selection = {
         let c = renderer::select::SELECTION_COLOR;
@@ -1052,7 +1052,8 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             let mut written: Vec<WrittenPart> = Vec::new();
             written_vector_parts(&chart, size, scale, &mut |part| written.push(part)).unwrap();
             let svg = rr
-                .export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                .radial_with(&chart)
+                .export_svg(size, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
             assert!(
@@ -1075,7 +1076,8 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             );
             assert_eq!(file.images.len(), 1, "{context}: one frame image");
             let pdf = pdf_structure::read(
-                &rr.export_pdf(&chart, size, renderer::ExportOptions::document(scale))
+                &rr.radial_with(&chart)
+                    .export_pdf(size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap(),
             );
@@ -1089,7 +1091,7 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             // Retire this case's frame and export buffers before the next:
             // four documents at two scales would otherwise outgrow the
             // radial renderer's default budget.
-            rr.end_frame();
+            rr.end_gpu_frame();
             gpu.device()
                 .poll(wgpu::PollType::Wait {
                     submission_index: None,
@@ -1098,7 +1100,8 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
                 .unwrap();
             assert_eq!(
                 svg,
-                rr.export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                rr.radial_with(&chart)
+                    .export_svg(size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap(),
                 "{context}: deterministic"
@@ -1122,7 +1125,12 @@ fn the_radial_vector_parts_refuse_a_chart_that_does_not_validate() {
         let mut written = 0usize;
         let result = written_vector_parts(&chart, (800, 520), 1.0, &mut |_| written += 1);
         assert!(
-            matches!(result, Err(renderer::radial::RadialError::Invalid(_))),
+            matches!(
+                result,
+                Err(renderer::FiggyError::Radial(
+                    renderer::RadialError::Invalid(_)
+                ))
+            ),
             "split.slice_index {slice_index}: {result:?}"
         );
         assert_eq!(written, 0, "split.slice_index {slice_index}");
@@ -1211,21 +1219,29 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
     }
     assert!(exported >= documents.len());
 
-    let mut rr = RadialRenderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut rr =
+        harness::RadialHost::with_format(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     for (name, chart) in radial_cases() {
         for scale in SCALES {
             for size in [(1, 1), (3, 5)] {
                 // Below the radial chart's smallest canvas: refused.
                 for result in [
-                    rr.export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                    rr.radial_with(&chart)
+                        .export_svg(size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .map(|_| ()),
-                    rr.export_pdf(&chart, size, renderer::ExportOptions::document(scale))
+                    rr.radial_with(&chart)
+                        .export_pdf(size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .map(|_| ()),
                 ] {
                     assert!(
-                        matches!(result, Err(renderer::radial::RadialError::Invalid(_))),
+                        matches!(
+                            result,
+                            Err(renderer::FiggyError::Radial(
+                                renderer::RadialError::Invalid(_)
+                            ))
+                        ),
                         "{name} {size:?} at {scale}x: {result:?}"
                     );
                 }
@@ -1235,7 +1251,8 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
             for scale in SCALES {
                 let context = format!("{name} {size:?} at {scale}x");
                 let svg = rr
-                    .export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                    .radial_with(&chart)
+                    .export_svg(size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap_or_else(|e| panic!("{context}: {e:?}"));
                 let file = svg_parts::read(&svg);
@@ -1243,11 +1260,12 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
                 let image = decode_png(&file.images[0].1);
                 assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
                 pdf_structure::read(
-                    &rr.export_pdf(&chart, size, renderer::ExportOptions::document(scale))
+                    &rr.radial_with(&chart)
+                        .export_pdf(size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap_or_else(|e| panic!("{context}: {e:?}")),
                 );
-                rr.end_frame();
+                rr.end_gpu_frame();
             }
         }
     }

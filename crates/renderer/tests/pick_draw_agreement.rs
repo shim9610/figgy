@@ -6,7 +6,7 @@
 //! These tests compare it with the renderer's own output instead: each case
 //! exports the chart through the public `export_rgba` at 1x and 2x,
 //! exports it again without the series under test, and asks the GPU picker
-//! (`pick_chart` at the same display scale) about the pixels of a window
+//! (`ChartMut::pick` at the same display scale) about the pixels of a window
 //! around the primitive that [`edge_band`] selects: every pixel near a
 //! painted edge and a sparse grid elsewhere. A pixel counts as painted when
 //! it differs from the series-free export.
@@ -24,8 +24,6 @@ use harness::{BLUE, DARK_GREEN as GREEN, RED};
 use test_gpu::shared_device;
 
 use edge_band::edge_band;
-
-use renderer::data::Column;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     BoxSeries, CategoryBarSeries, Chart, ChartId, Color, DataRenderType, DataScatterStyleConfig,
@@ -94,8 +92,8 @@ pub fn sketch_haze(center: (f64, f64), scale: f32) -> Tolerance {
     }
 }
 
-pub fn col(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+pub fn col(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 pub fn renderer() -> Renderer {
@@ -106,7 +104,9 @@ pub fn renderer() -> Renderer {
         8 * 1024 * 1024,
     )
     .expect("renderer init");
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     renderer
 }
 
@@ -157,16 +157,17 @@ pub fn scatter(id: &str, shape: ScatterShape, size: f32, color: Color) -> Series
         y_column: "y".into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: color,
-                point_shape: shape,
-                point_size: size,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(color)
+                    .with_point_shape(shape)
+                    .with_point_size(size)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -190,10 +191,8 @@ fn scatter_with_size_override(base: f32, size: f32) -> SeriesConfig {
     scatter.point_style_overrides =
         Some(vec![renderer::data_config::DataScatterPointStyleOverride {
             index: 0,
-            style: renderer::data_config::DataScatterPointStyleConfig {
-                point_size: Some(size),
-                ..Default::default()
-            },
+            style: renderer::data_config::DataScatterPointStyleConfig::new()
+                .with_point_size(Some(size)),
         }]);
     series
 }
@@ -271,23 +270,31 @@ impl Probe {
     }
 
     fn request(&self, x: f32, y: f32, max: f32) -> GpuPickRequest {
-        GpuPickRequest {
-            canvas_position_px: [x, y],
-            display_panel_px: Rect {
+        GpuPickRequest::new(
+            [x, y],
+            Rect {
                 x: 0,
                 y: 0,
                 width: (WIDTH as f32 * self.scale).round() as u32,
                 height: (HEIGHT as f32 * self.scale).round() as u32,
             },
-            display_scale: self.scale,
-            max_distance_px: max,
-        }
+            self.scale,
+            max,
+        )
     }
 
     /// The point pick at the centre of export pixel `(x, y)`.
     pub fn pick(&self, renderer: &mut Renderer, x: u32, y: u32, max: f32) -> Option<PickedPoint> {
         let request = self.request(x as f32 + 0.5, y as f32 + 0.5, max);
-        test_gpu::block_on(renderer.pick_chart(self.id, request).unwrap().resolve()).unwrap()
+        test_gpu::block_on(
+            renderer
+                .chart_mut(self.id)
+                .unwrap()
+                .pick(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
     }
 
     /// The nearest-datum hit of the typed data pick at canvas position
@@ -303,7 +310,9 @@ impl Probe {
         let request = self.request(x, y, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -323,7 +332,9 @@ impl Probe {
         let request = self.request(x, y, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -343,7 +354,9 @@ impl Probe {
         let request = self.request(x as f32 + 0.5, y as f32 + 0.5, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -362,7 +375,9 @@ impl Probe {
         let request = self.request(x as f32 + 0.5, y as f32 + 0.5, max);
         test_gpu::block_on(
             renderer
-                .pick_chart_data(self.id, request)
+                .chart_mut(self.id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve_full(),
         )
@@ -444,7 +459,7 @@ pub fn assert_pick_matches_paint_with(
             &mut failures,
         );
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     assert!(
         failures.is_empty(),
         "{what} at {scale}x: {} disagreements, first {:?}",
@@ -510,7 +525,7 @@ fn screen_images(
     let mut other = |series: &[SeriesConfig]| {
         let shown = Probe::register(renderer, chart, series, probe.scale);
         let image = harness::screen_rgba(renderer, shown.id, &request);
-        renderer.remove_chart(shown.id).unwrap();
+        renderer.chart_mut(shown.id).unwrap().remove().unwrap();
         image
     };
     let empty = if chart.config().line_offsets.is_some() {
@@ -669,11 +684,12 @@ fn zero_size_markers_pick_their_drawn_dot() {
             unreachable!()
         };
         slot.point_style_index_column = Some("style".into());
-        slot.point_style_table = Some(vec![DataScatterPointStyleConfig {
-            point_color: None,
-            point_shape: None,
-            point_size: Some(0.0),
-        }]);
+        slot.point_style_table = Some(vec![
+            DataScatterPointStyleConfig::new()
+                .with_point_color(None)
+                .with_point_shape(None)
+                .with_point_size(Some(0.0)),
+        ]);
         let DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: Some(map),
             line: None,
@@ -734,14 +750,8 @@ fn overlap_tie_follows_the_painted_colour() {
     };
     scatter.point_style_index_column = Some("style".into());
     scatter.point_style_table = Some(vec![
-        renderer::data_config::DataScatterPointStyleConfig {
-            point_color: Some(RED),
-            ..Default::default()
-        },
-        renderer::data_config::DataScatterPointStyleConfig {
-            point_color: Some(BLUE),
-            ..Default::default()
-        },
+        renderer::data_config::DataScatterPointStyleConfig::new().with_point_color(Some(RED)),
+        renderer::data_config::DataScatterPointStyleConfig::new().with_point_color(Some(BLUE)),
     ]);
     let series = [series];
     let img = renderer
@@ -765,7 +775,7 @@ fn overlap_tie_follows_the_painted_colour() {
 }
 
 /// A polar chart over 0..360 degrees and 0..1 radius without chrome.
-pub fn bare_polar_chart(polar: renderer::polar::PolarOptions) -> Chart {
+pub fn bare_polar_chart(polar: renderer::PolarOptions) -> Chart {
     let mut chart = bare_chart();
     let config = chart.config_mut();
     for axis in [&mut config.bottom_x, &mut config.left_y] {
@@ -786,7 +796,7 @@ pub fn bare_polar_chart(polar: renderer::polar::PolarOptions) -> Chart {
 /// inside the sector is drawn.
 #[test]
 fn polar_clip_cuts_markers_for_picking_as_it_cuts_them_for_drawing() {
-    use renderer::polar::PolarOptions;
+    use renderer::PolarOptions;
     let mut renderer = renderer();
     // On the outer ring at 45 degrees; on the sector's start edge; just
     // outside the sector's end edge; on the hole's edge.
@@ -838,14 +848,15 @@ pub fn line(
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: None,
-            line: Some(renderer::DataLineStyleConfig {
-                line_style: style,
-                line_color: RED,
-                line_width: width,
-                fill: None,
-                fill_color: None,
-                interpolation,
-            }),
+            line: Some(
+                renderer::DataLineStyleConfig::new()
+                    .with_line_style(style)
+                    .with_line_color(RED)
+                    .with_line_width(width)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(interpolation),
+            ),
             errors: None,
             stem: None,
         }),
@@ -976,7 +987,7 @@ pub fn assert_painted_pixels_pick(
             }
         }
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     assert!(
         failures.is_empty(),
         "{what} at {scale}x: {} disagreements, first {:?}",
@@ -1004,7 +1015,7 @@ pub fn assert_nothing_picks_at(
             .filter(|hit| hit.series_id == subject);
         assert!(hit.is_none(), "{what}: ({x}, {y}) picks {hit:?}");
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
 }
 
 fn styled_chart(style: renderer::config::DrawStyle) -> Chart {
@@ -1226,24 +1237,26 @@ fn random_composite_markers_and_star_lines_pick_where_they_draw() {
         let width = rng.range(0.5, 3.0) as f32;
         let scatter_line = SeriesConfig {
             render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(DataScatterStyleConfig {
-                    point_color: BLUE,
-                    point_shape: shape.clone(),
-                    point_size: size,
-                    point_style_table: None,
-                    point_style_index_column: None,
-                    point_style_overrides: None,
-                    point_color_map: None,
-                    point_size_map: None,
-                }),
-                line: Some(renderer::DataLineStyleConfig {
-                    line_style: LineStylePreset::Solid,
-                    line_color: RED,
-                    line_width: width,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: LineInterpolation::Linear,
-                }),
+                scatter: Some(
+                    DataScatterStyleConfig::new()
+                        .with_point_color(BLUE)
+                        .with_point_shape(shape.clone())
+                        .with_point_size(size)
+                        .with_point_style_table(None)
+                        .with_point_style_index_column(None)
+                        .with_point_style_overrides(None)
+                        .with_point_color_map(None)
+                        .with_point_size_map(None),
+                ),
+                line: Some(
+                    renderer::DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(RED)
+                        .with_line_width(width)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(LineInterpolation::Linear),
+                ),
                 errors: None,
                 stem: None,
             }),
@@ -1442,24 +1455,26 @@ fn constellation_stars_and_lines_pick_within_their_drawn_envelope() {
     let chart = styled_chart(DrawStyle::Constellation(ConstellationOptions::default()));
     let series = [SeriesConfig {
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: BLUE,
-                point_shape: ScatterShape::CircleFilled,
-                point_size: 3.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
-            line: Some(renderer::DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: RED,
-                line_width: 1.5,
-                fill: None,
-                fill_color: None,
-                interpolation: LineInterpolation::Linear,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(BLUE)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(3.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
+            line: Some(
+                renderer::DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(RED)
+                    .with_line_width(1.5)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: None,
             stem: None,
         }),
@@ -1488,10 +1503,10 @@ fn constellation_stars_and_lines_pick_within_their_drawn_envelope() {
     );
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 struct F32Columns(Vec<(String, Vec<f32>)>);
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl renderer::pick::cpu_twin::PointColumnLookup for F32Columns {
     fn get_f32_column(&self, id: &renderer::ColumnId) -> Option<&[f32]> {
         self.0
@@ -1501,7 +1516,7 @@ impl renderer::pick::cpu_twin::PointColumnLookup for F32Columns {
     }
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 fn arrows(
     id: &str,
     scale: renderer::data_config::VectorScale,
@@ -1521,17 +1536,16 @@ fn arrows(
                 v: "v".into(),
                 w: None,
             },
-            style: renderer::data_config::VectorStyle {
-                color: RED,
-                width_px: 3.0,
-                scale,
-                pivot,
-                head_length_px: 9.0,
-                head_width_px: 8.0,
-                min_length_px: 6.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: renderer::data_config::VectorStyle::new()
+                .with_color(RED)
+                .with_width_px(3.0)
+                .with_scale(scale)
+                .with_pivot(pivot)
+                .with_head_length_px(9.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(6.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     }
 }
@@ -1610,7 +1624,7 @@ fn grid_vectors_pick_the_arrow_they_draw() {
     // A 3 x 2 edge grid over x 2..8, y 2..8; column k runs along x.
     let u = [[24.0, -18.0], [0.0, 30.0], [-12.0, 8.0]];
     let v = [[10.0, 20.0], [0.0, -14.0], [16.0, 3.0]];
-    let mut columns: Vec<(String, Column<f64>)> = vec![
+    let mut columns: Vec<(String, Vec<f64>)> = vec![
         ("gx".into(), col(vec![2.0, 4.0, 6.0, 8.0])),
         ("gy".into(), col(vec![2.0, 5.0, 8.0])),
     ];
@@ -1645,17 +1659,16 @@ fn grid_vectors_pick_the_arrow_they_draw() {
                     u: matrix("u"),
                     v: matrix("v"),
                 },
-                style: VectorStyle {
-                    color: RED,
-                    width_px: 3.0,
-                    scale: scale_mode.clone(),
-                    pivot: VectorPivot::Middle,
-                    head_length_px: 8.0,
-                    head_width_px: 7.0,
-                    min_length_px: 0.0,
-                    color_map: None,
-                    auto_scale: false,
-                },
+                style: VectorStyle::new()
+                    .with_color(RED)
+                    .with_width_px(3.0)
+                    .with_scale(scale_mode.clone())
+                    .with_pivot(VectorPivot::Middle)
+                    .with_head_length_px(8.0)
+                    .with_head_width_px(7.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(None)
+                    .with_auto_scale(false),
             }),
         }];
         for scale in [1.0, 2.0] {
@@ -1710,7 +1723,7 @@ fn grid_vectors_pick_the_arrow_they_draw() {
                 None,
                 "{what}: the zero vector's cell"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -1754,17 +1767,16 @@ fn arrows_ringed() -> SeriesConfig {
                 v: "ring_v".into(),
                 w: None,
             },
-            style: VectorStyle {
-                color: RED,
-                width_px: 3.0,
-                scale: VectorScale::Pixels { px_per_unit: 1.0 },
-                pivot: VectorPivot::Tail,
-                head_length_px: 9.0,
-                head_width_px: 8.0,
-                min_length_px: 0.0,
-                color_map: None,
-                auto_scale: false,
-            },
+            style: VectorStyle::new()
+                .with_color(RED)
+                .with_width_px(3.0)
+                .with_scale(VectorScale::Pixels { px_per_unit: 1.0 })
+                .with_pivot(VectorPivot::Tail)
+                .with_head_length_px(9.0)
+                .with_head_width_px(8.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
         }),
     }
 }
@@ -1980,14 +1992,17 @@ fn picked_ring_clears_the_drawn_marker_by_radius_extra() {
                 let series = [SeriesConfig {
                     render_type: DataRenderType::Xy(renderer::data_config::XySeries {
                         scatter: Some(marker_style),
-                        line: Some(renderer::DataLineStyleConfig {
-                            line_style: renderer::line::LineStylePreset::Solid,
-                            line_color: RED,
-                            line_width: 1.0,
-                            fill: None,
-                            fill_color: None,
-                            interpolation: renderer::data_config::LineInterpolation::Linear,
-                        }),
+                        line: Some(
+                            renderer::DataLineStyleConfig::new()
+                                .with_line_style(renderer::line::LineStylePreset::Solid)
+                                .with_line_color(RED)
+                                .with_line_width(1.0)
+                                .with_fill(None)
+                                .with_fill_color(None)
+                                .with_interpolation(
+                                    renderer::data_config::LineInterpolation::Linear,
+                                ),
+                        ),
                         errors: None,
                         stem: None,
                     }),
@@ -2043,16 +2058,15 @@ fn histogram_bins_pick_what_the_bars_and_the_envelope_paint() {
             y_column: y.into(),
             z_column: None,
             render_type: DataRenderType::Histogram(HistogramSeries {
-                bar: DataBarStyleConfig {
-                    fill_color: RED,
-                    border_color: BLUE,
-                    border_width: 1.0,
-                    baseline: 1.5,
-                    gap_px: 2.0,
-                    width_ratio: 1.0,
-                    orientation: orientation.clone(),
-                    bar_style_overrides: None,
-                },
+                bar: DataBarStyleConfig::new()
+                    .with_fill_color(RED)
+                    .with_border_color(BLUE)
+                    .with_border_width(1.0)
+                    .with_baseline(1.5)
+                    .with_gap_px(2.0)
+                    .with_width_ratio(1.0)
+                    .with_orientation(orientation.clone())
+                    .with_bar_style_overrides(None),
             }),
         }];
         for scale in [1.0, 2.0] {
@@ -2102,7 +2116,7 @@ fn histogram_bins_pick_what_the_bars_and_the_envelope_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(painted > 400, "{what}: {painted}");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -2262,7 +2276,7 @@ fn heatmap_cells_pick_exactly_the_pixels_they_paint() {
                 painted > 800 && clear_inside > 200,
                 "{what}: {painted} / {clear_inside}"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -2279,7 +2293,7 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
         MatrixOrientation, MatrixRef, Shading,
     };
     let mut renderer = renderer();
-    let spiral: Vec<Column<f64>> = (0..=6)
+    let spiral: Vec<Vec<f64>> = (0..=6)
         .map(|i| col((0..=4).map(|j| j as f64 * 2.5 + i as f64).collect()))
         .collect();
     let mut batch: Vec<(&str, &dyn renderer::ColumnSource)> = Vec::new();
@@ -2309,12 +2323,12 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
             .map(|(id, c)| (id.as_str(), c as &dyn renderer::ColumnSource)),
     );
     renderer.add_columns(&batch).expect("upload");
-    let mut chart = bare_polar_chart(renderer::polar::PolarOptions {
+    let mut chart = bare_polar_chart(renderer::PolarOptions {
         zero_angle_degrees: 90.0,
         clockwise: true,
         inner_radius_fraction: 0.1,
         sector: Some([10.0, 330.0]),
-        ..renderer::polar::PolarOptions::default()
+        ..renderer::PolarOptions::default()
     });
     let mut bar = renderer::default::default_colorbar_options();
     bar.colormap = renderer::ColorMap::Custom {
@@ -2409,19 +2423,18 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(painted > 800, "{what}: {painted}");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
     let contour = ContourConfig {
         levels: vec![3.0, 6.5],
-        line: DataLineStyleConfig {
-            line_style: renderer::line::LineStylePreset::Solid,
-            line_color: RED,
-            line_width: 2.5,
-            fill: None,
-            fill_color: None,
-            interpolation: renderer::data_config::LineInterpolation::Linear,
-        },
+        line: DataLineStyleConfig::new()
+            .with_line_style(renderer::line::LineStylePreset::Solid)
+            .with_line_color(RED)
+            .with_line_width(2.5)
+            .with_fill(None)
+            .with_fill_color(None)
+            .with_interpolation(renderer::data_config::LineInterpolation::Linear),
         per_level_color: None,
         labels: None,
     };
@@ -2456,7 +2469,7 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
                 failures.push(format!("({x}, {y}) picked at 0 but ink is only {ink}"));
             }
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         assert!(
             failures.is_empty(),
             "polar contour at {scale}x: {} disagreements, first {:?}",
@@ -2519,14 +2532,13 @@ fn contour_label_gaps_pick_and_highlight_nothing() {
             fill: None,
             contour: Some(ContourConfig {
                 levels: vec![6.0, 10.0, 14.0],
-                line: DataLineStyleConfig {
-                    line_style: renderer::line::LineStylePreset::Solid,
-                    line_color: RED,
-                    line_width: 3.0,
-                    fill: None,
-                    fill_color: None,
-                    interpolation: renderer::data_config::LineInterpolation::Linear,
-                },
+                line: DataLineStyleConfig::new()
+                    .with_line_style(renderer::line::LineStylePreset::Solid)
+                    .with_line_color(RED)
+                    .with_line_width(3.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                 per_level_color: None,
                 labels: labels.then(|| ContourLabelConfig {
                     visible: true,
@@ -2603,7 +2615,7 @@ fn contour_label_gaps_pick_and_highlight_nothing() {
                 }
             }
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         assert!(
             failures.is_empty(),
             "at {scale}x: {} disagreements, first {:?}",
@@ -2724,14 +2736,13 @@ fn contour_strokes_pick_where_they_paint() {
                 fill: None,
                 contour: Some(ContourConfig {
                     levels: vec![7.0, 12.5],
-                    line: DataLineStyleConfig {
-                        line_style: renderer::line::LineStylePreset::Solid,
-                        line_color: RED,
-                        line_width: 2.5,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: renderer::data_config::LineInterpolation::Linear,
-                    },
+                    line: DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(RED)
+                        .with_line_width(2.5)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                     per_level_color: None,
                     labels: None,
                 }),
@@ -2793,7 +2804,7 @@ fn contour_strokes_pick_where_they_paint() {
                     failures.push(format!("({x}, {y}) picked at 0 but ink is only {ink}"));
                 }
             }
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
             assert!(
                 failures.is_empty(),
                 "at {scale}x (probability y: {probability}): {} disagreements, first {:?}",
@@ -2809,7 +2820,7 @@ fn contour_strokes_pick_where_they_paint() {
 
 /// A data value's export pixel along one axis, in f64, linear or
 /// logarithmic: the reference both the CPU and the GPU must hit.
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length: f64) -> f64 {
     let t = match axis.scale {
         renderer::config::AxisScale::Linear => (value - axis.min) / (axis.max - axis.min),
@@ -2824,12 +2835,12 @@ fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length:
     start + t * length
 }
 
-/// The CPU (`pick_nearest_point`) and the GPU (the draw and `pick_chart`)
+/// The CPU (`pick_nearest_point`) and the GPU (the draw and `ChartMut::pick`)
 /// place every point where its value lies, within a pixel of each other and
 /// of the f64 reference, on linear and logarithmic axes at every magnitude.
 /// Past 2^24 the GPU once lost the logarithm (a log flag blended with
 /// `mix`) while the CPU kept it.
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[test]
 fn cpu_and_gpu_place_points_alike_at_every_magnitude() {
     use renderer::config::AxisScale;
@@ -2957,7 +2968,7 @@ fn cpu_and_gpu_place_points_alike_at_every_magnitude() {
                 );
                 checked += 1;
             }
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
     assert_eq!(checked, 3 * magnitudes.len() * fractions.len());
@@ -3083,7 +3094,7 @@ fn probability_axis_places_points_at_every_tail() {
                 );
                 checked += 1;
             }
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
     eprintln!("probability placement: worst ink centroid error {worst:.4} px at 2x");
@@ -3153,7 +3164,9 @@ fn probability_axis_omits_values_outside_the_unit_interval() {
         };
         let gpu = test_gpu::block_on(
             renderer
-                .pick_chart(probe.id, probe.request(x_px, y_px, 3.0))
+                .chart_mut(probe.id)
+                .unwrap()
+                .pick(probe.request(x_px, y_px, 3.0))
                 .unwrap()
                 .resolve(),
         )
@@ -3164,7 +3177,7 @@ fn probability_axis_omits_values_outside_the_unit_interval() {
             "p {y}"
         );
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
 }
 
 /// On a probability axis (#209) lines (linear and stepped), an area fill to
@@ -3360,7 +3373,7 @@ fn inverted_and_broken_probability_axes_place_points_as_their_chrome() {
                 .unwrap_or_else(|| panic!("{case}: GPU misses point {index} at {at:?}"));
             assert_eq!(gpu.point_index, index, "{case}");
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
 }
 
@@ -3377,7 +3390,9 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
         256 * 1024 * 1024,
     )
     .expect("renderer init");
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     let n = 1_000_001usize;
     let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
     let ys: Vec<f64> = (0..n)
@@ -3401,11 +3416,13 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
         let probe = Probe::register(&mut renderer, &chart, &series, 1.0);
         let _ = test_gpu::block_on(
             renderer
-                .pick_chart(probe.id, probe.request(10.0, 10.0, 3.0))
+                .chart_mut(probe.id)
+                .unwrap()
+                .pick(probe.request(10.0, 10.0, 3.0))
                 .unwrap()
                 .resolve(),
         );
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
     for scale in [
         AxisScale::Linear,
@@ -3448,7 +3465,9 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
         let start = std::time::Instant::now();
         let hit = test_gpu::block_on(
             renderer
-                .pick_chart(probe.id, probe.request(at.0 as f32, at.1 as f32, 3.0))
+                .chart_mut(probe.id)
+                .unwrap()
+                .pick(probe.request(at.0 as f32, at.1 as f32, 3.0))
                 .unwrap()
                 .resolve(),
         )
@@ -3459,7 +3478,7 @@ fn a_million_points_draw_and_the_last_picks_on_a_probability_axis() {
             start.elapsed()
         );
         assert_eq!(hit.point_index, last, "{scale:?}");
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
 }
 
@@ -3530,7 +3549,7 @@ fn a_streamed_source_on_a_probability_axis_is_refused() {
             .register_chart(config, series)
             .expect("registration admits the columns; the streaming inspector names the rule");
         let result = r.inspect_streaming_capability(id);
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
         match result {
             Err(renderer::FiggyError::InvalidSeriesConfig {
                 series_id,
@@ -3555,15 +3574,14 @@ pub fn errorbar_style(
     cap: f32,
     cap_width: f32,
 ) -> renderer::data_config::DataErrorBarStyleConfig {
-    renderer::data_config::DataErrorBarStyleConfig {
-        error_bar_color: color,
-        error_bar_width: width,
-        error_bar_cap_size: cap,
-        cap_width,
-        error_bar_style_table: None,
-        error_bar_style_index_column: None,
-        error_bar_style_overrides: None,
-    }
+    renderer::data_config::DataErrorBarStyleConfig::new()
+        .with_error_bar_color(color)
+        .with_error_bar_width(width)
+        .with_error_bar_cap_size(cap)
+        .with_cap_width(cap_width)
+        .with_error_bar_style_table(None)
+        .with_error_bar_style_index_column(None)
+        .with_error_bar_style_overrides(None)
 }
 
 /// A marker series `id` on the x / y columns whose error bars are `kind`:
@@ -3691,27 +3709,24 @@ fn error_bars_pick_where_their_stems_and_caps_are_drawn() {
     let mut mapped = errorbar_style(RED, 1.5, 4.0, 1.0);
     mapped.error_bar_style_index_column = Some("bar_style".into());
     mapped.error_bar_style_table = Some(vec![
-        DataErrorBarPointStyleConfig {
-            error_bar_color: None,
-            error_bar_width: Some(4.0),
-            error_bar_cap_size: None,
-            cap_width: Some(3.0),
-        },
-        DataErrorBarPointStyleConfig {
-            error_bar_color: Some(BLUE),
-            error_bar_width: Some(1.0),
-            error_bar_cap_size: Some(7.0),
-            cap_width: None,
-        },
+        DataErrorBarPointStyleConfig::new()
+            .with_error_bar_color(None)
+            .with_error_bar_width(Some(4.0))
+            .with_error_bar_cap_size(None)
+            .with_cap_width(Some(3.0)),
+        DataErrorBarPointStyleConfig::new()
+            .with_error_bar_color(Some(BLUE))
+            .with_error_bar_width(Some(1.0))
+            .with_error_bar_cap_size(Some(7.0))
+            .with_cap_width(None),
     ]);
     mapped.error_bar_style_overrides = Some(vec![DataErrorBarPointStyleOverride {
         index: 2,
-        style: DataErrorBarPointStyleConfig {
-            error_bar_color: None,
-            error_bar_width: None,
-            error_bar_cap_size: Some(2.5),
-            cap_width: Some(2.0),
-        },
+        style: DataErrorBarPointStyleConfig::new()
+            .with_error_bar_color(None)
+            .with_error_bar_width(None)
+            .with_error_bar_cap_size(Some(2.5))
+            .with_cap_width(Some(2.0)),
     }]);
     let precise = bare_chart();
     let mut log = bare_chart();
@@ -4028,7 +4043,7 @@ fn area_fills_pick_where_they_paint() {
             }
         }
 
-        let mut options = renderer::polar::PolarOptions::default();
+        let mut options = renderer::PolarOptions::default();
         options.inner_radius_fraction = 0.2;
         let polar = bare_polar_chart(options);
         let mut polar_series = filled_line(
@@ -4082,7 +4097,7 @@ fn area_fills_pick_where_they_paint() {
 /// G10 tie-break: a marker over a fill picks the marker, though its series
 /// comes first (every fill is drawn before every series body, and the ink
 /// mask records them in that order); inside the fill away from the marker
-/// `pick_chart` hits the fill's ink, owned by its line, and answers that
+/// `ChartMut::pick` hits the fill's ink, owned by its line, and answers that
 /// line's nearest datum (#381).
 #[test]
 fn a_marker_over_a_fill_picks_the_marker() {
@@ -4115,7 +4130,7 @@ fn a_marker_over_a_fill_picks_the_marker() {
         assert_eq!((hit.series_id.as_str(), hit.point_index), ("dot", 0));
         for (x, index) in [(3.0, 0), (7.0, 1)] {
             let (px, py) = data_to_px(&chart, x, 3.0, scale);
-            // `pick_chart` (#381): the fill's ink hits and is owned by the
+            // `ChartMut::pick` (#381): the fill's ink hits and is owned by the
             // line it fills, so the hit is that line's nearest datum, though
             // the marker at (4, 4) is nearer than either endpoint at y 8.
             let hit = probe
@@ -4127,7 +4142,7 @@ fn a_marker_over_a_fill_picks_the_marker() {
                 "{scale}x at x {x}"
             );
         }
-        renderer.remove_chart(probe.id).unwrap();
+        renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     }
 }
 
@@ -4212,11 +4227,11 @@ fn category_bars_pick_the_bar_they_paint() {
                     }
                 }
             }
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 mode,
                 direction,
                 ..BarGroups::default()
-            });
+            }));
             for scale in [1.0, 2.0] {
                 let what = format!("{mode:?} {direction:?} at {scale}x");
                 let with = renderer
@@ -4286,7 +4301,7 @@ fn category_bars_pick_the_bar_they_paint() {
                 );
                 assert!(painted > 400, "{what}: {painted}");
                 assert!(picked > 40, "{what}: {picked} fully painted edge pixels");
-                renderer.remove_chart(probe.id).unwrap();
+                renderer.chart_mut(probe.id).unwrap().remove().unwrap();
             }
         }
     }
@@ -4384,10 +4399,10 @@ fn box_plots_pick_the_box_they_paint() {
                     config.bottom_x.max = 10.0;
                 }
             }
-            config.bar_groups = Some(BarGroups {
+            config.set_bar_groups(Some(BarGroups {
                 direction,
                 ..BarGroups::default()
-            });
+            }));
             let series = [SeriesConfig {
                 series_id: "box".into(),
                 source_id: None,
@@ -4397,13 +4412,11 @@ fn box_plots_pick_the_box_they_paint() {
                 z_column: None,
                 render_type: DataRenderType::BoxPlot(BoxSeries {
                     color: RED,
-                    style: BoxPlotStyle {
-                        material: renderer::Material::Flat,
-                        notched,
-                        show_mean: true,
-                        outlier_filled: notched,
-                        ..BoxPlotStyle::default()
-                    },
+                    style: BoxPlotStyle::new()
+                        .with_material(renderer::Material::Flat)
+                        .with_notched(notched)
+                        .with_show_mean(true)
+                        .with_outlier_filled(notched),
                     labels: Default::default(),
                     outliers: Some("outliers".into()),
                     overrides: None,
@@ -4517,7 +4530,7 @@ fn box_plots_pick_the_box_they_paint() {
                     ),
                     "{what}: the outlier picks its box"
                 );
-                renderer.remove_chart(probe.id).unwrap();
+                renderer.chart_mut(probe.id).unwrap().remove().unwrap();
             }
         }
     }
@@ -4570,10 +4583,10 @@ fn range_bars_pick_the_bar_they_paint() {
                 config.bottom_x.max = 10.0;
             }
         }
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             direction,
             ..BarGroups::default()
-        });
+        }));
         let series = [SeriesConfig {
             series_id: "range".into(),
             source_id: None,
@@ -4583,10 +4596,7 @@ fn range_bars_pick_the_bar_they_paint() {
             z_column: None,
             render_type: DataRenderType::RangeBars(RangeBarSeries {
                 color: RED,
-                style: CategoryBarStyle {
-                    material: renderer::Material::Flat,
-                    ..CategoryBarStyle::default()
-                },
+                style: CategoryBarStyle::new().with_material(renderer::Material::Flat),
                 start: "start".into(),
                 whiskers: Some(RangeWhiskers {
                     low: "low".into(),
@@ -4688,7 +4698,7 @@ fn range_bars_pick_the_bar_they_paint() {
             assert!(painted > 400, "{what}: {painted}");
             assert!(picked > 40, "{what}: {picked} fully painted edge pixels");
             assert!(connectors > 0, "{what}: the connector's pixels pick");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -4767,10 +4777,10 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
                 config.bottom_x.max = 10.0;
             }
         }
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             direction,
             ..BarGroups::default()
-        });
+        }));
         let series = [SeriesConfig {
             series_id: "rain".into(),
             source_id: None,
@@ -4791,12 +4801,11 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
                             curve: "curve".into(),
                             density: "density".into(),
                             density_scale: 1.0,
-                            style: ViolinStyle {
-                                fill: Some(BLUE),
-                                outline: true,
-                                outline_width: 1.5,
-                                outline_color: RED,
-                            },
+                            style: ViolinStyle::new()
+                                .with_fill(Some(BLUE))
+                                .with_outline(true)
+                                .with_outline_width(1.5)
+                                .with_outline_color(RED),
                         }),
                     },
                     box_width: 0.0,
@@ -4804,13 +4813,11 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
                 points: Some(BoxPoints {
                     positions: "pt.cat".into(),
                     values: "pt.value".into(),
-                    style: BoxPointsStyle {
-                        color: ORANGE,
-                        size: 8.0,
-                        jitter: 0.3,
-                        offset: -0.5,
-                        ..BoxPointsStyle::default()
-                    },
+                    style: BoxPointsStyle::new()
+                        .with_color(ORANGE)
+                        .with_size(8.0)
+                        .with_jitter(0.3)
+                        .with_offset(-0.5),
                 }),
             }),
         }];
@@ -4888,14 +4895,14 @@ fn violins_and_raincloud_points_pick_what_they_paint() {
                 points > 40,
                 "{what}: {points} fully painted point edge pixels"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
 
 /// A polar chart whose angle axis holds `n` categories (radar spokes) over
 /// a 0..1 radius, without chrome.
-fn bare_radar_chart(n: usize, polar: renderer::polar::PolarOptions) -> Chart {
+fn bare_radar_chart(n: usize, polar: renderer::PolarOptions) -> Chart {
     let mut chart = bare_polar_chart(polar);
     chart.config_mut().bottom_x.categories = Some(
         (0..n)
@@ -4929,8 +4936,8 @@ fn radar(id: &str, style: renderer::RadarSeriesStyle) -> SeriesConfig {
 /// first.
 #[test]
 fn radar_polygons_pick_their_outline_closing_segment_markers_and_fill() {
+    use renderer::PolarOptions;
     use renderer::RadarMarker;
-    use renderer::polar::PolarOptions;
     let mut renderer = renderer();
     renderer
         .add_columns(&[
@@ -4944,22 +4951,18 @@ fn radar_polygons_pick_their_outline_closing_segment_markers_and_fill() {
             ),
         ])
         .expect("upload");
-    let outline = renderer::RadarSeriesStyle {
-        line_width_px: Some(2.5),
-        fill: Some(Color::new(0.0, 0.0, 0.0, 0.0)),
-        marker: Some(RadarMarker::None),
-        ..Default::default()
-    };
-    let markers = renderer::RadarSeriesStyle {
-        marker: Some(RadarMarker::Square),
-        marker_size_px: Some(9.0),
-        ..outline.clone()
-    };
-    let filled = renderer::RadarSeriesStyle {
-        fill: Some(GREEN),
-        marker: Some(RadarMarker::Circle),
-        ..markers.clone()
-    };
+    let outline = renderer::RadarSeriesStyle::new()
+        .with_line_width_px(Some(2.5))
+        .with_fill(Some(Color::new(0.0, 0.0, 0.0, 0.0)))
+        .with_marker(Some(RadarMarker::None));
+    let markers = outline
+        .clone()
+        .with_marker(Some(RadarMarker::Square))
+        .with_marker_size_px(Some(9.0));
+    let filled = markers
+        .clone()
+        .with_fill(Some(GREEN))
+        .with_marker(Some(RadarMarker::Circle));
     for (polar, what) in [
         (
             PolarOptions {
@@ -5051,7 +5054,7 @@ fn radar_polygons_pick_their_outline_closing_segment_markers_and_fill() {
                 probed > 0,
                 "{what} at {scale}x: the closing segment is drawn"
             );
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -5153,11 +5156,11 @@ fn value_labels_pick_where_they_paint() {
             ]
             .into(),
         );
-        config.bar_groups = Some(BarGroups {
+        config.set_bar_groups(Some(BarGroups {
             mode,
             direction: CategoryBarDirection::Vertical,
             ..BarGroups::default()
-        });
+        }));
         chart.set_y_range(0.0, top);
         cases.push((
             format!("{mode:?} bars"),
@@ -5172,7 +5175,7 @@ fn value_labels_pick_where_they_paint() {
             .map(|i| Category::new(format!("c{i}"), format!("C{i}")))
             .collect(),
     );
-    config.set_polar(Some(renderer::polar::PolarOptions::default()));
+    config.set_polar(Some(renderer::PolarOptions::default()));
     chart.set_y_range(0.0, 1.0);
     cases.push((
         "radar".into(),
@@ -5186,10 +5189,8 @@ fn value_labels_pick_where_they_paint() {
             z_column: None,
             render_type: DataRenderType::Radar(RadarPolygonSeries {
                 color: RED,
-                style: renderer::RadarSeriesStyle {
-                    marker: Some(renderer::RadarMarker::Circle),
-                    ..Default::default()
-                },
+                style: renderer::RadarSeriesStyle::new()
+                    .with_marker(Some(renderer::RadarMarker::Circle)),
                 labels: renderer::RadarSeriesLabels {
                     placement: renderer::RadarLabels::Values,
                     text: vec!["0.6".into(), "0.5".into(), "0.7".into(), "0.4".into()],
@@ -5268,7 +5269,7 @@ fn value_labels_pick_where_they_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(picked > 20, "{what}: {picked} label picks");
-            renderer.remove_chart(probe.id).unwrap();
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
         }
     }
 }
@@ -5289,14 +5290,13 @@ fn streamline(
         y_column: "y".into(),
         z_column: None,
         render_type: DataRenderType::Streamlines(StreamlineSeries {
-            line: renderer::DataLineStyleConfig {
-                line_style: style,
-                line_color: RED,
-                line_width: width,
-                fill: None,
-                fill_color: None,
-                interpolation: renderer::data_config::LineInterpolation::Linear,
-            },
+            line: renderer::DataLineStyleConfig::new()
+                .with_line_style(style)
+                .with_line_color(RED)
+                .with_line_width(width)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(renderer::data_config::LineInterpolation::Linear),
             arrows: Some(renderer::StreamlineArrows {
                 spacing_px: 24.0,
                 head_length_px: 9.0,
@@ -5475,7 +5475,7 @@ fn assert_member_pick_matches_paint(
     {
         failures.push(format!("pick at ({cx}, {cy}) of {subject}'s ink misses"));
     }
-    renderer.remove_chart(probe.id).unwrap();
+    renderer.chart_mut(probe.id).unwrap().remove().unwrap();
     assert!(
         failures.is_empty(),
         "{what} at {scale}x: {} disagreements, first {:?}",
@@ -5532,14 +5532,15 @@ fn offset_lines_pick_where_their_shifted_parts_paint() {
     let dashed = SeriesConfig {
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
             scatter: Some(markers),
-            line: Some(renderer::DataLineStyleConfig {
-                line_style: LineStylePreset::Dash,
-                line_color: BLUE,
-                line_width: 2.0,
-                fill: None,
-                fill_color: None,
-                interpolation: LineInterpolation::Linear,
-            }),
+            line: Some(
+                renderer::DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Dash)
+                    .with_line_color(BLUE)
+                    .with_line_width(2.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(LineInterpolation::Linear),
+            ),
             errors: Some(renderer::data_config::ErrorBars {
                 x: None,
                 y: Some(ErrorRef::Symmetric {

@@ -27,7 +27,7 @@ pub struct RendererColumnUpsert<'a> {
 /// [`Renderer::begin_column_upload`] and installed by
 /// [`Renderer::commit_column_upload`].
 ///
-/// It owns its mapped staging buffer ([`data_render::ColumnStaging`]) and
+/// It owns its mapped staging buffer (a `ColumnStaging`) and
 /// borrows nothing, so a host can keep it across calls. Chunks are written
 /// in index order with [`Self::write_range`]; a refused chunk changes
 /// nothing. Dropping the upload cancels it and releases the staging buffer.
@@ -100,7 +100,7 @@ impl ColumnUpload {
 
 /// A prepared replacement of some columns, records and ragged columns, the
 /// removal of others and one chart's config and series
-/// ([`Renderer::begin_replace_chart_sources`], #311): nothing is published
+/// ([`ChartMut::begin_replace_sources`], #311): nothing is published
 /// until [`Self::commit`], and dropping it leaves the renderer as it was.
 #[must_use = "dropping a ChartSourcesReplacement leaves renderer authority unchanged"]
 pub struct ChartSourcesReplacement<'a> {
@@ -150,7 +150,7 @@ impl ChartSourcesReplacement<'_> {
 
 /// Prepared renderer side of the bundled demo transaction.
 /// A prepared replacement of some columns and one chart
-/// ([`Renderer::begin_replace_chart_columns`]): nothing is published until
+/// ([`ChartMut::begin_replace_columns`]): nothing is published until
 /// [`Self::commit`], and dropping it leaves the renderer as it was.
 #[must_use = "dropping a ChartColumnsReplacement leaves renderer authority unchanged"]
 pub struct ChartColumnsReplacement<'a, const N: usize> {
@@ -192,15 +192,13 @@ impl RendererColumnUpsert<'_> {
         value_id: &str,
         lower_id: &str,
         upper_id: &str,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuErrorbarExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuErrorbarExtentTicket> {
         for id in [value_id, lower_id, upper_id] {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
         let engine = prepared_errorbar_extent_engine(self.errorbar_extent_engine)?;
@@ -228,10 +226,7 @@ impl RendererColumnUpsert<'_> {
         &self,
         mode: crate::gpu_extent::GpuSeriesExtentMode,
         columns: crate::gpu_extent::GpuSeriesExtentColumnIds<'_>,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuSeriesExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuSeriesExtentTicket> {
         for id in [
             Some(columns.x),
             Some(columns.y),
@@ -246,7 +241,8 @@ impl RendererColumnUpsert<'_> {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
         let engine = prepared_errorbar_extent_engine(self.errorbar_extent_engine)?;
@@ -271,14 +267,11 @@ impl RendererColumnUpsert<'_> {
     pub fn begin_series_fit_extent(
         &self,
         series: &SeriesConfig,
-    ) -> std::result::Result<
-        Option<crate::gpu_extent::GpuSeriesExtentTicket>,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<Option<crate::gpu_extent::GpuSeriesExtentTicket>> {
         if let Err(FiggyError::ColumnNotResident { id }) =
             require_resident_sources(self.streaming_sources, series)
         {
-            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id });
+            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id }.into());
         }
         let engine = prepared_errorbar_extent_engine(self.errorbar_extent_engine)?;
         let ticket = begin_series_fit_extent_from_pool(

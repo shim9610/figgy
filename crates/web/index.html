@@ -58,7 +58,7 @@
   </script>
 
   <script type="module">
-    import { AxisPreset, ColorCycle, color_cycle_css } from "./figgy-chart.js?v=histogram";
+    import { colorCycleCss } from "./figgy-chart.js?v=histogram";
 
     const status = document.getElementById("status");
     const chart = document.getElementById("chart");
@@ -76,7 +76,7 @@
     });
 
     const showSwatches = (name) => {
-      document.getElementById("swatches").innerHTML = color_cycle_css(ColorCycle[name])
+      document.getElementById("swatches").innerHTML = colorCycleCss(name)
         .map((c) => `<span style="background:${c}"></span>`)
         .join("");
     };
@@ -95,11 +95,11 @@
         return height * [0.15, 1, 0.3, 0.45][i % 4];
       });
       if (dataRegistered) {
-        chart.update_register_column_f32("histogram_edges", edges);
-        chart.update_register_column_f32("histogram_counts", counts);
+        chart.updateRegisterColumnF32("histogram_edges", edges);
+        chart.updateRegisterColumnF32("histogram_counts", counts);
       } else {
-        chart.register_column_f32("histogram_edges", edges);
-        chart.register_column_f32("histogram_counts", counts);
+        chart.registerColumnF32("histogram_edges", edges);
+        chart.registerColumnF32("histogram_counts", counts);
         dataRegistered = true;
       }
       demoLabel = `${binCount.toLocaleString()} bins · baseline 0`;
@@ -107,7 +107,7 @@
       status.textContent = demoLabel;
       };
       const updateSeries = () => {
-      chart.set_series(JSON.stringify([{
+      chart.setSeries([{
         series_id: "subpixel_histogram", label: null,
         x_column: "histogram_edges", y_column: "histogram_counts",
         render_type: { Histogram: { bar: {
@@ -116,15 +116,15 @@
           border_width: border.checked ? 1 : 0, baseline: 0, gap_px: 1, width_ratio: 1,
           orientation: "Vertical",
         } } },
-      }]));
+      }]);
       };
       updateData();
       updateSeries();
-      chart.set_title("Subpixel histogram: maximum per pixel column");
-      chart.set_x_title("bin edge");
-      chart.set_y_title("count");
+      chart.setTitle("Subpixel histogram: maximum per pixel column");
+      chart.setXTitle("bin edge");
+      chart.setYTitle("count");
       window.figgyKernel = chart.kernel;
-      await chart.auto_fit_all(0.12);
+      await chart.autoFitAll(0.12);
       window.figgyChart = chart;
       status.textContent = demoLabel;
       bins.disabled = false;
@@ -146,18 +146,18 @@
       });
 
       document.getElementById("axis-preset").addEventListener("change", (event) => {
-        chart.apply_axis_preset(AxisPreset[event.target.value]);
+        chart.applyAxisPreset(event.target.value);
       });
       document.getElementById("color-cycle").addEventListener("change", (event) => {
-        chart.apply_color_cycle(ColorCycle[event.target.value]);
+        chart.applyColorCycle(event.target.value);
         showSwatches(event.target.value);
       });
       showSwatches("Classic");
 
       const exports = [
-        ["export", () => chart.export_png(2.0), "image/png", "figgy.png"],
-        ["export-svg", () => chart.export_svg(1.0), "image/svg+xml", "figgy.svg"],
-        ["export-pdf", () => chart.export_pdf(1.0), "application/pdf", "figgy.pdf"],
+        ["export", () => chart.exportPng(2.0), "image/png", "figgy.png"],
+        ["export-svg", () => chart.exportSvg(1.0), "image/svg+xml", "figgy.svg"],
+        ["export-pdf", () => chart.exportPdf(1.0), "application/pdf", "figgy.pdf"],
       ];
       for (const [id, run, type, download] of exports) {
         const exportBtn = document.getElementById(id);

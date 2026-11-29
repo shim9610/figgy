@@ -211,7 +211,7 @@ fn one_x_and_two_x_place_every_point_alike() {
 #[test]
 fn annotations_place_and_round_trip_on_a_probability_axis() {
     use renderer::AnnotationSpace;
-    use renderer::annotation::pixel_space_for_config;
+    use renderer::pixel_space_for_config;
     use renderer::{Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationKind};
     let mut r = renderer();
     let series = tail_fixture(&mut r);
@@ -299,7 +299,8 @@ fn annotations_place_and_round_trip_on_a_probability_axis() {
 fn a_moved_and_resized_plot_area_picks_where_it_draws() {
     use renderer::layout::{Element, NudgeResult, Side};
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let series = tail_fixture(&mut r);
     let measure =
         renderer::CpuTextMeasure::for_style(&renderer::default::default_config().draw_style);
@@ -342,7 +343,8 @@ fn a_moved_and_resized_plot_area_picks_where_it_draws() {
 #[test]
 fn an_overlay_on_a_logistic_axis_draws_and_picks_by_its_axis() {
     let mut r = renderer();
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     upload(&mut r, "bx", vec![1.0, 9.0]);
     upload(&mut r, "by", vec![10.0, 90.0]);
     let points = [(3.0, 0.02), (6.0, 0.5), (8.5, 0.97)];

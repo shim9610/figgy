@@ -37,7 +37,7 @@ It writes its output to `target/playground/selftest/` under the working
 directory:
 
 - the lines scene registered as a chart, through a sequence of overlay and
-  subplot edits committed with `Renderer::set_chart_config`, a PNG after each
+  subplot edits committed with `ChartMut::set_config`, a PNG after each
   step;
 - the heatmap scene without its contour label boxes and level 0, as a PNG at
   2x;
@@ -58,7 +58,7 @@ exit status 1.
 
 The tabs at the top switch scenes. They come in two groups: **Cartesian**,
 every scene the `Renderer` draws from a `Config`, and **Radial**, the scenes
-drawn by `RadialRenderer`. The panel on the left names the scene and says what to try.
+of the radial chart, a chart kind of the `Renderer`. The panel on the left names the scene and says what to try.
 Below, the scenes of the Cartesian group are grouped by kind; the names are the
 tab labels.
 

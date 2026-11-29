@@ -311,8 +311,8 @@ created: the gate and reduce pipelines while picking is off, the nearest-datum
 kernel of the chart's projection (flat, or 3D for a 3D chart) and the typed
 data pick kernels of its series' families. Later frames create each pipeline
 in the picker's cache as its compile resolves. A pick that comes first, and
-`enable_gpu_picking_async`, `compile_pick_pipelines_async` and
-`compile_data_pick_pipelines_async`, wait for a scheduled compile instead of
+`enable_gpu_picking`, `ChartMut::compile_pick_pipelines` and
+`ChartMut::compile_data_pick_pipelines`, wait for a scheduled compile instead of
 starting their own. No exact variant is warmed, and a monotonic chart or a
 chart with a streamed series is not warmed (rule 8). These compiles stay out
 of the screen's counts, waits and failures. Tests:
@@ -424,8 +424,8 @@ GPU 환경에서 얻은 결과다. 실제 GPU의 실행 속도나 macOS 정밀�
 한 번, 피커가 아직 만들지 않은 파이프라인을 같은 컴파일 큐에서 대기 중인 그리기 컴파일보다 앞에
 올린다. 피킹이 꺼져 있으면 gate·reduce 파이프라인을, 차트 투영에 맞는 최근접 데이터 커널(평면,
 3D 차트면 3D)을, 시리즈 계열에 맞는 typed 데이터 픽 커널을 올린다. 이후 프레임은 컴파일이 끝나는
-대로 각 파이프라인을 피커 캐시에 만든다. 그보다 먼저 온 픽과 `enable_gpu_picking_async`,
-`compile_pick_pipelines_async`, `compile_data_pick_pipelines_async`는 따로 컴파일하지 않고 예약된
+대로 각 파이프라인을 피커 캐시에 만든다. 그보다 먼저 온 픽과 `enable_gpu_picking`,
+`ChartMut::compile_pick_pipelines`, `ChartMut::compile_data_pick_pipelines`는 따로 컴파일하지 않고 예약된
 컴파일을 기다린다. exact 변형은 미리 컴파일하지 않으며 단조 차트와 스트리밍 시리즈가 있는 차트도
 제외한다(규칙 8). 이 컴파일은 화면의 집계·대기·실패에 넣지 않는다. 테스트는
 `a_drawn_charts_first_pick_compiles_each_pipeline_once`(`crates/web/tests/compile_queue_browser.rs`)와

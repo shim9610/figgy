@@ -130,7 +130,11 @@ fn pass_control(
     r.ensure_target(wgpu::TextureFormat::Rgba8Unorm, 4).unwrap();
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
     let mut view = r
-        .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     let frame = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
@@ -237,7 +241,7 @@ fn pump_export(f: &mut Fixture, operation: StreamingOperation) {
                     .map(|range| {
                         let source = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                         column(
-                            source.data[range.offset as usize..(range.offset + range.len) as usize]
+                            source[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
                         )
                     })
@@ -286,13 +290,9 @@ fn heatmap_browser_fixture_backend_diagnostic() {
     );
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = crate::gpu::request_adapter_async(&instance)
-        .block_on()
-        .unwrap();
+    let adapter = crate::gpu::request_adapter(&instance).block_on().unwrap();
     eprintln!("FIELD adapter {:?}", adapter.get_info());
-    let (device, queue) = crate::gpu::request_device_async(&adapter)
-        .block_on()
-        .unwrap();
+    let (device, queue) = crate::gpu::request_device(&adapter).block_on().unwrap();
     let (device, queue) = (device, queue);
     let make = || {
         Renderer::try_new(
@@ -407,7 +407,7 @@ fn heatmap_browser_fixture_backend_diagnostic() {
                     .iter()
                     .map(|(id, v)| crate::StreamColumn {
                         id: (*id).into(),
-                        len: v.data.len() as u64,
+                        len: v.len() as u64,
                         revision: 1,
                         encoding: crate::StreamEncoding::HiLoF32,
                         replay: crate::StreamReplay::RandomAccess,
@@ -430,7 +430,7 @@ fn heatmap_browser_fixture_backend_diagnostic() {
             .register_chart(config.clone(), series.clone())
             .unwrap();
         let view = renderer
-            .create_chart_view(&chart, config.chart_area.0)
+            .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
             .unwrap();
         renderer
             .request_auto_streaming_chart(

@@ -144,7 +144,13 @@ impl DecorationLayout {
         }
         Ok(r)
     }
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("decorations", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if let Some(r) = self.data_area {
             self.resolve_data_area(r)?;
         }
@@ -535,13 +541,13 @@ mod tests {
             }],
             selected: None,
         };
-        assert!(state.validate().is_err());
+        assert!(state.validate_rule().is_err());
         state.offsets[0].offset = [1., 2.];
         state.offsets.push(state.offsets[0].clone());
-        assert!(state.validate().is_err());
+        assert!(state.validate_rule().is_err());
         state.offsets.pop();
         state.offsets[0].element = DecorationId::Axis(Side::Left);
-        assert!(state.validate().is_err());
+        assert!(state.validate_rule().is_err());
     }
     #[cfg(feature = "serde")]
     #[test]

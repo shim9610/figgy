@@ -273,9 +273,8 @@ pub(in crate::renderer) fn value_label_axis<'c>(
     render_type: &DataRenderType,
 ) -> &'c crate::config::AxisOptions {
     let horizontal = render_type.radar().is_none()
-        && config.bar_groups.as_ref().is_some_and(|groups| {
-            groups.direction == crate::data_config::CategoryBarDirection::Horizontal
-        });
+        && config.effective_bar_groups().direction
+            == crate::data_config::CategoryBarDirection::Horizontal;
     let (axis, opposite) = if horizontal {
         (&config.bottom_x, &config.top_x)
     } else {
@@ -339,10 +338,8 @@ fn value_label_color(
         return Color::WHITE;
     }
     if let Some(bars) = render_type.category_bars() {
-        let stacked = config
-            .bar_groups
-            .as_ref()
-            .is_some_and(|groups| groups.mode != crate::data_config::CategoryBarMode::Grouped);
+        let stacked =
+            config.effective_bar_groups().mode != crate::data_config::CategoryBarMode::Grouped;
         let inside = match bars.labels.placement {
             crate::data_config::CategoryBarLabels::Inside => true,
             crate::data_config::CategoryBarLabels::Auto => stacked,

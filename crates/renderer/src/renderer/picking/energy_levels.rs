@@ -14,8 +14,10 @@ pub(in crate::renderer) fn pick_energy_levels(
     document: &[SeriesConfig],
     request: &GpuPickRequest,
 ) -> Result<Option<crate::gpu_data_pick::RankedPickedData>> {
-    use crate::energy_levels::{LevelHit, LevelPlacement, drawn_records};
     use crate::pick::PickedData;
+    use crate::{
+        energy_levels::LevelHit, energy_levels::LevelPlacement, energy_levels::drawn_records,
+    };
     let scale = if request.display_scale.is_finite() && request.display_scale > 0.0 {
         request.display_scale
     } else {
@@ -40,7 +42,7 @@ pub(in crate::renderer) fn pick_energy_levels(
         // A Feynman diagram picks its vertices, propagators and labels
         // through the placement its raster draws with (#234).
         if let Some(diagram) = cfg.render_type.feynman() {
-            use crate::feynman::FeynmanHit;
+            use crate::FeynmanHit;
             // A layout that fails or memory that cannot be allocated is the
             // pick's error, as it is the raster's.
             let Some((hit, distance)) = diagram

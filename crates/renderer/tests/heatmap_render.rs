@@ -8,7 +8,7 @@
 //! cell colour can be confused with the black deco ink or the background, and
 //! every assertion names the colour `ColorBarOptions::color_for_z` computes on
 //! the CPU. That is the point of most of these tests — the shader reimplements
-//! `colormap::sample` over the same stops, and the CPU-drawn colourbar strip
+//! `ColorMap::sample` over the same stops, and the CPU-drawn colourbar strip
 //! walks the same ramp, so a divergence between the two paths is the bug this
 //! file exists to catch.
 
@@ -20,7 +20,6 @@ mod test_gpu;
 use harness::{col as col_f64, is_selection, pixel, probe_dir, to8, try_renderer};
 
 use renderer::config::AxisScale;
-use renderer::data::{ColumnPairWriter, ColumnSource};
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation,
     MatrixRef, Shading,
@@ -31,6 +30,7 @@ use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, DataSelectionsConfig, PickedDataRef,
     RasterImage, Renderer, SeriesConfig, encode_png,
 };
+use renderer::{ColumnPairWriter, ColumnSource};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -142,14 +142,13 @@ fn heatmap(
                 fill: Some(fill),
                 contour: Some(ContourConfig {
                     levels,
-                    line: DataLineStyleConfig {
-                        line_style: LineStylePreset::Solid,
-                        line_color: Color::new(0.0, 0.0, 0.0, 0.0),
-                        line_width: 0.0,
-                        fill: None,
-                        fill_color: None,
-                        interpolation: renderer::data_config::LineInterpolation::Linear,
-                    },
+                    line: DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
+                        .with_line_width(0.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
                     per_level_color: None,
                     labels: None,
                 }),
@@ -964,7 +963,11 @@ fn a_short_grid_draws_less_and_reports_it() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(whole, "field").unwrap();
+    let info = renderer
+        .chart(whole)
+        .unwrap()
+        .series_draw_info("field")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(3), Some(2)));
     assert_eq!(info.drawn_count, 6);
     assert!(!info.truncated, "a well-formed grid is not truncated");
@@ -982,7 +985,11 @@ fn a_short_grid_draws_less_and_reports_it() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(short, "field").unwrap();
+    let info = renderer
+        .chart(short)
+        .unwrap()
+        .series_draw_info("field")
+        .unwrap();
     assert_eq!(
         (info.cols, info.rows),
         (Some(3), Some(1)),
@@ -1005,7 +1012,11 @@ fn a_short_grid_draws_less_and_reports_it() {
             )],
         )
         .unwrap();
-    let info = renderer.series_draw_info(extra, "field").unwrap();
+    let info = renderer
+        .chart(extra)
+        .unwrap()
+        .series_draw_info("field")
+        .unwrap();
     assert_eq!((info.cols, info.rows), (Some(3), Some(2)));
     assert!(info.truncated, "the fourth column is surplus");
 }

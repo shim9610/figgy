@@ -194,8 +194,8 @@ document. Contours, fills and step lines, vector fields, colour and size maps,
 polar plots, and documents with overlays or subplots reject streamed sources
 with an explicit error, and so do histograms, categorical bars, box plots,
 range bars and radar series. Pies and donuts keep their values in their own model
-(`RadialChart`), with no `ColumnSource`, and are drawn by `RadialRenderer`. The
-annotation layer works with both renderers.
+(`RadialChart`), with no `ColumnSource`, and are a chart kind of the same
+`Renderer` (`register_radial_chart`). The annotation layer works with both.
 
 ## Quick start
 
@@ -226,7 +226,7 @@ opening a window. `renderer` is the Rust import name of the `figgy-renderer` pac
 use renderer::{Chart, Color, ExportOptions, ExportSource, Renderer, SeriesConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut renderer = Renderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let x: Vec<f64> = (0..=100).map(|i| f64::from(i) / 10.0).collect();
     let f = 0.2;
     let y: Vec<f64> = x
@@ -286,7 +286,7 @@ upload angle and radius columns in place of the sine and set up the chart like
 this:
 
 ```rust,ignore
-use renderer::{format::LabelFormat, polar::PolarOptions};
+use renderer::{format::LabelFormat, PolarOptions};
 
 chart.config_mut().set_polar(Some(PolarOptions::default())); // 0° right, counter-clockwise
 chart.set_x_range(0.0, 360.0); // which angle ticks and spokes are drawn
@@ -302,7 +302,8 @@ A radar chart is a polar chart whose angle axis is categorical, drawn with
 upload, borrowed from the document:
 
 ```rust,ignore
-use renderer::radar::{RadarChart, RadarSeries};
+use renderer::legacy::RadarSeries;
+use renderer::RadarChart;
 use renderer::{Category, Chart, Color, config::Config, encode_png};
 
 let mut chart = RadarChart::default();
@@ -365,6 +366,7 @@ animations and interactive examples.
 | Goal | Example or guide |
 |---|---|
 | Draw in a native window | [winit_simple.rs](crates/renderer/examples/winit_simple.rs) |
+| Draw in a window and pick what is clicked | [winit_pick.rs](crates/renderer/examples/winit_pick.rs) |
 | Embed in egui | [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
 | Edit pies or donuts | [Native editors](crates/renderer/examples/README.md#interactive-examples) |
 | Connect picking, dragging and plot-area resizing | [Interaction guide](crates/renderer/INTERACTION.md) |
@@ -385,8 +387,10 @@ wrapper methods for every renderer feature. Its JavaScript API is its own,
 separate from the Rust library's API. The `FiggyChart` export and the
 `<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
 included) and polar charts (radar charts included, through
-`set_radar_document`). `FiggyBoundedChart`, the radial chart host, covers pies
-and donuts; your page handles their canvas events. The wrapper is the Cargo package `figgy`, built from
+`setRadarDocument`). `FiggyBoundedChart`, the radial chart host, covers pies
+and donuts; your page handles their canvas events. Every export uses
+camelCase names, takes and returns objects, and ships TypeScript
+declarations. The wrapper is the Cargo package `figgy`, built from
 this repository (`publish = false`); the `figgy` crate on crates.io and the
 `figgy` package on npm are unrelated projects.
 

@@ -29,7 +29,7 @@
 //!    snapshot does not reserve bytes for a future allocation.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Number of rows in a [`GpuMemoryUsage`] report.
 pub const GPU_RESOURCE_KIND_COUNT: usize = 14;
@@ -59,8 +59,67 @@ pub struct ResidentAdmissionRequest<'a> {
     pub working_set_limit_bytes: u64,
 }
 
+/// The budget of a promotion of streamed columns into the resident pool
+/// (#498), for [`crate::Renderer::resident_admission_for_streamed_columns`]
+/// and [`crate::Renderer::promote_streamed_columns_to_resident`]: a
+/// [`ResidentAdmissionRequest`] whose column lengths the bindings give.
+/// [`Self::new`] sets the working-set cap; every other field starts at zero
+/// or empty.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct StreamedAdmission<'a> {
+    /// Bytes in the requested working set that are already resident and
+    /// therefore count against its policy cap but not as a new allocation.
+    pub already_resident_working_set_bytes: u64,
+    /// Persistent non-column buffers that the resident representation
+    /// still has to allocate.
+    pub derived_buffer_sizes: &'a [u64],
+    /// Temporary bytes, other than the upload staging and pool relayout
+    /// that figgy calculates itself, which coexist during the transition.
+    pub transition_headroom_bytes: u64,
+    /// Policy cap for the resident working set.
+    pub working_set_limit_bytes: u64,
+}
+
+impl<'a> StreamedAdmission<'a> {
+    /// A promotion capped at `working_set_limit_bytes`.
+    pub fn new(working_set_limit_bytes: u64) -> Self {
+        Self {
+            already_resident_working_set_bytes: 0,
+            derived_buffer_sizes: &[],
+            transition_headroom_bytes: 0,
+            working_set_limit_bytes,
+        }
+    }
+
+    /// The bytes of the working set already resident.
+    pub fn with_already_resident_working_set_bytes(self, bytes: u64) -> Self {
+        Self {
+            already_resident_working_set_bytes: bytes,
+            ..self
+        }
+    }
+
+    /// The derived buffers the resident form allocates.
+    pub fn with_derived_buffer_sizes(self, sizes: &'a [u64]) -> Self {
+        Self {
+            derived_buffer_sizes: sizes,
+            ..self
+        }
+    }
+
+    /// The temporary bytes of the transition.
+    pub fn with_transition_headroom_bytes(self, bytes: u64) -> Self {
+        Self {
+            transition_headroom_bytes: bytes,
+            ..self
+        }
+    }
+}
+
 /// Why a resident resource request is or is not statically admissible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ResidentAdmissionStatus {
     /// Every declared cap admits the request. GPU allocation remains fallible.
     Admissible,
@@ -132,6 +191,7 @@ impl ResidentAdmission {
 /// One row per kind in the report, so a memory regression names the
 /// subsystem that caused it instead of a single opaque total.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[non_exhaustive]
 pub enum GpuResourceKind {
     /// The column pool's slab and defragmentation backup, its growth
     /// candidates and its upload staging, charged to the ledger as the pool
@@ -369,6 +429,11 @@ pub struct GpuLedger {
     /// refuses a promotion when none is set.
     budget: AtomicU64,
     budget_set: AtomicBool,
+    /// Frames open on this bundle: one for each renderer built from it that
+    /// holds a [`FrameGuard`](crate::FrameGuard) open (#512). The bundle
+    /// retires only while it is zero, so a frame one renderer holds open is
+    /// never retired by another renderer's boundary.
+    open_frames: AtomicU32,
 }
 
 /// Fixed-size, generation-free accounting for pending and submitted retirements.
@@ -420,6 +485,7 @@ impl RetiredBytes {
     }
 }
 
+#[cfg(feature = "test-internals")]
 impl Default for GpuLedger {
     fn default() -> Self {
         Self::new()
@@ -427,7 +493,21 @@ impl Default for GpuLedger {
 }
 
 impl GpuLedger {
+    /// A fresh ledger with no budget, for the renderer's own tests
+    /// (`test-internals`, #497): a host's ledger is its
+    /// [`RendererDevice`](crate::RendererDevice)'s.
+    #[cfg(feature = "test-internals")]
     pub fn new() -> Self {
+        Self::empty()
+    }
+
+    /// A fresh ledger with no budget: the one a device bundle starts with.
+    #[cfg(not(feature = "test-internals"))]
+    pub(crate) fn new() -> Self {
+        Self::empty()
+    }
+
+    fn empty() -> Self {
         Self {
             // host-alloc: W1-d
             pending_resources: concurrent_queue::ConcurrentQueue::unbounded(),
@@ -437,7 +517,27 @@ impl GpuLedger {
             peak_bytes: AtomicU64::new(0),
             budget: AtomicU64::new(u64::MAX),
             budget_set: AtomicBool::new(false),
+            open_frames: AtomicU32::new(0),
         }
+    }
+
+    /// Count a frame a renderer of this bundle opened (#512).
+    pub(crate) fn open_frame(&self) {
+        // Saturating: a count of `u32::MAX` open frames cannot be reached by
+        // real renderers, and this must not wrap to zero.
+        self.open_frames
+            .update(Ordering::AcqRel, Ordering::Acquire, |n| n.saturating_add(1));
+    }
+
+    /// Uncount a frame a renderer of this bundle closed (#512).
+    pub(crate) fn close_frame(&self) {
+        self.open_frames
+            .update(Ordering::AcqRel, Ordering::Acquire, |n| n.saturating_sub(1));
+    }
+
+    /// Whether any renderer of this bundle holds a frame open (#512).
+    pub(crate) fn frame_open(&self) -> bool {
+        self.open_frames.load(Ordering::Acquire) > 0
     }
 
     /// The device's memory budget: `None` when device limits are the only
@@ -520,6 +620,16 @@ impl GpuLedger {
             self.retired[allocation.kind.index()].complete(allocation.bytes);
             drop(allocation);
         }
+    }
+
+    /// Whether a retirement waits for a submission boundary: a queued
+    /// resource or byte-only credit not yet taken by [`Self::take_retirement`].
+    pub(crate) fn has_pending_retirement(&self) -> bool {
+        !self.pending_resources.is_empty()
+            || self
+                .retired
+                .iter()
+                .any(|row| row.pending.load(Ordering::Relaxed) > 0)
     }
 
     pub(crate) fn take_retirement(&self) -> RetirementBatch {
@@ -743,10 +853,12 @@ impl TrackedBuffer {
     }
 
     /// The charged size, as accounted (not re-read from the buffer).
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn charged_bytes(&self) -> u64 {
         self.charge.charged_bytes()
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn kind(&self) -> GpuResourceKind {
         self.charge.kind()
     }
@@ -785,10 +897,12 @@ impl TrackedTexture {
         Self { texture, charge }
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn charged_bytes(&self) -> u64 {
         self.charge.charged_bytes()
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn kind(&self) -> GpuResourceKind {
         self.charge.kind()
     }
@@ -979,6 +1093,7 @@ impl GpuByteCharge {
         self.bytes
     }
 
+    #[cfg(any(test, feature = "test-internals"))]
     pub fn kind(&self) -> GpuResourceKind {
         self.kind
     }

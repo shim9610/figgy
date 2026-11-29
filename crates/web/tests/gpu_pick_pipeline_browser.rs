@@ -4,9 +4,8 @@ use renderer::{
     Color, DataRenderType, DataScatterStyleConfig, GpuPickRequest, Renderer, RendererDevice,
     ScatterShape, SeriesConfig, StreamlineSeries,
     config::DrawStyle,
-    data::Column,
     default,
-    gpu::{create_instance, request_adapter_async, request_device_async},
+    gpu::{create_instance, request_adapter, request_device},
     layout::{ChartArea, Rect},
 };
 use wasm_bindgen::{JsCast, JsValue};
@@ -75,13 +74,22 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     chart
         .register_column_f32("raw-pick-y", &[0.0, 1.0, 2.0])
         .expect("y-column registration failed");
-    chart
-        .add_line_series("raw-series", "raw-pick-x", "raw-pick-y", 2.0, "raw")
-        .expect("line registration failed");
+    support::add_line(
+        &mut chart,
+        "raw-series",
+        "raw-pick-x",
+        "raw-pick-y",
+        2.0,
+        "raw",
+    )
+    .expect("line registration failed");
 
-    let mut config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("raw config serialization failed"))
-            .expect("raw config JSON failed to parse");
+    let mut config: renderer::Config = serde_json::from_str(
+        &chart
+            .get_config_json()
+            .expect("raw config serialization failed"),
+    )
+    .expect("raw config JSON failed to parse");
     config.chart_area = ChartArea(Rect {
         x: 0,
         y: 0,
@@ -111,7 +119,7 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
         config.chart_area.0
     );
     chart
-        .set_config(&serde_json::to_string(&config).expect("raw config serialization failed"))
+        .set_config_json(&serde_json::to_string(&config).expect("raw config serialization failed"))
         .expect("raw config update failed");
     chart.resize(100, 100).expect("raw chart resize failed");
     // A pick hits the ink the chart's frames drew (#381).
@@ -128,14 +136,9 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     // The first draw fits the margins to the tick labels; the line's
     // middle datum is the centre of the data area it drew in.
     let [x, y] = data_area_centre(&chart);
-    let picked = chart
-        .pick_point(x, y, 2.0)
-        .await
-        .expect("raw pick failed")
-        .as_string()
-        .expect("known line point was not picked");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("raw pick payload was not JSON");
+    let picked = chart.pick_point(x, y, 2.0).await.expect("raw pick failed");
+    assert!(!picked.is_undefined(), "known line point was not picked");
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "raw-series");
     assert_eq!(picked["point_index"], 1);
 
@@ -150,11 +153,12 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
     let picked = chart
         .pick_point(x, y, 2.0)
         .await
-        .expect("pick after the release failed")
-        .as_string()
-        .expect("a pick after the release resolves to JSON");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("pick payload after the release was not JSON");
+        .expect("pick after the release failed");
+    assert!(
+        !picked.is_undefined(),
+        "a pick after the release resolves to a hit"
+    );
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "raw-series", "{picked}");
     assert_eq!(picked["point_index"], 1, "{picked}");
 }
@@ -183,23 +187,23 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
         y_column: "sl-y".into(),
         z_column: None,
         render_type: DataRenderType::Streamlines(StreamlineSeries {
-            line: renderer::DataLineStyleConfig {
-                line_width: 2.0,
-                ..renderer::DataLineStyleConfig::default()
-            },
+            line: renderer::DataLineStyleConfig::default().with_line_width(2.0),
             arrows: Some(renderer::StreamlineArrows::default()),
             color_map: None,
         }),
     }];
     let json = serde_json::to_string(&series).expect("series serialization failed");
     chart
-        .set_series(&json)
+        .set_series_json(&json)
         .expect("streamline registration failed");
-    assert_eq!(chart.get_series().expect("series read failed"), json);
+    assert_eq!(chart.get_series_json().expect("series read failed"), json);
 
-    let mut config: renderer::Config =
-        serde_json::from_str(&chart.get_config().expect("config serialization failed"))
-            .expect("config JSON failed to parse");
+    let mut config: renderer::Config = serde_json::from_str(
+        &chart
+            .get_config_json()
+            .expect("config serialization failed"),
+    )
+    .expect("config JSON failed to parse");
     config.chart_area = ChartArea(Rect {
         x: 0,
         y: 0,
@@ -219,7 +223,7 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
         axis.max = 2.0;
     }
     chart
-        .set_config(&serde_json::to_string(&config).expect("config serialization failed"))
+        .set_config_json(&serde_json::to_string(&config).expect("config serialization failed"))
         .expect("config update failed");
     chart.resize(100, 100).expect("chart resize failed");
     // A pick hits the ink the chart's frames drew (#381).
@@ -231,14 +235,12 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
     // The first streamline runs along y = 1, the middle of the data area
     // the first draw fitted to the tick labels.
     let [x, y] = data_area_centre(&chart);
-    let picked = chart
-        .pick_point(x, y, 2.0)
-        .await
-        .expect("pick failed")
-        .as_string()
-        .expect("the streamline's middle vertex was not picked");
-    let picked: serde_json::Value =
-        serde_json::from_str(&picked).expect("pick payload was not JSON");
+    let picked = chart.pick_point(x, y, 2.0).await.expect("pick failed");
+    assert!(
+        !picked.is_undefined(),
+        "the streamline's middle vertex was not picked"
+    );
+    let picked: serde_json::Value = support::value(&picked);
     assert_eq!(picked["series_id"], "flow");
     assert_eq!(picked["point_index"], 1);
 }
@@ -246,10 +248,10 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
 #[wasm_bindgen_test(async)]
 async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_error() {
     let instance = create_instance();
-    let adapter = request_adapter_async(&instance)
+    let adapter = request_adapter(&instance)
         .await
         .expect("Chrome/Dawn must expose a WebGPU adapter");
-    let (device, queue) = request_device_async(&adapter)
+    let (device, queue) = request_device(&adapter)
         .await
         .expect("Chrome/Dawn must create a WebGPU device");
     let mut renderer = Renderer::try_new(
@@ -262,42 +264,33 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
     let point_count = 65_537usize;
     for id in ["browser-direct-x", "browser-direct-y"] {
         renderer
-            .add_column(
-                id,
-                &Column {
-                    data: vec![0.0_f32],
-                },
-            )
+            .add_column(id, &vec![0.0_f32])
             .expect("browser direct-scan column upload failed");
     }
     renderer
         .add_column(
             "browser-pick-x",
-            &Column {
-                data: (0..point_count).map(|index| index as f32).collect(),
-            },
+            &(0..point_count)
+                .map(|index| index as f32)
+                .collect::<Vec<f32>>(),
         )
         .expect("browser pick x-column upload failed");
     renderer
-        .add_column(
-            "browser-pick-y",
-            &Column {
-                data: vec![5.0_f32; point_count],
-            },
-        )
+        .add_column("browser-pick-y", &vec![5.0_f32; point_count])
         .expect("browser pick y-column upload failed");
 
-    let scatter = || DataScatterStyleConfig {
-        point_color: Color::BLACK,
-        point_shape: ScatterShape::CircleFilled,
-        // The 65,537 points span 100 px. Keep the radius below neighbour
-        // spacing so only the exact centre point joins the zero-distance tie.
-        point_size: 0.0002,
-        point_style_table: None,
-        point_style_index_column: None,
-        point_style_overrides: None,
-        point_color_map: None,
-        point_size_map: None,
+    let scatter = || {
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::BLACK)
+            .with_point_shape(ScatterShape::CircleFilled)
+            // The 65,537 points span 100 px. Keep the radius below neighbour
+            // spacing so only the exact centre point joins the zero-distance tie.
+            .with_point_size(0.0002)
+            .with_point_style_table(None)
+            .with_point_style_index_column(None)
+            .with_point_style_overrides(None)
+            .with_point_color_map(None)
+            .with_point_size_map(None)
     };
     let series = vec![
         SeriesConfig {
@@ -364,9 +357,13 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
         .register_chart(config, series)
         .expect("chart registration failed");
     // A pick hits the ink the chart's on-screen prepare drew (#381).
-    let stored = renderer.chart_config(chart_id).expect("stored").clone();
+    let stored = renderer.chart(chart_id).expect("stored").config().clone();
     let mut view = renderer
-        .create_chart_view(&renderer::Chart::new(stored.clone()), stored.chart_area.0)
+        .create_chart_view(
+            &renderer::Chart::new(stored.clone()),
+            stored.chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .expect("chart view");
     renderer
         .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
@@ -377,7 +374,8 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 
     push_validation_scope(&device);
     renderer
-        .enable_gpu_picking()
+        .enable_gpu_picking(renderer::PickingOptions::new())
+        .await
         .expect("GPU picker pipeline preparation failed");
     let validation_error = pop_error_scope(&device).await;
     assert!(
@@ -387,23 +385,24 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 
     push_validation_scope(&device);
     renderer
-        .prepare_gpu_picking_for_chart(chart_id)
+        .chart_mut(chart_id)
+        .expect("browser chart pick registry preparation failed")
+        .prepare_picking()
         .expect("browser chart pick registry preparation failed");
     let picked = renderer
-        .pick_chart(
-            chart_id,
-            GpuPickRequest {
-                canvas_position_px: [50.0, 50.0],
-                display_panel_px: Rect {
-                    x: 0,
-                    y: 0,
-                    width: 100,
-                    height: 100,
-                },
-                display_scale: 1.0,
-                max_distance_px: 0.0,
+        .chart_mut(chart_id)
+        .expect("browser pick submission failed")
+        .pick(GpuPickRequest::new(
+            [50.0, 50.0],
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
             },
-        )
+            1.0,
+            0.0,
+        ))
         .expect("browser pick submission failed")
         .resolve()
         .await
@@ -423,9 +422,10 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 
 /// The centre of the chart's data area in canvas pixels, as drawn.
 fn data_area_centre(chart: &figgy::FiggyChart) -> [f32; 2] {
-    let area: serde_json::Value =
-        serde_json::from_str(&chart.data_area_rect().expect("data area read failed"))
-            .expect("data area JSON failed to parse");
+    let area: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart.data_area_rect().expect("data area read failed"),
+    ))
+    .expect("data area JSON failed to parse");
     let rect = &area["canvas"];
     let at = |i: usize| rect[i].as_f64().expect("data area rect") as f32;
     [at(0) + at(2) * 0.5, at(1) + at(3) * 0.5]

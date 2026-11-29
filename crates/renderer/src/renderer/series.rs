@@ -22,7 +22,7 @@ use super::*;
 // `ensure_precise_variants_for_items` and `build_series_layers` read this same
 // predicate, so they agree, compile the scatter pipeline, and draw a
 // `ColumnScatterLayer` for the series. With no scatter config to read,
-// `create_style_for_series_scaled` falls back to
+// `create_style_for_series` at a display scale falls back to
 // `PrimitiveStyle::from_color(BLACK)` — a 4 px filled circle — so the new series
 // silently gains black dots at every data point instead of crashing.
 pub(super) fn has_line(rt: &DataRenderType) -> bool {
@@ -84,6 +84,7 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_) => None,
+        _ => None,
     }
 }
 
@@ -125,6 +126,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         // Arrowheads are not markers either; they are drawn along the line
         // by the vector glyph (`DataRenderType::streamlines`).
         | DataRenderType::Streamlines(_) => None,
+        _ => None,
     }
 }
 
@@ -138,6 +140,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
 /// (from W6) a matrix' grid extent all come out of the same query, so no
 /// primitive ends up without a reporting path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SeriesDrawInfo {
     /// Primitive instances the paint phase issues for this series: points,
     /// line segments, errorbars, or bars.
@@ -177,6 +180,7 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -218,6 +222,7 @@ pub(super) fn extract_field_fill(
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -256,6 +261,7 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -287,6 +293,7 @@ pub(super) fn extract_vector(
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -337,7 +344,7 @@ pub(super) fn series_draw_info_from_pool(
         // the draw then drops every triangle that names a vertex past the
         // end, which this does not count (no index is read on the CPU).
         DataRenderType::TriMesh(mesh) => {
-            let faces = mesh.values.at == crate::tri_mesh::MeshValueLocation::Faces;
+            let faces = mesh.values.at == crate::MeshValueLocation::Faces;
             let stats = pool.triangle_stats(&mesh.triangles);
             let triangles = stats.map_or(0, |stats| u64::from(stats.triangles));
             let values = len(&mesh.values.column);
@@ -373,7 +380,7 @@ pub(super) fn series_draw_info_from_pool(
         // A monotonic series draws its envelope (#271): one segment
         // between adjacent rows of its two envelope columns, sized by the
         // plot width, never by the sample count. Its group's own
-        // truncation is reported by `Renderer::series_draw_info`.
+        // truncation is reported by `ChartRef::series_draw_info`.
         DataRenderType::MonotonicLine(_) => SeriesDrawInfo {
             drawn_count: x.min(y).saturating_sub(1),
             cols: None,
@@ -632,6 +639,13 @@ pub(super) fn series_draw_info_from_pool(
                 }
             }
         }
+        // A kind this renderer does not know draws nothing.
+        _ => SeriesDrawInfo {
+            drawn_count: 0,
+            cols: None,
+            rows: None,
+            truncated: false,
+        },
     }
 }
 
@@ -665,6 +679,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -697,6 +712,7 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -719,6 +735,7 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 
@@ -741,6 +758,7 @@ pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::TriMesh(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
+        _ => None,
     }
 }
 

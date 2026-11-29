@@ -307,11 +307,8 @@ fn a_tall_formula_grows_the_title_band() {
         16.0,
     );
     let measure = CpuTextMeasure::for_style(&cfg.draw_style);
-    let height = renderer::text_render::measure_rich_text(
-        &cfg.chart_title.text,
-        renderer::FontPolicy::Standard,
-    )
-    .height();
+    let height =
+        renderer::measure_rich_text(&cfg.chart_title.text, renderer::FontPolicy::Standard).height();
     assert!(height > 32.0, "{height}");
     assert!(renderer::layout::fit_chart_title_margin(&mut cfg, &measure));
     assert!(cfg.chart_title.top_margin >= height);
@@ -417,7 +414,7 @@ fn any_math_segment_list_measures_and_draws() {
             renderer::FontPolicy::Standard,
             renderer::FontPolicy::Handwritten,
         ] {
-            let m = renderer::text_render::measure_rich_text(&rt, policy);
+            let m = renderer::measure_rich_text(&rt, policy);
             assert!(m.width.is_finite() && m.height().is_finite(), "{m:?}");
             renderer::text_render::draw_rich_text(&mut canvas, &rt, (4.0, 40.0), policy).unwrap();
         }

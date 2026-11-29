@@ -146,7 +146,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
     fn try_from(render: DataRenderType) -> Result<Self, crate::RuleKind> {
         Ok(match render {
             DataRenderType::Xy(xy) => {
-                xy.validate()?;
+                xy.validate_rule()?;
                 let stem = xy.stem;
                 match (xy.scatter, xy.line, xy.errors) {
                     (Some(scatter), None, None) => WireRenderType::Scatter { scatter, stem },
@@ -214,7 +214,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
                 }
             }
             DataRenderType::Field(field) => {
-                field.validate()?;
+                field.validate_rule()?;
                 let FieldSeries {
                     matrix,
                     fill,

@@ -98,10 +98,10 @@ impl Selectable for CategoryLabelElement {
 
 /// How far, px, a press may land from a selected category label's ring and
 /// still grab it (#309): the stroke grab width.
-pub const RING_GRAB_HALF_WIDTH: f32 = STROKE_GRAB_HALF_WIDTH;
+pub(crate) const RING_GRAB_HALF_WIDTH: f32 = STROKE_GRAB_HALF_WIDTH;
 
 /// A selected polar category label's ring (#309) is its one handle: no
-/// squares, a press within [`RING_GRAB_HALF_WIDTH`] of the circle, and a
+/// squares, a press within `RING_GRAB_HALF_WIDTH` of the circle, and a
 /// drag that moves the angle labels as a whole along their spokes
 /// (`Element::AxisLabel(Side::Bottom)`), the label's own offset unchanged.
 impl Resizable for CategoryLabelElement {

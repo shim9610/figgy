@@ -13,8 +13,7 @@ fn pump_with_selection(f: &mut Fixture, operation: StreamingOperation) {
                     .map(|range| {
                         let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                         column(
-                            original.data
-                                [range.offset as usize..(range.offset + range.len) as usize]
+                            original[range.offset as usize..(range.offset + range.len) as usize]
                                 .to_vec(),
                         )
                     })
@@ -117,7 +116,7 @@ fn heatmap_selection_matches_resident_with_bounded_axis_neighbours() {
                             let original =
                                 &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                             column(
-                                original.data
+                                original
                                     [range.offset as usize..(range.offset + range.len) as usize]
                                     .to_vec(),
                             )

@@ -34,8 +34,7 @@ fn heatmap_runtime_typed_pick_submission_failure_retries_without_advancing() {
                 assert!(range.id == "x" || range.id == "y");
                 let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                 let payload = column(
-                    original.data[range.offset as usize..(range.offset + range.len) as usize]
-                        .to_vec(),
+                    original[range.offset as usize..(range.offset + range.len) as usize].to_vec(),
                 );
                 let bindings = [crate::StreamRangeSourceBinding {
                     id: &range.id,
@@ -111,7 +110,7 @@ fn heatmap_runtime_typed_pick_submission_failure_retries_without_advancing() {
     let range = &ranges[0];
     let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
     let payload =
-        column(original.data[range.offset as usize..(range.offset + range.len) as usize].to_vec());
+        column(original[range.offset as usize..(range.offset + range.len) as usize].to_vec());
     f.renderer.cancel_stream_operation(cancelled).unwrap();
     assert!(
         f.renderer

@@ -2,25 +2,113 @@
 
 use super::*;
 
+/// How [`Renderer::create_chart_view`] builds a view (#498).
+/// [`Self::default`] is the stored document at scale 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ViewOptions {
+    /// The display or export scale the chart's pixel values carry (#205).
+    pub display_scale: f32,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self { display_scale: 1.0 }
+    }
+}
+
+impl ViewOptions {
+    /// The default options: scale 1.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options for a chart placed at `display_scale`.
+    pub fn with_display_scale(self, display_scale: f32) -> Self {
+        Self { display_scale }
+    }
+}
+
+/// What [`Renderer::refresh_axis`] composites into the decoration layer
+/// (#498). [`Self::default`] draws no selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AxisRefresh<'a> {
+    /// The element id whose selection highlight is drawn.
+    pub selected: Option<&'a str>,
+}
+
+impl<'a> AxisRefresh<'a> {
+    /// No selection.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The highlight of element `selected` (`None`: none).
+    pub fn with_selected(self, selected: Option<&'a str>) -> Self {
+        Self { selected }
+    }
+}
+
+/// What [`Renderer::refresh_annotations`] draws with the annotation layers
+/// (#498). [`Self::default`] draws no selection and no guides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AnnotationRefresh {
+    /// The index of the selected annotation item.
+    pub selected: Option<usize>,
+    /// The snap guides of the annotation drag in progress (#440).
+    pub guides: crate::layout::SnapGuides,
+}
+
+impl Default for AnnotationRefresh {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            guides: crate::layout::SnapGuides::NONE,
+        }
+    }
+}
+
+impl AnnotationRefresh {
+    /// No selection, no guides.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The selection box of item `selected` (`None`: none).
+    pub fn with_selected(self, selected: Option<usize>) -> Self {
+        Self { selected, ..self }
+    }
+
+    /// The snap guides drawn with the selection box.
+    pub fn with_guides(self, guides: crate::layout::SnapGuides) -> Self {
+        Self { guides, ..self }
+    }
+}
+
 impl Renderer {
     /// Build the per-panel GPU resources: grid + decoration textures and
     /// bind groups, plus the transform uniform buffer + bind group.
     /// `panel_rect` is the panel's pixel rect in surface coordinates.
     /// `chart.config_mut().chart_area` must match `panel_rect` before this
     /// call so the axis raster is drawn correctly. The chart is taken as
-    /// stored (scale 1): [`Self::create_chart_view_at`] takes a placed or
-    /// exported one.
-    pub fn create_chart_view(&self, chart: &Chart, panel_rect: Rect) -> Result<ChartView> {
-        self.create_chart_view_at(chart, panel_rect, 1.0)
+    /// stored with [`ViewOptions::default`] (scale 1). A `chart` whose
+    /// pixel values carry a display or export scale (#205) is given
+    /// [`ViewOptions::with_display_scale`]: the view's rasters snap a broken
+    /// axis' piece frames to whole logical pixels, then scale, so a 2x
+    /// raster is the 1x raster doubled, and its text is hinted only at 1x
+    /// (#357). The view keeps the scale for [`Self::refresh_axis`].
+    pub fn create_chart_view(
+        &self,
+        chart: &Chart,
+        panel_rect: Rect,
+        options: ViewOptions,
+    ) -> Result<ChartView> {
+        self.create_chart_view_scaled(chart, panel_rect, options.display_scale)
     }
 
-    /// [`Self::create_chart_view`] for a `chart` whose pixel values carry
-    /// the display or export `scale` (#205): the view's rasters snap a
-    /// broken axis' piece frames to whole logical pixels, then scale, so a
-    /// 2x raster is the 1x raster doubled, and its text is hinted only at
-    /// 1x (#357). The view keeps the scale for [`Self::refresh_axis`] and
-    /// [`Self::refresh_axis_with_selection`].
-    pub fn create_chart_view_at(
+    pub(in crate::renderer) fn create_chart_view_scaled(
         &self,
         chart: &Chart,
         panel_rect: Rect,
@@ -206,38 +294,28 @@ impl Renderer {
     /// the items changed or when the annotation selection changed. A panel
     /// rect that differs from the view's moves the anchor space as well, so
     /// that case refreshes every layer like [`Self::refresh_axis`].
+    ///
+    /// [`AnnotationRefresh::with_selected`] draws the selection box of an
+    /// annotation item; [`AnnotationRefresh::with_guides`] adds the snap
+    /// guides of the annotation drag in progress (#440), drawn with that box
+    /// in the frame of the view's annotation map (the host's
+    /// [`crate::layout::DragSnap::guides`] for that drag).
+    /// [`crate::layout::SnapGuides::NONE`] removes them, as a host does on
+    /// release. The guides are chrome: no export draws them.
     pub fn refresh_annotations(
         &mut self,
         view: &mut ChartView,
         chart: &Chart,
         panel_rect: Rect,
-        selected: Option<usize>,
+        options: AnnotationRefresh,
     ) -> Result<()> {
         let result = self.refresh_annotations_unreported(
             view,
             chart,
             panel_rect,
-            selected,
-            crate::layout::SnapGuides::NONE,
+            options.selected,
+            options.guides,
         );
-        self.reported(result)
-    }
-
-    /// [`Self::refresh_annotations`] with the snap guides of the annotation
-    /// drag in progress (#440), drawn with the selection box of `selected`
-    /// in the frame of the view's annotation map (the host's
-    /// [`crate::layout::DragSnap::guides`] for that drag).
-    /// [`crate::layout::SnapGuides::NONE`] removes them, as a host does on
-    /// release. The guides are chrome: no export draws them.
-    pub fn refresh_annotations_with_guides(
-        &mut self,
-        view: &mut ChartView,
-        chart: &Chart,
-        panel_rect: Rect,
-        selected: Option<usize>,
-        guides: crate::layout::SnapGuides,
-    ) -> Result<()> {
-        let result = self.refresh_annotations_unreported(view, chart, panel_rect, selected, guides);
         self.reported(result)
     }
 
@@ -257,7 +335,7 @@ impl Renderer {
             crate::layout::SnapGuides::NONE
         };
         if view.panel_rect != panel_rect {
-            return self.refresh_axis(view, chart, panel_rect);
+            return self.refresh_axis(view, chart, panel_rect, AxisRefresh::new());
         }
         view.advance_content_revision()?;
         self.refresh_annotation_layers(view, chart, panel_rect)
@@ -364,51 +442,30 @@ impl Renderer {
     /// `&mut self`: the constellation backdrop cache (`space_bg`) lives on
     /// the renderer and may be (re)baked here — same prepare-phase mutability
     /// rule as `paint`.
+    ///
+    /// [`AxisRefresh::with_selected`] composites the selection highlight of
+    /// the element it names into the decoration layer (selection draws
+    /// above the data, never below). The name is the element id the hit map
+    /// reports (`Selectable::element_id`, `"axis_bottom"`,
+    /// `"overlay_0:legend"`, ...); the box is built from the element's drawn
+    /// parts on the document's active layer, the same box
+    /// [`Self::selection_box`] returns for host UI. An id no element of the
+    /// active layer has draws nothing. The view's display scale is kept.
     pub fn refresh_axis(
         &mut self,
         view: &mut ChartView,
         chart: &Chart,
         panel_rect: Rect,
-    ) -> Result<()> {
-        self.refresh_axis_with_selection(view, chart, panel_rect, None)
-    }
-
-    /// [`Self::refresh_axis`] plus the selection highlight of the element
-    /// `selected` names composited into the decoration layer (selection draws
-    /// above the data, never below). `selected` is the element id the hit
-    /// map reports (`Selectable::element_id`, `"axis_bottom"`,
-    /// `"overlay_0:legend"`, ...); the box is built from the element's drawn
-    /// parts on the document's active layer, the same box
-    /// [`Self::selection_box`] returns for host UI. An id no element of the
-    /// active layer has draws nothing.
-    pub fn refresh_axis_with_selection(
-        &mut self,
-        view: &mut ChartView,
-        chart: &Chart,
-        panel_rect: Rect,
-        selected: Option<&str>,
+        options: AxisRefresh<'_>,
     ) -> Result<()> {
         let scale = view.display_scale;
-        let result =
-            self.refresh_axis_with_selection_unreported(view, chart, panel_rect, selected, scale);
-        self.reported(result)
-    }
-
-    /// [`Self::refresh_axis_with_selection`] for a `chart` whose pixel
-    /// values carry the display or export `scale` (#205), which the view
-    /// then keeps: a host that shows a document scaled to its surface passes
-    /// the placement's scale with the placed chart, so a broken axis' piece
-    /// frames snap to whole logical pixels and 2x stays 1x doubled.
-    pub fn refresh_axis_with_selection_at(
-        &mut self,
-        view: &mut ChartView,
-        chart: &Chart,
-        panel_rect: Rect,
-        selected: Option<&str>,
-        scale: f32,
-    ) -> Result<()> {
-        let result =
-            self.refresh_axis_with_selection_unreported(view, chart, panel_rect, selected, scale);
+        let result = self.refresh_axis_with_selection_unreported(
+            view,
+            chart,
+            panel_rect,
+            options.selected,
+            scale,
+        );
         self.reported(result)
     }
 
@@ -495,7 +552,7 @@ impl Renderer {
 
     /// The selection box of the element `element_id` names on the active
     /// layer of `chart`, in absolute surface coordinates: what
-    /// [`Self::refresh_axis_with_selection`] draws, for host UI that outlines
+    /// [`Self::refresh_axis`] with a selection draws, for host UI that outlines
     /// or hit-tests the selection itself. `None` for an id the active layer
     /// has no element for, or an element that draws nothing.
     pub fn selection_box(

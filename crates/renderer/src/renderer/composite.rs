@@ -438,6 +438,7 @@ pub(crate) fn draw_annotation_overlay(
 /// The panel draw in slot order without a cached data slot: the panel draw of a
 /// host that issues every series itself.
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(test, feature = "test-internals"))]
 pub fn draw_chart_panel_columnar(
     pass: &mut wgpu::RenderPass<'_>,
     target_size: (u32, u32),

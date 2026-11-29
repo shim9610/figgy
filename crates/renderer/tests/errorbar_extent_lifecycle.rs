@@ -51,11 +51,15 @@ fn explicit_preparation_publishes_engine_for_shared_submission() {
     assert!(!renderer.errorbar_extent_engine_ready());
     assert!(matches!(
         renderer.begin_errorbar_extent("x", "x", "x"),
-        Err(GpuExtentError::EngineNotReady)
+        Err(renderer::FiggyError::GpuExtent(
+            GpuExtentError::EngineNotReady
+        ))
     ));
     assert!(matches!(
         renderer.begin_series_extent(GpuSeriesExtentMode::Points, point_columns()),
-        Err(GpuExtentError::EngineNotReady)
+        Err(renderer::FiggyError::GpuExtent(
+            GpuExtentError::EngineNotReady
+        ))
     ));
 
     {
@@ -64,7 +68,9 @@ fn explicit_preparation_publishes_engine_for_shared_submission() {
             .unwrap();
         assert!(matches!(
             provisional.begin_series_extent(GpuSeriesExtentMode::Points, point_columns()),
-            Err(GpuExtentError::EngineNotReady)
+            Err(renderer::FiggyError::GpuExtent(
+                GpuExtentError::EngineNotReady
+            ))
         ));
     }
     assert!(!renderer.errorbar_extent_engine_ready());

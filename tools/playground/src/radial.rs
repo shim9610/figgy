@@ -1,6 +1,7 @@
 //! The radial scene: the DataLess radial chart (pie, donut and detail ring).
 //!
-//! The radial chart has its own small renderer that prepares a frame of an
+//! The radial chart is a chart kind of a `Renderer`: this scene's renderer
+//! draws into the offscreen texture's format, and prepares a frame of an
 //! exact physical size. The host renders that frame (the chart, then the
 //! annotation layer) into an offscreen texture and egui shows it as an image.
 
@@ -9,13 +10,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use renderer::annotation::BoundedAnnotationFrame;
+use renderer::BoundedAnnotationFrame;
 use renderer::layout::NudgeResult;
-use renderer::radial::*;
 use renderer::text::RichText;
 use renderer::{
     Anchor, Annotation, AnnotationAxis, AnnotationKind, Color, DecorationId, LayerHit, LayerRef,
     Material, RendererDevice, ResizeHandle,
+};
+use renderer::{
+    RadialChart, RadialFrame, RadialKind, RadialLabelFormat, RadialLabels, Renderer,
+    RadialSlice, RadialTarget,
 };
 
 use crate::HostCtx;
@@ -60,8 +64,10 @@ enum Drag {
 }
 
 pub struct RadialHost {
-    renderer: RadialRenderer,
-    chart: RadialChart,
+    renderer: Renderer,
+    /// The scene's radial chart: the renderer owns its document (#512).
+    radial: renderer::RadialChartId,
+    /// The scene's document as it opened, for "Reset scene".
     initial: RadialChart,
     frame: Option<Arc<RadialFrame>>,
     layer: Option<Arc<BoundedAnnotationFrame>>,
@@ -79,10 +85,15 @@ pub struct RadialHost {
 impl RadialHost {
     pub fn create(gpu: RendererDevice, kind: SceneKind) -> Result<Self, String> {
         let chart = scenes::radial::document(kind);
+        // The scene draws no Cartesian chart: the smallest column pool.
+        let mut renderer = Renderer::try_new(gpu, FORMAT, 64 * 1024).map_err(|e| e.to_string())?;
+        let radial = renderer
+            .register_radial_chart(chart.clone())
+            .map_err(|e| e.to_string())?;
         Ok(Self {
-            renderer: RadialRenderer::try_new(gpu, FORMAT).map_err(|e| e.to_string())?,
-            initial: chart.clone(),
-            chart,
+            renderer,
+            radial,
+            initial: chart,
             frame: None,
             layer: None,
             target: None,
@@ -95,15 +106,45 @@ impl RadialHost {
         })
     }
 
+    /// A copy of the stored document for an event's edits; [`Self::store`]
+    /// puts it back.
+    fn document(&self) -> RadialChart {
+        self.renderer
+            .radial_chart_ref(self.radial)
+            .map(|radial| radial.chart().clone())
+            .unwrap_or_else(|_| self.initial.clone())
+    }
+
+    /// Replace the stored document with `chart` when an event changed it;
+    /// a refused document is reported and leaves the stored one.
+    fn store(&mut self, chart: RadialChart) {
+        let unchanged = self
+            .renderer
+            .radial_chart_ref(self.radial)
+            .is_ok_and(|radial| radial.chart() == &chart);
+        if unchanged {
+            return;
+        }
+        if let Err(e) = self
+            .renderer
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.set_chart(chart))
+        {
+            self.error = e.to_string();
+        }
+    }
+
     /// Prepare the frame + annotation layer and render them into the texture.
     fn render(&mut self, host: &mut HostCtx<'_>, scale: f32) -> Result<(), String> {
         let frame = self
             .renderer
-            .prepare(&self.chart, self.size, scale)
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.prepare(self.size, scale))
             .map_err(|e| e.to_string())?;
         let layer = self
             .renderer
-            .prepare_annotations(&self.chart, self.size, scale)
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.prepare_annotations(self.size, scale))
             .map_err(|e| e.to_string())?;
         let (w, h) = frame.size();
         if self
@@ -142,7 +183,10 @@ impl RadialHost {
             .unwrap()
             .0
             .create_view(&Default::default());
-        let bg = self.chart.background;
+        let bg = self
+            .renderer
+            .radial_chart_ref(self.radial)
+            .map_or(self.initial.background, |radial| radial.chart().background);
         let mut encoder = host.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -168,17 +212,23 @@ impl RadialHost {
         host.queue.submit([encoder.finish()]);
         self.frame = Some(frame);
         self.layer = Some(layer);
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
         Ok(())
     }
 
     fn on_press(&mut self, p: [f32; 2]) {
+        let mut chart = self.document();
+        self.on_press_on(&mut chart, p);
+        self.store(chart);
+    }
+
+    fn on_press_on(&mut self, chart: &mut RadialChart, p: [f32; 2]) {
         let (Some(frame), Some(layer)) = (self.frame.clone(), self.layer.clone()) else {
             return;
         };
-        let active = self.chart.active_layer();
+        let active = chart.active_layer();
         // The selected annotation's own handles win first.
-        if let Some(DecorationId::Annotation(index)) = self.chart.decorations.selected.clone()
+        if let Some(DecorationId::Annotation(index)) = chart.decorations.selected.clone()
             && let Some(id) = layer.annotations().find(index)
             && let Some(h) = layer.annotations().hit_resize_handle(id, p)
         {
@@ -186,27 +236,27 @@ impl RadialHost {
             return;
         }
         // Then the selected decoration's resize handles.
-        if let Some(selected) = self.chart.decorations.selected.clone()
+        if let Some(selected) = chart.decorations.selected.clone()
             && let Some(id) = frame.decoration(&selected)
-            && let Some(h) = frame.decoration_resize_handle(&self.chart, id, p)
+            && let Some(h) = frame.decoration_resize_handle(chart, id, p)
         {
             self.drag = Drag::Decoration(Some(h));
             return;
         }
-        match layer.route_active_layer(active, p, || frame.decoration_at(&self.chart, p)) {
+        match layer.route_active_layer(active, p, || frame.decoration_at(chart, p)) {
             Some(LayerHit::Annotation { index, .. }) => {
-                self.chart.decorations.selected = Some(DecorationId::Annotation(index));
+                chart.decorations.selected = Some(DecorationId::Annotation(index));
                 self.drag = Drag::Annotation(None);
                 return;
             }
             Some(LayerHit::Element(id)) => {
-                let key = frame.decoration_id(&self.chart, id);
+                let key = frame.decoration_id(chart, id);
                 // Data wins over the plot area until the area itself is selected.
                 let area_passthrough =
-                    key == Some(DecorationId::DataArea) && self.chart.decorations.selected != key;
+                    key == Some(DecorationId::DataArea) && chart.decorations.selected != key;
                 if !area_passthrough {
-                    self.chart.decorations.selected = key;
-                    self.chart.interaction.selected = None;
+                    chart.decorations.selected = key;
+                    chart.interaction.selected = None;
                     self.drag = Drag::Decoration(None);
                     return;
                 }
@@ -222,6 +272,12 @@ impl RadialHost {
 
     /// Apply the press once its data pick has answered.
     fn poll_press(&mut self) {
+        let mut chart = self.document();
+        self.poll_press_on(&mut chart);
+        self.store(chart);
+    }
+
+    fn poll_press_on(&mut self, chart: &mut RadialChart) {
         let Some((press, pick)) = &mut self.press else {
             return;
         };
@@ -229,23 +285,29 @@ impl RadialHost {
         let area = matches!(press, Press::AreaOrData) && hit.is_none();
         self.press = None;
         if area {
-            self.chart.decorations.selected = Some(DecorationId::DataArea);
-            self.chart.interaction.selected = None;
+            chart.decorations.selected = Some(DecorationId::DataArea);
+            chart.interaction.selected = None;
             self.drag = Drag::Decoration(None);
         } else {
-            self.chart.decorations.selected = None;
-            self.chart.interaction.selected = hit;
+            chart.decorations.selected = None;
+            chart.interaction.selected = hit;
         }
     }
 
     fn on_move(&mut self, dx: f32, dy: f32, scale: f32) {
+        let mut chart = self.document();
+        self.on_move_on(&mut chart, dx, dy, scale);
+        self.store(chart);
+    }
+
+    fn on_move_on(&mut self, chart: &mut RadialChart, dx: f32, dy: f32, scale: f32) {
         let (Some(frame), Some(layer)) = (self.frame.clone(), self.layer.clone()) else {
             return;
         };
-        let Some(selected) = self.chart.decorations.selected.clone() else {
+        let Some(selected) = chart.decorations.selected.clone() else {
             return;
         };
-        let previous = self.chart.clone();
+        let previous = chart.clone();
         let moved = match self.drag {
             Drag::None => return,
             Drag::Annotation(handle) => {
@@ -254,7 +316,7 @@ impl RadialHost {
                 };
                 let map = layer.annotations();
                 let Some(id) = map.find(index) else { return };
-                let items = &mut self.chart.annotations;
+                let items = &mut chart.annotations;
                 match handle {
                     Some(h) => map.resize_by(items, id, h, dx, dy),
                     None => map.drag_by(items, id, dx, dy),
@@ -265,8 +327,8 @@ impl RadialHost {
                     return;
                 };
                 match handle {
-                    Some(h) => frame.resize_decoration(&mut self.chart, id, h, dx, dy),
-                    None => frame.drag_decoration(&mut self.chart, id, dx, dy),
+                    Some(h) => frame.resize_decoration(chart, id, h, dx, dy),
+                    None => frame.drag_decoration(chart, id, dx, dy),
                 }
             }
         };
@@ -274,42 +336,52 @@ impl RadialHost {
         if moved == Some(NudgeResult::Moved)
             && self
                 .renderer
-                .prepare(&self.chart, self.size, scale)
+                .radial_chart(self.radial)
+                .and_then(|mut radial| {
+                    radial.set_chart(chart.clone())?;
+                    radial.prepare(self.size, scale)
+                })
                 .is_err()
         {
-            self.chart = previous;
+            *chart = previous;
         }
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, host: &mut HostCtx<'_>) {
+        let mut chart = self.document();
+        self.controls_on(&mut chart, ui, host);
+        self.store(chart);
+    }
+
+    fn controls_on(&mut self, chart: &mut RadialChart, ui: &mut egui::Ui, host: &mut HostCtx<'_>) {
         section(ui, "Chart", true, |ui| {
-            inspector(ui, &mut self.chart);
+            inspector(ui, chart);
         });
         section(ui, "Selection & layers", true, |ui| {
-            ui.label(format!("Data: {:?}", self.chart.interaction.selected));
-            ui.label(format!("Decoration: {:?}", self.chart.decorations.selected));
-            let mut layer = self.chart.active_layer();
+            ui.label(format!("Data: {:?}", chart.interaction.selected));
+            ui.label(format!("Decoration: {:?}", chart.decorations.selected));
+            let mut layer = chart.active_layer();
             if choice(
                 ui,
                 "Active layer",
                 &mut layer,
                 &[LayerRef::Base, LayerRef::Annotations],
             ) {
-                self.chart.set_active_layer(layer);
+                chart.set_active_layer(layer);
             }
             ui.horizontal(|ui| {
-                let editing = self.chart.decorations.selected == Some(DecorationId::DataArea);
+                let editing = chart.decorations.selected == Some(DecorationId::DataArea);
                 if ui.selectable_label(editing, "Edit plot area").clicked() {
-                    self.chart.decorations.selected = (!editing).then_some(DecorationId::DataArea);
-                    self.chart.interaction.selected = None;
+                    chart.decorations.selected = (!editing).then_some(DecorationId::DataArea);
+                    chart.interaction.selected = None;
                 }
-                if let Some(sel) = self.chart.decorations.selected.clone()
+                if let Some(sel) = chart.decorations.selected.clone()
                     && ui.button("Reset position").clicked()
                 {
-                    self.chart.decorations.reset(&sel);
+                    chart.decorations.reset(&sel);
                 }
                 if ui.button("Reset scene").clicked() {
-                    self.chart = self.initial.clone();
+                    *chart = self.initial.clone();
                 }
             });
         });
@@ -322,7 +394,7 @@ impl RadialHost {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("+ Text").clicked() {
                     add(
-                        &mut self.chart,
+                        chart,
                         AnnotationKind::Text {
                             anchor: Anchor::Ratio { x: 0.5, y: 0.5 },
                             text: RichText::plain("note", Color::BLACK, 15.0, ""),
@@ -333,7 +405,7 @@ impl RadialHost {
                 }
                 if ui.button("+ Arrow").clicked() {
                     add(
-                        &mut self.chart,
+                        chart,
                         AnnotationKind::Arrow {
                             from: Anchor::Ratio { x: 0.2, y: 0.2 },
                             to: Anchor::Ratio { x: 0.45, y: 0.45 },
@@ -344,7 +416,7 @@ impl RadialHost {
                 }
                 if ui.button("+ Span").clicked() {
                     add(
-                        &mut self.chart,
+                        chart,
                         AnnotationKind::Span {
                             axis: AnnotationAxis::X,
                             from: -0.5,
@@ -355,7 +427,7 @@ impl RadialHost {
                 }
                 if ui.button("+ Ref line").clicked() {
                     add(
-                        &mut self.chart,
+                        chart,
                         AnnotationKind::ReferenceLine {
                             axis: AnnotationAxis::Y,
                             value: 20.0,
@@ -369,7 +441,7 @@ impl RadialHost {
                     );
                 }
             });
-            let layer = &mut self.chart.annotations;
+            let layer = &mut chart.annotations;
             ui.checkbox(&mut layer.visible, "Visible");
             ui.label(format!("{} items", layer.items.len()));
             if let Some(l) = &self.layer {
@@ -383,11 +455,13 @@ impl RadialHost {
                 Some((
                     "png",
                     self.renderer
-                        .export_rgba_blocking(
-                            &self.chart,
-                            self.size,
-                            renderer::ExportOptions::document(2.0),
-                        )
+                        .radial_chart(self.radial)
+                        .and_then(|mut radial| {
+                            radial.export_rgba_blocking(
+                                self.size,
+                                renderer::ExportOptions::document(2.0),
+                            )
+                        })
                         .map_err(|e| e.to_string())
                         .and_then(|img| renderer::encode_png(&img).map_err(|e| e.to_string())),
                 ))
@@ -395,11 +469,13 @@ impl RadialHost {
                 Some((
                     "svg",
                     self.renderer
-                        .export_svg_blocking(
-                            &self.chart,
-                            self.size,
-                            renderer::ExportOptions::document(2.0),
-                        )
+                        .radial_chart(self.radial)
+                        .and_then(|mut radial| {
+                            radial.export_svg_blocking(
+                                self.size,
+                                renderer::ExportOptions::document(2.0),
+                            )
+                        })
                         .map(String::into_bytes)
                         .map_err(|e| e.to_string()),
                 ))
@@ -407,11 +483,13 @@ impl RadialHost {
                 Some((
                     "pdf",
                     self.renderer
-                        .export_pdf_blocking(
-                            &self.chart,
-                            self.size,
-                            renderer::ExportOptions::document(2.0),
-                        )
+                        .radial_chart(self.radial)
+                        .and_then(|mut radial| {
+                            radial.export_pdf_blocking(
+                                self.size,
+                                renderer::ExportOptions::document(2.0),
+                            )
+                        })
                         .map_err(|e| e.to_string()),
                 ))
             } else {
@@ -498,7 +576,14 @@ impl RadialHost {
             ui.ctx().request_repaint();
         }
         let hovered = self.hovered;
-        if self.chart.interaction.animate_hover(hovered, dt, 0.16) {
+        let animating = self
+            .renderer
+            .radial_chart(self.radial)
+            .and_then(|mut radial| {
+                radial.edit_chart(|chart| chart.interaction.animate_hover(hovered, dt, 0.16))
+            })
+            .unwrap_or(false);
+        if animating {
             ui.ctx().request_repaint();
         }
         if let Some(t) = hovered {
@@ -529,7 +614,7 @@ impl RadialHost {
         self.layer = None;
         self.press = None;
         self.hover_pick = None;
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
     }
 }
 

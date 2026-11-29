@@ -197,8 +197,7 @@ impl PrepareContext<'_> {
                 )?;
                 // The host-owned path checks polar axes too, as registration
                 // and export do (#160).
-                item.chart_config
-                    .validate_series_on_polar(series.config)
+                model::internal::validate::series_on_polar(item.chart_config, series.config)
                     .map_err(|reason| FiggyError::InvalidSeriesConfig {
                         series_id: series.config.series_id.clone(),
                         kind: reason,

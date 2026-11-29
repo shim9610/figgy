@@ -696,7 +696,7 @@ pub(super) fn matrix_extent(
 }
 
 impl Renderer {
-    pub fn begin_fit_commit(&self, id: ChartId) -> Result<FitCommitToken> {
+    pub(crate) fn begin_fit_commit(&self, id: ChartId) -> Result<FitCommitToken> {
         let state = self
             .chart_states
             .get(&id)
@@ -779,15 +779,21 @@ impl Renderer {
         Ok(())
     }
 
+    /// Commits extents a host measured itself to the chart `token` was taken
+    /// from ([`ChartRef::begin_fit_commit`]), padded by `commit.padding`,
+    /// only while the chart's axes, fit geometry and source columns are the
+    /// ones the token saw: otherwise refused with `StaleStateToken`.
     pub fn commit_auto_fit_all_if_current(
         &mut self,
         token: &FitCommitToken,
-        x_extent: &crate::chart::FitExtent,
-        y_extent: &crate::chart::FitExtent,
-        padding: f64,
+        commit: AutoFitCommit<'_>,
     ) -> Result<()> {
-        let result =
-            self.commit_auto_fit_all_if_current_unreported(token, x_extent, y_extent, padding);
+        let result = self.commit_auto_fit_all_if_current_unreported(
+            token,
+            commit.x_extent,
+            commit.y_extent,
+            commit.padding,
+        );
         self.reported(result)
     }
 
@@ -847,11 +853,9 @@ impl Renderer {
     /// exclusive mutable renderer access before shared extent submission. On
     /// wasm it first awaits `GPUDevice.createComputePipelineAsync`; a failed
     /// warmup leaves the engine unpublished.
-    pub async fn ensure_errorbar_extent_engine(
-        &mut self,
-    ) -> std::result::Result<(), crate::gpu_extent::GpuExtentError> {
+    pub async fn ensure_errorbar_extent_engine(&mut self) -> crate::Result<()> {
         let result = self.ensure_errorbar_extent_engine_unreported().await;
-        self.reported_as(result, crate::gpu_extent::GpuExtentError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     async fn ensure_errorbar_extent_engine_unreported(
@@ -896,9 +900,7 @@ impl Renderer {
     /// [`Self::ensure_errorbar_extent_engine`], without waiting: a native
     /// device compiles the pipelines when they are created.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn ensure_errorbar_extent_engine_blocking(
-        &mut self,
-    ) -> std::result::Result<(), crate::gpu_extent::GpuExtentError> {
+    pub fn ensure_errorbar_extent_engine_blocking(&mut self) -> crate::Result<()> {
         let result = if self.errorbar_extent_engine.is_some() {
             Ok(())
         } else {
@@ -908,7 +910,7 @@ impl Renderer {
             self.pipelines
                 .ensure_category_stack_fit(&self.device, self.pipeline_cache.as_ref());
         }
-        self.reported_as(result, crate::gpu_extent::GpuExtentError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) fn finish_errorbar_extent_engine_preparation(
@@ -935,18 +937,16 @@ impl Renderer {
         value_id: &str,
         lower_id: &str,
         upper_id: &str,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuErrorbarExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuErrorbarExtentTicket> {
         for id in [value_id, lower_id, upper_id] {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
-        begin_errorbar_extent_from_pool(
+        Ok(begin_errorbar_extent_from_pool(
             prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
             &self.device,
             &self.queue,
@@ -954,7 +954,7 @@ impl Renderer {
             value_id,
             lower_id,
             upper_id,
-        )
+        )?)
     }
 
     /// Submit one x/y fit-bound reduction over the primitive rows that
@@ -964,10 +964,7 @@ impl Renderer {
         &self,
         mode: crate::gpu_extent::GpuSeriesExtentMode,
         columns: crate::gpu_extent::GpuSeriesExtentColumnIds<'_>,
-    ) -> std::result::Result<
-        crate::gpu_extent::GpuSeriesExtentTicket,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<crate::gpu_extent::GpuSeriesExtentTicket> {
         for id in [
             Some(columns.x),
             Some(columns.y),
@@ -982,17 +979,18 @@ impl Renderer {
             if self.streaming_sources.contains_key(id) {
                 return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident {
                     id: id.to_owned(),
-                });
+                }
+                .into());
             }
         }
-        begin_series_extent_from_pool(
+        Ok(begin_series_extent_from_pool(
             prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
             &self.device,
             &self.queue,
             &self.pool,
             mode,
             columns,
-        )
+        )?)
     }
 
     /// Begin the normalized drawable fit domain for a series. Histograms remain
@@ -1001,20 +999,17 @@ impl Renderer {
     pub fn begin_series_fit_extent(
         &self,
         series: &SeriesConfig,
-    ) -> std::result::Result<
-        Option<crate::gpu_extent::GpuSeriesExtentTicket>,
-        crate::gpu_extent::GpuExtentError,
-    > {
+    ) -> crate::Result<Option<crate::gpu_extent::GpuSeriesExtentTicket>> {
         if let Err(FiggyError::ColumnNotResident { id }) = self.require_resident_series(series) {
-            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id });
+            return Err(crate::gpu_extent::GpuExtentError::ColumnNotResident { id }.into());
         }
-        begin_series_fit_extent_from_pool(
+        Ok(begin_series_fit_extent_from_pool(
             prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
             &self.device,
             &self.queue,
             &self.pool,
             series,
-        )
+        )?)
     }
 }
 
@@ -1056,7 +1051,7 @@ pub(super) struct AutoFitSeries {
     pub(super) extent: AutoFitSeriesExtent,
 }
 
-/// A whole-chart auto-fit in flight. [`Renderer::begin_auto_fit_all`] takes
+/// A whole-chart auto-fit in flight. [`ChartRef::begin_auto_fit_all`] takes
 /// it; [`Self::resolve`] waits for its reductions without borrowing the
 /// renderer; [`Renderer::commit_auto_fit_all`] applies it, unless the chart
 /// changed in between.
@@ -1219,33 +1214,32 @@ impl Renderer {
     /// `EngineNotReady` while missing): await
     /// [`Self::ensure_errorbar_extent_engine`] first.
     /// A streamed source is refused with `ColumnNotResident`.
-    pub fn begin_auto_fit_all(
+    pub(crate) fn begin_auto_fit_all(
         &self,
         id: ChartId,
         padding: f64,
-    ) -> std::result::Result<AutoFitAllTicket, crate::gpu_extent::GpuExtentError> {
+    ) -> crate::Result<AutoFitAllTicket> {
         let result = self.begin_auto_fit_all_unreported(id, padding);
-        self.reported_as(result, crate::gpu_extent::GpuExtentError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     fn begin_auto_fit_all_unreported(
         &self,
         id: ChartId,
         padding: f64,
-    ) -> std::result::Result<AutoFitAllTicket, crate::gpu_extent::GpuExtentError> {
+    ) -> crate::Result<AutoFitAllTicket> {
         use crate::gpu_extent::GpuExtentError;
         if !padding.is_finite() || padding < 0.0 {
-            return Err(GpuExtentError::from_figgy(FiggyError::InvalidConfig {
+            return Err(FiggyError::InvalidConfig {
                 field: "auto-fit padding",
                 kind: crate::RuleKind::FitPadding,
-            }));
+            });
         }
         let state = self
             .chart_states
             .get(&id)
-            .ok_or(FiggyError::UnknownChart { id })
-            .map_err(GpuExtentError::from_figgy)?;
-        let layer = match self.active_layer(id).map_err(GpuExtentError::from_figgy)? {
+            .ok_or(FiggyError::UnknownChart { id })?;
+        let layer = match self.active_layer(id)? {
             crate::LayerRef::Annotations => crate::LayerRef::Base,
             layer => layer,
         };
@@ -1255,8 +1249,7 @@ impl Renderer {
             self.renderer_identity,
             id,
             state,
-        )
-        .map_err(GpuExtentError::from_figgy)?;
+        )?;
         let kind = if layer_config(&state.config, layer).is_some_and(|c| c.ternary().is_some()) {
             AutoFitAllKind::Skip
         } else if state.config.parallel().is_some() {
@@ -1267,10 +1260,10 @@ impl Renderer {
         let mut series = Vec::new();
         if kind == AutoFitAllKind::Extents {
             series.try_reserve(state.series.len()).map_err(|error| {
-                GpuExtentError::from_figgy(FiggyError::StateAllocationFailed {
+                FiggyError::StateAllocationFailed {
                     resource: "auto-fit series extents",
                     reason: error.to_string(),
-                })
+                }
             })?;
             for (item, stamp) in state.series.iter().zip(&token.series) {
                 let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -1462,6 +1455,18 @@ impl Renderer {
                         y_extent.union(&own_y);
                     }
                 }
+                // An energy-level series fits its value axis to the
+                // energies it draws, read from the SSOT (#203, #500).
+                for item in &state.series {
+                    let Some(own_y) =
+                        crate::chart::energy_level_fit_extent(&state.config, item, &state.series)
+                    else {
+                        continue;
+                    };
+                    if state.config.series_fit_roles(layer, &item.series_id).1 {
+                        y_extent.union(&own_y);
+                    }
+                }
                 // A triangle mesh fits from its vertex columns' statistics
                 // (#210): every registered vertex, referenced or not.
                 for item in &state.series {
@@ -1483,6 +1488,14 @@ impl Renderer {
                     }
                 }
                 chart.auto_fit_layer_extent(layer, &x_extent, &y_extent, padding);
+                // A Feynman diagram's labels keep inside the fitted plot
+                // (#517), as `Chart::auto_fit_layer_union` keeps them.
+                chart.fit_feynman_labels(
+                    layer,
+                    &state.series,
+                    &|_| true,
+                    crate::chart::FitAxes::ALL,
+                )?;
                 if layer_config(chart.config(), layer).is_some_and(|c| c.view_3d().is_some()) {
                     chart.auto_fit_view_3d_z(&self.pool, layer, &state.series, padding)?;
                 }
@@ -1538,6 +1551,39 @@ impl Renderer {
 /// data: 5% of the span, the padding the guides' `auto_fit_*` calls use.
 pub const FIT_RANGES_PADDING: f64 = 0.05;
 
+/// The extents [`Renderer::commit_auto_fit_all_if_current`] commits (#498):
+/// the x and y extents and the padding. [`Self::new`] pads by
+/// [`FIT_RANGES_PADDING`].
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct AutoFitCommit<'a> {
+    /// The extent of the x axis.
+    pub x_extent: &'a crate::chart::FitExtent,
+    /// The extent of the y axis.
+    pub y_extent: &'a crate::chart::FitExtent,
+    /// The padding, as a fraction of each extent's span.
+    pub padding: f64,
+}
+
+impl<'a> AutoFitCommit<'a> {
+    /// `x_extent` and `y_extent`, padded by [`FIT_RANGES_PADDING`].
+    pub fn new(
+        x_extent: &'a crate::chart::FitExtent,
+        y_extent: &'a crate::chart::FitExtent,
+    ) -> Self {
+        Self {
+            x_extent,
+            y_extent,
+            padding: FIT_RANGES_PADDING,
+        }
+    }
+
+    /// These extents padded by `padding`.
+    pub fn with_padding(self, padding: f64) -> Self {
+        Self { padding, ..self }
+    }
+}
+
 impl Renderer {
     /// Fit every axis `series` use to their registered columns, in one
     /// call (#297): the x and y axes of the base chart, of each overlay
@@ -1563,9 +1609,13 @@ impl Renderer {
     /// statistics bound), a linked axis fits its whole link group, a
     /// parallel chart fits each of its axes, a ternary chart and a
     /// categorical axis are left as they are, a Feynman diagram fits its
-    /// vertices and an energy-level series moves no axis. Error bar ends,
+    /// vertices and keeps its labels inside the plot (#517), and an
+    /// energy-level series moves no axis (its host chose the energy
+    /// range; [`Self::fit_config`] and
+    /// [`ChartRef::begin_auto_fit_all`] fit it to the levels it draws, #500).
+    /// Error bar ends,
     /// heatmap cell half-widths and arrow tips are not in the column
-    /// statistics; [`Self::begin_auto_fit_all`] measures a registered
+    /// statistics; [`ChartRef::begin_auto_fit_all`] measures a registered
     /// chart's drawn extents instead. For another padding, or one layer,
     /// call `auto_fit_layer_union` with [`Self::pool`].
     ///
@@ -1600,9 +1650,14 @@ impl Renderer {
                 self.vector_arrow_count(components)?;
             }
         }
+        // An energy-level series keeps the energy range its host chose
+        // (and derived its break from), so the level slots fitted below
+        // are kept on a second fit; the candidate fits and the whole-chart
+        // auto-fit move it (#500).
         chart.auto_fit_every_layer(
             &self.pool,
             series,
+            &|item| item.render_type.energy_levels().is_none(),
             FIT_RANGES_PADDING,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
         )?;
@@ -1647,8 +1702,10 @@ impl Renderer {
     /// use fitted to their registered columns, as [`Self::fit_ranges`]
     /// fits an installed chart (the base chart, each overlay, each subplot
     /// and its overlays, and the z axis of a 3D chart, by the same code
-    /// path), but with `padding` instead of [`FIT_RANGES_PADDING`]. No
-    /// chart, view or column changes; the fit reads the columns' cached
+    /// path), but with `padding` instead of [`FIT_RANGES_PADDING`], and an
+    /// energy-level series fits its value axis to the energies of the
+    /// levels it draws, read from its SSOT (#500). No chart, view or
+    /// column changes; the fit reads the columns' cached
     /// statistics only, apart from a stacked category-bar group's actual
     /// stacks, which a GPU reduction measures on native (#466) as
     /// [`Self::fit_ranges`] does.
@@ -1823,6 +1880,7 @@ impl Renderer {
             config,
             &self.pool,
             series,
+            &|_| true,
             padding,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
         )
@@ -1855,12 +1913,12 @@ impl Renderer {
                 kind,
             })?;
         require_layer_series(config, series)?;
-        config
-            .validate_line_offsets(series)
-            .map_err(|kind| FiggyError::InvalidConfig {
+        model::internal::validate::line_offsets(config, series).map_err(|kind| {
+            FiggyError::InvalidConfig {
                 field: "line_offsets",
                 kind,
-            })?;
+            }
+        })?;
         self.require_fit_series(series)
     }
 
@@ -2473,7 +2531,7 @@ impl LinkExitFitTicket {
 /// bars' value axis in the panel that draws them, in document logical
 /// pixels.
 struct LinkExitSpace {
-    axis: crate::annotation::AxisSpace,
+    axis: model::annotation::AxisSpace,
     plot: crate::layout::RectF,
     horizontal: bool,
 }
@@ -2800,7 +2858,7 @@ impl Renderer {
     /// submitted here and its exits are written by the frame that finds it
     /// complete ([`Self::service_link_exit_fits`]), which commits them the
     /// same way. A chart without links without an exit is left as it is.
-    pub fn fit_chart_link_exits(&mut self, id: ChartId) -> Result<()> {
+    pub(crate) fn fit_chart_link_exits(&mut self, id: ChartId) -> Result<()> {
         let result = self.fit_chart_link_exits_unreported(id);
         self.reported(result)
     }
@@ -2942,10 +3000,7 @@ fn radial_label_cell_layer(cell: usize) -> crate::LayerRef {
 }
 
 /// The polar options of cell `cell`, to write.
-fn radial_label_cell_polar(
-    config: &mut Config,
-    cell: usize,
-) -> Option<&mut crate::polar::PolarOptions> {
+fn radial_label_cell_polar(config: &mut Config, cell: usize) -> Option<&mut crate::PolarOptions> {
     match cell {
         0 => config.polar_mut(),
         _ => config.subplots.get_mut(cell - 1)?.config.polar_mut(),
@@ -3235,7 +3290,7 @@ impl Renderer {
     /// submitted here and the ray is written by the frame that finds it
     /// complete ([`Self::service_radial_label_fits`]), which commits it the
     /// same way. A chart with nothing to choose is left as it is.
-    pub fn fit_chart_radial_labels(&mut self, id: ChartId) -> Result<()> {
+    pub(crate) fn fit_chart_radial_labels(&mut self, id: ChartId) -> Result<()> {
         let result = self.fit_chart_radial_labels_unreported(id);
         self.reported(result)
     }

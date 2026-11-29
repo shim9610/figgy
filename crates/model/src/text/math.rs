@@ -202,7 +202,7 @@ impl MathKind {
 /// or [`MathKind::Sized`] node may stretch: parentheses, brackets, braces,
 /// bars, angle brackets, floors, ceilings, slashes, white brackets, and `.`
 /// for no delimiter.
-pub fn is_delimiter(c: char) -> bool {
+pub(crate) fn is_delimiter(c: char) -> bool {
     matches!(
         c,
         '.' | '('
@@ -232,6 +232,7 @@ pub fn is_delimiter(c: char) -> bool {
 
 /// Why a segment tree is malformed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MathErrorKind {
     /// A node id equal to an earlier node's in the cell.
     DuplicateId,
@@ -1472,18 +1473,18 @@ mod tests {
             )],
             ..crate::defaults::annotation_layer()
         };
-        assert!(malformed(layer.validate()));
+        assert!(malformed(layer.validate_rule()));
         let title = crate::bounded_title::BoundedTitleOptions {
             visible: true,
             text: broken.clone(),
         };
-        assert!(malformed(title.validate()));
+        assert!(malformed(title.validate_rule()));
         let mut radial = crate::defaults::radial_chart();
         radial.chart_title = Some(crate::config::ChartTitleOptions {
             text: broken,
             ..radial.resolved_title()
         });
-        assert!(malformed(radial.validate()));
+        assert!(malformed(radial.validate_rule()));
     }
 
     // `\!` is a space of negative width: allowed on a space inside `Math`

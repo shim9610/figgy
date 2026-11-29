@@ -2725,7 +2725,7 @@ impl GpuDataPickTicket {
     /// [`Self::resolve_full`] if the pick has completed, or the ticket back,
     /// without blocking. A streamed series' pick fails with
     /// [`GpuPickError::Streamed`](crate::gpu_pick::GpuPickError::Streamed).
-    pub fn try_resolve_full(
+    pub(crate) fn try_resolve_full(
         mut self,
     ) -> Result<crate::TryResolve<DataPickResult, Self>, crate::gpu_pick::GpuPickError> {
         let ready = match &mut self.state {
@@ -2842,13 +2842,14 @@ impl GpuDataPickTicket {
 /// A resolved typed data pick (#381): the selected element and the two
 /// answers it is chosen from, each complete on its own.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct DataPickResult {
     /// The element the pick selects: the nearest datum (as
     /// [`PickedData::Point`]) when the series that owns the ink at the
     /// cursor (`point.owner`) has point data, the typed hit `data`
     /// otherwise.
     pub picked: Option<PickedData>,
-    /// The nearest-datum pick ([`crate::Renderer::pick_chart`]): the hit
+    /// The nearest-datum pick ([`crate::ChartMut::pick`]): the hit
     /// when drawn ink is within reach, and every series' nearest datum.
     pub point: crate::PickResult,
     /// The typed hit under the cursor: a bin, body, bar, cell, contour

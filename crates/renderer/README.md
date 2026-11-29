@@ -25,7 +25,7 @@ renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figg
 ```
 
 The Cargo package is **`figgy-renderer`**; the Rust import is **`renderer`**.
-This README describes 0.19.0-beta.3, which is not on crates.io: the latest
+This README describes 0.19.0-beta.4, which is not on crates.io: the latest
 release there is 0.18.1 (with figgy-model 0.12.1), whose API differs. Until
 0.19.0 is published, depend on the repository's default branch, `master`, as
 above, or, for a local checkout, replace `git` with
@@ -68,8 +68,8 @@ its renderers' pipelines through a wgpu pipeline cache whenever the device has
 | Hexbins: host-binned counts on a hexagonal grid | `Renderer` | A `Heatmap` whose `MatrixRef.grid_layout` is `Hexagonal`, shaded flat on linear axes; [hexagonal grids](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md#hexagonal-grids-hexbins) |
 | Colour images (imshow) | `Renderer` | An `RgbImage` series: three channel grids on one lattice mapped from a `range`, no colourbar; [colour images](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md#colour-images-imshow) |
 | Parallel coordinates | `Renderer` | A `Parallel` series on a chart with `Config.parallel`: one column per axis, one polyline per row, each axis its own range; [parallel coordinates](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md#parallel-coordinates) |
-| Pies and donuts, including 3D/material styles | `RadialRenderer` | `RadialChart` with its slice values in the model; [radial guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADIAL.md) |
-| Sunbursts (nested rings) | `RadialRenderer` | A flat `RadialChart` whose slices carry `children`, each ring over its parent's span; [radial guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADIAL.md#sunbursts-nested-rings) |
+| Pies and donuts, including 3D/material styles | `Renderer::register_radial_chart` | `RadialChart` with its slice values in the model; [radial guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADIAL.md) |
+| Sunbursts (nested rings) | `Renderer::register_radial_chart` | A flat `RadialChart` whose slices carry `children`, each ring over its parent's span; [radial guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADIAL.md#sunbursts-nested-rings) |
 | Individual, grouped and stacked bars | `Renderer` | `CategoryBars` series over a categorical axis, or a legacy `CategoricalChart` read by `Config::from_categorical`; [bar guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/CATEGORICAL.md); on a polar chart the bars fan around the centre as a [rose](https://github.com/shim9610/figgy/blob/master/crates/renderer/POLAR.md#roses-polar-bars) |
 | Grouped/notched boxes and outliers | `Renderer` | `BoxPlot` series over a categorical axis, reading a record of supplied statistics and a ragged outlier column, or a legacy `BoxPlotChart` read by `Config::from_boxplot`; [boxplot guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/BOXPLOT.md) |
 | Radar (spider) charts | `Renderer` with `Config.polar` | `Radar` series over a categorical angle axis, one value column per series, or a legacy `RadarChart` read by `Config::from_radar`; [radar guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADAR.md) |
@@ -131,7 +131,7 @@ it returns the same encoded values for the same source revision; see the
 | --- | --- |
 | `helpers` (default) | Host conveniences: `Default` on the document types, the `default` builders and series constructors, `theme`, `Renderer::headless`/`headless_blocking` and `save_blocking`. The library itself builds without it. |
 | `serde` | Serialization of re-exported model types; no application file format |
-| `cpu-twin` | Test support: CPU twins of the shader coverage (`renderer::pick::cpu_twin`). Not for applications. |
+| `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 
 Direct GPU sharing requires **wgpu 30**. CI covers native Linux/Vulkan,
 Windows/DX12 and macOS/Metal, plus WASM compilation. Software Vulkan/WARP and
@@ -161,8 +161,8 @@ runnable examples, tests and test fixtures. Gallery PNG/GIF assets and the egui
 examples (a separate crate) stay in the Git repository and are not installed
 with the crate. Architecture illustrations link to a fixed public source revision.
 
-Native package tests run with `cargo test --features serde,cpu-twin`; without
-`cpu-twin` the tests that compare with the CPU twins drop out. They include GPU
+Native package tests run with `cargo test --features serde,test-internals`; without
+`test-internals` the tests that compare with the CPU twins drop out. They include GPU
 pixel, cache and memory regressions and require a working adapter and device;
 initialization errors fail the tests. Software Vulkan can be used on machines
 without a GPU. No window is required. Large stress/probe tests marked `#[ignore]`

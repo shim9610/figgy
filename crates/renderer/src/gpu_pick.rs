@@ -37,18 +37,17 @@ pub(crate) use engine::GpuPickEngine;
 pub use engine::GpuPickTicket;
 #[cfg(test)]
 pub(crate) use engine::PLANET_QUAD_EXTENT;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub(crate) use engine::milkyway_line_half_extent;
 use engine::query_params;
 use engine::{GPU_PICK_DIRECT_SCAN_POINTS, GPU_PICK_WORKGROUP_SIZE, GpuPickTicketState};
 use engine::{ReduceResources, create_buffer_checked, gate_dispatch_layout, lane_base};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use nearest::NEAREST_PICK_COMPILES;
-pub(crate) use nearest::{
-    InkMaskRead, InkRead, InkSeries, NEAREST_PICK_3D_MODULE, NEAREST_PICK_MODULE,
-    NearestPickPipelines, NearestSlot,
-};
+pub(crate) use nearest::{InkMaskRead, InkRead, InkSeries, NearestPickPipelines, NearestSlot};
 pub use nearest::{InkOwner, NearestDatum, NearestPick, NearestPickTicket};
+#[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
+pub(crate) use nearest::{NEAREST_PICK_3D_MODULE, NEAREST_PICK_MODULE};
 #[cfg(test)]
 use registry::GpuPickSeriesId;
 pub(crate) use registry::{GpuPickRegistrySlot, PreparedPickRegistryTransition};

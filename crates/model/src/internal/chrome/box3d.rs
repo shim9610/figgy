@@ -36,7 +36,7 @@ fn fraction(axis: &AxisOptions, value: f64) -> Option<f64> {
 /// value at each major tick of the pane's two axes, from edge to edge,
 /// pane borders included. The x family takes the grid's x styles, y and z
 /// its y styles.
-pub fn emit_box_grid(
+pub(crate) fn emit_box_grid(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -110,7 +110,7 @@ fn box_side(k: usize) -> Side {
 
 /// The box chrome above the data: each axis edge with its ticks, then each
 /// axis' tick labels.
-pub fn emit_box_axes(
+pub(crate) fn emit_box_axes(
     config: &Config,
     da: &DataArea,
     measure: &dyn MeasureText,
@@ -126,7 +126,7 @@ pub fn emit_box_axes(
 
 /// Axis `k`'s edge and ticks (`Element::Axis` of its side): the edge moved
 /// out by `line_offset` along its normal, the ticks along the normal.
-pub fn emit_box_axis_strokes(
+pub(crate) fn emit_box_axis_strokes(
     config: &Config,
     da: &DataArea,
     k: usize,
@@ -182,7 +182,7 @@ pub(crate) fn box_label_reach(config: &Config, k: usize, measure: &dyn MeasureTe
 /// the tick ends along the edge's normal, upright, moved by the label
 /// offsets read along the edge (`label_offset_x`) and along the normal
 /// (`label_offset_y`).
-pub fn emit_box_labels(
+pub(crate) fn emit_box_labels(
     config: &Config,
     da: &DataArea,
     k: usize,

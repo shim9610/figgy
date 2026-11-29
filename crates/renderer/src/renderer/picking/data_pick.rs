@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The one branch of [`Renderer::pick_chart_data`] that answers for a
+/// The one branch of [`ChartMut::pick_data`] that answers for a
 /// series, by its effective primitives. The browser's compile ahead of a
 /// typed pick reads the kernels from the same route (#327).
 #[derive(Clone, Copy)]
@@ -199,7 +199,7 @@ impl Renderer {
 
     /// The typed data pick kernels a pick of chart `id` at `request`
     /// dispatches (#327): the chart routed and its layer's series read as
-    /// [`Self::pick_chart_data`] does, each by its [`DataPickRoute`], with
+    /// [`ChartMut::pick_data`] does, each by its [`DataPickRoute`], with
     /// `pick_value_labels` for a series whose value labels are drawn over
     /// bars, boxes or a radar polygon. A 3D chart picks by its ID render
     /// and needs none.
@@ -222,7 +222,7 @@ impl Renderer {
         );
         let routed = subplot_route(&state.config, &displayed, request.canvas_position_px);
         if let Some(layer) = routed {
-            displayed.active_layer = layer;
+            displayed.set_active_layer(layer);
         }
         let inputs = match routed {
             Some(layer) => layer_pick_inputs(&state.config, layer, &state.series)?,
@@ -317,7 +317,7 @@ impl Renderer {
     /// cells, and contour levels.
     ///
     /// The ticket answers the registered chart's pick (the nearest datum
-    /// and the ink hit, [`Self::pick_chart`]) and the typed hit separately
+    /// and the ink hit, [`ChartMut::pick`]) and the typed hit separately
     /// ([`crate::DataPickResult`], #381): the selected element is the
     /// nearest datum when the ink hits and the chart has a series with
     /// point data, the typed hit otherwise. A datum never competes with a
@@ -326,7 +326,7 @@ impl Renderer {
     /// Source values stay in `ColumnPool`. The CPU supplies only current
     /// render metadata (lane bases, counts, styles and identity indices), while
     /// the bar/field render shaders themselves compute the exact hit geometry.
-    pub fn pick_chart_data(
+    pub(crate) fn pick_chart_data(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
@@ -341,6 +341,14 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> Result<crate::GpuDataPickTicket> {
         self.health.check()?;
+        if self
+            .chart_states
+            .get(&id)
+            .is_some_and(|state| typed_pick_reads_ink(&state.config, &state.series))
+        {
+            self.require_inked(id)?;
+        }
+        self.ensure_gpu_picking().map_err(FiggyError::from)?;
         // A chart with an axis break, a probability axis or polar
         // coordinates is picked with the full shaders only (#299).
         self.admit_chart_shaders(id);
@@ -848,7 +856,7 @@ fn with_typed_layer_inputs<R>(
         None => subplot_route(&state.config, &displayed, request.canvas_position_px),
     };
     if let Some(layer) = layer.or(routed) {
-        displayed.active_layer = layer;
+        displayed.set_active_layer(layer);
     }
     let active = layer
         .or(routed)
@@ -915,6 +923,24 @@ enum TypedPick {
 /// dispatches (#327): its route's kernels, and the value label kernel when
 /// the series is one `value_label_pick_group` places labels over and
 /// `labelled` says it draws them.
+/// Whether a typed pick of a chart reads its ink masks (#498): a line or a
+/// scatter (a point series that draws no field, bar, box or mesh) answers
+/// through the point pick only, which the ink decides, so before the
+/// chart's first on-screen prepare it would hit nothing. A chart of body,
+/// field and mesh series answers its typed hits without the ink.
+fn typed_pick_reads_ink(config: &Config, series: &[SeriesConfig]) -> bool {
+    // A 3D chart is picked by its ID render, which reads no ink.
+    config.view_3d().is_none()
+        && series.iter().any(|cfg| {
+            let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
+            (primitives.line || primitives.scatter)
+                && matches!(DataPickRoute::of(primitives), DataPickRoute::Field)
+                && !primitives.field
+                && !primitives.contour
+                && cfg.render_type.radar().is_none()
+        })
+}
+
 fn series_data_pick_kernels(
     panel: &Config,
     cfg: &SeriesConfig,

@@ -70,7 +70,12 @@ impl Renderer {
     /// point nearest its index. Every other selection steps as
     /// `Config::step_selection` steps it, over the registered column
     /// lengths.
-    pub fn step_chart_selection(&mut self, chart: ChartId, dx: i32, dy: i32) -> Result<bool> {
+    pub(crate) fn step_chart_selection(
+        &mut self,
+        chart: ChartId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<bool> {
         let result = self.step_chart_selection_unreported(chart, dx, dy);
         self.reported(result)
     }

@@ -90,10 +90,10 @@ impl WindowedRenderer<'_> {
         source_id: Option<&str>,
         series_id: &str,
         current: usize,
-        forward: bool,
+        direction: crate::StepDirection,
     ) -> Option<usize> {
         self.inner
-            .next_view_point_index(chart, source_id, series_id, current, forward)
+            .next_view_point_index(chart, source_id, series_id, current, direction)
     }
 
     pub fn begin_stream_export(
@@ -189,8 +189,9 @@ impl Renderer {
         source_id: Option<&str>,
         series_id: &str,
         current: usize,
-        forward: bool,
+        direction: crate::StepDirection,
     ) -> Option<usize> {
+        let forward = matches!(direction, crate::StepDirection::Forward);
         let draw = self
             .stream_runtime
             .as_ref()?
@@ -230,7 +231,8 @@ impl Renderer {
         };
         self.publish_auto_stream_completion(job)
             .map_err(StreamRequestError::into_figgy)?;
-        self.enable_gpu_picking_async().await?;
+        self.enable_gpu_picking(crate::PickingOptions::new())
+            .await?;
         let snapshot = self
             .auto_stream_snapshot(job)
             .ok_or(FiggyError::StaleStateToken {
@@ -400,7 +402,7 @@ impl Renderer {
                         if charges.len() == PAGES_PER_SUBMISSION {
                             self.queue.submit(command_buffers.drain(..));
                             charges.clear();
-                            self.end_gpu_frame();
+                            self.retire_outside_frame();
                         }
                     }
                     Ok(())
@@ -409,13 +411,13 @@ impl Renderer {
             drop(command_buffers);
             drop(charges);
             drop(pick);
-            self.end_gpu_frame();
+            self.retire_outside_frame();
             return Err(error);
         }
         if !charges.is_empty() {
             self.queue.submit(command_buffers.drain(..));
             drop(charges);
-            self.end_gpu_frame();
+            self.retire_outside_frame();
         }
         let result = pick
             .finish()?
@@ -440,7 +442,7 @@ impl Renderer {
                 })
             })
             .transpose()?;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         Ok(result)
     }
 
@@ -500,7 +502,8 @@ impl Renderer {
         }
         self.publish_auto_stream_completion(job)
             .map_err(StreamRequestError::into_figgy)?;
-        self.enable_gpu_picking_async().await?;
+        self.enable_gpu_picking(crate::PickingOptions::new())
+            .await?;
         let snapshot = self
             .auto_stream_snapshot(job)
             .ok_or_else(|| StreamRequestError::from(StreamError::Stale).into_figgy())?;
@@ -738,7 +741,7 @@ impl Renderer {
             Err(error) => Err(error.into()),
         };
         self.cancel_stream_operation(operation)?;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         result
     }
 
@@ -761,7 +764,7 @@ impl Renderer {
         };
         drop(pick.point);
         self.cancel_stream_operation(operation)?;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         result
     }
 
@@ -880,7 +883,7 @@ impl Renderer {
                 drop((encoder, chunk));
                 self.discard_stream_recording(ticket)?;
                 self.cancel_stream_operation(StreamingOperation(ticket.job))?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error.into());
             }
         };
@@ -895,13 +898,13 @@ impl Renderer {
                     .ok_or(FiggyError::internal("a validated stream job has a cursor"))?;
                 draw.offset += primitives;
                 draw.pending = None;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Ok(submission)
             }
             Err(error) => {
                 self.discard_stream_recording(ticket)?;
                 self.cancel_stream_operation(StreamingOperation(ticket.job))?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Err(error)
             }
         }
@@ -1334,7 +1337,7 @@ impl Renderer {
         let result = self.read_stream_export_rgba(&texture).await;
         drop(texture);
         self.cancel_stream_operation(operation)?;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         result
     }
 
@@ -1361,7 +1364,7 @@ impl Renderer {
         operation: StreamingOperation,
     ) -> Result<()> {
         self.cancel_stream_operation(operation)?;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         #[cfg(target_arch = "wasm32")]
         self.wait_submitted_work().await?;
         #[cfg(not(target_arch = "wasm32"))]

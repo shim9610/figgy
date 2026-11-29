@@ -8,7 +8,8 @@ impl Renderer {
         self.visual_revision
     }
 
-    pub fn visual_stamp(&self) -> RendererVisualStamp {
+    #[cfg(test)]
+    pub(crate) fn visual_stamp(&self) -> RendererVisualStamp {
         RendererVisualStamp {
             revision: self.visual_revision,
             font_generation: crate::text_render::font_generation(),
@@ -32,14 +33,14 @@ impl Renderer {
         self.chart_order.len() + self.monotonic_order.len()
     }
 
-    pub fn chart_config(&self, id: ChartId) -> Result<&Config> {
+    pub(crate) fn chart_config(&self, id: ChartId) -> Result<&Config> {
         self.chart_states
             .get(&id)
             .map(|state| &state.config)
             .ok_or(FiggyError::UnknownChart { id })
     }
 
-    pub fn chart_series(&self, id: ChartId) -> Result<&[SeriesConfig]> {
+    pub(crate) fn chart_series(&self, id: ChartId) -> Result<&[SeriesConfig]> {
         self.chart_states
             .get(&id)
             .map(|state| state.series.as_slice())
@@ -54,7 +55,7 @@ impl Renderer {
     /// learns that its 11-edge / 9-count histogram describes 9 bars. Reads current
     /// logical lengths, so the answer follows a replacement without a re-prepare.
     /// This is the complete declared extent, not streaming progress.
-    pub fn series_draw_info(&self, id: ChartId, series_id: &str) -> Result<SeriesDrawInfo> {
+    pub(crate) fn series_draw_info(&self, id: ChartId, series_id: &str) -> Result<SeriesDrawInfo> {
         let state = self
             .chart_states
             .get(&id)
@@ -100,14 +101,15 @@ impl Renderer {
         Ok(info)
     }
 
-    pub fn chart_selection(&self, id: ChartId) -> Result<Option<HitId>> {
+    pub(crate) fn chart_selection(&self, id: ChartId) -> Result<Option<HitId>> {
         self.chart_states
             .get(&id)
             .map(|state| state.selected)
             .ok_or(FiggyError::UnknownChart { id })
     }
 
-    pub fn chart_render_stamp(&self, id: ChartId) -> Result<ChartRenderStamp> {
+    #[cfg(test)]
+    pub(crate) fn chart_render_stamp(&self, id: ChartId) -> Result<ChartRenderStamp> {
         let state = self
             .chart_states
             .get(&id)
@@ -121,7 +123,8 @@ impl Renderer {
         })
     }
 
-    pub fn chart_view_state(&self, id: ChartId) -> Result<ChartViewState> {
+    #[cfg(test)]
+    pub(crate) fn chart_view_state(&self, id: ChartId) -> Result<ChartViewState> {
         self.chart_states
             .get(&id)
             .map(|state| ChartViewState::from_config(&state.config))
@@ -187,7 +190,7 @@ impl Renderer {
         validate_renderer_series(&(&self.pool, &self.streaming_sources), &config, &series)?;
         self.monotonic.refuse_envelope_readers(&series)?;
         self.require_resident_overlay_series(&config, &series)?;
-        config.set_active_layer(config.active_layer);
+        config.set_active_layer(config.active_layer());
         // Linked subplot axes are stored equal to their targets.
         config.sync_subplot_links(None);
         // The chart is created with its fitted values (#357): a new chart's
@@ -251,6 +254,7 @@ impl Renderer {
                 revisions: ChartRevisions::initial(chart_revision),
                 fit_extents: HashMap::new(),
                 display: None,
+                inked: false,
                 #[cfg(target_arch = "wasm32")]
                 pick_warmup: None,
                 link_exit_fit: None,
@@ -281,7 +285,7 @@ impl Renderer {
         Ok(id)
     }
 
-    pub fn remove_chart(&mut self, id: ChartId) -> Result<()> {
+    pub(crate) fn remove_chart(&mut self, id: ChartId) -> Result<()> {
         let result = self.remove_chart_unreported(id);
         self.reported(result)
     }
@@ -316,7 +320,7 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn set_chart_config(&mut self, id: ChartId, config: Config) -> Result<()> {
+    pub(crate) fn set_chart_config(&mut self, id: ChartId, config: Config) -> Result<()> {
         let result = self.set_chart_config_unreported(id, config);
         self.reported(result)
     }
@@ -329,7 +333,7 @@ impl Renderer {
         self.set_chart_config_lent(id, config, &mut lend_none)
     }
 
-    /// [`Self::set_chart_config`] with the sources `lend` lends: a config
+    /// [`ChartMut::set_config`] with the sources `lend` lends: a config
     /// that moves a monotonic series' mapping rebuilds its envelope from
     /// them, or is refused before anything changes (#271).
     pub(in crate::renderer) fn set_chart_config_lent(
@@ -368,7 +372,7 @@ impl Renderer {
         self.require_resident_overlay_series(&config, &state.series)?;
         // The registry never holds a layer address past the overlay list: an
         // out-of-range `Overlay(i)` recovers to `Base` here, as the setter does.
-        config.set_active_layer(config.active_layer);
+        config.set_active_layer(config.active_layer());
         // A linked subplot axis edited in this call moves its whole link
         // group here, inside this one `&mut self` call: no frame can show one
         // member moved and another not.
@@ -496,7 +500,7 @@ impl Renderer {
     /// was one, the raster revision advances so the selection chrome is
     /// redrawn on the next refresh; the data revision is untouched. This is
     /// the document's `active_layer` field, so `chart_config` reflects it.
-    pub fn set_active_layer(
+    pub(crate) fn set_active_layer(
         &mut self,
         id: ChartId,
         layer: crate::LayerRef,
@@ -524,7 +528,7 @@ impl Renderer {
 
     /// The layer that receives pointer interaction, with the out-of-range
     /// fallback applied.
-    pub fn active_layer(&self, id: ChartId) -> Result<crate::LayerRef> {
+    pub(crate) fn active_layer(&self, id: ChartId) -> Result<crate::LayerRef> {
         let result = self.active_layer_unreported(id);
         self.reported(result)
     }
@@ -572,12 +576,12 @@ impl Renderer {
 
     /// Commit the automatic layout of the Feynman series `series_id` of
     /// chart `id` (#234): every vertex without a position gets the one it
-    /// is drawn at ([`crate::feynman::FeynmanSeries::place_vertices`]), so the
+    /// is drawn at ([`crate::FeynmanSeries::place_vertices`]), so the
     /// diagram stays where it is once drawn. The auto-fit pattern: the
     /// renderer writes the display parameter into the registered SSOT and
-    /// the host reads it back through [`Self::chart_series`]. Returns
+    /// the host reads it back through [`ChartRef::series`]. Returns
     /// whether anything was written. Synchronous: the layout is CPU work.
-    pub fn place_feynman_vertices(&mut self, id: ChartId, series_id: &str) -> Result<bool> {
+    pub(crate) fn place_feynman_vertices(&mut self, id: ChartId, series_id: &str) -> Result<bool> {
         let result = self.place_feynman_vertices_unreported(id, series_id);
         self.reported(result)
     }
@@ -628,7 +632,7 @@ impl Renderer {
         &self,
         id: ChartId,
         series_id: &str,
-    ) -> Result<crate::annotation::PixelSpace> {
+    ) -> Result<model::annotation::PixelSpace> {
         let state = self
             .chart_states
             .get(&id)
@@ -641,18 +645,18 @@ impl Renderer {
     /// Drag a part of the Feynman series `series_id` of chart `id` by
     /// `(dx, dy)` document logical pixels (#234), in the series' panel
     /// space: a vertex moves through the axes
-    /// ([`crate::feynman::FeynmanSeries::drag_vertex`]; the first drag
+    /// ([`crate::FeynmanSeries::drag_vertex`]; the first drag
     /// commits the layout) and a propagator bends
-    /// ([`crate::feynman::FeynmanSeries::drag_bend`]). A label moves in
+    /// ([`crate::FeynmanSeries::drag_bend`]). A label moves in
     /// logical pixels through the value-label drag
-    /// ([`crate::feynman::FeynmanSeries::drag_label`]), which needs no
+    /// ([`crate::FeynmanSeries::drag_label`]), which needs no
     /// panel space, and is refused here. The registered series is replaced
-    /// on a move; the host reads it back through [`Self::chart_series`].
-    pub fn drag_feynman(
+    /// on a move; the host reads it back through [`ChartRef::series`].
+    pub(crate) fn drag_feynman(
         &mut self,
         id: ChartId,
         series_id: &str,
-        drag: crate::feynman::FeynmanHit,
+        drag: crate::FeynmanHit,
         dx: f32,
         dy: f32,
     ) -> Result<crate::layout::NudgeResult> {
@@ -664,11 +668,11 @@ impl Renderer {
         &mut self,
         id: ChartId,
         series_id: &str,
-        drag: crate::feynman::FeynmanHit,
+        drag: crate::FeynmanHit,
         dx: f32,
         dy: f32,
     ) -> Result<crate::layout::NudgeResult> {
-        use crate::feynman::FeynmanHit;
+        use crate::FeynmanHit;
         if let FeynmanHit::Label(..) = drag {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series_id.into(),
@@ -711,7 +715,11 @@ impl Renderer {
 
     /// A monotonic line series is refused (`RuleKind::MonotonicGeneralChart`):
     /// it lives only in a monotonic chart (#271).
-    pub fn set_chart_series(&mut self, id: ChartId, series: Vec<SeriesConfig>) -> Result<()> {
+    pub(crate) fn set_chart_series(
+        &mut self,
+        id: ChartId,
+        series: Vec<SeriesConfig>,
+    ) -> Result<()> {
         let result = refuse_monotonic_series(&series)
             .and_then(|()| self.set_chart_series_unreported(id, series));
         self.reported(result)

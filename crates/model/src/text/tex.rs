@@ -29,6 +29,7 @@ use crate::color::Color;
 
 /// Why a TeX string cannot be converted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TexErrorKind {
     /// A command the subset does not know.
     UnknownCommand,

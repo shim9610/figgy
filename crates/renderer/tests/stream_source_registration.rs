@@ -5,9 +5,8 @@ mod test_gpu;
 
 use renderer::default::default_config;
 use renderer::{
-    Column, DataRenderType, DataScatterStyleConfig, FiggyError, LogicalColumn, Renderer,
-    RendererDevice, SeriesConfig, StreamBounds, StreamColumn, StreamEncoding, StreamReplay,
-    StreamStatistics,
+    DataRenderType, DataScatterStyleConfig, FiggyError, LogicalColumn, Renderer, RendererDevice,
+    SeriesConfig, StreamBounds, StreamColumn, StreamEncoding, StreamReplay, StreamStatistics,
 };
 
 fn renderer() -> Renderer {
@@ -62,16 +61,17 @@ fn series(id: &str, x: &str, y: &str) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: renderer::Color::new(0.1, 0.2, 0.8, 1.0),
-                point_shape: renderer::ScatterShape::CircleFilled,
-                point_size: 3.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(renderer::Color::new(0.1, 0.2, 0.8, 1.0))
+                    .with_point_shape(renderer::ScatterShape::CircleFilled)
+                    .with_point_size(3.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -105,7 +105,12 @@ fn arbitrary_columns_register_without_allocating_payload_or_uploading() {
         .register_chart(default_config(), vec![series("s", "column-0", "column-3")])
         .unwrap();
     assert_eq!(
-        renderer.series_draw_info(chart, "s").unwrap().drawn_count,
+        renderer
+            .chart(chart)
+            .unwrap()
+            .series_draw_info("s")
+            .unwrap()
+            .drawn_count,
         u32::MAX as u64
     );
 }
@@ -119,7 +124,7 @@ fn batches_reject_invalid_late_members_without_partial_publication() {
     let chart = renderer
         .register_chart(default_config(), vec![series("s", "x", "y")])
         .unwrap();
-    let stamp = renderer.chart_render_stamp(chart).unwrap();
+    let stamp = renderer.chart(chart).unwrap().render_stamp();
     let memory = renderer.gpu_memory_usage();
     let mut invalid = source("overflow", u32::MAX as u64 + 1);
     for bad in [invalid.clone(), {
@@ -151,16 +156,14 @@ fn batches_reject_invalid_late_members_without_partial_publication() {
     );
     assert_eq!(registered(&renderer, "x"), source("x", 8));
     assert_eq!(registered(&renderer, "y"), source("y", 8));
-    assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+    assert_eq!(renderer.chart(chart).unwrap().render_stamp(), stamp);
     assert_eq!(renderer.gpu_memory_usage(), memory);
 }
 
 #[test]
 fn resident_and_streamed_ids_cannot_shadow_each_other() {
     let mut renderer = renderer();
-    let values = Column {
-        data: vec![1.0f32, 2.0],
-    };
+    let values = vec![1.0f32, 2.0];
     renderer.add_column("resident", &values).unwrap();
     renderer
         .register_streamed_columns(vec![source("stream", 200)])

@@ -47,8 +47,18 @@ pub async fn request_adapter_for_surface_async(
     instance: &wgpu::Instance,
     surface: &wgpu::Surface<'_>,
 ) -> Result<wgpu::Adapter, wgpu::RequestAdapterError> {
+    request_adapter_for_surface_with(instance, surface, wgpu::PowerPreference::None).await
+}
+
+/// [`request_adapter_for_surface_async`] preferring `power_preference`:
+/// the window constructors' request (#498).
+pub(crate) async fn request_adapter_for_surface_with(
+    instance: &wgpu::Instance,
+    surface: &wgpu::Surface<'_>,
+    power_preference: wgpu::PowerPreference,
+) -> Result<wgpu::Adapter, wgpu::RequestAdapterError> {
     let options = wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::None,
+        power_preference,
         force_fallback_adapter: false,
         compatible_surface: Some(surface),
         apply_limit_buckets: false,

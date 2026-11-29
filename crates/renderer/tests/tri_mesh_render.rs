@@ -18,17 +18,16 @@ use harness::to8;
 use test_gpu::shared_device;
 
 use renderer::config::AxisScale;
-use renderer::data::Column;
 use renderer::data_config::{
     ContourConfig, DataLineStyleConfig, FieldFillConfig, FillMode, LineInterpolation, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-use renderer::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, FiggyError, RasterImage, Renderer,
     RendererDevice, RuleKind, SeriesConfig, TriangleSource, encode_png,
 };
+use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -99,14 +98,13 @@ fn chart(bar: Option<ColorBarOptions>) -> Chart {
 }
 
 fn line(color: Color, width: f32) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: color,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(color)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn fill(shading: Shading, mode: FillMode) -> FieldFillConfig {
@@ -155,27 +153,14 @@ fn field(x: f64, y: f64) -> f64 {
 }
 
 fn square(renderer: &mut Renderer, xs: [f64; 4], values: Vec<f64>) {
-    renderer
-        .upsert_column("mx", &Column { data: xs.to_vec() })
-        .unwrap();
-    renderer
-        .upsert_column(
-            "my",
-            &Column {
-                data: SQUARE_Y.to_vec(),
-            },
-        )
-        .unwrap();
-    renderer
-        .upsert_column("mv", &Column { data: values })
-        .unwrap();
+    renderer.upsert_column("mx", &xs.to_vec()).unwrap();
+    renderer.upsert_column("my", &SQUARE_Y.to_vec()).unwrap();
+    renderer.upsert_column("mv", &values).unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: SQUARE_TRIANGLES.to_vec(),
-                },
+                indices: &SQUARE_TRIANGLES.to_vec(),
             },
         )
         .unwrap();
@@ -548,14 +533,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
         )
         .unwrap();
     // A shorter value column leaves vertex 3 without a value.
-    renderer
-        .upsert_column(
-            "mv",
-            &Column {
-                data: vec![0.0, 1.0, 2.0],
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mv", &vec![0.0, 1.0, 2.0]).unwrap();
     let why = reason(renderer.register_chart(
         chart(Some(bar.clone())).config().clone(),
         vec![mesh_series(
@@ -569,9 +547,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
         "{why}"
     );
     // One face value for two triangles.
-    renderer
-        .upsert_column("mv", &Column { data: vec![1.0] })
-        .unwrap();
+    renderer.upsert_column("mv", &vec![1.0]).unwrap();
     let why = reason(renderer.register_chart(
         chart(Some(bar.clone())).config().clone(),
         vec![mesh_series(
@@ -591,14 +567,7 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
         ),
         "{why}"
     );
-    renderer
-        .upsert_column(
-            "mv",
-            &Column {
-                data: vertex_field(),
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mv", &vertex_field()).unwrap();
     let why = reason(renderer.register_chart(
         chart(None).config().clone(),
         vec![mesh_series(
@@ -621,20 +590,13 @@ fn registration_refuses_what_the_mesh_cannot_draw() {
     // On a 3D chart the mesh draws as a surface over its height column
     // (#210), which names a vertex the mesh has like the other columns.
     let mut three_d = chart(Some(bar.clone())).config().clone();
-    three_d.set_view_3d(Some(renderer::view3d::View3d::default()));
+    three_d.set_view_3d(Some(renderer::View3d::default()));
     let mut lifted = mesh_series(MeshValueLocation::Vertices, interpolated, None);
     lifted.z_column = Some("mv".into());
     renderer
         .register_chart(three_d.clone(), vec![lifted.clone()])
         .unwrap();
-    renderer
-        .upsert_column(
-            "mh",
-            &Column {
-                data: vec![0.0, 1.0, 2.0],
-            },
-        )
-        .unwrap();
+    renderer.upsert_column("mh", &vec![0.0, 1.0, 2.0]).unwrap();
     lifted.z_column = Some("mh".into());
     let why = reason(renderer.register_chart(three_d, vec![lifted]));
     assert!(
@@ -662,18 +624,19 @@ fn a_shortened_vertex_column_truncates_and_reports() {
     let id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
-    let info = renderer.series_draw_info(id, "mesh").unwrap();
+    let info = renderer
+        .chart(id)
+        .unwrap()
+        .series_draw_info("mesh")
+        .unwrap();
     assert_eq!(info.drawn_count, 2);
     assert!(!info.truncated);
-    renderer
-        .upsert_column(
-            "mx",
-            &Column {
-                data: vec![0.0, 2.0, 2.0],
-            },
-        )
+    renderer.upsert_column("mx", &vec![0.0, 2.0, 2.0]).unwrap();
+    let info = renderer
+        .chart(id)
+        .unwrap()
+        .series_draw_info("mesh")
         .unwrap();
-    let info = renderer.series_draw_info(id, "mesh").unwrap();
     assert!(info.truncated, "vertex 3 has no x any more");
     let img = export(&mut renderer, &chart, &series, 1.0);
     let (x, y) = data_to_px(&chart, 0.4, 1.5, 1.0);
@@ -696,36 +659,19 @@ fn log_axes_place_the_vertices() {
         return;
     };
     renderer
-        .upsert_column(
-            "mx",
-            &Column {
-                data: vec![1.0, 100.0, 100.0, 1.0],
-            },
-        )
+        .upsert_column("mx", &vec![1.0, 100.0, 100.0, 1.0])
         .unwrap();
     renderer
-        .upsert_column(
-            "my",
-            &Column {
-                data: vec![1.0, 1.0, 100.0, 100.0],
-            },
-        )
+        .upsert_column("my", &vec![1.0, 1.0, 100.0, 100.0])
         .unwrap();
     renderer
-        .upsert_column(
-            "mv",
-            &Column {
-                data: vec![1.0, 1.0, 1.0, 5.0],
-            },
-        )
+        .upsert_column("mv", &vec![1.0, 1.0, 1.0, 5.0])
         .unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: SQUARE_TRIANGLES.to_vec(),
-                },
+                indices: &SQUARE_TRIANGLES.to_vec(),
             },
         )
         .unwrap();
@@ -797,16 +743,11 @@ fn a_million_triangles_draw_to_the_last() {
     }
     let triangles = indices.len() / 3;
     assert!(triangles > 1_000_000, "{triangles}");
-    renderer.upsert_column("mx", &Column { data: xs }).unwrap();
-    renderer.upsert_column("my", &Column { data: ys }).unwrap();
-    renderer.upsert_column("mv", &Column { data: vs }).unwrap();
+    renderer.upsert_column("mx", &xs).unwrap();
+    renderer.upsert_column("my", &ys).unwrap();
+    renderer.upsert_column("mv", &vs).unwrap();
     renderer
-        .upsert_triangles(
-            "tris",
-            &TriangleSource {
-                indices: &Column { data: indices },
-            },
-        )
+        .upsert_triangles("tris", &TriangleSource { indices: &indices })
         .unwrap();
     let bar = colorbar(0.0, 6.0);
     let chart = chart(Some(bar.clone()));
@@ -819,7 +760,12 @@ fn a_million_triangles_draw_to_the_last() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     assert_eq!(
-        renderer.series_draw_info(id, "mesh").unwrap().drawn_count,
+        renderer
+            .chart(id)
+            .unwrap()
+            .series_draw_info("mesh")
+            .unwrap()
+            .drawn_count,
         triangles as u64
     );
     let start = std::time::Instant::now();
@@ -838,7 +784,7 @@ fn a_million_triangles_draw_to_the_last() {
         3,
         "last triangle",
     );
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 
     // Zoomed onto the last quad, the pick at the centroid of its upper-left
     // triangle answers the last triangle; the pick walks all of them.
@@ -862,7 +808,7 @@ fn a_million_triangles_draw_to_the_last() {
         }
         other => panic!("expected the last triangle, got {other:?}"),
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// Rule 10 and the index lanes: a mesh over `2^24 + 2` vertices draws and
@@ -870,7 +816,7 @@ fn a_million_triangles_draw_to_the_last() {
 /// round `2^24 + 1` onto `2^24` and collapse the triangle. The three
 /// vertex columns take about 400 MB of pool, so the test is run manually:
 ///
-/// `cargo test -p figgy-renderer --features serde,cpu-twin --test tri_mesh_render -- --ignored`
+/// `cargo test -p figgy-renderer --features serde,test-internals --test tri_mesh_render -- --ignored`
 #[test]
 #[ignore = "large scale: about 400 MB of pool, run manually"]
 fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
@@ -895,7 +841,9 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         64 * 1024 * 1024,
     )
     .expect("renderer init");
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     let column_bytes = (vertices as u64) * 8;
     if column_bytes
         > limits
@@ -905,12 +853,7 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         // A device that cannot hold the column refuses it at registration,
         // the one failure rule 10 allows.
         let error = renderer
-            .upsert_column(
-                "mx",
-                &Column {
-                    data: vec![0.0; vertices],
-                },
-            )
+            .upsert_column("mx", &vec![0.0; vertices])
             .expect_err("a column past the device's buffer limit is refused");
         println!("{vertices} vertices: refused on this device: {error}");
         return;
@@ -927,9 +870,9 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         vs[i] = field(x, y);
     }
     let start = std::time::Instant::now();
-    renderer.upsert_column("mx", &Column { data: xs }).unwrap();
-    renderer.upsert_column("my", &Column { data: ys }).unwrap();
-    renderer.upsert_column("mv", &Column { data: vs }).unwrap();
+    renderer.upsert_column("mx", &xs).unwrap();
+    renderer.upsert_column("my", &ys).unwrap();
+    renderer.upsert_column("mv", &vs).unwrap();
     // Triangle 0 names low vertices only (all at the same off-plot point,
     // so it paints nothing); triangle 1 is the high one.
     let high = [HIGH as u32 - 1, HIGH as u32, HIGH as u32 + 1];
@@ -937,9 +880,7 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0, 1, 2, high[0], high[1], high[2]],
-                },
+                indices: &vec![0, 1, 2, high[0], high[1], high[2]],
             },
         )
         .unwrap();
@@ -958,7 +899,12 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     assert_eq!(
-        renderer.series_draw_info(id, "mesh").unwrap().drawn_count,
+        renderer
+            .chart(id)
+            .unwrap()
+            .series_draw_info("mesh")
+            .unwrap()
+            .drawn_count,
         2
     );
     // At 1x and 2x the high triangle paints the blend of its own three
@@ -989,7 +935,7 @@ fn a_mesh_past_2_pow_24_vertices_draws_and_picks_its_high_triangle() {
         }
         other => panic!("expected the high triangle, got {other:?}"),
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// Image pixel of data `(x, y)` where the axis chrome places it, through
@@ -1030,16 +976,11 @@ fn a_broken_axis_shades_each_piece_and_leaves_the_gap_empty() {
         let (a, b, c, d) = (i, i + 1, i + 5, i + 4);
         indices.extend_from_slice(&[a, b, c, a, c, d]);
     }
-    renderer.upsert_column("mx", &Column { data: mx }).unwrap();
-    renderer.upsert_column("my", &Column { data: my }).unwrap();
-    renderer.upsert_column("mv", &Column { data: mv }).unwrap();
+    renderer.upsert_column("mx", &mx).unwrap();
+    renderer.upsert_column("my", &my).unwrap();
+    renderer.upsert_column("mv", &mv).unwrap();
     renderer
-        .upsert_triangles(
-            "tris",
-            &TriangleSource {
-                indices: &Column { data: indices },
-            },
-        )
+        .upsert_triangles("tris", &TriangleSource { indices: &indices })
         .unwrap();
     let bar = colorbar(0.0, 6.0);
     let series = [mesh_series(
@@ -1111,7 +1052,9 @@ fn three_hundred_mesh_series_all_draw() {
     for k in [0, 255, 256, 299] {
         assert_eq!(
             renderer
-                .series_draw_info(id, &format!("mesh{k}"))
+                .chart(id)
+                .unwrap()
+                .series_draw_info(&format!("mesh{k}"))
                 .unwrap()
                 .drawn_count,
             2
@@ -1185,22 +1128,24 @@ fn wide_chart(bar: Option<ColorBarOptions>) -> Chart {
 /// A renderer with the GPU picker enabled.
 fn try_picking_renderer() -> Option<Renderer> {
     let mut renderer = try_renderer()?;
-    renderer.enable_gpu_picking().expect("GPU picking");
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .expect("GPU picking");
     Some(renderer)
 }
 
 fn pick_request(x: f32, y: f32, scale: f32, max: f32) -> renderer::GpuPickRequest {
-    renderer::GpuPickRequest {
-        canvas_position_px: [x, y],
-        display_panel_px: Rect {
+    renderer::GpuPickRequest::new(
+        [x, y],
+        Rect {
             x: 0,
             y: 0,
             width: (WIDTH as f32 * scale).round() as u32,
             height: (HEIGHT as f32 * scale).round() as u32,
         },
-        display_scale: scale,
-        max_distance_px: max,
-    }
+        scale,
+        max,
+    )
 }
 
 /// The typed data pick at canvas position `(x, y)` of chart `id` displayed
@@ -1213,7 +1158,9 @@ fn pick_at(
     max: f32,
 ) -> Option<renderer::PickedData> {
     renderer
-        .pick_chart_data(id, pick_request(x, y, scale, max))
+        .chart_mut(id)
+        .unwrap()
+        .pick_data(pick_request(x, y, scale, max))
         .unwrap()
         .resolve()
         .block_on()
@@ -1297,7 +1244,7 @@ fn hover_answers_the_triangle_its_nearest_vertex_and_the_stroke_over_it() {
         pick_data_point(&mut renderer, id, &chart, (-0.5, 2.5)),
         None
     );
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 
     // A third triangle over triangle 0: the later one is drawn on top and
     // answers.
@@ -1305,9 +1252,7 @@ fn hover_answers_the_triangle_its_nearest_vertex_and_the_stroke_over_it() {
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0u32, 1, 2, 0, 2, 3, 0, 1, 2],
-                },
+                indices: &vec![0u32, 1, 2, 0, 2, 3, 0, 1, 2],
             },
         )
         .unwrap();
@@ -1323,7 +1268,7 @@ fn hover_answers_the_triangle_its_nearest_vertex_and_the_stroke_over_it() {
         triangle(pick_data_point(&mut renderer, id, &chart, (1.5, 0.25))),
         (2, 1)
     );
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// What a pixel of `with` adds over `without`: the largest channel change.
@@ -1346,31 +1291,18 @@ fn triangles_and_strokes_pick_where_they_paint() {
     // The square, and a third triangle off to the right.
     let xs = vec![0.0, 2.0, 2.0, 0.0, 2.3, 2.9, 2.6];
     let ys = vec![0.0, 0.0, 2.0, 2.0, 0.2, 0.2, 1.7];
-    renderer
-        .upsert_column("mx", &Column { data: xs.clone() })
-        .unwrap();
-    renderer
-        .upsert_column("my", &Column { data: ys.clone() })
-        .unwrap();
+    renderer.upsert_column("mx", &xs.clone()).unwrap();
+    renderer.upsert_column("my", &ys.clone()).unwrap();
     let values: Vec<f64> = xs.iter().zip(&ys).map(|(x, y)| field(*x, *y)).collect();
+    renderer.upsert_column("mv", &values).unwrap();
     renderer
-        .upsert_column("mv", &Column { data: values })
-        .unwrap();
-    renderer
-        .upsert_column(
-            "mf",
-            &Column {
-                data: vec![1.0, 4.0, f64::NAN],
-            },
-        )
+        .upsert_column("mf", &vec![1.0, 4.0, f64::NAN])
         .unwrap();
     renderer
         .upsert_triangles(
             "tris",
             &TriangleSource {
-                indices: &Column {
-                    data: vec![0u32, 1, 2, 0, 2, 3, 4, 5, 6],
-                },
+                indices: &vec![0u32, 1, 2, 0, 2, 3, 4, 5, 6],
             },
         )
         .unwrap();
@@ -1453,7 +1385,7 @@ fn triangles_and_strokes_pick_where_they_paint() {
                 &failures[..failures.len().min(12)]
             );
             assert!(painted > 200 && clear > 200, "{what}: {painted} / {clear}");
-            renderer.remove_chart(id).unwrap();
+            renderer.chart_mut(id).unwrap().remove().unwrap();
         }
     }
 }
@@ -1624,7 +1556,7 @@ fn a_moved_and_resized_plot_area_draws_and_picks_the_mesh() {
             assert_eq!(expect_triangle(hit, "resized"), want);
         }
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A mesh on an overlay layer draws on that layer's y axis and, with the
@@ -1693,7 +1625,7 @@ fn a_mesh_on_an_overlay_draws_and_picks_by_its_axis() {
         );
         assert_eq!(hit, None, "overlay below its axis' 0 at {scale}x");
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A mesh in a subplot cell draws in that cell's data area, and the
@@ -1750,19 +1682,21 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
                 3,
                 &format!("subplot ({x}, {y}) at {scale}x"),
             );
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [at.0 as f32 + 0.5, at.1 as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [at.0 as f32 + 0.5, at.1 as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: (WIDTH as f32 * scale).round() as u32,
                     height: (2.0 * HEIGHT as f32 * scale).round() as u32,
                 },
-                display_scale: scale,
-                max_distance_px: 1.0,
-            };
+                scale,
+                1.0,
+            );
             let hit = renderer
-                .pick_chart_data(id, request)
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
                 .unwrap()
                 .resolve()
                 .block_on()
@@ -1770,7 +1704,7 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
             assert_eq!(expect_triangle(hit, "subplot"), want);
         }
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
 /// A ratio-anchored annotation draws over the mesh in the document export.
@@ -1817,7 +1751,11 @@ fn an_annotation_draws_over_the_mesh() {
         assert!(white, "the note's white box over the mesh at {scale}x");
     }
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            renderer::ViewOptions::new(),
+        )
         .unwrap();
     assert!(view.annotation_map().find(0).is_some());
 }
@@ -1919,7 +1857,7 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
         .register_chart(document(None, Some(bar.clone())), series())
         .expect("the subplot's colourbar colours its mesh");
     let cell = Chart::new(
-        renderer.chart_config(id).unwrap().subplots[0]
+        renderer.chart(id).unwrap().config().subplots[0]
             .config
             .clone(),
     );
@@ -1944,7 +1882,7 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
             );
         }
     }
-    renderer.remove_chart(id).unwrap();
+    renderer.chart_mut(id).unwrap().remove().unwrap();
     let error = renderer
         .register_chart(document(Some(bar), None), series())
         .unwrap_err();

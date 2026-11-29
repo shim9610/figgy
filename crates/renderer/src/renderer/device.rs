@@ -25,6 +25,7 @@ pub(super) use pipeline_kinds::*;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
 pub(super) use prewarm::*;
+pub use target::FrameGuard;
 pub(super) use target::*;
 pub(super) use target_pipelines::*;
 
@@ -82,7 +83,7 @@ impl RendererDevice {
     }
 
     /// Request a device and queue from `adapter` with figgy's device
-    /// descriptor ([`crate::gpu::request_device_async`]) and bundle them as
+    /// descriptor ([`crate::gpu::request_device`]) and bundle them as
     /// [`Self::new`] does, with the poll thread on native.
     ///
     /// figgy owns this device. In the browser, when the last holder of the
@@ -93,7 +94,7 @@ impl RendererDevice {
     /// [`Self::device`] past that point keeps a clone of this bundle as well.
     /// Native drops never destroy a device. Fails with
     /// [`FiggyError::DeviceCreationFailed`] when the request fails.
-    pub async fn request_async(adapter: &wgpu::Adapter) -> Result<Self> {
+    pub async fn request(adapter: &wgpu::Adapter) -> Result<Self> {
         let (device, queue) =
             data_render::request_device_async(adapter)
                 .await
@@ -152,7 +153,7 @@ impl RendererDevice {
     ///
     /// Without `Features::PIPELINE_CACHE` on the device this returns the
     /// bundle unchanged, with no cache. figgy's own device requests
-    /// (`request_device_async`, [`Self::request_async`] and the window
+    /// (`gpu::request_device`, [`Self::request`] and the window
     /// constructors) ask for the feature whenever the adapter has it; a host
     /// device needs it in its own descriptor. wgpu implements it on Vulkan
     /// only, so DX12, Metal and the browser keep their drivers' and
@@ -230,7 +231,7 @@ impl RendererDevice {
 
     /// The bundle's GPU byte ledger and memory budget, shared by every
     /// renderer built from this bundle. A standalone [`crate::ColumnPool`]
-    /// charges it through [`crate::GpuAllocCtx::new`].
+    /// charges it through `GpuAllocCtx::new`.
     pub fn ledger(&self) -> &Arc<GpuLedger> {
         &self.ledger
     }

@@ -23,14 +23,12 @@ categories and draw `Radar` series: a
 
 ```rust,no_run
 use renderer::{
-    Chart, Color, Renderer, SeriesConfig,
-    data::Column,
+    Chart, Color, PolarOptions, Renderer, SeriesConfig,
     data_config::{DataLineStyleConfig, DataRenderType, LineFill, LineInterpolation},
     default,
     format::LabelFormat,
     layout::{ChartArea, Rect},
     line::LineStylePreset,
-    polar::PolarOptions,
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
@@ -40,8 +38,8 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|d| 0.15 + 0.85 * (2.0 * d.to_radians()).cos().abs())
         .collect();
-    renderer.add_column("deg", &Column { data: degrees })?;
-    renderer.add_column("gain", &Column { data: gain })?;
+    renderer.add_column("deg", &degrees)?;
+    renderer.add_column("gain", &gain)?;
 
     let mut config = default::default_config();
     config.chart_area = ChartArea(Rect { x: 0, y: 0, width: 960, height: 640 });
@@ -62,14 +60,13 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
         x_column: "deg".into(),
         y_column: "gain".into(),
         z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig {
-                line_style: LineStylePreset::Solid,
-                line_color: Color::from_rgb8(30, 110, 210),
-                line_width: 2.5,
-                fill: Some(LineFill::ToBaseline(0.0)), 
-                fill_color: Some(Color::new(0.12, 0.43, 0.82, 0.25)),
-                interpolation: LineInterpolation::Linear,
-            }), errors: None, stem: None }),
+        render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
+            .with_line_style(LineStylePreset::Solid)
+            .with_line_color(Color::from_rgb8(30, 110, 210))
+            .with_line_width(2.5)
+            .with_fill(Some(LineFill::ToBaseline(0.0)))
+            .with_fill_color(Some(Color::new(0.12, 0.43, 0.82, 0.25)))
+            .with_interpolation(LineInterpolation::Linear)), errors: None, stem: None }),
     }];
     // The background stays transparent; `export_rgba` fills it.
     let image = renderer.export_rgba_blocking(renderer::ExportSource::chart(&chart, &series), renderer::ExportOptions::panel(1.0))?;
@@ -189,7 +186,7 @@ to 90 on a tie), and how many of the innermost labels to skip over the
 bars. The fits that do it are `Renderer::fit_ranges`, the first fit of a
 `Fitted` chart's `register_chart`, `commit_auto_fit_all`,
 `Renderer::fit_radial_labels(&mut config, &series)` (native; call it after
-`Chart::fit_layout`) and `Renderer::fit_chart_radial_labels(chart)` for a
+`Chart::fit_layout`) and `chart_mut(chart).fit_radial_labels()` for a
 registered chart. In the browser the frame that finds the GPU gather
 complete writes the result. A stored value, from an earlier release or a
 dragged ray, is kept; at a stored ray only the skip count is chosen. A
@@ -244,10 +241,10 @@ over 180 azimuths and 60 range gates with labelled 30 and 45 dBZ contours.
 
 ## Picking and selection
 
-Picking (`pick_chart`, `pick_chart_data`) finds markers, chords and arc pieces
+Picking (`ChartMut::pick`, `ChartMut::pick_data`) finds markers, chords and arc pieces
 where they are drawn. A marker outside the sector is not
 picked; a line's pieces are pickable where they draw. Hover, click selection
-and the browser wrapper's `FiggyChart.step_selection` work as on a
+and the browser wrapper's `FiggyChart.stepSelection` work as on a
 rectangular chart.
 
 ## Decorations and dragging
@@ -259,7 +256,7 @@ rules. The axes follow the polar frames instead:
   region; `line_offset` has no polar meaning.
 - The radius axis ray (`"axis_left"`) turns around the centre when dragged:
   with the pointer position (`Draggable::drag_from`, what the browser
-  wrapper's `on_move` sends) it follows the pointer's angle exactly; without
+  wrapper's `onMove` sends) it follows the pointer's angle exactly; without
   one (`drag_by`, keyboard nudges) a point on the outer ring follows the
   drag's component across the ray. The angle lands in
   `radial_label_angle_degrees`.
@@ -407,7 +404,7 @@ draws an antenna-like pattern and a three-leaf rose interactively
 놓이는 가장 안쪽 라벨을 몇 개 건너뛸지 정한다. 이 맞춤을 하는 호출은 `Renderer::fit_ranges`,
 `Fitted` 차트의 `register_chart` 첫 맞춤, `commit_auto_fit_all`,
 `Renderer::fit_radial_labels(&mut config, &series)`(네이티브, `Chart::fit_layout` 뒤에 호출),
-등록된 차트의 `Renderer::fit_chart_radial_labels(chart)`다. 브라우저에서는 GPU 수집이 끝난 것을
+등록된 차트의 `chart_mut(chart).fit_radial_labels()`다. 브라우저에서는 GPU 수집이 끝난 것을
 확인한 프레임이 결과를 쓴다. 이전 릴리스가 저장했거나 드래그한 값은 그대로 두며, 저장된 반직선에서는
 건너뛸 수만 고른다. 스트리밍 막대 컬럼은 `ColumnNotResident`로 거부한다. 맞춤 전에는 반직선을
 90(위)에 그린다.
@@ -447,8 +444,8 @@ draws an antenna-like pattern and a three-leaf rose interactively
 
 ### 피킹과 선택
 
-피킹(`pick_chart`, `pick_chart_data`)은 마커·현·호 조각을 화면에 그려진 자리에서 고른다. 섹터 밖 마커는 고르지 않고, 선 조각은
-그려진 곳에서 고를 수 있다. 호버·클릭 선택과 브라우저 래퍼의 `FiggyChart.step_selection`은 직교
+피킹(`ChartMut::pick`, `ChartMut::pick_data`)은 마커·현·호 조각을 화면에 그려진 자리에서 고른다. 섹터 밖 마커는 고르지 않고, 선 조각은
+그려진 곳에서 고를 수 있다. 호버·클릭 선택과 브라우저 래퍼의 `FiggyChart.stepSelection`은 직교
 차트와 같다.
 
 ### 장식 요소와 드래그
@@ -457,7 +454,7 @@ draws an antenna-like pattern and a three-leaf rose interactively
 
 - 바깥 고리(`"axis_bottom"`)는 데이터 경계라 히트 영역이 없고 `line_offset`은 의미가 없다.
 - 반지름 축 반직선(`"axis_left"`)은 드래그하면 중심을 축으로 돈다. 포인터 위치가 있으면
-  (`Draggable::drag_from`, 웹 래퍼의 `on_move`) 포인터 각도를 그대로 따르고, 없으면(`drag_by`,
+  (`Draggable::drag_from`, 웹 래퍼의 `onMove`) 포인터 각도를 그대로 따르고, 없으면(`drag_by`,
   키보드 이동) 바깥 고리 위의 점이 드래그 중 반직선에 수직인 성분을 따라간다. 결과는
   `radial_label_angle_degrees`에 기록된다.
 - 각도 눈금 라벨(`"tick_labels_bottom"`)은 각자 자기 스포크를 따라 함께 안팎으로 움직인다.

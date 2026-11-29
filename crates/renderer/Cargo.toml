@@ -1,6 +1,6 @@
 [package]
 name = "figgy-renderer"
-version = "0.19.0-beta.3"
+version = "0.19.0-beta.4"
 edition = "2024"
 rust-version = "1.99"
 description = "Native Rust chart renderer combining wgpu data rendering with CPU-rasterized axes and text."
@@ -25,7 +25,7 @@ default-target = "x86_64-unknown-linux-gnu"
 targets = ["wasm32-unknown-unknown"]
 
 [dependencies]
-model = { package = "figgy-model", path = "../model", version = "=0.13.0-beta.3", default-features = false }
+model = { package = "figgy-model", path = "../model", version = "=0.13.0-beta.4", default-features = false }
 
 bytemuck = { version = "1.19", features = ["derive"] }
 # Atomic ownership handoff for GPU resources awaiting submission/completion.
@@ -59,9 +59,10 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window"] }
 
 [dev-dependencies]
-# The crate's own tests enable `cpu-twin`, so the CPU picker in
-# `tests/support/cpu_twin.rs` compiles for `cargo test` only.
-figgy-renderer = { path = ".", features = ["cpu-twin"] }
+# The crate's own tests enable `test-internals`, so the CPU picker in
+# `tests/support/cpu_twin.rs` and the renderer's machinery compile for
+# `cargo test` only.
+figgy-renderer = { path = ".", features = ["test-internals"] }
 winit = "0.30.13"
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
@@ -74,12 +75,23 @@ default = ["helpers"]
 # document types and `renderer::default`. The library itself builds without it.
 helpers = ["model/helpers"]
 serde = ["model/serde"]
-# Test support: the CPU twins of the shader coverage (`renderer::pick::cpu_twin`).
-cpu-twin = []
+# Unstable test support, not for applications: no semver promise covers
+# anything it exposes. It makes the renderer's machinery public for the
+# renderer's own tests and the browser wrapper's (#497): the GPU drawing
+# internals (`data_render`), the shader assembly, the contour label
+# constants, the CPU raster canvas, the chart chrome placement, the axis
+# raster entry points, the CPU twins of the shader coverage
+# (`renderer::pick::cpu_twin`), the vector export's written parts, the
+# canvas text draws and the GPU ledger's constructor and tracked buffers.
+test-internals = []
 
 [[example]]
 name = "winit_simple"
 path = "examples/winit_simple.rs"
+
+[[example]]
+name = "winit_pick"
+path = "examples/winit_pick.rs"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

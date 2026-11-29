@@ -13,16 +13,15 @@ use std::path::{Path, PathBuf};
 
 use crate::test_gpu::{self, BlockOn as _};
 use ::renderer::config::{AxisScale, Category};
-use ::renderer::data::Column;
 use ::renderer::data_config::{
     CategoryBarDirection, CategoryBarStyle, DataScatterStyleConfig, ScatterShape, XySeries,
 };
 use ::renderer::layout::{Rect, RectF};
-use ::renderer::radial::RadialRenderer;
 use ::renderer::{
     Chart, ChartId, Color, Config, CpuTextMeasure, DataRenderType, GpuPickRequest, Material,
     PickedData, RasterImage, RegisteredChartDrawItem, Renderer, RendererDevice, SeriesConfig,
 };
+use ::renderer::{RadialChartId, RadialChartMut};
 
 // ── Showing a registered chart ──────────────────────────────────────────
 
@@ -34,7 +33,7 @@ use ::renderer::{
 /// when the panel is the stored document at 1x.
 pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
     let panel = request.display_panel_px;
-    let document = r.chart_config(id).unwrap().document_area();
+    let document = r.chart(id).unwrap().config().document_area();
     let stored = request.display_scale == 1.0
         && panel.x == document.x
         && panel.y == document.y
@@ -42,12 +41,20 @@ pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
         && panel.height == document.height;
     if !stored {
         assert_eq!((panel.x, panel.y), (0, 0), "a display panel at the origin");
-        r.set_chart_display(id, Some((panel.width, panel.height)))
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((panel.width, panel.height)))
             .unwrap();
     }
-    let (config, rect, scale) = r.chart_display_config(id).unwrap();
+    let (config, rect, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     r.prepare_registered(&mut [RegisteredChartDrawItem {
         chart_id: id,
         view: &mut view,
@@ -57,9 +64,11 @@ pub fn show_for_pick(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) {
 
 /// [`show_for_pick`] for monotonic chart `id` (#271), drawn as stored.
 pub fn show_monotonic_for_pick(r: &mut Renderer, id: ::renderer::MonotonicChartId) {
-    let config = r.monotonic_config(id).unwrap().clone();
+    let config = r.monotonic_chart_ref(id).unwrap().config().clone();
     let chart = Chart::new(config.clone());
-    let mut view = r.create_chart_view(&chart, config.chart_area.0).unwrap();
+    let mut view = r
+        .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
     r.prepare_monotonic(&mut [::renderer::MonotonicChartDrawItem {
         chart: id,
         view: &mut view,
@@ -73,15 +82,23 @@ pub fn show_monotonic_for_pick(r: &mut Renderer, id: ::renderer::MonotonicChartI
 /// ink a pick reads is this draw's data layer (#381).
 pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> RasterImage {
     let panel = request.display_panel_px;
-    let document = r.chart_config(id).unwrap().document_area();
+    let document = r.chart(id).unwrap().config().document_area();
     let stored = request.display_scale == 1.0 && panel == document;
     if !stored {
-        r.set_chart_display(id, Some((panel.width, panel.height)))
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((panel.width, panel.height)))
             .unwrap();
     }
-    let (config, rect, scale) = r.chart_display_config(id).unwrap();
+    let (config, rect, scale) = r.chart(id).unwrap().display_config();
     let chart = Chart::new(config.into_owned());
-    let mut view = r.create_chart_view_at(&chart, rect, scale).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
     let prepared = r
         .prepare_registered(&mut [RegisteredChartDrawItem {
             chart_id: id,
@@ -181,7 +198,7 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
 }
 
 /// [`show_for_pick`] as a method, so a pick reads
-/// `r.shown(id, &request).pick_chart(id, request)` whether `r` is a
+/// `r.shown(id, &request).chart_mut(id)?.pick(request)` whether `r` is a
 /// renderer or a borrow of one.
 pub trait ShowForPick {
     fn shown(&mut self, id: ChartId, request: &GpuPickRequest) -> &mut Renderer;
@@ -248,11 +265,91 @@ pub fn renderer_rgba() -> Renderer {
 }
 
 pub fn headless_renderer() -> Renderer {
-    Renderer::headless_blocking().expect("headless renderer")
+    Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer")
 }
 
-pub fn radial_renderer() -> RadialRenderer {
-    RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap()
+/// A renderer on the shared device with one radial chart registered
+/// (#512): the radial tests' renderer.
+pub fn radial_renderer() -> RadialHost {
+    RadialHost::new(gpu())
+}
+
+/// A [`Renderer`] and the radial chart a test draws through it (#512). It
+/// derefs to the renderer; [`Self::radial`] is the chart's handle.
+pub struct RadialHost {
+    pub renderer: Renderer,
+    pub id: RadialChartId,
+}
+
+impl RadialHost {
+    /// The column pool a radial test's renderer starts with: radial charts
+    /// use none, so the smallest one that keeps the renderer cheap.
+    pub const POOL_BYTES: u64 = 64 * 1024;
+
+    /// A renderer on `gpu` drawing into `Rgba8Unorm`, with one radial chart.
+    pub fn new(gpu: RendererDevice) -> Self {
+        Self::with_format(gpu, wgpu::TextureFormat::Rgba8Unorm).expect("radial renderer")
+    }
+
+    /// A renderer on `gpu` drawing into `format`, with one radial chart.
+    pub fn with_format(
+        gpu: RendererDevice,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, renderer::FiggyError> {
+        Self::on(Renderer::try_new(gpu, format, Self::POOL_BYTES)?)
+    }
+
+    /// A headless renderer with one radial chart.
+    pub fn headless() -> Self {
+        Self::on(headless_renderer()).expect("radial chart")
+    }
+
+    /// `renderer` with one radial chart registered, on
+    /// [`Self::placeholder`] until a test stores its own document.
+    pub fn on(mut renderer: Renderer) -> Result<Self, renderer::FiggyError> {
+        let id = renderer.register_radial_chart(Self::placeholder())?;
+        Ok(Self { renderer, id })
+    }
+
+    /// The document a radial test's chart is registered with: one slice.
+    pub fn placeholder() -> renderer::RadialChart {
+        renderer::RadialChart {
+            labels: renderer::RadialLabels::None,
+            slices: vec![renderer::RadialSlice::new("placeholder", 1.0, RED)],
+            ..Default::default()
+        }
+    }
+
+    /// The radial chart's calls.
+    pub fn radial(&mut self) -> RadialChartMut<'_> {
+        self.renderer
+            .radial_chart(self.id)
+            .expect("the test's radial chart is registered")
+    }
+
+    /// The radial chart's calls, on `chart` stored as its document first
+    /// ([`RadialChartMut::set_chart`], #512): a test that edits its own
+    /// copy of the document stores each edit before it draws.
+    pub fn radial_with(&mut self, chart: &renderer::RadialChart) -> RadialChartMut<'_> {
+        let mut radial = self.radial();
+        radial
+            .set_chart(chart.clone())
+            .expect("the test's radial document validates");
+        radial
+    }
+}
+
+impl std::ops::Deref for RadialHost {
+    type Target = Renderer;
+    fn deref(&self) -> &Renderer {
+        &self.renderer
+    }
+}
+
+impl std::ops::DerefMut for RadialHost {
+    fn deref_mut(&mut self) -> &mut Renderer {
+        &mut self.renderer
+    }
 }
 
 pub fn measure(cfg: &Config) -> CpuTextMeasure {
@@ -261,12 +358,12 @@ pub fn measure(cfg: &Config) -> CpuTextMeasure {
 
 // ── Data ────────────────────────────────────────────────────────────────
 
-pub fn col(data: Vec<f64>) -> Column<f64> {
-    Column { data }
+pub fn col(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 pub fn upload(r: &mut Renderer, id: &str, data: Vec<f64>) {
-    r.add_column(id, &Column { data }).unwrap();
+    r.add_column(id, &data).unwrap();
 }
 
 pub fn categories(n: usize) -> Vec<Category> {
@@ -283,12 +380,10 @@ pub const DIRECTIONS: [CategoryBarDirection; 2] = [
 pub const SCALES: [f32; 2] = [1.0, 2.0];
 
 pub fn flat_style() -> CategoryBarStyle {
-    CategoryBarStyle {
-        material: Material::Flat,
-        corner_radius: 0.0,
-        outline: false,
-        ..CategoryBarStyle::default()
-    }
+    CategoryBarStyle::new()
+        .with_material(Material::Flat)
+        .with_corner_radius(0.0)
+        .with_outline(false)
 }
 
 pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
@@ -300,16 +395,17 @@ pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
         y_column: y.into(),
         z_column: None,
         render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: color,
-                point_shape: ScatterShape::SquareFilled,
-                point_size: 8.0,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(color)
+                    .with_point_shape(ScatterShape::SquareFilled)
+                    .with_point_size(8.0)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -700,21 +796,28 @@ pub fn pick_at(
 ) -> Option<(String, usize)> {
     let panel = config.chart_area.0;
     let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
-    let request = GpuPickRequest {
-        canvas_position_px: [at.0, at.1],
-        display_panel_px: Rect {
+    let request = GpuPickRequest::new(
+        [at.0, at.1],
+        Rect {
             x: 0,
             y: 0,
             width: ((panel.x + panel.width) as f32 * scale) as u32,
             height: ((panel.y + panel.height) as f32 * scale) as u32,
         },
-        display_scale: scale,
-        max_distance_px: 6.0 * scale,
-    };
+        scale,
+        6.0 * scale,
+    );
     // A pick hits the ink its on-screen prepare drew (#381).
     show_for_pick(r, id, &request);
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
-    r.remove_chart(id).unwrap();
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
     match hit {
         Some(PickedData::Point {
             series_id,

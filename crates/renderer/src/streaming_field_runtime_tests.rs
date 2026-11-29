@@ -13,8 +13,8 @@ mod edge_tests;
 #[path = "../tests/support/streaming_field_diagnostic_tests.rs"]
 mod diagnostic_tests;
 
-fn column(data: Vec<f64>) -> crate::Column<f64> {
-    crate::Column { data }
+fn column(data: Vec<f64>) -> Vec<f64> {
+    data
 }
 
 struct Fixture {
@@ -23,7 +23,7 @@ struct Fixture {
     id: ChartId,
     view: ChartView,
     series: Vec<SeriesConfig>,
-    columns: Vec<(&'static str, crate::Column<f64>)>,
+    columns: Vec<(&'static str, Vec<f64>)>,
 }
 
 fn setup(centers: bool, interpolated: bool, columns_are_y: bool, samples: u32, io: u64) -> Fixture {
@@ -102,7 +102,7 @@ fn setup_columns_with_budget(
                 .iter()
                 .map(|(id, values)| crate::StreamColumn {
                     id: (*id).into(),
-                    len: values.data.len() as u64,
+                    len: values.len() as u64,
                     revision: 5,
                     encoding: crate::StreamEncoding::HiLoF32,
                     replay: crate::StreamReplay::RandomAccess,
@@ -158,7 +158,11 @@ fn setup_columns_with_budget(
         })
         .unwrap();
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     renderer
         .request_auto_streaming_chart(
@@ -203,8 +207,7 @@ fn pump_count(f: &mut Fixture, operation: Option<StreamingOperation>) -> usize {
                 let range = &ranges[0];
                 let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                 let payload = column(
-                    original.data[range.offset as usize..(range.offset + range.len) as usize]
-                        .to_vec(),
+                    original[range.offset as usize..(range.offset + range.len) as usize].to_vec(),
                 );
                 let bindings = [crate::StreamRangeSourceBinding {
                     id: &range.id,
@@ -492,8 +495,7 @@ fn pump_pick(f: &mut Fixture, operation: StreamingOperation) -> usize {
                 );
                 let original = &f.columns.iter().find(|(id, _)| *id == range.id).unwrap().1;
                 let payload = column(
-                    original.data[range.offset as usize..(range.offset + range.len) as usize]
-                        .to_vec(),
+                    original[range.offset as usize..(range.offset + range.len) as usize].to_vec(),
                 );
                 f.renderer
                     .submit_stream_operation_ranges(
@@ -538,11 +540,11 @@ fn heatmap_runtime_typed_pick_matches_global_cells_without_z_replay() {
     ] {
         let mut f = setup(centers, interpolated, cy, 1, 2);
         if case == 4 {
-            f.columns[0].1.data[1] = 3.0;
-            f.columns[0].1.data[2] = 1.0;
+            f.columns[0].1[1] = 3.0;
+            f.columns[0].1[2] = 1.0;
         }
         if case == 5 {
-            f.columns[1].1.data[1] = f64::NAN;
+            f.columns[1].1[1] = f64::NAN;
         }
         if case == 1 {
             let mut config = f.chart.config().clone();
@@ -557,7 +559,7 @@ fn heatmap_runtime_typed_pick_matches_global_cells_without_z_replay() {
                     .iter()
                     .map(|(id, values)| crate::StreamColumn {
                         id: (*id).into(),
-                        len: values.data.len() as u64,
+                        len: values.len() as u64,
                         revision: 6,
                         encoding: if hilo {
                             crate::StreamEncoding::HiLoF32
@@ -603,7 +605,7 @@ fn heatmap_runtime_typed_pick_matches_global_cells_without_z_replay() {
         let chart_id = resident
             .register_chart(f.chart.config().clone(), f.series.clone())
             .unwrap();
-        resident.enable_gpu_picking().unwrap();
+        resident.enable_gpu_picking_now().unwrap();
         let data = f.chart.config().data_area().unwrap().0;
         for fraction in [
             [0.13, 0.17],
@@ -702,7 +704,11 @@ fn ssot_colorbar_edits_refresh_existing_heatmap_without_decoration_replay() {
         f.chart = Chart::new(config);
         f.view = f
             .renderer
-            .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+            .create_chart_view(
+                &f.chart,
+                f.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         f.renderer
             .request_auto_streaming_chart(
@@ -788,7 +794,11 @@ fn bounded_source_cache_heatmap_edits_recompute_pixels_without_source_reads() {
         f.chart = Chart::new(c);
         f.view = f
             .renderer
-            .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+            .create_chart_view(
+                &f.chart,
+                f.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         f.renderer
             .request_auto_streaming_chart(
@@ -879,7 +889,11 @@ fn progressive_replay_heatmap_fit_publishes_tiles_before_completion() {
                 f.chart = Chart::new(f.renderer.chart_config(f.id).unwrap().clone());
                 f.view = f
                     .renderer
-                    .create_chart_view(&f.chart, f.chart.config().chart_area.0)
+                    .create_chart_view(
+                        &f.chart,
+                        f.chart.config().chart_area.0,
+                        crate::ViewOptions::new(),
+                    )
                     .unwrap();
             }
             f.renderer
@@ -936,7 +950,11 @@ fn progressive_replay_heatmap_fit_publishes_tiles_before_completion() {
         fresh.chart = Chart::new(final_config);
         fresh.view = fresh
             .renderer
-            .create_chart_view(&fresh.chart, fresh.chart.config().chart_area.0)
+            .create_chart_view(
+                &fresh.chart,
+                fresh.chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
         fresh
             .renderer
@@ -989,8 +1007,7 @@ fn setup_grid(
     chart.set_x_range(0.0, 4.0);
     chart.set_y_range(0.0, 4.0);
     let ramp = |n: usize| column((0..n).map(|i| 4.0 * i as f64 / n.max(2) as f64).collect());
-    let mut columns: Vec<(&'static str, crate::Column<f64>)> =
-        vec![("x", ramp(x_len)), ("y", ramp(y_len))];
+    let mut columns: Vec<(&'static str, Vec<f64>)> = vec![("x", ramp(x_len)), ("y", ramp(y_len))];
     let z_ids: Vec<&'static str> = (0..z_count)
         .map(|k| &*Box::leak(format!("z{k}").into_boxed_str()))
         .collect();
@@ -1006,7 +1023,7 @@ fn setup_grid(
                 .iter()
                 .map(|(id, values)| crate::StreamColumn {
                     id: (*id).into(),
-                    len: values.data.len() as u64,
+                    len: values.len() as u64,
                     revision: 2,
                     encoding: crate::StreamEncoding::HiLoF32,
                     replay: crate::StreamReplay::RandomAccess,
@@ -1062,7 +1079,11 @@ fn setup_grid(
         })
         .unwrap();
     let view = renderer
-        .create_chart_view(&chart, chart.config().chart_area.0)
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
         .unwrap();
     if fit {
         renderer.request_stream_auto_fit(id, 0.05).unwrap();
@@ -1146,7 +1167,7 @@ fn a_field_stream_requests_only_its_matrix_columns() {
                                         .unwrap()
                                         .1;
                                     column(
-                                        source.data[range.offset as usize
+                                        source[range.offset as usize
                                             ..(range.offset + range.len) as usize]
                                             .to_vec(),
                                     )
@@ -1232,7 +1253,7 @@ fn a_field_fit_reads_each_compacted_endpoint_once() {
                                         .unwrap()
                                         .1;
                                     column(
-                                        source.data[range.offset as usize
+                                        source[range.offset as usize
                                             ..(range.offset + range.len) as usize]
                                             .to_vec(),
                                     )

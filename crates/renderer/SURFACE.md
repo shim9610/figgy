@@ -20,23 +20,21 @@ heights. Every column enters through `ColumnSource` like any other column.
 
 ```rust,no_run
 use renderer::{
-    Chart, ColorMap, Renderer, SeriesConfig,
-    data::Column,
+    Chart, ColorMap, Renderer, SeriesConfig, View3d,
     data_config::{
         DataRenderType, FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef,
         Shading,
     },
     default,
     layout::{ChartArea, Rect},
-    view3d::View3d,
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     let n = 32;
     let at = |i: usize| i as f64 / (n - 1) as f64;
     let xs: Vec<f64> = (0..n).map(at).collect();
-    renderer.add_column("x", &Column { data: xs.clone() })?;
-    renderer.add_column("y", &Column { data: xs.clone() })?;
+    renderer.add_column("x", &xs.clone())?;
+    renderer.add_column("y", &xs.clone())?;
     let mut columns = Vec::new();
     for i in 0..n {
         let id = format!("z{i}");
@@ -44,7 +42,7 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .map(|y| (-((at(i) - 0.5).powi(2) + (y - 0.5).powi(2)) / 0.05).exp())
             .collect();
-        renderer.add_column(&id, &Column { data: z })?;
+        renderer.add_column(&id, &z)?;
         columns.push(id);
     }
 
@@ -226,13 +224,13 @@ arrow is drawn.
   arrow is ringed at its anchor at half its head width.
 - **`step_selection`** walks the grid samples, as on a flat heatmap, a
   mesh's triangles, and a point series' rows.
-- **`selection_details()`** reports the sample's x, y and height, plus the
+- **`selectionDetails()`** reports the sample's x, y and height, plus the
   colour grid's value when set; a mesh triangle's vertex indices, their x,
   y, values and heights (`z`); a point's x, y and `z`; an arrow's x, y,
   `z`, `u`, `v` and `w`, and its colour value when colour mapped.
 - **Camera.** Dragging the data area orbits the camera
   (`Config::orbit_view`, half a degree per pixel). `Config::zoom_view`
-  zooms it (`zoom_view(factor)` in the browser wrapper). The data area's edges
+  zooms it (`zoomView(factor)` in the browser wrapper). The data area's edges
   still resize it.
 - **Decoration drags.**
   - A box axis (`Element::Axis`) moves along its edge's outward screen
@@ -240,7 +238,7 @@ arrow is drawn.
   - Tick labels (`Element::AxisLabel`) move in the edge frame:
     `label_offset_x` along the edge and `label_offset_y` along its normal.
   - Titles (`Element::AxisTitle`) move in screen space.
-- **Fit.** `auto_fit_layer_union` and the browser's `auto_fit_all` also fit
+- **Fit.** `auto_fit_layer_union` and the browser's `autoFitAll` also fit
   `right_y` to the union of the height columns' statistics (a mesh's
   `z_column` among them). A `Data` arrow adds the bound
   `[z_min + f·w_min, z_max + f·w_max]` of its tips (ordered for a negative
@@ -272,5 +270,5 @@ There is no limit on the triangle or arrow count; the cost grows with it.
 ## Tests
 
 ```sh
-cargo test --locked -p figgy-renderer --features serde,cpu-twin --test surface_render
+cargo test --locked -p figgy-renderer --features serde,test-internals --test surface_render
 ```

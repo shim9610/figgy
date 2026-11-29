@@ -19,15 +19,15 @@ use renderer::data_config::{BarOrientation, DataBarStyleConfig, LineFill, LineIn
 use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 use renderer::pick::cpu_twin::{PointColumnLookup, PointPickOptions, pick_nearest_point};
-use renderer::polar::{AngleUnit, PolarInterpolation, PolarOptions};
+use renderer::{AngleUnit, PolarInterpolation, PolarOptions};
 use renderer::{
     Chart, Color, Config, DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, FiggyError,
     HistogramSeries, OverlayLayer, RasterImage, Renderer, RendererDevice, ScatterShape,
     SeriesConfig, Subplot,
 };
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 use renderer::{GpuPickRequest, display_config_for_surface};
 
 const WIDTH: u32 = 480;
@@ -81,16 +81,17 @@ fn scatter(id: &str, size: f32) -> SeriesConfig {
         y_column: "r".into(),
         z_column: None,
         render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(DataScatterStyleConfig {
-                point_color: RED,
-                point_shape: ScatterShape::CircleFilled,
-                point_size: size,
-                point_style_table: None,
-                point_style_index_column: None,
-                point_style_overrides: None,
-                point_color_map: None,
-                point_size_map: None,
-            }),
+            scatter: Some(
+                DataScatterStyleConfig::new()
+                    .with_point_color(RED)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(size)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            ),
             line: None,
             errors: None,
             stem: None,
@@ -99,14 +100,13 @@ fn scatter(id: &str, size: f32) -> SeriesConfig {
 }
 
 fn line_style(width: f32) -> DataLineStyleConfig {
-    DataLineStyleConfig {
-        line_style: LineStylePreset::Solid,
-        line_color: RED,
-        line_width: width,
-        fill: None,
-        fill_color: None,
-        interpolation: LineInterpolation::Linear,
-    }
+    DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(RED)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(LineInterpolation::Linear)
 }
 
 fn line(id: &str, line: DataLineStyleConfig) -> SeriesConfig {
@@ -481,22 +481,17 @@ fn inner_radius_log_radius_and_below_range_samples() {
     assert!((2 * 120..2 * 260).contains(&ink), "{ink} red pixels");
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 fn pick_request(chart: &Chart, at: (f64, f64), max: f32) -> GpuPickRequest {
     let (_, panel, scale) = display_config_for_surface(chart.config(), (WIDTH, HEIGHT));
     assert_eq!(scale, 1.0);
-    GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: panel,
-        display_scale: scale,
-        max_distance_px: max,
-    }
+    GpuPickRequest::new([at.0 as f32, at.1 as f32], panel, scale, max)
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 struct Columns(Vec<(String, Vec<f32>)>);
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 impl PointColumnLookup for Columns {
     fn get_f32_column(&self, id: &renderer::ColumnId) -> Option<&[f32]> {
         self.0
@@ -506,7 +501,7 @@ impl PointColumnLookup for Columns {
     }
 }
 
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 #[test]
 fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     let mut renderer = renderer();
@@ -540,7 +535,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         let id = renderer
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        renderer.enable_gpu_picking().unwrap();
+        renderer
+            .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         // A pick hits the ink its on-screen prepare drew (#381).
         harness::show_for_pick(&mut renderer, id, &pick_request(&chart, (0.0, 0.0), 0.0));
         let config = chart.config();
@@ -559,7 +556,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         let mut gpu = |at: (f64, f64), max: f32| {
             test_gpu::block_on(
                 renderer
-                    .pick_chart(id, pick_request(&chart, at, max))
+                    .chart_mut(id)
+                    .unwrap()
+                    .pick(pick_request(&chart, at, max))
                     .unwrap()
                     .resolve(),
             )
@@ -600,7 +599,7 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
             "arc {on_arc}: the other path (cpu)"
         );
         // A sample inside a sector picks; one outside no longer exists.
-        renderer.remove_chart(id).unwrap();
+        renderer.chart_mut(id).unwrap().remove().unwrap();
     }
     let chart = bare_chart(PolarOptions {
         sector: Some([0.0, 100.0]),
@@ -616,7 +615,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     let outside = polar_px(config, 200.0, 0.5);
     let hit = test_gpu::block_on(
         renderer
-            .pick_chart(id, pick_request(&chart, inside, 2.0))
+            .chart_mut(id)
+            .unwrap()
+            .pick(pick_request(&chart, inside, 2.0))
             .unwrap()
             .resolve(),
     )
@@ -624,7 +625,9 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     assert_eq!(hit.map(|h| h.point_index), Some(1));
     let miss = test_gpu::block_on(
         renderer
-            .pick_chart(id, pick_request(&chart, outside, 2.0))
+            .chart_mut(id)
+            .unwrap()
+            .pick(pick_request(&chart, outside, 2.0))
             .unwrap()
             .resolve(),
     )
@@ -658,16 +661,15 @@ fn unsupported_series_and_overlays_are_explicit_errors() {
         y_column: "r".into(),
         z_column: None,
         render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig {
-                fill_color: RED,
-                border_color: Color::BLACK,
-                border_width: 1.0,
-                baseline: 0.0,
-                gap_px: 2.0,
-                width_ratio: 0.75,
-                orientation: BarOrientation::Vertical,
-                bar_style_overrides: None,
-            },
+            bar: DataBarStyleConfig::new()
+                .with_fill_color(RED)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_baseline(0.0)
+                .with_gap_px(2.0)
+                .with_width_ratio(0.75)
+                .with_orientation(BarOrientation::Vertical)
+                .with_bar_style_overrides(None),
         }),
     };
     match renderer
@@ -1036,7 +1038,7 @@ fn label_offsets_move_labels_along_spokes_and_in_the_ray_frame() {
     // above it and move with their offset.
     let chart = chart_with(0.0, [0.0, 0.0], [0.0, 15.0], true);
     let map = renderer::select::HitMap::standard_chart();
-    let measure = renderer::text_render::CpuTextMeasure::for_style(&chart.config().draw_style);
+    let measure = renderer::CpuTextMeasure::for_style(&chart.config().draw_style);
     // Probe the centre of the outermost label the renderer draws: it sits
     // above the ray, at the ink's height, and the hit map answers there.
     let geometry = chart.config().polar_geometry().unwrap();

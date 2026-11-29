@@ -2,6 +2,7 @@ use crate::config::{AxisOptions, AxisScale, Config, LabelStyle};
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LabelFormat {
     /// Plain decimal: `1234.56`, `0.003`, `1000`, `10`.
     Decimal,
@@ -234,7 +235,7 @@ impl AutoNumberFormat {
 
     /// A linear axis' tick `value`, for the axis' major spacing `step` and
     /// its (shown) range `min..max`.
-    pub fn linear_tick(&self, value: f64, step: f64, min: f64, max: f64) -> AutoTickText {
+    pub(crate) fn linear_tick(&self, value: f64, step: f64, min: f64, max: f64) -> AutoTickText {
         let plain = |text: String| AutoTickText {
             mantissa: text,
             exponent: None,
@@ -265,7 +266,7 @@ impl AutoNumberFormat {
     }
 
     /// A logarithmic axis' tick `value`, rounded to `significant_digits`.
-    pub fn log_tick(&self, value: f64, significant_digits: u8) -> AutoTickText {
+    pub(crate) fn log_tick(&self, value: f64, significant_digits: u8) -> AutoTickText {
         let sig = usize::from(significant_digits.clamp(1, 15));
         if !value.is_finite() || value == 0.0 {
             return AutoTickText {
@@ -419,7 +420,7 @@ pub enum TimestampLabelMode {
     /// period with no string (`n < 0` or past the list) draws no label;
     /// its tick and gridline still draw, and unused strings are never
     /// reached. Any number of strings, each one line of at most
-    /// [`crate::data_config::MAX_CATEGORY_BAR_LABEL_CHARS`] characters
+    /// `crate::data_config::MAX_CATEGORY_BAR_LABEL_CHARS` characters
     /// ([`crate::RuleKind::TimestampCustomLabel`]). Needs a `step`.
     Custom {
         origin: i64,
@@ -526,8 +527,14 @@ impl TimestampLabelFormat {
     /// The rules of a timestamp format (#357): a `step` for relative or
     /// custom labels and for period labels, a one-line relative prefix of
     /// at most 24 characters, and one-line custom strings of at most
-    /// [`crate::data_config::MAX_CATEGORY_BAR_LABEL_CHARS`] characters.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    /// `crate::data_config::MAX_CATEGORY_BAR_LABEL_CHARS` characters.
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("label_style.format", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         let needs_step = self.period_labels
             || matches!(
                 self.label,
@@ -577,7 +584,7 @@ fn auto_sig_log(_min: f64, _max: f64, _major_spacing: f64) -> u8 {
 }
 
 impl LabelStyle {
-    pub fn compute_auto_significant_digits(
+    pub(crate) fn compute_auto_significant_digits(
         scale: AxisScale,
         min: f64,
         max: f64,
@@ -608,7 +615,8 @@ impl AxisOptions {
 }
 
 impl Config {
-    pub fn auto_significant_digits_all(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn auto_significant_digits_all(&mut self) {
         self.top_x.auto_significant_digits();
         self.bottom_x.auto_significant_digits();
         self.left_y.auto_significant_digits();

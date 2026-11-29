@@ -9,13 +9,14 @@ mod snap;
 pub use fit::FitStrategy;
 pub(crate) use fit::PanelAreas;
 pub use geometry::{
-    BreakKnot, BreakMap, LABEL_GAP, LEGEND_BORDER_WIDTH, LEGEND_INSET, LOG_RANGE_FALLBACK_MIN,
-    MeasuredTitle, PROBABILITY_RANGE_FALLBACK, TICK_ROW_REFERENCE, TitleBand, TitlePlacement,
-    auto_layout, axis_anchor, axis_cross, axis_fraction, axis_offset, axis_title_offset_to_screen,
-    axis_title_placement, chart_title_placement, chart_title_placement_in, colorbar_rect,
+    BreakKnot, BreakMap, LABEL_GAP, MeasuredTitle, TICK_ROW_REFERENCE, TitleBand, TitlePlacement,
+    auto_layout, axis_anchor, axis_fraction, axis_title_placement, colorbar_rect,
     colorbar_title_placement, fit_chart_title_margin, guarded_log_range, guarded_probability_range,
-    label_origin, label_rect, legend_rect, mirrored_breaks, point_on_rect_side,
-    screen_offset_to_axis_title, span_fraction, value_in_cut, visible_colorbar_rect,
+    label_origin, label_rect, legend_rect, mirrored_breaks, point_on_rect_side, value_in_cut,
+};
+pub(crate) use geometry::{
+    LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, chart_title_placement_in,
+    screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
 };
 pub use nudge::{Element, NudgeReject, NudgeResult};
 pub use rect::{ChartArea, DataArea, Rect, RectF, inset_paint_order, inset_parent};
@@ -48,6 +49,7 @@ pub enum Side {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum LayoutError {
     OverflowHorizontal {
         required: f32,
@@ -68,10 +70,40 @@ pub enum LayoutError {
     },
 }
 
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OverflowHorizontal {
+                required,
+                available,
+            } => write!(
+                f,
+                "the layout needs {required} px across but the chart area has {available} px"
+            ),
+            Self::OverflowVertical {
+                required,
+                available,
+            } => write!(
+                f,
+                "the layout needs {required} px down but the chart area has {available} px"
+            ),
+            Self::EmptyDataArea => f.write_str("the layout leaves no data area"),
+            Self::TargetOutOfChartArea => f.write_str("the target lies outside the chart area"),
+            Self::Infeasible => f.write_str("no layout fits the chart area"),
+            Self::InsetHostWithoutDataArea { subplot, inset } => write!(
+                f,
+                "subplot {inset} is an inset of subplot {subplot}, which has no data area"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
 /// How much of the data area, in pixels along each axis, must stay inside the
 /// chart area when margins push it past the chart edges, so its selection box
 /// and resize handles remain reachable.
-pub const MIN_VISIBLE_DATA_AREA_PX: u32 = 8;
+pub(crate) const MIN_VISIBLE_DATA_AREA_PX: u32 = 8;
 
 // Margin contribution helpers (used by sub-modules).
 //

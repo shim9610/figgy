@@ -137,6 +137,7 @@ pub(crate) fn style_variant(style: &DrawStyle) -> Option<&'static StyleVariant> 
         DrawStyle::Sketch(_) => Some(&SKETCH_VARIANT),
         DrawStyle::Milkyway(_) => Some(&MILKYWAY_VARIANT),
         DrawStyle::Constellation(_) => Some(&CONSTELLATION_VARIANT),
+        _ => None,
     }
 }
 
@@ -258,11 +259,11 @@ pub(super) fn scatter_style_slot_gpu(
     mask_radius: u32,
     mask_shape: u32,
 ) -> data_render::ScatterStyleSlotGpu {
-    let DataScatterPointStyleConfig {
+    let model::internal::fields::DataScatterPointStyleConfigFields {
         point_color,
         point_shape,
         point_size,
-    } = slot;
+    } = model::internal::fields::data_scatter_point_style_config(slot);
     let mut mask = 0u32;
     let mut color_premul = [0.0; 4];
     let mut radius_px = 0.0;
@@ -293,12 +294,12 @@ pub(super) fn errorbar_style_slot_gpu(
     mask_cap_half: u32,
     mask_cap_width: u32,
 ) -> data_render::ErrorBarStyleSlotGpu {
-    let DataErrorBarPointStyleConfig {
+    let model::internal::fields::DataErrorBarPointStyleConfigFields {
         error_bar_color,
         error_bar_width,
         error_bar_cap_size,
         cap_width: cap_width_px,
-    } = slot;
+    } = model::internal::fields::data_error_bar_point_style_config(slot);
     let mut mask = 0u32;
     let mut color_premul = [0.0; 4];
     let mut stem_width = 0.0;
@@ -336,13 +337,13 @@ pub(super) fn bar_style_slot_gpu(
     const MASK_GAP: u32 = 8;
     const MASK_WIDTH_RATIO: u32 = 16;
 
-    let DataBarBinStyleConfig {
+    let model::internal::fields::DataBarBinStyleConfigFields {
         fill_color,
         border_color,
         border_width,
         gap_px: slot_gap_px,
         width_ratio: slot_width_ratio,
-    } = slot;
+    } = model::internal::fields::data_bar_bin_style_config(slot);
     let mut mask = 0u32;
     let mut fill_color_premul = [0.0; 4];
     let mut border_color_premul = [0.0; 4];
@@ -729,7 +730,7 @@ pub(super) fn box_plot_part_slots(
         BAR_STYLE_MASK_BORDER_COLOR, BAR_STYLE_MASK_BORDER_WIDTH, BAR_STYLE_MASK_FILL,
         BAR_STYLE_MASK_GAP, BAR_STYLE_MASK_MATERIAL, BAR_STYLE_MASK_WIDTH_RATIO, BarStyleSlotGpu,
     };
-    let crate::data_config::BoxPlotStyle {
+    let model::internal::fields::BoxPlotStyleFields {
         material,
         corner_radius,
         // The outline is the `Style` lanes' (and an override's body row).
@@ -756,7 +757,7 @@ pub(super) fn box_plot_part_slots(
         texture_scale,
         gloss,
         emphasis_brightness,
-    } = style;
+    } = model::internal::fields::box_plot_style(style);
     let shown = |on: bool, size: f32| if on { size.max(0.0) * scale } else { 0.0 };
     let body = BarStyleSlotGpu {
         fill_color_premul: [0.0; 4],
@@ -1039,6 +1040,34 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,
+        _ => false,
+    }
+}
+
+/// How [`Renderer::create_style_for_series`] sizes a style (#498).
+/// [`Self::default`] is scale 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct StyleOptions {
+    /// The display or export scale every pixel size is multiplied by.
+    pub display_scale: f32,
+}
+
+impl Default for StyleOptions {
+    fn default() -> Self {
+        Self { display_scale: 1.0 }
+    }
+}
+
+impl StyleOptions {
+    /// The default options: scale 1.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options at `display_scale`.
+    pub fn with_display_scale(self, display_scale: f32) -> Self {
+        Self { display_scale }
     }
 }
 
@@ -1050,25 +1079,16 @@ impl Renderer {
     /// This is a derived snapshot: after editing the series' appearance, mappings
     /// or identity, recreate it before [`Self::prepare`]. That method does not
     /// update caller-owned styles. The registered-chart path manages its own cache.
-    pub fn create_style_for_series(&mut self, cfg: &SeriesConfig) -> Result<ChartStyle> {
-        let result = self.create_style_for_series_unreported(cfg);
-        self.reported(result)
-    }
-
-    fn create_style_for_series_unreported(&mut self, cfg: &SeriesConfig) -> Result<ChartStyle> {
-        self.health.check()?;
-        self.create_style_for_series_scaled(cfg, 1.0)
-    }
-
-    /// Scaled variant of `create_style_for_series` — every pixel size (line
-    /// width, dash lengths, point radius, errorbar widths/cap) is multiplied
-    /// by `scale` (used by the high-DPI export path).
-    pub fn create_style_for_series_scaled(
+    ///
+    /// [`StyleOptions::with_display_scale`] multiplies every pixel size
+    /// (line width, dash lengths, point radius, errorbar widths and cap) by
+    /// the scale, for a chart drawn or exported at that scale.
+    pub fn create_style_for_series(
         &mut self,
         cfg: &SeriesConfig,
-        scale: f32,
+        options: StyleOptions,
     ) -> Result<ChartStyle> {
-        let result = self.create_style_for_series_scaled_unreported(cfg, scale);
+        let result = self.create_style_for_series_scaled_unreported(cfg, options.display_scale);
         self.reported(result)
     }
 
@@ -1123,8 +1143,11 @@ impl Renderer {
         // polyline through `(x_column, y_column)`.
         let line_style = extract_line(render_type)
             .or_else(|| render_type.parallel().map(|p| Cow::Borrowed(&p.line)));
-        let line = match line_style.as_deref() {
-            Some(DataLineStyleConfig {
+        let line = match line_style
+            .as_deref()
+            .map(model::internal::fields::data_line_style_config)
+        {
+            Some(model::internal::fields::DataLineStyleConfigFields {
                 line_style,
                 line_color,
                 line_width,
@@ -1149,7 +1172,7 @@ impl Renderer {
             .as_deref()
             .and_then(|l| l.fill.as_ref().map(|fill| (l, fill)))
             .map(|(l, fill)| {
-                let DataLineStyleConfig {
+                let model::internal::fields::DataLineStyleConfigFields {
                     // Dashes and width belong to the stroke, not the fill.
                     line_style: _,
                     line_width: _,
@@ -1159,7 +1182,7 @@ impl Renderer {
                     // Matched above.
                     fill: _,
                     interpolation,
-                } = l;
+                } = model::internal::fields::data_line_style_config(l);
                 let mut s = PrimitiveStyle::from_color(l.effective_fill_color());
                 s.primitive_flags = crate::line_step::step_flag_bits(*interpolation);
                 match fill {
@@ -1175,8 +1198,11 @@ impl Renderer {
                 s.series_salt = series_salt;
                 s
             });
-        let scatter = match extract_scatter(render_type).as_deref() {
-            Some(DataScatterStyleConfig {
+        let scatter = match extract_scatter(render_type)
+            .as_deref()
+            .map(model::internal::fields::data_scatter_style_config)
+        {
+            Some(model::internal::fields::DataScatterStyleConfigFields {
                 point_color,
                 point_shape,
                 point_size,
@@ -1194,8 +1220,10 @@ impl Renderer {
             }
             None => PrimitiveStyle::from_color(Color::BLACK),
         };
-        let mut errorbar = match extract_errorbar_style(render_type) {
-            Some(DataErrorBarStyleConfig {
+        let mut errorbar = match extract_errorbar_style(render_type)
+            .map(model::internal::fields::data_error_bar_style_config)
+        {
+            Some(model::internal::fields::DataErrorBarStyleConfigFields {
                 error_bar_color,
                 error_bar_width,
                 error_bar_cap_size,

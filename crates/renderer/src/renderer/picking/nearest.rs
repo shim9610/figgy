@@ -24,20 +24,19 @@ impl Renderer {
     /// rule of its own (the active layer only, for example). Whether the
     /// cursor hits anything is not decided here.
     ///
-    /// The typed data picks ([`Self::pick_chart_data`]) and the DataLess
+    /// The typed data picks ([`ChartMut::pick_data`]) and the DataLess
     /// series (energy levels, Feynman diagrams) are not part of this pick.
     /// A chart whose series read a streamed source is refused with
     /// [`crate::gpu_pick::GpuPickError::ColumnNotResident`] (rule 8), as
-    /// [`Self::pick_chart`] refuses it; a streamed display keeps its own
+    /// [`ChartMut::pick`] refuses it; a streamed display keeps its own
     /// pick.
-    pub fn pick_chart_nearest(
+    pub(crate) fn pick_chart_nearest(
         &mut self,
         id: ChartId,
         request: GpuPickRequest,
-    ) -> std::result::Result<crate::gpu_pick::NearestPickTicket, crate::gpu_pick::GpuPickError>
-    {
+    ) -> crate::Result<crate::gpu_pick::NearestPickTicket> {
         let result = self.pick_chart_nearest_unreported(id, request);
-        self.reported_as(result, crate::gpu_pick::GpuPickError::from_figgy)
+        self.reported_as(result.map_err(FiggyError::from), std::convert::identity)
     }
 
     pub(super) fn pick_chart_nearest_unreported(
@@ -50,7 +49,7 @@ impl Renderer {
             .map(|(ticket, _, _)| ticket)
     }
 
-    /// [`Self::pick_chart_nearest`], with the subplot whose layer group it
+    /// [`ChartMut::pick_nearest`], with the subplot whose layer group it
     /// searched (`None`: the base layer and its overlays) and the layer an
     /// exact tie goes to.
     fn pick_chart_nearest_grouped(
@@ -66,6 +65,7 @@ impl Renderer {
         crate::gpu_pick::GpuPickError,
     > {
         self.pick_health()?;
+        self.ensure_gpu_picking()?;
         self.admit_chart_shaders(id);
         let state = self
             .chart_states
@@ -231,8 +231,8 @@ impl Renderer {
         Ok((ticket, subplot, active))
     }
 
-    /// The pick of a registered chart (#381), [`Self::pick_chart`]: the
-    /// nearest-datum pick of [`Self::pick_chart_nearest`], and a read of
+    /// The pick of a registered chart (#381), [`ChartMut::pick`]: the
+    /// nearest-datum pick of [`ChartMut::pick_nearest`], and a read of
     /// the ink masks of the same layer group around the cursor. The cursor
     /// hits when ink lies within `request.max_distance_px` canvas pixels
     /// of it; the series that owns the nearest inked texel decides the hit

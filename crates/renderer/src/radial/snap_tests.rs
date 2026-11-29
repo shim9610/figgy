@@ -9,13 +9,14 @@ use model::DecorationId;
 
 const SIZE: (u32, u32) = (480, 360);
 
-fn renderer() -> RadialRenderer {
+fn renderer() -> RadialCache {
     let (device, queue) = crate::test_gpu::device();
-    RadialRenderer::try_new(
+    let pipelines =
+        RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    RadialCache::new(
         RendererDevice::new(device, queue).expect("figgy poll thread"),
-        wgpu::TextureFormat::Rgba8Unorm,
+        &pipelines,
     )
-    .unwrap()
 }
 
 fn chart() -> RadialChart {
@@ -42,7 +43,7 @@ fn guide_pixels(rgba: &[u8]) -> usize {
 
 /// The interactive frame of `chart` with `guides`, as a host draws it: the
 /// frame, then the annotation overlay.
-fn frame_pixels(r: &mut RadialRenderer, chart: &RadialChart, guides: SnapGuides) -> Vec<u8> {
+fn frame_pixels(r: &mut RadialCache, chart: &RadialChart, guides: SnapGuides) -> Vec<u8> {
     let frame = r.prepare_with_guides(chart, SIZE, 1.0, guides).unwrap();
     let annotations = r
         .prepare_annotations_with_guides(chart, SIZE, 1.0, guides)
@@ -55,7 +56,7 @@ fn frame_pixels(r: &mut RadialRenderer, chart: &RadialChart, guides: SnapGuides)
     .rgba
 }
 
-fn title_bounds(r: &mut RadialRenderer, chart: &RadialChart) -> crate::layout::RectF {
+fn title_bounds(r: &mut RadialCache, chart: &RadialChart) -> crate::layout::RectF {
     let frame = r.prepare(chart, SIZE, 1.0).unwrap();
     let hit = frame.decoration(&DecorationId::ChartTitle).unwrap();
     frame.decoration_bounds(chart, hit).unwrap()
@@ -142,7 +143,7 @@ fn a_radial_title_drag_snaps_shows_its_guide_until_release_and_no_export_draws_i
 
     // Exports never draw them, at 1x and 2x, PNG and SVG, whatever the
     // interactive frame last showed.
-    let exports = |r: &mut RadialRenderer| {
+    let exports = |r: &mut RadialCache| {
         let png = [1.0, 2.0].map(|scale| {
             r.export_rgba(&c, SIZE, crate::ExportOptions::document(scale))
                 .block_on()

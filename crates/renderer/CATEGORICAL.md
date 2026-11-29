@@ -12,16 +12,15 @@ below apply to this document. `CategoricalChart` is kept as the reader for
 documents written before 0.13.
 
 ```rust,no_run
-use renderer::{CategoricalChart, Category, BarSeries, Color, CategoryBarMode};
-let chart = CategoricalChart {
-    categories: vec![Category::new("a", "A"), Category::new("b", "B")],
-    series: vec![
+use renderer::legacy::BarSeries;
+use renderer::{CategoricalChart, Category, Color, CategoryBarMode};
+let chart = CategoricalChart::new()
+    .with_categories(vec![Category::new("a", "A"), Category::new("b", "B")])
+    .with_series(vec![
         BarSeries::new("before", "Before", vec![Some(12.0), Some(8.0)], Color::from_rgb8(70,130,205)),
         BarSeries::new("after", "After", vec![Some(18.0), Some(15.0)], Color::from_rgb8(255,166,105)),
-    ],
-    mode: CategoryBarMode::Grouped,
-    ..Default::default()
-};
+    ])
+    .with_mode(CategoryBarMode::Grouped);
 chart.validate()?;
 # Ok::<(), &'static str>(())
 ```
@@ -59,10 +58,10 @@ chart.validate()?;
   padding. The renderer's fits measure them: on native, `fit_ranges`,
   `fit_config`, `fit_y_axes_config`, `fit_config_scoped` and the first fit
   of `register_chart` wait for the readback, and on every target
-  `begin_auto_fit_all` (the browser's `auto_fit_all`) resolves it
+  `begin_auto_fit_all` (the browser's `autoFitAll`) resolves it
   asynchronously. Its pipeline is created by the first such fit, never by a
   draw. A fit without a device (`Chart::auto_fit_layer_union`) and the
-  browser's synchronous fits (`fit_ranges`, `fit_config` and the
+  browser's synchronous fits (`fitRanges`, `fitConfig` and the
   categorical document reader) keep the bound
   `[Σ min(0, minimum), Σ max(0, maximum)]` from the minimum and maximum
   stored for each value column, which is wider than the stacks when a
@@ -99,11 +98,9 @@ use renderer::{CategoricalChart, CategoryBarTarget, CategoryBarOverride,
 let target = CategoryBarTarget::new("a", "before");
 let mut edit = CategoryBarOverride::new(target.clone());
 edit.color = Some(Color::from_rgb8(30, 175, 165));
-edit.style = Some(CategoryBarStyle {
-    material: Material::SatinMetal,
-    outline: true,
-    ..chart.style.clone()
-});
+edit.style = Some(chart.style.clone()
+    .with_material(Material::SatinMetal)
+    .with_outline(true));
 edit.labels = Some(CategoryBarLabels::Inside);
 edit.label_format = Some(CategoryBarLabelFormat::ValuePercent);
 // A target can have only one override, so remove the existing one and add the new one.
@@ -162,7 +159,7 @@ only the segments the label fits in. Text inside a dark bar is white;
 otherwise the font, size and color of the value axis' tick labels are used.
 Empty strings are not drawn, and labels do not push each other apart. When
 an outside label crosses the edge of the data area, it is drawn inside the
-bar end. `pick_chart_data` picks labels as `PickedData::ValueLabel`, and
+bar end. `ChartMut::pick_data` picks labels as `PickedData::ValueLabel`, and
 dragging one records the offset in the series' `labels.offsets`. `DataLabel`
 offsets of the original document are also moved into `labels.offsets` (see
 Value labels in the [interaction guide](INTERACTION.md)).
@@ -187,7 +184,7 @@ let columns: Vec<(&str, &dyn ColumnSource)> = values
     .collect();
 r.add_columns(&columns)?;
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 # Ok(())
 # }
 ```
@@ -208,15 +205,15 @@ and is reported as dropped with the reason. The hover state, the background
 color and value label positions are not moved. The category axis line sits
 at 0 on the value axis (`AxisOptions::cross_at`).
 
-From then on it is a Cartesian chart. `pick_chart_data` picks bars as
+From then on it is a Cartesian chart. `ChartMut::pick_data` picks bars as
 `PickedData::HistogramBin` (the category row is `bin_index`), and selecting
 one with `PickedDataRef::HistogramBin` in `Config.picked_data` draws an
 emphasis border inside the drawn shape. Selecting and moving the title,
 legend, axes, tick labels and axis titles, moving and resizing the plot area,
 the annotation layer, overlays and subplots, and PNG export work as on
-Cartesian charts. In the browser, `FiggyChart.set_categorical_document(json,
+Cartesian charts. In the browser, `FiggyChart.setCategoricalDocument(json,
 options?)` does the same and returns the conversion report (`{ config,
-series, uploads, columns, notes }`); `convert_categorical_document(json,
+series, uploads, columns, notes }`); `convertCategoricalDocument(json,
 {chart_area})` previews that report without a chart, and the setter's
 `{ "refuse": [...] | "any" }` option refuses a lossy document with
 `code: "conversion_loss"` before anything changes (#334; see
@@ -237,16 +234,15 @@ cargo test --locked -p figgy-renderer --features serde --test category_bars_rend
 `CategoricalChart`는 0.13 이전에 쓰인 문서를 읽는 리더로 남는다.
 
 ```rust,no_run
-use renderer::{CategoricalChart, Category, BarSeries, Color, CategoryBarMode};
-let chart = CategoricalChart {
-    categories: vec![Category::new("a", "A"), Category::new("b", "B")],
-    series: vec![
+use renderer::legacy::BarSeries;
+use renderer::{CategoricalChart, Category, Color, CategoryBarMode};
+let chart = CategoricalChart::new()
+    .with_categories(vec![Category::new("a", "A"), Category::new("b", "B")])
+    .with_series(vec![
         BarSeries::new("before", "Before", vec![Some(12.0), Some(8.0)], Color::from_rgb8(70,130,205)),
         BarSeries::new("after", "After", vec![Some(18.0), Some(15.0)], Color::from_rgb8(255,166,105)),
-    ],
-    mode: CategoryBarMode::Grouped,
-    ..Default::default()
-};
+    ])
+    .with_mode(CategoryBarMode::Grouped);
 chart.validate()?;
 # Ok::<(), &'static str>(())
 ```
@@ -269,9 +265,9 @@ chart.validate()?;
   빈 칸은 건너뜀) 가장 큰 양수 합과 가장 작은 음수 합 두 값만 읽어 온다. 그래서 A = (100, 1),
   B = (1, 100)은 여백 전 `0..101`에 맞는다. 렌더러의 맞춤이 이를 측정한다. 네이티브에서는
   `fit_ranges`, `fit_config`, `fit_y_axes_config`, `fit_config_scoped`, `register_chart`의 첫
-  맞춤이 읽기를 기다리고, `begin_auto_fit_all`(브라우저의 `auto_fit_all`)은 모든 대상에서 비동기로
+  맞춤이 읽기를 기다리고, `begin_auto_fit_all`(브라우저의 `autoFitAll`)은 모든 대상에서 비동기로
   끝난다. 파이프라인은 처음 그런 맞춤을 할 때 만들고, 그리기에서는 만들지 않는다. 장치 없는 맞춤
-  (`Chart::auto_fit_layer_union`)과 브라우저의 동기 맞춤(`fit_ranges`, `fit_config`, 범주형 문서
+  (`Chart::auto_fit_layer_union`)과 브라우저의 동기 맞춤(`fitRanges`, `fitConfig`, 범주형 문서
   리더)은 값 컬럼마다 저장된 최솟값·최댓값으로
   `[Σ min(0, 최솟값), Σ max(0, 최댓값)]` 상한을 유지한다. 시리즈의 극값이 서로 다른 범주에 있으면
   실제 누적보다 넓다. 컬럼을 한 번에 올리든 따로 올리든 결과는 같다.
@@ -300,11 +296,9 @@ use renderer::{CategoricalChart, CategoryBarTarget, CategoryBarOverride,
 let target = CategoryBarTarget::new("a", "before");
 let mut edit = CategoryBarOverride::new(target.clone());
 edit.color = Some(Color::from_rgb8(30, 175, 165));
-edit.style = Some(CategoryBarStyle {
-    material: Material::SatinMetal,
-    outline: true,
-    ..chart.style.clone()
-});
+edit.style = Some(chart.style.clone()
+    .with_material(Material::SatinMetal)
+    .with_outline(true));
 edit.labels = Some(CategoryBarLabels::Inside);
 edit.label_format = Some(CategoryBarLabelFormat::ValuePercent);
 // target당 개별 설정은 하나만 둘 수 있으므로 기존 설정을 지우고 새 설정을 넣는다.
@@ -352,7 +346,7 @@ chart.selected = Some(target);
 `Auto`는 묶음 막대는 바깥, 누적 막대는 들어가는 조각만 안쪽에 그린다. 어두운 막대 안쪽의 글자는 흰색,
 그 밖에는 값 축 눈금 라벨의 글꼴·크기·색을 쓴다. 빈 문자열은 그리지 않고, 라벨끼리 밀어내지 않는다.
 바깥 라벨이 데이터 영역 가장자리를 넘으면 막대 끝 안쪽에 그린다.
-라벨은 `pick_chart_data`가 `PickedData::ValueLabel`로 고르며, 드래그하면 시리즈의 `labels.offsets`에
+라벨은 `ChartMut::pick_data`가 `PickedData::ValueLabel`로 고르며, 드래그하면 시리즈의 `labels.offsets`에
 이동량이 기록된다. 원래 문서의 `DataLabel` 이동량도 `labels.offsets`로 옮긴다
 ([상호작용 가이드](INTERACTION.md)의 Value labels 참고).
 
@@ -376,7 +370,7 @@ let columns: Vec<(&str, &dyn ColumnSource)> = values
     .collect();
 r.add_columns(&columns)?;
 let mut chart = Chart::new(config);
-chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
+chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;
 # Ok(())
 # }
 ```
@@ -391,11 +385,11 @@ chart.auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)?;
 dropped로 보고한다. 호버 상태, 배경색, 값 라벨 위치는 옮기지 않는다. 범주 축의 축선은 값 축의 0에
 놓인다(`AxisOptions::cross_at`).
 
-그 뒤로는 직교 좌표 차트다. 막대는 `pick_chart_data`가 `PickedData::HistogramBin`(범주 행이
+그 뒤로는 직교 좌표 차트다. 막대는 `ChartMut::pick_data`가 `PickedData::HistogramBin`(범주 행이
 `bin_index`)으로 고르고, `Config.picked_data`의 `PickedDataRef::HistogramBin`으로 선택하면 그린
 모양 안쪽에 강조 테두리를 그린다. 제목·범례·축·눈금 라벨·축 제목의 선택과 이동, 그리기 영역
 이동·크기 조정, 주석 층, 오버레이와 서브플롯, PNG 내보내기는 직교 좌표 차트와 같다.
-브라우저에서는 `FiggyChart.set_categorical_document(json, options?)`가 같은 일을 하고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 돌려준다. 차트 없이 이 보고서를 미리 보려면 `convert_categorical_document(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
+브라우저에서는 `FiggyChart.setCategoricalDocument(json, options?)`가 같은 일을 하고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 돌려준다. 차트 없이 이 보고서를 미리 보려면 `convertCategoricalDocument(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
 
 ```bash
 cargo run --locked -p figgy-renderer --example categorical_gallery -- target/categorical-gallery

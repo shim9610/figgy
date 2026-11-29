@@ -59,6 +59,7 @@ pub(crate) const LINE_ARC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
 );
 /// The full assembly of [`LINE_ARC_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
+#[cfg(any(test, feature = "test-internals"))]
 pub(crate) const LINE_ARC_SHADER: crate::shader_assembly::Assembled = LINE_ARC_SHADER_BY_SET.full;
 
 const INIT_SCOPE: &str = "renderer.arc_scan";

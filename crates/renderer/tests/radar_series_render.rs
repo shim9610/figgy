@@ -27,13 +27,13 @@ use test_gpu::shared_device;
 
 use renderer::config::{Category, TickVisibility};
 use renderer::layout::{ChartArea, Rect};
-use renderer::polar::{GridShape, PolarInterpolation, PolarOptions};
 use renderer::{
     Anchor, Annotation, AnnotationKind, Chart, Color, Config, DataRenderType, DataSelectionsConfig,
     FiggyError, LayerRef, PickedDataRef, RadarLabels, RadarMarker, RadarPolygonSeries,
     RadarSeriesLabels, RadarSeriesStyle, RasterImage, Renderer, RendererDevice, SeriesConfig,
     Subplot,
 };
+use renderer::{GridShape, PolarInterpolation, PolarOptions};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 360;
@@ -107,12 +107,10 @@ fn up_clockwise() -> PolarOptions {
 
 /// An opaque outline, an opaque fill and no marker.
 fn outline_and_fill() -> RadarSeriesStyle {
-    RadarSeriesStyle {
-        line_width_px: Some(3.0),
-        fill: Some(GREEN),
-        marker: Some(RadarMarker::None),
-        ..Default::default()
-    }
+    RadarSeriesStyle::new()
+        .with_line_width_px(Some(3.0))
+        .with_fill(Some(GREEN))
+        .with_marker(Some(RadarMarker::None))
 }
 
 fn radar(id: &str, values: &str, color: Color, style: RadarSeriesStyle) -> SeriesConfig {
@@ -235,12 +233,10 @@ fn the_first_category_follows_the_zero_angle_and_the_direction() {
         "one",
         "one",
         RED,
-        RadarSeriesStyle {
-            fill: Some(CLEAR),
-            marker: Some(RadarMarker::Circle),
-            marker_size_px: Some(10.0),
-            ..outline_and_fill()
-        },
+        outline_and_fill()
+            .with_fill(Some(CLEAR))
+            .with_marker(Some(RadarMarker::Circle))
+            .with_marker_size_px(Some(10.0)),
     )];
     for polar in [
         up_clockwise(),
@@ -340,13 +336,11 @@ fn several_series_draw_in_order_with_their_own_look() {
             "two",
             "two",
             BLUE,
-            RadarSeriesStyle {
-                line_width_px: Some(2.0),
-                fill: Some(CLEAR),
-                marker: Some(RadarMarker::Square),
-                marker_size_px: Some(10.0),
-                ..Default::default()
-            },
+            RadarSeriesStyle::new()
+                .with_line_width_px(Some(2.0))
+                .with_fill(Some(CLEAR))
+                .with_marker(Some(RadarMarker::Square))
+                .with_marker_size_px(Some(10.0)),
         ),
     ];
     for scale in [1.0, 2.0] {
@@ -493,7 +487,7 @@ fn a_rich_category_label_replaces_the_plain_one_on_the_angle_axis() {
     }
     // The hit map answers on the rich label's drawn box, which is taller
     // than any plain label's: it is measured as rich text at 24 px.
-    let measure = renderer::text_render::CpuTextMeasure::for_style(&rich.config().draw_style);
+    let measure = renderer::CpuTextMeasure::for_style(&rich.config().draw_style);
     let tallest = |chart: &Chart| {
         let mut tallest: Option<renderer::layout::RectF> = None;
         assert!(renderer::chrome::emit_part_of(
@@ -536,12 +530,10 @@ fn a_picked_vertex_takes_the_picked_ring() {
         "one",
         "one",
         RED,
-        RadarSeriesStyle {
-            fill: Some(CLEAR),
-            marker: Some(RadarMarker::Circle),
-            marker_size_px: Some(8.0),
-            ..outline_and_fill()
-        },
+        outline_and_fill()
+            .with_fill(Some(CLEAR))
+            .with_marker(Some(RadarMarker::Circle))
+            .with_marker_size_px(Some(8.0)),
     )];
     let plain = export(&mut r, &chart, &series, 1.0);
     chart.config_mut().picked_data = Some(DataSelectionsConfig {
@@ -578,7 +570,7 @@ fn the_radius_axis_fits_the_values_and_the_angle_axis_keeps_its_categories() {
     ];
     let before = chart.config().bottom_x.clone();
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let config = chart.config();
     assert_eq!((config.left_y.min, config.left_y.max), (0.3, 0.9));
@@ -802,11 +794,9 @@ fn every_radar_edit_redraws_like_a_fresh_renderer() {
             "one",
             "one",
             RED,
-            RadarSeriesStyle {
-                marker: Some(RadarMarker::Circle),
-                marker_size_px: Some(8.0),
-                ..outline_and_fill()
-            },
+            outline_and_fill()
+                .with_marker(Some(RadarMarker::Circle))
+                .with_marker_size_px(Some(8.0)),
         ),
         radar("two", "two", BLUE, RadarSeriesStyle::default()),
     ];
@@ -1023,31 +1013,31 @@ fn a_released_radar_document_draws_through_the_reader() {
 /// labels run up the first spoke, at 960 x 640.
 fn labelled_radar_documents() -> Vec<renderer::RadarChart> {
     let release = |id: &str, values: Vec<f64>, color: Color| {
-        renderer::radar::RadarSeries::new(id, id, values, color)
+        renderer::legacy::RadarSeries::new(id, id, values, color)
     };
-    let two = renderer::RadarChart {
-        categories: ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
-            .into_iter()
-            .map(|s| renderer::Category::new(s.to_lowercase(), s))
-            .collect(),
-        series: vec![
+    let two = renderer::RadarChart::new()
+        .with_categories(
+            ["Speed", "Safety", "Size", "Docs", "Tests", "Ergonomics"]
+                .into_iter()
+                .map(|s| renderer::Category::new(s.to_lowercase(), s))
+                .collect(),
+        )
+        .with_series(vec![
             release("v1", vec![6., 8., 4., 5., 7., 6.5], BLUE),
             release("v2", vec![8., 7., 6., 8., 9., 7.], RED),
-        ],
-        font_size: 18.,
-        labels: RadarLabels::Values,
-        value_suffix: " pt".into(),
-        label_decimals: 0,
-        value_range: Some([0.0, 10.0]),
-        ring_spacing: Some(2.0),
-        ..Default::default()
-    };
+        ])
+        .with_font_size(18.)
+        .with_labels(RadarLabels::Values)
+        .with_value_suffix(" pt".into())
+        .with_label_decimals(0)
+        .with_value_range(Some([0.0, 10.0]))
+        .with_ring_spacing(Some(2.0));
     let mut three = two.clone();
     three
         .series
         .push(release("v3", vec![9., 8.5, 8., 9., 9.5, 8.], GREEN));
     let mut circle = two.clone();
-    circle.style.grid_shape = renderer::radar::RadarGridShape::Circle;
+    circle.style.grid_shape = renderer::legacy::RadarGridShape::Circle;
     vec![two, three, circle]
 }
 
@@ -1142,13 +1132,13 @@ fn radar_value_labels_meet_no_other_label() {
                     .text
                     .iter()
                     .map(|t| {
-                        let m = renderer::text_render::measure_plain_text(
+                        let m = renderer::measure_plain_text(
                             t,
                             &face.label_font,
                             face.font_size,
                             false,
                             false,
-                            renderer::text_render::FontPolicy::Standard,
+                            renderer::FontPolicy::Standard,
                         );
                         m.width.hypot(m.ascent + m.descent)
                     })
@@ -1240,12 +1230,10 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
         "many",
         "many",
         RED,
-        RadarSeriesStyle {
-            fill: Some(CLEAR),
-            marker: Some(RadarMarker::Circle),
-            marker_size_px: Some(6.0),
-            ..outline_and_fill()
-        },
+        outline_and_fill()
+            .with_fill(Some(CLEAR))
+            .with_marker(Some(RadarMarker::Circle))
+            .with_marker_size_px(Some(6.0)),
     );
     if let DataRenderType::Radar(RadarPolygonSeries { labels, .. }) = &mut series.render_type {
         labels.text = (0..N).map(|i| format!("{i}")).collect();
@@ -1262,25 +1250,28 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
         }
     }
     // A pick at the last vertex names it.
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
     let at = vertex(&chart, 1.0, (N - 1) as f64, values[N - 1]);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: SIDE,
             height: SIDE,
         },
-        display_scale: 1.0,
-        max_distance_px: 2.0,
-    };
+        1.0,
+        2.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve(),
     )
@@ -1331,13 +1322,11 @@ fn twenty_radar_series_draw_pick_and_highlight() {
     .expect("renderer init");
     r.add_column("cat", &col(vec![0.0, 1.0, 2.0, 3.0, 4.0]))
         .unwrap();
-    let style = RadarSeriesStyle {
-        line_width_px: Some(2.0),
-        fill: Some(CLEAR),
-        marker: Some(RadarMarker::Circle),
-        marker_size_px: Some(4.0),
-        ..Default::default()
-    };
+    let style = RadarSeriesStyle::new()
+        .with_line_width_px(Some(2.0))
+        .with_fill(Some(CLEAR))
+        .with_marker(Some(RadarMarker::Circle))
+        .with_marker_size_px(Some(4.0));
     let mut series = Vec::new();
     for k in 0..M {
         let id = format!("s{k}");
@@ -1366,25 +1355,28 @@ fn twenty_radar_series_draw_pick_and_highlight() {
             );
         }
     }
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
     let at = vertex(&chart, 1.0, 3.0, radius(M - 1));
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [at.0 as f32, at.1 as f32],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 2.0,
-    };
+        1.0,
+        2.0,
+    );
     let hit = test_gpu::block_on(
         r.shown(id, &request)
-            .pick_chart(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve(),
     )

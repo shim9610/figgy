@@ -53,7 +53,13 @@ pub(super) fn is_zero_step(step: &f64) -> bool {
 impl LineOffsets {
     /// The rules that do not depend on the series list: finite steps, each
     /// member id once and non-empty, any number of members.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("line_offsets", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.step_y.is_finite() || !self.step_x.is_finite() {
             return Err(crate::RuleKind::LineOffsetSteps);
         }
@@ -153,7 +159,13 @@ impl crate::config::Config {
     /// chart and every subplot: [`LineOffsets::validate`], no polar chart,
     /// and every member drawn by the chart that lists it (the parent's base
     /// layer or one of its overlays, or the subplot itself).
-    pub fn validate_line_offset_layout(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate_line_offset_layout(&self) -> Result<(), crate::ConfigError> {
+        self.validate_line_offset_layout_rule()
+            .map_err(|kind| crate::ConfigError::chart("line_offsets", kind))
+    }
+
+    /// The rule behind [`Self::validate_line_offset_layout`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_line_offset_layout_rule(&self) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let charts = std::iter::once((None, self)).chain(
             self.subplots
@@ -165,7 +177,7 @@ impl crate::config::Config {
             let Some(offsets) = &chart.line_offsets else {
                 continue;
             };
-            offsets.validate()?;
+            offsets.validate_rule()?;
             if offsets.series.is_empty() {
                 continue;
             }
@@ -194,8 +206,11 @@ impl crate::config::Config {
     /// [`LineFill::ToSeries`] fill between two series of which only one is a
     /// member or that are different members: each member is drawn by a panel
     /// of its own, so such a fill would span two panels.
-    pub fn validate_line_offsets(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
-        self.validate_line_offset_layout()?;
+    pub(crate) fn validate_line_offsets(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
+        self.validate_line_offset_layout_rule()?;
         let charts = std::iter::once(self).chain(self.subplots.iter().map(|s| &s.config));
         for chart in charts {
             let Some(offsets) = &chart.line_offsets else {

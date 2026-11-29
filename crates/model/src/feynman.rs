@@ -1070,14 +1070,20 @@ fn spread_coincident(
 
 impl FeynmanSeries {
     /// The rules a series is held to on its own; the chart's rules are
-    /// [`Config::validate_feynman`](crate::config::Config::validate_feynman)'s.
+    /// `Config::validate_feynman`'s.
     ///
     /// Ids are unique per list; every propagator names vertices of the
     /// series; positions are finite; bends lie in `-170..=170` degrees;
     /// labels are valid rich text within the per-string limit; offsets and
     /// the style are in range. No list has a count limit. Works
     /// in one transient list of `V + E` rows.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("render_type", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         self.style.validate()?;
         let (v, e) = (self.vertices.len(), self.propagators.len());
         let mut rows = exact(v.checked_add(e).ok_or(ALLOCATION_FAILED)?, 0usize)?;
@@ -2773,12 +2779,12 @@ impl crate::config::Config {
     /// ([`FeynmanSeries::validate`]), reads no column (`x_column` and
     /// `y_column` empty) and is drawn on a rectangular chart with numeric
     /// x and y axes, not on polar, ternary, parallel or 3D axes.
-    pub fn validate_feynman(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_feynman(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
         for item in series {
             let Some(diagram) = item.render_type.feynman() else {
                 continue;
             };
-            diagram.validate()?;
+            diagram.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::FeynmanColumns);
             }

@@ -9,10 +9,8 @@
 //! Writes `math-gallery.png` (1200 × 1600), `math-gallery@2x.png`, and the
 //! sketch pair `math-gallery-sketch.png` and `math-gallery-sketch@2x.png`.
 use renderer::{
-    AxisPreset, Chart, Color, ExportOptions, ExportSource, NoteAlign, Renderer,
-    annotation::{Anchor, Annotation, AnnotationKind},
-    config::DrawStyle,
-    text::RichText,
+    Anchor, Annotation, AnnotationKind, AxisPreset, Chart, Color, ExportOptions, ExportSource,
+    NoteAlign, Renderer, config::DrawStyle, text::RichText,
 };
 use std::{error::Error, path::PathBuf};
 
@@ -60,7 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("target/math-gallery"));
     std::fs::create_dir_all(&output)?;
-    let mut renderer = Renderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     for (name, sketch) in [("math-gallery", false), ("math-gallery-sketch", true)] {
         let mut chart = gallery(sketch)?;
         chart.fit_layout();

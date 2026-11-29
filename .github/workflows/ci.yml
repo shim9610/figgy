@@ -181,6 +181,14 @@ jobs:
           "$tools/node_modules/.bin/playwright" install --with-deps chromium
           sudo apt-get install -y xvfb
           echo "NODE_PATH=$tools/node_modules" >> "$GITHUB_ENV"
+      - name: Run the element and TypeScript declaration tests
+        if: steps.scope.outputs.checks == 'true' && matrix.shard == 'main'
+        shell: bash
+        run: |
+          ts="$RUNNER_TEMP/figgy-typescript"
+          npm install --prefix "$ts" --no-save --package-lock=false typescript@5.6.3
+          TSC="$ts/node_modules/.bin/tsc" node --experimental-vm-modules --test \
+            crates/web/tests/figgy-chart.test.mjs crates/web/tests/typescript.test.mjs
       - name: Build the browser tests
         if: steps.scope.outputs.checks == 'true'
         env:

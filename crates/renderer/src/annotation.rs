@@ -26,15 +26,15 @@ use crate::raster::Canvas;
 use crate::render_warning::{AnnotationSkip, RenderWarning};
 use crate::text_render::{FontPolicy, measure_rich_text};
 use crate::{CpuTextMeasure, HitId, HitMap, RendererDevice};
+pub use model::annotation::AnnotationGeometry;
 use model::annotation::geometry;
-pub use model::annotation::{
-    Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationGeometry,
-    AnnotationHandle, AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, MeasuredText, PixelSpace, emit_annotation,
+pub(crate) use model::annotation::{
+    Anchor, Annotation, AnnotationAxis, AnnotationElement, AnnotationKind, AnnotationSpace,
+    AxisMap, AxisSpace, MeasuredText, PixelSpace,
 };
 use model::drag::DragConfig;
+use model::internal::sink::{Sink, Slot};
 use model::select::SelectionGeometry;
-use model::sink::{Sink, Slot};
 use model::{AnnotationLayer, DecorationId, LayerRef, layout::NudgeResult};
 
 /// The anchor space of a Cartesian chart: the document area is the panel,
@@ -218,7 +218,7 @@ impl AnnotationMap {
     /// and to the edges and centres of the other text boxes and arrows,
     /// within `snap`'s reach ([`crate::HitMap::drag_snapped`]). `snap`
     /// keeps the guides of the move, in this map's frame, for
-    /// [`crate::Renderer::refresh_annotations_with_guides`].
+    /// [`crate::Renderer::refresh_annotations`] ([`crate::AnnotationRefresh::with_guides`]).
     pub fn drag_snapped(
         &self,
         layer: &mut AnnotationLayer,
@@ -491,6 +491,8 @@ fn skip_reason(
                 AnnotationSkip::OutOfRange
             }
         }
+        // A kind this renderer does not know has no place to draw.
+        _ => AnnotationSkip::OutOfRange,
     }
 }
 
@@ -533,7 +535,7 @@ impl LayerSink {
 }
 
 impl Sink for LayerSink {
-    fn text(&mut self, slot: Slot, text: &model::sink::PlacedText<'_>) {
+    fn text(&mut self, slot: Slot, text: &model::internal::sink::PlacedText<'_>) {
         self.ensure(slot);
         if self.text_error.is_some() {
             return;
@@ -553,7 +555,7 @@ impl Sink for LayerSink {
         slot: Slot,
         a: [f32; 2],
         b: [f32; 2],
-        style: &model::sink::StrokeStyle<'_>,
+        style: &model::internal::sink::StrokeStyle<'_>,
     ) {
         self.ensure(slot);
         self.canvas_sink().stroke(slot, a, b, style);
@@ -564,7 +566,7 @@ impl Sink for LayerSink {
         slot: Slot,
         rect: RectF,
         fill: Option<model::Color>,
-        border: Option<model::sink::Border<'_>>,
+        border: Option<model::internal::sink::Border<'_>>,
     ) {
         if fill.is_none() && border.is_none() {
             return;
@@ -581,8 +583,8 @@ impl Sink for LayerSink {
     fn path(
         &mut self,
         slot: Slot,
-        segments: &[model::sink::PathSegment],
-        style: &model::sink::StrokeStyle<'_>,
+        segments: &[model::internal::sink::PathSegment],
+        style: &model::internal::sink::StrokeStyle<'_>,
     ) {
         self.ensure(slot);
         self.canvas_sink().path(slot, segments, style);
@@ -593,7 +595,7 @@ impl Sink for LayerSink {
         slot: Slot,
         points: &[[f32; 2]],
         fill: Option<model::Color>,
-        border: Option<&model::sink::StrokeStyle<'_>>,
+        border: Option<&model::internal::sink::StrokeStyle<'_>>,
     ) {
         if fill.is_none() && border.is_none() {
             return;
@@ -661,7 +663,7 @@ pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<Annotation
         let selection = selection.with_snap_guides(request.guides);
         sink.ensure(Slot::Above);
         if let Some(c) = sink.overlay.as_mut() {
-            crate::axis_render::draw_selection_box(c, &selection, origin, scale);
+            crate::decoration_render::draw_selection_box(c, &selection, origin, scale);
         }
     }
     if let Some(error) = sink.text_error {
@@ -732,6 +734,7 @@ fn place_item(
         AnnotationKind::Arrow { text, .. } => {
             text.as_ref().and_then(|t| measure(t, 0.0, scale, policy))
         }
+        _ => None,
     };
     let text_size = measured.map(|m| m.size);
     if geometry(&item.kind, &space, text_size).is_none() {
@@ -1183,6 +1186,7 @@ impl RadialAnnotationCache {
 mod tests {
     use super::*;
     use crate::text::RichText;
+    use crate::{AnnotationLineStyle, BoxStyle};
     use model::Color;
 
     fn space() -> PixelSpace {

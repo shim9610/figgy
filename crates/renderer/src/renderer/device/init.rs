@@ -30,6 +30,34 @@ impl Renderer {
         Self::try_new_with_sample_count(gpu, surface_format, pool_capacity_bytes, 1)
     }
 
+    /// [`Self::try_new`] for the browser (#512): the renderer is created
+    /// without awaiting or blocking on any compile, and the pipelines its
+    /// draws need later are created on first use, through the browser's
+    /// asynchronous compiler where one is offered
+    /// ([`Self::register_radial_chart_async`] for the radial chart). On
+    /// native it is [`Self::try_new`].
+    pub async fn try_new_async(
+        gpu: RendererDevice,
+        surface_format: wgpu::TextureFormat,
+        pool_capacity_bytes: u64,
+    ) -> Result<Self> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut observer = |_| {};
+            Self::try_new_with_sample_count_observed_async(
+                gpu,
+                surface_format,
+                pool_capacity_bytes,
+                1,
+                true,
+                &mut observer,
+            )
+            .await
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Self::try_new(gpu, surface_format, pool_capacity_bytes)
+    }
+
     pub(in crate::renderer) fn try_new_with_sample_count(
         gpu: RendererDevice,
         surface_format: wgpu::TextureFormat,
@@ -53,6 +81,9 @@ impl Renderer {
         target_sample_count: u32,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Self> {
+        // A lost device refuses here, before any GPU call: wgpu's
+        // `create_buffer_init` panics on a destroyed device (#512).
+        gpu.health.check()?;
         let RendererDevice {
             device,
             queue,
@@ -228,6 +259,9 @@ impl Renderer {
             surface_format,
             gpu_ledger,
             auto_resident_working_set_limit: None,
+            frame: FrameState::default(),
+            radial_pipelines: None,
+            radial_charts: HashMap::new(),
         })
     }
 
@@ -239,6 +273,9 @@ impl Renderer {
         minimal: bool,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Self> {
+        // A lost device refuses here, before any GPU call: wgpu's
+        // `create_buffer_init` panics on a destroyed device (#512).
+        gpu.health.check()?;
         let RendererDevice {
             device,
             queue,
@@ -409,6 +446,9 @@ impl Renderer {
             surface_format,
             gpu_ledger,
             auto_resident_working_set_limit: None,
+            frame: FrameState::default(),
+            radial_pipelines: None,
+            radial_charts: HashMap::new(),
         })
     }
 }

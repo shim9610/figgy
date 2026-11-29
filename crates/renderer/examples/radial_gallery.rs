@@ -4,7 +4,11 @@
 //! `sunburst` builds `gallery-sunburst.png`: a flat sunburst, slices with
 //! `children` drawn as nested rings (source group, source, technology).
 //! cargo run -p figgy-renderer --example radial_gallery -- target/radial-gallery
-use renderer::{Color, ExportOptions, Material, radial::*, theme::RadialTheme};
+use renderer::{
+    Color, ExportOptions, Material, RadialChart, RadialKind, RadialLabelFormat, RadialLabels,
+    RadialOutline, RadialSlice, RadialSplit, RadialStyle, RadialTarget, Renderer,
+    theme::RadialTheme,
+};
 use std::path::PathBuf;
 #[path = "support/looks.rs"]
 mod looks;
@@ -98,14 +102,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| "target/radial-gallery".into());
     std::fs::create_dir_all(&directory)?;
-    let mut renderer = RadialRenderer::headless_blocking()?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    // The radial chart registered with the first case; each later case
+    // replaces its document.
+    let mut gallery = None;
     // The gallery's raised look; each case varies the theme before applying
     // it.
     let ceramic = ThemeFamily::Gallery.radial();
-    let matte = RadialTheme {
-        material: Material::Matte,
-        ..ceramic.clone()
-    };
+    let matte = ceramic.clone().with_material(Material::Matte);
     let mut cases = Vec::new();
     for (name, material) in [
         ("matte", Material::Matte),
@@ -225,8 +229,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The drawn label strings are written once each case is edited.
         chart.format_labels();
         let path = directory.join(format!("{name}.png"));
-        renderer.save_blocking(&chart, (900, 620), ExportOptions::document(1.0), &path)?;
-        renderer.end_frame();
+        let id = match gallery {
+            Some(id) => {
+                renderer.radial_chart(id)?.set_chart(chart)?;
+                id
+            }
+            None => *gallery.insert(renderer.register_radial_chart(chart)?),
+        };
+        renderer.radial_chart(id)?.save_blocking(
+            (900, 620),
+            ExportOptions::document(1.0),
+            &path,
+        )?;
+        renderer.end_gpu_frame();
         eprintln!("{}", path.display());
     }
     Ok(())

@@ -1,8 +1,7 @@
-#![doc = include_str!("../RADIAL.md")]
 //! Resident categorical charts with analytic sector surfaces and procedural
 //! materials. No Cartesian columns, auto-fit jobs, or stream replay are involved.
 //! `prepare` returns an immutable frame; repeated identical snapshots reuse it.
-use crate::gpu_memory::{GpuMemoryUsage, GpuResourceKind, TrackedBuffer, TrackedTexture};
+use crate::gpu_memory::{GpuResourceKind, TrackedBuffer, TrackedTexture};
 use crate::gpu_readback::{GpuReadback, ReadbackError};
 use crate::{RasterImage, RendererDevice};
 pub use model::radial::*;
@@ -35,12 +34,14 @@ mod render;
 mod snap_tests;
 mod vector;
 
+pub(crate) use create::RadialPipelines;
 use frame::*;
 use prepare::*;
-#[cfg(feature = "cpu-twin")]
+#[cfg(feature = "test-internals")]
 pub use vector::*;
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RadialError {
     Invalid(crate::RuleKind),
     Budget { needed: u64, limit: u64 },
@@ -61,25 +62,24 @@ impl std::error::Error for RadialError {}
 
 /// Run `create` inside the device's error scopes
 /// ([`crate::renderer::gpu_checked`]): an out-of-memory or validation
-/// failure is a [`RadialError::Gpu`], not a panic (#152).
+/// failure is an error, not a panic (#152).
 fn gpu_created<T>(
     device: &wgpu::Device,
     resource: &'static str,
     create: impl FnOnce() -> T,
-) -> Result<T, RadialError> {
-    crate::renderer::gpu_checked(device, resource, create).map_err(radial_gpu_error)
+) -> crate::Result<T> {
+    crate::renderer::gpu_checked(device, resource, create)
 }
 
-fn radial_gpu_error(error: crate::FiggyError) -> RadialError {
-    RadialError::Gpu(error.to_string())
-}
-/// A readback failure as the radial chart has always reported it.
-fn radial_readback_error(error: ReadbackError) -> RadialError {
+/// A readback failure as the radial chart reports it: a device error as
+/// itself (a lost device is `FiggyError::DeviceLost`, #512), a failed map
+/// as [`RadialError::Gpu`].
+fn radial_readback_error(error: ReadbackError) -> crate::FiggyError {
     match error {
-        ReadbackError::Poll(error) | ReadbackError::Health(error) => radial_gpu_error(error),
-        ReadbackError::Canceled(error) => RadialError::Gpu(error.to_string()),
-        ReadbackError::Map(error) => RadialError::Gpu(error.to_string()),
-        ReadbackError::Range(error) => RadialError::Gpu(error.to_string()),
+        ReadbackError::Poll(error) | ReadbackError::Health(error) => error,
+        ReadbackError::Canceled(error) => RadialError::Gpu(error.to_string()).into(),
+        ReadbackError::Map(error) => RadialError::Gpu(error.to_string()).into(),
+        ReadbackError::Range(error) => RadialError::Gpu(error.to_string()).into(),
     }
 }
 /// One sector as the radial modules read it (`radial_sector.wgsl`).
@@ -145,7 +145,7 @@ const RADIAL_PICK_RESULT_BYTES: u64 = std::mem::size_of::<RadialPickResultGpu>()
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum RadialExportBackground {
     /// The chart's own `background` over [`crate::ExportOptions::clear`],
-    /// as [`RadialRenderer::export_rgba`] draws it.
+    /// as [`crate::RadialChartMut::export_rgba`] draws it.
     #[default]
     Document,
     /// No background: the slices, the shadows they cast, the labels and the
@@ -176,12 +176,12 @@ pub struct RadialFrame {
     sectors: TrackedBuffer,
     _annotations: Arc<TrackedTexture>,
     /// The CPU sectors, kept only for the CPU twin's agreement test.
-    #[cfg(feature = "cpu-twin")]
+    #[cfg(feature = "test-internals")]
     geometry: Vec<Sector>,
     /// The slice each sector of the buffer draws, in buffer order.
     targets: Vec<RadialTarget>,
     scale: f32,
-    space: crate::annotation::PixelSpace,
+    space: model::annotation::PixelSpace,
 }
 /// An asynchronous radial pick, from [`RadialFrame::pick`] or
 /// [`RadialFrame::pick_at_rest`]: the request is submitted, and
@@ -221,15 +221,14 @@ struct RadialVectorFrame {
     _sectors: TrackedBuffer,
 }
 
-/// Shares the host device/queue. Owns one pipeline and at most one cached frame.
-/// Separate from the numeric-data/Cartesian renderer.
-pub struct RadialRenderer {
+/// One registered radial chart's caches (#512): its frame, its label
+/// raster and its annotation layer, with the bundle handles and the
+/// renderer's radial pipelines its calls use. A [`crate::Renderer`] keeps
+/// one per radial chart; a host reaches it through
+/// [`crate::Renderer::radial_chart`].
+pub(crate) struct RadialCache {
     gpu: RendererDevice,
-    format: wgpu::TextureFormat,
-    layout: wgpu::BindGroupLayout,
-    pipeline: wgpu::RenderPipeline,
-    pick_layout: wgpu::BindGroupLayout,
-    pick_pipeline: wgpu::ComputePipeline,
+    pipelines: RadialPipelines,
     /// The label raster with the snap guides it was drawn with (#440).
     annotations_cached: Option<(
         (FrameKey, crate::layout::SnapGuides),
@@ -247,19 +246,6 @@ pub struct RadialRenderer {
         u64,
         Arc<RadialFrame>,
     )>,
-}
-/// The browser device outlives the radial renderer's submitted work, and a
-/// device figgy requested is destroyed once no one else holds it, as for
-/// [`crate::Renderer`] (`release_after_submitted_work`, #322).
-#[cfg(target_arch = "wasm32")]
-impl Drop for RadialRenderer {
-    fn drop(&mut self) {
-        crate::renderer::release_after_submitted_work(
-            self.gpu.health(),
-            self.gpu.device(),
-            self.gpu.queue(),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -321,12 +307,12 @@ mod shading_tolerance_tests {
     /// The draw before #349, as test support: the module the renderer
     /// compiles with the entry `fs_per_sample` appended, which shades every
     /// sample at its own position with the same functions.
-    fn per_sample_pipeline(r: &RadialRenderer) -> wgpu::RenderPipeline {
+    fn per_sample_pipeline(r: &RadialCache) -> wgpu::RenderPipeline {
         reference_pipeline(r, "fs_per_sample")
     }
     /// The renderer's module with the test-support entries of
     /// `tests/support/radial_per_sample.wgsl` appended, drawn by `entry`.
-    fn reference_pipeline(r: &RadialRenderer, entry: &str) -> wgpu::RenderPipeline {
+    fn reference_pipeline(r: &RadialCache, entry: &str) -> wgpu::RenderPipeline {
         let device = r.gpu.device();
         let source = format!(
             "{}\n{}",
@@ -339,7 +325,7 @@ mod shading_tolerance_tests {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[Some(&r.layout)],
+            bind_group_layouts: &[Some(&r.pipelines.layout)],
             immediate_size: 0,
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -359,7 +345,7 @@ mod shading_tolerance_tests {
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: r.format,
+                    format: r.pipelines.format,
                     blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -369,13 +355,14 @@ mod shading_tolerance_tests {
         })
     }
 
-    fn renderer() -> RadialRenderer {
+    fn renderer() -> RadialCache {
         let (device, queue) = crate::test_gpu::device();
-        RadialRenderer::try_new(
+        let pipelines =
+            RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+        RadialCache::new(
             RendererDevice::new(device, queue).expect("figgy poll thread"),
-            wgpu::TextureFormat::Rgba8Unorm,
+            &pipelines,
         )
-        .unwrap()
     }
 
     const PALETTE: [[u8; 3]; 6] = [
@@ -620,21 +607,21 @@ mod shading_tolerance_tests {
         // draw takes it wherever one ray per pixel cannot settle a pixel
         // (#454), and `one_ray_material_pixels_stay_within_the_pinned_difference`
         // compares the two.
-        let restore = r.pipeline.clone();
+        let restore = r.pipelines.pipeline.clone();
         let shipped = reference_pipeline(&r, "fs_material_supersampled");
         let size = (600, 400);
         let mut report = String::new();
         for (name, chart) in charts() {
             for scale in [1.0f32, 2.0] {
                 let export =
-                    |r: &mut RadialRenderer, pipeline: &wgpu::RenderPipeline, c: &RadialChart| {
-                        r.pipeline = pipeline.clone();
+                    |r: &mut RadialCache, pipeline: &wgpu::RenderPipeline, c: &RadialChart| {
+                        r.pipelines.pipeline = pipeline.clone();
                         r.cached = None;
                         let image = r
                             .export_rgba(c, size, crate::ExportOptions::document(scale))
                             .block_on()
                             .unwrap();
-                        r.end_frame();
+                        r.retire();
                         image
                     };
                 let new = export(&mut r, &shipped, &chart);
@@ -714,7 +701,7 @@ mod shading_tolerance_tests {
                     .then_some(c)
                 };
                 let frames = [&shipped, &reference].map(|pipeline| {
-                    r.pipeline = pipeline.clone();
+                    r.pipelines.pipeline = pipeline.clone();
                     r.cached = None;
                     r.prepare(&chart, size, scale).unwrap()
                 });
@@ -738,10 +725,10 @@ mod shading_tolerance_tests {
                     }
                 }
                 assert!(points > 500, "{name}: {points} points");
-                r.end_frame();
+                r.retire();
             }
         }
-        r.pipeline = restore;
+        r.pipelines.pipeline = restore;
         println!("{report}");
     }
 
@@ -913,19 +900,19 @@ mod shading_tolerance_tests {
     }
 
     fn export_with(
-        r: &mut RadialRenderer,
+        r: &mut RadialCache,
         pipeline: &wgpu::RenderPipeline,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
     ) -> crate::RasterImage {
-        r.pipeline = pipeline.clone();
+        r.pipelines.pipeline = pipeline.clone();
         r.cached = None;
         let image = r
             .export_rgba(chart, size, crate::ExportOptions::document(scale))
             .block_on()
             .unwrap();
-        r.end_frame();
+        r.retire();
         image
     }
 
@@ -938,7 +925,7 @@ mod shading_tolerance_tests {
     fn analytic_flat_edges_stay_within_the_pinned_difference() {
         let mut r = renderer();
         let reference = reference_pipeline(&r, "fs_supersampled");
-        let shipped = r.pipeline.clone();
+        let shipped = r.pipelines.pipeline.clone();
         let mut report = String::new();
         for (index, (name, chart)) in flat_charts().into_iter().enumerate() {
             // And an odd size at 2x, as the fast path's own test.
@@ -1037,7 +1024,7 @@ mod shading_tolerance_tests {
                 // same from frames of both draws and finds a sector exactly
                 // where the old draw covered one.
                 let frames = [&shipped, &reference].map(|pipeline| {
-                    r.pipeline = pipeline.clone();
+                    r.pipelines.pipeline = pipeline.clone();
                     r.cached = None;
                     r.prepare(&chart, size, scale).unwrap()
                 });
@@ -1062,10 +1049,10 @@ mod shading_tolerance_tests {
                     }
                 }
                 assert!(points > 500, "{name}: {points} points");
-                r.end_frame();
+                r.retire();
             }
         }
-        r.pipeline = shipped;
+        r.pipelines.pipeline = shipped;
         println!("{report}");
     }
 
@@ -1120,7 +1107,7 @@ mod shading_tolerance_tests {
     fn slanted_separator_profile(name: &str, chart: &RadialChart, report: &mut String) {
         let mut r = renderer();
         let reference = reference_pipeline(&r, "fs_supersampled");
-        let shipped = r.pipeline.clone();
+        let shipped = r.pipelines.pipeline.clone();
         for scale in [1.0f32, 2.0] {
             let images = [&shipped, &reference]
                 .map(|pipeline| export_with(&mut r, pipeline, chart, (400, 400), scale));
@@ -1201,7 +1188,7 @@ mod shading_tolerance_tests {
                 "{name} @{scale}x: the analytic edge ramps smoothly\n{report}"
             );
         }
-        r.pipeline = shipped;
+        r.pipelines.pipeline = shipped;
     }
 
     /// The gallery's material scenes (`examples/radial_gallery.rs`): the
@@ -1388,7 +1375,7 @@ mod shading_tolerance_tests {
         }
         let mut r = renderer();
         let reference = reference_pipeline(&r, "fs_material_supersampled");
-        let shipped = r.pipeline.clone();
+        let shipped = r.pipelines.pipeline.clone();
         let mut report = String::new();
         let analytic = [
             "gallery corners sharp",
@@ -1467,7 +1454,7 @@ mod shading_tolerance_tests {
                 // the same from frames of both draws and finds a sector
                 // exactly where the old draw covered one.
                 let frames = [&shipped, &reference].map(|pipeline| {
-                    r.pipeline = pipeline.clone();
+                    r.pipelines.pipeline = pipeline.clone();
                     r.cached = None;
                     r.prepare(&chart, size, scale).unwrap()
                 });
@@ -1492,10 +1479,10 @@ mod shading_tolerance_tests {
                     }
                 }
                 assert!(points > 500, "{name}: {points} points");
-                r.end_frame();
+                r.retire();
             }
         }
-        r.pipeline = shipped;
+        r.pipelines.pipeline = shipped;
         println!("{report}");
     }
 }

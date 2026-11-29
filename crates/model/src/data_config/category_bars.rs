@@ -65,6 +65,7 @@ pub enum CategoryBarLabelFormat {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::category_bar_style")
 )]
+#[non_exhaustive]
 pub struct CategoryBarStyle {
     /// A bar is a flat body: [`Material::supported_on_flat_body`] decides.
     pub material: Material,
@@ -79,6 +80,69 @@ pub struct CategoryBarStyle {
     /// The brightness a picked bar gains. A highlight keeps the bar's data
     /// end; it never grows or lifts the bar.
     pub emphasis_brightness: f32,
+}
+
+impl CategoryBarStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `CategoryBarStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::category_bar_style()
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::corner_radius`], for chained construction.
+    pub fn with_corner_radius(mut self, corner_radius: f32) -> Self {
+        self.corner_radius = corner_radius;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: bool) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: f32) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Color) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::texture_scale`], for chained construction.
+    pub fn with_texture_scale(mut self, texture_scale: f32) -> Self {
+        self.texture_scale = texture_scale;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::emphasis_brightness`], for chained construction.
+    pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
+        self.emphasis_brightness = emphasis_brightness;
+        self
+    }
 }
 
 pub(super) fn finite_in(v: f32, lo: f32, hi: f32) -> bool {
@@ -227,7 +291,13 @@ impl CategoryBarStyle {
     /// an outline width in `0..=8`, an outline colour with channels in
     /// `0..=1`, texture strength and gloss in `0..=1`, a texture scale in
     /// `0.1..=8` and an emphasis brightness in `0..=0.5`.
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("style", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !self.material.supported_on_flat_body() {
             return Err(crate::RuleKind::CategoricalChartBarMaterial);
         }
@@ -288,7 +358,7 @@ impl CategoryBarOverride {
 }
 
 /// The most characters one drawn value label may have.
-pub const MAX_CATEGORY_BAR_LABEL_CHARS: usize = 160;
+pub(crate) const MAX_CATEGORY_BAR_LABEL_CHARS: usize = 160;
 
 /// The value labels of a [`DataRenderType::CategoryBars`] series: where they
 /// go, how a value is written, and the drawn text of every bar.
@@ -358,7 +428,13 @@ pub struct BarGroups {
 }
 
 impl BarGroups {
-    pub fn validate(&self) -> Result<(), crate::RuleKind> {
+    pub fn validate(&self) -> Result<(), crate::ConfigError> {
+        self.validate_rule()
+            .map_err(|kind| crate::ConfigError::chart("bar_groups", kind))
+    }
+
+    /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if finite_in(self.group_width, 0.1, 0.95) && finite_in(self.bar_gap, 0.0, 24.0) {
             Ok(())
         } else {
@@ -431,7 +507,7 @@ impl SeriesConfig {
 /// characters per category, and overrides that name one of the categories
 /// and this series, at most one per bar, with an opaque colour and a valid
 /// style.
-pub fn validate_category_bar_series(
+pub(crate) fn validate_category_bar_series(
     series: &SeriesConfig,
     categories: &[Category],
 ) -> Result<(), crate::RuleKind> {
@@ -441,7 +517,7 @@ pub fn validate_category_bar_series(
     if !valid_bar_color(bars.color, true) {
         return Err(crate::RuleKind::BarColor);
     }
-    bars.style.validate()?;
+    bars.style.validate_rule()?;
     if bars.labels.decimals > 6 || !single_line_within(&bars.labels.value_suffix, 24) {
         return Err(crate::RuleKind::BarLabelFormat);
     }
@@ -472,7 +548,7 @@ pub fn validate_category_bar_series(
             return Err(crate::RuleKind::BarColor);
         }
         if let Some(style) = &o.style {
-            style.validate()?;
+            style.validate_rule()?;
         }
     }
     Ok(())
@@ -519,14 +595,17 @@ impl crate::config::Config {
     /// along the linear radius axis, so the group is vertical. Whether a
     /// column holds one value per category is data: the renderer checks it
     /// against the pool when it prepares.
-    pub fn validate_category_bars(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+    pub(crate) fn validate_category_bars(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         if let Some(groups) = &self.bar_groups {
-            groups.validate()?;
+            groups.validate_rule()?;
         }
         for subplot in &self.subplots {
             if let Some(groups) = &subplot.config.bar_groups {
-                groups.validate()?;
+                groups.validate_rule()?;
             }
         }
         let bars = || {

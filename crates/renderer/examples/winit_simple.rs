@@ -4,8 +4,8 @@
 //!
 //! 1. **Data**: two `Vec<f64>` from `renderer::demo`, uploaded as they are
 //!    (`ColumnSource` is implemented for `Vec<f64>`).
-//! 2. **One-line WindowedRenderer**: `Renderer::for_window_async(window, size,
-//!    pool_capacity)` — figgy owns instance / adapter / device / queue /
+//! 2. **One-line WindowedRenderer**: `Renderer::for_window_blocking(window,
+//!    size, WindowOptions::new())` — figgy owns instance / adapter / device / queue /
 //!    surface / swap chain. Zero wgpu setup code.
 //! 3. **Register columns**: `renderer.add_column(id, &values)`.
 //! 4. **Chart builder**: `default::default_config()` → `Chart::new(cfg)
@@ -14,7 +14,7 @@
 //!    via `config.left_y.scale = AxisScale::Logarithmic`.
 //! 5. **Series / ChartView / ChartStyle**: `SeriesConfig::line(...)` with
 //!    `.label/.color/.width`, the legend from the series
-//!    (`Chart::with_legend_from`), `renderer.create_chart_view(chart, rect)`,
+//!    (`Chart::with_legend_from`), `renderer.create_chart_view(chart, rect, ViewOptions::new())`,
 //!    `create_style_for_series(...)`.
 //! 6. **Draw**: a single `renderer.draw(clear, &mut items)` call — handles
 //!    surface frame acquire → encoder → render pass → paint → submit →
@@ -154,7 +154,7 @@ impl App {
         let mut renderer = Renderer::for_window_blocking(
             Arc::clone(&window),
             (size.width, size.height),
-            POOL_CAPACITY,
+            renderer::WindowOptions::new().with_column_pool_bytes(POOL_CAPACITY),
         )?;
 
         let rects = compute_panel_rects(size.width, size.height);
@@ -294,16 +294,14 @@ fn build_sine_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEnt
         .with_x_title("x [rad]")
         .with_y_title("y")
         .with_legend_from(&series);
-    chart
-        .auto_fit_x(renderer.pool(), "sine_x", 0.02)
-        .expect("fit x");
-    chart
-        .auto_fit_y(renderer.pool(), "sine_y", 0.10)
-        .expect("fit y");
+    chart.auto_fit_x(&renderer, "sine_x", 0.02).expect("fit x");
+    chart.auto_fit_y(&renderer, "sine_y", 0.10).expect("fit y");
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -343,17 +341,17 @@ fn build_rc_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEntry
         .with_x_title("t [s]")
         .with_y_title("V [V]")
         .with_legend_from(&series);
-    chart
-        .auto_fit_x(renderer.pool(), "rc_t", 0.02)
-        .expect("fit t");
+    chart.auto_fit_x(&renderer, "rc_t", 0.02).expect("fit t");
     // Y range is the union of both series (both span 0..V0 here, but uses the unified API).
     chart
-        .auto_fit_y_union(renderer.pool(), &["rc_charge", "rc_discharge"], 0.05)
+        .auto_fit_y_union(&renderer, &["rc_charge", "rc_discharge"], 0.05)
         .expect("fit v");
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -387,16 +385,16 @@ fn build_cross_section_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) ->
         .with_x_title("E [keV]")
         .with_y_title("σ [barn]")
         .with_legend_from(&series);
+    chart.auto_fit_x(&renderer, "xs_e", 0.0).expect("fit E");
     chart
-        .auto_fit_x(renderer.pool(), "xs_e", 0.0)
-        .expect("fit E");
-    chart
-        .auto_fit_y(renderer.pool(), "xs_sigma", 0.10)
+        .auto_fit_y(&renderer, "xs_sigma", 0.10)
         .expect("fit sigma");
 
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -477,7 +475,9 @@ fn build_field_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEn
     ];
     // Fit the margins to the labels and titles.
     chart.fit_layout();
-    let view = renderer.create_chart_view(&chart, rect).expect("view");
+    let view = renderer
+        .create_chart_view(&chart, rect, renderer::ViewOptions::new())
+        .expect("view");
     panel_entry(renderer, chart, view, series)
 }
 
@@ -490,7 +490,11 @@ fn panel_entry(
 ) -> PanelEntry {
     let styles = series
         .iter()
-        .map(|cfg| renderer.create_style_for_series(cfg).unwrap())
+        .map(|cfg| {
+            renderer
+                .create_style_for_series(cfg, renderer::StyleOptions::new())
+                .unwrap()
+        })
         .collect();
     PanelEntry {
         chart,
@@ -723,7 +727,11 @@ impl App {
             panel.styles = panel
                 .series
                 .iter()
-                .map(|cfg| renderer.create_style_for_series(cfg).unwrap())
+                .map(|cfg| {
+                    renderer
+                        .create_style_for_series(cfg, renderer::StyleOptions::new())
+                        .unwrap()
+                })
                 .collect();
             panel.chart.with_decoration_change(|cfg| {
                 // The legend is one document: entries are separated by '\n'

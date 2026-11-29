@@ -1,22 +1,23 @@
 //! Pick results, and the CPU twins of the draw shaders' coverage as test
 //! support.
 //!
-//! [`PickedPoint`] and [`PickedData`] are what `Renderer::pick_chart` and
+//! [`PickedPoint`] and [`PickedData`] are what `crate::ChartMut::pick` and
 //! `pick_chart_data` resolve to. The CPU picker (`pick_nearest_point` and the
 //! twins of the shader functions it mirrors) is test support only: it
-//! compiles under the `cpu-twin` feature, which the crate's own tests enable
+//! compiles under the `test-internals` feature, which the crate's own tests enable
 //! through a dev-dependency on the crate itself, as `pick::cpu_twin`, from
 //! `tests/support/cpu_twin.rs`. A packaged crate builds its tests without
 //! the feature, so every test that needs the twins is gated on it.
 
 /// The CPU picker and the shader twins, test support compiled only under
-/// the `cpu-twin` feature: public so the crate's integration tests reach it.
-#[cfg(feature = "cpu-twin")]
+/// the `test-internals` feature: public so the crate's integration tests reach it.
+#[cfg(feature = "test-internals")]
 #[doc(hidden)]
 #[path = "../tests/support/cpu_twin.rs"]
 pub mod cpu_twin;
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PickedPoint {
     pub source_id: Option<String>,
     pub series_id: String,
@@ -39,10 +40,29 @@ pub struct PickedPoint {
 /// apply a rule of its own. A series the draw places nothing of has no
 /// entry.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct PickResult {
     pub hit: Option<PickedPoint>,
     pub nearest: Vec<crate::gpu_pick::NearestDatum>,
-    pub owner: Option<crate::gpu_pick::InkOwner>,
+    pub owner: Option<crate::InkOwner>,
+}
+
+impl PickedPoint {
+    /// The point `point_index` of series `series_id` (read from source
+    /// `source_id`), `distance_px` canvas pixels from the cursor.
+    pub fn new(
+        source_id: Option<String>,
+        series_id: String,
+        point_index: usize,
+        distance_px: f32,
+    ) -> Self {
+        Self {
+            source_id,
+            series_id,
+            point_index,
+            distance_px,
+        }
+    }
 }
 
 impl From<crate::gpu_pick::NearestDatum> for PickedPoint {
@@ -63,6 +83,7 @@ impl From<crate::gpu_pick::NearestDatum> for PickedPoint {
 /// registered columns / chart configuration and are never mirrored onto the
 /// CPU by the GPU picker.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum PickedData {
     Point {
         source_id: Option<String>,
@@ -110,7 +131,7 @@ pub enum PickedData {
         category_index: usize,
         /// On an energy-level series, the list the label belongs to (#203);
         /// `category_index` is then its row there. `None` otherwise.
-        part: Option<crate::energy_levels::LabelPart>,
+        part: Option<crate::LabelPart>,
         distance_px: f32,
     },
     /// One triangle of a triangle mesh series (#210): its row in the
@@ -146,7 +167,7 @@ pub enum PickedData {
     FeynmanLabel {
         source_id: Option<String>,
         series_id: String,
-        part: crate::feynman::FeynmanLabelPart,
+        part: crate::FeynmanLabelPart,
         index: usize,
         distance_px: f32,
     },

@@ -92,7 +92,7 @@ fn released_categorical_documents_convert_to_category_bars() {
         assert_eq!(series.len(), doc.series.len(), "{file}");
         assert_eq!(uploads.len(), doc.series.len() + 1, "{file}");
         if !doc.categories.is_empty() && !doc.series.is_empty() {
-            assert_eq!(config.validate_category_bars(&series), Ok(()), "{file}");
+            assert_eq!(config.validate_series(&series), Ok(()), "{file}");
         }
         let config_json = serde_json::to_string(&config).unwrap();
         let again: Config = serde_json::from_str(&config_json).unwrap();
@@ -125,7 +125,7 @@ fn released_box_plot_documents_convert_to_box_plot_series() {
             "{file}"
         );
         if !doc.categories.is_empty() && !doc.series.is_empty() {
-            assert_eq!(config.validate_box_plots(&series), Ok(()), "{file}");
+            assert_eq!(config.validate_series(&series), Ok(()), "{file}");
         }
         let config_json = serde_json::to_string(&config).unwrap();
         let again: Config = serde_json::from_str(&config_json).unwrap();
@@ -156,7 +156,7 @@ fn released_radar_documents_convert_to_radar_series() {
         );
         if !doc.categories.is_empty() && !doc.series.is_empty() {
             assert_eq!(config.validate_polar(), Ok(()), "{file}");
-            assert_eq!(config.validate_radar(&series), Ok(()), "{file}");
+            assert_eq!(config.validate_series(&series), Ok(()), "{file}");
         }
         for (s, upload) in doc.series.iter().zip(&uploads[1..]) {
             assert_eq!(upload.values.len(), s.values.len(), "{file}");

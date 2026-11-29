@@ -32,7 +32,7 @@ fn chart(r: &mut Renderer, links_first: bool) -> ChartId {
         ("end", vec![2.0, 8.0]),
     ] {
         if r.pool.handle_for(id).is_none() {
-            r.add_column(id, &crate::Column { data }).unwrap();
+            r.add_column(id, &data).unwrap();
         }
     }
     let mut config = crate::default::default_config();
@@ -44,12 +44,12 @@ fn chart(r: &mut Renderer, links_first: bool) -> ChartId {
     });
     config.legend.visible = false;
     config.chart_title.visible = false;
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode: CategoryBarMode::Grouped,
         direction: CategoryBarDirection::Horizontal,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     config.bottom_x.min = -1.0;
     config.bottom_x.max = 9.0;
     config.left_y.min = -0.5;
@@ -101,7 +101,11 @@ fn links_whose_bars_are_not_in_the_pass_draw_nothing_until_the_bars_draw() {
         let id = chart(&mut r, links_first);
         let config = r.chart_config(id).unwrap().clone();
         let mut view = r
-            .create_chart_view(&Chart::new(config.clone()), config.chart_area.0)
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
             .unwrap();
 
         // The bars wait for their pipelines: the links are in the pass,

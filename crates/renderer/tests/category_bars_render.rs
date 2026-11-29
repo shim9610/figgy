@@ -22,8 +22,7 @@ use test_gpu::shared_device;
 
 use renderer::config::Category;
 use renderer::data_config::{
-    BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarOverride, CategoryBarStyle,
-    CategoryBarTarget,
+    BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarOverride, CategoryBarTarget,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
@@ -107,12 +106,12 @@ fn chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64, f6
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.bar_groups = Some(BarGroups {
+    config.set_bar_groups(Some(BarGroups {
         mode,
         direction,
         group_width: 0.8,
         bar_gap: 4.0,
-    });
+    }));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -444,11 +443,11 @@ fn overrides_and_materials_restyle_only_their_bars() {
         vec![CategoryBarOverride {
             target: CategoryBarTarget::new("a", "two"),
             color: None,
-            style: Some(CategoryBarStyle {
-                material: Material::Paper,
-                corner_radius: 8.0,
-                ..flat_style()
-            }),
+            style: Some(
+                flat_style()
+                    .with_material(Material::Paper)
+                    .with_corner_radius(8.0),
+            ),
             labels: None,
             label_format: None,
         }],
@@ -491,10 +490,7 @@ fn the_selection_outline_traces_an_overridden_bar() {
             vec![CategoryBarOverride {
                 target: CategoryBarTarget::new("b", "two"),
                 color: Some(GREEN),
-                style: Some(CategoryBarStyle {
-                    corner_radius: 10.0,
-                    ..flat_style()
-                }),
+                style: Some(flat_style().with_corner_radius(10.0)),
                 labels: None,
                 label_format: None,
             }],
@@ -574,7 +570,7 @@ fn the_value_axis_fits_the_drawn_extent() {
         let mut chart = chart(mode, direction, (0.0, 1.0));
         let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
             .unwrap();
         let config = chart.config();
         match direction {
@@ -615,7 +611,7 @@ fn the_value_axis_fits_the_drawn_extent() {
         bars("two", BLUE, CategoryBarDirection::Vertical),
     ];
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     assert_eq!(chart.config().bottom_x.data_range(), (-0.5, 2.5));
 }
@@ -626,7 +622,7 @@ fn value_fit(r: &Renderer, mode: CategoryBarMode, direction: CategoryBarDirectio
     let mut chart = chart(mode, direction, (0.0, 1.0));
     let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     let config = chart.config();
     match direction {
@@ -813,7 +809,7 @@ fn a_categorical_document_draws_as_category_bars() {
     r.add_columns(&columns).unwrap();
     let mut chart = Chart::new(config);
     chart
-        .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+        .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
         .unwrap();
     for scale in [1.0f32, 2.0] {
         let with = r
@@ -994,23 +990,32 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
 
         // The typed pick finds the overlay's and the subplot's bars where
         // they are drawn.
-        r.enable_gpu_picking().unwrap();
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
         let id = r
             .register_chart(parent.config().clone(), series.to_vec())
             .unwrap();
         let pick = |r: &mut Renderer, x: u32, y: u32| {
-            let request = renderer::GpuPickRequest {
-                canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-                display_panel_px: Rect {
+            let request = renderer::GpuPickRequest::new(
+                [x as f32 + 0.5, y as f32 + 0.5],
+                Rect {
                     x: 0,
                     y: 0,
                     width: w,
                     height: h,
                 },
-                display_scale: scale,
-                max_distance_px: 0.0,
-            };
-            match test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap() {
+                scale,
+                0.0,
+            );
+            match test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
                 Some(renderer::PickedData::HistogramBin { series_id, .. }) => Some(series_id),
                 _ => None,
             }
@@ -1022,9 +1027,15 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
         assert!(is_blue(pixel(&img, blue.0 + 1, y)));
         // The data pick addresses the active layer.
         assert_eq!(pick(&mut r, blue.0 + 1, y).as_deref(), Some("one"));
-        r.set_active_layer(id, LayerRef::Overlay(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Overlay(0))
+            .unwrap();
         assert_eq!(pick(&mut r, blue.0 + 1, y).as_deref(), Some("two"));
-        r.set_active_layer(id, LayerRef::Subplot(0)).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Subplot(0))
+            .unwrap();
         let y = green.3 - 2;
         assert!(is_green(pixel(&img, green.0 + 1, y)));
         assert_eq!(
@@ -1032,7 +1043,7 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
             Some("sub_one"),
             "{scale}x"
         );
-        r.remove_chart(id).unwrap();
+        r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
 
@@ -1116,7 +1127,8 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
     // The pick of a pixel in the top slot's red bar names category row 0.
     upright.config_mut().picked_data = None;
     inverted.config_mut().picked_data = None;
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(inverted.config().clone(), series.to_vec())
         .unwrap();
@@ -1129,18 +1141,25 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
         .unwrap();
     let bar = bbox(&img, slot(&upright, direction, 2, 1.0), is_red).unwrap();
     let (x, y) = ((bar.0 + bar.2) / 2, (bar.1 + bar.3) / 2);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDTH,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        1.0,
+        0.0,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,
@@ -1238,7 +1257,7 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        config.bar_groups.as_mut().unwrap().bar_gap = 0.0;
+        config.bar_groups_mut().bar_gap = 0.0;
     }
     let mut series = bars("one", RED, direction);
     if let DataRenderType::CategoryBars(CategoryBarSeries { labels, .. }) = &mut series.render_type
@@ -1309,7 +1328,8 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
     assert_eq!(bbox(&outlined, region(&chart, 0, 2.0), is_magenta), None);
     chart.config_mut().picked_data = None;
     // A pick inside the last bar names its row.
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let id = r
         .register_chart(chart.config().clone(), series.to_vec())
         .unwrap();
@@ -1322,18 +1342,25 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
         .unwrap();
     let bar = bbox(&img, region(&chart, N - 1, 1.0), is_red).unwrap();
     let (x, y) = ((bar.0 + bar.2) / 2, (bar.1 + bar.3) / 2);
-    let request = renderer::GpuPickRequest {
-        canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-        display_panel_px: Rect {
+    let request = renderer::GpuPickRequest::new(
+        [x as f32 + 0.5, y as f32 + 0.5],
+        Rect {
             x: 0,
             y: 0,
             width: WIDE,
             height: HEIGHT,
         },
-        display_scale: 1.0,
-        max_distance_px: 0.0,
-    };
-    let hit = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        1.0,
+        0.0,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
     assert!(
         matches!(
             &hit,
@@ -1399,7 +1426,7 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
                 .map(|k| Category::new(format!("c{k}"), format!("{k}")))
                 .collect(),
         );
-        let groups = config.bar_groups.as_mut().unwrap();
+        let groups = config.bar_groups_mut();
         groups.bar_gap = 0.0;
         groups.group_width = 0.95;
         chart
@@ -1421,20 +1448,28 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         let id = r
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [x as f32 + 0.5, y as f32 + 0.5],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [x as f32 + 0.5, y as f32 + 0.5],
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDE,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 0.0,
-        };
-        test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap()
+            1.0,
+            0.0,
+        );
+        test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
     };
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
 
     // Stacked: every member stacks on the earlier ones.
     let mut stacked = wide_chart(CategoryBarMode::Stacked, (0.0, 41.0));
@@ -1579,19 +1614,26 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         let id = r
             .register_chart(stacked.config().clone(), group.to_vec())
             .unwrap();
-        let request = renderer::GpuPickRequest {
-            canvas_position_px: [100.5, 100.5],
-            display_panel_px: Rect {
+        let request = renderer::GpuPickRequest::new(
+            [100.5, 100.5],
+            Rect {
                 x: 0,
                 y: 0,
                 width: WIDE,
                 height: HEIGHT,
             },
-            display_scale: 1.0,
-            max_distance_px: 0.0,
-        };
+            1.0,
+            0.0,
+        );
         let start = std::time::Instant::now();
-        let _ = test_gpu::block_on(r.pick_chart_data(id, request).unwrap().resolve()).unwrap();
+        let _ = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
         let pick = start.elapsed();
         eprintln!(
             "stacked group of {members} series over {N} categories: export {draw:?}, pick {pick:?}"
@@ -1611,7 +1653,8 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
     let one: Vec<f64> = (0..N).map(|k| 1.0 + (k % 7) as f64).collect();
     let two: Vec<f64> = (0..N).map(|k| 0.5 * (k % 3) as f64).collect();
     let mut r = renderer(&one, &two);
-    r.enable_gpu_picking().unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
     let direction = CategoryBarDirection::Vertical;
     let mut ranges = bars("one", BLUE, direction);
     ranges.render_type = DataRenderType::RangeBars(renderer::RangeBarSeries {
@@ -1664,48 +1707,74 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
         let id = r
             .register_chart(chart.config().clone(), series.clone())
             .unwrap();
-        r.set_chart_display(id, Some((WIDTH, HEIGHT))).unwrap();
-        let (display, panel, scale) = r.chart_display_config(id).unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((WIDTH, HEIGHT)))
+            .unwrap();
+        let (display, panel, scale) = r.chart(id).unwrap().display_config();
+        // The point pick reads the ink an on-screen prepare draws (#498).
+        let display = display.into_owned();
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(display.clone()),
+                panel,
+                renderer::ViewOptions::new().with_display_scale(scale),
+            )
+            .unwrap();
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
         let area = display.data_area().unwrap().0;
-        let request = renderer::GpuPickRequest {
-            // The middle of category 20's bar, at value 4 of 0..8: inside
-            // the bar (0 to 7) and the range (1 to 7).
-            canvas_position_px: [
+        // The middle of category 20's bar, at value 4 of 0..8: inside the
+        // bar (0 to 7) and the range (1 to 7).
+        let request = renderer::GpuPickRequest::new(
+            [
                 area.x as f32 + area.width as f32 * (20.5 / N as f32),
                 area.y as f32 + area.height as f32 * 0.5,
             ],
-            display_panel_px: panel,
-            display_scale: scale,
-            max_distance_px: 2.0,
-        };
-        r.pick_chart(id, request)
+            panel,
+            scale,
+            2.0,
+        );
+        r.chart_mut(id)
+            .unwrap()
+            .pick(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         let picked = r
-            .pick_chart_data(id, request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
             .unwrap()
             .resolve_full_blocking()
             .unwrap();
         assert!(picked.picked.is_some(), "the pick lands on a bar");
         for dx in [1, -1] {
-            let mut config = r.chart_config(id).unwrap().clone();
+            let mut config = r.chart(id).unwrap().config().clone();
             assert!(
                 config
-                    .step_selection(r.chart_series(id).unwrap(), dx, 0, |_| Some(N))
+                    .step_selection(r.chart(id).unwrap().series(), dx, 0, |_| Some(N))
                     .unwrap()
             );
-            r.set_chart_config(id, config).unwrap();
+            r.chart_mut(id).unwrap().set_config(config).unwrap();
         }
         for offset in [12.0, -12.0] {
-            let mut config = r.chart_config(id).unwrap().clone();
+            let mut config = r.chart(id).unwrap().config().clone();
             config.chart_title.offset_x += offset;
-            r.set_chart_config(id, config).unwrap();
+            r.chart_mut(id).unwrap().set_config(config).unwrap();
         }
-        r.set_chart_display(id, Some((WIDTH / 2, HEIGHT / 2)))
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((WIDTH / 2, HEIGHT / 2)))
             .unwrap();
-        r.set_chart_display(id, Some((WIDTH, HEIGHT))).unwrap();
-        let stored = r.chart_config(id).unwrap().clone();
+        r.chart_mut(id)
+            .unwrap()
+            .set_display(Some((WIDTH, HEIGHT)))
+            .unwrap();
+        let stored = r.chart(id).unwrap().config().clone();
         assert_eq!(&stored, chart.config());
         assert!(std::sync::Arc::ptr_eq(
             stored.bottom_x.categories.as_ref().unwrap(),
@@ -1772,13 +1841,15 @@ fn renderer_fits(
         .unwrap();
     r.ensure_errorbar_extent_engine_blocking().unwrap();
     let resolved = r
-        .begin_auto_fit_all(id, 0.0)
+        .chart(id)
+        .unwrap()
+        .begin_auto_fit_all(0.0)
         .unwrap()
         .resolve_blocking()
         .unwrap();
     r.commit_auto_fit_all(resolved).unwrap();
-    let whole = value_range(r.chart_config(id).unwrap(), direction);
-    r.remove_chart(id).unwrap();
+    let whole = value_range(r.chart(id).unwrap().config(), direction);
+    r.chart_mut(id).unwrap().remove().unwrap();
     [value_range(&candidate, direction), whole]
 }
 
@@ -1798,7 +1869,7 @@ fn a_stacked_fit_reaches_the_tallest_actual_stack() {
         let mut chart = chart_over(CategoryBarMode::Stacked, direction, 2);
         let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
         chart
-            .auto_fit_layer_union(r.pool(), LayerRef::Base, &series, 0.0)
+            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
             .unwrap();
         assert_eq!(value_range(chart.config(), direction), (0.0, 200.0));
     }
@@ -1980,16 +2051,18 @@ fn overlays_and_subplots_fit_their_own_stacks() {
         .unwrap();
     r.ensure_errorbar_extent_engine_blocking().unwrap();
     for layer in [LayerRef::Base, LayerRef::Overlay(0), LayerRef::Subplot(0)] {
-        r.set_active_layer(id, layer).unwrap();
+        r.chart_mut(id).unwrap().set_active_layer(layer).unwrap();
         let resolved = r
-            .begin_auto_fit_all(id, 0.0)
+            .chart(id)
+            .unwrap()
+            .begin_auto_fit_all(0.0)
             .unwrap()
             .resolve_blocking()
             .unwrap();
         r.commit_auto_fit_all(resolved).unwrap();
     }
-    let mut fitted = r.chart_config(id).unwrap().clone();
-    fitted.active_layer = parent.config().active_layer;
+    let mut fitted = r.chart(id).unwrap().config().clone();
+    fitted.set_active_layer(parent.config().active_layer());
     expected(&fitted);
     // The fitted document draws at 1x and 2x.
     for scale in [1.0f32, 2.0] {

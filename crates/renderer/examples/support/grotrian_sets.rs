@@ -34,14 +34,14 @@ use super::nist_csv::{self, LevelRow, Levels, LineRow};
 use renderer::config::{
     AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark, Category, CategoryGroup, CategoryGroups,
 };
-use renderer::energy_levels::{
-    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelBand, LevelRole, Transition,
-    WavelengthLabels,
-};
 use renderer::format::PlainNumberFormat;
 use renderer::text::RichText;
 use renderer::theme::{ChartKind, Theme, ThemeFamily};
 use renderer::{Chart, Color, DataRenderType, SeriesConfig};
+use renderer::{
+    EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Transition, WavelengthLabels,
+    energy_levels::LevelBand,
+};
 
 /// The diagrams' look: the gallery family's energy-level member.
 fn theme() -> Result<Theme> {
@@ -193,25 +193,11 @@ fn level(row: &LevelRow, column: &str, label: Option<RichText>) -> EnergyLevel {
 }
 
 fn transition(id: &str, lower: &str, upper: &str, nm: f64, aki: Option<f64>) -> Transition {
-    Transition {
-        id: id.into(),
-        lower: lower.into(),
-        upper: upper.into(),
-        // The renderer writes the label from the wavelength (#258).
-        label: None,
-        label_offset: [0.0; 2],
-        value: aki,
-        x_offset: 0.0,
-        color: None,
-        wavelength: Some(nm),
-        wavelength_uncertainty: None,
-        intensity: String::new(),
-        aki,
-        accuracy: String::new(),
-        line_type: String::new(),
-        tp_reference: String::new(),
-        line_reference: String::new(),
-    }
+    // The renderer writes the label from the wavelength (#258).
+    Transition::new(id, lower, upper)
+        .with_value(aki)
+        .with_wavelength(Some(nm))
+        .with_aki(aki)
 }
 
 fn limit(row: &LevelRow, text: &str) -> IonizationLimit {

@@ -317,7 +317,7 @@
     }
 
     function updateConfig(startValue, endValue) {
-      const cfg = JSON.parse(chart.get_config());
+      const cfg = chart.getConfig();
       cfg.bottom_x.min = startValue;
       cfg.bottom_x.max = endValue;
       cfg.bottom_x.scale = "Linear";
@@ -332,7 +332,7 @@
       cfg.left_y.major_spacing = 0.5;
       cfg.left_y.minor_count = 1;
       cfg.left_y.label_style.font_size = 15;
-      chart.set_config(JSON.stringify(cfg));
+      chart.setConfig(cfg);
     }
 
     function update() {
@@ -344,22 +344,37 @@
       const data = generateData(startMs, endMs, unit);
 
       if (timestampColumnRegistered) {
-        chart.update_register_column_f64("timestamp_x", data.x);
+        chart.updateRegisterColumnF64("timestamp_x", data.x);
       } else {
-        chart.register_column_f64("timestamp_x", data.x);
+        chart.registerColumnF64("timestamp_x", data.x);
         timestampColumnRegistered = true;
       }
       if (signalColumnRegistered) {
-        chart.update_register_column_f32("signal_y", data.y);
+        chart.updateRegisterColumnF32("signal_y", data.y);
       } else {
-        chart.register_column_f32("signal_y", data.y);
+        chart.registerColumnF32("signal_y", data.y);
         signalColumnRegistered = true;
       }
-      chart.add_line_series("timestamp_signal", "timestamp_x", "signal_y", 2.0, "signal");
+      chart.setSeries([{
+        series_id: "timestamp_signal",
+        label: null,
+        x_column: "timestamp_x",
+        y_column: "signal_y",
+        render_type: {
+          Line: {
+            line: {
+              line_style: "Solid",
+              line_color: { r: 0.12, g: 0.47, b: 0.71, a: 1 },
+              line_width: 2,
+            },
+          },
+        },
+      }]);
+      chart.setSeriesLabel("timestamp_signal", "signal");
       updateConfig(data.min, data.max);
-      chart.set_title("Timestamp axis scaling");
-      chart.set_x_title(`Unix time (${unit.toLowerCase()})`);
-      chart.set_y_title("signal");
+      chart.setTitle("Timestamp axis scaling");
+      chart.setXTitle(`Unix time (${unit.toLowerCase()})`);
+      chart.setYTitle("signal");
       chart.frame();
 
       const unitLabel = unit.toLowerCase();
@@ -397,7 +412,7 @@
       exportButton.disabled = true;
       try {
         const scale = Number(exportScaleSelect.value);
-        const png = await chart.export_png(scale);
+        const png = await chart.exportPng(scale);
         const url = URL.createObjectURL(new Blob([png], { type: "image/png" }));
         const a = Object.assign(document.createElement("a"), {
           href: url,
