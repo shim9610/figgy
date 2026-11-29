@@ -611,19 +611,25 @@ impl Config {
     /// labels, and a 3D line is linear without an area fill. A heatmap's
     /// `surface` style and a series' `z_column` on a flat chart are kept
     /// and unused, so a chart switches between 2D and 3D by its view alone.
+    /// Each series is held to the view of the panel that draws it
+    /// ([`Config::series_chart`], #522).
     pub(crate) fn validate_view3d_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
         for item in series {
+            // Each series against the panel that draws it (#522): a series a
+            // flat subplot owns is not held to a 3D base panel's rules, and
+            // one a 3D subplot owns is.
+            let view_3d = self.series_chart(&item.series_id).view_3d();
             let (surface, matrix, fill, contour) = match &item.render_type {
                 DataRenderType::Xy(crate::data_config::XySeries { stem: Some(_), .. })
-                    if self.view_3d().is_some() =>
+                    if view_3d.is_some() =>
                 {
                     return Err(crate::RuleKind::View3dStem);
                 }
                 DataRenderType::Xy(crate::data_config::XySeries { errors: None, .. })
-                    if self.view_3d().is_some() =>
+                    if view_3d.is_some() =>
                 {
                     if item.z_column.as_deref().is_none_or(str::is_empty) {
                         return Err(crate::RuleKind::View3dPointsWithoutZColumn);
@@ -648,9 +654,7 @@ impl Config {
                 }
                 // A 3D vector field (#211): one arrow per row from
                 // `(x, y, z_column)` along `(u, v, w)`.
-                DataRenderType::Vector(VectorSeries { components, .. })
-                    if self.view_3d().is_some() =>
-                {
+                DataRenderType::Vector(VectorSeries { components, .. }) if view_3d.is_some() => {
                     match components {
                         crate::data_config::VectorComponents::Grid { .. } => {
                             return Err(crate::RuleKind::View3dGridVector);
@@ -666,10 +670,10 @@ impl Config {
                     }
                     continue;
                 }
-                DataRenderType::RgbImage(_) if self.view_3d().is_some() => {
+                DataRenderType::RgbImage(_) if view_3d.is_some() => {
                     return Err(crate::RuleKind::View3dImage);
                 }
-                DataRenderType::Parallel(_) if self.view_3d().is_some() => {
+                DataRenderType::Parallel(_) if view_3d.is_some() => {
                     return Err(crate::RuleKind::View3dParallel);
                 }
                 // A trisurf (#210): its own rules are
@@ -693,7 +697,7 @@ impl Config {
                     contour: Some(contour),
                     ..
                 }) => (&None, matrix, None, Some(contour)),
-                _ if self.view_3d().is_some() => {
+                _ if view_3d.is_some() => {
                     return Err(crate::RuleKind::View3dSeriesKind);
                 }
                 _ => continue,
@@ -701,7 +705,7 @@ impl Config {
             if let Some(style) = surface {
                 validate_surface_style(style, matrix)?;
             }
-            if self.view_3d().is_none() {
+            if view_3d.is_none() {
                 continue;
             }
             if matrix.grid_layout == GridLayout::Hexagonal {
@@ -1009,6 +1013,82 @@ mod tests {
             Some("z")
         );
         assert_eq!(document.drawn_z_column(&point("outer", Some("z"))), None);
+    }
+
+    /// #522: each series is held to the view of the panel that draws it. A
+    /// stem in a flat subplot is accepted next to a 3D base panel, and a stem
+    /// in a 3D subplot is refused next to a flat base, through both the 3D
+    /// rule and `validate_series`.
+    #[test]
+    fn a_series_is_validated_against_the_panel_that_draws_it() {
+        let stem = SeriesConfig {
+            series_id: "volume".into(),
+            render_type: DataRenderType::Xy(crate::data_config::XySeries {
+                scatter: Some(DataScatterStyleConfig {
+                    point_color: Color::BLACK,
+                    point_shape: ScatterShape::CircleFilled,
+                    point_size: 3.0,
+                    point_style_table: None,
+                    point_style_index_column: None,
+                    point_style_overrides: None,
+                    point_color_map: None,
+                    point_size_map: None,
+                }),
+                line: None,
+                errors: None,
+                stem: Some(crate::data_config::Stem {
+                    baseline: 0.0,
+                    direction: crate::CategoryBarDirection::Vertical,
+                    color: Color::BLACK,
+                    width: 1.0,
+                    line_style: crate::line::LineStylePreset::Solid,
+                }),
+            }),
+            ..heatmap(None)
+        };
+        let mut flat = crate::defaults::config();
+        flat.set_view_3d(None);
+        let three_d = chart();
+        let compose = |base: &Config, subplot: &Config| {
+            let mut document = base.clone();
+            document.subplots = vec![crate::layer::Subplot {
+                config: subplot.clone(),
+                series: vec![stem.series_id.clone()],
+                ..crate::defaults::subplot()
+            }];
+            document
+        };
+
+        let flat_subplot = compose(&three_d, &flat);
+        assert_eq!(
+            flat_subplot.layer_of_series("volume"),
+            crate::LayerRef::Subplot(0)
+        );
+        assert_eq!(
+            flat_subplot.validate_view3d_series(std::slice::from_ref(&stem)),
+            Ok(())
+        );
+        assert_eq!(
+            flat_subplot.validate_series(std::slice::from_ref(&stem)),
+            Ok(())
+        );
+
+        let three_d_subplot = compose(&flat, &three_d);
+        assert_eq!(
+            three_d_subplot.validate_view3d_series(std::slice::from_ref(&stem)),
+            Err(crate::RuleKind::View3dStem)
+        );
+        assert_eq!(
+            three_d_subplot
+                .validate_series(std::slice::from_ref(&stem))
+                .map_err(|error| error.kind),
+            Err(crate::RuleKind::View3dStem)
+        );
+        // A stem the 3D base draws itself is still refused.
+        assert_eq!(
+            three_d.validate_view3d_series(std::slice::from_ref(&stem)),
+            Err(crate::RuleKind::View3dStem)
+        );
     }
 
     fn vector_style() -> crate::data_config::VectorStyle {
