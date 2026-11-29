@@ -304,10 +304,20 @@ impl RadialHost {
         Self::on(headless_renderer()).expect("radial chart")
     }
 
-    /// `renderer` with one radial chart registered.
+    /// `renderer` with one radial chart registered, on
+    /// [`Self::placeholder`] until a test stores its own document.
     pub fn on(mut renderer: Renderer) -> Result<Self, renderer::FiggyError> {
-        let id = renderer.register_radial_chart()?;
+        let id = renderer.register_radial_chart(Self::placeholder())?;
         Ok(Self { renderer, id })
+    }
+
+    /// The document a radial test's chart is registered with: one slice.
+    pub fn placeholder() -> renderer::RadialChart {
+        renderer::RadialChart {
+            labels: renderer::RadialLabels::None,
+            slices: vec![renderer::RadialSlice::new("placeholder", 1.0, RED)],
+            ..Default::default()
+        }
     }
 
     /// The radial chart's calls.
@@ -315,6 +325,17 @@ impl RadialHost {
         self.renderer
             .radial_chart(self.id)
             .expect("the test's radial chart is registered")
+    }
+
+    /// The radial chart's calls, on `chart` stored as its document first
+    /// ([`RadialChartMut::set_chart`], #512): a test that edits its own
+    /// copy of the document stores each edit before it draws.
+    pub fn radial_with(&mut self, chart: &renderer::RadialChart) -> RadialChartMut<'_> {
+        let mut radial = self.radial();
+        radial
+            .set_chart(chart.clone())
+            .expect("the test's radial document validates");
+        radial
     }
 }
 

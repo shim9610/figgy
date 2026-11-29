@@ -236,7 +236,7 @@ impl RadialPipelines {
     }
 }
 
-impl RadialState {
+impl RadialCache {
     /// The caches of a radial chart registered on a renderer of `gpu`,
     /// drawing with `pipelines`.
     pub(crate) fn new(gpu: RendererDevice, pipelines: &RadialPipelines) -> Self {
@@ -261,7 +261,7 @@ impl RadialState {
     }
 }
 
-impl RadialState {
+impl RadialCache {
     pub(super) fn admit(&self, extra: u64) -> crate::Result<()> {
         let ledger = self.gpu.ledger();
         let needed = ledger.total_bytes().saturating_add(extra);

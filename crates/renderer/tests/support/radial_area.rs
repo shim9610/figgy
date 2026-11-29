@@ -13,7 +13,6 @@ pub use selection::assert_selection_with_rerasterized_label;
 
 pub async fn check(gpu: RendererDevice) {
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let id = r.register_radial_chart_async().await.unwrap();
     let mut c = RadialChart {
         slices: vec![RadialSlice::new("A", 1., Color::from_rgb8(220, 70, 40))],
         labels: RadialLabels::Inside,
@@ -21,19 +20,13 @@ pub async fn check(gpu: RendererDevice) {
     };
     c.set_title_text("Resize data area");
     c.format_labels();
+    let id = r.register_radial_chart_async(c.clone()).await.unwrap();
     for scale in [1., 2.] {
         c.decorations = Default::default();
-        let original = r
-            .radial_chart(id)
-            .unwrap()
-            .prepare(&c, (800, 520), scale)
-            .unwrap();
+        let original = radial(&mut r, id, &c).prepare((800, 520), scale).unwrap();
         assert!(Arc::ptr_eq(
             &original,
-            &r.radial_chart(id)
-                .unwrap()
-                .prepare(&c, (800, 520), scale)
-                .unwrap()
+            &radial(&mut r, id, &c).prepare((800, 520), scale).unwrap()
         ));
         // The chart the frame was prepared from, which its
         // decorations answer for while `c` is edited below.
@@ -45,18 +38,14 @@ pub async fn check(gpu: RendererDevice) {
             .expect("the radial chart omitted its data area");
         let bounds = original.bounds(&shown, hit).unwrap();
         assert_eq!(original.selection(&shown, hit).unwrap().handles().len(), 8);
-        let before = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+        let before = radial(&mut r, id, &c)
+            .export_rgba((800, 520), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         r.end_gpu_frame();
         c.decorations.selected = Some(key.clone());
-        let selected = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+        let selected = radial(&mut r, id, &c)
+            .export_rgba((800, 520), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         assert_selection_only(
@@ -68,9 +57,8 @@ pub async fn check(gpu: RendererDevice) {
         );
         c.decorations.selected = None;
         assert_eq!(
-            r.radial_chart(id)
-                .unwrap()
-                .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+            radial(&mut r, id, &c)
+                .export_rgba((800, 520), renderer::ExportOptions::document(scale))
                 .await
                 .unwrap()
                 .rgba,
@@ -91,11 +79,7 @@ pub async fn check(gpu: RendererDevice) {
             Some(layout::NudgeResult::Moved)
         );
         c.decorations.selected = Some(key.clone());
-        let smaller = r
-            .radial_chart(id)
-            .unwrap()
-            .prepare(&c, (800, 520), scale)
-            .unwrap();
+        let smaller = radial(&mut r, id, &c).prepare((800, 520), scale).unwrap();
         assert!(!Arc::ptr_eq(&original, &smaller));
         let sshown = c.clone();
         let sh = smaller.id_of(&sshown, &key);
@@ -159,10 +143,8 @@ pub async fn check(gpu: RendererDevice) {
                 Some(layout::NudgeResult::Moved),
                 "{context}"
             );
-            let frame = r
-                .radial_chart(id)
-                .unwrap()
-                .prepare(&trial, (800, 520), scale)
+            let frame = radial(&mut r, id, &trial)
+                .prepare((800, 520), scale)
                 .unwrap();
             let edited_id = frame.id_of(&trial, &key);
             assert_eq!(
@@ -212,10 +194,8 @@ pub async fn check(gpu: RendererDevice) {
                 assert!((new.height - (old.height - height_delta)).abs() < 0.01);
             }
         }
-        let resized = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+        let resized = radial(&mut r, id, &c)
+            .export_rgba((800, 520), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         assert_ne!(before.rgba, resized.rgba, "area edit reused stale pixels");
@@ -242,17 +222,11 @@ pub async fn check(gpu: RendererDevice) {
             smaller.drag(&mut c, sh, 20., 15.),
             Some(layout::NudgeResult::Moved)
         );
-        let moved = r
-            .radial_chart(id)
-            .unwrap()
-            .prepare(&c, (800, 520), scale)
-            .unwrap();
+        let moved = radial(&mut r, id, &c).prepare((800, 520), scale).unwrap();
         let mh = moved.id_of(&c, &key);
         assert_eq!(moved.bounds(&c, mh).unwrap(), sb.translated(20., 15.));
-        let image = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+        let image = radial(&mut r, id, &c)
+            .export_rgba((800, 520), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         assert_ne!(image.rgba, resized.rgba);
@@ -302,9 +276,8 @@ pub async fn check(gpu: RendererDevice) {
         c.decorations.reset(&key);
         c.decorations.selected = None;
         assert_eq!(
-            r.radial_chart(id)
-                .unwrap()
-                .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+            radial(&mut r, id, &c)
+                .export_rgba((800, 520), renderer::ExportOptions::document(scale))
                 .await
                 .unwrap()
                 .rgba,
@@ -313,4 +286,17 @@ pub async fn check(gpu: RendererDevice) {
         );
         r.end_gpu_frame();
     }
+}
+
+/// The radial chart's calls, on `chart` stored as its document first
+/// (#512): the check edits its own copy of the document and stores each
+/// edit before it draws.
+fn radial<'r>(
+    r: &'r mut renderer::Renderer,
+    id: renderer::RadialChartId,
+    chart: &renderer::RadialChart,
+) -> renderer::RadialChartMut<'r> {
+    let mut radial = r.radial_chart(id).unwrap();
+    radial.set_chart(chart.clone()).unwrap();
+    radial
 }

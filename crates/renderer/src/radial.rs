@@ -226,7 +226,7 @@ struct RadialVectorFrame {
 /// renderer's radial pipelines its calls use. A [`crate::Renderer`] keeps
 /// one per radial chart; a host reaches it through
 /// [`crate::Renderer::radial_chart`].
-pub(crate) struct RadialState {
+pub(crate) struct RadialCache {
     gpu: RendererDevice,
     pipelines: RadialPipelines,
     /// The label raster with the snap guides it was drawn with (#440).
@@ -307,12 +307,12 @@ mod shading_tolerance_tests {
     /// The draw before #349, as test support: the module the renderer
     /// compiles with the entry `fs_per_sample` appended, which shades every
     /// sample at its own position with the same functions.
-    fn per_sample_pipeline(r: &RadialState) -> wgpu::RenderPipeline {
+    fn per_sample_pipeline(r: &RadialCache) -> wgpu::RenderPipeline {
         reference_pipeline(r, "fs_per_sample")
     }
     /// The renderer's module with the test-support entries of
     /// `tests/support/radial_per_sample.wgsl` appended, drawn by `entry`.
-    fn reference_pipeline(r: &RadialState, entry: &str) -> wgpu::RenderPipeline {
+    fn reference_pipeline(r: &RadialCache, entry: &str) -> wgpu::RenderPipeline {
         let device = r.gpu.device();
         let source = format!(
             "{}\n{}",
@@ -355,11 +355,11 @@ mod shading_tolerance_tests {
         })
     }
 
-    fn renderer() -> RadialState {
+    fn renderer() -> RadialCache {
         let (device, queue) = crate::test_gpu::device();
         let pipelines =
             RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm).unwrap();
-        RadialState::new(
+        RadialCache::new(
             RendererDevice::new(device, queue).expect("figgy poll thread"),
             &pipelines,
         )
@@ -614,7 +614,7 @@ mod shading_tolerance_tests {
         for (name, chart) in charts() {
             for scale in [1.0f32, 2.0] {
                 let export =
-                    |r: &mut RadialState, pipeline: &wgpu::RenderPipeline, c: &RadialChart| {
+                    |r: &mut RadialCache, pipeline: &wgpu::RenderPipeline, c: &RadialChart| {
                         r.pipelines.pipeline = pipeline.clone();
                         r.cached = None;
                         let image = r
@@ -900,7 +900,7 @@ mod shading_tolerance_tests {
     }
 
     fn export_with(
-        r: &mut RadialState,
+        r: &mut RadialCache,
         pipeline: &wgpu::RenderPipeline,
         chart: &RadialChart,
         size: (u32, u32),

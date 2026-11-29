@@ -576,9 +576,8 @@ fn radial_scenes_take_their_themes() {
             let mut size = None;
             for scale in [1.0f32, 2.0] {
                 let image = r
-                    .radial()
+                    .radial_with(&chart)
                     .export_rgba_blocking(
-                        &chart,
                         RADIAL_SIZE,
                         ExportOptions::document(scale).with_clear(bg),
                     )

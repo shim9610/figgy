@@ -122,10 +122,20 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     radial chart keeps its own cached frame, label raster and annotation
     layer, so several radial charts on one renderer no longer evict each
     other's caches.
-  - The host still keeps the `RadialChart` document and lends it to every
-    call, as before. Frames, picks, tickets, decorations, drags, resizes,
-    snap guides, annotations and exports behave as before, and draw the same
-    pixels.
+  - The renderer owns the radial document, as it owns a registered
+    Cartesian chart's config: `register_radial_chart(chart)` stores it,
+    `radial_chart_ref(id)?.chart()` reads it, and `RadialChartMut::set_chart`
+    and `edit_chart` (the pattern of `MonotonicChart::edit_config`) replace
+    or edit it, validated first (`RadialChart::validate`); a refused
+    document changes nothing. `prepare*` and the exports take no chart
+    argument: they read the stored document. An edit invalidates the
+    chart's cached frame and label raster for what it changed; a hover
+    keeps the labels, as before. A frame's decoration calls still take the
+    document (`chart()`), which a drag edits through `edit_chart`.
+  - Frames, picks, tickets, decorations, drags, resizes, snap guides,
+    annotations and exports behave as before, and draw the same pixels. A
+    document that does not validate is now refused when it is stored rather
+    than by each prepare and export.
   - Retirement takes the renderer's frame boundary (#494, #512): a radial
     `prepare*` outside a frame retires what earlier frames left, inside a
     `FrameGuard` it retires nothing, and `end_gpu_frame` replaces
@@ -142,8 +152,9 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   - Browser: `FiggyBoundedChart` draws its radial chart through a
     `Renderer` of its own, registered with `register_radial_chart_async`;
     a chart made by `createOn` has its renderer on the parent's device
-    bundle, which now owns the open frame for both. The JS API does not
-    change.
+    bundle, which now owns the open frame for both. The wrapper keeps no
+    copy of the document: it reads and edits the one its renderer stores.
+    The JS API does not change.
   - `Renderer::try_new` and `try_new_async` on a device that is already
     lost return `FiggyError::DeviceLost` before any GPU call, as the radial
     constructor did; they panicked inside wgpu's `create_buffer_init`.
@@ -154,13 +165,16 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 
     | Before | After |
     |---|---|
-    | `RadialRenderer::try_new(gpu, format)` | `let mut r = Renderer::try_new(gpu, format, pool_bytes)?; let id = r.register_radial_chart()?;` |
-    | `RadialRenderer::try_new_async(gpu, format).await` | `Renderer::try_new_async(gpu, format, pool_bytes).await?` and `r.register_radial_chart_async().await?` |
-    | `RadialRenderer::headless(options)` / `headless_blocking` | `Renderer::headless(options)` / `headless_blocking`, then `register_radial_chart()` |
-    | `radial.prepare(&chart, size, scale)` | `r.radial_chart(id)?.prepare(&chart, size, scale)` |
-    | `prepare_with_guides`, `prepare_annotations`, `prepare_annotations_with_guides` | the same names on `r.radial_chart(id)?` |
-    | `export_rgba`, `export_rgba_with_background`, `export_png`, `export_png_with_background`, `export_svg`, `export_pdf` and their `_blocking` forms | the same names on `r.radial_chart(id)?` |
-    | `export_bytes`, `export_bytes_blocking`, `save_blocking`, `save_as_blocking` | the same names on `r.radial_chart(id)?`, returning `FiggyError` |
+    | `RadialRenderer::try_new(gpu, format)` | `let mut r = Renderer::try_new(gpu, format, pool_bytes)?; let id = r.register_radial_chart(chart)?;` |
+    | `RadialRenderer::try_new_async(gpu, format).await` | `Renderer::try_new_async(gpu, format, pool_bytes).await?` and `r.register_radial_chart_async(chart).await?` |
+    | `RadialRenderer::headless(options)` / `headless_blocking` | `Renderer::headless(options)` / `headless_blocking`, then `register_radial_chart(chart)` |
+    | a host-kept `RadialChart` edited between calls | `r.radial_chart(id)?.set_chart(chart)?`, or `edit_chart(\|c\| …)?`; read it back with `r.radial_chart_ref(id)?.chart()` |
+    | `radial.prepare(&chart, size, scale)` | `r.radial_chart(id)?.prepare(size, scale)` |
+    | `prepare_with_guides`, `prepare_annotations`, `prepare_annotations_with_guides` (with `&chart`) | the same names on `r.radial_chart(id)?`, without the chart |
+    | `export_rgba`, `export_rgba_with_background`, `export_png`, `export_png_with_background`, `export_svg`, `export_pdf` and their `_blocking` forms (with `&chart`) | the same names on `r.radial_chart(id)?`, without the chart |
+    | `export_bytes`, `export_bytes_blocking`, `save_blocking`, `save_as_blocking` (with `&chart`) | the same names on `r.radial_chart(id)?`, without the chart, returning `FiggyError` |
+    | `frame.drag_decoration(&mut chart, hit, dx, dy)` (and `resize_decoration`, `drag_decoration_snapped`, annotation drags) | `r.radial_chart(id)?.edit_chart(\|c\| frame.drag_decoration(c, hit, dx, dy))?` |
+    | a prepare or export refusing a chart that does not validate | `register_radial_chart`, `set_chart` or `edit_chart` refusing it (`FiggyError::Radial(RadialError::Invalid(kind))`) |
     | `radial.clear_cache()` | `r.radial_chart(id)?.clear_cache()?` |
     | `radial.end_frame()` | `r.end_gpu_frame()`, or prepare inside `r.begin_frame()` and drop the guard |
     | `radial.gpu_memory_usage()`, `memory_budget()`, `set_memory_budget(..)` | the same calls on `r` (bundle-wide, as before) |

@@ -331,29 +331,35 @@ Use the displayed frame's decoration hit map to select and drag labels. Each
 radial label can move independently; axis tick labels move together as a group. Drag deltas are
 floating-point logical pixels, so small fractional adjustments are supported. Store selection in `decorations.selected`,
 apply `drag_by` to `chart.decorations`, and prepare a new frame before drawing or
-using the updated hit map. Export uses the same stored offsets.
+using the updated hit map. Export uses the same stored offsets. A radial
+chart's document is the renderer's (#512): its edits go through
+`RadialChartMut::edit_chart`, and the frame's decoration calls take the
+stored document (`chart()`).
 
 Reset an element with `decorations.reset(&id)` to restore its automatic position.
 
 ## 호출 순서
 
 ```rust,no_run
-use renderer::{RadialChart, RadialChartMut, DecorationId};
-# fn edit(renderer: &mut RadialChartMut<'_>, chart: &mut RadialChart) -> Result<(), renderer::FiggyError> {
+use renderer::{RadialChartMut, DecorationId};
+# fn edit(renderer: &mut RadialChartMut<'_>) -> Result<(), renderer::FiggyError> {
 // 실제 모델/크기/DPR에 맞춰 준비한 프레임으로만 선택한다.
-let frame = renderer.prepare(chart, (800, 520), 2.0)?;
-// 원형 차트의 장식 요소는 차트에서 위치를 다시 계산하므로 프레임을 준비한 차트를 넘긴다.
-if let Some(hit) = frame.decoration_at(chart, [120.0, 180.0]) {
-    let target: DecorationId = frame.decoration_id(chart, hit).unwrap();
-    chart.decorations.selected = Some(target);
-
-    // 프레임별 포인터 이동량. 누적 drag_delta를 매번 더하지 않는다.
-    let result = frame.drag_decoration(chart, hit, 8.0, -4.0);
+let frame = renderer.prepare((800, 520), 2.0)?;
+// 원형 차트의 장식 요소는 차트에서 위치를 다시 계산하므로 프레임을 준비한 문서를 넘긴다.
+// 문서는 렌더러가 저장한다(#512).
+if let Some(hit) = frame.decoration_at(renderer.chart()?, [120.0, 180.0]) {
+    let target: DecorationId = frame.decoration_id(renderer.chart()?, hit).unwrap();
+    // 편집은 저장된 문서에 검증을 거쳐 반영한다.
+    let result = renderer.edit_chart(|chart| {
+        chart.decorations.selected = Some(target);
+        // 프레임별 포인터 이동량. 누적 drag_delta를 매번 더하지 않는다.
+        frame.drag_decoration(chart, hit, 8.0, -4.0)
+    })?;
     // result: Some(Moved), Some(Rejected(OutOfBounds)), 또는 없는 hit면 None.
     // 거절 시 상태는 바뀌지 않는다.
     let _ = result;
 }
-let next_frame = renderer.prepare(chart, (800, 520), 2.0)?;
+let next_frame = renderer.prepare((800, 520), 2.0)?;
 // next_frame.draw(...) 또는 renderer.export_rgba(...).
 # Ok(()) }
 ```
@@ -386,21 +392,23 @@ let result = element.as_draggable().unwrap()
 감싼 메서드다.
 
 ```rust,no_run
-# fn resize(renderer: &mut renderer::RadialChartMut<'_>, chart: &mut renderer::RadialChart)
+# fn resize(renderer: &mut renderer::RadialChartMut<'_>)
 # -> Result<(), renderer::FiggyError> {
 use renderer::{DecorationId, layout::NudgeResult, resize::ResizeHandle};
-let displayed = renderer.prepare(chart, (800, 520), 2.0)?;
+let displayed = renderer.prepare((800, 520), 2.0)?;
 let id = displayed.decoration(&DecorationId::DataArea).unwrap();
-let mut trial = chart.clone();
-trial.decorations.selected = Some(DecorationId::DataArea);
-if displayed.resize_decoration(&mut trial, id, ResizeHandle::SE, -80., -60.)
-    == Some(NudgeResult::Moved)
-{
-    // 글자가 들어갈 공간까지 검사한 뒤 편집 결과를 확정한다.
-    let next = renderer.prepare(&trial, (800, 520), 2.0)?;
-    *chart = trial;
-    // next.draw(...)
-    let _ = next;
+let previous = renderer.chart()?.clone();
+let moved = renderer.edit_chart(|chart| {
+    chart.decorations.selected = Some(DecorationId::DataArea);
+    displayed.resize_decoration(chart, id, ResizeHandle::SE, -80., -60.)
+})?;
+if moved == Some(NudgeResult::Moved) {
+    // 글자가 들어갈 공간까지 검사하고, 맞지 않으면 앞의 문서로 되돌린다.
+    match renderer.prepare((800, 520), 2.0) {
+        // next.draw(...)
+        Ok(next) => drop(next),
+        Err(_) => renderer.set_chart(previous)?,
+    }
 }
 # Ok(()) }
 ```
@@ -928,7 +936,7 @@ nothing else (`ChartView::layer_stamps()` counts each layer's writes).
 axes and the data area, so a host that refreshes the axis raster needs no
 second call for the same frame. Toggling `visible` moves no raster revision;
 the next draw simply shows or hides the annotations. On the radial chart
-`prepare_annotations(chart, size, scale)` returns an
+`prepare_annotations(size, scale)` returns an
 `Arc<BoundedAnnotationFrame>` cached beside the frame: an item edit or a
 selection change returns the same `Arc<Frame>` with the same label raster and
 a new annotation frame; a `visible` toggle returns an annotation frame that
@@ -1012,29 +1020,34 @@ tool.
 
 ```rust,no_run
 use renderer::{Anchor, Annotation, AnnotationKind, DecorationId};
-# fn edit(renderer: &mut renderer::RadialChartMut<'_>, chart: &mut renderer::RadialChart)
+# fn edit(renderer: &mut renderer::RadialChartMut<'_>)
 # -> Result<(), renderer::FiggyError> {
-chart.annotations.items.push(Annotation::new(AnnotationKind::Arrow {
-    from: Anchor::Ratio { x: 0.2, y: 0.8 },
-    to: Anchor::Ratio { x: 0.4, y: 0.6 },
-    style: Default::default(),
-    text: None,
-}));
-chart.annotations.items.push(Annotation::new(AnnotationKind::Text {
-    anchor: Anchor::Ratio { x: 0.6, y: 0.1 },
-    text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 12., ""),
-    box_style: Some(Default::default()),
-    align: Default::default(),
-}));
-let frame = renderer.prepare(chart, (800, 520), 2.0)?;
-let layer = renderer.prepare_annotations(chart, (800, 520), 2.0)?;
+// The renderer stores the document (#512): edits go through `edit_chart`.
+renderer.edit_chart(|chart| {
+    chart.annotations.items.push(Annotation::new(AnnotationKind::Arrow {
+        from: Anchor::Ratio { x: 0.2, y: 0.8 },
+        to: Anchor::Ratio { x: 0.4, y: 0.6 },
+        style: Default::default(),
+        text: None,
+    }));
+    chart.annotations.items.push(Annotation::new(AnnotationKind::Text {
+        anchor: Anchor::Ratio { x: 0.6, y: 0.1 },
+        text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 12., ""),
+        box_style: Some(Default::default()),
+        align: Default::default(),
+    }));
+})?;
+let frame = renderer.prepare((800, 520), 2.0)?;
+let layer = renderer.prepare_annotations((800, 520), 2.0)?;
 if let Some(hit) = layer.annotations().hit_test([400.0, 60.0]) {
     let index = layer.annotations().element(hit).unwrap().index;
-    chart.decorations.selected = Some(DecorationId::Annotation(index));
-    // Frame delta in logical pixels; the anchor is written back through the frame's space.
-    let _ = layer.annotations().drag_by(&mut chart.annotations, hit, 8.0, -4.0);
+    renderer.edit_chart(|chart| {
+        chart.decorations.selected = Some(DecorationId::Annotation(index));
+        // Frame delta in logical pixels; the anchor is written back through the frame's space.
+        layer.annotations().drag_by(&mut chart.annotations, hit, 8.0, -4.0)
+    })?;
 }
-let layer = renderer.prepare_annotations(chart, (800, 520), 2.0)?;
+let layer = renderer.prepare_annotations((800, 520), 2.0)?;
 // In the pass: frame.draw(pass); layer.draw_overlay(pass).
 # let _ = frame; let _ = layer;
 # Ok(()) }

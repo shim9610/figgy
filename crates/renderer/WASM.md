@@ -1498,7 +1498,9 @@ counts the radial chart's allocations.
   them, and each chart's allocations count against them.
 - **Renderers.** The radial chart draws through a `Renderer` of its own on
   the parent's device bundle, with its radial chart registered on it
-  (#512). The bundle owns the open frame, so neither chart's frame boundary
+  (#512). That renderer owns the document: `getDocument` reads it from the
+  renderer, and every edit (`setDocument`, a drag, a selection) replaces it
+  there, validated first; the wrapper keeps no copy. The bundle owns the open frame, so neither chart's frame boundary
   retires what the other's frame still uses.
 
 ### Documents and labels

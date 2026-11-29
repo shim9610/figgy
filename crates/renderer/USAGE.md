@@ -992,7 +992,8 @@ A radial chart of a `Renderer` (`register_radial_chart`, then
 `radial_chart(id)`) draws pie, donut, and pie-of-pie charts from the slices held in a
 `RadialChart`, with procedural matte, ceramic, satin/brushed-metal, toon, and other
 surfaces. Rounded sector corners, outlines, hover/selection, per-slice colors and
-styles, and label content are fields of that model. It is drawn by the same
+styles, and label content are fields of that model, which the renderer stores
+(`register_radial_chart(chart)`, `set_chart`, `edit_chart`). It is drawn by the same
 `Renderer` as the Cartesian charts, on the host's wgpu device, and does not use
 the column pool or column streams.
 Try the [native editor](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/radial_editor.rs) with
@@ -1036,8 +1037,8 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   `SaveError`, with the same three cases.
 - A radial chart's handle (`renderer.radial_chart(id)?`) has the same
   `export_bytes`, `export_bytes_blocking`, `save_blocking` and
-  `save_as_blocking`, with the chart and its size; its saves fail with
-  `FiggyError` too.
+  `save_as_blocking`, with the size; they export the document the renderer
+  stores, and its saves fail with `FiggyError` too.
 - `Chart::sized(width, height)` starts from the documented default look with
   that chart area; `with_legend_from(&series)` adds one legend entry per
   labelled series with the series' own symbol; `fit_layout()` fits the axis
@@ -1384,7 +1385,7 @@ also call its `_blocking` twin (see
 source is rejected with `FiggyError::ColumnNotResident`, as by the PNG
 export.
 
-The radial chart exports with `renderer.radial_chart(id)?.export_svg(&chart, size,
+The radial chart exports with `renderer.radial_chart(id)?.export_svg(size,
 options)` and `export_pdf` (blocking: `export_svg_blocking` /
 `export_pdf_blocking`): the
 slices and background are one image, the title, labels, leader lines, split
@@ -2198,7 +2199,7 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .
   (`UnknownExportFormat`), 파일 쓰기 오류(`WriteFailed`) 중 하나다. `RasterImage::save_png`는
   같은 세 경우를 `SaveError`로 돌려준다.
 - 원형 차트 핸들(`renderer.radial_chart(id)?`)에도 같은 `export_bytes`, `export_bytes_blocking`,
-  `save_blocking`, `save_as_blocking`이 있고, 차트와 크기를 받는다. 저장 실패도 `FiggyError`다.
+  `save_blocking`, `save_as_blocking`이 있고, 크기를 받아 렌더러가 저장한 문서를 내보낸다. 저장 실패도 `FiggyError`다.
 - `Chart::sized(width, height)`는 기본 모양에 그 크기의 차트 영역을 준 차트다.
   `with_legend_from(&series)`는 라벨이 있는 시리즈마다 그 시리즈의 기호로 범례 항목을 하나씩 더하고,
   `fit_layout()`은 축 띠와 여백을 라벨과 제목에 맞춘다(`layout::auto_layout`).
@@ -2396,6 +2397,6 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
 
-원형 차트는 `renderer.radial_chart(id)?.export_svg(&chart, size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
+원형 차트는 `renderer.radial_chart(id)?.export_svg(size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 
 ---

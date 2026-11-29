@@ -1052,8 +1052,8 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             let mut written: Vec<WrittenPart> = Vec::new();
             written_vector_parts(&chart, size, scale, &mut |part| written.push(part)).unwrap();
             let svg = rr
-                .radial()
-                .export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                .radial_with(&chart)
+                .export_svg(size, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
             assert!(
@@ -1076,8 +1076,8 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             );
             assert_eq!(file.images.len(), 1, "{context}: one frame image");
             let pdf = pdf_structure::read(
-                &rr.radial()
-                    .export_pdf(&chart, size, renderer::ExportOptions::document(scale))
+                &rr.radial_with(&chart)
+                    .export_pdf(size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap(),
             );
@@ -1100,8 +1100,8 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
                 .unwrap();
             assert_eq!(
                 svg,
-                rr.radial()
-                    .export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                rr.radial_with(&chart)
+                    .export_svg(size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap(),
                 "{context}: deterministic"
@@ -1226,12 +1226,12 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
             for size in [(1, 1), (3, 5)] {
                 // Below the radial chart's smallest canvas: refused.
                 for result in [
-                    rr.radial()
-                        .export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                    rr.radial_with(&chart)
+                        .export_svg(size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .map(|_| ()),
-                    rr.radial()
-                        .export_pdf(&chart, size, renderer::ExportOptions::document(scale))
+                    rr.radial_with(&chart)
+                        .export_pdf(size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .map(|_| ()),
                 ] {
@@ -1251,8 +1251,8 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
             for scale in SCALES {
                 let context = format!("{name} {size:?} at {scale}x");
                 let svg = rr
-                    .radial()
-                    .export_svg(&chart, size, renderer::ExportOptions::document(scale))
+                    .radial_with(&chart)
+                    .export_svg(size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap_or_else(|e| panic!("{context}: {e:?}"));
                 let file = svg_parts::read(&svg);
@@ -1260,8 +1260,8 @@ fn odd_sizes_subplots_and_milkyway_export_their_images() {
                 let image = decode_png(&file.images[0].1);
                 assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
                 pdf_structure::read(
-                    &rr.radial()
-                        .export_pdf(&chart, size, renderer::ExportOptions::document(scale))
+                    &rr.radial_with(&chart)
+                        .export_pdf(size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap_or_else(|e| panic!("{context}: {e:?}")),
                 );

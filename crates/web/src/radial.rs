@@ -136,9 +136,9 @@ pub struct FiggyRadialChart {
     _adapter: wgpu::Adapter,
     gpu: RendererDevice,
     surface_config: wgpu::SurfaceConfiguration,
-    chart: RadialChart,
     /// The renderer the chart draws through (#512), and the radial chart
-    /// registered on it.
+    /// registered on it: the renderer owns the document, so the wrapper
+    /// keeps no copy of it.
     renderer: Renderer,
     radial: RadialChartId,
     frame: Arc<RadialFrame>,
@@ -263,14 +263,13 @@ impl FiggyRadialChart {
             .await
             .map_err(js_err)?;
         let radial = renderer
-            .register_radial_chart_async()
+            .register_radial_chart_async(chart)
             .await
             .map_err(js_err)?;
         let scale = surface_scale(&config, (width, height));
         let (frame, annotations) = prepare(
             &mut renderer,
             radial,
-            &chart,
             (width, height),
             scale,
             renderer::layout::SnapGuides::NONE,
@@ -281,7 +280,6 @@ impl FiggyRadialChart {
             _adapter: adapter,
             gpu,
             surface_config: config,
-            chart,
             renderer,
             radial,
             frame,
@@ -296,13 +294,13 @@ impl FiggyRadialChart {
     /// The radial document as an object (`FiggyRadialDocument`, #499).
     #[wasm_bindgen(js_name = getDocument, unchecked_return_type = "FiggyRadialDocument")]
     pub fn get_document(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.chart)
+        to_js(self.chart()?)
     }
     /// [`Self::get_document`] as JSON text, the saved form
     /// `setDocumentJson` and `create` (after `JSON.parse`) read back.
     #[wasm_bindgen(js_name = getDocumentJson)]
     pub fn get_document_json(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.chart).map_err(js_err)
+        serde_json::to_string(self.chart()?).map_err(js_err)
     }
     /// Replace the document with `document` (an object) at logical size
     /// `width` x `height`: validated and prepared before the SSOT changes,
@@ -338,7 +336,6 @@ impl FiggyRadialChart {
         let (frame, annotations) = prepare(
             &mut self.renderer,
             self.radial,
-            &self.chart,
             self.size,
             scale,
             self.drag_snap.guides(),
@@ -432,11 +429,7 @@ impl FiggyRadialChart {
         self.renderer
             .radial_chart(self.radial)
             .map_err(js_err)?
-            .export_svg(
-                &self.chart,
-                self.size,
-                renderer::ExportOptions::document(scale),
-            )
+            .export_svg(self.size, renderer::ExportOptions::document(scale))
             .await
             .map_err(js_err)
     }
@@ -448,11 +441,7 @@ impl FiggyRadialChart {
             .renderer
             .radial_chart(self.radial)
             .map_err(js_err)?
-            .export_pdf(
-                &self.chart,
-                self.size,
-                renderer::ExportOptions::document(scale),
-            )
+            .export_pdf(self.size, renderer::ExportOptions::document(scale))
             .await
             .map_err(js_err)?;
         Ok(js_sys::Uint8Array::from(bytes.as_slice()))
@@ -471,7 +460,7 @@ impl FiggyRadialChart {
                 "handles": b.handles().iter().map(|r| px(*r)).collect::<Vec<_>>(),
             })
         };
-        let (f, c) = (&self.frame, &self.chart);
+        let (f, c) = (&self.frame, self.chart()?);
         let values = f
             .decoration_ids(c)
             .filter_map(|(hit, id)| Some(entry(&id, f.decoration_selection_box(c, hit)?)))
@@ -508,7 +497,7 @@ impl FiggyRadialChart {
                     .map(DecorationId::Annotation)
                     .or_else(|| {
                         self.frame
-                            .decoration_ids(&self.chart)
+                            .decoration_ids(self.chart().ok()?)
                             .find(|(_, id)| id.element_id() == name)
                             .map(|(_, id)| id)
                     })
@@ -516,9 +505,8 @@ impl FiggyRadialChart {
             ),
             None => None,
         };
-        self.clear_selection();
-        self.chart.decorations.selected = selected;
-        Ok(())
+        self.clear_selection()?;
+        self.edit(|chart| chart.decorations.selected = selected)
     }
     /// Put the decoration `id` (an id [`Self::decorations`] lists, such as
     /// `"chart_title"` or `"radial_label_0_1"`) back where the layout places
@@ -537,13 +525,13 @@ impl FiggyRadialChart {
         }
         let key = self
             .frame
-            .decoration_ids(&self.chart)
+            .decoration_ids(self.chart()?)
             .find(|(_, key)| key.element_id() == id)
             .map(|(_, key)| key)
             .ok_or_else(|| web_error("not_found", "unknown decoration"))?;
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         next.decorations.reset(&key);
-        if next == self.chart {
+        if &next == self.chart()? {
             return Ok(false);
         }
         self.adopt(next)?;
@@ -561,7 +549,7 @@ impl FiggyRadialChart {
         &mut self,
         #[wasm_bindgen(js_name = rewriteUserText)] rewrite_user_text: bool,
     ) -> Result<(), JsValue> {
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         if rewrite_user_text {
             next.format_labels();
         } else {
@@ -625,7 +613,7 @@ impl FiggyRadialChart {
                 Ok(true)
             }
             None => {
-                self.chart.decorations.selected = None;
+                self.edit(|chart| chart.decorations.selected = None)?;
                 self.drag_snap.release();
                 Ok(false)
             }
@@ -682,7 +670,7 @@ impl FiggyRadialChart {
     /// `names`.
     #[wasm_bindgen(js_name = applyTheme)]
     pub fn apply_theme(&mut self, name: &str) -> Result<(), JsValue> {
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         next.apply_theme(name)
             .map_err(crate::web::convert::theme_error)?;
         self.adopt(next)
@@ -698,7 +686,7 @@ impl FiggyRadialChart {
     ) -> Result<(), JsValue> {
         let family =
             renderer::theme::ThemeFamily::parse(name).map_err(crate::web::convert::theme_error)?;
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         family
             .radial()
             .with_palette(cycle.resolve()?)
@@ -725,9 +713,9 @@ impl FiggyRadialChart {
         let layer: LayerRef =
             serde_json::from_str(&crate::web::convert::value_text(&layer, "layer")?)
                 .map_err(js_err)?;
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         let stored = next.set_active_layer(layer);
-        if next != self.chart {
+        if &next != self.chart()? {
             self.adopt(next)?;
         }
         to_js(&stored)
@@ -735,7 +723,7 @@ impl FiggyRadialChart {
     /// The layer that receives pointer interaction.
     #[wasm_bindgen(js_name = activeLayer, unchecked_return_type = "FiggyLayerRef")]
     pub fn active_layer(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.chart.active_layer())
+        to_js(&self.chart()?.active_layer())
     }
 
     // Annotation layer, addressed by id (#499) as on `FiggyChart`.
@@ -750,8 +738,8 @@ impl FiggyRadialChart {
         let k = self.surface_scale();
         let px = |r: renderer::layout::RectF| vec![r.x * k, r.y * k, r.width * k, r.height * k];
         let map = self.annotations.annotations();
-        let items = &self.chart.annotations.items;
-        let selected = AnnotationLayer::selected_index(self.chart.decorations.selected.as_ref());
+        let items = &self.chart()?.annotations.items;
+        let selected = AnnotationLayer::selected_index(self.chart()?.decorations.selected.as_ref());
         let values = map
             .entries()
             .filter_map(|(id, e)| {
@@ -778,7 +766,8 @@ impl FiggyRadialChart {
         let map = self.annotations.annotations();
         let id = map.hit_test(self.document_point(x, y))?;
         let index = map.element(id)?.index;
-        self.chart
+        self.chart()
+            .ok()?
             .annotations
             .items
             .get(index)
@@ -791,12 +780,12 @@ impl FiggyRadialChart {
     pub fn select_annotation(&mut self, id: Option<String>) -> Result<(), JsValue> {
         let selected = match id {
             Some(id) => Some(DecorationId::Annotation(crate::annotation_at(
-                &self.chart.annotations.items,
+                &self.chart()?.annotations.items,
                 &id,
             )?)),
             None => None,
         };
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         next.decorations.selected = selected;
         next.interaction.selected = None;
         self.adopt(next)
@@ -804,8 +793,9 @@ impl FiggyRadialChart {
     /// The id of the selected annotation, or `undefined`.
     #[wasm_bindgen(js_name = selectedAnnotation)]
     pub fn selected_annotation(&self) -> Option<String> {
-        AnnotationLayer::selected_index(self.chart.decorations.selected.as_ref())
-            .and_then(|index| self.chart.annotations.items.get(index))
+        let chart = self.chart().ok()?;
+        AnnotationLayer::selected_index(chart.decorations.selected.as_ref())
+            .and_then(|index| chart.annotations.items.get(index))
             .map(|item| item.id.clone())
     }
     /// The `id` of every annotation, in drawing order, as an array of
@@ -814,7 +804,8 @@ impl FiggyRadialChart {
     #[wasm_bindgen(js_name = annotationIds, unchecked_return_type = "string[]")]
     pub fn annotation_ids(&self) -> js_sys::Array {
         let array = js_sys::Array::new();
-        for item in &self.chart.annotations.items {
+        let items = self.chart().map(|chart| chart.annotations.items.as_slice());
+        for item in items.unwrap_or_default() {
             array.push(&JsValue::from_str(&item.id));
         }
         array
@@ -822,14 +813,14 @@ impl FiggyRadialChart {
     /// The compass name of annotation `id`'s live handle under a point.
     #[wasm_bindgen(js_name = annotationHandle)]
     pub fn annotation_handle(&self, id: &str, x: f32, y: f32) -> Result<Option<String>, JsValue> {
-        let index = crate::annotation_at(&self.chart.annotations.items, id)?;
+        let index = crate::annotation_at(&self.chart()?.annotations.items, id)?;
         Ok(self.annotation_handle_at(index, self.document_point(x, y)))
     }
     /// The vertex handle (`"v<i>"`) of polygon annotation `id` under a
     /// point.
     #[wasm_bindgen(js_name = annotationVertex)]
     pub fn annotation_vertex(&self, id: &str, x: f32, y: f32) -> Result<Option<String>, JsValue> {
-        let index = crate::annotation_at(&self.chart.annotations.items, id)?;
+        let index = crate::annotation_at(&self.chart()?.annotations.items, id)?;
         // An annotation not drawn in the current frame has no handle.
         let map = self.annotations.annotations();
         Ok(map
@@ -852,7 +843,7 @@ impl FiggyRadialChart {
         if !dx.is_finite() || !dy.is_finite() {
             return Err(web_error("invalid_argument", "drag must be finite"));
         }
-        let index = crate::annotation_at(&self.chart.annotations.items, id)?;
+        let index = crate::annotation_at(&self.chart()?.annotations.items, id)?;
         let [dx, dy] = self.document_delta(dx, dy);
         self.drag_annotation_at(index, dx, dy, handle)
     }
@@ -865,7 +856,7 @@ impl FiggyRadialChart {
         #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
     ) -> Result<String, JsValue> {
         let mut item: renderer::Annotation = from_js(&item, "annotation")?;
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         let id = crate::claim_annotation_id(&next.annotations.items, &mut item, None)?;
         next.annotations.items.try_reserve(1).map_err(js_err)?;
         next.annotations.items.push(item);
@@ -886,7 +877,7 @@ impl FiggyRadialChart {
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
                 .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         let index = next.annotations.add_corner_note(text, corner);
         let items = &mut next.annotations.items;
         let mut note = items.remove(index);
@@ -905,7 +896,7 @@ impl FiggyRadialChart {
         #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
     ) -> Result<(), JsValue> {
         let mut item: renderer::Annotation = from_js(&item, "annotation")?;
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         let index = crate::annotation_at(&next.annotations.items, id)?;
         crate::claim_annotation_id(&next.annotations.items, &mut item, Some(index))?;
         next.annotations.items[index] = item;
@@ -914,7 +905,7 @@ impl FiggyRadialChart {
     /// Remove annotation `id`; the selection follows or clears.
     #[wasm_bindgen(js_name = removeAnnotation)]
     pub fn remove_annotation(&mut self, id: &str) -> Result<(), JsValue> {
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         let index = crate::annotation_at(&next.annotations.items, id)?;
         next.annotations.items.remove(index);
         next.decorations.selected = match next.decorations.selected.take() {
@@ -927,7 +918,7 @@ impl FiggyRadialChart {
     /// Show or hide the whole annotation layer without re-rasterizing it.
     #[wasm_bindgen(js_name = setAnnotationsVisible)]
     pub fn set_annotations_visible(&mut self, visible: bool) -> Result<(), JsValue> {
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         next.annotations.visible = visible;
         self.adopt(next)
     }
@@ -959,7 +950,7 @@ impl FiggyRadialChart {
     pub fn annotation_warnings(&self) -> Result<JsValue, JsValue> {
         crate::annotation_warnings_json(
             self.annotations.render_warnings(),
-            &self.chart.annotations.items,
+            &self.chart()?.annotations.items,
         )
     }
     /// Where an annotation that is not part of the document yet would be
@@ -1002,16 +993,19 @@ impl FiggyRadialChart {
     /// `FiggyChart.pickData`.
     #[wasm_bindgen(unchecked_return_type = "FiggyRadialTarget | null")]
     pub async fn pick(&mut self, x: f32, y: f32, toggle: bool) -> Result<JsValue, JsValue> {
-        self.chart.decorations.selected = None;
+        self.edit(|chart| chart.decorations.selected = None)?;
         let point = self.document_point(x, y);
-        let hit = radial_at(&self.frame, point, self.chart.interaction.hovered).await?;
-        let interaction = &mut self.chart.interaction;
-        interaction.selected = if toggle && hit == interaction.selected {
-            None
-        } else {
-            hit
-        };
-        to_js(&json!(self.chart.interaction.selected))
+        let hit = radial_at(&self.frame, point, self.chart()?.interaction.hovered).await?;
+        let selected = self.edit(|chart| {
+            let interaction = &mut chart.interaction;
+            interaction.selected = if toggle && hit == interaction.selected {
+                None
+            } else {
+                hit
+            };
+            interaction.selected
+        })?;
+        to_js(&json!(selected))
     }
     /// Hover the data under a physical canvas point (`undefined` leaves the
     /// chart) and advance the hover animation by `dt` seconds; resolves to
@@ -1026,20 +1020,23 @@ impl FiggyRadialChart {
         let hit = match x.zip(y) {
             Some((x, y)) => {
                 let point = self.document_point(x, y);
-                radial_at(&self.frame, point, self.chart.interaction.hovered).await?
+                radial_at(&self.frame, point, self.chart()?.interaction.hovered).await?
             }
             None => None,
         };
-        Ok(self.chart.interaction.animate_hover(hit, dt.min(0.1), 0.16))
+        self.edit(|chart| chart.interaction.animate_hover(hit, dt.min(0.1), 0.16))
     }
     /// Clear the decoration and data selections. The guides of a drag in
     /// progress go with them (#440): they belong to the element they were
     /// shown for.
     #[wasm_bindgen(js_name = clearSelection)]
-    pub fn clear_selection(&mut self) {
-        self.chart.decorations.selected = None;
-        self.chart.interaction.selected = None;
+    pub fn clear_selection(&mut self) -> Result<(), JsValue> {
+        self.edit(|chart| {
+            chart.decorations.selected = None;
+            chart.interaction.selected = None;
+        })?;
         self.drag_snap.release();
+        Ok(())
     }
     /// Move the data selection to the next slice with a value (#499, the
     /// signature of `FiggyChart.stepSelection`): `dx` or, when `dx` is 0,
@@ -1052,14 +1049,18 @@ impl FiggyRadialChart {
         if direction == 0 {
             return Ok(false);
         }
-        let before = self.chart.interaction.selected;
-        self.chart.step_selection(direction < 0);
-        Ok(self.chart.interaction.selected != before)
+        self.edit(|chart| {
+            let before = chart.interaction.selected;
+            chart.step_selection(direction < 0);
+            chart.interaction.selected != before
+        })
     }
     /// `true` while a decoration, an annotation or a slice is selected.
     #[wasm_bindgen(js_name = hasSelection)]
     pub fn has_selection(&self) -> bool {
-        self.chart.decorations.selected.is_some() || self.chart.interaction.selected.is_some()
+        self.chart().is_ok_and(|chart| {
+            chart.decorations.selected.is_some() || chart.interaction.selected.is_some()
+        })
     }
 }
 
@@ -1081,7 +1082,8 @@ impl FiggyRadialChart {
     }
     /// The element id of the selected decoration or annotation.
     fn selected_target(&self) -> Option<String> {
-        self.chart
+        self.chart()
+            .ok()?
             .decorations
             .selected
             .as_ref()
@@ -1097,7 +1099,7 @@ impl FiggyRadialChart {
     }
     /// The topmost decoration at a logical `point`, as its id.
     async fn decoration_at(&self, point: [f32; 2]) -> Result<Option<String>, JsValue> {
-        let (f, c) = (&self.frame, &self.chart);
+        let (f, c) = (&self.frame, self.chart()?);
         let hit = self
             .annotations
             .route_active_layer(c.active_layer(), point, || f.decoration_at(c, point));
@@ -1134,7 +1136,7 @@ impl FiggyRadialChart {
         }
         let id = self.frame.decorations().find(target)?;
         self.frame
-            .decoration_resize_handle(&self.chart, id, point)
+            .decoration_resize_handle(self.chart().ok()?, id, point)
             .map(|h| format!("{h:?}"))
     }
     /// The compass name of annotation `index`'s handle at a logical point.
@@ -1170,7 +1172,7 @@ impl FiggyRadialChart {
             })
             .transpose()?;
         // The radial decorations edit the chart they are placed from.
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         // Inside a gesture a move snaps to guides (#440, #465) and goes
         // through the element's own drag policy; outside one, the snap
         // state is off and the move is the pointer delta. A resize does
@@ -1185,15 +1187,8 @@ impl FiggyRadialChart {
             return Ok(false);
         }
         let scale = self.surface_scale();
-        let (frame, annotations) = prepare(
-            &mut self.renderer,
-            self.radial,
-            &next,
-            self.size,
-            scale,
-            self.drag_snap.guides(),
-        )?;
-        self.chart = next;
+        let (frame, annotations) =
+            self.try_document(next, self.size, scale, self.drag_snap.guides())?;
         self.frame = frame;
         self.annotations = annotations;
         Ok(true)
@@ -1209,7 +1204,7 @@ impl FiggyRadialChart {
         use renderer::resize::ResizeHandle::*;
         let id = self.annotation_hit_id(index)?;
         let map = self.annotations.annotations();
-        let mut next = self.chart.clone();
+        let mut next = self.chart()?.clone();
         let result =
             if let Some(vertex) = handle.as_deref().and_then(crate::web::vertex_handle_index) {
                 map.drag_vertex(&mut next.annotations, id, vertex, dx, dy)
@@ -1239,20 +1234,52 @@ impl FiggyRadialChart {
             .find(index)
             .ok_or_else(|| web_error("stale", "annotation is not drawn in the current frame"))
     }
+    /// The radial document, as the renderer stores it (#512).
+    fn chart(&self) -> Result<&RadialChart, JsValue> {
+        self.renderer
+            .radial_chart_ref(self.radial)
+            .map(|radial| radial.chart())
+            .map_err(js_err)
+    }
+    /// Edit the stored document in place, validated before it changes.
+    fn edit<R>(&mut self, edit: impl FnOnce(&mut RadialChart) -> R) -> Result<R, JsValue> {
+        self.renderer
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.edit_chart(edit))
+            .map_err(js_err)
+    }
+    /// Store `next` as the document and prepare it at `size` and `scale`.
+    /// A document that does not validate or lay out is refused, and the
+    /// previous document stays (the edit is rolled back), as do the frames.
+    fn try_document(
+        &mut self,
+        next: RadialChart,
+        size: (u32, u32),
+        scale: f32,
+        guides: renderer::layout::SnapGuides,
+    ) -> Result<(Arc<RadialFrame>, Arc<BoundedAnnotationFrame>), JsValue> {
+        let previous = self.chart()?.clone();
+        self.renderer
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.set_chart(next))
+            .map_err(js_err)?;
+        let prepared = prepare(&mut self.renderer, self.radial, size, scale, guides);
+        if prepared.is_err() {
+            let restored = self
+                .renderer
+                .radial_chart(self.radial)
+                .and_then(|mut radial| radial.set_chart(previous));
+            restored.map_err(js_err)?;
+        }
+        prepared
+    }
     /// Validate and prepare an edited document, then adopt it; the previous
     /// chart and frames stay on failure.
     fn adopt(&mut self, next: RadialChart) -> Result<(), JsValue> {
         validate(&next, self.size)?;
         let scale = self.surface_scale();
-        let (frame, annotations) = prepare(
-            &mut self.renderer,
-            self.radial,
-            &next,
-            self.size,
-            scale,
-            self.drag_snap.guides(),
-        )?;
-        self.chart = next;
+        let (frame, annotations) =
+            self.try_document(next, self.size, scale, self.drag_snap.guides())?;
         self.frame = frame;
         self.annotations = annotations;
         Ok(())
@@ -1262,15 +1289,8 @@ impl FiggyRadialChart {
         let next = parse_chart("radial", text)?;
         validate(&next, (width, height))?;
         let scale = surface_scale(&self.surface_config, (width, height));
-        let (frame, annotations) = prepare(
-            &mut self.renderer,
-            self.radial,
-            &next,
-            (width, height),
-            scale,
-            self.drag_snap.guides(),
-        )?;
-        self.chart = next;
+        let (frame, annotations) =
+            self.try_document(next, (width, height), scale, self.drag_snap.guides())?;
         self.frame = frame;
         self.annotations = annotations;
         self.size = (width, height);
@@ -1287,7 +1307,6 @@ impl FiggyRadialChart {
             .radial_chart(self.radial)
             .map_err(js_err)?
             .export_png_with_background(
-                &self.chart,
                 self.size,
                 renderer::ExportOptions::document(scale),
                 background,
@@ -1329,23 +1348,22 @@ impl FiggyRadialChart {
     }
 }
 
-/// The radial frame and its annotation layer for one document state, with
+/// The radial frame and its annotation layer for the stored document, with
 /// the snap guides of the drag in progress (#440): drawn with the selected
 /// decoration's or annotation's selection box, never stored in the chart.
 fn prepare(
     renderer: &mut Renderer,
     radial: RadialChartId,
-    chart: &RadialChart,
     size: (u32, u32),
     scale: f32,
     guides: renderer::layout::SnapGuides,
 ) -> Result<(Arc<RadialFrame>, Arc<BoundedAnnotationFrame>), JsValue> {
     let mut radial = renderer.radial_chart(radial).map_err(js_err)?;
     let frame = radial
-        .prepare_with_guides(chart, size, scale, guides)
+        .prepare_with_guides(size, scale, guides)
         .map_err(js_err)?;
     let annotations = radial
-        .prepare_annotations_with_guides(chart, size, scale, guides)
+        .prepare_annotations_with_guides(size, scale, guides)
         .map_err(js_err)?;
     Ok((frame, annotations))
 }

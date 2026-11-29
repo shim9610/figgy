@@ -25,7 +25,6 @@ fn red_top(rgba: &[u8], width: u32) -> usize {
 
 pub async fn check(gpu: RendererDevice) {
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let id = r.register_radial_chart_async().await.unwrap();
     let mut chart = RadialChart {
         kind: RadialKind::Donut { inner_radius: 0.45 },
         labels: RadialLabels::Inside,
@@ -44,37 +43,30 @@ pub async fn check(gpu: RendererDevice) {
         ..Default::default()
     };
     chart.format_labels();
+    let id = r.register_radial_chart_async(chart.clone()).await.unwrap();
     for scale in [1., 2.] {
         chart.interaction = Default::default();
-        let rest = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let rest = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         let rest_png = decoded(&rest);
         r.end_gpu_frame();
         chart.interaction.hovered = Some(RadialTarget::main(0));
         chart.interaction.hover_progress = 0.5;
-        let partial = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let partial = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         let partial_png = decoded(&partial);
         assert_ne!(rest_png, partial_png, "PNG lost partial hover");
         r.end_gpu_frame();
         chart.interaction.hover_progress = 1.;
-        let hover_frame = r
-            .radial_chart(id)
-            .unwrap()
-            .prepare(&chart, (400, 320), scale)
+        let hover_frame = radial(&mut r, id, &chart)
+            .prepare((400, 320), scale)
             .unwrap();
-        let hover = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let hover = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         let hover_png = decoded(&hover);
@@ -89,16 +81,12 @@ pub async fn check(gpu: RendererDevice) {
         // as a completed hover, without needing an active hovered target.
         chart.interaction.selected = chart.interaction.hovered.take();
         chart.interaction.hover_progress = 0.;
-        let selected_frame = r
-            .radial_chart(id)
-            .unwrap()
-            .prepare(&chart, (400, 320), scale)
+        let selected_frame = radial(&mut r, id, &chart)
+            .prepare((400, 320), scale)
             .unwrap();
         assert!(selected_frame.shares_annotations_with(&hover_frame));
-        let selected = r
-            .radial_chart(id)
-            .unwrap()
-            .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+        let selected = radial(&mut r, id, &chart)
+            .export_rgba((400, 320), renderer::ExportOptions::document(scale))
             .await
             .unwrap();
         assert_eq!(
@@ -123,9 +111,8 @@ pub async fn check(gpu: RendererDevice) {
         chart.interaction.selected = None;
         assert_eq!(
             decoded(
-                &r.radial_chart(id)
-                    .unwrap()
-                    .export_rgba(&chart, (400, 320), renderer::ExportOptions::document(scale))
+                &radial(&mut r, id, &chart)
+                    .export_rgba((400, 320), renderer::ExportOptions::document(scale))
                     .await
                     .unwrap()
             ),
@@ -134,4 +121,17 @@ pub async fn check(gpu: RendererDevice) {
         );
         r.end_gpu_frame();
     }
+}
+
+/// The radial chart's calls, on `chart` stored as its document first
+/// (#512): the check edits its own copy of the document and stores each
+/// edit before it draws.
+fn radial<'r>(
+    r: &'r mut renderer::Renderer,
+    id: renderer::RadialChartId,
+    chart: &renderer::RadialChart,
+) -> renderer::RadialChartMut<'r> {
+    let mut radial = r.radial_chart(id).unwrap();
+    radial.set_chart(chart.clone()).unwrap();
+    radial
 }

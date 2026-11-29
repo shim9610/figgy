@@ -47,7 +47,7 @@ Tested revisions and results are in the
 | Chart | Input | Frame preparation |
 | --- | --- | --- |
 | Cartesian chart of a `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
-| Radial chart of a `Renderer` (`register_radial_chart`, `RadialChartId`) | `RadialChart`, slice values in the model | `radial_chart(id)?.prepare` |
+| Radial chart of a `Renderer` (`register_radial_chart`, `RadialChartId`) | `RadialChart` the renderer stores, slice values in the model | `radial_chart(id)?.prepare` |
 
 One `Renderer` draws both: a host needs one renderer per device and target
 format (#512). A radial chart is reached only through its `RadialChartId`;
@@ -415,14 +415,14 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 
 1. Create one `RendererDevice` from the host's matching wgpu device/queue handles
    and one `Renderer` from it (`Renderer::try_new`). Register a radial chart on it
-   with `register_radial_chart`.
+   with `register_radial_chart(chart)`, which stores its document.
    Window helpers are optional; a headless application does not need a window.
 2. For Cartesian charts, upload columns, build `Chart`/`SeriesConfig`, create a
    `ChartView` and a `ChartStyle` for each series, then use `prepare` +
    `paint_prepared`, or the panel export helpers. Renderer-managed chart
    IDs instead use `register_chart`, `ChartMut::set_config`/`ChartMut::set_series` and
    `prepare_registered`; editing an unrelated local `Config` does not edit that ID.
-   For the radial chart, edit the `RadialChart` passed to `radial_chart(id)?.prepare`. Normal edits do not require `clear_cache`.
+   For the radial chart, edit the stored document with `radial_chart(id)?.set_chart` or `edit_chart`, then `prepare`. Normal edits do not require `clear_cache`.
 3. Hit-test the frame currently displayed. The radial chart picks its slices
    on the GPU (`frame.pick(p)` returns a ticket, `resolve()` reads the slice
    back). Its title, slice labels and plot area use `frame.decorations()`, a
@@ -554,7 +554,6 @@ async fn edit_and_export(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     // The column pool holds Cartesian data; a radial chart uses none.
     let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)?;
-    let id = renderer.register_radial_chart()?;
     let mut chart = RadialChart {
         slices: vec![
             RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
@@ -564,14 +563,19 @@ async fn edit_and_export(
     };
     // The drawn label strings are written at edit time.
     chart.format_labels();
-    let displayed = renderer.radial_chart(id)?.prepare(&chart, (800, 600), 1.0)?;
+    // The renderer stores the document (#512).
+    let id = renderer.register_radial_chart(chart)?;
+    let displayed = renderer.radial_chart(id)?.prepare((800, 600), 1.0)?;
     // The radial chart picks on the GPU: request, then resolve.
-    chart.interaction.selected = displayed.pick(pointer)?.resolve().await?;
-    chart.slices[0].color = Color::from_rgb8(50, 180, 150);
-    // Export prepares the edited model at the requested resolution (1600 x 1200).
+    let picked = displayed.pick(pointer)?.resolve().await?;
+    renderer.radial_chart(id)?.edit_chart(|chart| {
+        chart.interaction.selected = picked;
+        chart.slices[0].color = Color::from_rgb8(50, 180, 150);
+    })?;
+    // Export prepares the edited document at the requested resolution (1600 x 1200).
     let image = renderer
         .radial_chart(id)?
-        .export_rgba(&chart, (800, 600), renderer::ExportOptions::document(2.0))
+        .export_rgba((800, 600), renderer::ExportOptions::document(2.0))
         .await?;
     drop(displayed);
     renderer.end_gpu_frame();
@@ -1150,7 +1154,7 @@ spans, text boxes, arrows). A Cartesian `ChartView` draws it with its axes:
 `Renderer::refresh_annotations(view, chart, panel_rect, selected)` redraws it
 alone, which a host does when `ChartRenderStamp::needs_annotation_raster_since`
 reports a change or the annotation selection changed; `ChartView::annotation_map()` is the layer's hit map. The
-radial renderer returns the layer as `prepare_annotations(chart, size, scale)` →
+radial chart returns the layer as `radial_chart(id)?.prepare_annotations(size, scale)` →
 `Arc<BoundedAnnotationFrame>`, drawn after the frame with `draw_overlay` (the
 radial chart has no value axes, so it draws no span below the slices). Items
 the raster could not place are `RenderWarning::AnnotationSkipped` on
