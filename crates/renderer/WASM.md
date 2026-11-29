@@ -1590,7 +1590,7 @@ a refusal throws an `Error` with a `code`.
   `exportPng` draws it), `"transparent"` (no background: the slices, the
   shadows they cast, the labels and the annotations over transparent pixels)
   or a colour object `{ r, g, b, a }` with components 0 to 1. It is
-  an option of the export (`RadialRenderer::export_png_with_background`): the
+  an option of the export (`RadialChartMut::export_png_with_background`): the
   document, the selection and the image on screen are not changed. Any other
   value throws an `Error` with `code` `"export_background"` before anything is
   drawn.

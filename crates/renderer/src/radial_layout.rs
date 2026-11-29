@@ -100,7 +100,7 @@ struct Frame {
     automatic: RectF,
     area: RectF,
 }
-fn frame(chart: &RadialChart, size: (u32, u32), scale: f32) -> Result<Frame, RadialError> {
+fn frame(chart: &RadialChart, size: (u32, u32), scale: f32) -> crate::Result<Frame> {
     let (w, h) = (size.0 as f32, size.1 as f32);
     let band = title_band(&chart.resolved_title(), &FrameMeasure { scale });
     let bottom = h - 24.0;
@@ -234,14 +234,15 @@ impl<'a> Circle<'a> {
         )
     }
 }
-fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> Result<Circle<'a>, RadialError> {
+fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> crate::Result<Circle<'a>> {
     let sunburst = chart.is_sunburst();
     if g >= chart.group_count() {
         return Err(RadialError::Invalid(if sunburst {
             crate::RuleKind::SunburstRing
         } else {
             crate::RuleKind::RadialNoDetail
-        }));
+        })
+        .into());
     }
     let (slices, kind, start) = match (sunburst, g, &chart.split) {
         (true, _, _) => (
@@ -260,7 +261,7 @@ fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> Result<Circle<'a
             -std::f32::consts::FRAC_PI_2,
         ),
         (false, _, None) => {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialNoDetail));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialNoDetail).into());
         }
     };
     let (top, bottom) = (area.y, area.y + area.height);
@@ -443,9 +444,7 @@ fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> Result<Circle<'a
         radius = shrunk;
     }
     if radius < 32.0 {
-        return Err(RadialError::Invalid(
-            crate::RuleKind::RadialDataAreaTooSmall,
-        ));
+        return Err(RadialError::Invalid(crate::RuleKind::RadialDataAreaTooSmall).into());
     }
     let center = [
         (left + right) * 0.5,
@@ -1383,7 +1382,7 @@ pub(super) fn layout(
     size: (u32, u32),
     scale: f32,
     labels: Labels<'_>,
-) -> Result<Layout, RadialError> {
+) -> crate::Result<Layout> {
     let guides = match labels {
         Labels::Raster(guides) => Some(guides),
         _ => None,

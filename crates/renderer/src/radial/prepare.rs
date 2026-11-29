@@ -2,18 +2,18 @@
 
 use super::*;
 
-impl RadialRenderer {
+impl RadialState {
     /// The annotation layer of `chart` for the frame [`Self::prepare`]
     /// returns for the same arguments: its texture and its hit map, cached
     /// like the frame. Draw it over the frame (the frame, then
     /// `draw_overlay`). The radial chart has no value axes, so it draws no
     /// span: every item is drawn above the slices.
-    pub fn prepare_annotations(
+    pub(crate) fn prepare_annotations(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
-    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>, RadialError> {
+    ) -> crate::Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
         self.prepare_annotations_with_guides(chart, size, scale, crate::layout::SnapGuides::NONE)
     }
     /// [`Self::prepare_annotations`] with `guides`, the snap guides of the
@@ -21,13 +21,13 @@ impl RadialRenderer {
     /// [`crate::layout::DragSnap::guides`], #440), drawn with the selected
     /// annotation's selection box; nothing without a selected annotation.
     /// Exports never draw them: they prepare without guides.
-    pub fn prepare_annotations_with_guides(
+    pub(crate) fn prepare_annotations_with_guides(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
         guides: crate::layout::SnapGuides,
-    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>, RadialError> {
+    ) -> crate::Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
         let frame = self.prepare(chart, size, scale)?;
         self.prepare_annotations_guided(&frame, chart, scale, guides, true)
     }
@@ -40,7 +40,7 @@ impl RadialRenderer {
         frame: &RadialFrame,
         chart: &RadialChart,
         scale: f32,
-    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>, RadialError> {
+    ) -> crate::Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
         self.prepare_annotations_guided(frame, chart, scale, crate::layout::SnapGuides::NONE, false)
     }
     fn prepare_annotations_guided(
@@ -50,7 +50,7 @@ impl RadialRenderer {
         scale: f32,
         guides: crate::layout::SnapGuides,
         keep: bool,
-    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>, RadialError> {
+    ) -> crate::Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
         let selected = crate::annotation::selected_index(chart.decorations.selected.as_ref());
         let guides = selected.map_or(crate::layout::SnapGuides::NONE, |_| guides);
         let space = frame.annotation_space();
@@ -67,34 +67,32 @@ impl RadialRenderer {
                     .bytes_needed(&chart.annotations, frame.size),
             )?;
         }
-        self.annotation_layer
-            .prepare(
-                &self.gpu,
-                self.gpu.ledger(),
-                &chart.annotations,
-                space,
-                frame.size,
-                scale,
-                selected,
-                guides,
-                keep,
-            )
-            .map_err(|error| RadialError::Gpu(error.to_string()))
+        self.annotation_layer.prepare(
+            &self.gpu,
+            self.gpu.ledger(),
+            &chart.annotations,
+            space,
+            frame.size,
+            scale,
+            selected,
+            guides,
+            keep,
+        )
     }
 }
 
-impl RadialRenderer {
+impl RadialState {
     /// `size` is logical pixels. `scale` (at least 0.5) increases actual geometry AND
     /// glyph resolution without changing the layout. Invalid edits do not evict
     /// the last valid snapshot. All chart/model fields participate in reuse.
     /// Each logical dimension must be at least 160; physical output must fit the
     /// device texture limit. Model edits need no manual cache invalidation.
-    pub fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
-    ) -> Result<Arc<RadialFrame>, RadialError> {
+    ) -> crate::Result<Arc<RadialFrame>> {
         self.prepare_with_guides(chart, size, scale, crate::layout::SnapGuides::NONE)
     }
     /// [`Self::prepare`] with `guides`, the snap guides of the decoration
@@ -104,13 +102,13 @@ impl RadialRenderer {
     /// [`crate::layout::SnapGuides::NONE`] draws as [`Self::prepare`]. The
     /// guides are chrome: they are not part of the chart, and exports never
     /// draw them (they prepare without guides).
-    pub fn prepare_with_guides(
+    pub(crate) fn prepare_with_guides(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
         guides: crate::layout::SnapGuides,
-    ) -> Result<Arc<RadialFrame>, RadialError> {
+    ) -> crate::Result<Arc<RadialFrame>> {
         let guides = frame_selection(&chart.decorations.selected)
             .map_or(crate::layout::SnapGuides::NONE, |_| guides);
         self.build_frame(chart, size, scale, guides, true)
@@ -125,7 +123,7 @@ impl RadialRenderer {
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
-    ) -> Result<Arc<RadialFrame>, RadialError> {
+    ) -> crate::Result<Arc<RadialFrame>> {
         self.build_frame(chart, size, scale, crate::layout::SnapGuides::NONE, false)
     }
 
@@ -138,10 +136,10 @@ impl RadialRenderer {
         scale: f32,
         guides: crate::layout::SnapGuides,
         keep: bool,
-    ) -> Result<Arc<RadialFrame>, RadialError> {
+    ) -> crate::Result<Arc<RadialFrame>> {
         // A lost device refuses here, before any buffer is created: wgpu's
         // `create_buffer_init` panics on a destroyed device.
-        self.gpu.health().check().map_err(radial_gpu_error)?;
+        self.gpu.health().check()?;
         let (width, height) = self.frame_size(chart, size, scale)?;
         let fonts = crate::text_render::font_generation();
         if let Some((_, _, _, _, frame)) =
@@ -202,8 +200,7 @@ impl RadialRenderer {
                     view_formats: &[],
                 },
                 "radial label texture",
-            )
-            .map_err(radial_gpu_error)?;
+            )?;
             let annotations = TrackedTexture::new(
                 self.gpu.ledger(),
                 GpuResourceKind::PanelTexture,
@@ -230,16 +227,16 @@ impl RadialRenderer {
             );
             Arc::new(annotations)
         };
-        let globals = frame_globals(chart, &l, (width, height), self.format);
+        let globals = frame_globals(chart, &l, (width, height), self.pipelines.format);
         let (uniform, sectors, bind_group) = self.bind_frame(&globals, &l, &annotations)?;
         let frame = Arc::new(RadialFrame {
             decorations: l.decorations,
             gpu: self.gpu.clone(),
             size: (width, height),
-            pipeline: self.pipeline.clone(),
+            pipeline: self.pipelines.pipeline.clone(),
             bind_group,
-            pick_pipeline: self.pick_pipeline.clone(),
-            pick_layout: self.pick_layout.clone(),
+            pick_pipeline: self.pipelines.pick_pipeline.clone(),
+            pick_layout: self.pipelines.pick_layout.clone(),
             _uniform: uniform,
             globals,
             sectors,

@@ -116,9 +116,10 @@ impl Renderer {
     /// The device bundle this renderer was built from (#313): the same
     /// device and queue, the same device-lost and error record and the same
     /// GPU ledger and memory budget, starting on this renderer's shader set.
-    /// A [`crate::radial::RadialRenderer`] (or another [`Renderer`]) built
-    /// from it shares the device, its loss and the one budget with this
-    /// renderer. Dropping the renderer built from it, or the bundle, never
+    /// Another [`Renderer`] built from it (for another target format, say)
+    /// shares the device, its loss, the one budget and the open frame with
+    /// this renderer; radial charts need none, they register on this one
+    /// ([`Self::register_radial_chart`], #512). Dropping the renderer built from it, or the bundle, never
     /// destroys the device while another holder of it remains: the device
     /// lives while any holder of it does. In the browser, the last renderer
     /// dropped on a device figgy requested itself (a windowed or headless

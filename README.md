@@ -194,8 +194,8 @@ document. Contours, fills and step lines, vector fields, colour and size maps,
 polar plots, and documents with overlays or subplots reject streamed sources
 with an explicit error, and so do histograms, categorical bars, box plots,
 range bars and radar series. Pies and donuts keep their values in their own model
-(`RadialChart`), with no `ColumnSource`, and are drawn by `RadialRenderer`. The
-annotation layer works with both renderers.
+(`RadialChart`), with no `ColumnSource`, and are a chart kind of the same
+`Renderer` (`register_radial_chart`). The annotation layer works with both.
 
 ## Quick start
 

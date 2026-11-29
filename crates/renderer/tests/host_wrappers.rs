@@ -506,16 +506,15 @@ fn a_frame_on_one_renderer_holds_retirement_for_the_bundle() {
     drop(FrameFixture::prepare_at(a, &mut a_parts, 3));
 }
 
-/// #512: the radial renderer's `end_frame` takes the bundle's one
-/// retirement path, so a frame open on a `Renderer` of the same bundle
-/// holds it as well.
+/// #512: a radial chart's prepare, cache clear, export and frame boundary
+/// take the bundle's one retirement path, so a frame open on another
+/// `Renderer` of the same bundle holds them as well.
 #[test]
-fn a_radial_end_frame_waits_for_a_frame_open_on_the_bundle() {
+fn a_radial_chart_waits_for_a_frame_open_on_the_bundle() {
     let gpu = harness::gpu();
     let mut fixture = FrameFixture::on(gpu.clone());
     let (r, mut parts) = fixture.split();
-    let mut radial =
-        renderer::RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut radial = harness::RadialHost::new(gpu);
     let mut frame = r.begin_frame();
     drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
     let panel = FrameFixture::prepare_at(&mut frame, &mut parts, 2);
@@ -530,12 +529,18 @@ fn a_radial_end_frame_waits_for_a_frame_open_on_the_bundle() {
         ],
         ..Default::default()
     };
-    drop(radial.prepare(&pie, (200, 200), 1.0).unwrap());
-    radial.clear_cache();
-    radial.end_frame();
+    drop(radial.radial().prepare(&pie, (200, 200), 1.0).unwrap());
+    radial.radial().clear_cache().unwrap();
+    radial.end_gpu_frame();
+    let usage = radial.radial().export_png_blocking(
+        &pie,
+        (200, 200),
+        renderer::ExportOptions::document(1.0),
+    );
+    usage.unwrap();
     assert!(
         settled_retired(&frame) > held,
-        "the radial end_frame retired inside the open frame"
+        "the radial chart's renderer retired inside the open frame"
     );
 
     paint_and_submit(&frame, &panel);

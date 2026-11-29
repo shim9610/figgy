@@ -338,8 +338,8 @@ Reset an element with `decorations.reset(&id)` to restore its automatic position
 ## 호출 순서
 
 ```rust,no_run
-use renderer::{RadialChart, RadialRenderer, DecorationId};
-# fn edit(renderer: &mut RadialRenderer, chart: &mut RadialChart) -> Result<(), renderer::RadialError> {
+use renderer::{RadialChart, RadialChartMut, DecorationId};
+# fn edit(renderer: &mut RadialChartMut<'_>, chart: &mut RadialChart) -> Result<(), renderer::FiggyError> {
 // 실제 모델/크기/DPR에 맞춰 준비한 프레임으로만 선택한다.
 let frame = renderer.prepare(chart, (800, 520), 2.0)?;
 // 원형 차트의 장식 요소는 차트에서 위치를 다시 계산하므로 프레임을 준비한 차트를 넘긴다.
@@ -386,8 +386,8 @@ let result = element.as_draggable().unwrap()
 감싼 메서드다.
 
 ```rust,no_run
-# fn resize(renderer: &mut renderer::RadialRenderer, chart: &mut renderer::RadialChart)
-# -> Result<(), renderer::RadialError> {
+# fn resize(renderer: &mut renderer::RadialChartMut<'_>, chart: &mut renderer::RadialChart)
+# -> Result<(), renderer::FiggyError> {
 use renderer::{DecorationId, layout::NudgeResult, resize::ResizeHandle};
 let displayed = renderer.prepare(chart, (800, 520), 2.0)?;
 let id = displayed.decoration(&DecorationId::DataArea).unwrap();
@@ -1012,8 +1012,8 @@ tool.
 
 ```rust,no_run
 use renderer::{Anchor, Annotation, AnnotationKind, DecorationId};
-# fn edit(renderer: &mut renderer::RadialRenderer, chart: &mut renderer::RadialChart)
-# -> Result<(), renderer::RadialError> {
+# fn edit(renderer: &mut renderer::RadialChartMut<'_>, chart: &mut renderer::RadialChart)
+# -> Result<(), renderer::FiggyError> {
 chart.annotations.items.push(Annotation::new(AnnotationKind::Arrow {
     from: Anchor::Ratio { x: 0.2, y: 0.8 },
     to: Anchor::Ratio { x: 0.4, y: 0.6 },

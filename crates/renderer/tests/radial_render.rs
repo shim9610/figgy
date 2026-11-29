@@ -6,10 +6,11 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{gpu, radial_renderer as renderer};
+use renderer::FiggyError;
 use renderer::{
     Color, Material, RadialChart, RadialError, RadialExportBackground, RadialFrame,
-    RadialInteraction, RadialKind, RadialLabelFormat, RadialLabels, RadialOutline, RadialRenderer,
-    RadialSlice, RadialSplit, RadialStyle, RadialTarget, RendererDevice,
+    RadialInteraction, RadialKind, RadialLabelFormat, RadialLabels, RadialOutline, RadialSlice,
+    RadialSplit, RadialStyle, RadialTarget, RendererDevice,
 };
 use std::sync::Arc;
 // A test may register fonts or poll the shared GPU and execute another test's
@@ -36,8 +37,8 @@ fn chart() -> RadialChart {
 fn pick(frame: &Arc<RadialFrame>, p: [f32; 2]) -> Option<RadialTarget> {
     frame.pick(p).unwrap().resolve().block_on().unwrap()
 }
-fn drain(r: &RadialRenderer) {
-    r.end_frame();
+fn drain(r: &mut harness::RadialHost) {
+    r.end_gpu_frame();
     gpu()
         .device()
         .poll(wgpu::PollType::Wait {
@@ -52,6 +53,7 @@ fn radial_proportions_hole_zero_and_full_circle_are_correct() {
     let mut r = renderer();
     let mut c = chart();
     let image = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -67,8 +69,9 @@ fn radial_proportions_hole_zero_and_full_circle_are_correct() {
         .count();
     assert!((red as f64 / (red + blue) as f64 - 0.25).abs() < 0.005);
     c.kind = RadialKind::Donut { inner_radius: 0.5 };
-    drain(&r);
+    drain(&mut r);
     let ring = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -79,14 +82,16 @@ fn radial_proportions_hole_zero_and_full_circle_are_correct() {
     c.kind = RadialKind::Pie;
     c.start_angle_degrees = f32::MAX;
     c.slices[0].value = 0.0;
-    drain(&r);
+    drain(&mut r);
     let full = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
     c.slices[0].explode = 0.35;
-    drain(&r);
+    drain(&mut r);
     let hidden = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -118,28 +123,29 @@ fn radial_snapshot_reuse_and_each_visible_edit_updates_pixels() {
     c.style.depth = 0.18;
     c.style.texture_strength = 0.8;
     c.format_labels();
-    let original = r.prepare(&c, (480, 320), 1.0).unwrap();
+    let original = r.radial().prepare(&c, (480, 320), 1.0).unwrap();
     let usage = r.gpu_memory_usage();
     assert!(Arc::ptr_eq(
         &original,
-        &r.prepare(&c, (480, 320), 1.0).unwrap()
+        &r.radial().prepare(&c, (480, 320), 1.0).unwrap()
     ));
     assert_eq!(r.gpu_memory_usage(), usage);
     let before = r
+        .radial()
         .export_rgba(&c, (480, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap()
         .rgba;
-    drain(&r);
+    drain(&mut r);
     renderer::register_font_bytes(include_bytes!("../fonts/ComicNeue-Regular.ttf").to_vec())
         .unwrap();
-    let fonts_updated = r.prepare(&c, (480, 320), 1.0).unwrap();
+    let fonts_updated = r.radial().prepare(&c, (480, 320), 1.0).unwrap();
     assert!(
         !Arc::ptr_eq(&original, &fonts_updated),
         "new font registration reused stale labels"
     );
     drop(fonts_updated);
-    drain(&r);
+    drain(&mut r);
     let edits: Vec<(&str, Box<dyn Fn(&mut RadialChart)>)> = vec![
         ("value", Box::new(|c| c.slices[0].value = 40.0)),
         (
@@ -180,20 +186,21 @@ fn radial_snapshot_reuse_and_each_visible_edit_updates_pixels() {
         edit(&mut changed);
         // The host writes the drawn label strings after each edit.
         changed.format_labels();
-        let frame = r.prepare(&changed, (480, 320), 1.0).unwrap();
+        let frame = r.radial().prepare(&changed, (480, 320), 1.0).unwrap();
         assert!(!Arc::ptr_eq(&original, &frame), "stale {name} snapshot");
         let after = r
+            .radial()
             .export_rgba(&changed, (480, 320), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap()
             .rgba;
         assert!(before != after, "{name} did not update visible pixels");
         drop(frame);
-        drain(&r);
+        drain(&mut r);
     }
-    let resized = r.prepare(&c, (500, 320), 1.0).unwrap();
+    let resized = r.radial().prepare(&c, (500, 320), 1.0).unwrap();
     assert_eq!(resized.size(), (500, 320));
-    let scaled = r.prepare(&c, (480, 320), 2.0).unwrap();
+    let scaled = r.radial().prepare(&c, (480, 320), 2.0).unwrap();
     assert_eq!(scaled.size(), (960, 640));
     assert!(!Arc::ptr_eq(&original, &scaled));
 }
@@ -201,26 +208,32 @@ fn radial_snapshot_reuse_and_each_visible_edit_updates_pixels() {
 fn radial_budget_validation_and_retirement_are_transactional() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
+    // The renderer's own resources (its column pool), before any radial
+    // frame: what is left once every frame is released.
+    let empty = r.gpu_memory_usage().total_bytes();
     let c = chart();
-    let good = r.prepare(&c, (320, 320), 1.0).unwrap();
+    let good = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
     let before = r.gpu_memory_usage();
     let mut invalid = c.clone();
     invalid.slices[0].value = f64::NAN;
-    assert!(r.prepare(&invalid, (320, 320), 1.0).is_err());
+    assert!(r.radial().prepare(&invalid, (320, 320), 1.0).is_err());
     assert_eq!(r.gpu_memory_usage(), before);
     let _ = r.set_memory_budget(Some(before.total_bytes()));
     let mut edit = c.clone();
     edit.style.material = Material::Paper;
     assert!(matches!(
-        r.prepare(&edit, (320, 320), 1.0),
-        Err(RadialError::Budget { .. })
+        r.radial().prepare(&edit, (320, 320), 1.0),
+        Err(FiggyError::Radial(RadialError::Budget { .. }))
     ));
     assert_eq!(r.gpu_memory_usage(), before);
-    assert!(Arc::ptr_eq(&good, &r.prepare(&c, (320, 320), 1.0).unwrap()));
-    r.clear_cache();
+    assert!(Arc::ptr_eq(
+        &good,
+        &r.radial().prepare(&c, (320, 320), 1.0).unwrap()
+    ));
+    r.radial().clear_cache().unwrap();
     drop(good);
-    drain(&r);
-    assert_eq!(r.gpu_memory_usage().total_bytes(), 0);
+    drain(&mut r);
+    assert_eq!(r.gpu_memory_usage().total_bytes(), empty);
 }
 /// Every renderer built from one device bundle charges one ledger and spends
 /// one budget: two Cartesian renderers and a radial renderer report the same
@@ -234,8 +247,8 @@ fn renderers_on_one_device_bundle_share_the_ledger_and_the_budget() {
     let pool_bytes = 64 * 1024;
     let cartesian = renderer::Renderer::try_new(gpu.clone(), format, pool_bytes).unwrap();
     let alone = cartesian.gpu_memory_usage().total_bytes();
-    let mut radial = RadialRenderer::try_new(gpu.clone(), format).unwrap();
-    let _frame = radial.prepare(&chart(), (320, 320), 1.0).unwrap();
+    let mut radial = harness::RadialHost::with_format(gpu.clone(), format).unwrap();
+    let _frame = radial.radial().prepare(&chart(), (320, 320), 1.0).unwrap();
     let mut second = renderer::Renderer::try_new(gpu.clone(), format, pool_bytes).unwrap();
 
     let usage = cartesian.gpu_memory_usage();
@@ -276,8 +289,9 @@ fn radial_export_formats_preserve_straight_alpha_and_png_dimensions() {
         wgpu::TextureFormat::Bgra8Unorm,
         wgpu::TextureFormat::Bgra8UnormSrgb,
     ] {
-        let mut r = RadialRenderer::try_new(gpu(), format).unwrap();
+        let mut r = harness::RadialHost::with_format(gpu(), format).unwrap();
         let image = r
+            .radial()
             .export_rgba(&c, (320, 240), renderer::ExportOptions::document(1.5))
             .block_on()
             .unwrap();
@@ -297,7 +311,7 @@ fn radial_export_formats_preserve_straight_alpha_and_png_dimensions() {
         let info = decoder.next_frame(&mut decoded).unwrap();
         assert_eq!((info.width, info.height), (480, 360));
         assert_eq!(&decoded[..info.buffer_size()], &image.rgba);
-        drain(&r);
+        drain(&mut r);
     }
 }
 #[test]
@@ -335,6 +349,7 @@ fn radial_detail_and_all_materials_render_and_change() {
         c.style.tilt_degrees = 30.0;
         c.style.depth = 0.18;
         let img = r
+            .radial()
             .export_rgba(&c, (640, 400), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap();
@@ -351,16 +366,19 @@ fn radial_detail_and_all_materials_render_and_change() {
             "material {material:?} not applied"
         );
         images.push(img.rgba);
-        drain(&r);
+        drain(&mut r);
     }
     c.split.as_mut().unwrap().children[0].value = 100.0;
-    assert!(r.prepare(&c, (640, 400), 1.0).is_err());
+    assert!(r.radial().prepare(&c, (640, 400), 1.0).is_err());
 }
 
 #[test]
 fn radial_editing_options_invalidate_pixels_but_hover_reuses_labels() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
+    // The renderer's own resources (its column pool), which the bound
+    // below does not count.
+    let empty = r.gpu_memory_usage().total_bytes();
     let mut c = chart();
     c.kind = RadialKind::Donut { inner_radius: 0.5 };
     c.labels = RadialLabels::Outside;
@@ -371,11 +389,12 @@ fn radial_editing_options_invalidate_pixels_but_hover_reuses_labels() {
     c.style.gap_degrees = 2.0;
     c.format_labels();
     let baseline = r
+        .radial()
         .export_rgba(&c, (480, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap()
         .rgba;
-    drain(&r);
+    drain(&mut r);
     let edits: Vec<(&str, Box<dyn Fn(&mut RadialChart)>)> = vec![
         ("outer corner", Box::new(|c| c.style.outer_corner = 0.15)),
         ("inner corner", Box::new(|c| c.style.inner_corner = 0.15)),
@@ -435,14 +454,15 @@ fn radial_editing_options_invalidate_pixels_but_hover_reuses_labels() {
         let mut changed = c.clone();
         edit(&mut changed);
         changed.format_labels();
-        let frame = r.prepare(&changed, (480, 320), 1.0).unwrap();
-        let again = r.prepare(&changed, (480, 320), 1.0).unwrap();
+        let frame = r.radial().prepare(&changed, (480, 320), 1.0).unwrap();
+        let again = r.radial().prepare(&changed, (480, 320), 1.0).unwrap();
         assert!(
             Arc::ptr_eq(&frame, &again),
             "identical {name} did not reuse"
         );
         assert_ne!(
-            r.export_rgba(&changed, (480, 320), renderer::ExportOptions::document(1.0))
+            r.radial()
+                .export_rgba(&changed, (480, 320), renderer::ExportOptions::document(1.0))
                 .block_on()
                 .unwrap()
                 .rgba,
@@ -451,18 +471,18 @@ fn radial_editing_options_invalidate_pixels_but_hover_reuses_labels() {
         );
         drop(frame);
         drop(again);
-        drain(&r);
+        drain(&mut r);
     }
-    let rest = r.prepare(&c, (480, 320), 1.0).unwrap();
+    let rest = r.radial().prepare(&c, (480, 320), 1.0).unwrap();
     let mut maximum = 0;
     for step in 0..40 {
         c.interaction.hovered = Some(RadialTarget::main(0));
         c.interaction.hover_progress = (step % 10) as f32 / 9.0;
-        let frame = r.prepare(&c, (480, 320), 1.0).unwrap();
+        let frame = r.radial().prepare(&c, (480, 320), 1.0).unwrap();
         assert!(rest.shares_annotations_with(&frame), "hover rebuilt labels");
         drop(frame);
-        drain(&r);
-        maximum = maximum.max(r.gpu_memory_usage().total_bytes());
+        drain(&mut r);
+        maximum = maximum.max(r.gpu_memory_usage().total_bytes() - empty);
     }
     assert!(
         maximum < 480 * 320 * 4 + 16_384,
@@ -470,7 +490,8 @@ fn radial_editing_options_invalidate_pixels_but_hover_reuses_labels() {
     );
     c.interaction = RadialInteraction::default();
     assert_eq!(
-        r.export_rgba(&c, (480, 320), renderer::ExportOptions::document(1.0))
+        r.radial()
+            .export_rgba(&c, (480, 320), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap()
             .rgba,
@@ -492,8 +513,9 @@ fn radial_picking_matches_visible_rounded_lifted_surfaces() {
     c.style.gap_degrees = 5.0;
     c.style.hover_brightness = 0.0;
     c.interaction.selected = Some(RadialTarget::main(0));
-    let frame = r.prepare(&c, (320, 320), 1.0).unwrap();
+    let frame = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
     let img = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -527,8 +549,8 @@ fn radial_picking_matches_visible_rounded_lifted_surfaces() {
     c.slices
         .insert(0, RadialSlice::new("hidden", 0.0, Color::WHITE));
     c.interaction.selected = Some(RadialTarget::main(1));
-    drain(&r);
-    let shifted = r.prepare(&c, (320, 320), 1.0).unwrap();
+    drain(&mut r);
+    let shifted = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
     let mut found = false;
     for y in (20..300).step_by(10) {
         for x in (20..300).step_by(10) {
@@ -556,7 +578,7 @@ fn radial_pick_at_rest_finds_the_unlifted_footprint() {
     c.style.hover_lift = 0.25;
     c.interaction.hovered = Some(RadialTarget::main(0));
     c.interaction.hover_progress = 1.0;
-    let frame = r.prepare(&c, (320, 320), 1.0).unwrap();
+    let frame = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
     let (mut lifted_only, mut rest_only) = (0, 0);
     for y in (10..310).step_by(4) {
         for x in (10..310).step_by(4) {
@@ -620,7 +642,7 @@ fn radial_gpu_pick_agrees_with_the_cpu_twin() {
     let (mut compared, mut edges) = (0usize, 0usize);
     for c in &charts {
         for scale in [1.0, 2.0] {
-            let frame = r.prepare(c, (400, 300), scale).unwrap();
+            let frame = r.radial().prepare(c, (400, 300), scale).unwrap();
             for rest in [false, true] {
                 let twin = |p: [f32; 2]| frame.cpu_twin_pick(p, rest);
                 for y in (4..300).step_by(7) {
@@ -651,7 +673,7 @@ fn radial_gpu_pick_agrees_with_the_cpu_twin() {
                 }
             }
             drop(frame);
-            drain(&r);
+            drain(&mut r);
         }
     }
     assert!(
@@ -704,17 +726,19 @@ fn radial_step_selection_moves_the_highlight_to_each_slice() {
     for scale in [1.0f32, 2.0] {
         c.interaction = Default::default();
         let rest = r
+            .radial()
             .export_rgba(&c, size, renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
-        drain(&r);
+        drain(&mut r);
         // Step from no selection through every target and wrap to the first.
         for expected in targets.iter().chain(&targets[..1]) {
             c.step_selection(false);
             let target = c.interaction.selected.unwrap();
             assert_eq!(target, *expected, "step order at {scale}x");
-            let frame = r.prepare(&c, size, scale).unwrap();
+            let frame = r.radial().prepare(&c, size, scale).unwrap();
             let image = r
+                .radial()
                 .export_rgba(&c, size, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
@@ -767,7 +791,7 @@ fn radial_step_selection_moves_the_highlight_to_each_slice() {
                 "{target:?} at {scale}x: no GPU pick sampled"
             );
             drop(frame);
-            drain(&r);
+            drain(&mut r);
         }
     }
 }
@@ -780,17 +804,19 @@ fn radial_rounding_changes_geometry_and_outline_is_resolution_independent() {
     c.kind = RadialKind::Donut { inner_radius: 0.5 };
     c.style.gap_degrees = 4.0;
     let sharp = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     c.style.inner_corner = 0.15;
     c.style.outer_corner = 0.15;
     let rounded = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     let colored =
         |im: &renderer::RasterImage| im.rgba.chunks_exact(4).filter(|p| p[1] < 50).count();
     assert!(
@@ -804,18 +830,21 @@ fn radial_rounding_changes_geometry_and_outline_is_resolution_independent() {
         ..Default::default()
     };
     let one = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     let two = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(2.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     c.style.outline.rim = false;
     c.style.outline.separators = false;
     let plain2 = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(2.0))
         .block_on()
         .unwrap();
@@ -864,11 +893,12 @@ fn radial_secondary_controls_and_detail_edits_are_not_stale() {
     c.interaction.hover_progress = 0.5;
     c.format_labels();
     let before = r
+        .radial()
         .export_rgba(&c, (500, 360), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap()
         .rgba;
-    drain(&r);
+    drain(&mut r);
     let edits: Vec<(&str, Box<dyn Fn(&mut RadialChart)>)> = vec![
         ("decimals", Box::new(|c| c.label_decimals = 3)),
         (
@@ -913,32 +943,35 @@ fn radial_secondary_controls_and_detail_edits_are_not_stale() {
         edit(&mut changed);
         changed.format_labels();
         assert_ne!(
-            r.export_rgba(&changed, (500, 360), renderer::ExportOptions::document(1.0))
+            r.radial()
+                .export_rgba(&changed, (500, 360), renderer::ExportOptions::document(1.0))
                 .block_on()
                 .unwrap()
                 .rgba,
             before,
             "{name}"
         );
-        drain(&r);
+        drain(&mut r);
     }
     c.style.material = Material::Paper;
     c.style.texture_strength = 0.8;
     let paper = r
+        .radial()
         .export_rgba(&c, (500, 360), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap()
         .rgba;
-    drain(&r);
+    drain(&mut r);
     c.style.texture_angle_degrees = 90.0;
     assert_ne!(
-        r.export_rgba(&c, (500, 360), renderer::ExportOptions::document(1.0))
+        r.radial()
+            .export_rgba(&c, (500, 360), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap()
             .rgba,
         paper
     );
-    drain(&r);
+    drain(&mut r);
     c.interaction = RadialInteraction::default();
     c.labels = RadialLabels::None;
     c.split = Some(RadialSplit {
@@ -950,12 +983,14 @@ fn radial_secondary_controls_and_detail_edits_are_not_stale() {
         ],
     });
     let original = r
+        .radial()
         .export_rgba(&c, (640, 360), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     c.slice_mut(RadialTarget::detail(0)).unwrap().color = Color::from_rgb8(200, 40, 200);
     let edited = r
+        .radial()
         .export_rgba(&c, (640, 360), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -979,6 +1014,7 @@ fn radial_title_wider_than_the_canvas_is_clipped() {
     c.set_title_text("A title that is far wider than the canvas it is drawn on");
     c.font_size = 24.0;
     let frame = r
+        .radial()
         .prepare(&c, (320, 320), 1.0)
         .expect("a wide title is clipped");
     let id = frame
@@ -996,6 +1032,7 @@ fn radial_title_wider_than_the_canvas_is_clipped() {
     assert_eq!(frame.decoration_at(&c, [2.0, bounds.y + 4.0]), Some(id));
     assert_eq!(frame.decoration_at(&c, [-1.0, bounds.y + 4.0]), None);
     let image = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -1021,7 +1058,7 @@ fn radial_title_wider_than_the_canvas_is_clipped() {
         )),
         "the clipped title already fills the canvas width"
     );
-    assert!(r.prepare(&moved, (320, 320), 1.0).is_ok());
+    assert!(r.radial().prepare(&moved, (320, 320), 1.0).is_ok());
 }
 
 /// The renderer draws `RadialSlice::text` and formats nothing: a slice whose
@@ -1038,41 +1075,44 @@ fn radial_labels_draw_the_slice_text() {
     named.format_labels();
     assert_eq!(named.slices[0].text.as_deref(), Some("Zed"));
     let expected = r
+        .radial()
         .export_rgba(&named, (480, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap()
         .rgba;
-    drain(&r);
+    drain(&mut r);
     let mut custom = named.clone();
     custom.slices[0].label = "A".into();
     custom.label_format = RadialLabelFormat::NameValuePercent;
     // The name and format no longer produce "Zed"; the stored text does.
     assert_eq!(custom.slices[0].text.as_deref(), Some("Zed"));
     assert_eq!(
-        r.export_rgba(&custom, (480, 320), renderer::ExportOptions::document(1.0))
+        r.radial()
+            .export_rgba(&custom, (480, 320), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap()
             .rgba,
         expected
     );
-    drain(&r);
+    drain(&mut r);
     custom.slices[0].text = Some("Custom\ntwo lines".into());
     assert_ne!(
-        r.export_rgba(&custom, (480, 320), renderer::ExportOptions::document(1.0))
+        r.radial()
+            .export_rgba(&custom, (480, 320), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap()
             .rgba,
         expected
     );
-    drain(&r);
+    drain(&mut r);
     custom.slices[1].text = None;
-    let refused = r.prepare(&custom, (480, 320), 1.0).err();
+    let refused = r.radial().prepare(&custom, (480, 320), 1.0).err();
     assert!(
         refused.is_some_and(|e| e.to_string().contains("format_labels")),
         "a shown label without text must be refused"
     );
     custom.slices[1].labels = Some(RadialLabels::None);
-    assert!(r.prepare(&custom, (480, 320), 1.0).is_ok());
+    assert!(r.radial().prepare(&custom, (480, 320), 1.0).is_ok());
 }
 
 // Exhaustive destructuring makes future SSOT additions require an explicit review
@@ -1193,16 +1233,18 @@ fn radial_inside_labels_follow_lift_without_raster_reallocation() {
     c.style.hover_lift = 0.15;
     c.style.hover_brightness = 0.0;
     c.format_labels();
-    let rest = r.prepare(&c, (320, 320), 1.0).unwrap();
+    let rest = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
     let a = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     c.interaction.selected = Some(RadialTarget::main(0));
-    let lifted = r.prepare(&c, (320, 320), 1.0).unwrap();
+    let lifted = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
     assert!(rest.shares_annotations_with(&lifted));
     let b = r
+        .radial()
         .export_rgba(&c, (320, 320), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -1255,12 +1297,14 @@ fn radial_paper_wall_grain_varies_with_height_instead_of_extruding_stripes() {
     let plain = {
         let mut plain = c.clone();
         plain.style.texture_strength = 0.0;
-        r.export_rgba(&plain, (512, 512), renderer::ExportOptions::document(1.0))
+        r.radial()
+            .export_rgba(&plain, (512, 512), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap()
     };
-    drain(&r);
+    drain(&mut r);
     let grain = r
+        .radial()
         .export_rgba(&c, (512, 512), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -1344,12 +1388,14 @@ fn radial_raised_rims_include_visible_top_wall_creases() {
             ..Default::default()
         };
         let plain = r
+            .radial()
             .export_rgba(&c, (384, 320), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
-        drain(&r);
+        drain(&mut r);
         c.style.outline.rim = true;
         let outlined = r
+            .radial()
             .export_rgba(&c, (384, 320), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
@@ -1361,7 +1407,7 @@ fn radial_raised_rims_include_visible_top_wall_creases() {
             },
             &outlined,
         );
-        drain(&r);
+        drain(&mut r);
         // Derive the cylinder's extent from untextured pixels, independently of
         // the shader's outline implementation. Its silhouette is symmetric
         // about the projection of the solid's mid-height.
@@ -1419,23 +1465,25 @@ fn radial_raised_rims_include_visible_top_wall_creases() {
         c.style.outline.rim = false;
         c.style.outline.separators = true;
         assert_eq!(
-            r.export_rgba(&c, (384, 320), renderer::ExportOptions::document(scale))
+            r.radial()
+                .export_rgba(&c, (384, 320), renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap()
                 .rgba,
             plain.rgba
         );
-        drain(&r);
+        drain(&mut r);
         c.style.outline.rim = true;
         c.style.outline.width = 0.0;
         assert_eq!(
-            r.export_rgba(&c, (384, 320), renderer::ExportOptions::document(scale))
+            r.radial()
+                .export_rgba(&c, (384, 320), renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap()
                 .rgba,
             plain.rgba
         );
-        drain(&r);
+        drain(&mut r);
     }
 }
 
@@ -1463,12 +1511,14 @@ fn radial_wood_is_matte_irregular_surface_grain_not_bands_or_wall_stripes() {
         ..Default::default()
     };
     let plain = r
+        .radial()
         .export_rgba(&c, (512, 512), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
-    drain(&r);
+    drain(&mut r);
     c.style.texture_strength = 1.0;
     let grain = r
+        .radial()
         .export_rgba(&c, (512, 512), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
@@ -1506,7 +1556,7 @@ fn radial_wood_is_matte_irregular_surface_grain_not_bands_or_wall_stripes() {
         (0.5..12.0).contains(&rms),
         "surface grain absent or dominated by bands: rms={rms}"
     );
-    drain(&r);
+    drain(&mut r);
 }
 
 #[path = "support/radial_export.rs"]
@@ -1536,14 +1586,15 @@ fn a_split_past_the_slices_is_refused_by_prepare_and_every_export() {
         c.format_labels();
         for scale in [1.0, 2.0] {
             let context = format!("split.slice_index {slice_index} at {scale}x");
-            let invalid = |e: &RadialError| matches!(e, RadialError::Invalid(_));
+            let invalid = |e: &FiggyError| matches!(e, FiggyError::Radial(RadialError::Invalid(_)));
             assert!(
-                invalid(&r.prepare(&c, size, scale).err().unwrap()),
+                invalid(&r.radial().prepare(&c, size, scale).err().unwrap()),
                 "{context}"
             );
             assert!(
                 invalid(
-                    &r.export_rgba(&c, size, renderer::ExportOptions::document(scale))
+                    &r.radial()
+                        .export_rgba(&c, size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .err()
                         .unwrap()
@@ -1552,7 +1603,8 @@ fn a_split_past_the_slices_is_refused_by_prepare_and_every_export() {
             );
             assert!(
                 invalid(
-                    &r.export_svg(&c, size, renderer::ExportOptions::document(scale))
+                    &r.radial()
+                        .export_svg(&c, size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap_err()
                 ),
@@ -1560,7 +1612,8 @@ fn a_split_past_the_slices_is_refused_by_prepare_and_every_export() {
             );
             assert!(
                 invalid(
-                    &r.export_pdf(&c, size, renderer::ExportOptions::document(scale))
+                    &r.radial()
+                        .export_pdf(&c, size, renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap_err()
                 ),
@@ -1568,8 +1621,8 @@ fn a_split_past_the_slices_is_refused_by_prepare_and_every_export() {
             );
         }
     }
-    r.prepare(&chart(), size, 1.0).unwrap();
-    drain(&r);
+    r.radial().prepare(&chart(), size, 1.0).unwrap();
+    drain(&mut r);
 }
 
 /// The Flat fast path (#41): a level, unlit Flat chart shades a pixel once,
@@ -1650,8 +1703,9 @@ fn a_flat_chart_draws_the_same_pixels_as_its_sampled_path() {
         sampled.style.outline.separators = true;
         sampled.style.outline.color = Color::new(0.0, 0.0, 0.0, 0.0);
         for (size, scale) in [((480, 300), 1.0), ((333, 257), 2.0)] {
-            let export = |r: &mut RadialRenderer, c: &RadialChart| {
-                r.export_rgba(c, size, renderer::ExportOptions::document(scale))
+            let export = |r: &mut harness::RadialHost, c: &RadialChart| {
+                r.radial()
+                    .export_rgba(c, size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba
@@ -1672,7 +1726,7 @@ fn a_flat_chart_draws_the_same_pixels_as_its_sampled_path() {
                 differing, 0,
                 "case {index} at {scale}x: {differing} pixels differ"
             );
-            drain(&r);
+            drain(&mut r);
         }
     }
 }
@@ -1696,8 +1750,9 @@ fn an_export_background_override_leaves_the_chart_and_its_frame_unchanged() {
     };
     for scale in [1.0, 2.0] {
         let options = renderer::ExportOptions::document(scale);
-        let screen = r.prepare(&c, size, scale).unwrap();
+        let screen = r.radial().prepare(&c, size, scale).unwrap();
         let document = r
+            .radial()
             .export_rgba_with_background_blocking(
                 &c,
                 size,
@@ -1707,11 +1762,15 @@ fn an_export_background_override_leaves_the_chart_and_its_frame_unchanged() {
             .unwrap();
         assert_eq!(
             document.rgba,
-            r.export_rgba_blocking(&c, size, options).unwrap().rgba,
+            r.radial()
+                .export_rgba_blocking(&c, size, options)
+                .unwrap()
+                .rgba,
             "Document is the plain export"
         );
         assert_eq!(corner(&document), [102, 153, 204, 255]);
         let transparent = r
+            .radial()
             .export_rgba_with_background_blocking(
                 &c,
                 size,
@@ -1730,6 +1789,7 @@ fn an_export_background_override_leaves_the_chart_and_its_frame_unchanged() {
             "the slices draw as before at {scale}x"
         );
         let green = r
+            .radial()
             .export_rgba_with_background_blocking(
                 &c,
                 size,
@@ -1741,6 +1801,7 @@ fn an_export_background_override_leaves_the_chart_and_its_frame_unchanged() {
         assert_eq!(centre(&green), centre(&document));
         // The PNG form encodes the same override.
         let png = r
+            .radial()
             .export_png_with_background(&c, size, options, RadialExportBackground::Transparent)
             .block_on()
             .unwrap();
@@ -1753,21 +1814,24 @@ fn an_export_background_override_leaves_the_chart_and_its_frame_unchanged() {
         // The chart, the frame on screen and a document export afterwards
         // are unchanged.
         assert_eq!(c, before);
-        assert!(Arc::ptr_eq(&screen, &r.prepare(&c, size, scale).unwrap()));
-        let after = r.export_rgba_blocking(&c, size, options).unwrap();
+        assert!(Arc::ptr_eq(
+            &screen,
+            &r.radial().prepare(&c, size, scale).unwrap()
+        ));
+        let after = r.radial().export_rgba_blocking(&c, size, options).unwrap();
         assert_eq!(after.rgba, document.rgba, "the screen's image at {scale}x");
-        drain(&r);
+        drain(&mut r);
     }
     // A colour outside 0..=1 is refused before anything is drawn.
     for bad in [f32::NAN, -0.1, 1.5] {
-        let result = r.export_rgba_with_background_blocking(
+        let result = r.radial().export_rgba_with_background_blocking(
             &c,
             size,
             renderer::ExportOptions::document(1.0),
             RadialExportBackground::Color(Color::new(bad, 0.0, 0.0, 1.0)),
         );
         assert!(
-            matches!(result, Err(RadialError::Invalid(_))),
+            matches!(result, Err(FiggyError::Radial(RadialError::Invalid(_)))),
             "{bad}: {:?}",
             result.err()
         );
@@ -1795,13 +1859,14 @@ fn a_radial_renderer_on_a_cartesian_renderers_device_shares_it() {
     for round in 0..3 {
         let shared = cartesian.renderer_device();
         assert!(shared.device() == cartesian.device(), "one device");
-        let mut radial = RadialRenderer::try_new(shared, format).unwrap();
+        let mut radial = harness::RadialHost::with_format(shared, format).unwrap();
         let image = radial
+            .radial()
             .export_rgba(&chart(), (320, 320), renderer::ExportOptions::document(1.0))
             .block_on()
             .unwrap();
         assert_eq!((image.width, image.height), (320, 320));
-        let frame = radial.prepare(&chart(), (320, 320), 1.0).unwrap();
+        let frame = radial.radial().prepare(&chart(), (320, 320), 1.0).unwrap();
         assert_eq!(radial.gpu_memory_usage(), cartesian.gpu_memory_usage());
         assert!(
             cartesian.gpu_memory_usage().total_bytes() > alone,
@@ -1812,13 +1877,13 @@ fn a_radial_renderer_on_a_cartesian_renderers_device_shares_it() {
         assert_eq!(cartesian.memory_budget(), Some(ceiling));
         assert!(
             matches!(
-                radial.prepare(&chart(), (640, 640), 1.0),
-                Err(RadialError::Budget { .. })
+                radial.radial().prepare(&chart(), (640, 640), 1.0),
+                Err(FiggyError::Radial(RadialError::Budget { .. }))
             ),
             "the shared budget refuses the radial frame"
         );
         assert_eq!(radial.set_memory_budget(None), None);
-        radial.end_frame();
+        radial.end_gpu_frame();
         drop(frame);
         drop(radial);
         // Disposing the radial child leaves the parent's device working.
@@ -1827,26 +1892,27 @@ fn a_radial_renderer_on_a_cartesian_renderers_device_shares_it() {
     }
     // A lost device is reported by both: the loss the Cartesian
     // renderer's wait observes is the radial renderer's too.
-    let mut radial = RadialRenderer::try_new(cartesian.renderer_device(), format).unwrap();
+    let mut radial = harness::RadialHost::with_format(cartesian.renderer_device(), format).unwrap();
     device.destroy();
     assert!(matches!(
         cartesian.wait_idle(),
         Err(renderer::FiggyError::DeviceLost { .. })
     ));
     let result = radial
+        .radial()
         .export_rgba(&chart(), (320, 320), renderer::ExportOptions::document(1.0))
         .block_on();
     assert!(
-        matches!(&result, Err(RadialError::Gpu(message)) if message.contains("device lost")),
+        matches!(&result, Err(FiggyError::DeviceLost { .. })),
         "a radial export on a lost device returned {:?}",
         result.err()
     );
 }
 
 /// The reproduction of #469 item 4: the SVG and PDF exports on a lost
-/// device return `RadialError::Gpu`, as `prepare` and the PNG export do,
-/// instead of panicking inside wgpu's `create_buffer_init`. Building a
-/// radial renderer on a lost device is refused the same way.
+/// device return `FiggyError::DeviceLost`, as `prepare` and the PNG export
+/// do, instead of panicking inside wgpu's `create_buffer_init`. Registering
+/// a radial chart on a lost device is refused the same way.
 #[test]
 fn a_radial_vector_export_on_a_lost_device_is_an_error_not_a_panic() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1854,7 +1920,7 @@ fn a_radial_vector_export_on_a_lost_device_is_an_error_not_a_panic() {
     for pdf in [false, true] {
         let gpu = harness::fresh_gpu();
         let device = gpu.device().clone();
-        let mut r = RadialRenderer::try_new(gpu.clone(), format).unwrap();
+        let mut r = harness::RadialHost::with_format(gpu.clone(), format).unwrap();
         let mut c = chart();
         c.labels = RadialLabels::Outside;
         c.set_title_text("Title");
@@ -1866,21 +1932,27 @@ fn a_radial_vector_export_on_a_lost_device_is_an_error_not_a_panic() {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let options = renderer::ExportOptions::document(1.0);
             if pdf {
-                r.export_pdf_blocking(&c, (320, 320), options).map(|_| ())
+                r.radial()
+                    .export_pdf_blocking(&c, (320, 320), options)
+                    .map(|_| ())
             } else {
-                r.export_svg_blocking(&c, (320, 320), options).map(|_| ())
+                r.radial()
+                    .export_svg_blocking(&c, (320, 320), options)
+                    .map(|_| ())
             }
         }));
         assert!(
-            matches!(&result, Ok(Err(RadialError::Gpu(message))) if message.contains("device lost")),
+            matches!(&result, Ok(Err(FiggyError::DeviceLost { .. }))),
             "pdf={pdf}: the vector export on a lost device returned {:?}",
             result.as_ref().map(|r| r.as_ref().err())
         );
-        let built = RadialRenderer::try_new(gpu, format);
+        // A radial chart registered on the lost device is refused too.
+        let registered = r.register_radial_chart();
         assert!(
-            matches!(&built, Err(RadialError::Gpu(message)) if message.contains("device lost")),
-            "a radial renderer on a lost device was built"
+            matches!(&registered, Err(FiggyError::DeviceLost { .. })),
+            "a radial chart was registered on a lost device"
         );
+        drop(gpu);
     }
 }
 
@@ -1896,12 +1968,13 @@ fn a_radial_raster_export_at_another_scale_keeps_the_screen_frame_cached() {
     c.labels = RadialLabels::Outside;
     c.set_title_text("Title");
     c.format_labels();
-    let screen = r.prepare(&c, (320, 320), 1.0).unwrap();
-    let annotations = r.prepare_annotations(&c, (320, 320), 1.0).unwrap();
+    let screen = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
+    let annotations = r.radial().prepare_annotations(&c, (320, 320), 1.0).unwrap();
     let mut exported = Vec::new();
     for (size, scale) in [((320, 320), 2.0f32), ((480, 400), 1.0)] {
         let options = renderer::ExportOptions::document(scale);
         let transparent = r
+            .radial()
             .export_rgba_with_background_blocking(
                 &c,
                 size,
@@ -1909,23 +1982,161 @@ fn a_radial_raster_export_at_another_scale_keeps_the_screen_frame_cached() {
                 RadialExportBackground::Transparent,
             )
             .unwrap();
-        let image = r.export_rgba(&c, size, options).block_on().unwrap();
+        let image = r
+            .radial()
+            .export_rgba(&c, size, options)
+            .block_on()
+            .unwrap();
         assert_ne!(transparent.rgba, image.rgba);
-        let again = r.prepare(&c, (320, 320), 1.0).unwrap();
+        let again = r.radial().prepare(&c, (320, 320), 1.0).unwrap();
         assert!(Arc::ptr_eq(&screen, &again), "{size:?} at {scale}x");
         assert!(
             screen.shares_annotations_with(&again),
             "{size:?} at {scale}x"
         );
-        let layer = r.prepare_annotations(&c, (320, 320), 1.0).unwrap();
+        let layer = r.radial().prepare_annotations(&c, (320, 320), 1.0).unwrap();
         assert!(Arc::ptr_eq(&annotations, &layer), "{size:?} at {scale}x");
         exported.push((size, options, image));
     }
     // The uncached frame draws what the cached one at that scale draws.
     for (size, options, image) in exported {
-        r.prepare(&c, size, options.scale).unwrap();
-        let cached = r.export_rgba_blocking(&c, size, options).unwrap();
+        r.radial().prepare(&c, size, options.scale).unwrap();
+        let cached = r.radial().export_rgba_blocking(&c, size, options).unwrap();
         assert_eq!(cached.rgba, image.rgba, "{size:?} at {}x", options.scale);
     }
-    drain(&r);
+    drain(&mut r);
+}
+
+/// #512: the radial chart is a chart kind of `Renderer`. Several radial
+/// charts on one renderer keep their own caches: each one's frame is reused
+/// across the other's prepares and exports. A Cartesian chart drawn by the
+/// same renderer between them leaves both caches as they are. A removed
+/// chart's id is refused. Changing the renderer's target format rebuilds
+/// the radial pipelines and the charts' caches for the new format, and the
+/// chart draws the same image there.
+#[test]
+fn radial_charts_on_one_renderer_keep_their_own_caches() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = renderer();
+    let first = r.id;
+    let second = r.register_radial_chart().unwrap();
+    assert_ne!(first, second);
+    let pie = chart();
+    let mut donut = chart();
+    donut.kind = RadialKind::Donut { inner_radius: 0.5 };
+    let a = r
+        .radial_chart(first)
+        .unwrap()
+        .prepare(&pie, (320, 320), 1.0)
+        .unwrap();
+    let b = r
+        .radial_chart(second)
+        .unwrap()
+        .prepare(&donut, (320, 320), 1.0)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&a, &b));
+    let exported = r
+        .radial_chart(second)
+        .unwrap()
+        .export_png_blocking(&donut, (320, 320), renderer::ExportOptions::document(2.0))
+        .unwrap();
+    assert!(exported.starts_with(b"\x89PNG"));
+    assert!(Arc::ptr_eq(
+        &a,
+        &r.radial_chart(first)
+            .unwrap()
+            .prepare(&pie, (320, 320), 1.0)
+            .unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &b,
+        &r.radial_chart(second)
+            .unwrap()
+            .prepare(&donut, (320, 320), 1.0)
+            .unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &a,
+        &r.radial_chart_ref(first).unwrap().cached_frame().unwrap()
+    ));
+
+    // A Cartesian chart on the same renderer, drawn between the radial
+    // prepares.
+    harness::upload(&mut r, "x", vec![0.0, 1.0, 2.0]);
+    harness::upload(&mut r, "y", vec![1.0, 0.0, 1.0]);
+    let series = harness::markers("m", "x", "y", harness::RED);
+    let mut config = renderer::default::default_config();
+    config.legend.visible = false;
+    let image = r
+        .export_png_blocking(
+            renderer::ExportSource::Chart {
+                chart: &renderer::Chart::new(config),
+                series: &[series],
+            },
+            renderer::ExportOptions::document(1.0),
+        )
+        .unwrap();
+    assert!(image.starts_with(b"\x89PNG"));
+    assert!(Arc::ptr_eq(
+        &a,
+        &r.radial_chart(first)
+            .unwrap()
+            .prepare(&pie, (320, 320), 1.0)
+            .unwrap()
+    ));
+
+    // A removed chart's id is refused; the other chart keeps drawing.
+    r.radial_chart(second).unwrap().remove().unwrap();
+    assert!(matches!(
+        r.radial_chart(second),
+        Err(FiggyError::UnknownChart { .. })
+    ));
+    assert!(r.radial_chart_ref(second).is_err());
+    assert_eq!(r.radial_chart_ids().collect::<Vec<_>>(), vec![first]);
+
+    // Another target format: the radial pipelines and the caches follow it.
+    let rgba = r
+        .radial_chart(first)
+        .unwrap()
+        .export_rgba_blocking(&pie, (320, 320), renderer::ExportOptions::document(1.0))
+        .unwrap();
+    assert!(
+        r.ensure_target_format(wgpu::TextureFormat::Bgra8Unorm)
+            .unwrap()
+    );
+    let rebuilt = r
+        .radial_chart(first)
+        .unwrap()
+        .prepare(&pie, (320, 320), 1.0)
+        .unwrap();
+    assert!(
+        !Arc::ptr_eq(&a, &rebuilt),
+        "the cache was built for the old format"
+    );
+    let bgra = r
+        .radial_chart(first)
+        .unwrap()
+        .export_rgba_blocking(&pie, (320, 320), renderer::ExportOptions::document(1.0))
+        .unwrap();
+    assert_eq!(
+        rgba.rgba, bgra.rgba,
+        "the export reads back the same pixels"
+    );
+    drain(&mut r);
+}
+
+/// #512: a radial chart on a target format it cannot draw into is refused
+/// at registration, with the rule, and the renderer stays usable.
+#[test]
+fn a_radial_chart_on_an_unsupported_target_format_is_refused() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r =
+        renderer::Renderer::try_new(gpu(), wgpu::TextureFormat::Rgba16Float, 64 * 1024).unwrap();
+    assert!(matches!(
+        r.register_radial_chart(),
+        Err(FiggyError::Radial(RadialError::Invalid(
+            renderer::RuleKind::RadialTargetFormat
+        )))
+    ));
+    assert_eq!(r.radial_chart_ids().count(), 0);
 }

@@ -14,7 +14,7 @@
 mod chart;
 mod defaults;
 mod headless;
-mod save;
+pub(crate) mod save;
 
 pub use chart::check_theme_draw_style;
 pub use headless::HeadlessOptions;

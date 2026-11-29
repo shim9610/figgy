@@ -1,20 +1,23 @@
 # Radial charts / 원형 차트
 
 `RadialChart` is a pie or donut chart for a small number of categories and
-their shares of a whole. `RadialRenderer` can use the same wgpu device and
-queue as the Cartesian `Renderer`. A radial chart uses no columns: it has no
+their shares of a whole. It is a chart kind of the `Renderer` that draws
+Cartesian charts: register one with `Renderer::register_radial_chart()` and
+reach it through its `RadialChartId` with `renderer.radial_chart(id)` (#512).
+A radial chart uses no columns: it has no
 `ColumnSource` and no streaming, and a slice's value is a property of the
 slice written in the model, like its name, color and explode distance. It
 uses no axes and no auto-fit either. Pass a model that holds all category
 values and styles, and the renderer builds an immutable frame. In the
 browser, `FiggyBoundedChart` in `crates/web`, the browser product, draws
-radial charts with this renderer and exposes hit maps, selection, dragging
+radial charts through a `Renderer` and exposes hit maps, selection, dragging
 and PNG output
 ([WASM guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host)).
 
-The radial chart API is in `figgy-renderer` on crates.io from 0.16.1. The
-async constructor was available as `RadialRenderer::new_async` from 0.17.0
-and was renamed `RadialRenderer::try_new_async` in 0.19.0. The
+The radial chart API is in `figgy-renderer` on crates.io from 0.16.1. Up to
+0.18 it was drawn by a separate `RadialRenderer`; from 0.19.0 the radial
+chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0-beta.4
+section maps each `RadialRenderer` call to its new form. The
 [annotation layer](#annotation-layer) and the chart's `chart_title` and
 `active_layer` fields are available from 0.18.0.
 
@@ -35,12 +38,15 @@ call is needed.
 | `RadialChart::regenerate_labels()` | Rewrites only the generated labels (`text_generated`) and the missing ones, and keeps labels the host wrote (#313) |
 | `RadialTarget`, `RadialInteraction` | Slice identity, and hover and selection state |
 | `RadialChart::validate()` | Checks values and options. `prepare` checks the actual label layout in addition |
-| `RadialRenderer::prepare()` | Reads the model and returns an immutable `Arc<RadialFrame>` |
+| `Renderer::register_radial_chart()` | Registers a radial chart and returns its `RadialChartId`; the first one creates the radial pipelines |
+| `Renderer::radial_chart(id)` | The chart's handle (`RadialChartMut`) for the calls below; each takes the chart, which the host keeps |
+| `RadialChartMut::prepare()` | Reads the model and returns an immutable `Arc<RadialFrame>` |
 | `RadialFrame::draw()` | Draws into a render pass the host opened |
 | `RadialFrame::pick()` | A request to pick, on the GPU, the slice visible in that frame. `RadialPickTicket::resolve()` returns the result |
 | `export_rgba()` / `export_png()` / `export_svg()` / `export_pdf()` | Draws the current model and returns it. `ExportOptions` sets the scale and background |
 | `export_rgba_with_background()` / `export_png_with_background()` | Exports over transparency or another color instead of the document background (`RadialExportBackground`, #313) |
-| `clear_cache()` / `end_frame()` | Releases references to internal caches / schedules reclaiming resources whose submissions have finished |
+| `clear_cache()` / `remove()` | Releases the chart's cached frame and labels / unregisters the chart |
+| `Renderer::begin_frame()` / `end_gpu_frame()` | The renderer's frame boundary: retires resources whose submissions have finished |
 
 `RadialChart::default()` is an empty pie chart, so add slices with positive
 values before drawing.
@@ -50,16 +56,19 @@ values before drawing.
 ```rust,no_run
 use renderer::{
     Color, Material, RadialChart, RadialKind, RadialLabels,
-    RadialRenderer, RadialSlice, RendererDevice, encode_png,
+    RadialSlice, Renderer, RendererDevice, encode_png,
 };
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let instance = renderer::gpu::create_instance();
 # let adapter = renderer::gpu::request_adapter_blocking(&instance)?;
 # let (device, queue) = renderer::gpu::request_device_blocking(&adapter)?;
-let mut renderer = RadialRenderer::try_new(
+// The column pool is for Cartesian data; a radial chart uses none.
+let mut renderer = Renderer::try_new(
     RendererDevice::new(device, queue)?,
     wgpu::TextureFormat::Rgba8Unorm,
+    64 * 1024,
 )?;
+let donut = renderer.register_radial_chart()?;
 let mut chart = RadialChart {
     slices: vec![
         RadialSlice::new("A", 30.0, Color::from_rgb8(28, 179, 155)),
@@ -77,17 +86,21 @@ chart.format_labels();
 
 // The logical size is 1000×600; the actual output is 2000×1200.
 // Text and shapes are drawn again at this resolution.
-let image = renderer.export_rgba_blocking(&chart, (1000, 600), renderer::ExportOptions::document(2.0))?;
+let image = renderer
+    .radial_chart(donut)?
+    .export_rgba_blocking(&chart, (1000, 600), renderer::ExportOptions::document(2.0))?;
 std::fs::write("donut.png", encode_png(&image)?)?;
-renderer.end_frame();
 # Ok(())
 # }
 ```
 
 To draw on screen, get an `Arc<RadialFrame>` from
-`prepare(&chart, logical_size, scale)` and call `frame.draw(&mut pass)` inside
-the host's render pass. The target must have the RGBA8/BGRA8 format given to
-the constructor, the size `frame.size()` and sample count 1. The renderer
+`renderer.radial_chart(id)?.prepare(&chart, logical_size, scale)` and call
+`frame.draw(&mut pass)` inside the host's render pass. The target must have
+the renderer's format (RGBA8/BGRA8, linear or sRGB; another format is
+refused with `RuleKind::RadialTargetFormat` at registration), the size
+`frame.size()` and sample count 1. Several radial charts on one renderer
+each keep their own cached frame and labels. The renderer
 does its own edge antialiasing: each physical pixel takes a 2×2 grid of
 samples, and each finds the slice it hits, or the background, and that
 slice's outline at its own position. The lit material of each surface the
@@ -108,8 +121,10 @@ texture size limit. `draw` sets the viewport and scissor to the whole target.
 To place the chart in part of a UI, draw it into a separate texture of this
 size and let the host lay it out.
 
-On WASM, create the renderer with `RadialRenderer::try_new_async(gpu, format).await`,
-which waits for the browser's pipeline compilation. Then use the same
+On WASM, create the renderer with `Renderer::try_new_async(gpu, format, pool).await`
+and register the chart with `renderer.register_radial_chart_async().await`,
+which compiles the radial pipelines through the browser's asynchronous
+compiler. Then use the same
 `prepare`/`draw`, and for output use `export_rgba(...).await` or
 `export_png(...).await`. On native targets you can await the async functions
 directly (with a device bundle made by `RendererDevice::new` they complete
@@ -489,11 +504,14 @@ selection `interaction.selected`. Updating only the UI's selection list does
 not change the renderer's slice selection state.
 
 ```rust,no_run
-# async fn export_selected(renderer: &mut renderer::RadialRenderer, chart: &renderer::RadialChart)
+# async fn export_selected(renderer: &mut renderer::Renderer, id: renderer::RadialChartId, chart: &renderer::RadialChart)
 # -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 // Take a snapshot that includes the current selection and hover progress.
 let snapshot = chart.clone();
-let image = renderer.export_rgba(&snapshot, (1000, 600), renderer::ExportOptions::document(2.0)).await?;
+let image = renderer
+    .radial_chart(id)?
+    .export_rgba(&snapshot, (1000, 600), renderer::ExportOptions::document(2.0))
+    .await?;
 let png = renderer::encode_png(&image)?;
 # Ok(png)
 # }
@@ -523,7 +541,7 @@ leaves the frame used on screen and the renderer caches as they are. The
 frame's slice table and label texture are used as they are, and a separate
 112-byte uniform with only the background changed is made for the duration
 of the export. A color with a component outside 0 to 1 is rejected with
-`RadialError::Invalid`.
+`FiggyError::Radial(RadialError::Invalid(_))`.
 
 `export_svg(&chart, size, options)` and `export_pdf` (native synchronous
 versions `export_svg_blocking` / `export_pdf_blocking`) export the same
@@ -556,18 +574,19 @@ with the frame currently displayed, change the model's interaction state, and
 then prepare a new frame.
 
 ```rust,no_run
-use renderer::{RadialChart, RadialError, RadialFrame, RadialRenderer};
+use renderer::{FiggyError, RadialChart, RadialChartId, RadialFrame, Renderer};
 use std::sync::Arc;
 
 async fn update_hover(
-    renderer: &mut RadialRenderer,
+    renderer: &mut Renderer,
+    id: RadialChartId,
     chart: &mut RadialChart,
     displayed: &Arc<RadialFrame>,
     pointer: Option<[f32; 2]>, // logical coordinates inside the chart; None outside the area
     elapsed_seconds: f32,
     logical_size: (u32, u32),
     scale: f32,
-) -> Result<Arc<RadialFrame>, RadialError> {
+) -> Result<Arc<RadialFrame>, FiggyError> {
     let target = match pointer {
         Some(p) => match displayed.pick(p)?.resolve().await? {
             Some(hit) => Some(hit),
@@ -580,7 +599,7 @@ async fn update_hover(
         None => None,
     };
     chart.interaction.animate_hover(target, elapsed_seconds, 0.16);
-    renderer.prepare(chart, logical_size, scale)
+    renderer.radial_chart(id)?.prepare(chart, logical_size, scale)
 }
 ```
 
@@ -588,8 +607,10 @@ The host must request frames during an animation. Entering and leaving
 continue until they finish even when the pointer stops; the renderer runs no
 timer of its own. Set click selection with
 `chart.interaction.selected = displayed.pick(position)?.resolve().await?` and
-clear it with `None`. Submit the command buffer that drew the new frame,
-release the previous frame, and then call `end_frame()`. Size, DPR and
+clear it with `None`. Prepare inside a frame guard
+(`renderer.begin_frame()`), submit the command buffer that drew the new
+frame, and drop the guard; or, without a guard, the next `prepare` retires
+what the previous frame left, as for every chart of the renderer. Size, DPR and
 content changes use the same `prepare` path. Calling `clear_cache()` on
 simple UI edits is not needed, because it also discards reusable labels.
 
@@ -653,21 +674,19 @@ texture of the actual output size is created; with the same layout it is
 shared. Export adds the output target and an aligned readback buffer. Total
 usage and the budget are checked before each GPU allocation.
 `gpu_memory_usage()` counts both live resources and resources waiting for
-GPU completion. It shares the accounting with any `Renderer` made from the
-same `RendererDevice` bundle, so reading it from any renderer gives the total
-for the whole bundle. To draw radial charts on the device of an existing
-Cartesian `Renderer`, get its bundle with `renderer.renderer_device()` (#313)
-and pass it to `RadialRenderer::try_new`. The two renderers share the device,
-the queue, the device-loss record, the accounting and the budget. Releasing
-one renderer or the bundle does not destroy the device; it lives as long as
-an owner remains. If the device is lost, the next wait or export of both
-renderers returns a loss error. In the browser,
-`FiggyBoundedChart.createOn(parent, ...)` creates a radial chart on this
-bundle.
+GPU completion. It is the renderer's, and the bundle's (`RendererDevice`): the
+radial charts and the Cartesian charts of one renderer share one accounting
+and one budget (`memory_budget`, `set_memory_budget`). A page that draws a
+Cartesian chart and a pie chart on one device registers both on one
+`Renderer`. If the device is lost, the next radial call returns
+`FiggyError::DeviceLost`. In the browser,
+`FiggyBoundedChart.createOn(parent, ...)` creates a radial chart on the
+parent chart's device bundle.
 
 Each immutable frame can create a new small uniform and slice table, so
-release frames you are done with, submit or discard all related command
-buffers, and then call `end_frame()`. Hovering does not keep growing
+release frames you are done with and submit or discard all related command
+buffers before the renderer's next frame boundary (dropping a
+`FrameGuard`, `end_gpu_frame()`, or a `prepare` outside a frame). Hovering does not keep growing
 resources the size of the label resolution. Native hosts handle completion
 callbacks by polling the device; on the web the browser handles them.
 Release unneeded caches with `clear_cache()`. While an
@@ -709,7 +728,7 @@ edges and centres of the other decorations, within
 `snap` is a `layout::DragSnap` the host keeps from press to release
 (`DragSnap::new(display_scale)`; `set_enabled(false)` while a modifier is
 held, `release()` at the end). Pass `snap.guides()` to
-`renderer.prepare_with_guides(chart, size, scale, guides)` (and
+`renderer.radial_chart(id)?.prepare_with_guides(chart, size, scale, guides)` (and
 `prepare_annotations_with_guides` for the annotation layer) to draw the
 guides with the selection box. `prepare` and `prepare_annotations` draw no
 guides, and exports never draw them. In the browser, `FiggyBoundedChart`
@@ -728,7 +747,7 @@ and bands are skipped. Each skipped item is recorded in
 `BoundedAnnotationFrame::render_warnings()` as
 `RenderWarning::AnnotationSkipped { index, reason: AnnotationSkip::NoValueAxis }`.
 The `BoundedAnnotationFrame` returned by
-`renderer.prepare_annotations(chart, size, scale)` is drawn with
+`renderer.radial_chart(id)?.prepare_annotations(chart, size, scale)` is drawn with
 `draw_overlay` after `frame.draw`, and its hit map comes from
 `annotations()`. Bands are skipped, so there is no layer drawn below the
 slices. Editing annotations and selecting with
@@ -741,15 +760,17 @@ skipped, without changing the document or the selection
 
 ## 한국어 사용법
 
-`RadialChart`는 소수의 범주와 구성 비율을 보여 주는 파이·도넛 차트다. `RadialRenderer`는
-직교 좌표 `Renderer`와 같은 wgpu 장치·큐를 사용할 수 있다. 원형 차트는 컬럼을 쓰지 않는다.
+`RadialChart`는 소수의 범주와 구성 비율을 보여 주는 파이·도넛 차트다. 직교 좌표 차트를 그리는
+`Renderer`의 차트 종류 가운데 하나로, `Renderer::register_radial_chart()`로 등록하고
+`RadialChartId`를 받아 `renderer.radial_chart(id)`로 다룬다(#512). 원형 차트는 컬럼을 쓰지 않는다.
 `ColumnSource`와 스트리밍이 없고, 조각의 값은 이름·색·분리 거리처럼 모델에 적는 조각의 속성이다.
 축과 자동 맞춤도 사용하지 않는다. 범주 값과 스타일을 모두 담은 모델을 넘기면 불변 프레임을 만든다.
-브라우저에서는 브라우저용 제품인 `crates/web`의 `FiggyBoundedChart`가 이 렌더러로 원형 차트를 그리고
+브라우저에서는 브라우저용 제품인 `crates/web`의 `FiggyBoundedChart`가 `Renderer`로 원형 차트를 그리고
 히트맵·선택·드래그·PNG 출력을 노출한다([WASM 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host)).
 
-원형 차트 API는 crates.io의 `figgy-renderer` 0.16.1부터 들어 있다. 비동기 생성자는 0.17.0부터
-`RadialRenderer::new_async`로 쓸 수 있었고, 0.19.0에서 이름이 `RadialRenderer::try_new_async`로 바뀌었다.
+원형 차트 API는 crates.io의 `figgy-renderer` 0.16.1부터 들어 있다. 0.18까지는 별도의
+`RadialRenderer`가 그렸고, 0.19.0부터는 `Renderer`에 원형 차트를 등록한다. CHANGELOG의
+0.19.0-beta.4 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
 [주석 층](#주석-층)과 차트의 `chart_title`·`active_layer` 필드는 0.18.0부터 쓸 수 있다.
 
 ### API 구성
@@ -767,12 +788,15 @@ skipped, without changing the document or the selection
 | `RadialChart::regenerate_labels()` | 자동으로 만든 라벨(`text_generated`)과 빠진 라벨만 다시 기록하고 호스트가 쓴 라벨은 둔다(#313) |
 | `RadialTarget`, `RadialInteraction` | 조각 식별과 호버·선택 상태 |
 | `RadialChart::validate()` | 값과 옵션 검사. 실제 라벨 배치는 `prepare`에서 추가 검사 |
-| `RadialRenderer::prepare()` | 모델을 읽고 불변 `Arc<RadialFrame>` 반환 |
+| `Renderer::register_radial_chart()` | 원형 차트를 등록하고 `RadialChartId`를 돌려준다. 첫 등록 때 원형 파이프라인을 만든다 |
+| `Renderer::radial_chart(id)` | 아래 호출에 쓰는 차트 핸들(`RadialChartMut`). 호출마다 호스트가 가진 차트를 넘긴다 |
+| `RadialChartMut::prepare()` | 모델을 읽고 불변 `Arc<RadialFrame>` 반환 |
 | `RadialFrame::draw()` | 호스트가 연 render pass에 그리기 |
 | `RadialFrame::pick()` | 해당 프레임에서 보이는 조각을 GPU에서 고르는 요청. `RadialPickTicket::resolve()`가 결과를 돌려준다 |
 | `export_rgba()` / `export_png()` / `export_svg()` / `export_pdf()` | 현재 모델을 그려 반환. 배율과 배경은 `ExportOptions`로 정한다 |
 | `export_rgba_with_background()` / `export_png_with_background()` | 문서 배경 대신 투명이나 다른 색 위에 내보낸다(`RadialExportBackground`, #313) |
-| `clear_cache()` / `end_frame()` | 내부 캐시 참조 해제 / 제출이 끝난 자원의 회수 예약 |
+| `clear_cache()` / `remove()` | 차트의 캐시된 프레임과 라벨 해제 / 차트 등록 해제 |
+| `Renderer::begin_frame()` / `end_gpu_frame()` | 렌더러의 프레임 경계. 제출이 끝난 자원을 회수한다 |
 
 `RadialChart::default()`는 빈 파이 차트이므로, 그리기 전에 양수 값을 가진 조각을 추가해야 한다.
 
@@ -781,16 +805,19 @@ skipped, without changing the document or the selection
 ```rust,no_run
 use renderer::{
     Color, Material, RadialChart, RadialKind, RadialLabels,
-    RadialRenderer, RadialSlice, RendererDevice, encode_png,
+    RadialSlice, Renderer, RendererDevice, encode_png,
 };
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let instance = renderer::gpu::create_instance();
 # let adapter = renderer::gpu::request_adapter_blocking(&instance)?;
 # let (device, queue) = renderer::gpu::request_device_blocking(&adapter)?;
-let mut renderer = RadialRenderer::try_new(
+// 컬럼 풀은 직교 좌표 데이터용이다. 원형 차트는 쓰지 않는다.
+let mut renderer = Renderer::try_new(
     RendererDevice::new(device, queue)?,
     wgpu::TextureFormat::Rgba8Unorm,
+    64 * 1024,
 )?;
+let donut = renderer.register_radial_chart()?;
 let mut chart = RadialChart {
     slices: vec![
         RadialSlice::new("A", 30.0, Color::from_rgb8(28, 179, 155)),
@@ -808,16 +835,19 @@ chart.format_labels();
 
 // 논리 크기는 1000×600, 실제 출력은 2000×1200이다.
 // 글자와 도형을 이 해상도로 다시 그린다.
-let image = renderer.export_rgba_blocking(&chart, (1000, 600), renderer::ExportOptions::document(2.0))?;
+let image = renderer
+    .radial_chart(donut)?
+    .export_rgba_blocking(&chart, (1000, 600), renderer::ExportOptions::document(2.0))?;
 std::fs::write("donut.png", encode_png(&image)?)?;
-renderer.end_frame();
 # Ok(())
 # }
 ```
 
-화면에 그릴 때는 `prepare(&chart, logical_size, scale)`로 `Arc<RadialFrame>`을 받은 뒤,
-호스트의 render pass 안에서 `frame.draw(&mut pass)`를 호출한다. 타깃은 생성자에 지정한
-RGBA8/BGRA8 포맷, `frame.size()` 크기, sample count 1이어야 한다. 가장자리 안티에일리어싱은
+화면에 그릴 때는 `renderer.radial_chart(id)?.prepare(&chart, logical_size, scale)`로
+`Arc<RadialFrame>`을 받은 뒤, 호스트의 render pass 안에서 `frame.draw(&mut pass)`를 호출한다.
+타깃은 렌더러의 포맷(RGBA8/BGRA8, 선형 또는 sRGB. 다른 포맷이면 등록할 때
+`RuleKind::RadialTargetFormat`으로 거절한다), `frame.size()` 크기, sample count 1이어야 한다.
+한 렌더러에 등록한 여러 원형 차트는 캐시된 프레임과 라벨을 각자 따로 둔다. 가장자리 안티에일리어싱은
 렌더러가 직접 처리한다. 실제 픽셀마다 2×2 표본을 두고, 각 표본은 자기 위치에서 맞는 조각(없으면 배경)과
 그 조각의 외곽선을 찾는다. 표본이 맞은 면(같은 조각, 같은 법선)마다 재질 조명은 픽셀당 한 번 계산하고
 그 면이 덮은 표본 수만큼 반영하며, 부드러운 그림자도 픽셀당 한 번 계산한다(#349). 모든 표본이 같은 색을 낼 픽셀(평평한 윗면 한 곳의 안쪽이나 배경)과, 조각이 평평한 윗면뿐인 차트(깊이가 없거나, 기울지 않고 베벨이 없는 차트)의 가장자리 픽셀은 광선 하나로 그린다. 표본들이 낼 색을 그대로 쓰거나, 조각 경계와 외곽선의 해석적 피복을 쓴다(#41, #454). 베벨, 꺾인 모서리, 기울어진 옆면은 표본을 그대로 쓴다. `scale`은 0.5 이상이며 타깃의 실제 크기도 함께 맞춘다. 상한은 없고, 실제 크기가 장치의 텍스처 크기 한도를 넘으면 오류를 돌려준다.
@@ -826,8 +856,9 @@ RGBA8/BGRA8 포맷, `frame.size()` 크기, sample count 1이어야 한다. 가�
 장치의 텍스처 크기 한도를 넘을 수 없다. `draw`는 viewport와 scissor를 타깃 전체로 설정한다.
 UI의 일부 영역에 넣으려면 이 크기의 별도 텍스처에 그린 뒤 호스트가 배치한다.
 
-WASM 생성에는 `RadialRenderer::try_new_async(gpu, format).await`를 사용해 브라우저
-파이프라인 컴파일을 기다린다. 이후 같은 `prepare`/`draw`를 쓰고, 출력에는
+WASM에서는 `Renderer::try_new_async(gpu, format, pool).await`로 렌더러를 만들고
+`renderer.register_radial_chart_async().await`로 차트를 등록한다. 등록할 때 원형 파이프라인을
+브라우저의 비동기 컴파일러로 만든다. 이후 같은 `prepare`/`draw`를 쓰고, 출력에는
 `export_rgba(...).await`나 `export_png(...).await`를 사용한다.
 네이티브에서는 비동기 함수를 그대로 기다려도 되고(`RendererDevice::new`로 만든 장치 묶음이면 호스트가 장치를 poll하지 않아도 완료된다), `export_rgba_blocking` 같은 `_blocking` 함수로 호출한 스레드에서 기다려도 된다.
 
@@ -1110,11 +1141,14 @@ GPU에서 고르는 요청을 제출하고 `RadialPickTicket`을 돌려준다. `
 라벨 선택인 `decorations.selected`는 조각 선택인 `interaction.selected`와 별개다. UI의 선택 목록만 갱신해도 렌더러의 조각 선택 상태가 자동으로 바뀌지는 않는다.
 
 ```rust,no_run
-# async fn export_selected(renderer: &mut renderer::RadialRenderer, chart: &renderer::RadialChart)
+# async fn export_selected(renderer: &mut renderer::Renderer, id: renderer::RadialChartId, chart: &renderer::RadialChart)
 # -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 // 현재 선택과 호버 진행도를 포함한 스냅샷을 잡는다.
 let snapshot = chart.clone();
-let image = renderer.export_rgba(&snapshot, (1000, 600), renderer::ExportOptions::document(2.0)).await?;
+let image = renderer
+    .radial_chart(id)?
+    .export_rgba(&snapshot, (1000, 600), renderer::ExportOptions::document(2.0))
+    .await?;
 let png = renderer::encode_png(&image)?;
 # Ok(png)
 # }
@@ -1137,7 +1171,7 @@ let png = renderer::encode_png(&image)?;
 문서 배경 자리에 `c`(각 성분 0~1)를 칠한다. 이 선택은 내보내기 하나에만 적용된다. 모델을 고치지 않고,
 화면에 쓰는 프레임과 렌더러 캐시도 그대로 둔다. 프레임의 조각 표와 라벨 텍스처는 그대로 쓰고,
 배경만 바꾼 112바이트 uniform을 내보내기 동안 따로 만든다. 성분이 0~1을 벗어난 색은
-`RadialError::Invalid`로 거부한다.
+`FiggyError::Radial(RadialError::Invalid(_))`로 거부한다.
 
 `export_svg(&chart, size, options)`와 `export_pdf`(네이티브 동기 버전 `export_svg_blocking` /
 `export_pdf_blocking`)는 같은 스냅샷을 SVG와 PDF 문서로 내보낸다.
@@ -1161,18 +1195,19 @@ UI가 이미 논리 좌표를 제공하면 DPR로 다시 나누지 않는다. �
 판정하고, 모델의 상호작용 상태를 바꾼 뒤 새 프레임을 준비한다.
 
 ```rust,no_run
-use renderer::{RadialChart, RadialError, RadialFrame, RadialRenderer};
+use renderer::{FiggyError, RadialChart, RadialChartId, RadialFrame, Renderer};
 use std::sync::Arc;
 
 async fn update_hover(
-    renderer: &mut RadialRenderer,
+    renderer: &mut Renderer,
+    id: RadialChartId,
     chart: &mut RadialChart,
     displayed: &Arc<RadialFrame>,
     pointer: Option<[f32; 2]>, // 차트 내부 논리 좌표. 영역 밖이면 None
     elapsed_seconds: f32,
     logical_size: (u32, u32),
     scale: f32,
-) -> Result<Arc<RadialFrame>, RadialError> {
+) -> Result<Arc<RadialFrame>, FiggyError> {
     let target = match pointer {
         Some(p) => match displayed.pick(p)?.resolve().await? {
             Some(hit) => Some(hit),
@@ -1185,7 +1220,7 @@ async fn update_hover(
         None => None,
     };
     chart.interaction.animate_hover(target, elapsed_seconds, 0.16);
-    renderer.prepare(chart, logical_size, scale)
+    renderer.radial_chart(id)?.prepare(chart, logical_size, scale)
 }
 ```
 
@@ -1193,7 +1228,9 @@ async fn update_hover(
 진행하며, 렌더러 자체는 타이머를 돌리지 않는다. 클릭 선택은
 `chart.interaction.selected = displayed.pick(position)?.resolve().await?`로 설정하고 `None`으로
 해제한다.
-새 프레임을 그린 command buffer를 제출하고 이전 프레임을 놓은 뒤 `end_frame()`을 호출한다.
+프레임 가드(`renderer.begin_frame()`) 안에서 준비하고, 새 프레임을 그린 command buffer를 제출한 뒤
+가드를 놓는다. 가드 없이 그리면 렌더러의 다른 차트와 마찬가지로 다음 `prepare`가 이전 프레임이
+남긴 자원을 회수한다.
 크기·DPR·내용 변경도 같은 `prepare` 경로를 사용하며, 단순 UI 편집 때 `clear_cache()`를
 호출하면 재사용 가능한 라벨까지 버리므로 필요하지 않다.
 
@@ -1241,15 +1278,15 @@ readback 버퍼를 만들고, 결과를 읽은 뒤 놓는다. 라벨 배치가 �
 텍스처를 만들고, 배치가 같으면 공유한다. 내보내기는 출력
 타깃과 정렬된 readback 버퍼를 추가한다. GPU 할당 전에 전체 사용량과 예산을 검사한다.
 `gpu_memory_usage()`는 살아 있는 자원과 GPU 완료를 기다리는 자원을 모두 집계한다.
-같은 `RendererDevice` 묶음에서 만든 `Renderer`와 집계를 함께 쓰므로, 어느 렌더러에서 읽어도 묶음 전체의 합계가 나온다.
-이미 있는 직교 좌표 `Renderer`의 장치에 원형 차트를 그리려면 `renderer.renderer_device()`(#313)로
-그 묶음을 받아 `RadialRenderer::try_new`에 넘긴다. 두 렌더러는 장치, 큐, 장치 손실 기록, 집계와
-예산을 함께 쓴다. 한쪽 렌더러나 묶음을 놓아도 장치는 파괴되지 않으며, 장치를 가진 쪽이 남아 있는 동안
-유지된다. 장치를 잃으면 두 렌더러의 다음 대기·내보내기가 모두 손실 오류를 돌려준다. 브라우저에서는
-`FiggyBoundedChart.createOn(parent, ...)`가 이 묶음으로 원형 차트를 만든다.
+집계는 렌더러와 그 장치 묶음(`RendererDevice`)의 것이다. 한 렌더러의 원형 차트와 직교 좌표 차트는
+집계와 예산(`memory_budget`, `set_memory_budget`)을 함께 쓴다. 한 장치에 직교 좌표 차트와 파이 차트를
+함께 그리는 페이지는 두 차트를 한 `Renderer`에 등록한다. 장치를 잃으면 다음 원형 차트 호출이
+`FiggyError::DeviceLost`를 돌려준다. 브라우저에서는 `FiggyBoundedChart.createOn(parent, ...)`가
+부모 차트의 장치 묶음에 원형 차트를 만든다.
 
-불변 프레임마다 작은 uniform·조각 표를 새로 만들 수 있으므로, 사용이 끝난 프레임을 놓고 관련
-command buffer를 모두 제출하거나 버린 뒤 `end_frame()`을 호출한다. 호버할 때 라벨 해상도 크기의
+불변 프레임마다 작은 uniform·조각 표를 새로 만들 수 있으므로, 사용이 끝난 프레임을 놓고 렌더러의
+다음 프레임 경계(`FrameGuard` 해제, `end_gpu_frame()`, 프레임 밖의 `prepare`) 전에 관련 command
+buffer를 모두 제출하거나 버린다. 호버할 때 라벨 해상도 크기의
 자원이 계속 늘어나지는 않는다. 네이티브 호스트는 장치 poll로 완료 콜백을 처리하고, 웹에서는
 브라우저가 콜백을 처리한다. 불필요한 캐시는 `clear_cache()`로 놓는다. 외부에 보관한 `Arc<RadialFrame>`이 있으면 해당 자원은 계속 유지된다.
 
@@ -1279,7 +1316,7 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 장식의 가장자리와 중심에 `layout::SNAP_THRESHOLD_PX`(화면 6 px) 안에서 붙인다. 그리기 영역은 붙지
 않는다. `snap`은 호스트가 누를 때부터 놓을 때까지 유지하는 `layout::DragSnap`이다
 (`DragSnap::new(display_scale)`, 보조 키를 누르는 동안 `set_enabled(false)`, 끝에 `release()`).
-`snap.guides()`를 `renderer.prepare_with_guides(chart, size, scale, guides)`(주석 층은
+`snap.guides()`를 `renderer.radial_chart(id)?.prepare_with_guides(chart, size, scale, guides)`(주석 층은
 `prepare_annotations_with_guides`)에 넘기면 선택 상자와 함께 가이드를 그린다. `prepare`와
 `prepare_annotations`는 가이드를 그리지 않으며, 내보내기도 가이드를 그리지 않는다. 브라우저에서는
 `FiggyBoundedChart`가 `onPress`부터 `onRelease`까지의 포인터 동작에서 `onMove`, `dragDecoration`, `dragAnnotation`의 이동을 붙이고(크기 조절 핸들 드래그는 붙이지 않는다),
@@ -1293,7 +1330,7 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 없으므로 `Anchor::Ratio`(플롯 영역 비율)만 배치할 수 있고, `Anchor::Data`와 기준선·구간은
 건너뛴다. 건너뛴 항목은 `BoundedAnnotationFrame::render_warnings()`에
 `RenderWarning::AnnotationSkipped { index, reason: AnnotationSkip::NoValueAxis }`로 남는다.
-`renderer.prepare_annotations(chart, size, scale)`가 돌려주는 `BoundedAnnotationFrame`은
+`renderer.radial_chart(id)?.prepare_annotations(chart, size, scale)`가 돌려주는 `BoundedAnnotationFrame`은
 `frame.draw` 다음에 `draw_overlay`로 그리고, 히트 맵은 `annotations()`로 얻는다. 구간은
 건너뛰므로 조각 아래에 그리는 층은 없다. 주석 편집과 `decorations.selected = Annotation(i)` 선택은 프레임과 라벨 래스터를 다시 만들지
 않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(json)`가 아직 넣지 않은 항목이 그려질 자리나

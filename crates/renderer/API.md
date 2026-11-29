@@ -44,10 +44,14 @@ Tested revisions and results are in the
 
 ## Entry points and input contracts
 
-| Renderer | Input | Frame preparation |
+| Chart | Input | Frame preparation |
 | --- | --- | --- |
-| `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
-| `RadialRenderer` | `RadialChart`, slice values in the model | `prepare` |
+| Cartesian chart of a `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
+| Radial chart of a `Renderer` (`register_radial_chart`, `RadialChartId`) | `RadialChart`, slice values in the model | `radial_chart(id)?.prepare` |
+
+One `Renderer` draws both: a host needs one renderer per device and target
+format (#512). A radial chart is reached only through its `RadialChartId`;
+the Cartesian chart calls take a `ChartId` and cannot be given one.
 
 The radial chart is a DataLess chart: every value lives in the chart model
 instead of registered columns, up to fixed limits such as 64 slices. It takes
@@ -409,15 +413,16 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 
 ## Native edit, pick and export workflow
 
-1. Create one `RendererDevice` from the host's matching wgpu device/queue handles.
-   Use `Renderer::try_new` for Cartesian charts or `RadialRenderer::try_new` for the radial chart.
+1. Create one `RendererDevice` from the host's matching wgpu device/queue handles
+   and one `Renderer` from it (`Renderer::try_new`). Register a radial chart on it
+   with `register_radial_chart`.
    Window helpers are optional; a headless application does not need a window.
 2. For Cartesian charts, upload columns, build `Chart`/`SeriesConfig`, create a
    `ChartView` and a `ChartStyle` for each series, then use `prepare` +
    `paint_prepared`, or the panel export helpers. Renderer-managed chart
    IDs instead use `register_chart`, `ChartMut::set_config`/`ChartMut::set_series` and
    `prepare_registered`; editing an unrelated local `Config` does not edit that ID.
-   For the radial chart, edit the `RadialChart` passed to `prepare`. Normal edits do not require `clear_cache`.
+   For the radial chart, edit the `RadialChart` passed to `radial_chart(id)?.prepare`. Normal edits do not require `clear_cache`.
 3. Hit-test the frame currently displayed. The radial chart picks its slices
    on the GPU (`frame.pick(p)` returns a ticket, `resolve()` reads the slice
    back). Its title, slice labels and plot area use `frame.decorations()`, a
@@ -432,7 +437,7 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 4. Store the target in the model and edit its values/styles or decoration layout.
    For Cartesian charts, refresh the view's changed axes/decorations and rebuild
    affected caller-owned styles as described below, then prepare, draw and submit.
-   The radial renderer updates its derived resources in `prepare`.
+   A radial chart updates its derived resources in `prepare`.
    A stored frame is not a live view of the model.
    For a resize that may fail layout validation, prepare a trial model before
    replacing the displayed model. The host requests frames and advances animations.
@@ -444,8 +449,8 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    PNG bytes.
 6. Release obsolete frame references. Custom render-pass hosts prepare inside
    `Renderer::begin_frame()` and drop the `FrameGuard` after submitting or
-   discarding their commands (or call `end_gpu_frame` / `end_frame`). A
-   Cartesian `prepare*` outside a frame retires what earlier frames left, so a
+   discarding their commands (or call `end_gpu_frame`). A
+   `prepare*` outside a frame, a radial chart's included, retires what earlier frames left, so a
    missed boundary keeps about one frame of retired resources instead of
    leaking them (USAGE "Frames").
    Cartesian window drawing and panel export handle their own submission boundary;
@@ -541,13 +546,15 @@ example in the egui example crate demonstrates render-pass submission and pointe
 events.
 
 ```rust,no_run
-use renderer::{Color, RadialChart, RadialRenderer, RadialSlice, RendererDevice};
+use renderer::{Color, RadialChart, RadialSlice, Renderer, RendererDevice};
 
 async fn edit_and_export(
     gpu: RendererDevice,
     pointer: [f32; 2], // chart-local logical pixels
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut renderer = RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm)?;
+    // The column pool holds Cartesian data; a radial chart uses none.
+    let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)?;
+    let id = renderer.register_radial_chart()?;
     let mut chart = RadialChart {
         slices: vec![
             RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
@@ -557,28 +564,33 @@ async fn edit_and_export(
     };
     // The drawn label strings are written at edit time.
     chart.format_labels();
-    let displayed = renderer.prepare(&chart, (800, 600), 1.0)?;
+    let displayed = renderer.radial_chart(id)?.prepare(&chart, (800, 600), 1.0)?;
     // The radial chart picks on the GPU: request, then resolve.
     chart.interaction.selected = displayed.pick(pointer)?.resolve().await?;
     chart.slices[0].color = Color::from_rgb8(50, 180, 150);
     // Export prepares the edited model at the requested resolution (1600 x 1200).
-    let image = renderer.export_rgba(&chart, (800, 600), renderer::ExportOptions::document(2.0)).await?;
+    let image = renderer
+        .radial_chart(id)?
+        .export_rgba(&chart, (800, 600), renderer::ExportOptions::document(2.0))
+        .await?;
     drop(displayed);
-    renderer.end_frame();
+    renderer.end_gpu_frame();
     Ok(renderer::encode_png(&image)?)
 }
 ```
 
 ## Errors
 
-Cartesian operations return `FiggyError`; the radial renderer uses
-`RadialError`. Handle validation/layout/budget errors before replacing the
+Every operation returns `FiggyError`, the radial chart's included: its own
+refusals are `FiggyError::Radial(RadialError)` (an invalid chart, a budget
+refusal, a GPU failure reported as text), and a lost device is
+`FiggyError::DeviceLost` as for every chart. Handle validation/layout/budget errors before replacing the
 last valid display.
 
 A refused rule is a value, not a string ([#215](https://github.com/shim9610/figgy/issues/215)):
 `FiggyError::InvalidConfig { field, kind }`, `FiggyError::InvalidSeriesConfig
 { series_id, kind }`, the model's `ConfigError { series_id, field, kind }`,
-`RadialError::Invalid(kind)` and every model `validate` method carry a
+`FiggyError::Radial(RadialError::Invalid(kind))` and every model `validate` method carry a
 `RuleKind`, one `#[non_exhaustive]` enum for the model and the renderer. A
 host matches the rule it reacts to, for example
 `Err(FiggyError::InvalidSeriesConfig { kind: RuleKind::PolarImage, .. })`;
@@ -693,7 +705,8 @@ returns.
 | Async (every target) | Native twin |
 | --- | --- |
 | `Renderer::for_window(target, size, WindowOptions)` | `for_window_blocking` |
-| `Renderer::headless(HeadlessOptions)`, `RadialRenderer::headless` | `headless_blocking` |
+| `Renderer::headless(HeadlessOptions)` | `headless_blocking` |
+| `Renderer::try_new_async`, `register_radial_chart_async` (the browser's async compile) | `Renderer::try_new`, `register_radial_chart` |
 | `RendererDevice::request(&adapter)` | none: `RendererDevice::new` / `blocking` bundle a device the host requested |
 | `gpu::request_adapter`, `gpu::request_adapter_for_surface`, `gpu::request_device` | `request_adapter_blocking`, `request_adapter_for_surface_blocking`, `request_device_blocking` |
 | `prewarm_all(PrewarmOptions)` | `prewarm_all_blocking` |
@@ -836,15 +849,16 @@ also retain the instance, adapter and surface needed for their own lifetime.
 
 `Renderer::begin_frame()` returns a `FrameGuard<'_>` that derefs to the
 renderer and ends the frame (`end_gpu_frame`) when dropped. Inside it,
-`prepare*` retires nothing; outside one, each `prepare`, `prepare_registered`
-and `prepare_monotonic` first retires the batch earlier calls left. A guard
+`prepare*` retires nothing; outside one, each `prepare`, `prepare_registered`,
+`prepare_monotonic` and radial chart `prepare*` first retires the batch earlier
+calls left. A guard
 opened through an open frame's guard ends nothing. `end_gpu_frame` is
 idempotent and closes only this renderer's frame.
 
 The open frame belongs to the device bundle, not to one renderer (#512):
 while any renderer built from the same `RendererDevice` holds a guard open,
-no renderer of the bundle retires anything, neither through its `prepare*`,
-its exports or the radial `end_frame`, nor through its own `end_gpu_frame`.
+no renderer of the bundle retires anything, neither through its `prepare*`
+or its exports, nor through its own `end_gpu_frame`.
 The batch waits for the last open frame on the bundle to end. A guard that is
 never dropped (`std::mem::forget`) therefore holds retired memory for the
 whole bundle until `end_gpu_frame` is called on its renderer or the renderer
@@ -868,9 +882,10 @@ Do not retain every historical frame in a live-edit loop.
 ## GPU memory accounting and budget scope
 
 `gpu_memory_usage()` reports the ledger of the device bundle a renderer was
-built from. Every `Renderer`, `WindowedRenderer` and `RadialRenderer` built from
-one `RendererDevice` or its clones charges that one ledger, column pools
-included, so each of them reports the same total. Live and retired bytes both
+built from: its radial charts and its Cartesian charts alike. Every `Renderer`
+and `WindowedRenderer` built from one `RendererDevice` or its clones charges
+that one ledger, column pools included, so each of them reports the same
+total. Live and retired bytes both
 count.
 Dropping the final tracked owner retires its resources; a submission boundary
 captures them, and GPU completion releases their handles and byte credits.
@@ -879,8 +894,8 @@ frame) alone does not make those bytes available for reuse.
 
 `set_memory_budget` sets the device bundle's budget: one allocation policy,
 shared by every renderer built from the bundle, used by checked allocation and
-admission paths, including pool growth. `RadialRenderer::set_memory_budget`
-sets the same budget. It is **not a hard ceiling on all GPU
+admission paths, including pool growth, and the radial charts' frames and
+exports. It is **not a hard ceiling on all GPU
 memory** or an interception of every device allocation. The initial pool is
 created before a budget is set. Lowering the budget does not shrink or evict
 resources: the setter applies the policy and returns `Some(current_total)` if
@@ -893,14 +908,16 @@ GPU targets, renderers built from another `RendererDevice` and shader/pipeline/d
 also outside this report. Counts describe requested tracked bytes, not measured
 physical VRAM residency. Admission checks do not reserve future allocations.
 
-Build one `RendererDevice` per device and clone it for every renderer, so one
-budget bounds them all. When a device also serves other bundles or host
+Build one `RendererDevice` per device and one `Renderer` from it: it draws
+the Cartesian and the radial charts, so one budget and one frame boundary
+cover them all. A host that needs a second renderer on the device (another
+target format, say) clones the bundle, and the one budget bounds both. When a device also serves other bundles or host
 allocations, leave headroom for them and for untracked resources. Device limits and a passing budget check do not
 guarantee driver allocation success; handle allocation failure and device loss.
 A host that holds only a built renderer, such as a `WindowedRenderer` from
 `Renderer::for_window`, gets its bundle back with `Renderer::renderer_device()`
-(#313): a `RadialRenderer` built from it shares the device, the queue, the
-device-loss record, the ledger and the budget. `WindowedRenderer::instance()`
+(#313): a renderer built from it shares the device, the queue, the
+device-loss record, the ledger, the budget and the open frame (#512). `WindowedRenderer::instance()`
 and `adapter()` give the handles another surface on that device is created
 and configured from. Dropping any of these renderers or bundles never destroys
 the device while another of them holds it. In the browser, the last holder of
@@ -926,9 +943,9 @@ Each module documents its accepted size/scale bounds; the Cartesian export scale
 contract differs from the radial chart contract.
 
 RGBA export returns pixels; PNG encoding returns bytes. The SVG export
-(`export_svg`, `RadialRenderer::export_svg`) returns a
+(`export_svg`, `RadialChartMut::export_svg`) returns a
 `String` and the PDF export (`export_pdf`,
-`RadialRenderer::export_pdf`) bytes: decorations as vector content, the
+`RadialChartMut::export_pdf`) bytes: decorations as vector content, the
 data layer as images of the PNG export's pixels (see the
 [usage guide](USAGE.md#svg-and-pdf-export)). The caller decides where
 to send or store them. Native blocking helpers and async variants are both

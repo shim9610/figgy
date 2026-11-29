@@ -1,6 +1,7 @@
 //! The radial scene: the DataLess radial chart (pie, donut and detail ring).
 //!
-//! The radial chart has its own small renderer that prepares a frame of an
+//! The radial chart is a chart kind of a `Renderer`: this scene's renderer
+//! draws into the offscreen texture's format, and prepares a frame of an
 //! exact physical size. The host renders that frame (the chart, then the
 //! annotation layer) into an offscreen texture and egui shows it as an image.
 
@@ -17,7 +18,7 @@ use renderer::{
     Material, RendererDevice, ResizeHandle,
 };
 use renderer::{
-    RadialChart, RadialFrame, RadialKind, RadialLabelFormat, RadialLabels, RadialRenderer,
+    RadialChart, RadialFrame, RadialKind, RadialLabelFormat, RadialLabels, Renderer,
     RadialSlice, RadialTarget,
 };
 
@@ -63,7 +64,8 @@ enum Drag {
 }
 
 pub struct RadialHost {
-    renderer: RadialRenderer,
+    renderer: Renderer,
+    radial: renderer::RadialChartId,
     chart: RadialChart,
     initial: RadialChart,
     frame: Option<Arc<RadialFrame>>,
@@ -82,8 +84,14 @@ pub struct RadialHost {
 impl RadialHost {
     pub fn create(gpu: RendererDevice, kind: SceneKind) -> Result<Self, String> {
         let chart = scenes::radial::document(kind);
+        // The scene draws no Cartesian chart: the smallest column pool.
+        let mut renderer = Renderer::try_new(gpu, FORMAT, 64 * 1024).map_err(|e| e.to_string())?;
+        let radial = renderer
+            .register_radial_chart()
+            .map_err(|e| e.to_string())?;
         Ok(Self {
-            renderer: RadialRenderer::try_new(gpu, FORMAT).map_err(|e| e.to_string())?,
+            renderer,
+            radial,
             initial: chart.clone(),
             chart,
             frame: None,
@@ -102,11 +110,13 @@ impl RadialHost {
     fn render(&mut self, host: &mut HostCtx<'_>, scale: f32) -> Result<(), String> {
         let frame = self
             .renderer
-            .prepare(&self.chart, self.size, scale)
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.prepare(&self.chart, self.size, scale))
             .map_err(|e| e.to_string())?;
         let layer = self
             .renderer
-            .prepare_annotations(&self.chart, self.size, scale)
+            .radial_chart(self.radial)
+            .and_then(|mut radial| radial.prepare_annotations(&self.chart, self.size, scale))
             .map_err(|e| e.to_string())?;
         let (w, h) = frame.size();
         if self
@@ -171,7 +181,7 @@ impl RadialHost {
         host.queue.submit([encoder.finish()]);
         self.frame = Some(frame);
         self.layer = Some(layer);
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
         Ok(())
     }
 
@@ -277,7 +287,8 @@ impl RadialHost {
         if moved == Some(NudgeResult::Moved)
             && self
                 .renderer
-                .prepare(&self.chart, self.size, scale)
+                .radial_chart(self.radial)
+                .and_then(|mut radial| radial.prepare(&self.chart, self.size, scale))
                 .is_err()
         {
             self.chart = previous;
@@ -386,11 +397,14 @@ impl RadialHost {
                 Some((
                     "png",
                     self.renderer
-                        .export_rgba_blocking(
-                            &self.chart,
-                            self.size,
-                            renderer::ExportOptions::document(2.0),
-                        )
+                        .radial_chart(self.radial)
+                        .and_then(|mut radial| {
+                            radial.export_rgba_blocking(
+                                &self.chart,
+                                self.size,
+                                renderer::ExportOptions::document(2.0),
+                            )
+                        })
                         .map_err(|e| e.to_string())
                         .and_then(|img| renderer::encode_png(&img).map_err(|e| e.to_string())),
                 ))
@@ -398,11 +412,14 @@ impl RadialHost {
                 Some((
                     "svg",
                     self.renderer
-                        .export_svg_blocking(
-                            &self.chart,
-                            self.size,
-                            renderer::ExportOptions::document(2.0),
-                        )
+                        .radial_chart(self.radial)
+                        .and_then(|mut radial| {
+                            radial.export_svg_blocking(
+                                &self.chart,
+                                self.size,
+                                renderer::ExportOptions::document(2.0),
+                            )
+                        })
                         .map(String::into_bytes)
                         .map_err(|e| e.to_string()),
                 ))
@@ -410,11 +427,14 @@ impl RadialHost {
                 Some((
                     "pdf",
                     self.renderer
-                        .export_pdf_blocking(
-                            &self.chart,
-                            self.size,
-                            renderer::ExportOptions::document(2.0),
-                        )
+                        .radial_chart(self.radial)
+                        .and_then(|mut radial| {
+                            radial.export_pdf_blocking(
+                                &self.chart,
+                                self.size,
+                                renderer::ExportOptions::document(2.0),
+                            )
+                        })
                         .map_err(|e| e.to_string()),
                 ))
             } else {
@@ -532,7 +552,7 @@ impl RadialHost {
         self.layer = None;
         self.press = None;
         self.hover_pick = None;
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
     }
 }
 

@@ -6,13 +6,16 @@ Cartesian `Renderer`, which also draws categorical bars
 radar charts as polar radar series ([RADAR.md](RADAR.md)); the legacy
 categorical, box plot and radar documents of releases up to 0.12 are read into
 those charts by the readers `Config::from_categorical`,
-`Config::from_boxplot` and `Config::from_radar`. The radial chart (`RadialRenderer`), the DataLess chart, is a
-separate renderer: it
-returns immutable prepared frames, charges the GPU ledger of the
-`RendererDevice` it is built from and spends that bundle's budget, as every
-renderer built from the bundle does (`gpu_memory_usage()`,
-`set_memory_budget(Option<u64>)`), and uses no column pool, auto-fit jobs or
-streaming. Any renderer on the bundle reports the bundle's total. See [RADIAL.md](RADIAL.md).
+`Config::from_boxplot` and `Config::from_radar`. The radial chart, the DataLess chart, is a
+chart kind of the same `Renderer` (#512): it is registered with
+`register_radial_chart`, reached only through its `RadialChartId` (an issued
+number from the renderer's chart id counter, in its own type so the
+Cartesian calls cannot take it), and returns immutable prepared frames. The
+renderer keeps its caches per radial chart (the frame, the label raster and
+the annotation layer) and its radial pipelines once per target format,
+created with the first radial chart. It charges the renderer's GPU ledger,
+spends its bundle's budget, takes the renderer's frame boundary, and uses no
+column pool, auto-fit jobs or streaming. See [RADIAL.md](RADIAL.md).
 For runnable examples, start with the [README](https://github.com/shim9610/figgy/blob/master/README.md).
 
 | Component | Role |
@@ -507,7 +510,7 @@ maintainer's approval in the issue first.
 
 | Question | Pattern | Used by |
 |---|---|---|
-| Which renderer issued this? | **Issued number.** A process-wide counter issues a `u64` with a checked increment and fails with `FiggyError::CounterExhausted` instead of wrapping, so a value is never reused. | `issue_renderer_identity` (`src/renderer/device.rs`) issues `renderer_identity`. `ChartId` and `RenderRevision` pair it with a per-renderer sequence, so an id from one renderer never matches another renderer's. `issue_raster_stamp` (`src/chart.rs`) issues a `Chart`'s raster stamp on every raster-affecting change, so a `ChartView` never mistakes another chart for the one it was drawn from (#265); an edit cannot fail, so once the counter is exhausted the stamp is `None` and `prepare` fails with `CounterExhausted`. |
+| Which renderer issued this? | **Issued number.** A process-wide counter issues a `u64` with a checked increment and fails with `FiggyError::CounterExhausted` instead of wrapping, so a value is never reused. | `issue_renderer_identity` (`src/renderer/device.rs`) issues `renderer_identity`. `ChartId` and `RenderRevision` pair it with a per-renderer sequence, so an id from one renderer never matches another renderer's. `MonotonicChartId` and `RadialChartId` (#512) wrap a `ChartId` from the same sequence in their own type, so neither is accepted by the Cartesian chart calls. `issue_raster_stamp` (`src/chart.rs`) issues a `Chart`'s raster stamp on every raster-affecting change, so a `ChartView` never mistakes another chart for the one it was drawn from (#265); an edit cannot fail, so once the counter is exhausted the stamp is `None` and `prepare` fails with `CounterExhausted`. |
 | Is this the same live instance? | **Allocation identity.** The address of an `Arc` names the instance; compare with `Arc::ptr_eq` or `Weak::as_ptr`. Whoever compares later keeps a clone or a `Weak`, so the allocation cannot be freed and its address reused while the comparison can still be made. A `Weak` also tells when the instance is gone. | `PoolIdentity`: a column pool, checked by the picker before it reuses its bindings. `ChartView::content_revision`: a panel; the resident display cache holds a `Weak` of it and retires the entry once `strong_count()` is 0. `ChartView::stream_revision` and `content_revision` in the streamed draw tokens. The owning tile of a stream-field `RecordedStep`. A `PipelineReadiness` (#315): it holds the renderer's compile queue as a `Weak` and reports the renderer gone once the queue is dropped. |
 | Is this the same stored content? | **Shared storage.** `Arc::ptr_eq` on shared GPU storage: equal means a cheap edit reused it. A shortcut, not an identity. | `RadialFrame::shares_annotations_with`, `BoundedAnnotationFrame::shares_rasters_with`. The resident display key's category lists (`AxisOptions::categories`, #442): equal storage skips comparing the categories, and the key holds a clone of the `Arc`. |
 | Did the content change? | **Generation.** A counter that moves on every change. A token records it and compares it before use. It never names an object. | A column's allocation epoch (one per upload), the pool's `layout_generation`, `target_pipeline_generation`, `font_generation`, the value of a `ChartView` content revision, `RenderRevision` (a registered chart's labels revision keys its value label atlases with the chart's issued `ChartId`, #443). |
@@ -778,7 +781,7 @@ lines, split connectors and annotation overlay through the same sink
 
 ---
 
-아래 구조 설명은 직교 좌표 `Renderer`의 네이티브 렌더링, 데이터 소유권, GPU 메모리와 프레임 갱신 판단을 다룬다. 범주형 막대([CATEGORICAL.md](CATEGORICAL.md#한국어-사용법)), 박스플롯([BOXPLOT.md](BOXPLOT.md)), 레이더 차트(극좌표 레이더 시리즈, [RADAR.md](RADAR.md))도 직교 좌표 `Renderer`가 그린다. 0.12까지의 범주형 막대·박스플롯·레이더 문서는 리더(`Config::from_categorical`, `Config::from_boxplot`, `Config::from_radar`)가 이 차트들로 읽는다. DataLess 차트인 원형 차트는 별도 렌더러(`RadialRenderer`)가 그린다. 이 렌더러는 변경할 수 없는 준비 프레임을 반환하고, 자신을 만든 `RendererDevice`의 GPU 장부에 기록하며 그 묶음의 예산을 쓴다. 같은 묶음에서 만든 렌더러는 모두 이 장부와 예산(`gpu_memory_usage()`, `set_memory_budget(Option<u64>)`)을 함께 쓰므로, 묶음의 어느 렌더러에서 읽어도 묶음 전체의 합계가 나온다. 원형 렌더러는 컬럼 풀·자동 범위 맞춤 작업·스트리밍을 쓰지 않는다. 자세한 내용은 [RADIAL.md](RADIAL.md#한국어-사용법)를 참고한다. 실행 가능한 예제는 [README](https://github.com/shim9610/figgy/blob/master/README.ko.md)에서 시작한다.
+아래 구조 설명은 직교 좌표 `Renderer`의 네이티브 렌더링, 데이터 소유권, GPU 메모리와 프레임 갱신 판단을 다룬다. 범주형 막대([CATEGORICAL.md](CATEGORICAL.md#한국어-사용법)), 박스플롯([BOXPLOT.md](BOXPLOT.md)), 레이더 차트(극좌표 레이더 시리즈, [RADAR.md](RADAR.md))도 직교 좌표 `Renderer`가 그린다. 0.12까지의 범주형 막대·박스플롯·레이더 문서는 리더(`Config::from_categorical`, `Config::from_boxplot`, `Config::from_radar`)가 이 차트들로 읽는다. DataLess 차트인 원형 차트도 같은 `Renderer`의 차트 종류다(#512). `register_radial_chart`로 등록하고 `RadialChartId`로만 다룬다. 이 id는 렌더러의 차트 id 카운터에서 발급한 번호이며 타입이 따로 있어 직교 좌표 호출에 넘길 수 없다. 원형 차트는 변경할 수 없는 준비 프레임을 반환한다. 렌더러는 원형 차트마다 캐시(프레임, 라벨 래스터, 주석 층)를 두고, 원형 파이프라인은 타깃 포맷마다 한 벌을 첫 원형 차트를 등록할 때 만든다. 렌더러의 GPU 장부와 묶음의 예산(`gpu_memory_usage()`, `set_memory_budget(Option<u64>)`), 렌더러의 프레임 경계를 함께 쓰며, 컬럼 풀·자동 범위 맞춤 작업·스트리밍은 쓰지 않는다. 자세한 내용은 [RADIAL.md](RADIAL.md#한국어-사용법)를 참고한다. 실행 가능한 예제는 [README](https://github.com/shim9610/figgy/blob/master/README.ko.md)에서 시작한다.
 
 | 구성 요소 | 역할 |
 |---|---|
@@ -1029,7 +1032,7 @@ annotation_selection_dirty = false;
 
 | 질문 | 방식 | 쓰는 곳 |
 |---|---|---|
-| 어느 렌더러가 발급했는가? | **발급 번호.** 프로세스 전체에서 하나인 카운터가 `u64`를 발급한다. 증가는 overflow를 검사하고, 넘치면 값을 되돌리지 않고 `FiggyError::CounterExhausted`로 실패하므로 같은 값이 다시 나오지 않는다. | `issue_renderer_identity`(`src/renderer/device.rs`)가 `renderer_identity`를 발급한다. `ChartId`와 `RenderRevision`은 이 값을 렌더러별 순번과 묶으므로, 한 렌더러의 id가 다른 렌더러의 id와 같아지지 않는다. `issue_raster_stamp`(`src/chart.rs`)는 래스터에 영향을 주는 변경마다 `Chart`의 래스터 스탬프를 발급하므로, `ChartView`가 다른 차트를 자신을 그린 차트로 착각하지 않는다(#265). 편집은 실패할 수 없으므로 카운터가 소진되면 스탬프는 `None`이 되고 `prepare`가 `CounterExhausted`로 실패한다. |
+| 어느 렌더러가 발급했는가? | **발급 번호.** 프로세스 전체에서 하나인 카운터가 `u64`를 발급한다. 증가는 overflow를 검사하고, 넘치면 값을 되돌리지 않고 `FiggyError::CounterExhausted`로 실패하므로 같은 값이 다시 나오지 않는다. | `issue_renderer_identity`(`src/renderer/device.rs`)가 `renderer_identity`를 발급한다. `ChartId`와 `RenderRevision`은 이 값을 렌더러별 순번과 묶으므로, 한 렌더러의 id가 다른 렌더러의 id와 같아지지 않는다. `MonotonicChartId`와 `RadialChartId`(#512)는 같은 순번의 `ChartId`를 각자의 타입으로 감싸므로 직교 좌표 차트 호출에 넘길 수 없다. `issue_raster_stamp`(`src/chart.rs`)는 래스터에 영향을 주는 변경마다 `Chart`의 래스터 스탬프를 발급하므로, `ChartView`가 다른 차트를 자신을 그린 차트로 착각하지 않는다(#265). 편집은 실패할 수 없으므로 카운터가 소진되면 스탬프는 `None`이 되고 `prepare`가 `CounterExhausted`로 실패한다. |
 | 살아 있는 같은 인스턴스인가? | **할당 신원.** `Arc`의 주소가 인스턴스를 가리키며 `Arc::ptr_eq`나 `Weak::as_ptr`로 비교한다. 나중에 비교할 쪽은 그 `Arc`의 복제나 `Weak`를 들고 있어야 한다. 그래야 비교할 수 있는 동안 할당이 해제되지 않아 같은 주소가 다시 쓰이지 않는다. `Weak`는 인스턴스가 사라졌는지도 알려 준다. | `PoolIdentity`: 컬럼 풀. 픽커가 바인딩을 다시 쓰기 전에 확인한다. `ChartView::content_revision`: 패널. 상주 표시 캐시가 이 셀의 `Weak`를 들고 있다가 `strong_count()`가 0이 되면 항목을 지운다. 스트리밍 그리기 토큰의 `ChartView::stream_revision`·`content_revision`. 스트림 필드 `RecordedStep`의 소유 타일. `PipelineReadiness`(#315): 렌더러의 컴파일 대기열을 `Weak`로 들고 있다가 대기열이 해제되면 렌더러가 사라졌다고 알린다. |
 | 저장된 내용이 같은가? | **공유 저장소.** 공유 GPU 저장소에 `Arc::ptr_eq`를 쓴다. 같으면 가벼운 편집이 저장소를 그대로 재사용했다는 뜻이다. 빠른 판단용이며 신원이 아니다. | `RadialFrame::shares_annotations_with`, `BoundedAnnotationFrame::shares_rasters_with` |
 | 내용이 바뀌었는가? | **세대.** 바뀔 때마다 올라가는 카운터다. 토큰이 값을 기록해 두었다가 쓰기 전에 비교한다. 객체를 가리키지 않는다. | 컬럼의 할당 epoch(업로드마다 하나), 풀의 `layout_generation`, `target_pipeline_generation`, `font_generation`, `ChartView` content revision의 값, `RenderRevision` |

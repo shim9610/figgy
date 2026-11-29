@@ -232,12 +232,13 @@ pub use renderer::{
     LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
     MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
     PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
-    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialLabelFitTicket,
-    RasterImage, ReadinessError, ReadinessStatus, RegisteredChartDrawItem, RenderRevision,
-    Renderer, RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit,
-    ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest,
-    StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions, WindowedRenderer,
-    clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
+    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialChartId,
+    RadialChartMut, RadialChartRef, RadialLabelFitTicket, RasterImage, ReadinessError,
+    ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert,
+    RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series,
+    SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket,
+    StyleOptions, ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale,
+    display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
 };
 pub use resize::{Resizable, ResizeHandle};
@@ -277,8 +278,8 @@ pub use model::{
 pub use radial::{
     InnerLabelFallback, MAX_RADIAL_SLICES, MAX_SUNBURST_DEPTH, RadialChart, RadialError,
     RadialExportBackground, RadialFrame, RadialInteraction, RadialKind, RadialLabelFormat,
-    RadialLabels, RadialOutline, RadialPickTicket, RadialRenderer, RadialSlice, RadialSplit,
-    RadialStyle, RadialTarget,
+    RadialLabels, RadialOutline, RadialPickTicket, RadialSlice, RadialSplit, RadialStyle,
+    RadialTarget,
 };
 
 pub use model::box_plot::BoxPlotChart;

@@ -1,8 +1,8 @@
 //! Real WebGPU round trips through the common renderer interaction API.
 #![cfg(target_arch = "wasm32")]
 use renderer::{
-    Color, DecorationId, RadialChart, RadialFrame, RadialKind, RadialRenderer, RadialSlice,
-    RadialTarget, RendererDevice, layout::NudgeResult,
+    Color, DecorationId, RadialChart, RadialFrame, RadialKind, RadialSlice, RadialTarget, Renderer,
+    RendererDevice, layout::NudgeResult,
 };
 use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
@@ -48,9 +48,8 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
     assert!(device.as_webgpu().is_some());
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
-    let mut r = RadialRenderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm)
-        .await
-        .unwrap();
+    let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
+    let id = r.register_radial_chart_async().await.unwrap();
     let mut c = RadialChart {
         kind: RadialKind::Donut { inner_radius: 0.5 },
         slices: vec![
@@ -61,8 +60,14 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     };
     c.set_title_text("Radial");
     c.format_labels();
-    let frame = r.prepare(&c, (800, 520), 2.).unwrap();
+    let frame = r
+        .radial_chart(id)
+        .unwrap()
+        .prepare(&c, (800, 520), 2.)
+        .unwrap();
     let before = r
+        .radial_chart(id)
+        .unwrap()
         .export_rgba(&c, (800, 520), renderer::ExportOptions::document(2.))
         .await
         .unwrap();
@@ -72,6 +77,8 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
         DecorationId::RadialLabel(RadialTarget::main(0)),
     );
     let after = r
+        .radial_chart(id)
+        .unwrap()
         .export_rgba(&c, (800, 520), renderer::ExportOptions::document(2.))
         .await
         .unwrap();
@@ -81,7 +88,7 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
             .unwrap()
             .starts_with(b"\x89PNG\r\n\x1a\n")
     );
-    r.end_frame();
+    r.end_gpu_frame();
 }
 
 #[path = "support/radial_export.rs"]

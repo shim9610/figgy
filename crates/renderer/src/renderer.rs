@@ -65,6 +65,8 @@ mod monotonic_chart;
 pub use monotonic_chart::{
     MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef,
 };
+mod radial_chart;
+pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
 mod selection_prepare;
 mod surface_pick;
 
@@ -554,6 +556,12 @@ pub struct Renderer {
     /// another thread, and `WindowedRenderer` owns its tracked MSAA target
     /// outside this struct. Credits return after submission completion.
     gpu_ledger: Arc<GpuLedger>,
+    /// The radial chart's pipelines for the target format (#512), created
+    /// with the first radial chart and again after a format change.
+    radial_pipelines: Option<crate::radial::RadialPipelines>,
+    /// The registered radial charts' caches (#512), by issued id: one per
+    /// chart, so several radial charts keep their own.
+    radial_charts: HashMap<ChartId, crate::radial::RadialState>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
     /// `None` keeps native callers in explicit-control mode. This is separate
@@ -579,6 +587,9 @@ impl Drop for Renderer {
         if self.frame.open {
             self.gpu_ledger.close_frame();
         }
+        // The radial charts' bundle handles go first, so the release below
+        // sees whether this renderer is the device's last holder (#322).
+        self.radial_charts.clear();
         release_after_submitted_work(&self.health, &self.device, &self.queue);
     }
 }

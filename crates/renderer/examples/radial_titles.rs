@@ -1,8 +1,7 @@
 //! An independent rich title on a pie chart.
 //! cargo run --locked -p figgy-renderer --example radial_titles -- target/radial-titles
 use renderer::{
-    Color, ExportOptions, RadialChart, RadialRenderer, RadialSlice, TextAlign,
-    config::ChartTitleOptions,
+    Color, ExportOptions, RadialChart, RadialSlice, Renderer, TextAlign, config::ChartTitleOptions,
 };
 use std::path::PathBuf;
 
@@ -39,8 +38,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     pie.format_labels();
-    let mut radial = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    let pie_chart = renderer.register_radial_chart()?;
     let options = ExportOptions::document(2.);
-    radial.save_blocking(&pie, (800, 520), options, output.join("pie.png"))?;
+    renderer.radial_chart(pie_chart)?.save_blocking(
+        &pie,
+        (800, 520),
+        options,
+        output.join("pie.png"),
+    )?;
     Ok(())
 }
