@@ -16244,10 +16244,16 @@ fn every_windowed_call_reports_its_own_gpu_errors() {
             if name.contains(char::is_whitespace) {
                 continue;
             }
-            let Some(public) = source
-                .find(&format!("pub fn {name}("))
-                .or_else(|| source.find(&format!("pub async fn {name}(")))
-            else {
+            // The wrapper is public, or crate-private behind a chart handle
+            // (`ChartRef` / `ChartMut`, #498), which calls it unchanged.
+            let Some(public) = [
+                "pub fn",
+                "pub async fn",
+                "pub(crate) fn",
+                "pub(crate) async fn",
+            ]
+            .iter()
+            .find_map(|prefix| source.find(&format!("{prefix} {name}("))) else {
                 continue;
             };
             let body_end = source[public..]
