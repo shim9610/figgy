@@ -43,7 +43,7 @@ enum FrameDecision {
 }
 
 /// The options of `richTextFromTex` (#499): `{ fontSize, font?, color? }`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TexOptions {
@@ -54,7 +54,7 @@ struct TexOptions {
     color: renderer::Color,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 fn opaque_black() -> renderer::Color {
     renderer::Color::new(0.0, 0.0, 0.0, 1.0)
 }
