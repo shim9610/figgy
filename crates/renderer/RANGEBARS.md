@@ -176,7 +176,7 @@ mask, the pick's paint order and every export follow that order.
 
 The layout chooses each link's exit and stores it (#357): `fit_ranges`, a
 `Fitted` chart's registration and `commit_auto_fit_all` (in the browser
-`fit_ranges()`, `fit_layout()`, `auto_fit_all()` and a new chart's first
+`fitRanges()`, `fitLayout()`, `autoFitAll()` and a new chart's first
 fit) write an exit into every link whose `exit_fraction` is `None`: toward the
 predecessor's end, `inset` short of it (half a bar shorter than two insets),
 pulled back only as far as the successor's start needs room for the last
@@ -237,7 +237,7 @@ a bar along its rows by the delta of the pointer axis its position axis
 runs along (`dx` for vertical bars, `dy` for horizontal ones) and across
 the range bar series of its layer by the other; the rows are bounded by
 the shortest of the series' columns. The web wrapper's
-`selection_details()` reports the values the row's columns hold:
+`selectionDetails()` reports the values the row's columns hold:
 `position`, `end`, `start` and, when the series has them, `low`, `high`,
 `total` or `state`, and `progress`, with `category_id` and
 `category_label` on a categorical axis. It reports no difference or
@@ -247,7 +247,7 @@ A link picks as `PickedData::HistogramBin` with its own series and its
 index in `links`, wherever its stroke or head is painted; the picked link
 is redrawn in the selection colour with a wider stroke, and
 `step_selection` moves along the links by `dx + dy`, staying in the
-series. `selection_details()` reports `index`, `from`, `to` and
+series. `selectionDetails()` reports `index`, `from`, `to` and
 `exit_fraction`. Links draw on overlays and subplots next to their bars and
 export with them.
 
@@ -266,10 +266,10 @@ a length the drag cannot be converted and is rejected.
 `set_link_exit_offset(index, Some(fraction))` sets one link's exit
 directly, `0..=1`, and `None` clears it for the next layout; it returns
 `false`, changing nothing, for an index past the links or a fraction
-outside `0..=1`. In the browser, `press_range_link(series_id, index, extent_px)`
-after a `pick_data` hit (`hit.extent_px`) starts the drag, `on_move` moves
+outside `0..=1`. In the browser, `pressRangeLink(series_id, index, extent_px)`
+after a `pickData` hit (`hit.extent_px`) starts the drag, `onMove` moves
 the exit along the value axis as it runs on screen (an inverted axis
-included) and `on_release` ends it; `set_link_exit_offset` is the twin of
+included) and `onRelease` ends it; `setLinkExitOffset` is the twin of
 the Rust helper.
 
 Value labels are picked, selected and dragged as a category bar's are

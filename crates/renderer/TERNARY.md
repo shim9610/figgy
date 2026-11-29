@@ -69,7 +69,7 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
 
 A sample is placed at `(x·L + y·T + c·R) / (x + y + c)`: the triangle's
 corners weighted by its components. The sum is used only to place the
-sample: hover, selection and `selection_details()` report the components
+sample: hover, selection and `selectionDetails()` report the components
 as uploaded.
 
 A sample with a negative or non-finite component, or a sum of zero or less,
@@ -94,7 +94,7 @@ The three axes span the whole triangle: each has `min` 0 and the same
 `max`, 1 or 100 (which only scales the labels). The axes must be linear,
 not inverted and not categorical. The renderer checks these rules when it
 draws the chart, as for a polar chart. A fit (`auto_fit_layer_union`,
-`auto_fit_x_extent`, the browser's `auto_fit_all`) leaves the axes as they
+`auto_fit_x_extent`, the browser's `autoFitAll`) leaves the axes as they
 are: their range is the triangle, not a data extent.
 
 ## Series
@@ -163,7 +163,7 @@ export is the 1x layout doubled.
   radius.
 - **`step_selection`** walks the points; the count is the shortest of the
   three columns.
-- **`selection_details()`** reports `x`, `y` and `c`, plus `color_value` or
+- **`selectionDetails()`** reports `x`, `y` and `c`, plus `color_value` or
   `size_value` when mapped.
 - **Decoration drags.**
   - An edge (`Element::Axis`) moves along its outward normal by the drag's

@@ -442,8 +442,9 @@ pub enum SurfaceAcquireKind {
     /// `WindowedRenderer::replace_surface` with the window and its current
     /// size (#474), which keeps the device, the columns and the charts. If
     /// that fails the renderer is unchanged; the host then drops it and
-    /// builds a new one for the window (`Renderer::for_window_*`). A device
-    /// that is lost as well reports [`FiggyError::DeviceLost`] instead.
+    /// builds a new one for the window (`Renderer::for_window` or
+    /// `Renderer::for_window_blocking`). A device that is lost as well
+    /// reports [`FiggyError::DeviceLost`] instead.
     Lost,
 }
 

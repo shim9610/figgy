@@ -139,9 +139,9 @@ vertex under the pointer, the nearer endpoint of the edge or the fill under
 it. A marker wins a tie over the outline, and the outline over the fill. A
 selected vertex (`Config.picked_data` with a `PickedDataRef::Point`) takes the
 chart's picked ring, as a polar line or marker does. In the browser,
-`FiggyChart.step_selection(dx, dy)` steps a selected vertex along the
+`FiggyChart.stepSelection(dx, dy)` steps a selected vertex along the
 categories with `dx` and across the radar series with `dy`, and
-`selection_details` reports the category of a selected vertex with its value.
+`selectionDetails` reports the category of a selected vertex with its value.
 
 ## Value labels
 
@@ -244,9 +244,9 @@ indices (`radar.positions`) first, then one value column per series
   #334); one the layout cannot hold keeps the automatic layout and is
   reported as dropped with the reason.
 
-`FiggyChart.set_radar_document(json, options?)` opens a document in the
+`FiggyChart.setRadarDocument(json, options?)` opens a document in the
 browser and returns the conversion report (`{ config, series, uploads,
-columns, notes }`), which `convert_radar_document(json, {chart_area})`
+columns, notes }`), which `convertRadarDocument(json, {chart_area})`
 previews without a chart; its `{ "refuse": [...] | "any" }` option refuses
 a lossy document with `code: "conversion_loss"` before anything changes
 (#334; see [WASM.md](WASM.md#model-api)). In
@@ -300,8 +300,8 @@ cargo test --locked -p figgy-renderer --features serde --test radar_series_rende
 포인터 아래 꼭짓점, 또는 아래 변이나 채움에서 가까운 끝점의 범주 번호를
 `PickedData::Point { point_index, .. }`로 돌려준다. 겹치면 마커가 외곽선을, 외곽선이 채움을
 이긴다. `Config.picked_data`의 `PickedDataRef::Point`로 선택한 꼭짓점에는 극좌표 선이나 마커처럼
-차트의 선택 고리가 그려진다. 브라우저의 `FiggyChart.step_selection(dx, dy)`는 `dx`로 범주를
-따라, `dy`로 레이더 시리즈를 건너 꼭짓점을 옮기고, `selection_details`는 선택한 꼭짓점의 범주와
+차트의 선택 고리가 그려진다. 브라우저의 `FiggyChart.stepSelection(dx, dy)`는 `dx`로 범주를
+따라, `dy`로 레이더 시리즈를 건너 꼭짓점을 옮기고, `selectionDetails`는 선택한 꼭짓점의 범주와
 값을 알려 준다.
 
 `labels: RadarSeriesLabels`는 위치(`RadarLabels::None`, `Values`, `Emphasized`), 소수 자릿수,
@@ -338,5 +338,5 @@ cargo test --locked -p figgy-renderer --features serde --test radar_series_rende
 적은 라벨 문자열을 모든 시리즈에 넣는다. 글꼴과 글자색은 범주·고리 라벨과 범례로, 선택한
 꼭짓점은 선택 상태로, 제목·범례·고리 라벨의 이동량은 해당 오프셋으로, 스포크 라벨 하나의 이동량은 그 범주의 `label_offset`(스포크 기준 좌표, #309)으로 옮긴다. 호버, 시리즈 전체
 선택, 차트 스타일의 `emphasis_brightness`(고른 꼭짓점은 선택 고리로 강조한다), 배경은 옮기지 않는다. 명시한 그리기 영역(`decorations.data_area`)은 여백을 맞춰 그리기 영역이 되고(가장자리는 정수 픽셀로 반올림; #334), 레이아웃에 들어가지 않으면 자동 레이아웃을 유지하고 이유와 함께 dropped로 보고한다. 데이터 라벨 이동량은 시리즈의 `labels.offsets`가 된다. 브라우저에서는
-`FiggyChart.set_radar_document(json, options?)`로 문서를 열고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 받는다. 차트 없이 이 보고서를 미리 보려면 `convert_radar_document(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고). 이번 릴리스에서 `FiggyBoundedChart`의 `"radar"` 계열은
+`FiggyChart.setRadarDocument(json, options?)`로 문서를 열고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 받는다. 차트 없이 이 보고서를 미리 보려면 `convertRadarDocument(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고). 이번 릴리스에서 `FiggyBoundedChart`의 `"radar"` 계열은
 이 메서드를 안내하는 오류를 돌려준다.

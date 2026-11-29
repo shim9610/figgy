@@ -136,7 +136,7 @@ the format's unit) and `Custom { origin, labels }` (the host's string for
 period `n`; a period past the list draws no label) need a step. `%b` prints
 the month's three-letter English name. `default::default_calendar_timeline_config()`
 puts a month header over Monday weeks on a timeline. Use `Renderer::add_hilo_column` (native) or
-`register_column_f64` / `update_register_column_f64` (web `Float64Array`) for
+`registerColumnF64` / `updateRegisterColumnF64` (web `Float64Array`) for
 high-resolution absolute Unix timestamps; those paths preserve sub-f32 deltas
 on the GPU as f32 hi/lo pairs.
 The browser demo at [crates/web/timestamp-demo.html](https://github.com/shim9610/figgy/blob/master/crates/web/timestamp-demo.html)
@@ -149,7 +149,7 @@ scale against that contract.
 | `text` | `RichText` | greek / sub/super / bold/italic styled segments; `align` (`Left` default / `Center` / `Right`) places the lines of multi-line text |
 | `visible` | bool | |
 | `offset_x / y` | f32 | Fine position offset (px). It does not change the margins; a title drag accumulates here. The left and right axis titles read it in the rotated title's own frame |
-| `top_margin` | f32 | (chart_title only) chart-title band height; the title's line (its font's line ascent and descent, or its ink where that reaches further) is centred in it, so titles of one font and size share a baseline whatever their letters. The title helpers (`Chart::with_title`, the web `set_title`) grow it through `layout::fit_chart_title_margin` when the title is taller than the band; a value injected directly is kept as given |
+| `top_margin` | f32 | (chart_title only) chart-title band height; the title's line (its font's line ascent and descent, or its ink where that reaches further) is centred in it, so titles of one font and size share a baseline whatever their letters. The title helpers (`Chart::with_title`, the web `setTitle`) grow it through `layout::fit_chart_title_margin` when the title is taller than the band; a value injected directly is kept as given |
 
 ### Math in `RichText`
 
@@ -207,9 +207,9 @@ every construction.
 | Variant / JSON mode | Meaning |
 |---|---|
 | `Precise` / omitted or `{ "mode": "precise" }` | Default scientific renderer; serialized default omits `draw_style` |
-| `Sketch` / `{ "mode": "sketch", ... }` | Hand-drawn chart-wide style. Draws line, scatter and errorbar series; bars, fields, contours and vectors are skipped (query with `draw_style_supports`). Parameter metadata comes from `DrawStyle::param_specs_for_mode("sketch")` (web: `draw_style_param_specs("sketch")`) |
-| `Milkyway` / `{ "mode": "milkyway", ... }` | Astrophotograph chart-wide style. Draws line, scatter and errorbar series; bars, fields, contours and vectors are skipped (query with `draw_style_supports`). Parameter metadata comes from `DrawStyle::param_specs_for_mode("milkyway")` (web: `draw_style_param_specs("milkyway")`) |
-| `Constellation` / `{ "mode": "constellation", ... }` | ScatterLine-only star chart style. Parameter metadata comes from `DrawStyle::param_specs_for_mode("constellation")` (web: `draw_style_param_specs("constellation")`) |
+| `Sketch` / `{ "mode": "sketch", ... }` | Hand-drawn chart-wide style. Draws line, scatter and errorbar series; bars, fields, contours and vectors are skipped (query with `draw_style_supports`). Parameter metadata comes from `DrawStyle::param_specs_for_mode("sketch")` (web: `drawStyleParamSpecs("sketch")`) |
+| `Milkyway` / `{ "mode": "milkyway", ... }` | Astrophotograph chart-wide style. Draws line, scatter and errorbar series; bars, fields, contours and vectors are skipped (query with `draw_style_supports`). Parameter metadata comes from `DrawStyle::param_specs_for_mode("milkyway")` (web: `drawStyleParamSpecs("milkyway")`) |
+| `Constellation` / `{ "mode": "constellation", ... }` | ScatterLine-only star chart style. Parameter metadata comes from `DrawStyle::param_specs_for_mode("constellation")` (web: `drawStyleParamSpecs("constellation")`) |
 
 ### `PolarOptions` (`Config::polar`)
 
@@ -283,7 +283,7 @@ document.
 
 Dragging follows the polar frames. The radius axis ray (`"axis_left"`) turns
 around the centre: with the pointer position (`Draggable::drag_from`,
-`Config::nudge_from`, what the web wrapper's `on_move` sends) it follows the
+`Config::nudge_from`, what the web wrapper's `onMove` sends) it follows the
 pointer's angle exactly, without one (`drag_by`, keyboard nudges) a point on the outer ring
 follows the drag's component across the ray; the result lands in
 `radial_label_angle_degrees`. The angle axis is the outer ring, the data
@@ -733,7 +733,7 @@ overlay's and each subplot's (overlays included) and names the legend by its
 on purpose. A registered chart's view reports them as
 `RenderWarning::LegendSymbolMismatch` in `ChartView::render_warnings`,
 re-derived whenever `prepare_registered` redraws it after a config or series
-edit, and the web wrapper's `render_warnings()` JSON carries them
+edit, and the web wrapper's `renderWarnings()` JSON carries them
 (`kind: "LegendSymbolMismatch"`, `legend`, `entry`, `series_id`, `reason`).
 A view of a held `Chart` (`create_chart_view`) has no series and never
 reports them; such a host calls `Config::legend_warnings` itself.
@@ -931,7 +931,7 @@ Series are declared via `data_config::SeriesConfig`. Its `render_type` decides w
 
 | Type | Fields | Role |
 |---|---|---|
-| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, render_type` | Full series declaration. `z_column` is the height read on `right_y` on a 3D chart ([`View3d`](#view3d-configview_3d)), kept and unused on a flat chart. `source_id` is optional host provenance for picking; `x_column / y_column` are renderer-registered ids, resident in the pool or backed by a replayable nonresident source. In the web editing flow, `legend.content` is the live label authority; ordinary series edits update recognized legend symbols only and preserve user text. `SeriesConfig.label` becomes authoritative only for an explicit `reset_legend_from_series_labels()` rebuild |
+| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, render_type` | Full series declaration. `z_column` is the height read on `right_y` on a 3D chart ([`View3d`](#view3d-configview_3d)), kept and unused on a flat chart. `source_id` is optional host provenance for picking; `x_column / y_column` are renderer-registered ids, resident in the pool or backed by a replayable nonresident source. In the web editing flow, `legend.content` is the live label authority; ordinary series edits update recognized legend symbols only and preserve user text. `SeriesConfig.label` becomes authoritative only for an explicit `resetLegendFromSeriesLabels()` rebuild |
 | `DataRenderType` | enum, 16 variants | What the series draws; each variant carries exactly the sub-styles it uses. Markers, a line, error bars and stems are one variant, `Xy(XySeries { scatter, line, errors, stem })` with `ErrorBars { x, y, style }`; a fill, contours and a surface look over a matrix are `Field(FieldSeries { matrix, fill, contour, surface })`. JSON writes one key per combination, listed below |
 | `ErrorRef` | `Symmetric { column }` or `Asymmetric { lower, upper }` | Errorbar column reference. Symmetric = ±σ, Asymmetric = lower/upper split |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, interpolation` | Line appearance. `fill` adds an area under the line (`ToBaseline(y)`) or between this line and another series (`ToSeries(series_id)`); `fill_color` defaults to `line_color` at a quarter of its alpha; `interpolation` is `Linear` (default), `StepPre`, `StepPost` or `StepMid`. See [Area fill and step lines](#area-fill-and-step-lines) |
@@ -997,7 +997,7 @@ without them parse and serialize byte-identically.
   on a logarithmic colourbar, draws in `nan_color`.
   `Chart::auto_fit_colorbar_union(pool, ids, padding)` fits the shared range
   over the column ids it is given, matrix and colour-map columns alike; the web
-  `auto_fit_colorbar` collects every matrix, point colour-map and vector
+  `autoFitColorbar` collects every matrix, point colour-map and vector
   colour-map column of the chart itself.
 - `point_size_map: Option<PointSizeMap { column, domain_min, domain_max, min_px, max_px, scale }>`
   maps `domain_min..domain_max` onto the marker radius `min_px..max_px` (logical
@@ -1016,8 +1016,8 @@ without them parse and serialize byte-identically.
 - The value columns are index-aligned with the series' x/y columns and must cover
   every point; a shorter column is a prepare error. As with any series column,
   removing one invalidates the series. Picking
-  (`ChartMut::pick`, web `pick_point`), the picked ring, the web
-  `selection_details` (`color_value` / `size_value`) and PNG export all follow
+  (`ChartMut::pick`, web `pickPoint`), the picked ring, the web
+  `selectionDetails` (`color_value` / `size_value`) and PNG export all follow
   the mapped colour and radius. Streamed sources are rejected;
   the maps require GPU-resident columns. Stylized draw styles (Sketch, Milkyway,
   Constellation) ignore the maps, as they ignore the style table.
@@ -1068,7 +1068,7 @@ An upserted value column restyles the points on the next draw.
   `VectorStyle::auto_scale_target_px` (`sqrt(data area / arrows)` times
   0.9, at least the head length). The fit runs once: `Renderer::register_chart`
   on a new chart (`LayoutState::Fitted`), `Renderer::fit_ranges`, and
-  `Renderer::commit_auto_fit_all` (the browser `auto_fit_all`) run
+  `Renderer::commit_auto_fit_all` (the browser `autoFitAll`) run
   `Renderer::fit_vector_scales`, which stores the result in `scale` and
   turns `auto_scale` off, so the stored scale stays through later fits. A
   field of zero vectors keeps the flag. The arrows always draw at the
@@ -1085,7 +1085,7 @@ An upserted value column restyles the points on the next draw.
 
 Interaction follows the form. A point vector is picked at its anchor like a
 marker, with half the wider of head and shaft as its radius; the picked ring,
-the web `step_selection` and `selection_details` (`u`, `v`, `color_value`) and
+the web `stepSelection` and `selectionDetails` (`u`, `v`, `color_value`) and
 PNG export follow. A grid vector is picked and highlighted by cell on its `u` grid, like a
 heatmap cell. Auto fit (`begin_series_fit_extent`, the web extent requests)
 covers the anchors, plus the tips of a data-scaled point vector; a grid's
@@ -1126,7 +1126,7 @@ and the colour column.
   host uploads.
 - The z fit adds `[z_min + f·w_min, z_max + f·w_max]` for a `Data` arrow,
   from column statistics.
-- Pick, the anchor ring, `step_selection` and `selection_details` (adding
+- Pick, the anchor ring, `step_selection` and `selectionDetails` (adding
   `z` and `w`) work as for a 3D marker. Streamed sources are rejected.
 
 <a id="streamlines"></a>
@@ -1201,7 +1201,7 @@ then every picked highlight", each in the order of the series list, never
 re-sorted. Another series' fill therefore never covers this series'
 line, and fills composite over each other in declaration order. The fill is a
 property of the line, not a hit target: `ChartMut::pick` /
-`ChartMut::pick_data` (web `pick_point` / `pick_data`) and the selection overlay
+`ChartMut::pick_data` (web `pickPoint` / `pickData`) and the selection overlay
 keep working on the line's samples, and selecting the series selects its fill. The legend mark of a filled series carries a band of
 the fill colour under its rule, inside the same fixed-width symbol field.
 
@@ -1331,7 +1331,7 @@ the series is a `Heatmap` shaded `Flat` (a `Contour`, a `HeatmapContour`, an
 `Interpolated` fill and a grid vector read a rectangular lattice), the x and
 y axes are linear, the chart is flat (no `view_3d`), and the columns are
 resident (streamed sources are rejected). Hover, click, `step_selection`
-and the picked outline are the heatmap's; `selection_details()` reports the
+and the picked outline are the heatmap's; `selectionDetails()` reports the
 raised centre of an odd column.
 
 <a id="colour-images-imshow"></a>
@@ -1352,7 +1352,7 @@ equalization, gamma or false colour itself. No colourbar is read or required: th
 bilinearly between the sample points; a cell with a non-finite value in any
 channel is unpainted and not picked. Hover, click, `step_selection` and the
 picked outline are the heatmap's cell interactions; a picked cell's
-`selection_details()` reports `red`, `green` and `blue`. The drawn extent
+`selectionDetails()` reports `red`, `green` and `blue`. The drawn extent
 is the smallest of the three channels', reported through
 `series_draw_info` as a heatmap's.
 
@@ -1522,7 +1522,7 @@ Interaction: the data pick (`ChartMut::pick_data`) answers the row whose nearest
 segment is within the distance as `PickedData::Point { point_index }`, the
 row; the picked row is redrawn in the selection's colour and width over
 every row; `step_selection` walks the rows (bounded by the shortest
-column); a picked row's `selection_details()` reports `values` (one per
+column); a picked row's `selectionDetails()` reports `values` (one per
 axis) and, mapped, `color_value`. Each axis's tick labels drag into its
 `label_offset`; the category axis, the title, the legend and the plot area
 drag and resize as on any rectangular chart. Polar, ternary and 3D charts
@@ -1540,8 +1540,8 @@ learns its 11-edge / 9-count histogram drew 9 bars, and it reports the
 `min(x, y)` truncation of lines and scatters through the same call.
 
 Histogram, Heatmap, Contour and HeatmapContour series are not answered by the
-point picker (`ChartMut::pick`, web `pick_point`), which handles line,
-scatter and point-vector series; `ChartMut::pick_data` (web `pick_data`)
+point picker (`ChartMut::pick`, web `pickPoint`), which handles line,
+scatter and point-vector series; `ChartMut::pick_data` (web `pickData`)
 picks them. Histograms fit from their edges and values. A contour or an
 interpolated field fits to its outermost samples (the midpoints of the edge
 coordinates under `Edges`), and a flat field to its cell boundaries.
@@ -1673,7 +1673,7 @@ pub struct Config {
 
 `LabelFormat::Timestamp`는 숫자 좌표를 시간으로 표시한다. 기본값은 UTC 기준 Unix 초와 `AutoCalendar` 눈금 배치다. JavaScript 타임스탬프에는 `unit: TimestampUnit::Milliseconds`를, 한국 표준시(UTC+9)처럼 고정 시차를 적용하려면 `timezone: TimestampZone::FixedOffsetMinutes(540)`을 사용한다(타입은 `renderer::format`에 있다).
 `AutoCalendar`는 라벨 너비를 측정해 달력상의 눈금 간격을 조절한다. `Pattern` 라벨이면 패턴이 출력하는 가장 작은 필드보다 촘촘한 간격을 고르지 않는다(`%f` 초 미만, `%S` 초, `%M` 분, `%H` 시, `%d` 일, `%m`·`%b` 월, `%Y` 연). 그래서 `%Y-%m`은 많아야 한 달에 눈금 하나를 두고 같은 월 라벨을 되풀이하지 않는다(#411). 그 간격으로 눈금 하나도 들지 않는 짧은 범위나 필드가 없는 패턴은 이전과 같이 고른다. `step: Some(CalendarStep::…)`(#357: `Day`, `Week { start: Weekday::Monday }`, `Month`, `Quarter`, `Year`)으로 단위를 정하면 그 단위의 경계마다 현지 자정에 눈금을 둔다. `period_labels: true`이면 라벨을 기간의 가운데에 놓고(월 머리글), 범위 안에 든 기간의 몫보다 넓은 라벨은 그리지 않는다. 라벨 방식 `TimestampLabelMode::Relative { origin, prefix }`("Week 0", "Week 1", …. `origin`이 든 기간부터 단위 수를 센다. `origin`은 형식의 `unit`으로 적은 정수 타임스탬프다)와 `Custom { origin, labels }`(기간 `n`에 호스트가 준 문자열. 목록을 넘어선 기간은 라벨을 그리지 않는다)에는 `step`이 있어야 한다. `%b`는 월의 영어 세 글자 이름을 쓴다. `default::default_calendar_timeline_config()`는 타임라인의 월요일 주 눈금 위에 월 머리글을 얹은 설정이다.
-큰 Unix 시간 값에서도 작은 시간 차이를 보존하려면 네이티브에서는 `Renderer::add_hilo_column`, 웹에서는 `Float64Array`를 받는 `register_column_f64` / `update_register_column_f64`를 사용한다. GPU에는 `(hi: f32, lo: f32)` 쌍으로 저장된다.
+큰 Unix 시간 값에서도 작은 시간 차이를 보존하려면 네이티브에서는 `Renderer::add_hilo_column`, 웹에서는 `Float64Array`를 받는 `registerColumnF64` / `updateRegisterColumnF64`를 사용한다. GPU에는 `(hi: f32, lo: f32)` 쌍으로 저장된다.
 [시간축 데모](https://github.com/shim9610/figgy/blob/master/crates/web/timestamp-demo.html)에서 시간 범위, 차트 너비와 출력 배율을 바꾸며 결과를 확인할 수 있다.
 
 ### `AxisTitleOptions` / `ChartTitleOptions`
@@ -1682,7 +1682,7 @@ pub struct Config {
 | `text` | `RichText` | 그리스 문자·위아래 첨자·굵게·기울임 등을 구간별로 지정한 텍스트. `align`(기본 `Left` / `Center` / `Right`)은 여러 줄 텍스트의 각 줄 위치를 정한다. |
 | `visible` | bool | |
 | `offset_x / y` | f32 | 제목 위치를 미세 조절하는 이동량(px). 여백 계산에는 반영하지 않으며 제목을 드래그한 결과가 여기에 누적된다. 좌·우 축 제목은 회전한 제목의 좌표계로 읽는다 |
-| `top_margin` | f32 | 차트 제목 영역의 높이(`chart_title` 전용). 제목의 줄(글꼴의 줄 높이, 잉크가 그보다 더 멀리 닿으면 잉크)이 이 영역의 가운데에 놓이므로, 글꼴과 크기가 같은 제목은 글자와 상관없이 같은 기준선에 선다. 제목 헬퍼(`Chart::with_title`, 웹 `set_title`)는 제목이 영역보다 높을 때 `layout::fit_chart_title_margin`으로 이 값을 늘리며, 설정에 직접 넣은 값은 그대로 둔다. |
+| `top_margin` | f32 | 차트 제목 영역의 높이(`chart_title` 전용). 제목의 줄(글꼴의 줄 높이, 잉크가 그보다 더 멀리 닿으면 잉크)이 이 영역의 가운데에 놓이므로, 글꼴과 크기가 같은 제목은 글자와 상관없이 같은 기준선에 선다. 제목 헬퍼(`Chart::with_title`, 웹 `setTitle`)는 제목이 영역보다 높을 때 `layout::fit_chart_title_margin`으로 이 값을 늘리며, 설정에 직접 넣은 값은 그대로 둔다. |
 
 ### `RichText`의 수식
 
@@ -1700,9 +1700,9 @@ pub struct Config {
 | 종류 / JSON mode | 의미 |
 |---|---|
 | `Precise` / 생략 또는 `{ "mode": "precise" }` | 기본 정밀 렌더러. 기본 직렬화에서는 `draw_style` 키가 생략됨 |
-| `Sketch` / `{ "mode": "sketch", ... }` | 차트 전체 손그림 스타일. 선·산점도·오차 막대 시리즈를 그리고 막대·필드·등고선·벡터는 그리지 않는다(`draw_style_supports`로 확인). 옵션 메타데이터는 `DrawStyle::param_specs_for_mode("sketch")`(웹: `draw_style_param_specs("sketch")`)에서 조회한다 |
-| `Milkyway` / `{ "mode": "milkyway", ... }` | 차트 전체 천체사진 스타일. 선·산점도·오차 막대 시리즈를 그리고 막대·필드·등고선·벡터는 그리지 않는다(`draw_style_supports`로 확인). 옵션 메타데이터는 `DrawStyle::param_specs_for_mode("milkyway")`(웹: `draw_style_param_specs("milkyway")`)에서 조회한다 |
-| `Constellation` / `{ "mode": "constellation", ... }` | `ScatterLine` 전용 별자리 스타일. 데이터 점 위치의 별과 반투명 연결선을 그린다. 별 크기는 `point_size`를 따른다. 옵션 범위는 `DrawStyle::param_specs_for_mode("constellation")`(웹: `draw_style_param_specs("constellation")`)에서 조회한다. |
+| `Sketch` / `{ "mode": "sketch", ... }` | 차트 전체 손그림 스타일. 선·산점도·오차 막대 시리즈를 그리고 막대·필드·등고선·벡터는 그리지 않는다(`draw_style_supports`로 확인). 옵션 메타데이터는 `DrawStyle::param_specs_for_mode("sketch")`(웹: `drawStyleParamSpecs("sketch")`)에서 조회한다 |
+| `Milkyway` / `{ "mode": "milkyway", ... }` | 차트 전체 천체사진 스타일. 선·산점도·오차 막대 시리즈를 그리고 막대·필드·등고선·벡터는 그리지 않는다(`draw_style_supports`로 확인). 옵션 메타데이터는 `DrawStyle::param_specs_for_mode("milkyway")`(웹: `drawStyleParamSpecs("milkyway")`)에서 조회한다 |
+| `Constellation` / `{ "mode": "constellation", ... }` | `ScatterLine` 전용 별자리 스타일. 데이터 점 위치의 별과 반투명 연결선을 그린다. 별 크기는 `point_size`를 따른다. 옵션 범위는 `DrawStyle::param_specs_for_mode("constellation")`(웹: `drawStyleParamSpecs("constellation")`)에서 조회한다. |
 
 ### `PolarOptions` (`Config::polar`)
 
@@ -1755,7 +1755,7 @@ pub struct Config {
 각자 `polar`를 가지므로 한 문서에 극좌표 패널과 직교 패널을 섞을 수 있다.
 
 드래그는 극좌표 프레임을 따른다. 반지름 축 반직선(`"axis_left"`)은 중심을 축으로 돈다. 포인터 위치가
-있으면(`Draggable::drag_from`, `Config::nudge_from`, `on_move`가 보내는 값) 포인터의 각도를 그대로
+있으면(`Draggable::drag_from`, `Config::nudge_from`, 웹 래퍼의 `onMove`가 보내는 값) 포인터의 각도를 그대로
 따르고, 없으면(`drag_by`, 키보드 이동) 바깥 고리 위의 점이 드래그의 반직선 수직 성분만큼 따라간다.
 결과는 `radial_label_angle_degrees`에 기록된다. 각도 축은 바깥 고리, 곧 데이터 경계이므로
 `"axis_bottom"`은 히트 영역도 분리(`line_offset`)도 없다. 각도 눈금 라벨(`"tick_labels_bottom"`)은
@@ -2113,7 +2113,7 @@ pub struct Config {
 
 | 타입 | 필드 | 역할 |
 |---|---|---|
-| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, render_type` | 시리즈 설정. `z_column`은 3D 차트에서 `right_y`로 읽는 높이이며 평면 차트에서는 보관만 하고 쓰지 않는다. `source_id`는 생략할 수 있으며, 피킹·선택 결과에서 호스트가 데이터 출처를 구분하는 데 쓴다. 컬럼 ID는 상주 풀 또는 재공급 가능한 비상주 소스를 가리킨다. 웹 편집 중 표시할 라벨은 `legend.content`를 기준으로 하며 일반 시리즈 편집은 기호만 갱신한다. `SeriesConfig.label`은 `reset_legend_from_series_labels()`로 범례를 다시 만들 때 사용한다. |
+| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, render_type` | 시리즈 설정. `z_column`은 3D 차트에서 `right_y`로 읽는 높이이며 평면 차트에서는 보관만 하고 쓰지 않는다. `source_id`는 생략할 수 있으며, 피킹·선택 결과에서 호스트가 데이터 출처를 구분하는 데 쓴다. 컬럼 ID는 상주 풀 또는 재공급 가능한 비상주 소스를 가리킨다. 웹 편집 중 표시할 라벨은 `legend.content`를 기준으로 하며 일반 시리즈 편집은 기호만 갱신한다. `SeriesConfig.label`은 `resetLegendFromSeriesLabels()`로 범례를 다시 만들 때 사용한다. |
 | `DataRenderType` | 16종 열거형 | 시리즈가 그리는 것. 종류마다 쓰는 스타일만 가진다. 마커·선·오차 막대·스템은 한 종류 `Xy(XySeries { scatter, line, errors, stem })`(`ErrorBars { x, y, style }`)이고, 행렬 위의 채움·등고선·곡면 모양은 `Field(FieldSeries { matrix, fill, contour, surface })`다. JSON에는 조합마다 키 하나를 쓰며 아래 표에 있다. |
 | `ErrorRef` | `Symmetric { column }` 또는 `Asymmetric { lower, upper }` | 오차 막대 컬럼 참조. Symmetric은 ±σ, Asymmetric은 아래·위 값을 별도 지정 |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, interpolation` | 선 모양. `fill`은 선 아래(`ToBaseline(y)`) 또는 다른 시리즈까지(`ToSeries(series_id)`) 면을 채우고, `fill_color`는 생략 시 `line_color`의 알파를 1/4로 줄인 색이며, `interpolation`은 `Linear`(기본)·`StepPre`·`StepPost`·`StepMid`다. [면 채움과 계단선](#면-채움과-계단선) 참고 |
@@ -2165,10 +2165,10 @@ pub struct Config {
 
 마커를 그리는 모든 `DataRenderType`은 일반 값 컬럼 두 개를 점에 대응시킬 수 있다. 두 필드는 모두 선택 사항이며 생략하면 JSON에서 빠지므로, 두 필드가 없는 문서는 읽고 다시 써도 바이트 단위로 같다.
 
-- `point_color_map: Option<PointColorMap { column }>`은 `column`의 값으로 점마다 색을 정한다. 히트맵 셀과 똑같이 `Config.colorbar`를 거치므로 범위·스케일·색상표·`nan_color`는 색상 막대가 정하고 차트의 Z 스케일은 하나로 유지된다. 색상 막대가 없으면 시리즈를 거부한다. 유한하지 않은 값과 로그 색상 막대의 0 이하 값은 `nan_color`로 그린다. `Chart::auto_fit_colorbar_union(pool, ids, padding)`은 넘겨받은 컬럼 ID로 공유 범위를 맞추며 행렬 컬럼과 색 매핑 컬럼을 구분하지 않는다. 웹 `auto_fit_colorbar`는 차트의 행렬 컬럼, 점 색 매핑 컬럼, 벡터 색 매핑 컬럼을 모두 모아 맞춘다.
+- `point_color_map: Option<PointColorMap { column }>`은 `column`의 값으로 점마다 색을 정한다. 히트맵 셀과 똑같이 `Config.colorbar`를 거치므로 범위·스케일·색상표·`nan_color`는 색상 막대가 정하고 차트의 Z 스케일은 하나로 유지된다. 색상 막대가 없으면 시리즈를 거부한다. 유한하지 않은 값과 로그 색상 막대의 0 이하 값은 `nan_color`로 그린다. `Chart::auto_fit_colorbar_union(pool, ids, padding)`은 넘겨받은 컬럼 ID로 공유 범위를 맞추며 행렬 컬럼과 색 매핑 컬럼을 구분하지 않는다. 웹 `autoFitColorbar`는 차트의 행렬 컬럼, 점 색 매핑 컬럼, 벡터 색 매핑 컬럼을 모두 모아 맞춘다.
 - `point_size_map: Option<PointSizeMap { column, domain_min, domain_max, min_px, max_px, scale }>`은 `domain_min..domain_max`를 마커 반지름 `min_px..max_px`에 대응시킨다. 단위는 `point_size`와 같은 논리 픽셀이며 출력 배율도 똑같이 적용된다. 범위는 유한하고 `domain_min < domain_max`여야 하며, `min_px`와 `max_px`는 유한한 0 이상의 값이고 `min_px <= max_px`여야 한다. `scale`은 `SizeScale::Area`(기본값. 값이 마커 넓이에 비례하며 버블 크기를 읽는 일반적인 방식) 또는 `Radius`다. 범위 밖 값은 양 끝으로 고정하고, 유한하지 않은 값은 점을 숨기며 피킹에서도 뺀다. 범위는 컬럼에서 추측하지 않는다. `PointSizeMap::fit_domain(min, max)`는 `auto_ticks`가 눈금 간격을 쓰듯 호스트가 이미 가진 통계로 범위만 쓰므로, 점을 추가해도 다른 점의 크기가 바뀌지 않는다. `PointSizeMap::radius_px(value)`가 그리는 반지름을 돌려주며 피킹도 같은 반지름을 쓴다.
 - 채널별 우선순위는 개별 설정 > 값 매핑 > 스타일 표 슬롯 > 시리즈 기본값이다. 모양은 계속 표·개별 설정·기본값에서 정하므로 범주형 모양 컬럼과 연속 색 컬럼을 함께 쓸 수 있다. `point_size`를 지정한 개별 설정은 숨겨진 점을 다시 보이게 한다.
-- 값 컬럼은 시리즈의 x/y 컬럼과 인덱스가 맞아야 하고 모든 점을 덮어야 하며, 더 짧으면 준비 단계에서 오류가 난다. 다른 시리즈 컬럼처럼 값 컬럼을 지우면 시리즈가 무효가 된다. 피킹(`ChartMut::pick`, 웹 `pick_point`), 선택 테두리, 웹 `selection_details`(`color_value` / `size_value`), PNG 출력이 모두 매핑된 색과 반지름을 따른다. 매핑에는 GPU 상주 컬럼이 필요하므로 스트리밍 소스는 거부한다. Sketch·Milkyway·Constellation 스타일은 스타일 표와 마찬가지로 매핑을 무시한다.
+- 값 컬럼은 시리즈의 x/y 컬럼과 인덱스가 맞아야 하고 모든 점을 덮어야 하며, 더 짧으면 준비 단계에서 오류가 난다. 다른 시리즈 컬럼처럼 값 컬럼을 지우면 시리즈가 무효가 된다. 피킹(`ChartMut::pick`, 웹 `pickPoint`), 선택 테두리, 웹 `selectionDetails`(`color_value` / `size_value`), PNG 출력이 모두 매핑된 색과 반지름을 따른다. 매핑에는 GPU 상주 컬럼이 필요하므로 스트리밍 소스는 거부한다. Sketch·Milkyway·Constellation 스타일은 스타일 표와 마찬가지로 매핑을 무시한다.
 
 값 컬럼을 갱신하면 다음 그리기부터 점에 반영된다. [examples/value_maps.rs](examples/value_maps.rs)에 두 매핑을 함께 쓰는 예제가 있다.
 
@@ -2185,12 +2185,12 @@ pub struct Config {
 
 - `color`는 `color_map`이 없을 때의 화살표 색이다. `width_px`(몸통 두께), `head_length_px`, `head_width_px`는 `point_size`와 같은 논리 픽셀이며 출력 배율이 적용되고, 유한한 0 이상의 값이어야 한다. 화살표가 머리보다 짧으면 머리를 화살표 길이에 맞춰 줄인다.
 - `scale`: `VectorScale::Pixels { px_per_unit }`는 `px_per_unit * |(u, v)|` 픽셀 길이로 그리며, 방향은 두 축의 단위당 픽셀 비율을 따른다. 그래서 (1, 1) 벡터는 데이터 영역의 가로세로 비율만큼 기운다. `VectorScale::Data { factor }`는 축 변환을 거쳐 끝점을 데이터 좌표 `anchor + factor * (u, v)`에 두므로, 화살표가 뒤집힌 축이나 로그축을 따르고 끝점도 자동 범위 맞춤에 들어간다. 배율은 유한하고 0이 아니어야 한다. `VectorStyle::fit_scale(u_bounds, v_bounds, target)`은 호스트가 이미 가진 성분 통계로, 그 범위에서 가능한 가장 긴 벡터가 `target`(`Pixels`는 논리 픽셀, `Data`는 데이터 단위)이 되도록 배율만 쓴다. 따라서 표본을 추가해도 다른 화살표의 길이가 바뀌지 않는다.
-- `auto_scale`(#357): 다음 맞춤이 `Pixels` 배율을 쓸지 정한다. 쓰면 가장 긴 벡터가 화살표 간격만큼(`VectorStyle::auto_scale_target_px`: `sqrt(데이터 영역 / 화살표 수)`의 0.9배, 머리 길이 이상) 그려진다. 맞춤은 한 번만 한다. 새 차트(`LayoutState::Fitted`)의 `Renderer::register_chart`, `Renderer::fit_ranges`, `Renderer::commit_auto_fit_all`(웹 `auto_fit_all`)이 `Renderer::fit_vector_scales`를 실행해 결과를 `scale`에 저장하고 `auto_scale`을 끈다. 그래서 이후 맞춤에서도 저장된 배율이 유지된다. 성분이 모두 0인 필드는 이 값을 그대로 둔다. 화살표는 항상 저장된 `scale`로 그린다. 시리즈 생성자는 이 값을 켜고, 명시적 배율인 `fit_scale`, `fit_scale_3d`, `vector_scale` 빌더는 끈다. `false`이면 JSON에서 생략하며, 이 키가 없는 문서는 `false`로 읽는다.
+- `auto_scale`(#357): 다음 맞춤이 `Pixels` 배율을 쓸지 정한다. 쓰면 가장 긴 벡터가 화살표 간격만큼(`VectorStyle::auto_scale_target_px`: `sqrt(데이터 영역 / 화살표 수)`의 0.9배, 머리 길이 이상) 그려진다. 맞춤은 한 번만 한다. 새 차트(`LayoutState::Fitted`)의 `Renderer::register_chart`, `Renderer::fit_ranges`, `Renderer::commit_auto_fit_all`(웹 `autoFitAll`)이 `Renderer::fit_vector_scales`를 실행해 결과를 `scale`에 저장하고 `auto_scale`을 끈다. 그래서 이후 맞춤에서도 저장된 배율이 유지된다. 성분이 모두 0인 필드는 이 값을 그대로 둔다. 화살표는 항상 저장된 `scale`로 그린다. 시리즈 생성자는 이 값을 켜고, 명시적 배율인 `fit_scale`, `fit_scale_3d`, `vector_scale` 빌더는 끈다. `false`이면 JSON에서 생략하며, 이 키가 없는 문서는 `false`로 읽는다.
 - `pivot`: `Tail`(기본값, 기준점이 꼬리), `Middle`, `Tip`.
 - `min_length_px`: 배율을 적용한 길이가 이보다 짧은 화살표는 그리지 않는다. 0 벡터와 유한하지 않은 성분이나 기준점도 그리지 않는다.
 - `color_map: Option<VectorColorMap>`: 점 형식에는 `Column(id)`, 격자 형식에는 `Grid(MatrixRef)`를 쓰며 성분 형식과 맞아야 한다. 값은 히트맵 셀이나 `point_color_map` 마커와 똑같이 `Config.colorbar`로 색이 정해지며, 색상 막대가 없으면 시리즈를 거부한다.
 
-상호작용은 성분 형식을 따른다. 점 벡터는 마커처럼 기준점에서 피킹하며, 반지름은 머리와 몸통 중 넓은 쪽의 절반이다. 선택 테두리, 웹 `step_selection`과 `selection_details`(`u`, `v`, `color_value`), PNG 출력도 같은 기준을 쓴다. 격자 벡터는 히트맵 셀처럼 `u` 격자의 셀 단위로 피킹하고 강조한다. 자동 범위 맞춤(`begin_series_fit_extent`, 웹 범위 요청)은 기준점과 데이터 배율 점 벡터의 끝점을 포함하며, 격자 벡터의 데이터 배율 끝점은 포함하지 않는다. 성분에는 GPU 상주 컬럼이 필요하므로 스트리밍 소스는 거부한다. Sketch·Milkyway·Constellation 스타일은 벡터를 그리지 않는다(`draw_style_supports`가 `false`를 돌려준다). 범례 기호는 시리즈 색의 화살표 머리가 달린 선이다.
+상호작용은 성분 형식을 따른다. 점 벡터는 마커처럼 기준점에서 피킹하며, 반지름은 머리와 몸통 중 넓은 쪽의 절반이다. 선택 테두리, 웹 `stepSelection`과 `selectionDetails`(`u`, `v`, `color_value`), PNG 출력도 같은 기준을 쓴다. 격자 벡터는 히트맵 셀처럼 `u` 격자의 셀 단위로 피킹하고 강조한다. 자동 범위 맞춤(`begin_series_fit_extent`, 웹 범위 요청)은 기준점과 데이터 배율 점 벡터의 끝점을 포함하며, 격자 벡터의 데이터 배율 끝점은 포함하지 않는다. 성분에는 GPU 상주 컬럼이 필요하므로 스트리밍 소스는 거부한다. Sketch·Milkyway·Constellation 스타일은 벡터를 그리지 않는다(`draw_style_supports`가 `false`를 돌려준다). 범례 기호는 시리즈 색의 화살표 머리가 달린 선이다.
 
 성분 컬럼을 갱신하면 다음 그리기부터 화살표에 반영된다. [examples/vector_field.rs](examples/vector_field.rs)에 두 형식의 예제가 있다.
 
@@ -2206,7 +2206,7 @@ pub struct Config {
 - 피벗은 투영한 축을 따라 옮긴다. 정사영에서는 정확하고 원근 투영에서는 1픽셀 미만의 근사다.
 - `VectorStyle::fit_scale_3d(u_bounds, v_bounds, w_bounds, target)`은 범위로 가능한 가장 긴 벡터 `hypot(max |u|, max |v|, max |w|)`가 `target` 길이가 되도록 배율을 쓴다. 속력으로 칠하려면 호스트가 크기 컬럼을 올린다.
 - z 축 맞춤은 `Data` 화살표에 대해 컬럼 통계로 `[z_min + f·w_min, z_max + f·w_max]`를 더한다.
-- 피킹, 기준점 테두리, `step_selection`, `selection_details`(`z`, `w` 추가)는 3D 마커와 같다. 스트리밍 소스는 거부한다.
+- 피킹, 기준점 테두리, `step_selection`, `selectionDetails`(`z`, `w` 추가)는 3D 마커와 같다. 스트리밍 소스는 거부한다.
 
 <a id="유선"></a>
 
@@ -2232,7 +2232,7 @@ pub struct Config {
 
 규칙(`Config::validate_parallel`, 그릴 때 `InvalidConfig { field: "parallel" }`): 축 둘 이상, 축마다 유한하고 `min < max`인 범위(로그면 양수)와 유한한 `label_offset`, `bottom_x`는 축 수만큼의 범주, `left_y`는 범주형이 아닌 선형 `0..1`에 뒤집지 않음, 극좌표·삼각·3D가 아님, `overlays`·`line_offsets` 없음, `Precise` 스타일, 서브플롯 축 링크 없음. `Config::validate_parallel_series`(등록 시 `InvalidSeriesConfig`): 평행 좌표 차트는 `Parallel` 시리즈만 그리고 `Parallel` 시리즈는 평행 좌표 차트가 필요하며 축마다 컬럼 하나를 댄다(`x_column`·`y_column`은 그 첫 둘). 선은 실선·직선이고 채움이 없으며, `color_column`에는 `Config.colorbar`가 필요하다. 스트리밍 소스는 거부한다. 축 맞춤은 `Chart::auto_fit_parallel_axes`(평행 좌표 차트의 `auto_fit_layer_union`)가 컬럼 통계로 축마다 범위를 쓰며, 차트 자체의 축은 건드리지 않는다.
 
-피킹은 가장 가까운 세그먼트의 행을 `PickedData::Point { point_index }`로 답하고, 선택한 행은 선택 색과 굵기로 모든 행 위에 다시 그린다. `step_selection`은 행을 옮기고, 선택한 행의 `selection_details()`는 축마다의 `values`와 매핑된 `color_value`를 보고한다. 축 수와 행 수에는 상한이 없다.
+피킹은 가장 가까운 세그먼트의 행을 `PickedData::Point { point_index }`로 답하고, 선택한 행은 선택 색과 굵기로 모든 행 위에 다시 그린다. `step_selection`은 행을 옮기고, 선택한 행의 `selectionDetails()`는 축마다의 `values`와 매핑된 `color_value`를 보고한다. 축 수와 행 수에는 상한이 없다.
 
 <a id="면-채움과-계단선"></a>
 
@@ -2244,7 +2244,7 @@ pub struct Config {
 - `fill_color: Option<Color>`는 채움색이다. 생략하면 `line_color`의 알파에 `DataLineStyleConfig::DEFAULT_FILL_ALPHA`(0.25)를 곱한 색을 쓰며, `effective_fill_color()`가 실제로 칠하는 색을 돌려준다.
 - `interpolation: LineInterpolation`은 표본 사이를 직선(`Linear`) 또는 축에 평행한 계단 조각으로 잇는다. `StepPre`는 `x[i]`에서 `y[i + 1]`로 먼저 오른 뒤 `x[i + 1]`까지 수평으로, `StepPost`는 `y[i]`로 `x[i + 1]`까지 간 뒤 그 자리에서 오르고, `StepMid`는 두 x 값의 데이터 좌표 중점에서(픽셀 중점이 아니다. 로그축에서는 둘이 다르다) 오른다. 점선과 피킹이 계단 경로를 따르므로 점선 계단선은 모서리마다 패턴이 이어지고, 수직선 위를 클릭하면 경로상 위치에 따라 두 원본 인덱스 중 가까운 쪽을 돌려준다.
 
-패널 안의 그리기 순서는 "모든 시리즈의 채움 → 모든 시리즈의 본체 → 모든 선택 강조"이며, 각 단계는 설정에 선언한 시리즈 순서를 그대로 따르고 자동으로 정렬하지 않는다. 따라서 다른 시리즈의 채움이 이 시리즈의 선을 덮는 일은 없고, 채움끼리는 선언 순서대로 겹친다. 채움은 선의 속성이지 별도 히트 대상이 아니다. `ChartMut::pick` / `ChartMut::pick_data`(웹 `pick_point` / `pick_data`)와 선택 표시는 선의 표본을 기준으로 동작하며 시리즈를 선택하면 채움도 함께 선택된다. 채움이 있는 시리즈의 범례 기호는 같은 고정 너비 영역 안에서 선 아래에 채움색 띠를 그린다.
+패널 안의 그리기 순서는 "모든 시리즈의 채움 → 모든 시리즈의 본체 → 모든 선택 강조"이며, 각 단계는 설정에 선언한 시리즈 순서를 그대로 따르고 자동으로 정렬하지 않는다. 따라서 다른 시리즈의 채움이 이 시리즈의 선을 덮는 일은 없고, 채움끼리는 선언 순서대로 겹친다. 채움은 선의 속성이지 별도 히트 대상이 아니다. `ChartMut::pick` / `ChartMut::pick_data`(웹 `pickPoint` / `pickData`)와 선택 표시는 선의 표본을 기준으로 동작하며 시리즈를 선택하면 채움도 함께 선택된다. 채움이 있는 시리즈의 범례 기호는 같은 고정 너비 영역 안에서 선 아래에 채움색 띠를 그린다.
 
 제약:
 
@@ -2363,7 +2363,7 @@ pub struct Config {
 
 `chart(chart).series_draw_info(series_id) -> Result<SeriesDrawInfo>`는 실제로 그린 데이터의 수를 알려 준다. 차트가 없으면 `UnknownChart`, 해당 id의 시리즈가 없으면 `InvalidSeriesConfig` 오류를 돌려준다. `drawn_count`, 행렬의 `cols` / `rows`, 잘림 여부인 `truncated`를 확인할 수 있다. 컬럼 길이가 다르면 공통 범위까지만 그리고 그 결과를 보고한다. 예를 들어 경계가 11개이고 빈도 값이 9개이면 막대 9개를 그린다. 선·산점도에서 X와 Y의 길이 중 작은 쪽까지만 그리는 경우도 이 API로 확인할 수 있다.
 
-히스토그램과 행렬 기반 세 형식은 점 피커(`ChartMut::pick`, 웹 `pick_point`)가 아니라 `ChartMut::pick_data`(웹 `pick_data`)로 피킹한다. 점 피커는 선·산점도·점 벡터 시리즈를 다룬다. 히스토그램은 경계와 값으로 범위를 맞춘다. 등고선과 보간 채움은 표본의 양 끝(`Edges`에서는 이웃한 경계의 중점)에, 셀 단위 채움은 셀 경계에 맞춘다.
+히스토그램과 행렬 기반 세 형식은 점 피커(`ChartMut::pick`, 웹 `pickPoint`)가 아니라 `ChartMut::pick_data`(웹 `pickData`)로 피킹한다. 점 피커는 선·산점도·점 벡터 시리즈를 다룬다. 히스토그램은 경계와 값으로 범위를 맞춘다. 등고선과 보간 채움은 표본의 양 끝(`Edges`에서는 이웃한 경계의 중점)에, 셀 단위 채움은 셀 경계에 맞춘다.
 
 **`Renderer::create_style_for_series(cfg)`**는 시리즈 설정에서 색·두께·모양을 읽어 화면용 `ChartStyle`을 만든다. 스타일이 남은 렌더러 GPU 예산을 넘으면 할당하기 전에 오류를 돌려준다. 준비된 프레임이 스타일을 쓰는 동안에는 그 메모리도 예산에 계속 포함된다. 출력용 `create_style_for_series(cfg, scale)`도 같은 검사를 거치며 픽셀 크기에만 배율을 적용한다.
 
