@@ -332,6 +332,8 @@ async fn a_document_without_annotation_ids_stays_editable() {
         chart.selected_annotation().unwrap().as_deref(),
         Some("annotation-3")
     );
+    // A drag moves a drawn item.
+    chart.frame().unwrap();
     chart
         .drag_annotation("annotation-2", 1.0, 1.0, None)
         .unwrap();
