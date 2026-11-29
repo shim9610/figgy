@@ -442,7 +442,7 @@ impl Renderer {
             Ok(chunk) => chunk,
             Err(error) => {
                 drop(encoder);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -480,7 +480,7 @@ impl Renderer {
             Err(error) => {
                 drop((encoder, chunk));
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -512,13 +512,13 @@ impl Renderer {
                     }
                     draw.display_dirty = true;
                 }
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Ok(submission)
             }
             Err(error) => {
                 field.tile.as_mut().ok_or(NO_TILE)?.discard(step)?;
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Err(error)
             }
         }

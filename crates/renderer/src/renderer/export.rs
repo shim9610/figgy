@@ -704,7 +704,7 @@ impl Renderer {
     /// GPU error that reached the uncaptured-error handler meanwhile (a
     /// browser scope resolves asynchronously).
     fn export_end<T>(&mut self, result: Result<T>) -> Result<T> {
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         let value = result?;
         self.health.check()?;
         Ok(value)

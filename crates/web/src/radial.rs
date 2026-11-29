@@ -54,6 +54,7 @@ fn parse_chart(family: &str, value: &str) -> Result<RadialChart, JsValue> {
             // again from the document's values and format (#313); a text
             // the host wrote is drawn as it is.
             chart.regenerate_labels();
+            crate::fill_annotation_ids(&mut chart.annotations.items);
             Ok(chart)
         }
         "categorical" => Err(web_error(

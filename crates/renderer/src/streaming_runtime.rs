@@ -1880,12 +1880,12 @@ impl Renderer {
                     draw.view_rejection = Some(reason);
                 }
                 if let Some(error) = error {
-                    self.end_gpu_frame();
+                    self.retire_outside_frame();
                     return Err(error);
                 }
             }
         }
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         Ok(())
     }
 
@@ -2023,7 +2023,7 @@ impl Renderer {
         if let StreamExecutionMode::Auto { all_submitted, .. } = &mut draw.mode {
             *all_submitted = true;
         }
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         Ok(())
     }
 
@@ -3565,7 +3565,7 @@ impl Renderer {
     #[cfg(target_arch = "wasm32")]
     async fn cancel_streaming_chart_and_wait_unreported(&mut self, chart: ChartId) -> Result<()> {
         self.cancel_streaming_chart(chart)?;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         self.wait_submitted_work().await?;
         self.service_stream_requests();
         if self.stream_status(chart)?.in_flight_chunks != 0 {
@@ -4619,7 +4619,7 @@ impl Renderer {
             self.refresh_chart_stream_display(job, &snapshot.view)?;
             drop(auto_snapshot);
             self.update_auto_stream_fit(job, config, true)?;
-            self.end_gpu_frame();
+            self.retire_outside_frame();
             return Ok(StreamDrawRequestStatus::Backpressure);
         }
         if let StreamExecutionMode::Auto { all_submitted, .. } = &mut draw.mode {
@@ -4630,7 +4630,7 @@ impl Renderer {
         // stream output. Drop the reusable destination once no more chunks
         // can be requested; submitted commands keep their own GPU handles.
         if draw.reusable_work.take().is_some() {
-            self.end_gpu_frame();
+            self.retire_outside_frame();
         }
         Ok(StreamDrawRequestStatus::AllSubmitted)
     }
@@ -4845,7 +4845,7 @@ impl Renderer {
             Ok(chunk) => chunk,
             Err(error) => {
                 drop(encoder);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -4883,7 +4883,7 @@ impl Renderer {
             Err(error) => {
                 drop((encoder, chunk));
                 let discarded = self.discard_stream_recording(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 discarded?;
                 return Err(error);
             }
@@ -4893,7 +4893,7 @@ impl Renderer {
             if let Err(error) = self.update_auto_stream_fit(ticket.job, config, false) {
                 drop((encoder, chunk));
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
             auto_snapshot = self.auto_stream_snapshot(ticket.job);
@@ -4935,7 +4935,7 @@ impl Renderer {
             Err(error) => {
                 drop((encoder, chunk));
                 let discarded = self.discard_stream_recording(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 discarded?;
                 return Err(error.into());
             }
@@ -5008,7 +5008,7 @@ impl Renderer {
             if let Err(error) = mapped {
                 drop((encoder, packet, chunk));
                 let discarded = self.discard_stream_recording(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 discarded?;
                 return Err(error);
             }
@@ -5045,7 +5045,7 @@ impl Renderer {
             Err(error) => {
                 drop((encoder, packet, chunk));
                 let discarded = self.discard_stream_recording(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 discarded?;
                 return Err(error.into());
             }
@@ -5125,13 +5125,13 @@ impl Renderer {
                 draw.display_dirty = true;
                 // This is a Renderer-owned submission. External host recordings
                 // must already be submitted, as for draw/export owned paths.
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 packed?;
                 Ok(submission)
             }
             Err(error) => {
                 let discarded = self.discard_stream_recording(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 discarded?;
                 Err(error)
             }

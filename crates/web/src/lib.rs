@@ -4001,7 +4001,7 @@ mod web {
     pub use decorations::{AxisPreset, inspect_config_layout};
     pub(crate) use decorations::{
         annotation_at, annotation_kind_name, annotation_preview_value, annotation_warnings_json,
-        claim_annotation_id,
+        claim_annotation_id, fill_annotation_ids,
     };
     mod export;
     mod monotonic;

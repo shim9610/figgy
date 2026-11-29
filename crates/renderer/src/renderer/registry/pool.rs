@@ -265,7 +265,7 @@ impl Renderer {
     /// backup slab and end the frame.
     pub(super) fn release_pool_backup(&mut self) {
         self.pool.release_backup();
-        self.end_gpu_frame();
+        self.retire_outside_frame();
     }
 
     /// The release's second step, once the backup's release has completed:
@@ -313,7 +313,7 @@ impl Renderer {
             self.pending_defrag = false;
             Ok(())
         })();
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         Some(result)
     }
 

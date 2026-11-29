@@ -110,6 +110,28 @@ pub(crate) fn claim_annotation_id(
     Ok(item.id.clone())
 }
 
+/// Give every item of a document that arrives without an id the first free
+/// `"annotation-<n>"`, as [`claim_annotation_id`] does for an added item, so
+/// each item the id methods address has one (#499). A document saved before
+/// annotation ids, or a config built without them, stays editable; an item
+/// that has an id keeps it.
+pub(crate) fn fill_annotation_ids(items: &mut [renderer::Annotation]) {
+    let mut next: u64 = 1;
+    for index in 0..items.len() {
+        if !items[index].id.is_empty() {
+            continue;
+        }
+        let id = loop {
+            let candidate = format!("annotation-{next}");
+            next = next.saturating_add(1);
+            if items.iter().all(|other| other.id != candidate) {
+                break candidate;
+            }
+        };
+        items[index].id = id;
+    }
+}
+
 /// The variant name of an annotation kind, as its JSON key.
 pub(crate) fn annotation_kind_name(kind: &renderer::AnnotationKind) -> &'static str {
     match kind {

@@ -302,3 +302,44 @@ async fn the_bounded_chart_lists_its_families() {
         );
     }
 }
+
+/// A document whose annotations carry no id (one saved before ids, or a
+/// config built without them) gets ids as it is set (#499), so each item
+/// can be selected, dragged and removed; an item that has an id keeps it.
+#[wasm_bindgen_test(async)]
+async fn a_document_without_annotation_ids_stays_editable() {
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    for id in ["", "annotation-1", ""] {
+        config
+            .annotations
+            .items
+            .push(serde_json::from_str(&annotation(id)).unwrap());
+    }
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    assert_eq!(
+        ids(&chart),
+        ["annotation-2", "annotation-1", "annotation-3"]
+    );
+
+    chart
+        .select_annotation(Some("annotation-3".into()))
+        .unwrap();
+    assert_eq!(
+        chart.selected_annotation().unwrap().as_deref(),
+        Some("annotation-3")
+    );
+    chart
+        .drag_annotation("annotation-2", 1.0, 1.0, None)
+        .unwrap();
+    chart.remove_annotation("annotation-2").unwrap();
+    assert_eq!(ids(&chart), ["annotation-1", "annotation-3"]);
+
+    // The ids are part of the saved document and read back unchanged.
+    let saved = chart.get_config_json().unwrap();
+    chart.set_config_json(&saved).unwrap();
+    assert_eq!(chart.get_config_json().unwrap(), saved);
+}
