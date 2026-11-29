@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl RadialRenderer {
+impl RadialState {
     /// The physical size of `chart`'s frame at logical `size` and `scale`,
     /// after the checks every frame passes: a valid chart whose shown
     /// labels have text, a canvas of at least 160x160 at a scale of at least 0.5,
@@ -12,23 +12,21 @@ impl RadialRenderer {
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
-    ) -> Result<(u32, u32), RadialError> {
+    ) -> crate::Result<(u32, u32)> {
         chart
             .validate()
             .map_err(|error| RadialError::Invalid(error.into_kind()))?;
         if !chart.labels_have_text() {
-            return Err(RadialError::Invalid(
-                crate::RuleKind::RadialLabelWithoutText,
-            ));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialLabelWithoutText).into());
         }
         if size.0 < 160 || size.1 < 160 || !scale.is_finite() || scale < 0.5 {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialCanvasSize));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialCanvasSize).into());
         }
         let width = (size.0 as f64 * f64::from(scale)).round();
         let height = (size.1 as f64 * f64::from(scale)).round();
         let limit = f64::from(self.gpu.device().limits().max_texture_dimension_2d);
         if width > limit || height > limit {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialTextureLimit));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialTextureLimit).into());
         }
         Ok((width as u32, height as u32))
     }
@@ -40,7 +38,7 @@ impl RadialRenderer {
         globals: &Globals,
         l: &layout::Layout,
         labels: &TrackedTexture,
-    ) -> Result<(TrackedBuffer, TrackedBuffer, wgpu::BindGroup), RadialError> {
+    ) -> crate::Result<(TrackedBuffer, TrackedBuffer, wgpu::BindGroup)> {
         let device = self.gpu.device();
         // gpu-alloc: Uniform
         let uniform = gpu_created(device, "radial globals", || {
@@ -76,7 +74,7 @@ impl RadialRenderer {
             .device()
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("radial frame"),
-                layout: &self.layout,
+                layout: &self.pipelines.layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -106,7 +104,7 @@ impl RadialRenderer {
         &self,
         frame: &RadialFrame,
         background: RadialExportBackground,
-    ) -> Result<Option<(TrackedBuffer, wgpu::BindGroup)>, RadialError> {
+    ) -> crate::Result<Option<(TrackedBuffer, wgpu::BindGroup)>> {
         let color = match background {
             RadialExportBackground::Document => return Ok(None),
             RadialExportBackground::Transparent => crate::Color::new(0.0, 0.0, 0.0, 0.0),
@@ -117,9 +115,7 @@ impl RadialRenderer {
             .iter()
             .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
         {
-            return Err(RadialError::Invalid(
-                crate::RuleKind::RadialTextOrBackground,
-            ));
+            return Err(RadialError::Invalid(crate::RuleKind::RadialTextOrBackground).into());
         }
         self.admit(std::mem::size_of::<Globals>() as u64)?;
         let globals = Globals {

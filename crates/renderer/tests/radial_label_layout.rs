@@ -54,7 +54,8 @@ fn assert_pixels(image: &RasterImage) {
 
 #[test]
 fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
-    let mut renderer = RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut renderer =
+        harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let mut chart = RadialChart {
         slices: (0..16)
             .map(|i| RadialSlice::new(format!("Group {i}"), 1., Color::from_rgb8(30, 110, 210)))
@@ -70,13 +71,15 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
     chart.labels = RadialLabels::Inside;
     for scale in [1., 2.] {
         let frame = renderer
+            .radial()
             .prepare(&chart, (420, 280), scale)
             .expect("label spacing cannot reject the first frame");
         assert_eq!(radial_labels(&*frame, &chart).len(), 16);
         let mut outside = chart.clone();
         outside.labels = RadialLabels::Outside;
-        let export = |renderer: &mut RadialRenderer, chart: &RadialChart| {
+        let export = |renderer: &mut harness::RadialHost, chart: &RadialChart| {
             renderer
+                .radial()
                 .export_rgba(chart, (420, 280), renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap()
@@ -86,7 +89,7 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
             export(&mut renderer, &chart),
             export(&mut renderer, &outside)
         );
-        renderer.end_frame();
+        renderer.end_gpu_frame();
     }
     // With room, every inside label is drawn, at least the minimum size,
     // and hit; outside labels are always drawn.
@@ -99,6 +102,7 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
         for scale in [1., 2.] {
             chart.decorations = Default::default();
             let frame = renderer
+                .radial()
                 .prepare(&chart, size, scale)
                 .expect("label spacing cannot reject the first frame");
             assert_eq!(radial_labels(&*frame, &chart).len(), 16);
@@ -110,6 +114,7 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
                 }
             }
             let image = renderer
+                .radial()
                 .export_rgba(&chart, size, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
@@ -129,7 +134,7 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
                 frame.drag(&mut chart, hit, 0.5, 3.25),
                 Some(NudgeResult::Moved)
             );
-            let moved = renderer.prepare(&chart, size, scale).unwrap();
+            let moved = renderer.radial().prepare(&chart, size, scale).unwrap();
             let after = moved
                 .text_bounds(&chart, moved.id_of(&chart, &key))
                 .unwrap();
@@ -143,6 +148,7 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
             assert_ne!(
                 image.rgba,
                 renderer
+                    .radial()
                     .export_rgba(&chart, size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
@@ -152,25 +158,27 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
             assert_eq!(
                 image.rgba,
                 renderer
+                    .radial()
                     .export_rgba(&chart, size, renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba
             );
-            renderer.end_frame();
+            renderer.end_gpu_frame();
         }
     }
     chart.font_size = 64.;
     chart.decorations = Default::default();
-    let small = renderer.prepare(&chart, (240, 200), 1.).unwrap();
+    let small = renderer.radial().prepare(&chart, (240, 200), 1.).unwrap();
     assert_eq!(radial_labels(&*small, &chart).len(), 16);
     assert_pixels(
         &renderer
+            .radial()
             .export_rgba(&chart, (240, 200), renderer::ExportOptions::document(1.))
             .block_on()
             .unwrap(),
     );
-    renderer.end_frame();
+    renderer.end_gpu_frame();
 }
 
 /// On an inner sunburst ring no leader reaches past the outer rings, so an
@@ -179,7 +187,8 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
 /// upright and keeps its size instead.
 #[test]
 fn inner_sunburst_labels_read_upright_or_hide() {
-    let mut renderer = RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut renderer =
+        harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let node = |label: &str, value: f64, children: Vec<RadialSlice>| RadialSlice {
         children,
         ..RadialSlice::new(label, value, Color::from_rgb8(44, 160, 44))
@@ -206,7 +215,10 @@ fn inner_sunburst_labels_read_upright_or_hide() {
     };
     chart.format_labels();
     for scale in [1., 2.] {
-        let frame = renderer.prepare(&chart, (800, 600), scale).unwrap();
+        let frame = renderer
+            .radial()
+            .prepare(&chart, (800, 600), scale)
+            .unwrap();
         let labels = radial_labels(&*frame, &chart);
         let target = |group, index| DecorationId::RadialLabel(RadialTarget { group, index });
         // "Renewables" (ring 0, a 166° segment) is drawn, upright, at its
@@ -220,7 +232,7 @@ fn inner_sunburst_labels_read_upright_or_hide() {
         assert!(text.height >= 2.0 * chart.font_size * 0.9, "{text:?}");
         // "Tiny" (ring 1, 1%) is hidden, so it cannot be hit.
         assert!(labels.iter().all(|(_, k)| *k != target(1, 1)));
-        renderer.end_frame();
+        renderer.end_gpu_frame();
     }
 }
 
@@ -231,7 +243,8 @@ fn inner_sunburst_labels_read_upright_or_hide() {
 /// its leader, at 1x and 2x.
 #[test]
 fn pulled_out_inner_labels_are_full_outside_labels() {
-    let mut renderer = RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut renderer =
+        harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let node = |label: &str, value: f64, children: Vec<RadialSlice>| RadialSlice {
         children,
         ..RadialSlice::new(label, value, Color::from_rgb8(44, 160, 44))
@@ -261,7 +274,10 @@ fn pulled_out_inner_labels_are_full_outside_labels() {
     let tiny = DecorationId::RadialLabel(RadialTarget { group: 1, index: 1 });
     for scale in [1., 2.] {
         chart.decorations = Default::default();
-        let frame = renderer.prepare(&chart, (800, 600), scale).unwrap();
+        let frame = renderer
+            .radial()
+            .prepare(&chart, (800, 600), scale)
+            .unwrap();
         let labels = radial_labels(&*frame, &chart);
         let (hit, _) = *labels
             .iter()
@@ -297,6 +313,7 @@ fn pulled_out_inner_labels_are_full_outside_labels() {
         );
         // Dragged, it and its leader move; reset, it returns.
         let before = renderer
+            .radial()
             .export_rgba(&chart, (800, 600), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
@@ -304,27 +321,32 @@ fn pulled_out_inner_labels_are_full_outside_labels() {
             frame.drag(&mut chart, hit, 4.0, 6.0),
             Some(NudgeResult::Moved)
         );
-        let moved = renderer.prepare(&chart, (800, 600), scale).unwrap();
+        let moved = renderer
+            .radial()
+            .prepare(&chart, (800, 600), scale)
+            .unwrap();
         let after = moved
             .text_bounds(&chart, moved.id_of(&chart, &tiny))
             .unwrap();
         assert!((after.x - text.x - 4.0).abs() < 1e-3 && (after.y - text.y - 6.0).abs() < 1e-3);
         let dragged = renderer
+            .radial()
             .export_rgba(&chart, (800, 600), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
         assert_ne!(before.rgba, dragged.rgba);
         chart.decorations.reset(&tiny);
         let reset = renderer
+            .radial()
             .export_rgba(&chart, (800, 600), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
         assert_eq!(before.rgba, reset.rgba);
-        renderer.end_frame();
+        renderer.end_gpu_frame();
     }
     // Hidden by default: the same chart without the option has no such label.
     chart.inner_label_fallback = InnerLabelFallback::Hide;
-    let frame = renderer.prepare(&chart, (800, 600), 1.).unwrap();
+    let frame = renderer.radial().prepare(&chart, (800, 600), 1.).unwrap();
     assert!(
         radial_labels(&*frame, &chart)
             .iter()

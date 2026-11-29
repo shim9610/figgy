@@ -6,7 +6,7 @@
 //! cargo run -p figgy-renderer --example radial_gallery -- target/radial-gallery
 use renderer::{
     Color, ExportOptions, Material, RadialChart, RadialKind, RadialLabelFormat, RadialLabels,
-    RadialOutline, RadialRenderer, RadialSlice, RadialSplit, RadialStyle, RadialTarget,
+    RadialOutline, RadialSlice, RadialSplit, RadialStyle, RadialTarget, Renderer,
     theme::RadialTheme,
 };
 use std::path::PathBuf;
@@ -102,7 +102,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| "target/radial-gallery".into());
     std::fs::create_dir_all(&directory)?;
-    let mut renderer = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    let gallery = renderer.register_radial_chart()?;
     // The gallery's raised look; each case varies the theme before applying
     // it.
     let ceramic = ThemeFamily::Gallery.radial();
@@ -226,8 +227,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The drawn label strings are written once each case is edited.
         chart.format_labels();
         let path = directory.join(format!("{name}.png"));
-        renderer.save_blocking(&chart, (900, 620), ExportOptions::document(1.0), &path)?;
-        renderer.end_frame();
+        renderer.radial_chart(gallery)?.save_blocking(
+            &chart,
+            (900, 620),
+            ExportOptions::document(1.0),
+            &path,
+        )?;
+        renderer.end_gpu_frame();
         eprintln!("{}", path.display());
     }
     Ok(())

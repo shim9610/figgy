@@ -54,8 +54,7 @@ mod looks;
 use renderer::config::DrawStyle;
 use renderer::theme::{ChartKind, RadialTheme, Theme, ThemeError, ThemeFamily, ThemeScope};
 use renderer::{
-    Chart, Color, Config, ExportOptions, LayerRef, RadialRenderer, RasterImage, Renderer,
-    SeriesConfig,
+    Chart, Color, Config, ExportOptions, LayerRef, RasterImage, Renderer, SeriesConfig,
 };
 
 use scenes::SceneKind;
@@ -539,7 +538,7 @@ fn radial_themes() -> Vec<(&'static str, RadialTheme)> {
 // of the canvas in colours that are not the background.
 #[test]
 fn radial_scenes_take_their_themes() {
-    let mut r = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())
+    let mut r = Ok::<_, renderer::FiggyError>(harness::RadialHost::headless())
         .expect("headless radial renderer");
     for &kind in RADIAL_SCENES {
         let declared = scenes::radial::document(kind);
@@ -577,13 +576,14 @@ fn radial_scenes_take_their_themes() {
             let mut size = None;
             for scale in [1.0f32, 2.0] {
                 let image = r
+                    .radial()
                     .export_rgba_blocking(
                         &chart,
                         RADIAL_SIZE,
                         ExportOptions::document(scale).with_clear(bg),
                     )
                     .unwrap_or_else(|error| panic!("{at} at {scale}x: {error}"));
-                r.end_frame();
+                r.end_gpu_frame();
                 let pixels = (image.width * image.height) as usize;
                 let drawn = image
                     .rgba

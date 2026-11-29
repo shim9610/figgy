@@ -94,7 +94,7 @@ use renderer::sink::Parts;
 use renderer::text::{MeasureText, RichText};
 use renderer::{
     Chart, Color, ColorMap, Config, CpuTextMeasure, DecorationId, DecorationLayout, DrawnPart,
-    HitId, HitMap, LayerRef, OverlayLayer, RadialChart, RadialFrame, RadialRenderer, RasterImage,
+    HitId, HitMap, LayerRef, OverlayLayer, RadialChart, RadialChartId, RadialFrame, RasterImage,
     Renderer, RendererDevice, ResizeHandle, SelectionBox, SelectionGeometry, SelectionOutline,
     SeriesConfig,
 };
@@ -3653,29 +3653,36 @@ const RADIAL_SCALE_SHARE: f64 = 0.004;
 /// The radial renderer of the sweep, at the scene's canvas. Its frame
 /// answers the decoration queries of `radial_decorations::Decorations`
 /// through its `HitMap<RadialChart>`.
-struct Radial(RadialRenderer);
+struct Radial(Renderer, RadialChartId);
 
 impl Radial {
     fn prepare(&mut self, c: &RadialChart, scale: f32) -> Result<Arc<RadialFrame>, String> {
         self.0
-            .prepare(c, RADIAL_SIZE, scale)
+            .radial_chart(self.1)
+            .and_then(|mut chart| chart.prepare(c, RADIAL_SIZE, scale))
             .map_err(|e| e.to_string())
     }
     fn export(&mut self, c: &RadialChart, scale: f32) -> Result<RasterImage, String> {
-        let image = self
-            .0
-            .export_rgba(c, RADIAL_SIZE, renderer::ExportOptions::document(scale))
-            .block_on()
-            .map_err(|e| e.to_string());
-        self.0.end_frame();
+        let id = self.1;
+        let image = async {
+            self.0
+                .radial_chart(id)?
+                .export_rgba(c, RADIAL_SIZE, renderer::ExportOptions::document(scale))
+                .await
+        }
+        .block_on()
+        .map_err(|e| e.to_string());
+        self.0.end_gpu_frame();
         image
     }
 }
 
 fn radial_scene(report: &mut Report, gpu: &RendererDevice, kind: SceneKind) {
     let scene = scene_name(kind);
-    match RadialRenderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm) {
-        Ok(r) => sweep_radial(report, scene, Radial(r), scenes::radial::document(kind)),
+    let radial = Renderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)
+        .and_then(|mut r| r.register_radial_chart().map(|id| Radial(r, id)));
+    match radial {
+        Ok(radial) => sweep_radial(report, scene, radial, scenes::radial::document(kind)),
         Err(e) => {
             let at = At {
                 scene,

@@ -100,7 +100,14 @@ fn all_shader_compilation_times_and_entry_coverage() {
             },
         );
     }
-    crate::radial::RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    // The radial pipelines, created with a renderer's first radial chart
+    // (#512).
+    crate::radial::RadialPipelines::create(
+        &device,
+        gpu.pipeline_cache(),
+        wgpu::TextureFormat::Rgba8Unorm,
+    )
+    .unwrap();
     // The pool's compact upload expansion (#317), created on the first
     // single-lane upload.
     crate::data_render::column_pool::ColumnExpand::new(&device).unwrap();

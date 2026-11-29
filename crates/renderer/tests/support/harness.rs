@@ -12,7 +12,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::test_gpu::{self, BlockOn as _};
-use ::renderer::RadialRenderer;
 use ::renderer::config::{AxisScale, Category};
 use ::renderer::data_config::{
     CategoryBarDirection, CategoryBarStyle, DataScatterStyleConfig, ScatterShape, XySeries,
@@ -22,6 +21,7 @@ use ::renderer::{
     Chart, ChartId, Color, Config, CpuTextMeasure, DataRenderType, GpuPickRequest, Material,
     PickedData, RasterImage, RegisteredChartDrawItem, Renderer, RendererDevice, SeriesConfig,
 };
+use ::renderer::{RadialChartId, RadialChartMut};
 
 // ── Showing a registered chart ──────────────────────────────────────────
 
@@ -268,8 +268,67 @@ pub fn headless_renderer() -> Renderer {
     Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer")
 }
 
-pub fn radial_renderer() -> RadialRenderer {
-    RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap()
+/// A renderer on the shared device with one radial chart registered
+/// (#512): the radial tests' renderer.
+pub fn radial_renderer() -> RadialHost {
+    RadialHost::new(gpu())
+}
+
+/// A [`Renderer`] and the radial chart a test draws through it (#512). It
+/// derefs to the renderer; [`Self::radial`] is the chart's handle.
+pub struct RadialHost {
+    pub renderer: Renderer,
+    pub id: RadialChartId,
+}
+
+impl RadialHost {
+    /// The column pool a radial test's renderer starts with: radial charts
+    /// use none, so the smallest one that keeps the renderer cheap.
+    pub const POOL_BYTES: u64 = 64 * 1024;
+
+    /// A renderer on `gpu` drawing into `Rgba8Unorm`, with one radial chart.
+    pub fn new(gpu: RendererDevice) -> Self {
+        Self::with_format(gpu, wgpu::TextureFormat::Rgba8Unorm).expect("radial renderer")
+    }
+
+    /// A renderer on `gpu` drawing into `format`, with one radial chart.
+    pub fn with_format(
+        gpu: RendererDevice,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, renderer::FiggyError> {
+        Self::on(Renderer::try_new(gpu, format, Self::POOL_BYTES)?)
+    }
+
+    /// A headless renderer with one radial chart.
+    pub fn headless() -> Self {
+        Self::on(headless_renderer()).expect("radial chart")
+    }
+
+    /// `renderer` with one radial chart registered.
+    pub fn on(mut renderer: Renderer) -> Result<Self, renderer::FiggyError> {
+        let id = renderer.register_radial_chart()?;
+        Ok(Self { renderer, id })
+    }
+
+    /// The radial chart's calls.
+    pub fn radial(&mut self) -> RadialChartMut<'_> {
+        self.renderer
+            .radial_chart(self.id)
+            .expect("the test's radial chart is registered")
+    }
+}
+
+impl std::ops::Deref for RadialHost {
+    type Target = Renderer;
+    fn deref(&self) -> &Renderer {
+        &self.renderer
+    }
+}
+
+impl std::ops::DerefMut for RadialHost {
+    fn deref_mut(&mut self) -> &mut Renderer {
+        &mut self.renderer
+    }
 }
 
 pub fn measure(cfg: &Config) -> CpuTextMeasure {

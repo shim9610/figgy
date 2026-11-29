@@ -10,6 +10,7 @@ use ::renderer::{
     layout::{NudgeResult, RectF, Side},
     *,
 };
+use harness::RadialHost;
 use harness::{gpu, ink};
 use std::sync::{Arc, Mutex};
 static LOCK: Mutex<()> = Mutex::new(());
@@ -69,7 +70,7 @@ fn save(name: &str, img: &RasterImage) {
 #[test]
 fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
     let _guard = LOCK.lock().unwrap();
-    let mut r = RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let mut c = RadialChart {
         style: RadialStyle::three_dimensional(),
         kind: RadialKind::Donut { inner_radius: 0.5 },
@@ -83,15 +84,16 @@ fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
     c.format_labels();
     for scale in [1., 2.] {
         c.decorations = Default::default();
-        let f = r.prepare(&c, (800, 520), scale).unwrap();
+        let f = r.radial().prepare(&c, (800, 520), scale).unwrap();
         let before = r
+            .radial()
             .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
         let key = DecorationId::RadialLabel(RadialTarget::main(0));
         let shown = c.clone();
         let old = moved(&*f, &mut c, &key, 0., 45.);
-        let g = r.prepare(&c, (800, 520), scale).unwrap();
+        let g = r.radial().prepare(&c, (800, 520), scale).unwrap();
         assert!(
             !f.shares_annotations_with(&g),
             "label movement must invalidate raster"
@@ -119,12 +121,13 @@ fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
         let mut hovering = c.clone();
         hovering.interaction.hovered = Some(RadialTarget::main(0));
         hovering.interaction.hover_progress = 1.0;
-        let hover_frame = r.prepare(&hovering, (800, 520), scale).unwrap();
+        let hover_frame = r.radial().prepare(&hovering, (800, 520), scale).unwrap();
         assert!(
             g.shares_annotations_with(&hover_frame),
             "edited outside labels must still reuse their raster on data hover"
         );
         let after = r
+            .radial()
             .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
@@ -141,19 +144,21 @@ fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
                 serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
             assert_eq!(restored, c);
             assert_eq!(
-                r.export_rgba(
-                    &restored,
-                    (800, 520),
-                    renderer::ExportOptions::document(scale)
-                )
-                .block_on()
-                .unwrap()
-                .rgba,
+                r.radial()
+                    .export_rgba(
+                        &restored,
+                        (800, 520),
+                        renderer::ExportOptions::document(scale)
+                    )
+                    .block_on()
+                    .unwrap()
+                    .rgba,
                 after.rgba
             );
         }
         c.decorations.selected = Some(key.clone());
         let selected = r
+            .radial()
             .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
@@ -168,20 +173,21 @@ fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
         assert_eq!(c.decorations, current);
         c.decorations = Default::default();
         assert_eq!(
-            r.export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+            r.radial()
+                .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap()
                 .rgba,
             before.rgba,
             "reset not restored"
         );
-        r.end_frame();
+        r.end_gpu_frame();
     }
 }
 #[test]
 fn inside_radial_labels_pick_at_lifted_position_and_drag_without_jump() {
     let _guard = LOCK.lock().unwrap();
-    let mut r = RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let mut c = RadialChart {
         labels: RadialLabels::Inside,
         slices: vec![RadialSlice::new("High", 1., Color::from_rgb8(20, 65, 115))],
@@ -197,21 +203,23 @@ fn inside_radial_labels_pick_at_lifted_position_and_drag_without_jump() {
         for hovered in [false, true] {
             c.interaction.hovered = hovered.then_some(RadialTarget::main(0));
             c.interaction.hover_progress = if hovered { 1. } else { 0. };
-            let frame = r.prepare(&c, (600, 420), scale).unwrap();
+            let frame = r.radial().prepare(&c, (600, 420), scale).unwrap();
             let shown = c.clone();
             let selection = frame.selection(&shown, frame.id_of(&shown, &key)).unwrap();
             let unselected = r
+                .radial()
                 .export_rgba(&c, (600, 420), renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
             c.decorations.selected = Some(key.clone());
-            let selected_frame = r.prepare(&c, (600, 420), scale).unwrap();
+            let selected_frame = r.radial().prepare(&c, (600, 420), scale).unwrap();
             let label = frame.bounds(&shown, frame.id_of(&shown, &key)).unwrap();
             assert_eq!(
                 selected_frame.bounds(&c, selected_frame.id_of(&c, &key)),
                 Some(label)
             );
             let selected = r
+                .radial()
                 .export_rgba(&c, (600, 420), renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap();
@@ -248,21 +256,22 @@ fn inside_radial_labels_pick_at_lifted_position_and_drag_without_jump() {
             );
             c.decorations.selected = None;
             assert_eq!(
-                r.export_rgba(&c, (600, 420), renderer::ExportOptions::document(scale))
+                r.radial()
+                    .export_rgba(&c, (600, 420), renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap()
                     .rgba,
                 unselected.rgba
             );
-            r.end_frame();
+            r.end_gpu_frame();
         }
     }
     c.interaction = Default::default();
-    let rest = r.prepare(&c, (600, 420), 2.).unwrap();
+    let rest = r.radial().prepare(&c, (600, 420), 2.).unwrap();
     let base = rest.bounds(&c, rest.id_of(&c, &key)).unwrap();
     c.interaction.hovered = Some(RadialTarget::main(0));
     c.interaction.hover_progress = 1.;
-    let lifted = r.prepare(&c, (600, 420), 2.).unwrap();
+    let lifted = r.radial().prepare(&c, (600, 420), 2.).unwrap();
     assert!(
         rest.shares_annotations_with(&lifted),
         "ordinary hover must keep raster cache"
@@ -271,12 +280,13 @@ fn inside_radial_labels_pick_at_lifted_position_and_drag_without_jump() {
     assert!(before.y < base.y);
     moved(&*lifted, &mut c, &key, 20., 5.);
     c.decorations.selected = Some(key.clone());
-    let moved = r.prepare(&c, (600, 420), 2.).unwrap();
+    let moved = r.radial().prepare(&c, (600, 420), 2.).unwrap();
     assert!(near(
         moved.bounds(&c, moved.id_of(&c, &key)),
         Some(before.translated(20., 5.))
     ));
     let image = r
+        .radial()
         .export_rgba(&c, (600, 420), renderer::ExportOptions::document(2.))
         .block_on()
         .unwrap();
@@ -293,7 +303,7 @@ fn inside_radial_labels_pick_at_lifted_position_and_drag_without_jump() {
     }
     assert!(white > 30, "edited inside glyphs disappeared");
     save("radial-inside-label-selected", &image);
-    r.end_frame();
+    r.end_gpu_frame();
 }
 
 #[path = "support/radial_area.rs"]
@@ -318,7 +328,7 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
             check!($renderer, $charts, $keys, |_: &_, _: &_| {})
         };
         ($renderer:ident, $charts:expr, $keys:expr, $geometry:expr) => {{
-            let mut r = $renderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+            let mut r = $renderer::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
             let geometry = $geometry;
             for (variant, mut c) in $charts.into_iter().enumerate() {
                 let full = variant == 0;
@@ -326,10 +336,11 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                 for &scale in scales {
                     for key in $keys {
                         c.decorations = Default::default();
-                        let f = r.prepare(&c, (800, 600), scale).unwrap();
+                        let f = r.radial().prepare(&c, (800, 600), scale).unwrap();
                         let shown = c.clone();
                         let area = f.bounds(&shown, f.id_of(&shown, &DecorationId::DataArea));
                         let before = r
+                            .radial()
                             .export_rgba(&c, (800, 600), renderer::ExportOptions::document(scale))
                             .block_on()
                             .unwrap();
@@ -339,11 +350,11 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                             let unselected_model = c.clone();
                             let selection = f.selection(&shown, f.id_of(&shown, &key)).unwrap();
                             c.decorations.selected = Some(key.clone());
-                            let selected_frame = r.prepare(&c, (800, 600), scale).unwrap();
+                            let selected_frame = r.radial().prepare(&c, (800, 600), scale).unwrap();
                             assert!(!f.shares_annotations_with(&selected_frame));
                             assert!(Arc::ptr_eq(
                                 &selected_frame,
-                                &r.prepare(&c, (800, 600), scale).unwrap()
+                                &r.radial().prepare(&c, (800, 600), scale).unwrap()
                             ));
                             for (hit, element) in f.entries(&shown) {
                                 assert_eq!(
@@ -353,6 +364,7 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                                 );
                             }
                             let selected = r
+                                .radial()
                                 .export_rgba(
                                     &c,
                                     (800, 600),
@@ -381,14 +393,15 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                             c.decorations.selected = None;
                             assert_eq!(c, unselected_model);
                             assert_eq!(
-                                r.export_rgba(
-                                    &c,
-                                    (800, 600),
-                                    renderer::ExportOptions::document(scale)
-                                )
-                                .block_on()
-                                .unwrap()
-                                .rgba,
+                                r.radial()
+                                    .export_rgba(
+                                        &c,
+                                        (800, 600),
+                                        renderer::ExportOptions::document(scale)
+                                    )
+                                    .block_on()
+                                    .unwrap()
+                                    .rgba,
                                 before.rgba,
                                 "selection removal did not restore {key:?} pixels"
                             );
@@ -403,7 +416,7 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                         };
                         let old = moved(&*f, &mut c, &key, dx, dy);
                         c.decorations.selected = Some(key.clone());
-                        let edited = r.prepare(&c, (800, 600), scale).unwrap();
+                        let edited = r.radial().prepare(&c, (800, 600), scale).unwrap();
                         assert!(
                             near(
                                 edited.text_bounds(&c, edited.id_of(&c, &key)),
@@ -422,9 +435,10 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                         assert!(!f.shares_annotations_with(&edited));
                         assert!(Arc::ptr_eq(
                             &edited,
-                            &r.prepare(&c, (800, 600), scale).unwrap()
+                            &r.radial().prepare(&c, (800, 600), scale).unwrap()
                         ));
                         let after = r
+                            .radial()
                             .export_rgba(&c, (800, 600), renderer::ExportOptions::document(scale))
                             .block_on()
                             .unwrap();
@@ -435,14 +449,15 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                                 serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
                             assert_eq!(c, restored);
                             assert_eq!(
-                                r.export_rgba(
-                                    &restored,
-                                    (800, 600),
-                                    renderer::ExportOptions::document(scale)
-                                )
-                                .block_on()
-                                .unwrap()
-                                .rgba,
+                                r.radial()
+                                    .export_rgba(
+                                        &restored,
+                                        (800, 600),
+                                        renderer::ExportOptions::document(scale)
+                                    )
+                                    .block_on()
+                                    .unwrap()
+                                    .rgba,
                                 after.rgba
                             );
                         }
@@ -450,35 +465,36 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
                         c.decorations.selected = None;
                         if full {
                             assert_eq!(
-                                r.export_rgba(
-                                    &c,
-                                    (800, 600),
-                                    renderer::ExportOptions::document(scale)
-                                )
-                                .block_on()
-                                .unwrap()
-                                .rgba,
+                                r.radial()
+                                    .export_rgba(
+                                        &c,
+                                        (800, 600),
+                                        renderer::ExportOptions::document(scale)
+                                    )
+                                    .block_on()
+                                    .unwrap()
+                                    .rgba,
                                 before.rgba
                             );
                         }
-                        r.end_frame();
+                        r.end_gpu_frame();
                     }
                 }
                 c.set_title_text("");
-                let hidden = r.prepare(&c, (800, 600), 1.0).unwrap();
+                let hidden = r.radial().prepare(&c, (800, 600), 1.0).unwrap();
                 assert!(
                     !hidden
                         .entries(&c)
                         .iter()
                         .any(|(_, e)| *e == DecorationId::ChartTitle)
                 );
-                r.end_frame();
+                r.end_gpu_frame();
             }
         }};
     }
     let color = Color::from_rgb8(70, 130, 180);
     check!(
-        RadialRenderer,
+        RadialHost,
         [{
             let mut chart = RadialChart {
                 kind: RadialKind::Donut { inner_radius: 0.5 },
@@ -506,15 +522,16 @@ fn independent_rich_titles_refresh_export_cache_and_keep_public_drag_contract() 
     // separately compare title vs label crops at both output scales.
     macro_rules! check {
         ($renderer:ty, $chart:expr) => {{
-            let mut r = <$renderer>::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+            let mut r = <$renderer>::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
             let mut c = $chart;
             c.set_title_text("Title H2O");
             for scale in [1., 2.] {
                 let original = c.clone();
-                let first = r.prepare(&c, (800, 520), scale).unwrap();
-                let same = r.prepare(&c, (800, 520), scale).unwrap();
+                let first = r.radial().prepare(&c, (800, 520), scale).unwrap();
+                let same = r.radial().prepare(&c, (800, 520), scale).unwrap();
                 assert!(first.shares_annotations_with(&same));
                 let before = r
+                    .radial()
                     .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
@@ -529,18 +546,20 @@ fn independent_rich_titles_refresh_export_cache_and_keep_public_drag_contract() 
                     .subscript = true;
                 t.text.align = TextAlign::Right;
                 t.text.color = Color::from_rgb8(160, 30, 70);
-                let edited = r.prepare(&c, (800, 520), scale).unwrap();
+                let edited = r.radial().prepare(&c, (800, 520), scale).unwrap();
                 assert!(!first.shares_annotations_with(&edited));
                 let after = r
+                    .radial()
                     .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
                 assert_ne!(before.rgba, after.rgba);
                 // The cached renderer must match a fresh renderer for the edit.
                 let mut fresh =
-                    <$renderer>::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+                    <$renderer>::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
                 assert_eq!(
                     fresh
+                        .radial()
                         .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap()
@@ -549,10 +568,11 @@ fn independent_rich_titles_refresh_export_cache_and_keep_public_drag_contract() 
                 );
                 let key = DecorationId::ChartTitle;
                 let old = moved(&*edited, &mut c, &key, 9., 7.);
-                let dragged = r.prepare(&c, (800, 520), scale).unwrap();
+                let dragged = r.radial().prepare(&c, (800, 520), scale).unwrap();
                 let bounds = dragged.text_bounds(&c, dragged.id_of(&c, &key)).unwrap();
                 assert!(near(Some(bounds), Some(old.translated(9., 7.))));
                 let image = r
+                    .radial()
                     .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
                     .block_on()
                     .unwrap();
@@ -564,33 +584,35 @@ fn independent_rich_titles_refresh_export_cache_and_keep_public_drag_contract() 
                     let restored =
                         serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
                     assert_eq!(
-                        r.export_rgba(
-                            &restored,
-                            (800, 520),
-                            renderer::ExportOptions::document(scale)
-                        )
-                        .block_on()
-                        .unwrap()
-                        .rgba,
+                        r.radial()
+                            .export_rgba(
+                                &restored,
+                                (800, 520),
+                                renderer::ExportOptions::document(scale)
+                            )
+                            .block_on()
+                            .unwrap()
+                            .rgba,
                         image.rgba
                     );
                 }
                 c.chart_title.as_mut().unwrap().visible = false;
-                let hidden = r.prepare(&c, (800, 520), scale).unwrap();
+                let hidden = r.radial().prepare(&c, (800, 520), scale).unwrap();
                 assert!(!hidden.entries(&c).iter().any(|(_, e)| *e == key));
                 assert_ne!(
-                    r.export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
+                    r.radial()
+                        .export_rgba(&c, (800, 520), renderer::ExportOptions::document(scale))
                         .block_on()
                         .unwrap()
                         .rgba,
                     image.rgba
                 );
                 c = original;
-                r.end_frame();
+                r.end_gpu_frame();
             }
         }};
     }
-    check!(RadialRenderer, {
+    check!(RadialHost, {
         let mut chart = RadialChart {
             slices: vec![
                 RadialSlice::new("A", 30., Color::BLACK),
@@ -614,7 +636,7 @@ fn independent_rich_titles_refresh_export_cache_and_keep_public_drag_contract() 
 #[test]
 fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
     let _guard = LOCK.lock().unwrap();
-    let mut r = RadialRenderer::try_new(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let size = (800, 520);
     let slice = |i: usize, value: f64| {
         RadialSlice::new(
@@ -637,7 +659,7 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
     assert!(other.validate().is_err(), "the other chart is malformed");
     let label = DecorationId::RadialLabel(RadialTarget::main(0));
     for scale in [1.0, 2.0] {
-        let f = r.prepare(&prepared, size, scale).unwrap();
+        let f = r.radial().prepare(&prepared, size, scale).unwrap();
         let hits = [
             f.decoration(&label).expect("the prepared label"),
             f.decoration(&DecorationId::DataArea)
@@ -670,7 +692,7 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
             assert_ne!(resized, Some(NudgeResult::Moved), "{hit:?}");
             assert_eq!(other, before, "a refused edit changed the chart");
         }
-        r.end_frame();
+        r.end_gpu_frame();
     }
 
     // 63 tiny slices cluster on the right of the start angle; the large
@@ -697,7 +719,7 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
     full.format_labels();
     full.validate().unwrap();
     for scale in [1.0, 2.0] {
-        let f = r.prepare(&full, size, scale).unwrap();
+        let f = r.radial().prepare(&full, size, scale).unwrap();
         let mut hit_labels = 0;
         for index in 0..::renderer::MAX_RADIAL_SLICES {
             let key = DecorationId::RadialLabel(RadialTarget::main(index));
@@ -723,25 +745,29 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
             f.drag_decoration(&mut dragged, hit, 0.0, 6.0),
             Some(NudgeResult::Moved)
         );
-        r.end_frame();
+        r.end_gpu_frame();
         let image = r
+            .radial()
             .export_rgba(&full, size, renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
         assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
         assert!(
-            !r.export_svg(&full, size, renderer::ExportOptions::document(scale))
+            !r.radial()
+                .export_svg(&full, size, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            !r.export_pdf(&full, size, renderer::ExportOptions::document(scale))
+            !r.radial()
+                .export_pdf(&full, size, renderer::ExportOptions::document(scale))
                 .block_on()
                 .unwrap()
                 .is_empty()
         );
-        r.export_rgba(&dragged, size, renderer::ExportOptions::document(scale))
+        r.radial()
+            .export_rgba(&dragged, size, renderer::ExportOptions::document(scale))
             .block_on()
             .unwrap();
     }

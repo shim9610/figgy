@@ -58,7 +58,7 @@ exit status 1.
 
 The tabs at the top switch scenes. They come in two groups: **Cartesian**,
 every scene the `Renderer` draws from a `Config`, and **Radial**, the scenes
-drawn by `RadialRenderer`. The panel on the left names the scene and says what to try.
+of the radial chart, a chart kind of the `Renderer`. The panel on the left names the scene and says what to try.
 Below, the scenes of the Cartesian group are grouped by kind; the names are the
 tab labels.
 

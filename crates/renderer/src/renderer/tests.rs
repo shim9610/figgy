@@ -18208,7 +18208,8 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
         }
         renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
     }
-    crate::radial::RadialRenderer::try_new(bundle, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    // The radial pipelines, through the renderer's own path (#512).
+    renderer.register_radial_chart().unwrap();
     let captured = session.finish();
     assert!(
         captured.pipelines.len() > 100,

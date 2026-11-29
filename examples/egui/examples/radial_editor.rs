@@ -2,8 +2,8 @@
 //! cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor
 use eframe::egui_wgpu::RenderState;
 use renderer::{
-    Color, Material, RadialChart, RadialError, RadialFrame, RadialKind, RadialLabelFormat,
-    RadialLabels, RadialRenderer, RadialSlice, RadialStyle, RadialTarget, RendererDevice,
+    Color, Material, RadialChart, FiggyError, RadialFrame, RadialKind, RadialLabelFormat,
+    RadialChartId, RadialLabels, RadialSlice, RadialStyle, RadialTarget, Renderer, RendererDevice,
 };
 use std::sync::Arc;
 const MATERIALS: &[Material] = &[
@@ -84,7 +84,8 @@ fn style(ui: &mut egui::Ui, s: &mut RadialStyle) {
 }
 struct Editor {
     state: RenderState,
-    renderer: RadialRenderer,
+    renderer: Renderer,
+    radial: RadialChartId,
     chart: RadialChart,
     frame: Option<Arc<RadialFrame>>,
     target: Option<(wgpu::Texture, egui::TextureId)>,
@@ -97,11 +98,15 @@ impl Editor {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         cc.egui_ctx.set_visuals(egui::Visuals::light());
         let state = cc.wgpu_render_state.clone().ok_or("wgpu required")?;
-        let renderer = RadialRenderer::try_new(
+        // The editor draws no Cartesian chart, so the column pool stays
+        // small; the radial chart is a chart kind of the renderer.
+        let mut renderer = Renderer::try_new(
             RendererDevice::new(state.device.clone(), state.queue.clone())
                 .expect("figgy poll thread"),
             wgpu::TextureFormat::Rgba8Unorm,
+            64 * 1024,
         )?;
+        let radial = renderer.register_radial_chart()?;
         let chart = RadialChart {
             kind: RadialKind::Donut { inner_radius: 0.5 },
             slices: vec![
@@ -118,6 +123,7 @@ impl Editor {
         Ok(Self {
             state,
             renderer,
+            radial,
             chart,
             frame: None,
             target: None,
@@ -125,8 +131,11 @@ impl Editor {
             resize_handle: None,
         })
     }
-    fn draw(&mut self, size: (u32, u32), scale: f32) -> Result<(), RadialError> {
-        let frame = self.renderer.prepare(&self.chart, size, scale)?;
+    fn draw(&mut self, size: (u32, u32), scale: f32) -> Result<(), FiggyError> {
+        let frame = self
+            .renderer
+            .radial_chart(self.radial)?
+            .prepare(&self.chart, size, scale)?;
         if self
             .frame
             .as_ref()
@@ -192,12 +201,12 @@ impl Editor {
         }
         self.state.queue.submit([encoder.finish()]);
         self.frame = Some(frame);
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
         Ok(())
     }
 }
 /// A radial pick request resolved on the spot; a failed pick reads as a miss.
-fn resolved(ticket: Result<renderer::RadialPickTicket, RadialError>) -> Option<RadialTarget> {
+fn resolved(ticket: Result<renderer::RadialPickTicket, FiggyError>) -> Option<RadialTarget> {
     ticket.ok()?.resolve_blocking().ok()?
 }
 impl eframe::App for Editor {
@@ -389,7 +398,10 @@ impl eframe::App for Editor {
                         // Keep the last feasible model when text no longer fits.
                         if self
                             .renderer
-                            .prepare(&self.chart, logical, ctx.pixels_per_point())
+                            .radial_chart(self.radial)
+                            .and_then(|mut radial| {
+                                radial.prepare(&self.chart, logical, ctx.pixels_per_point())
+                            })
                             .is_err()
                         {
                             self.chart.decorations = previous;
@@ -443,8 +455,10 @@ impl Drop for Editor {
             self.state.renderer.write().free_texture(&id);
         }
         self.frame = None;
-        self.renderer.clear_cache();
-        self.renderer.end_frame();
+        if let Ok(mut radial) = self.renderer.radial_chart(self.radial) {
+            let _ = radial.clear_cache();
+        }
+        self.renderer.end_gpu_frame();
         let _ = self.state.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: None,

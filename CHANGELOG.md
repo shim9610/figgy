@@ -107,6 +107,68 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     open on one while it draws with another sees the other's retired memory
     released when the guard drops instead of at its own boundaries.
 
+- **The radial chart is a chart kind of `Renderer`; `RadialRenderer` is
+  removed** ([#512](https://github.com/shim9610/figgy/issues/512)).
+  - A host needs one renderer per device and target format: the same
+    `Renderer` draws Cartesian, monotonic and radial charts. A radial chart
+    is registered with `Renderer::register_radial_chart()` (or
+    `register_radial_chart_async()`, which compiles the radial pipelines
+    through the browser's asynchronous compiler) and reached through its
+    `RadialChartId` with `radial_chart(id)` (`RadialChartMut`) and
+    `radial_chart_ref(id)` (`RadialChartRef`). The Cartesian chart calls take
+    a `ChartId` and cannot be given a `RadialChartId`, nor the reverse.
+  - The radial pipelines are the renderer's, created with its first radial
+    chart and again after `ensure_target_format` changes the format. Each
+    radial chart keeps its own cached frame, label raster and annotation
+    layer, so several radial charts on one renderer no longer evict each
+    other's caches.
+  - The host still keeps the `RadialChart` document and lends it to every
+    call, as before. Frames, picks, tickets, decorations, drags, resizes,
+    snap guides, annotations and exports behave as before, and draw the same
+    pixels.
+  - Retirement takes the renderer's frame boundary (#494, #512): a radial
+    `prepare*` outside a frame retires what earlier frames left, inside a
+    `FrameGuard` it retires nothing, and `end_gpu_frame` replaces
+    `end_frame`.
+  - Errors are `FiggyError`, as for every renderer call: the radial
+    refusals are `FiggyError::Radial(RadialError)`. A lost device is now
+    `FiggyError::DeviceLost` from every radial call (it was
+    `RadialError::Gpu` with the message), and other device errors keep their
+    own `FiggyError` variants (`GpuValidation`, `GpuResourceAllocationFailed`).
+    In the browser such an error now throws with code `"device_lost"` (or
+    that variant's code) instead of `"gpu_validation"`. A radial save fails
+    with `FiggyError` (`UnknownExportFormat`, `WriteFailed`), as
+    `Renderer::save_blocking` does; `SaveError::Radial` is removed.
+  - Browser: `FiggyBoundedChart` draws its radial chart through a
+    `Renderer` of its own, registered with `register_radial_chart_async`;
+    a chart made by `createOn` has its renderer on the parent's device
+    bundle, which now owns the open frame for both. The JS API does not
+    change.
+  - `Renderer::try_new` and `try_new_async` on a device that is already
+    lost return `FiggyError::DeviceLost` before any GPU call, as the radial
+    constructor did; they panicked inside wgpu's `create_buffer_init`.
+  - New: `Renderer::try_new_async(gpu, format, pool_bytes)`, the browser's
+    constructor that awaits and blocks on no compile (on native it is
+    `try_new`), and `Renderer::radial_chart_ids()`.
+  - Migration:
+
+    | Before | After |
+    |---|---|
+    | `RadialRenderer::try_new(gpu, format)` | `let mut r = Renderer::try_new(gpu, format, pool_bytes)?; let id = r.register_radial_chart()?;` |
+    | `RadialRenderer::try_new_async(gpu, format).await` | `Renderer::try_new_async(gpu, format, pool_bytes).await?` and `r.register_radial_chart_async().await?` |
+    | `RadialRenderer::headless(options)` / `headless_blocking` | `Renderer::headless(options)` / `headless_blocking`, then `register_radial_chart()` |
+    | `radial.prepare(&chart, size, scale)` | `r.radial_chart(id)?.prepare(&chart, size, scale)` |
+    | `prepare_with_guides`, `prepare_annotations`, `prepare_annotations_with_guides` | the same names on `r.radial_chart(id)?` |
+    | `export_rgba`, `export_rgba_with_background`, `export_png`, `export_png_with_background`, `export_svg`, `export_pdf` and their `_blocking` forms | the same names on `r.radial_chart(id)?` |
+    | `export_bytes`, `export_bytes_blocking`, `save_blocking`, `save_as_blocking` | the same names on `r.radial_chart(id)?`, returning `FiggyError` |
+    | `radial.clear_cache()` | `r.radial_chart(id)?.clear_cache()?` |
+    | `radial.end_frame()` | `r.end_gpu_frame()`, or prepare inside `r.begin_frame()` and drop the guard |
+    | `radial.gpu_memory_usage()`, `memory_budget()`, `set_memory_budget(..)` | the same calls on `r` (bundle-wide, as before) |
+    | `Result<_, RadialError>` | `Result<_, FiggyError>`; match `FiggyError::Radial(RadialError::Invalid(kind))` and `FiggyError::Radial(RadialError::Budget { .. })` |
+    | `RadialError::Gpu(message)` on a lost device | `FiggyError::DeviceLost { .. }` |
+    | `RadialFrame::pick`, `pick_at_rest`, `RadialPickTicket::resolve*` returning `RadialError` | the same calls, returning `FiggyError` |
+    | one `Renderer` and one `RadialRenderer` built from clones of one `RendererDevice` | one `Renderer` with the Cartesian and the radial charts registered on it |
+
 - **Host wrapper fixes from the pre-release sweep**
   ([#469](https://github.com/shim9610/figgy/issues/469), items 4–7 and
   9–13).

@@ -217,6 +217,39 @@ fn an_egui_style_loop_with_end_gpu_frame_keeps_retired_bytes_bounded() {
         .expect("a column that fits the budget is taken");
 }
 
+/// #512: a renderer built on a device that is already lost is refused with
+/// `DeviceLost` before any GPU call, by the blocking and the async
+/// constructor alike, instead of panicking inside wgpu's
+/// `create_buffer_init`.
+#[test]
+fn a_renderer_on_a_lost_device_is_refused_with_device_lost() {
+    use test_gpu::BlockOn as _;
+    let gpu = harness::fresh_gpu();
+    gpu.device().destroy();
+    // The loss is recorded when wgpu runs the device-lost callback, on the
+    // next poll.
+    let _ = gpu.device().poll(wgpu::PollType::Poll);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Renderer::try_new(gpu.clone(), format, 64 * 1024).map(|_| ())
+    }));
+    assert!(
+        matches!(built, Ok(Err(FiggyError::DeviceLost { .. }))),
+        "try_new on a lost device: {:?}",
+        built.as_ref().map(|r| r.as_ref().err())
+    );
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Renderer::try_new_async(gpu.clone(), format, 64 * 1024)
+            .block_on()
+            .map(|_| ())
+    }));
+    assert!(
+        matches!(built, Ok(Err(FiggyError::DeviceLost { .. }))),
+        "try_new_async on a lost device: {:?}",
+        built.as_ref().map(|r| r.as_ref().err())
+    );
+}
+
 /// A renderer with one marker series and a chart view, for the frame
 /// boundary tests (#494).
 struct FrameFixture {
@@ -506,16 +539,15 @@ fn a_frame_on_one_renderer_holds_retirement_for_the_bundle() {
     drop(FrameFixture::prepare_at(a, &mut a_parts, 3));
 }
 
-/// #512: the radial renderer's `end_frame` takes the bundle's one
-/// retirement path, so a frame open on a `Renderer` of the same bundle
-/// holds it as well.
+/// #512: a radial chart's prepare, cache clear, export and frame boundary
+/// take the bundle's one retirement path, so a frame open on another
+/// `Renderer` of the same bundle holds them as well.
 #[test]
-fn a_radial_end_frame_waits_for_a_frame_open_on_the_bundle() {
+fn a_radial_chart_waits_for_a_frame_open_on_the_bundle() {
     let gpu = harness::gpu();
     let mut fixture = FrameFixture::on(gpu.clone());
     let (r, mut parts) = fixture.split();
-    let mut radial =
-        renderer::RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut radial = harness::RadialHost::new(gpu);
     let mut frame = r.begin_frame();
     drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
     let panel = FrameFixture::prepare_at(&mut frame, &mut parts, 2);
@@ -530,12 +562,18 @@ fn a_radial_end_frame_waits_for_a_frame_open_on_the_bundle() {
         ],
         ..Default::default()
     };
-    drop(radial.prepare(&pie, (200, 200), 1.0).unwrap());
-    radial.clear_cache();
-    radial.end_frame();
+    drop(radial.radial().prepare(&pie, (200, 200), 1.0).unwrap());
+    radial.radial().clear_cache().unwrap();
+    radial.end_gpu_frame();
+    let usage = radial.radial().export_png_blocking(
+        &pie,
+        (200, 200),
+        renderer::ExportOptions::document(1.0),
+    );
+    usage.unwrap();
     assert!(
         settled_retired(&frame) > held,
-        "the radial end_frame retired inside the open frame"
+        "the radial chart's renderer retired inside the open frame"
     );
 
     paint_and_submit(&frame, &panel);

@@ -18,7 +18,7 @@ mod styled;
 use gallery::{Result, looks};
 use renderer::theme::ThemeFamily;
 use renderer::{
-    Color, RadialChart, RadialKind, RadialRenderer, RadialSlice, Renderer, SeriesConfig,
+    Color, RadialChart, RadialKind, RadialSlice, Renderer, SeriesConfig,
     categorical::*,
     data_config::{MatrixRef, Shading},
     legacy::*,
@@ -169,8 +169,10 @@ fn revenue(r: &mut Renderer, out: &Path) -> Result {
 
 // 4–5. The same named-value contract, with two very different material choices.
 fn radial_concepts(out: &Path) -> Result {
-    // The radial renderer takes a device of its own making.
-    let mut r = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    // A headless renderer makes its own device and draws the radial chart.
+    let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    let id = renderer.register_radial_chart()?;
+    let mut r = renderer.radial_chart(id)?;
     let slice = |label: &str, value: f64| RadialSlice::new(label, value, Color::BLACK);
     let theme = ThemeFamily::WarmPaper.radial();
     let mut chart = RadialChart {
@@ -188,7 +190,6 @@ fn radial_concepts(out: &Path) -> Result {
     chart.format_labels();
     let image = r.export_rgba_blocking(&chart, SIZE, renderer::ExportOptions::document(1.))?;
     save(&image, chart.background, &out.join("concept-pop-art.png"))?;
-    r.end_frame();
 
     let theme = ThemeFamily::Midnight.radial();
     chart.kind = RadialKind::Donut { inner_radius: 0.57 };
@@ -203,7 +204,6 @@ fn radial_concepts(out: &Path) -> Result {
     chart.format_labels();
     let image = r.export_rgba_blocking(&chart, SIZE, renderer::ExportOptions::document(1.))?;
     save(&image, chart.background, &out.join("concept-portfolio.png"))?;
-    r.end_frame();
     Ok(())
 }
 

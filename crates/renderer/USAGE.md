@@ -988,11 +988,13 @@ a chart. See the [bar guide](CATEGORICAL.md) or run
 
 ### Radial charts
 
-`RadialRenderer` draws pie, donut, and pie-of-pie charts from the slices held in a
+A radial chart of a `Renderer` (`register_radial_chart`, then
+`radial_chart(id)`) draws pie, donut, and pie-of-pie charts from the slices held in a
 `RadialChart`, with procedural matte, ceramic, satin/brushed-metal, toon, and other
 surfaces. Rounded sector corners, outlines, hover/selection, per-slice colors and
-styles, and label content are fields of that model. It shares the host wgpu device
-and does not use the column pool or column streams.
+styles, and label content are fields of that model. It is drawn by the same
+`Renderer` as the Cartesian charts, on the host's wgpu device, and does not use
+the column pool or column streams.
 Try the [native editor](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/radial_editor.rs) with
 `cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor`.
 The [radial chart guide](RADIAL.md) covers the API with an example,
@@ -1030,10 +1032,12 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   to the export below, so the file is exactly what that export returns.
 - A save fails with `FiggyError`: the export's own error,
   `UnknownExportFormat` for an extension that names no format, or
-  `WriteFailed` for the file write. `RadialRenderer`'s saves and
-  `RasterImage::save_png` return `SaveError`, with the same three cases.
-- `RadialRenderer` has the same `export_bytes`, `export_bytes_blocking` and
-  `save_blocking`, with the chart and its size.
+  `WriteFailed` for the file write. `RasterImage::save_png` returns
+  `SaveError`, with the same three cases.
+- A radial chart's handle (`renderer.radial_chart(id)?`) has the same
+  `export_bytes`, `export_bytes_blocking`, `save_blocking` and
+  `save_as_blocking`, with the chart and its size; its saves fail with
+  `FiggyError` too.
 - `Chart::sized(width, height)` starts from the documented default look with
   that chart area; `with_legend_from(&series)` adds one legend entry per
   labelled series with the series' own symbol; `fit_layout()` fits the axis
@@ -1045,7 +1049,7 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // o
   write: they draw the config as stored. An edit through `config_mut()` is
   not fitted; call `fit_layout()` after it. A drag or a placed data area
   sets `Fixed`, which no later edit refits.
-- `RadialRenderer::headless_blocking(HeadlessOptions::new())` makes a radial renderer the same way,
+- A headless renderer draws radial charts too (`register_radial_chart`),
   `RadialChart::with_title(text)` gives the chart a title in its own font and
   label colour, and `RasterImage::save_png(path)` writes an `export_rgba`
   image as a PNG file, for a host that inspects the pixels before saving.
@@ -1380,7 +1384,7 @@ also call its `_blocking` twin (see
 source is rejected with `FiggyError::ColumnNotResident`, as by the PNG
 export.
 
-The radial chart exports with `RadialRenderer::export_svg(&chart, size,
+The radial chart exports with `renderer.radial_chart(id)?.export_svg(&chart, size,
 options)` and `export_pdf` (blocking: `export_svg_blocking` /
 `export_pdf_blocking`): the
 slices and background are one image, the title, labels, leader lines, split
@@ -2152,10 +2156,10 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 
 ### 원형 차트
 
-`RadialRenderer`는 파이·도넛 차트와, 한 조각을 옆의 작은 원으로 펼치는 분할 원(pie-of-pie)을
-그린다. 무광·세라믹·새틴 금속·툰 등의 재질, 둥근 모서리, 외곽선, 호버·선택을 지원한다.
-조각별 색·스타일·표기 내용은 `RadialChart` 모델에서 직접 편집한다. 호스트의 wgpu 장치를 공유하며
-컬럼 풀이나 컬럼 스트림은 쓰지 않는다.
+`Renderer`의 원형 차트(`register_radial_chart`로 등록하고 `radial_chart(id)`로 다룬다)는
+파이·도넛 차트와, 한 조각을 옆의 작은 원으로 펼치는 분할 원(pie-of-pie)을 그린다. 무광·세라믹·새틴 금속·툰 등의 재질, 둥근 모서리, 외곽선, 호버·선택을 지원한다.
+조각별 색·스타일·표기 내용은 `RadialChart` 모델에서 직접 편집한다. 직교 좌표 차트와 같은
+`Renderer`가 호스트의 wgpu 장치에서 그리며, 컬럼 풀이나 컬럼 스트림은 쓰지 않는다.
 [네이티브 편집기](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/radial_editor.rs)는
 저장소 루트에서 `cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor`로 실행한다.
 [사용법과 예제](RADIAL.md#한국어-사용법)에서 [옵션 기본값과 범위](RADIAL.md#스타일-옵션-기본값과-범위),
@@ -2191,14 +2195,14 @@ renderer.save_blocking(source, ExportOptions::document(2.0), "sine.png")?;  // .
   확장자로 형식을 고르고 `save_as_blocking`은 형식을 직접 받는다. 모두 아래의 내보내기 함수를 그대로
   부르므로 파일 내용은 그 내보내기 결과와 같다.
 - 저장이 실패하면 `FiggyError`를 돌려준다. 내보내기 자체의 오류, 형식을 알 수 없는 확장자
-  (`UnknownExportFormat`), 파일 쓰기 오류(`WriteFailed`) 중 하나다. `RadialRenderer`의 저장과
-  `RasterImage::save_png`는 같은 세 경우를 `SaveError`로 돌려준다.
-- `RadialRenderer`에도 같은 `export_bytes`, `export_bytes_blocking`, `save_blocking`이 있고, 차트와
-  크기를 받는다.
+  (`UnknownExportFormat`), 파일 쓰기 오류(`WriteFailed`) 중 하나다. `RasterImage::save_png`는
+  같은 세 경우를 `SaveError`로 돌려준다.
+- 원형 차트 핸들(`renderer.radial_chart(id)?`)에도 같은 `export_bytes`, `export_bytes_blocking`,
+  `save_blocking`, `save_as_blocking`이 있고, 차트와 크기를 받는다. 저장 실패도 `FiggyError`다.
 - `Chart::sized(width, height)`는 기본 모양에 그 크기의 차트 영역을 준 차트다.
   `with_legend_from(&series)`는 라벨이 있는 시리즈마다 그 시리즈의 기호로 범례 항목을 하나씩 더하고,
   `fit_layout()`은 축 띠와 여백을 라벨과 제목에 맞춘다(`layout::auto_layout`).
-- `RadialRenderer::headless_blocking(HeadlessOptions::new())`은 원형 차트 렌더러를 같은 방식으로 만든다.
+- 헤드리스 렌더러도 원형 차트를 그린다(`register_radial_chart`).
   `RadialChart::with_title(text)`는 차트 자체의 글꼴과 라벨 색으로 제목을 주고,
   `RasterImage::save_png(path)`는 `export_rgba`로 받은 이미지를 PNG 파일로 쓴다. 저장하기 전에
   픽셀을 검사하려는 호스트가 쓴다.
@@ -2392,6 +2396,6 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
 
-원형 차트는 `RadialRenderer::export_svg(&chart, size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
+원형 차트는 `renderer.radial_chart(id)?.export_svg(&chart, size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 
 ---

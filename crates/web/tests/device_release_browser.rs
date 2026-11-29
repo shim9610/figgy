@@ -22,7 +22,7 @@ use std::future::Future;
 
 use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::RendererDevice;
-use renderer::{RadialChart, RadialRenderer, RadialSlice};
+use renderer::{RadialChart, RadialSlice, Renderer};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -264,9 +264,11 @@ async fn a_host_supplied_device_is_never_destroyed() {
     let adapter = renderer::gpu::request_adapter(&instance).await.unwrap();
     let (device, queue) = renderer::gpu::request_device(&adapter).await.unwrap();
     let gpu = RendererDevice::new(device.clone(), queue.clone()).unwrap();
-    let renderer = RadialRenderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm)
+    let mut renderer = Renderer::try_new_async(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)
         .await
         .unwrap();
+    // A radial chart's bundle handles go with the renderer (#512).
+    renderer.register_radial_chart_async().await.unwrap();
     drop(renderer);
     settle().await;
     assert_eq!(destroyed(), 0);

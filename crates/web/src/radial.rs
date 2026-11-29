@@ -9,9 +9,9 @@
 //! and their family names are errors naming those methods.
 use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
 use renderer::{
-    AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RadialChart,
-    RadialError, RadialExportBackground, RadialFrame, RadialPickTicket, RadialRenderer,
-    RadialTarget, RendererDevice,
+    AnnotationLayer, BoundedAnnotationFrame, DecorationId, FiggyError, LayerHit, LayerRef,
+    RadialChart, RadialChartId, RadialExportBackground, RadialFrame, RadialPickTicket,
+    RadialTarget, Renderer, RendererDevice,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 /// A radial pick request read back: the slice the GPU picked, if any.
 async fn picked(
-    ticket: Result<RadialPickTicket, RadialError>,
+    ticket: Result<RadialPickTicket, FiggyError>,
 ) -> Result<Option<RadialTarget>, JsValue> {
     ticket.map_err(js_err)?.resolve().await.map_err(js_err)
 }
@@ -41,6 +41,9 @@ async fn radial_at(
 async fn has_data(frame: &Arc<RadialFrame>, p: [f32; 2]) -> Result<bool, JsValue> {
     Ok(picked(frame.pick(p)).await?.is_some() || picked(frame.pick_at_rest(p)).await?.is_some())
 }
+/// The column pool of a radial chart's own renderer: a radial chart uses
+/// no column.
+const RADIAL_POOL_BYTES: u64 = 64 * 1024;
 /// The families [`FiggyRadialChart::create`] opens (#315).
 const SUPPORTED_FAMILIES: &[&str] = &["radial"];
 /// The radial document of `family`. The three former bounded families name
@@ -134,7 +137,10 @@ pub struct FiggyRadialChart {
     gpu: RendererDevice,
     surface_config: wgpu::SurfaceConfiguration,
     chart: RadialChart,
-    renderer: RadialRenderer,
+    /// The renderer the chart draws through (#512), and the radial chart
+    /// registered on it.
+    renderer: Renderer,
+    radial: RadialChartId,
     frame: Arc<RadialFrame>,
     annotations: Arc<BoundedAnnotationFrame>,
     size: (u32, u32),
@@ -252,12 +258,18 @@ impl FiggyRadialChart {
             canvas.height(),
         )
         .map_err(js_err)?;
-        let mut renderer = RadialRenderer::try_new_async(gpu.clone(), config.format)
+        // A radial chart uses no column: the smallest pool.
+        let mut renderer = Renderer::try_new_async(gpu.clone(), config.format, RADIAL_POOL_BYTES)
+            .await
+            .map_err(js_err)?;
+        let radial = renderer
+            .register_radial_chart_async()
             .await
             .map_err(js_err)?;
         let scale = surface_scale(&config, (width, height));
         let (frame, annotations) = prepare(
             &mut renderer,
+            radial,
             &chart,
             (width, height),
             scale,
@@ -271,6 +283,7 @@ impl FiggyRadialChart {
             surface_config: config,
             chart,
             renderer,
+            radial,
             frame,
             annotations,
             size: (width, height),
@@ -324,6 +337,7 @@ impl FiggyRadialChart {
         let scale = self.surface_scale();
         let (frame, annotations) = prepare(
             &mut self.renderer,
+            self.radial,
             &self.chart,
             self.size,
             scale,
@@ -372,7 +386,7 @@ impl FiggyRadialChart {
         }
         self.gpu.queue().submit([encoder.finish()]);
         self.gpu.queue().present(surface);
-        self.renderer.end_frame();
+        self.renderer.end_gpu_frame();
         Ok(())
     }
     /// Submit one frame and wait for actual GPU completion. Hosts must await
@@ -416,6 +430,8 @@ impl FiggyRadialChart {
     #[wasm_bindgen(js_name = exportSvg)]
     pub async fn export_svg(&mut self, scale: f32) -> Result<String, JsValue> {
         self.renderer
+            .radial_chart(self.radial)
+            .map_err(js_err)?
             .export_svg(
                 &self.chart,
                 self.size,
@@ -430,6 +446,8 @@ impl FiggyRadialChart {
     pub async fn export_pdf(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
         let bytes = self
             .renderer
+            .radial_chart(self.radial)
+            .map_err(js_err)?
             .export_pdf(
                 &self.chart,
                 self.size,
@@ -1169,6 +1187,7 @@ impl FiggyRadialChart {
         let scale = self.surface_scale();
         let (frame, annotations) = prepare(
             &mut self.renderer,
+            self.radial,
             &next,
             self.size,
             scale,
@@ -1227,6 +1246,7 @@ impl FiggyRadialChart {
         let scale = self.surface_scale();
         let (frame, annotations) = prepare(
             &mut self.renderer,
+            self.radial,
             &next,
             self.size,
             scale,
@@ -1244,6 +1264,7 @@ impl FiggyRadialChart {
         let scale = surface_scale(&self.surface_config, (width, height));
         let (frame, annotations) = prepare(
             &mut self.renderer,
+            self.radial,
             &next,
             (width, height),
             scale,
@@ -1263,6 +1284,8 @@ impl FiggyRadialChart {
     ) -> Result<js_sys::Uint8Array, JsValue> {
         let bytes = self
             .renderer
+            .radial_chart(self.radial)
+            .map_err(js_err)?
             .export_png_with_background(
                 &self.chart,
                 self.size,
@@ -1310,16 +1333,18 @@ impl FiggyRadialChart {
 /// the snap guides of the drag in progress (#440): drawn with the selected
 /// decoration's or annotation's selection box, never stored in the chart.
 fn prepare(
-    renderer: &mut RadialRenderer,
+    renderer: &mut Renderer,
+    radial: RadialChartId,
     chart: &RadialChart,
     size: (u32, u32),
     scale: f32,
     guides: renderer::layout::SnapGuides,
 ) -> Result<(Arc<RadialFrame>, Arc<BoundedAnnotationFrame>), JsValue> {
-    let frame = renderer
+    let mut radial = renderer.radial_chart(radial).map_err(js_err)?;
+    let frame = radial
         .prepare_with_guides(chart, size, scale, guides)
         .map_err(js_err)?;
-    let annotations = renderer
+    let annotations = radial
         .prepare_annotations_with_guides(chart, size, scale, guides)
         .map_err(js_err)?;
     Ok((frame, annotations))

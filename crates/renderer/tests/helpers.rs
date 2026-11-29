@@ -9,7 +9,7 @@ use renderer::{
     Chart, Color, ExportFormat, ExportOptions, ExportSource, Renderer, RendererDevice, SaveError,
     SeriesConfig,
 };
-use renderer::{RadialChart, RadialLabels, RadialRenderer, RadialSlice};
+use renderer::{FiggyError, RadialChart, RadialLabels, RadialSlice};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let directory = std::env::temp_dir().join(format!("figgy-helpers-{}", std::process::id()));
@@ -79,10 +79,12 @@ fn a_headless_renderer_saves_each_format() {
 }
 
 #[test]
-fn the_radial_renderer_saves_by_format() {
+fn a_radial_chart_saves_by_format() {
     let (device, queue) = test_gpu::device();
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
-    let mut renderer = RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
+    let id = renderer.register_radial_chart().unwrap();
+    let mut renderer = renderer.radial_chart(id).unwrap();
     let chart = RadialChart {
         labels: RadialLabels::None,
         slices: vec![
@@ -113,7 +115,7 @@ fn the_radial_renderer_saves_by_format() {
     let refused = renderer
         .save_blocking(&chart, (240, 240), options, &named)
         .unwrap_err();
-    assert!(matches!(refused, SaveError::UnknownFormat(_)));
+    assert!(matches!(refused, FiggyError::UnknownExportFormat { .. }));
     assert!(
         refused.to_string().contains("save_as_blocking"),
         "{refused}"
@@ -1157,12 +1159,14 @@ fn chart_placement_overlay_swatch_and_png_save() {
     ));
 }
 
-// The radial renderer makes its own device, and a radial chart takes the
-// title `with_title` gives it.
+// A headless renderer makes its own device and draws a radial chart, and
+// a radial chart takes the title `with_title` gives it.
 #[test]
-fn a_headless_radial_renderer_draws_a_titled_chart() {
-    let mut renderer = RadialRenderer::headless_blocking(renderer::HeadlessOptions::new())
-        .expect("headless radial renderer");
+fn a_headless_renderer_draws_a_titled_radial_chart() {
+    let mut headless =
+        Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
+    let id = headless.register_radial_chart().unwrap();
+    let mut renderer = headless.radial_chart(id).unwrap();
     let chart = RadialChart {
         labels: RadialLabels::None,
         slices: vec![
