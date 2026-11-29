@@ -776,6 +776,152 @@ pub(crate) fn feynman_fit_extents(item: &SeriesConfig) -> Result<Option<(FitExte
     )))
 }
 
+/// Whether the Feynman diagram `diagram` draws any label: a vertex's, a
+/// propagator's or a momentum arrow's.
+fn feynman_has_labels(diagram: &crate::FeynmanSeries) -> bool {
+    diagram.vertices.iter().any(|vertex| vertex.label.is_some())
+        || diagram
+            .propagators
+            .iter()
+            .any(|line| line.label.is_some() || line.momentum.is_some())
+}
+
+/// The placements [`Chart::fit_feynman_labels`] refines its widening over
+/// (#517): each places the labels in the widened layout again, where they
+/// move by a fraction of the step before (a label's outward direction and
+/// its leg clearance follow the diagram's aspect). A resolution bound, not
+/// a data count.
+const FEYNMAN_LABEL_FIT_STEPS: usize = 8;
+
+/// The gap, logical pixels, the label fit keeps between a Feynman
+/// diagram's labels and the plot's edges (#517), so a label's antialiased
+/// glyphs are not cut where the plot clips.
+const FEYNMAN_LABEL_FIT_MARGIN: f32 = 2.0;
+
+/// A sink that keeps the union of the text blocks emitted into it and
+/// nothing else: the bounds of a Feynman diagram's labels for the label
+/// fit (#517). One rectangle; nothing is stored per part (rules 2 and 3).
+#[derive(Default)]
+struct TextBounds(Option<crate::layout::RectF>);
+
+impl crate::sink::Sink for TextBounds {
+    fn text(&mut self, _slot: crate::sink::Slot, text: &crate::sink::PlacedText<'_>) {
+        let rect = text.rect();
+        if !(rect.x.is_finite()
+            && rect.y.is_finite()
+            && rect.width.is_finite()
+            && rect.height.is_finite())
+        {
+            return;
+        }
+        self.0 = Some(match self.0 {
+            None => rect,
+            Some(union) => {
+                let x0 = union.x.min(rect.x);
+                let y0 = union.y.min(rect.y);
+                let x1 = (union.x + union.width).max(rect.x + rect.width);
+                let y1 = (union.y + union.height).max(rect.y + rect.height);
+                crate::layout::RectF {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                }
+            }
+        });
+    }
+
+    fn stroke(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _a: [f32; 2],
+        _b: [f32; 2],
+        _style: &crate::sink::StrokeStyle<'_>,
+    ) {
+    }
+
+    fn rect(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _rect: crate::layout::RectF,
+        _fill: Option<Color>,
+        _border: Option<crate::sink::Border<'_>>,
+    ) {
+    }
+
+    fn triangle(&mut self, _slot: crate::sink::Slot, _points: [[f32; 2]; 3], _color: Color) {}
+
+    fn path(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _segments: &[crate::sink::PathSegment],
+        _style: &crate::sink::StrokeStyle<'_>,
+    ) {
+    }
+
+    fn polygon(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _points: &[[f32; 2]],
+        _fill: Option<Color>,
+        _border: Option<&crate::sink::StrokeStyle<'_>>,
+    ) {
+    }
+
+    fn ramp(
+        &mut self,
+        _slot: crate::sink::Slot,
+        _rect: crate::layout::RectF,
+        _bar: &crate::config::ColorBarOptions,
+    ) {
+    }
+}
+
+/// The values along `axis` of `space` that a plot widened by `before`
+/// pixels at its low-pixel edge and `after` at its high-pixel edge spans
+/// (#517), as an extent; [`FitExtent::EMPTY`] when nothing overshoots or
+/// the labels would need more than the plot. `before` and `after` are the
+/// overshoots measured in the current layout: widening the range shrinks
+/// the diagram by `length / (length + before + after)` while the labels
+/// keep their size, so the step is scaled up by that factor and the next
+/// placement refines it. `before` and `after` are zero or positive.
+fn widened_extent(
+    space: &crate::annotation::PixelSpace,
+    axis: crate::annotation::AnnotationAxis,
+    before: f32,
+    after: f32,
+) -> FitExtent {
+    use crate::annotation::{AnnotationAxis, AnnotationSpace as _};
+    if before <= 0.0 && after <= 0.0 {
+        return FitExtent::EMPTY;
+    }
+    let plot = space.plot;
+    let (start, length) = match axis {
+        AnnotationAxis::X => (plot.x, plot.width),
+        AnnotationAxis::Y => (plot.y, plot.height),
+    };
+    let room = length - before - after;
+    if !(room > 0.0 && length > 0.0) {
+        return FitExtent::EMPTY;
+    }
+    let grow = length / room;
+    let (Some(a), Some(b)) = (
+        space.px_to_value(axis, start - before * grow),
+        space.px_to_value(axis, start + length + after * grow),
+    ) else {
+        return FitExtent::EMPTY;
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+        return FitExtent::EMPTY;
+    }
+    FitExtent {
+        min: lo,
+        max: hi,
+        min_positive: [lo, hi].into_iter().filter(|v| *v > 0.0).reduce(f64::min),
+    }
+}
+
 /// The y extent an energy-level series fits (#203, #500): the energies of
 /// the levels it draws (the records of its own or of its `source` among
 /// `series`, in its view, in a column on its panel's categorical
@@ -1840,9 +1986,110 @@ impl Chart {
         }
         if axes.x || axes.y {
             self.auto_fit_layer_extent(layer, &x, &y, padding_ratio);
+            self.fit_feynman_labels(layer, series, &include, axes)?;
         }
         if axes.z {
             self.fit_view_3d_z_where(pool, layer, series, &include, padding_ratio)?;
+        }
+        Ok(())
+    }
+
+    /// Widen `layer`'s fitted axes until every label of its Feynman
+    /// diagrams lies inside the plot, a margin from its edges (#517). A diagram fits its vertices'
+    /// positions ([`feynman_fit_extents`]); its labels are sized in pixels
+    /// and placed when the diagram is, so after that fit each diagram the
+    /// layer fits (the series `include` accepts, on the axes `axes` selects
+    /// and [`Config::series_fit_roles`] gives it) is placed in its fitted
+    /// panel by the path its raster, pick and vector export draw with
+    /// (`emit_feynman`: the same placement, label measure and #411 leg
+    /// clearance), and the axis it moves is widened by how far its labels
+    /// reach past the plot inset by [`FEYNMAN_LABEL_FIT_MARGIN`], converted
+    /// to values through the panel's pixel space. A few placements refine
+    /// it ([`FEYNMAN_LABEL_FIT_STEPS`]).
+    /// Labels that already fit, and labels wider than the plot, leave the
+    /// axes as the vertex fit left them. A display parameter chosen from
+    /// the SSOT (rule 1); the fitted ranges are the SSOT every export
+    /// reads, so PNG, SVG and PDF show the same fit.
+    pub(crate) fn fit_feynman_labels(
+        &mut self,
+        layer: LayerRef,
+        series: &[SeriesConfig],
+        include: &dyn Fn(&SeriesConfig) -> bool,
+        axes: FitAxes,
+    ) -> Result<()> {
+        let layer = match layer {
+            LayerRef::Annotations => LayerRef::Base,
+            layer => layer,
+        };
+        let roles = |config: &Config, cfg: &SeriesConfig| {
+            let (x, y) = config.series_fit_roles(layer, &cfg.series_id);
+            (x && axes.x, y && axes.y)
+        };
+        let labelled = |config: &Config, cfg: &SeriesConfig| {
+            include(cfg) && cfg.render_type.feynman().is_some_and(feynman_has_labels) && {
+                let (x, y) = roles(config, cfg);
+                x || y
+            }
+        };
+        if !series.iter().any(|cfg| labelled(&self.config, cfg)) {
+            return Ok(());
+        }
+        for _ in 0..FEYNMAN_LABEL_FIT_STEPS {
+            // A document without a data area at its size draws no diagram.
+            let Ok(expansion) = self.config.expand() else {
+                return Ok(());
+            };
+            let mut x = FitExtent::EMPTY;
+            let mut y = FitExtent::EMPTY;
+            for cfg in series.iter().filter(|cfg| labelled(&self.config, cfg)) {
+                let Some(diagram) = cfg.render_type.feynman() else {
+                    continue;
+                };
+                // Each diagram is placed in the panel it draws in: on a
+                // linked axis that may be another layer's, whose range is
+                // the fitted one in the same values.
+                let Some(panel) = expansion.panel(self.config.layer_of_series(&cfg.series_id))
+                else {
+                    continue;
+                };
+                let panel = &panel.config;
+                if panel.ternary().is_some() || panel.view_3d().is_some() {
+                    continue;
+                }
+                let mut bounds = TextBounds::default();
+                crate::renderer::emit_feynman(panel, cfg, diagram, 1.0, &mut bounds)?;
+                let Some(labels) = bounds.0 else {
+                    continue;
+                };
+                let space = crate::annotation::pixel_space_for_config(panel);
+                let plot = space.plot;
+                // How far the labels reach past the plot inset by the
+                // margin, at each edge.
+                let over = |reach: f32| (reach + FEYNMAN_LABEL_FIT_MARGIN).max(0.0);
+                let (fit_x, fit_y) = roles(&self.config, cfg);
+                if fit_x {
+                    x.union(&widened_extent(
+                        &space,
+                        crate::annotation::AnnotationAxis::X,
+                        over(plot.x - labels.x),
+                        over(labels.x + labels.width - plot.x - plot.width),
+                    ));
+                }
+                if fit_y {
+                    y.union(&widened_extent(
+                        &space,
+                        crate::annotation::AnnotationAxis::Y,
+                        over(plot.y - labels.y),
+                        over(labels.y + labels.height - plot.y - plot.height),
+                    ));
+                }
+            }
+            if !(x.is_fittable() || y.is_fittable()) {
+                return Ok(());
+            }
+            // Each widened extent holds the range it widens: fitted with no
+            // padding, an axis only grows.
+            self.auto_fit_layer_extent(layer, &x, &y, 0.0);
         }
         Ok(())
     }
