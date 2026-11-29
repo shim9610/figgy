@@ -198,27 +198,34 @@ impl Renderer {
     /// buffer recorded before retired owners were released. Snapshot those
     /// bytes now, but keep counting them until the queue reports completion.
     ///
-    /// Closes a frame opened by [`Self::begin_frame`]; dropping the
-    /// [`FrameGuard`] calls this. It is no longer required to avoid a leak:
-    /// a `prepare*` outside a frame retires what an earlier frame left
-    /// (#494). Calling it from inside a frame, before the host submitted
-    /// the commands recorded in it, would be too early. Idempotent: a second
-    /// call with nothing retired since registers nothing.
+    /// Closes this renderer's frame opened by [`Self::begin_frame`];
+    /// dropping the [`FrameGuard`] calls this. It is no longer required to
+    /// avoid a leak: a `prepare*` outside a frame retires what an earlier
+    /// frame left (#494). Calling it from inside a frame, before the host
+    /// submitted the commands recorded in it, would be too early.
+    /// Idempotent: a second call with nothing retired since registers
+    /// nothing.
+    ///
+    /// The frame state belongs to the device bundle (#512): while another
+    /// renderer built from the same [`RendererDevice`] holds a frame open,
+    /// this closes only this renderer's frame and retires nothing; the
+    /// batch waits for the last open frame on the bundle to end.
     pub fn end_gpu_frame(&mut self) {
+        if self.frame.open {
+            self.gpu_ledger.close_frame();
+        }
         self.frame = FrameState::default();
         self.retire_frame_batch();
     }
 
     /// The submission boundary the renderer's own calls report after they
     /// submitted and finished their work (an export, a pool relayout, a
-    /// streaming step): retire what is waiting, unless the host holds a frame
-    /// open. Inside a frame the host may still hold commands it recorded
-    /// from an earlier prepare and has not submitted, so the batch waits for
-    /// the frame's end (#494), and the frame stays open.
+    /// streaming step): retire what is waiting, unless a frame is open on
+    /// the bundle. Inside a frame the host may still hold commands it
+    /// recorded from an earlier prepare and has not submitted, so the batch
+    /// waits for the frame's end (#494, #512), and the frame stays open.
     pub(crate) fn retire_outside_frame(&mut self) {
-        if !self.frame.open {
-            self.retire_frame_batch();
-        }
+        self.retire_frame_batch();
     }
 
     /// Open a frame: the [`FrameGuard`] it returns derefs to the renderer for
@@ -244,10 +251,19 @@ impl Renderer {
     /// after it, and no recorded command refers to them once the host
     /// discarded its commands. A guard opened inside an open frame (through
     /// the outer guard) ends nothing; the outer guard ends the frame.
+    ///
+    /// An open frame holds retirement for the whole device bundle (#512):
+    /// no renderer built from the same [`RendererDevice`] retires anything
+    /// until the last open frame on the bundle ends, since the retired
+    /// resources may belong to commands this frame recorded. A guard that is
+    /// never dropped (`mem::forget`) holds every renderer's retired memory
+    /// on the bundle until [`Self::end_gpu_frame`] is called on this
+    /// renderer or it is dropped; [`Self::frame_held_prepares`] reports it.
     pub fn begin_frame(&mut self) -> FrameGuard<'_> {
         let opened = !self.frame.open;
         if opened {
             self.retire_frame_batch();
+            self.gpu_ledger.open_frame();
             self.frame = FrameState {
                 open: true,
                 held_prepares: 0,
@@ -259,14 +275,16 @@ impl Renderer {
         }
     }
 
-    /// The frame step every public `prepare*` takes first (#494). Outside a
-    /// frame each call starts one: it retires the batch earlier frames left,
-    /// before this call retires anything, so a host that never ends a frame
-    /// keeps at most one frame of retired resources. Inside a frame it
-    /// retires nothing and counts the prepares that find retired resources
-    /// waiting ([`Self::frame_held_prepares`]).
+    /// The frame step every public `prepare*` takes first (#494). With no
+    /// frame open on the bundle each call starts one: it retires the batch
+    /// earlier frames left, before this call retires anything, so a host
+    /// that never ends a frame keeps at most one frame of retired resources.
+    /// While a frame is open on the bundle, this renderer's or another's
+    /// (#512), it retires nothing and counts the prepares that find retired
+    /// resources waiting ([`Self::frame_held_prepares`]).
     pub(in crate::renderer) fn frame_prepare(&mut self) {
-        if !self.frame.open {
+        if !self.gpu_ledger.frame_open() {
+            self.frame.held_prepares = 0;
             self.retire_frame_batch();
             return;
         }
@@ -275,19 +293,26 @@ impl Renderer {
         }
     }
 
-    /// How many prepares inside the open frame found retired resources still
-    /// waiting for a boundary; 0 outside a frame (#494).
+    /// How many of this renderer's prepares found retired resources still
+    /// waiting for a boundary because a frame was open on the device bundle;
+    /// 0 when no frame is open on it (#494, #512).
     ///
     /// A frame retires nothing until it ends, so a host that keeps a
     /// [`FrameGuard`] open across frames sees this grow with every redraw,
     /// and its retired bytes with it. One frame that prepares each panel on
-    /// its own reaches at most its panel count. Every boundary resets it:
-    /// opening a frame, dropping its guard, [`Self::end_gpu_frame`]. It is a
-    /// report, not a limit; nothing is refused or stopped at any count.
+    /// its own reaches at most its panel count. A frame held open on
+    /// another renderer of the bundle, such as a forgotten guard, makes this
+    /// renderer's prepares count too. Every boundary of this renderer
+    /// resets it: opening a frame, dropping its guard, [`Self::end_gpu_frame`],
+    /// and a prepare that retires. It is a report, not a limit; nothing is
+    /// refused or stopped at any count.
     pub fn frame_held_prepares(&self) -> u32 {
         self.frame.held_prepares
     }
 
+    /// The renderer's one retirement step, through the bundle's one
+    /// retirement path ([`retire_on_completion`]), which retires nothing
+    /// while a frame is open on the bundle (#512).
     fn retire_frame_batch(&mut self) {
         // Cached bodies whose view and tokens are gone retire with this
         // frame's batch instead of waiting for the next prepare.

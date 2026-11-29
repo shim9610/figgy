@@ -12,6 +12,10 @@ impl RadialRenderer {
     }
     /// Call after submitting/discarding ALL recorded frames, including old
     /// snapshots. Completion credits are asynchronous, as in Renderer.
+    ///
+    /// It goes through the bundle's one retirement path (#512): while a
+    /// [`crate::Renderer`] built from the same device bundle holds a frame
+    /// open, it retires nothing, and the batch waits for that frame's end.
     pub fn end_frame(&self) {
         crate::renderer::retire_on_completion(self.gpu.ledger(), self.gpu.queue());
     }

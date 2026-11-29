@@ -229,7 +229,12 @@ struct FrameFixture {
 
 impl FrameFixture {
     fn new() -> Self {
-        let mut r = renderer_on(harness::gpu());
+        Self::on(harness::gpu())
+    }
+
+    /// The fixture on `gpu`, so two fixtures can share one device bundle.
+    fn on(gpu: RendererDevice) -> Self {
+        let mut r = renderer_on(gpu);
         harness::upload(&mut r, "ex", vec![1.0, 2.0, 3.0]);
         harness::upload(&mut r, "ey", vec![1.0, 2.0, 3.0]);
         let series_cfg = harness::markers("m", "ex", "ey", harness::RED);
@@ -442,6 +447,106 @@ fn a_nested_frame_guard_leaves_the_outer_frame_open() {
     assert!(settled_retired(&outer) > 0, "the outer frame is still open");
     drop(outer);
     assert_eq!(settled_retired(r), 0);
+}
+
+/// #512: the frame state belongs to the device bundle. While one renderer
+/// holds a frame open, another renderer on the same bundle retires nothing,
+/// neither through its prepare nor through its export's boundary: the
+/// first renderer's panel, prepared before, still submits without a
+/// validation error, and the batch waits for the first renderer's guard.
+#[test]
+fn a_frame_on_one_renderer_holds_retirement_for_the_bundle() {
+    let gpu = harness::gpu();
+    let mut first = FrameFixture::on(gpu.clone());
+    let mut second = FrameFixture::on(gpu);
+    let (a, mut a_parts) = first.split();
+    let (b, mut b_parts) = second.split();
+    let mut frame = a.begin_frame();
+    drop(FrameFixture::prepare_at(&mut frame, &mut a_parts, 1));
+    let panel = FrameFixture::prepare_at(&mut frame, &mut a_parts, 2);
+    let held = settled_retired(&frame);
+    assert!(held > 0, "the first frame holds its retired raster");
+
+    // The second renderer has no frame of its own: its prepare and its
+    // export run their boundaries, and retire nothing of the first's frame.
+    drop(FrameFixture::prepare_at(b, &mut b_parts, 1));
+    drop(FrameFixture::prepare_at(b, &mut b_parts, 2));
+    assert_eq!(
+        b.frame_held_prepares(),
+        2,
+        "the second renderer's prepares were held by the first's frame"
+    );
+    let series = [b_parts.series_cfg.clone()];
+    let chart = Chart::new(b_parts.chart.config().clone());
+    b.export_png_blocking(
+        renderer::ExportSource::Chart {
+            chart: &chart,
+            series: &series,
+        },
+        renderer::ExportOptions::document(1.0),
+    )
+    .unwrap();
+    // b's own boundary closes no frame of b's and retires nothing either.
+    b.end_gpu_frame();
+    assert_eq!(b.frame_held_prepares(), 0);
+    assert!(
+        settled_retired(b) > held,
+        "another renderer's boundary retired the first renderer's frame"
+    );
+
+    // The panel prepared before still records and submits.
+    paint_and_submit(&frame, &panel);
+    drop(panel);
+    drop(frame);
+    assert_eq!(settled_retired(a), 0, "the guard's end retires the bundle");
+    // With no frame open on the bundle, b's prepare retires again.
+    drop(FrameFixture::prepare_at(b, &mut b_parts, 3));
+    assert_eq!(b.frame_held_prepares(), 0);
+    // Any validation error of that submit is reported here.
+    drop(FrameFixture::prepare_at(a, &mut a_parts, 3));
+}
+
+/// #512: the radial renderer's `end_frame` takes the bundle's one
+/// retirement path, so a frame open on a `Renderer` of the same bundle
+/// holds it as well.
+#[test]
+fn a_radial_end_frame_waits_for_a_frame_open_on_the_bundle() {
+    let gpu = harness::gpu();
+    let mut fixture = FrameFixture::on(gpu.clone());
+    let (r, mut parts) = fixture.split();
+    let mut radial =
+        renderer::RadialRenderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let mut frame = r.begin_frame();
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
+    let panel = FrameFixture::prepare_at(&mut frame, &mut parts, 2);
+    let held = settled_retired(&frame);
+    assert!(held > 0, "the frame holds its retired raster");
+
+    let pie = renderer::RadialChart {
+        labels: renderer::RadialLabels::None,
+        slices: vec![
+            renderer::RadialSlice::new("A", 1.0, renderer::Color::new(1.0, 0.0, 0.0, 1.0)),
+            renderer::RadialSlice::new("B", 2.0, renderer::Color::new(0.0, 0.0, 1.0, 1.0)),
+        ],
+        ..Default::default()
+    };
+    drop(radial.prepare(&pie, (200, 200), 1.0).unwrap());
+    radial.clear_cache();
+    radial.end_frame();
+    assert!(
+        settled_retired(&frame) > held,
+        "the radial end_frame retired inside the open frame"
+    );
+
+    paint_and_submit(&frame, &panel);
+    drop(panel);
+    drop(frame);
+    assert_eq!(
+        settled_retired(r),
+        0,
+        "the guard's end retires the radial batch too"
+    );
+    drop(FrameFixture::prepare_at(r, &mut parts, 3));
 }
 
 /// Record `prepared` into a pass on a fresh target and submit it. A

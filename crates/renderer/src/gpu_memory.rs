@@ -29,7 +29,7 @@
 //!    snapshot does not reserve bytes for a future allocation.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Number of rows in a [`GpuMemoryUsage`] report.
 pub const GPU_RESOURCE_KIND_COUNT: usize = 14;
@@ -429,6 +429,11 @@ pub struct GpuLedger {
     /// refuses a promotion when none is set.
     budget: AtomicU64,
     budget_set: AtomicBool,
+    /// Frames open on this bundle: one for each renderer built from it that
+    /// holds a [`FrameGuard`](crate::FrameGuard) open (#512). The bundle
+    /// retires only while it is zero, so a frame one renderer holds open is
+    /// never retired by another renderer's boundary.
+    open_frames: AtomicU32,
 }
 
 /// Fixed-size, generation-free accounting for pending and submitted retirements.
@@ -512,7 +517,27 @@ impl GpuLedger {
             peak_bytes: AtomicU64::new(0),
             budget: AtomicU64::new(u64::MAX),
             budget_set: AtomicBool::new(false),
+            open_frames: AtomicU32::new(0),
         }
+    }
+
+    /// Count a frame a renderer of this bundle opened (#512).
+    pub(crate) fn open_frame(&self) {
+        // Saturating: a count of `u32::MAX` open frames cannot be reached by
+        // real renderers, and this must not wrap to zero.
+        self.open_frames
+            .update(Ordering::AcqRel, Ordering::Acquire, |n| n.saturating_add(1));
+    }
+
+    /// Uncount a frame a renderer of this bundle closed (#512).
+    pub(crate) fn close_frame(&self) {
+        self.open_frames
+            .update(Ordering::AcqRel, Ordering::Acquire, |n| n.saturating_sub(1));
+    }
+
+    /// Whether any renderer of this bundle holds a frame open (#512).
+    pub(crate) fn frame_open(&self) -> bool {
+        self.open_frames.load(Ordering::Acquire) > 0
     }
 
     /// The device's memory budget: `None` when device limits are the only
