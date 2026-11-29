@@ -212,7 +212,7 @@ impl Renderer {
             };
             draw.field_fits.insert(draw.series, extent);
             draw.field_fit = None;
-            self.end_gpu_frame();
+            self.retire_outside_frame();
             if let Some(config) = self.pending_auto_fit_config(job)? {
                 self.update_auto_stream_fit(job, config, false)?;
                 return Ok(StreamDrawRequestStatus::Backpressure);
@@ -293,7 +293,7 @@ impl Renderer {
             Ok(chunk) => chunk,
             Err(error) => {
                 drop(encoder);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -323,12 +323,12 @@ impl Renderer {
                     .ok_or(FiggyError::internal("a field fit ticket keeps its fit"))?
                     .ordinal += 1;
                 draw.pending = None;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Ok(submission)
             }
             Err(error) => {
                 self.discard_stream_recording(ticket)?;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Err(error)
             }
         }

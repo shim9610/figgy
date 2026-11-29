@@ -1069,11 +1069,12 @@ fn write_pass(
 // The DataLess series of a data pass (#234).
 
 /// The DataLess series of a document's panels: the series the data slot
-/// draws as a CPU layer between its GPU steps (`renderer::DataSteps`). The
-/// vector export writes them as vector parts from the same emit as their
-/// raster, between images of the GPU steps around them, so the file stacks
-/// as the PNG does: for each panel of a group its fills, bodies and picked
-/// highlights, its DataLess series, then its value labels.
+/// draws as a CPU layer between its GPU steps (`DataSteps`, in
+/// `renderer/composite.rs`). The vector export writes them as vector parts
+/// from the same emit as their raster, between images of the GPU steps
+/// around them, so the file stacks as the PNG does: for each panel of a
+/// group its fills, bodies and picked highlights, its DataLess series, then
+/// its value labels.
 ///
 /// The steps of a group are numbered in drawing order, three per panel:
 /// `3 * panel` the GPU data, `3 * panel + 1` the CPU layer and

@@ -58,10 +58,10 @@ chart.validate()?;
   padding. The renderer's fits measure them: on native, `fit_ranges`,
   `fit_config`, `fit_y_axes_config`, `fit_config_scoped` and the first fit
   of `register_chart` wait for the readback, and on every target
-  `begin_auto_fit_all` (the browser's `auto_fit_all`) resolves it
+  `begin_auto_fit_all` (the browser's `autoFitAll`) resolves it
   asynchronously. Its pipeline is created by the first such fit, never by a
   draw. A fit without a device (`Chart::auto_fit_layer_union`) and the
-  browser's synchronous fits (`fit_ranges`, `fit_config` and the
+  browser's synchronous fits (`fitRanges`, `fitConfig` and the
   categorical document reader) keep the bound
   `[Σ min(0, minimum), Σ max(0, maximum)]` from the minimum and maximum
   stored for each value column, which is wider than the stacks when a
@@ -211,9 +211,9 @@ one with `PickedDataRef::HistogramBin` in `Config.picked_data` draws an
 emphasis border inside the drawn shape. Selecting and moving the title,
 legend, axes, tick labels and axis titles, moving and resizing the plot area,
 the annotation layer, overlays and subplots, and PNG export work as on
-Cartesian charts. In the browser, `FiggyChart.set_categorical_document(json,
+Cartesian charts. In the browser, `FiggyChart.setCategoricalDocument(json,
 options?)` does the same and returns the conversion report (`{ config,
-series, uploads, columns, notes }`); `convert_categorical_document(json,
+series, uploads, columns, notes }`); `convertCategoricalDocument(json,
 {chart_area})` previews that report without a chart, and the setter's
 `{ "refuse": [...] | "any" }` option refuses a lossy document with
 `code: "conversion_loss"` before anything changes (#334; see
@@ -265,9 +265,9 @@ chart.validate()?;
   빈 칸은 건너뜀) 가장 큰 양수 합과 가장 작은 음수 합 두 값만 읽어 온다. 그래서 A = (100, 1),
   B = (1, 100)은 여백 전 `0..101`에 맞는다. 렌더러의 맞춤이 이를 측정한다. 네이티브에서는
   `fit_ranges`, `fit_config`, `fit_y_axes_config`, `fit_config_scoped`, `register_chart`의 첫
-  맞춤이 읽기를 기다리고, `begin_auto_fit_all`(브라우저의 `auto_fit_all`)은 모든 대상에서 비동기로
+  맞춤이 읽기를 기다리고, `begin_auto_fit_all`(브라우저의 `autoFitAll`)은 모든 대상에서 비동기로
   끝난다. 파이프라인은 처음 그런 맞춤을 할 때 만들고, 그리기에서는 만들지 않는다. 장치 없는 맞춤
-  (`Chart::auto_fit_layer_union`)과 브라우저의 동기 맞춤(`fit_ranges`, `fit_config`, 범주형 문서
+  (`Chart::auto_fit_layer_union`)과 브라우저의 동기 맞춤(`fitRanges`, `fitConfig`, 범주형 문서
   리더)은 값 컬럼마다 저장된 최솟값·최댓값으로
   `[Σ min(0, 최솟값), Σ max(0, 최댓값)]` 상한을 유지한다. 시리즈의 극값이 서로 다른 범주에 있으면
   실제 누적보다 넓다. 컬럼을 한 번에 올리든 따로 올리든 결과는 같다.
@@ -389,7 +389,7 @@ dropped로 보고한다. 호버 상태, 배경색, 값 라벨 위치는 옮기�
 `bin_index`)으로 고르고, `Config.picked_data`의 `PickedDataRef::HistogramBin`으로 선택하면 그린
 모양 안쪽에 강조 테두리를 그린다. 제목·범례·축·눈금 라벨·축 제목의 선택과 이동, 그리기 영역
 이동·크기 조정, 주석 층, 오버레이와 서브플롯, PNG 내보내기는 직교 좌표 차트와 같다.
-브라우저에서는 `FiggyChart.set_categorical_document(json, options?)`가 같은 일을 하고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 돌려준다. 차트 없이 이 보고서를 미리 보려면 `convert_categorical_document(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
+브라우저에서는 `FiggyChart.setCategoricalDocument(json, options?)`가 같은 일을 하고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 돌려준다. 차트 없이 이 보고서를 미리 보려면 `convertCategoricalDocument(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
 
 ```bash
 cargo run --locked -p figgy-renderer --example categorical_gallery -- target/categorical-gallery

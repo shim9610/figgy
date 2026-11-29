@@ -613,9 +613,11 @@ impl Renderer {
     //      — pure recording, repeatable, no lock required. Returns
     //      `FiggyError::StalePreparedFrame` if an invalidating `&mut` call
     //      interleaved; recover by re-preparing next frame.
-    //   4. After submitting every panel command buffer, call
-    //      `renderer.end_gpu_frame()` once. Never call it per-panel during the
-    //      prepare sweep: later panels can still own unsubmitted work.
+    //   4. Prepare the panels through one `renderer.begin_frame()` guard and
+    //      drop it after submitting every panel command buffer (or call
+    //      `end_gpu_frame()` once). Never end the frame per panel during the
+    //      prepare sweep: later panels can still own unsubmitted work. A
+    //      prepare outside any frame retires what earlier frames left (#494).
     //
     // No `Mutex` is needed for the paint callback: `Renderer` is Send + Sync
     // and `paint_prepared` never mutates. Hosts that own the renderer

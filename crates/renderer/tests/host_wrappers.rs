@@ -389,6 +389,44 @@ fn dropping_the_frame_guard_ends_the_frame() {
     assert_eq!(settled_retired(r), 0);
 }
 
+/// #494: the renderer's own boundaries (an export here, also the pool
+/// relayout and the streaming steps) leave a frame the host opened open:
+/// the panel prepared before the export stays submittable, its retired
+/// resources wait for the guard, and the count of held prepares goes on.
+#[test]
+fn an_export_inside_a_frame_leaves_the_frame_open() {
+    let mut fixture = FrameFixture::new();
+    let (r, mut parts) = fixture.split();
+    let mut frame = r.begin_frame();
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 1));
+    let first = FrameFixture::prepare_at(&mut frame, &mut parts, 2);
+    assert_eq!(frame.frame_held_prepares(), 1);
+    let series = [parts.series_cfg.clone()];
+    let held = Chart::new(parts.chart.config().clone());
+    frame
+        .export_png_blocking(
+            renderer::ExportSource::Chart {
+                chart: &held,
+                series: &series,
+            },
+            renderer::ExportOptions::document(1.0),
+        )
+        .unwrap();
+    assert!(
+        settled_retired(&frame) > 0,
+        "the export retired nothing while the frame is open"
+    );
+    // The panel prepared before the export still records and submits.
+    paint_and_submit(&frame, &first);
+    drop(FrameFixture::prepare_at(&mut frame, &mut parts, 3));
+    assert_eq!(frame.frame_held_prepares(), 2, "the frame is still open");
+    drop(first);
+    drop(frame);
+    assert_eq!(settled_retired(r), 0);
+    // Any validation error of that submit is reported here.
+    drop(FrameFixture::prepare_at(r, &mut parts, 4));
+}
+
 /// #494: a guard opened through an open frame's guard ends nothing; the
 /// outer guard ends the frame.
 #[test]

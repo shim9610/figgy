@@ -305,8 +305,8 @@ pub trait HiLoColumnSource {
 
 The `f64`, `f32` and `Option<f64>` implementors also implement
 `HiLoColumnSource`; browser hosts should pass a
-`Float64Array` through `register_column_f64` for the first upload and
-`update_register_column_f64` for an explicit replacement when using timestamp
+`Float64Array` through `registerColumnF64` for the first upload and
+`updateRegisterColumnF64` for an explicit replacement when using timestamp
 axes with large Unix epoch values.
 
 `write_pairs` has no default: every source implements it. The column's
@@ -363,8 +363,8 @@ Each example shows:
 ### Browser timestamp axes demo
 
 `crates/web/timestamp-demo.html` exercises the browser timestamp path with
-absolute Unix time values uploaded through `register_column_f64(Float64Array)`
-and explicitly replaced through `update_register_column_f64`.
+absolute Unix time values uploaded through `registerColumnF64(Float64Array)`
+and explicitly replaced through `updateRegisterColumnF64`.
 It lets you change the visible time window, data unit, timezone, fractional
 second policy, label pattern, chart width, and export scale while the x axis
 uses `LabelFormat::Timestamp` + `AutoCalendar` to choose non-overlapping labels.
@@ -1602,7 +1602,7 @@ renderer.chart_mut(id)?.set_config(config)?;
 
 데이터 소스는 값만 기록한다. 소스가 값을 쓰는 `ColumnPairWriter`가 같은 순회에서 컬럼 통계, 즉 유한한 최솟값과 최댓값, 0보다 큰 가장 작은 유한값을 기록한다. `writer.write_value(index, v)`로 f64를 쓰면 `(hi, lo)`로 나눠 저장하고 통계에는 `v` 자체를 반영한다. `writer.write_pair(index, hi, lo)`는 `hi as f64 + lo as f64`를 반영한다. GPU가 0으로 읽는 값(f32 범위보다 작은 값)은 0으로 기록하고, 유한하지 않은 값은 통계에서 뺀다. 자동 맞춤이 이 통계를 읽으며, 데이터에 0이나 음수가 있으면 로그축 자동 맞춤은 0보다 큰 가장 작은 값을 하한으로 쓴다. 스트리밍 소스도 청크마다 같은 방식으로 통계를 낸다.
 
-큰 Unix 시각이나 절대 좌표처럼 f32로는 작은 차이가 사라지는 값은 `Renderer::add_hilo_column`에 `&dyn HiLoColumnSource`를 넘겨 등록한다. 기본 제공 구현체 중 `f64`, `f32`, `Option<f64>`를 담는 것은 이 트레이트도 구현한다. 브라우저에서 큰 Unix 시각을 시간축에 쓸 때는 처음 등록할 때 `register_column_f64`, 교체할 때 `update_register_column_f64`에 `Float64Array`를 넘긴다.
+큰 Unix 시각이나 절대 좌표처럼 f32로는 작은 차이가 사라지는 값은 `Renderer::add_hilo_column`에 `&dyn HiLoColumnSource`를 넘겨 등록한다. 기본 제공 구현체 중 `f64`, `f32`, `Option<f64>`를 담는 것은 이 트레이트도 구현한다. 브라우저에서 큰 Unix 시각을 시간축에 쓸 때는 처음 등록할 때 `registerColumnF64`, 교체할 때 `updateRegisterColumnF64`에 `Float64Array`를 넘긴다.
 
 `add_column` / `add_hilo_column`은 새 ID를 등록할 때 사용한다. 기존 ID의 데이터를 원자적으로 교체하려면 `upsert_column` / `upsert_hilo_column`을 사용한다. 교체에 실패하면 오류를 돌려주고, 기존 컬럼과 그 컬럼을 쓰는 차트, 피킹은 그대로 남는다.
 
@@ -1681,7 +1681,7 @@ cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 
 ### 브라우저 시간축 데모
 
-`crates/web/timestamp-demo.html`은 Unix 시간 값을 `register_column_f64(Float64Array)`로 등록하고 `update_register_column_f64`로 교체하는 예제다. 시간 범위, 데이터 단위, 시간대, 소수 초 표시, 라벨 형식, 차트 너비, 출력 배율을 바꿔 볼 수 있다. X축에는 `LabelFormat::Timestamp`와 `AutoCalendar`를 사용해 눈금 간격을 자동으로 조절한다.
+`crates/web/timestamp-demo.html`은 Unix 시간 값을 `registerColumnF64(Float64Array)`로 등록하고 `updateRegisterColumnF64`로 교체하는 예제다. 시간 범위, 데이터 단위, 시간대, 소수 초 표시, 라벨 형식, 차트 너비, 출력 배율을 바꿔 볼 수 있다. X축에는 `LabelFormat::Timestamp`와 `AutoCalendar`를 사용해 눈금 간격을 자동으로 조절한다.
 
 ```bash
 npx wasm-pack@0.15.0 build crates/web --release --target web --locked

@@ -913,3 +913,34 @@ fn color_cycle_mirrors_every_model_cycle() {
         assert_eq!(figgy::color_cycle_css(web).unwrap().len(), model.len());
     }
 }
+
+/// A radial document whose annotations carry no id gets ids as it is
+/// opened (#499), so each item can be selected and removed.
+#[wasm_bindgen_test(async)]
+async fn a_radial_document_without_annotation_ids_stays_editable() {
+    let mut chart = radial(1).await;
+    let mut doc = read(&chart);
+    let item = renderer::Annotation::new(renderer::AnnotationKind::Text {
+        anchor: renderer::Anchor::Ratio { x: 0.2, y: 0.8 },
+        text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
+        box_style: None,
+        align: Default::default(),
+    });
+    doc.annotations.items.push(item.clone());
+    doc.annotations.items.push(item);
+    chart
+        .set_document_json(&serde_json::to_string(&doc).unwrap(), SIZE.0, SIZE.1)
+        .unwrap();
+    let ids: Vec<String> = chart
+        .annotation_ids()
+        .iter()
+        .map(|id| id.as_string().unwrap())
+        .collect();
+    assert_eq!(ids, ["annotation-1", "annotation-2"]);
+    chart
+        .select_annotation(Some("annotation-2".into()))
+        .unwrap();
+    chart.remove_annotation("annotation-1").unwrap();
+    assert_eq!(read(&chart).annotations.items.len(), 1);
+    chart.frame().unwrap();
+}

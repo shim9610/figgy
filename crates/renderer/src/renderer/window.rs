@@ -445,7 +445,7 @@ impl<'w> WindowedRenderer<'w> {
             )?;
         }
         self.inner.queue().submit(std::iter::once(encoder.finish()));
-        self.inner.end_gpu_frame();
+        self.inner.retire_outside_frame();
         self.inner.queue().present(frame);
         // An error this frame's work sent to the uncaptured-error handler.
         self.inner.health.check()

@@ -600,6 +600,7 @@ impl FiggyChart {
             .map_err(js_err)?
             .chart_area
             .clone();
+        crate::web::fill_annotation_ids(&mut config.annotations.items);
         let id = self
             .renderer
             .register_monotonic_chart(config, series)

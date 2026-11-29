@@ -209,6 +209,18 @@ impl Renderer {
         self.retire_frame_batch();
     }
 
+    /// The submission boundary the renderer's own calls report after they
+    /// submitted and finished their work (an export, a pool relayout, a
+    /// streaming step): retire what is waiting, unless the host holds a frame
+    /// open. Inside a frame the host may still hold commands it recorded
+    /// from an earlier prepare and has not submitted, so the batch waits for
+    /// the frame's end (#494), and the frame stays open.
+    pub(crate) fn retire_outside_frame(&mut self) {
+        if !self.frame.open {
+            self.retire_frame_batch();
+        }
+    }
+
     /// Open a frame: the [`FrameGuard`] it returns derefs to the renderer for
     /// `prepare*` and `paint_prepared`, and ends the frame
     /// ([`Self::end_gpu_frame`]) when dropped.

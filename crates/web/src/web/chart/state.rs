@@ -82,8 +82,9 @@ impl FiggyChart {
     /// would move its x-to-pixel mapping.
     pub(in crate::web) fn write_chart_config(
         &mut self,
-        config: renderer::Config,
+        mut config: renderer::Config,
     ) -> Result<(), JsValue> {
+        crate::web::fill_annotation_ids(&mut config.annotations.items);
         match self.monotonic {
             Some(id) => self
                 .renderer
@@ -151,9 +152,10 @@ impl FiggyChart {
 
     pub(in crate::web) fn replace_chart_state(
         &mut self,
-        config: renderer::Config,
+        mut config: renderer::Config,
         mut series: Vec<SeriesConfig>,
     ) -> Result<(), JsValue> {
+        crate::web::fill_annotation_ids(&mut config.annotations.items);
         place_feynman_vertices(&mut series)?;
         match self.monotonic {
             // The series first; a document the editor refuses puts them back.

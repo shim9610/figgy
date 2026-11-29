@@ -450,7 +450,7 @@ impl Renderer {
                 draw.selection.ready = std::mem::take(&mut draw.selection.candidate);
                 draw.selection.complete = true;
                 draw.display_dirty = true;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Ok(StreamingSelectionRequest::Complete { revision });
             };
             if let Some(cache) = draw.view_cache.clone()
@@ -640,7 +640,7 @@ impl Renderer {
             .selection;
         state.candidate.push(packet);
         state.cursor = next_cursor;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         Ok(())
     }
 
@@ -694,7 +694,7 @@ impl Renderer {
         state.candidate.clear();
         state.entry = None;
         state.failed = true;
-        self.end_gpu_frame();
+        self.retire_outside_frame();
         Ok(())
     }
 
@@ -819,7 +819,7 @@ impl Renderer {
             Ok(chunk) => chunk,
             Err(error) => {
                 drop(encoder);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -934,7 +934,7 @@ impl Renderer {
                 drop((encoder, chunk));
                 self.discard_stream_recording(ticket)?;
                 self.clear_selection_pending(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 return Err(error);
             }
         };
@@ -952,14 +952,14 @@ impl Renderer {
                 state.cursor = state.next_cursor;
                 state.pending = None;
                 state.entry = None;
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Ok(())
             }
             Err(error) => {
                 drop(packet);
                 self.discard_stream_recording(ticket)?;
                 self.clear_selection_pending(ticket);
-                self.end_gpu_frame();
+                self.retire_outside_frame();
                 Err(error)
             }
         }

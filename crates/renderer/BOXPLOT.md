@@ -94,7 +94,7 @@ A ragged column can hold as many values as `u32` offsets can index.
 so a host with more outliers than that in one ragged column writes its
 offsets through a `ColumnSource` that writes the `(hi, lo)` pair of
 `renderer::split_f64_to_f32_pair`. The uploads of
-`Config::from_boxplot` and the WASM `register_ragged` already do.
+`Config::from_boxplot` and the WASM `registerRagged` already do.
 
 ## Box groups and layout
 
@@ -276,9 +276,9 @@ and caps, the median, the mean and each outlier marker. Select a box through
 `Config.picked_data` with `PickedDataRef::HistogramBin`; the selected box
 draws an inside outline in the highlight colour around its painted shape
 (the notch included) and gains its emphasis brightness. A host's hover and
-click use the same pick (`pick_data` in the WASM wrapper); no statistic moves
-on hover or selection. In the browser, `step_selection` walks the categories and the series of
-the box group (the boxes, never their outliers), and `selection_details()`
+click use the same pick (`pickData` in the WASM wrapper); no statistic moves
+on hover or selection. In the browser, `stepSelection` walks the categories and the series of
+the box group (the boxes, never their outliers), and `selectionDetails()`
 reports the box's category and the statistics read back from its record.
 
 A violin answers its category as a box does (`PickedData::HistogramBin`):
@@ -294,7 +294,7 @@ selects follows the series that owns the ink under the cursor (#381): its
 nearest raw point, also on its violin or box, which stays the typed hit
 (`DataPickResult::data`); a series without points selects its box or violin.
 `step_selection` walks the points
-(`dx`) and the box plot series with points (`dy`), and `selection_details()`
+(`dx`) and the box plot series with points (`dy`), and `selectionDetails()`
 reports a point's `position`, `value` and category.
 
 The title, legend, axes, tick labels and axis titles are selected and dragged,
@@ -366,9 +366,9 @@ their Cartesian options. An explicit `decorations.data_area` becomes the plot
 area through the margins (`Config::fit_legacy_data_area`, edges rounded to
 whole pixels; #334); one the layout cannot hold keeps the automatic layout and
 is reported as dropped with the reason. The hover state and the background
-colour (the host's clear colour draws) are not carried; the data label offsets become the series' `labels.offsets`. In the browser, `FiggyChart.set_boxplot_document(json, options?)`
+colour (the host's clear colour draws) are not carried; the data label offsets become the series' `labels.offsets`. In the browser, `FiggyChart.setBoxplotDocument(json, options?)`
 does the same and returns the conversion report (`{ config, series,
-uploads, columns, notes }`), which `convert_boxplot_document(json,
+uploads, columns, notes }`), which `convertBoxplotDocument(json,
 {chart_area})` previews without a chart; its `{ "refuse": [...] | "any" }`
 option refuses a lossy document with `code: "conversion_loss"` before
 anything changes (#334; see [WASM.md](WASM.md#model-api)).
@@ -451,7 +451,7 @@ document in `FiggyChart`.
 제목·범례·축·눈금 라벨·축 제목의 선택과 이동, 그리기 영역 이동·크기 조정, 오버레이와 서브플롯,
 PNG 내보내기는 직교 좌표 차트와 같다. 좌표 단위, 요소별 이동 규칙, 캐시·저장 복원 및 웹 연결은
 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md)를 참고한다.
-브라우저에서는 `FiggyChart.set_boxplot_document(json, options?)`로 문서를 열고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 받는다. 차트 없이 이 보고서를 미리 보려면 `convert_boxplot_document(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
+브라우저에서는 `FiggyChart.setBoxplotDocument(json, options?)`로 문서를 열고 변환 보고서(`{ config, series, uploads, columns, notes }`)를 받는다. 차트 없이 이 보고서를 미리 보려면 `convertBoxplotDocument(json, {chart_area})`를 쓴다. `{ "refuse": [...] | "any" }` 옵션을 주면 손실이 있는 문서를 아무것도 바꾸기 전에 `code: "conversion_loss"`로 거부한다(#334, [WASM.md](WASM.md#model-api) 참고).
 
 ### 주석 층
 
