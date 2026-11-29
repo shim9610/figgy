@@ -374,8 +374,47 @@ impl GpuReadback {
         &mut self,
         decode: impl FnOnce(&[u8]) -> T,
     ) -> Result<T, ReadbackError> {
-        self.map.take()?.map_err(ReadbackError::Map)?;
-        decode_mapped(&self.buffer, self.len, decode)
+        let result = self
+            .map
+            .take()?
+            .map_err(ReadbackError::Map)
+            .and_then(|()| decode_mapped(&self.buffer, self.len, decode));
+        result.map_err(|error| self.lost_or(error))
+    }
+
+    /// A failed map or mapped range read as the device loss when the device
+    /// is lost (#469): a loss destroys the readback buffer, so a map that
+    /// completed just before it can no longer be read and fails with
+    /// "buffer destroyed". The loss can reach the record after `destroy`
+    /// returns (Metal reports it asynchronously), so the device is polled
+    /// once first, which delivers a pending loss callback. Other errors are
+    /// returned as they are.
+    fn lost_or(&self, error: ReadbackError) -> ReadbackError {
+        if !matches!(error, ReadbackError::Map(_) | ReadbackError::Range(_)) {
+            return error;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.health.lost().is_none() {
+            // The poll only delivers a pending loss callback; the loss check
+            // below reads its outcome. A poll that fails fatally (a panic
+            // inside wgpu) happens on a lost device, as `gpu_poll` reports.
+            let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.device.poll(wgpu::PollType::Poll)
+            }));
+            match polled {
+                Ok(Ok(_) | Err(_)) => {}
+                Err(_) => {
+                    return ReadbackError::Health(FiggyError::DeviceLost {
+                        reason: "wgpu Device::poll failed fatally (device lost during the poll)"
+                            .into(),
+                    });
+                }
+            }
+        }
+        match self.health.lost() {
+            Some(lost) => ReadbackError::Health(lost),
+            None => error,
+        }
     }
 
     /// [`Self::finish`], then the device health check: the unmap is the
@@ -408,4 +447,50 @@ fn decode_mapped<T>(
     drop(mapped);
     buffer.unmap();
     Ok(value)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod destroyed_buffer_tests {
+    use super::*;
+    use crate::renderer::DeviceOrigin;
+
+    fn probe(device: &wgpu::Device) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("destroyed readback probe"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// #469: a map or mapped range that fails once the device is lost reads
+    /// as the loss, not as "buffer destroyed"; on a live device the failure
+    /// is returned as it is.
+    #[test]
+    fn a_failed_read_on_a_lost_device_reports_the_loss() {
+        let (device, _queue) = crate::test_gpu::device();
+        let health = DeviceHealth::watch(&device, DeviceOrigin::SuppliedByHost);
+        let buffer = probe(&device);
+        let mut readback = GpuReadback::map(&device, &health, &buffer, None);
+        readback.wait_blocking().expect("the map completes");
+        let live = readback.lost_or(ReadbackError::Map(wgpu::BufferAsyncError));
+        assert!(matches!(live, ReadbackError::Map(_)), "{live:?}");
+        device.destroy();
+        let lost = readback.lost_or(ReadbackError::Map(wgpu::BufferAsyncError));
+        assert!(
+            matches!(lost, ReadbackError::Health(FiggyError::DeviceLost { .. })),
+            "{lost:?}"
+        );
+        // A backend that still reads the completed map returns its bytes;
+        // one whose loss destroyed the buffer reports the loss. Never
+        // another error.
+        let read = readback.finish(|bytes| bytes.len());
+        assert!(
+            matches!(
+                read,
+                Ok(16) | Err(ReadbackError::Health(FiggyError::DeviceLost { .. }))
+            ),
+            "{read:?}"
+        );
+    }
 }

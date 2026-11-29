@@ -262,6 +262,16 @@ impl DeviceHealth {
         self.state.origin == DeviceOrigin::RequestedByFiggy && Arc::strong_count(&self.state) == 1
     }
 
+    /// [`FiggyError::DeviceLost`] once the device loss has reached this
+    /// record, without reporting (and so consuming) a pending validation
+    /// error as [`Self::check`] does. A readback whose buffer the loss
+    /// destroyed reads its failure through this (#469).
+    pub(crate) fn lost(&self) -> Option<FiggyError> {
+        self.state.lost.get().map(|reason| FiggyError::DeviceLost {
+            reason: reason.clone(),
+        })
+    }
+
     /// `Err` once the device is lost, or when GPU errors reached the
     /// uncaptured-error handler since the last check.
     pub(crate) fn check(&self) -> Result<()> {
