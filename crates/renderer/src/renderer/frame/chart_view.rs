@@ -42,8 +42,8 @@ pub struct ChartView {
     /// Panel pixel rect in surface coordinates.
     pub(in crate::renderer) panel_rect: Rect,
     /// The display or export scale the view's rasters were drawn at
-    /// ([`Renderer::create_chart_view`] with [`ViewOptions::with_display_scale`],
-    /// [`Renderer::refresh_axis_with_selection_at`]; 1 otherwise), the one a
+    /// ([`Renderer::create_chart_view`] with [`ViewOptions::with_display_scale`];
+    /// 1 otherwise; [`Renderer::refresh_axis`] redraws at it), the one a
     /// broken axis' piece frames snapped on (#205).
     pub(in crate::renderer) display_scale: f32,
     /// Generation of the renderer's cached constellation backdrop currently

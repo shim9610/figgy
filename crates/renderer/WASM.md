@@ -191,7 +191,7 @@ match frame_decision(
         renderer.process_pending_maintenance()?;
         let stamp = renderer.chart(chart_id)?.render_stamp();
         // 축·주석 이미지는 draw_registered가 직접 다시 그린다. 저장된 차트, 선택 요소
-        // (set_chart_selection), 표시 위치가 바뀌었을 때만 그린다.
+        // (chart_mut(id)?.set_selection), 표시 위치가 바뀌었을 때만 그린다.
         if annotation_dirty && !refresh_raster {
             renderer.refresh_annotations(&mut view, &display_chart, rect, renderer::AnnotationRefresh::new().with_selected(selected_annotation))?;
         }
@@ -217,7 +217,7 @@ match frame_decision(
 
 컬럼 교체·제거·재배치는 한 번에 반영하며, 오류가 나면 기존 상태를 그대로 유지한다. Rust `Renderer::remove_column`은 해당 컬럼을 참조하는 시리즈만 함께 제거하고 범례 문서는 바꾸지 않는다. 범례 설정도 함께 바꿔야 한다면 `ChartMut::remove_column_with_config`로 한 번에 반영한다. 웹 `FiggyChart.removeColumn`은 자동 범례의 해당 행도 지운다([데이터 등록·제거와 메모리 관리](#등록해제-모델--메모리는-내부-자동-관리) 참고).
 
-`FiggyChart::load_demo()`도 데모 상태 전체를 한 번에 교체한다. 컬럼 4개, 설정과 시리즈 순서, 피킹 상태, 웹의 컬럼 리비전·스타일·라벨·색상 정보를 함께 바꾸며, 확정 전에 오류가 나면 모두 이전 상태를 유지한다. 이 작업에는 풀 용량과 같은 임시 GPU 버퍼 하나와 스테이징 버퍼 4개가 추가로 필요하다. 재배치 백업이 남아 있으면 원본 풀·백업·임시 풀이 잠시 공존한다.
+`FiggyChart.loadDemo()`도 데모 상태 전체를 한 번에 교체한다. 컬럼 4개, 설정과 시리즈 순서, 피킹 상태, 웹의 컬럼 리비전·스타일·라벨·색상 정보를 함께 바꾸며, 확정 전에 오류가 나면 모두 이전 상태를 유지한다. 이 작업에는 풀 용량과 같은 임시 GPU 버퍼 하나와 스테이징 버퍼 4개가 추가로 필요하다. 재배치 백업이 남아 있으면 원본 풀·백업·임시 풀이 잠시 공존한다.
 
 <a id="33-데이터-입력--명시적-registerupdate와-f32-물리-lane"></a>
 
@@ -422,7 +422,7 @@ const png = await withKernelOperation((chart) => chart.exportPng(2.0));
 
 #### SVG와 PDF 내보내기
 
-`FiggyChart::export_svg(scale)`는 SVG 문서를 `String`으로, `exportPdf(scale)`는 PDF를 `Uint8Array`로 비동기 반환한다. 둘 다 `exportPng`와 같은 문서를 차트의 배경색 위에 그린다. 장식 요소와 주석은 벡터로, 글자는 글리프 윤곽선으로 기록하고, 패널 묶음의 데이터는 PNG 출력과 같은 픽셀의 이미지로 넣는다. 에너지 준위 같은 DataLess 시리즈는 벡터로 기록한다(자세한 내용은 [USAGE.md](USAGE.md)의 SVG와 PDF 내보내기). 빌림 규칙과 작업 게이트는 `exportPng`와 같다.
+`FiggyChart.exportSvg(scale)`는 SVG 문서를 `String`으로, `exportPdf(scale)`는 PDF를 `Uint8Array`로 비동기 반환한다. 둘 다 `exportPng`와 같은 문서를 차트의 배경색 위에 그린다. 장식 요소와 주석은 벡터로, 글자는 글리프 윤곽선으로 기록하고, 패널 묶음의 데이터는 PNG 출력과 같은 픽셀의 이미지로 넣는다. 에너지 준위 같은 DataLess 시리즈는 벡터로 기록한다(자세한 내용은 [USAGE.md](USAGE.md)의 SVG와 PDF 내보내기). 빌림 규칙과 작업 게이트는 `exportPng`와 같다.
 
 ```js
 const svg = await chart.exportSvg(1.0);   // String
@@ -1139,7 +1139,7 @@ and need no canvas, no chart and no GPU.
 | `defaultConfig()` | The default config (`default::default_config`), the document a new chart starts from. Its `chart_area` is a placeholder the host sets. |
 | `validateConfig(config, series?)` | `{ valid, errors }`: the config held to `Config::validate_chart` and, when given, the series list to `Config::validate_series`. It does not throw for a refused document. An error is `{ stage, path, field, series_id, series_index, code, message }`: `stage` is `"parse"`, `"chart"` or `"series"`; `path` is the config field (`ConfigError::field`, such as `"bottom_x"` or `"colorbar.axis"`), `series[<index>]` for a series rule, or `"config"` / `"series"` for a value that does not read as one, which adds `line` and `column`; `code` is the rule's `RuleKind::code`, the `code` of the `Error`s `setConfig` throws (`"json"` for a parse error). The rules stop at the first refusal, so `errors` holds at most one. What needs the column pool (registered columns, lengths, GPU limits) is checked by `setConfig` / `setSeries` only. |
 | `normalizeConfig(config)` | The config read and written back: an omitted optional field takes its documented default, a field at its default is written as the renderer writes it, and the document carries its `version`. A config that breaks a rule is returned as it is; a value that is not a config throws its message (`code` `"json"`). |
-| `convertCategoricalDocument(document, options?)`, `convertBoxplotDocument(document, options?)`, `convertRadarDocument(document, options?)` | The legacy document converted as `setCategoricalDocument`, `setBoxplotDocument` and `setRadarDocument` convert it (`Config::from_*_with_report_in`), without opening it: `{ config, series, uploads, columns, notes }`. `options` is an optional object `{ "chart_area"?: [x, y, width, height] }` in whole logical pixels, as the chart's `chart_area` (#334): the config is placed on that chart area and an explicit `decorations.data_area` is fitted to it, so the result is exactly the report `set_*_document` returns on a chart of that chart area. Without it the 1000 x 800 placeholder chart area is used. Options that are not such an object or name another field throw an `Error` with `code` `"invalid_options"`. A document that does not parse throws its message; one that breaks its own rules throws an `Error` with the rule's `code`. |
+| `convertCategoricalDocument(document, options?)`, `convertBoxplotDocument(document, options?)`, `convertRadarDocument(document, options?)` | The legacy document converted as `setCategoricalDocument`, `setBoxplotDocument` and `setRadarDocument` convert it (`Config::from_*_with_report_in`), without opening it: `{ config, series, uploads, columns, notes }`. `options` is an optional object `{ "chart_area"?: [x, y, width, height] }` in whole logical pixels, as the chart's `chart_area` (#334): the config is placed on that chart area and an explicit `decorations.data_area` is fitted to it, so the result is exactly the report `set*Document` returns on a chart of that chart area. Without it the 1000 x 800 placeholder chart area is used. Options that are not such an object or name another field throw an `Error` with `code` `"invalid_options"`. A document that does not parse throws its message; one that breaks its own rules throws an `Error` with the rule's `code`. |
 
 The converted shape:
 
@@ -1149,7 +1149,7 @@ The converted shape:
   the fields of `BOX_PLOT_RECORD`) and its outliers
   `{ column, role: "box_outliers", len, groups }`. The values stay in the
   document; an editor that opens the result registers them itself or opens
-  the document with `set_*_document`.
+  the document with `set*Document`.
 - `columns`: `{ series_id, role, column }` per upload, in upload order;
   `series_id` is `null` for the shared positions.
 - `notes`: `{ path, kind, reason }` for every field the document set that
@@ -1160,7 +1160,7 @@ The converted shape:
   counts as set when it is present or differs from the documented default.
   The notes cover `hovered`, `background`, a `decorations.data_area` the
   converted layout cannot hold (#334; one it holds is the config's data
-  area on the 1000 x 800 placeholder chart area, and `set_*_document`
+  area on the 1000 x 800 placeholder chart area, and `set*Document`
   fits it to the chart's own), `decorations.selected`, a legacy `title` hidden by `chart_title`, the
   `active_layer`, a selection the chart cannot hold, each decoration offset
   without a counterpart (a spoke label's, for one) or whose value label

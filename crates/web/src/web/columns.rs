@@ -935,10 +935,12 @@ fn legend_after_removal(
 /// A refused `stage`, `push` or `setState` changes nothing and leaves the
 /// transaction open. After a commit, a cancel or a commit that failed, the
 /// transaction is closed and every call but `cancel` throws with `code`
-/// `"upload_closed"`. Every error carries `stage` (`"stage"`, `"push"`,
-/// `"state"` or `"commit"`), `column` (the id it concerns, or `null`) and,
-/// for a refusal with one, `code`; a memory refusal carries `requested` and
-/// `limit` bytes too. The number of staged columns is not limited.
+/// `"upload_closed"`. Every error carries `code` (the refusal's own, or
+/// `"transaction_failed"` when it had none), `stage` (`"stage"`, `"push"`,
+/// `"state"` or `"commit"`) and `column` (the id it concerns, or `null`); a
+/// memory refusal keeps its `requested_bytes` and `limit_bytes` (and
+/// `largest_free_bytes` and `total_free_bytes` where they apply). The number
+/// of staged columns is not limited.
 #[wasm_bindgen]
 pub struct ColumnTransaction {
     /// The staged uploads in staging order: the transaction's one list.
@@ -954,8 +956,9 @@ pub struct ColumnTransaction {
 /// `error` with the column transaction step it failed at (#334): the
 /// message names the step and the column, and the `Error` carries `stage`,
 /// `column` (`null` when the refusal names none) and the `code` the error
-/// had; a registration error's `requestedBytes` and `limitBytes` are
-/// repeated as `requested` and `limit`.
+/// had (`"transaction_failed"` when it had none). The cause's own fields,
+/// such as a memory refusal's `requested_bytes` and `limit_bytes`, stay on
+/// the error as they were.
 fn transaction_error(stage: &str, column: Option<&str>, error: JsValue) -> JsValue {
     use wasm_bindgen::JsCast;
     let cause = match error.dyn_ref::<js_sys::Error>() {

@@ -119,7 +119,7 @@ drawn to what remains, dropping every triangle that names a vertex past it,
 and `series_draw_info` reports `truncated`. The fit (`auto_fit_all`) covers
 every registered vertex's coordinates, referenced by a triangle or not.
 
-In the browser the same mesh is `register_triangles(id, Uint32Array)` and a
+In the browser the same mesh is `registerTriangles(id, Uint32Array)` and a
 `"TriMesh"` series in the JSON schema
 ([SCHEMA.md](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md#trimesh-render_type),
 [WASM.md](WASM.md)).
@@ -228,7 +228,7 @@ Every interaction of a Cartesian chart applies
 - **`step_selection`** moves a picked triangle by `dx` over the triangles
   of its series and by `dy` across the chart's mesh series in series order; a contour
   level does not step.
-- **`selection_details()`** reports the triangle's three vertex indices and
+- **`selectionDetails()`** reports the triangle's three vertex indices and
   their coordinates and values (and, on a 3D chart, their heights). The
   browser's details carry `index`, `vertices`, `x`, `y`, `values` (one per
   vertex; `value` for face values), `z` on a 3D chart and `at`.

@@ -448,9 +448,9 @@ percentages and rounding. When the host writes a string directly, it writes
 it with `RadialSlice::set_text(Some(..))` or leaves `text_generated` at
 `false`. `set_text(None)` clears the string so that the next call writes a
 generated label again. To rewrite the host's strings as well, call
-`format_labels()`. The browser wrapper runs `regenerate_labels()` when it
-reads a document (`create`, `set_document`), and
-`regenerate_labels(rewriteUserText)` requests the same work directly.
+`format_labels()`. The browser wrapper runs `regenerateLabels()` when it
+reads a document (`create`, `setDocument`), and
+`regenerateLabels(rewriteUserText)` requests the same work directly.
 Documents saved before `text_generated` existed read every stored string as
 the host's.
 
@@ -662,7 +662,7 @@ the queue, the device-loss record, the accounting and the budget. Releasing
 one renderer or the bundle does not destroy the device; it lives as long as
 an owner remains. If the device is lost, the next wait or export of both
 renderers returns a loss error. In the browser,
-`FiggyBoundedChart.create_on(parent, ...)` creates a radial chart on this
+`FiggyBoundedChart.createOn(parent, ...)` creates a radial chart on this
 bundle.
 
 Each immutable frame can create a new small uniform and slice table, so
@@ -698,7 +698,7 @@ border and drag limits are then the part that overlaps the canvas. To return
 a moved decoration to its original place, call
 `chart.decorations.reset(&id)`. It clears the stored offset (for `DataArea`,
 it also clears the set plot area) and, unlike dragging it back, leaves no
-value behind. In the browser, `reset_decoration_position(id)` (#313) wraps
+value behind. In the browser, `resetDecorationPosition(id)` (#313) wraps
 this call.
 
 `frame.drag_decoration_snapped(&mut chart, hit, dx, dy, &mut snap)` is
@@ -713,11 +713,11 @@ held, `release()` at the end). Pass `snap.guides()` to
 `prepare_annotations_with_guides` for the annotation layer) to draw the
 guides with the selection box. `prepare` and `prepare_annotations` draw no
 guides, and exports never draw them. In the browser, `FiggyBoundedChart`
-snaps `drag` and `drag_annotation` between `begin_drag()` and
-`end_drag()`; `set_snap_modifier(held)` turns snapping off while the host
-holds a modifier key. For coordinate units, per-element move rules, caching, save and
-restore, and the web bindings, see the
-[shared interaction guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md).
+snaps the moves of a pointer gesture: between `onPress` and `onRelease`,
+`onMove`, `dragDecoration` and `dragAnnotation` snap (handle drags do
+not), and `setSnapModifier(held)` turns snapping off while the host holds
+a modifier key. For coordinate units, per-element move rules, caching, save
+and restore, and the web bindings, see the [shared interaction guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md).
 
 ### Annotation layer
 
@@ -733,7 +733,7 @@ The `BoundedAnnotationFrame` returned by
 `annotations()`. Bands are skipped, so there is no layer drawn below the
 slices. Editing annotations and selecting with
 `decorations.selected = Annotation(i)` do not rebuild the frame or the label
-raster. In the browser, `FiggyBoundedChart.annotation_preview(json)` reports
+raster. In the browser, `FiggyBoundedChart.annotationPreview(json)` reports
 where an item that is not added yet would be drawn, or why it would be
 skipped, without changing the document or the selection
 ([#334](https://github.com/shim9610/figgy/issues/334)). For the full contract, see the
@@ -1082,8 +1082,8 @@ chart.interaction.selected = Some(target);
 분할 원의 세부 조각까지 자동 라벨의 백분율이 함께 바뀐다. 백분율과 반올림은 `label_lines()`가 정한다.
 호스트가 직접 문자열을 쓸 때는 `RadialSlice::set_text(Some(..))`로 쓰거나 `text_generated`를 `false`로
 둔다. `set_text(None)`은 문자열을 지워 다음 호출에서 자동 라벨을 다시 받게 한다. 호스트의 문자열까지
-다시 쓰려면 `format_labels()`를 호출한다. 브라우저 래퍼는 문서를 읽을 때(`create`, `set_document`)
-`regenerate_labels()`를 실행하고, `regenerate_labels(rewriteUserText)`로 같은 작업을 직접 요청할 수 있다.
+다시 쓰려면 `format_labels()`를 호출한다. 브라우저 래퍼는 문서를 읽을 때(`create`, `setDocument`)
+`regenerateLabels()`를 실행하고, `regenerateLabels(rewriteUserText)`로 같은 작업을 직접 요청할 수 있다.
 `text_generated`가 생기기 전에 저장한 문서는 저장된 문자열을 모두 호스트의 것으로 읽는다.
 
 `frame.pick([x, y])`는 차트 내부의 **논리 픽셀**을 받아 그 위치에 실제로 보이는 조각을
@@ -1246,7 +1246,7 @@ readback 버퍼를 만들고, 결과를 읽은 뒤 놓는다. 라벨 배치가 �
 그 묶음을 받아 `RadialRenderer::try_new`에 넘긴다. 두 렌더러는 장치, 큐, 장치 손실 기록, 집계와
 예산을 함께 쓴다. 한쪽 렌더러나 묶음을 놓아도 장치는 파괴되지 않으며, 장치를 가진 쪽이 남아 있는 동안
 유지된다. 장치를 잃으면 두 렌더러의 다음 대기·내보내기가 모두 손실 오류를 돌려준다. 브라우저에서는
-`FiggyBoundedChart.create_on(parent, ...)`가 이 묶음으로 원형 차트를 만든다.
+`FiggyBoundedChart.createOn(parent, ...)`가 이 묶음으로 원형 차트를 만든다.
 
 불변 프레임마다 작은 uniform·조각 표를 새로 만들 수 있으므로, 사용이 끝난 프레임을 놓고 관련
 command buffer를 모두 제출하거나 버린 뒤 `end_frame()`을 호출한다. 호버할 때 라벨 해상도 크기의
@@ -1272,7 +1272,7 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 캔버스에서 잘린다. 이때 히트 영역·선택 테두리·드래그 제한도 캔버스와 겹친 부분이다.
 옮긴 장식을 원래 자리로 돌리려면 `chart.decorations.reset(&id)`를 호출한다. 저장된 오프셋을 지우며
 (`DataArea`는 지정한 그리기 영역도 지운다) 반대 방향으로 끄는 것과 달리 아무 값도 남기지 않는다.
-브라우저에서는 `reset_decoration_position(id)`(#313)가 이 호출을 감싼다.
+브라우저에서는 `resetDecorationPosition(id)`(#313)가 이 호출을 감싼다.
 
 `frame.drag_decoration_snapped(&mut chart, hit, dx, dy, &mut snap)`는 맞춤 가이드에 붙는
 `drag_decoration`이다(#465). 제목이나 조각 라벨은 그린 상자를 캔버스와 그리기 영역의 중심, 다른
@@ -1282,8 +1282,8 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 `snap.guides()`를 `renderer.prepare_with_guides(chart, size, scale, guides)`(주석 층은
 `prepare_annotations_with_guides`)에 넘기면 선택 상자와 함께 가이드를 그린다. `prepare`와
 `prepare_annotations`는 가이드를 그리지 않으며, 내보내기도 가이드를 그리지 않는다. 브라우저에서는
-`FiggyBoundedChart`가 `begin_drag()`와 `end_drag()` 사이의 `drag`, `drag_annotation`을 붙이고,
-`set_snap_modifier(held)`가 호스트가 보조 키를 누르는 동안 붙임을 끈다.
+`FiggyBoundedChart`가 `onPress`부터 `onRelease`까지의 포인터 동작에서 `onMove`, `dragDecoration`, `dragAnnotation`의 이동을 붙이고(크기 조절 핸들 드래그는 붙이지 않는다),
+`setSnapModifier(held)`가 호스트가 보조 키를 누르는 동안 붙임을 끈다.
 좌표 단위, 요소별 이동 규칙, 캐시·저장 복원 및 웹 연결은 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md)를 참고한다.
 
 
@@ -1296,5 +1296,5 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 `renderer.prepare_annotations(chart, size, scale)`가 돌려주는 `BoundedAnnotationFrame`은
 `frame.draw` 다음에 `draw_overlay`로 그리고, 히트 맵은 `annotations()`로 얻는다. 구간은
 건너뛰므로 조각 아래에 그리는 층은 없다. 주석 편집과 `decorations.selected = Annotation(i)` 선택은 프레임과 라벨 래스터를 다시 만들지
-않는다. 브라우저에서는 `FiggyBoundedChart.annotation_preview(json)`가 아직 넣지 않은 항목이 그려질 자리나
+않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(json)`가 아직 넣지 않은 항목이 그려질 자리나
 건너뛸 이유를 문서와 선택을 바꾸지 않고 알려 준다(#334). 자세한 계약은 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md#annotation-layer)를 참고한다.

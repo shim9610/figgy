@@ -89,7 +89,12 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     `compile_pick_pipelines_at` and `compile_data_pick_pipelines_at` place
     the chart as its draws do (the display from `set_chart_display` or
     `hold_chart_display`, or the stored document at 1x), not letterboxed to
-    the window's surface. A cursor on drawn ink now picks that datum.
+    the window's surface. A cursor on drawn ink now picks that datum. Later
+    in this release these calls were renamed (renderer ergonomics,
+    [#498](https://github.com/shim9610/figgy/issues/498)): `pick_window_point`,
+    `pick_window_data`, `compile_window_pick_pipelines`,
+    `compile_window_data_pick_pipelines`, `chart_mut(id)?.set_display` and
+    `chart_mut(id)?.hold_display`.
   - `WindowedRenderer::draw*` reconfigures an `Outdated` surface once at its
     size and acquires again before it reports a failure, and the failure is
     typed (below).

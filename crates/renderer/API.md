@@ -620,7 +620,7 @@ first prepare; `pick_nearest` reads no ink.
 
 A lost device is one typed variant on every call
 ([#469](https://github.com/shim9610/figgy/issues/469)): `FiggyError::DeviceLost
-{ reason }` from the renderer's calls, the picks included (`pick_chart`,
+{ reason }` from the renderer's calls, the picks included (`ChartMut::pick`,
 `pick_window_point`), and `GpuPickError::DeviceLost { reason }` from a pick
 ticket's `try_resolve`, `resolve` and `resolve_blocking`. A pick error
 converted into a `FiggyError` (`From<GpuPickError>`) is
@@ -1043,7 +1043,7 @@ monotonic chart and a chart with a streamed series are not warmed.
 `ChartMut::compile_pick_pipelines`) and `compile_window_data_pick_pipelines` wait for
 a scheduled compile instead of starting their own, and otherwise compile, through
 `createComputePipelineAsync`, what a pick at that position needs and has not created
-yet, then create it from the browser's cache. The web `pick_point` and `pick_data` call
+yet, then create it from the browser's cache. The web `pickPoint` and `pickData` call
 them before they submit, so a first pick compiles nothing on the page's thread. Fit needs nothing of this: in a
 browser `fit_ranges` reads column statistics only, and the GPU auto-fit awaits its compute
 pipelines through `createComputePipelineAsync` already. Natively every frame is complete,
@@ -1084,10 +1084,11 @@ the cut remap of a broken axis, the probability scale and polar coordinates.
   renderer on it, so no basic module is created or compiled:
   `RendererDevice::with_shader_set(ShaderSet::Full)` for the constructors
   that take a device bundle (`Renderer::try_new` and its siblings), and
-  `Renderer::for_window_with_shader_set_async_observed(target, size,
-  pool_capacity_bytes, set, observer)` for a window or canvas, which
-  returns before any pipeline compile. The other constructors
-  are unchanged and start on the basic set.
+  `Renderer::for_window(target, size, WindowOptions::new()
+  .with_shader_set(ShaderSet::Full)).await` for a window or canvas (add
+  `.with_column_pool_bytes(bytes)` and `.with_observer(observer)` as needed;
+  `.with_first_frame(FirstFrame::Immediately)` returns before any pipeline
+  compile). Constructors given no shader set start on the basic set.
 
 `PreparationFeature::ALL`, `for_chart(config, series)` and `preparation_ready`
 provide the host's feature inventory and gating contract. Background compilation
