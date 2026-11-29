@@ -7,7 +7,7 @@
 //! is built from are its sources, and `From` conversions let `?` propagate
 //! them: [`AllocError`] from the column pool, `GpuPickError` from the
 //! picker, `GpuExtentError` from the fit reductions and `RadialError` from
-//! the radial renderer.
+//! the radial chart's refusals (`FiggyError::Radial`).
 
 use crate::data_render::AllocError;
 

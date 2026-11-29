@@ -442,11 +442,15 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    For a resize that may fail layout validation, prepare a trial model before
    replacing the displayed model. The host requests frames and advances animations.
 5. Export the same model state to RGBA/PNG. Selection and hover emphasis are model
-   state; clearing them or exporting another copy changes the output. For the
-   radial chart, hide only decoration handles by clearing `decorations.selected` in an
-   export clone while preserving data selection, offsets and `data_area`.
-   Cartesian exports never draw decoration selection boxes. The caller stores
-   PNG bytes.
+   state; clearing them or exporting another copy changes the output. A
+   radial raster export reads the document the renderer stores and draws the
+   selected decoration's selection box (and a selected annotation's handles)
+   as the screen does; its SVG and PDF exports never draw them. To hide only
+   the handles in a raster export, take `decorations.selected` with
+   `radial_chart(id)?.edit_chart(|c| c.decorations.selected.take())?`, export,
+   then put it back with `edit_chart`; data selection, offsets and `data_area`
+   stay as they are. Cartesian exports never draw decoration selection boxes.
+   The caller stores PNG bytes.
 6. Release obsolete frame references. Custom render-pass hosts prepare inside
    `Renderer::begin_frame()` and drop the `FrameGuard` after submitting or
    discarding their commands (or call `end_gpu_frame`). A
@@ -641,8 +645,11 @@ A lost device is one typed variant on every call
 ticket's `try_resolve`, `resolve` and `resolve_blocking`. A pick error
 converted into a `FiggyError` (`From<GpuPickError>`) is
 `FiggyError::DeviceLost` again, so a host handles the loss in one place: it
-recreates the device and the renderer. `RadialError` keeps reporting the
-loss as `RadialError::Gpu` (its message reads `wgpu device lost: ...`).
+recreates the device and the renderer. The radial chart's calls report the
+loss the same way ([#512](https://github.com/shim9610/figgy/issues/512)):
+each checks the device health first, and a radial pick or export readback
+that finds the device lost returns `FiggyError::DeviceLost`, not
+`RadialError::Gpu`.
 
 `WindowedRenderer::draw` and its siblings return
 `FiggyError::SurfaceAcquireFailed { kind, reason }` when no surface texture
@@ -693,8 +700,11 @@ still involve driver compilation work during construction.
 
 Full prewarm does not prepare future chart data, views, series styles, label
 atlases or result buffers, and is not a guarantee of allocation-free or
-compilation-free first drawing. The separate radial
-renderer and nonresident matrix/tile streaming pipelines are outside this prewarm scope.
+compilation-free first drawing. The radial pipelines are outside this prewarm
+scope: the renderer creates them with its first `register_radial_chart` (or
+`register_radial_chart_async`, which compiles them through the browser's
+asynchronous compiler). The nonresident matrix/tile streaming pipelines are
+outside it too.
 
 ## Async calls and their blocking twins
 

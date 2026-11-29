@@ -3650,7 +3650,7 @@ const STRONG_DIFF: u8 = 128;
 /// [`SCALE_DIFF`] at this share of its pixels (`scale_consistency`).
 const RADIAL_SCALE_SHARE: f64 = 0.004;
 
-/// The radial renderer of the sweep, at the scene's canvas. Its frame
+/// The renderer and radial chart of the sweep, at the scene's canvas. Its frame
 /// answers the decoration queries of `radial_decorations::Decorations`
 /// through its `HitMap<RadialChart>`.
 struct Radial(Renderer, RadialChartId);

@@ -1090,7 +1090,7 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             );
             // Retire this case's frame and export buffers before the next:
             // four documents at two scales would otherwise outgrow the
-            // radial renderer's default budget.
+            // radial test renderer's default budget.
             rr.end_gpu_frame();
             gpu.device()
                 .poll(wgpu::PollType::Wait {
