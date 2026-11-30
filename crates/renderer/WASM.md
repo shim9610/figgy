@@ -591,7 +591,7 @@ chart.autoFitY("adc", 0.05);                     // 표시 범위에 맞는 간�
 
 - **메인 스레드 사용**: 축·장식의 CPU 렌더링은 메인 스레드에서 실행한다. 이 래스터는 축·라벨·장식이나 캔버스 크기가 바뀐 프레임에서만 다시 실행하며, 비용은 캔버스 크기·글자 수·환경에 따라 달라진다. `FiggyChart.create`와 `FiggyBoundedChart.create`는 `HtmlCanvasElement`만 받으므로 이 패키지는 Web Worker에서 실행할 수 없다. Worker에서 그리려면 `OffscreenCanvas`를 `wgpu::SurfaceTarget`으로 넘기는 래퍼를 Rust로 직접 작성한다. SharedArrayBuffer를 쓰는 WASM 스레드를 사용하려면 서버의 COOP/COEP 헤더로 교차 출처 격리를 설정해야 한다.
 - **WebGPU 지원**: HTTPS나 루프백 주소에서 `navigator.gpu` 존재 여부와 어댑터·장치 요청 성공을 확인한다. 지원 여부는 브라우저 버전뿐 아니라 OS·GPU·드라이버·브라우저 정책에 따라 다르다. 이 렌더러는 컴퓨트·스토리지 버퍼와 WebGPU 초기화를 사용하므로 wgpu의 `webgl` 기능만 켜서 WebGL2로 대체할 수 없다. 일반 환경에서는 브라우저의 기본 GPU 선택을 따른다. 실제 GPU가 없는 Linux 검증 환경에서만 별도 실행 설정으로 SwiftShader Vulkan을 사용할 수 있다.
-- **폰트**: 내장 Liberation Sans에는 한중일 문자가 없다. 한글을 표시하려면 `registerFont(Uint8Array)`로 TTF/OTF/TTC 파일을 등록한다. 반환된 글꼴 이름을 `font`에 지정하면 그 폰트로 그린다. 지정하지 않아도 선택한 폰트에 없는 한글은 글자마다 등록 폰트에서 찾아 그린다. fontdb는 WOFF2를 읽지 못한다. 스케치 모드는 내장 Comic Neue(OFL)를 사용한다. 이 폰트에 없는 한중일·그리스 문자 등은 글자마다 `font`의 폰트로 그리고, 그 폰트에도 없으면 등록 폰트와 Liberation Sans에서 찾는다. 따라서 등록한 한글 폰트는 스케치 모드에서도 사용할 수 있다.
+- **폰트**: 내장 Liberation Sans에는 한중일 문자가 없다. 한글을 표시하려면 `registerFont(Uint8Array)`로 TTF/OTF/TTC 파일을 등록한다. 반환된 글꼴 이름을 `font`에 지정하면 그 폰트로 그린다. 지정하지 않아도 선택한 폰트에 없는 한글은 글자마다 등록 폰트에서 찾아 그린다. fontdb는 WOFF2를 읽지 못한다. 스케치 모드는 내장 Dewdrop Pen v0.105(MIT)를 사용하며, 세그먼트의 굵게·기울임 조합마다 그 스타일의 글꼴(보통, 굵게, 기울임, 굵은 기울임)로 그린다. 이 폰트에 없는 한중일·키릴 문자 등은 글자마다 `font`의 폰트로 그리고, 그 폰트에도 없으면 등록 폰트와 Liberation Sans에서 찾는다. 따라서 등록한 한글 폰트는 스케치 모드에서도 사용할 수 있다. 어떤 글꼴로도 그릴 수 없는 텍스트는 빈 상자 대신 `code`가 `no_font`인 오류가 된다. 브라우저 래퍼는 기본 기능을 켜 두므로 내장 글꼴이 항상 들어 있어 이 오류가 나지 않는다.
 - **동기 대기 금지**: WASM에서는 스레드를 막고 기다리면 교착 상태가 발생할 수 있다. `_blocking` 함수는 `#[cfg(not(target_arch = "wasm32"))]`로 네이티브에서만 빌드한다.
 
 ## 5. 빌드 산출물(`crates/web` → `pkg/`)
@@ -608,7 +608,7 @@ npx wasm-pack@0.15.0 build crates/web --release --target web --locked
 
 | 파일 | 내용 |
 |---|---|
-| `figgy_bg.wasm` | WASM 본체. wgpu, Liberation Sans 4종, Comic Neue 2종, 수식용 New Computer Modern Math 1종을 포함한다. 크기는 툴체인·기능·최적화에 따라 달라진다. |
+| `figgy_bg.wasm` | WASM 본체. wgpu, Liberation Sans 4종, 스케치용 Dewdrop Pen 4종, 수식용 New Computer Modern Math 1종을 포함한다. 크기는 툴체인·기능·최적화에 따라 달라진다. |
 | `figgy.js` | WASM과 JavaScript를 연결하는 ES 모듈 — `import init, { FiggyChart, … }` |
 | `figgy.d.ts` | 자동 생성한 TypeScript 타입 정의. 저수준 WASM API 형식을 확인할 수 있다. |
 | `package.json` | npm용 패키지 메타데이터 |
@@ -1878,6 +1878,7 @@ fields on an `Error` are snake_case as well.
 | `busy`, `not_ready` | `<figgy-chart>` is running an operation, or is not ready yet. | |
 | `aborted` | A `<figgy-chart>` operation was cancelled or superseded; `name` is `"AbortError"`. | |
 | `streamed_source`, `stream_active`, `stream_stalled` | A call that does not support a streamed chart, needs the stream finished first, or a stream that stalled. | |
+| `invalid_font`, `no_font` | Font bytes with no usable face, or text no face can draw (#525; the wrapper bundles its fonts, so `no_font` appears only in a build without them). | |
 | `internal` | An internal invariant did not hold: a figgy bug. | |
 
 The codes of renderer errors follow the `FiggyError` variant

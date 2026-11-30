@@ -137,7 +137,7 @@ fn radial_snapshot_reuse_and_each_visible_edit_updates_pixels() {
         .unwrap()
         .rgba;
     drain(&mut r);
-    renderer::register_font_bytes(include_bytes!("../fonts/ComicNeue-Regular.ttf").to_vec())
+    renderer::register_font_bytes(include_bytes!("../fonts/DewdropPen-Regular.otf").to_vec())
         .unwrap();
     let fonts_updated = r.radial_with(&c).prepare((480, 320), 1.0).unwrap();
     assert!(
@@ -170,7 +170,7 @@ fn radial_snapshot_reuse_and_each_visible_edit_updates_pixels() {
         ("shadow", Box::new(|c| c.style.shadow = true)),
         ("title", Box::new(|c| c.set_title_text("Updated title"))),
         ("labels", Box::new(|c| c.labels = RadialLabels::None)),
-        ("font", Box::new(|c| c.font_family = "Comic Neue".into())),
+        ("font", Box::new(|c| c.font_family = "Dewdrop Pen".into())),
         ("font size", Box::new(|c| c.font_size = 16.0)),
         (
             "label color",

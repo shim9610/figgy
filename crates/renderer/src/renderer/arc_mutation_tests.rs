@@ -120,7 +120,7 @@ fn every_config_leaf_the_arc_key_leaves_out_keeps_the_arc_prefix() {
         let tally = run(
             &format!("{name}: "),
             &config,
-            &["Comic Neue"],
+            &["Dewdrop Pen"],
             |label, next| {
                 if crate::chart::validate_renderer_config(&next).is_err() {
                     return Outcome::Rejected;

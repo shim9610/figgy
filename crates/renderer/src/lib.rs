@@ -200,7 +200,7 @@ pub use data_render::{
     MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TriangleSource,
 };
 pub use drag::Draggable;
-pub use error::{FiggyError, Result, SurfaceAcquireKind};
+pub use error::{FiggyError, FontRole, Result, SurfaceAcquireKind};
 pub use gpu_data_pick::{DataPickResult, GpuDataPickTicket};
 pub use gpu_extent::{
     GpuErrorbarExtent, GpuErrorbarExtentEngine, GpuErrorbarExtentTicket, GpuExtentError,

@@ -27,7 +27,7 @@ use crate::renderer::config_mutation::{Outcome, Tally, run};
 /// The series id, the column ids and a bundled font family other than the
 /// default: valid replacements for the string leaves of these documents.
 /// The first is also the value a synthesized string takes.
-const STRINGS: &[&str] = &["s", "x", "a", "Comic Neue"];
+const STRINGS: &[&str] = &["s", "x", "a", "Dewdrop Pen"];
 
 fn cache_revisions(r: &Renderer, id: ChartId) -> [RenderRevision; 5] {
     let revisions = r.chart_states[&id].revisions;

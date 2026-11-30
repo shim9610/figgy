@@ -62,7 +62,12 @@ web-sys = { version = "0.3", features = ["Window"] }
 # The crate's own tests enable `test-internals`, so the CPU picker in
 # `tests/support/cpu_twin.rs` and the renderer's machinery compile for
 # `cargo test` only.
-figgy-renderer = { path = ".", features = ["test-internals"] }
+# `default-features = false`, so a `--no-default-features` test run keeps the
+# bundled fonts off (#525); a plain `cargo test` still enables the defaults.
+# `helpers` stays on: the model's and the renderer's unit tests build the
+# documents they test with it, as they did when this dev-dependency enabled
+# every default feature.
+figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers"] }
 winit = "0.30.13"
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
@@ -70,7 +75,18 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers"]
+default = ["helpers", "bundled-fonts"]
+# The bundled fonts (#525), on by default and additive: a host that registers
+# its own fonts (`register_font_bytes`) turns the defaults off with
+# `default-features = false` and enables the subset it wants. Text no face
+# can draw fails with `FiggyError::NoFont`.
+bundled-fonts = ["font-sans", "font-math", "font-handwritten"]
+# Liberation Sans, four styles (SIL OFL 1.1): the default text face.
+font-sans = []
+# New Computer Modern Math (GUST Font License): the math face of formulas.
+font-math = []
+# Dewdrop Pen v0.105, four styles (MIT): the handwritten face of sketch charts.
+font-handwritten = []
 # Host conveniences re-exported from the model (#266): `Default` on the
 # document types and `renderer::default`. The library itself builds without it.
 helpers = ["model/helpers"]

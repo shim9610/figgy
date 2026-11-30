@@ -191,9 +191,21 @@ def static():
     # Their unit tests too: inside the crates a test reads `crate::defaults`
     # like product code, never `Default` (#266). The tests need serde; the
     # renderer's also need the CPU twins.
+    # The renderer's unit tests draw with the bundled fonts, so they keep
+    # `bundled-fonts` on.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "-p", PACKAGES[1], "--lib",
          "--profile", "test", "--no-default-features", "--features",
-         f"{PACKAGES[0]}/serde,{PACKAGES[1]}/serde,{PACKAGES[1]}/test-internals"])
+         f"{PACKAGES[0]}/serde,{PACKAGES[1]}/serde,{PACKAGES[1]}/test-internals,"
+         f"{PACKAGES[1]}/bundled-fonts"])
+    # The bundled fonts are additive Cargo features (#525): the renderer
+    # library builds with none, with each alone and with all of them (the
+    # default, checked above). Without fonts, text no face can draw fails
+    # with `FiggyError::NoFont`; that test draws on the CPU only.
+    for fonts in ([], ["font-sans"], ["font-math"], ["font-handwritten"]):
+        run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--no-default-features",
+             *(["--features", ",".join(fonts)] if fonts else [])])
+    run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
+         "--features", "helpers,test-internals", "--test", "no_bundled_fonts"])
     # The model's tests also build without serde: a wire test is gated on it.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "--lib", "--profile", "test",
          "--no-default-features"])

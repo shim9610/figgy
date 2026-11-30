@@ -3,6 +3,12 @@
 //! document is exported as it was read and again after a save and a read,
 //! at 1x and 2x, and the two images must be identical. `released_documents.rs`
 //! checks the model values; this checks what the user sees.
+//!
+//! The comparison is this renderer against itself; no stored image is kept.
+//! A released document in the sketch style (`*-draw-styles.json`) draws its
+//! text in Dewdrop Pen since #525, which replaced Comic Neue as the
+//! handwritten face: the approved change of its image, the same before and
+//! after the save.
 #![cfg(feature = "serde")]
 
 use test_gpu::BlockOn as _;

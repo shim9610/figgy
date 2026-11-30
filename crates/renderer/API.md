@@ -42,6 +42,60 @@ precision guarantee; applications need no dependency patch or precompiled shader
 Tested revisions and results are in the
 [backend status](https://github.com/shim9610/figgy/blob/master/ci/STATUS.md).
 
+## Fonts
+
+Text resolves its face in this order: the `RichText.font` family among the
+fonts registered with `renderer::text_render::register_font_bytes` (TTF, OTF
+or TTC bytes; every target), then among the installed system fonts (native
+only; WASM has none), then the default face. A character the face cannot
+draw falls back per character to the registered faces, the bundled
+Liberation Sans and, on native, the system faces. `font_family_available(name)`
+says whether a name resolves.
+
+Three fonts are bundled through Cargo features, all on by default
+([#525](https://github.com/shim9610/figgy/issues/525)):
+
+| Feature | Face | Role | Size |
+| --- | --- | --- | --- |
+| `font-sans` | Liberation Sans, four styles (SIL OFL 1.1) | The default face of every text | about 1.65 MB |
+| `font-math` | New Computer Modern Math (GUST Font License) | Formulas (`RichText::from_tex`, `$…$` labels) | about 1.3 MB |
+| `font-handwritten` | Dewdrop Pen v0.105, four styles (MIT) | The text of sketch charts (`DrawStyle::Sketch`) | about 390 KB |
+
+`bundled-fonts` enables all three and is part of `default`. The features are
+additive, so a dependency that keeps the defaults keeps the fonts. A host
+that ships its own fonts turns them off and enables the subset it wants:
+
+```toml
+[dependencies]
+renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+```
+
+and registers its faces before it draws:
+
+```rust,ignore
+renderer::register_font_bytes(std::fs::read("Inter-Regular.ttf")?)?;
+```
+
+Without `font-sans`, an empty or unresolvable family draws with the first
+registered family, then, on native, the system's sans-serif face. Without
+`font-math`, a formula draws from the family's face when it has an OpenType
+MATH table, otherwise from the first registered face that has one. Without
+`font-handwritten`, a sketch chart draws its text with the standard chain;
+that is not an error.
+
+In sketch charts each (bold, italic) style of a segment draws with its own
+Dewdrop Pen face, italic included; a character Dewdrop Pen lacks (Hangul,
+CJK, Cyrillic) falls back per character to the standard chain.
+
+When no face can draw a text at all (no bundled face of its role, no
+registered font and, on native, no system font) or a formula has no math
+face, the call that draws it returns `FiggyError::NoFont { role }`, with
+`role` a `FontRole` (`Sans`, `Math` or `Handwritten`, the text of a sketch
+chart), instead of drawing `.notdef` boxes: exports, frames and the
+decoration rasters. Measurement (`measure_rich_text`, `CpuTextMeasure`)
+never fails; it lays such text out empty. The browser wrapper keeps the
+default features; its error code for this variant is `no_font`.
+
 ## Entry points and input contracts
 
 | Chart | Input | Frame preparation |

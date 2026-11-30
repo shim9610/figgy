@@ -872,3 +872,69 @@ fn logarithmic_scatter_masks_nonpositive_samples_below_old_clamp_floor() {
         }
     }
 }
+
+/// The sketch chart's text in the four styles (#525): each (bold, italic)
+/// RichText style draws with its own Dewdrop Pen face, an italic segment
+/// included, and a title mixing all four exports as PNG at 1x and 2x.
+#[test]
+fn sketch_text_draws_each_style_in_its_own_handwritten_face() {
+    let Some(mut r) = try_renderer() else { return };
+    const STYLES: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+    let titled = |styles: &[(bool, bool)], draw_style: DrawStyle| {
+        let mut chart = bare_chart(480, 240);
+        let mut segments = Vec::new();
+        for &(bold, italic) in styles {
+            let mut run = renderer::text::rich_segments_from_text("Agile 42 ");
+            for segment in &mut run {
+                segment.bold = bold;
+                segment.italic = italic;
+            }
+            segments.extend(run);
+        }
+        let config = chart.config_mut();
+        config.chart_title.text.segments = segments;
+        config.chart_title.text.font_size = 22.0;
+        config.draw_style = draw_style;
+        chart
+    };
+    let sketch = || DrawStyle::Sketch(SketchOptions::default());
+    for scale in [1.0f32, 2.0] {
+        let export = |r: &mut Renderer, chart: &Chart| {
+            r.export_rgba(
+                renderer::ExportSource::chart(chart, &[]),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap()
+        };
+        let images: Vec<RasterImage> = STYLES
+            .iter()
+            .map(|style| export(&mut r, &titled(&[*style], sketch())))
+            .collect();
+        for (i, a) in images.iter().enumerate() {
+            for (j, b) in images.iter().enumerate().skip(i + 1) {
+                assert!(
+                    a.rgba != b.rgba,
+                    "{scale}x: styles {:?} and {:?} draw alike",
+                    STYLES[i],
+                    STYLES[j]
+                );
+            }
+        }
+        let mixed = titled(&STYLES, sketch());
+        let png = r
+            .export_png(
+                renderer::ExportSource::chart(&mixed, &[]),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{scale}x");
+        let rgba = export(&mut r, &mixed);
+        assert_eq!(
+            (rgba.width, rgba.height),
+            ((480.0 * scale) as u32, (240.0 * scale) as u32)
+        );
+        assert!(images.iter().all(|one| one.rgba != rgba.rgba));
+    }
+}

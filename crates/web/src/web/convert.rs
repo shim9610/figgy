@@ -70,6 +70,7 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::Internal { .. } => "internal",
         E::GpuValidation { .. } => "gpu_validation",
         E::InvalidFont { .. } => "invalid_font",
+        E::NoFont { .. } => "no_font",
         E::DeviceLost { .. } => "device_lost",
         E::PollThreadStartFailed { .. } => "poll_thread_start_failed",
         E::MonotonicSourceRequired { .. } => "monotonic_source_required",
