@@ -87,6 +87,38 @@ In sketch charts each (bold, italic) style of a segment draws with its own
 Dewdrop Pen face, italic included; a character Dewdrop Pen lacks (Hangul,
 CJK, Cyrillic) falls back per character to the standard chain.
 
+One more font is optional, off by default and not part of `bundled-fonts`
+([#527](https://github.com/shim9610/figgy/issues/527)):
+
+| Feature | Face | Role | Size |
+| --- | --- | --- | --- |
+| `font-dashboard` | Figgy Dashboard Sans v0.102, four weights (MIT) | The texts of the `dashboard` theme family; any text that names it | about 350 KB |
+
+With it, the family lookup resolves `"Figgy Dashboard Sans"` to Regular
+(Bold for a bold segment), and `"Figgy Dashboard Sans Medium"` and
+`"Figgy Dashboard Sans SemiBold"` to those weights, after the registered
+fonts and before the system fonts. The font has no italic, so an italic
+segment draws upright. Its figures are tabular: every digit, `+` and `−`
+advances 620/1000 em in every weight, so tick labels line up. Without the
+feature the three names fall back like any unknown family, which is not an
+error. Registering the font files instead (`register_font_bytes`) gives
+`"Figgy Dashboard Sans"` Regular and Bold; the registry names a face by its
+typographic family, so the Medium and SemiBold names resolve only with the
+feature.
+
+```toml
+renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", features = ["font-dashboard"] }
+```
+
+A theme names its faces through `ChromeTheme::typeface` (and
+`RadialTheme::typeface`), a `theme::Typeface` with one family per role: the
+chart's and the panels' titles, the headings inside a chart (an energy-level
+chart's term columns and group headers), the other texts (axis titles, the
+colourbar title, legend entries, series labels) and the tick labels. A theme
+without one writes `ChromeTheme::font` into every chrome text.
+`Typeface::dashboard_sans()` is the `dashboard` family's: SemiBold titles,
+Medium headings, Regular otherwise. The other families name no typeface.
+
 When no face can draw a text at all (no bundled face of its role, no
 registered font and, on native, no system font) or a formula has no math
 face, the call that draws it returns `FiggyError::NoFont { role }`, with

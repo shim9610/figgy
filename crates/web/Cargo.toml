@@ -22,6 +22,10 @@ default = []
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.
 debug-api = []
+# Bundle Figgy Dashboard Sans (#527), the face of the `dashboard` theme
+# family: off by default, as in the renderer. Without it the family's texts
+# draw in the default face unless the page registers the font files.
+font-dashboard = ["renderer/font-dashboard"]
 
 # wasm-pack's bundled wasm-opt crashes on wasm features emitted by current
 # rustc (binaryen Precompute UNREACHABLE). Rust's own release optimization

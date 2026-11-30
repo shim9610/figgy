@@ -1,7 +1,7 @@
 //! Themes (#265, #291, #295): looks written into the document once.
 //!
 //! A theme family ([`ThemeFamily`]: `gallery`, `cool-slate`, `midnight`,
-//! `warm-paper`) is the way to theme a chart by name: it has a member
+//! `warm-paper`, `dashboard`) is the way to theme a chart by name: it has a member
 //! [`Theme`] for every [`ChartKind`] and a member [`RadialTheme`], and
 //! [`Theme::apply_named`] gives each chart in scope its own kind's member,
 //! so one name themes any chart. Any other look is a custom theme: a
@@ -130,7 +130,13 @@ pub struct ChromeTheme {
     pub major_tick_length: f32,
     pub minor_tick_length: f32,
     /// The font family of every chrome text; empty is the default face.
+    /// A [`Self::typeface`] replaces it for the texts it names.
     pub font: String,
+    /// One family per text role (#527), replacing [`Self::font`]: the
+    /// titles, the headings, the other texts and the tick labels each take
+    /// their own family. `None` draws every chrome text in [`Self::font`].
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub typeface: Option<Typeface>,
     pub title_size: f32,
     pub axis_title_size: f32,
     pub tick_label_size: f32,
@@ -228,6 +234,12 @@ impl ChromeTheme {
         self
     }
 
+    /// Sets [`Self::typeface`], for chained construction.
+    pub fn with_typeface(mut self, typeface: Option<Typeface>) -> Self {
+        self.typeface = typeface;
+        self
+    }
+
     /// Sets [`Self::title_size`], for chained construction.
     pub fn with_title_size(mut self, title_size: f32) -> Self {
         self.title_size = title_size;
@@ -285,6 +297,80 @@ impl ChromeTheme {
     /// Sets [`Self::highlight`], for chained construction.
     pub fn with_highlight(mut self, highlight: HighlightTheme) -> Self {
         self.highlight = highlight;
+        self
+    }
+}
+
+/// The font families a theme gives each role of its chrome texts (#527),
+/// as `RichText.font` names them: a family the renderer cannot resolve
+/// falls back like any unknown family. A segment set in bold takes the
+/// family's bold face.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
+pub struct Typeface {
+    /// The chart title and every subplot's (panel's) title.
+    pub title: String,
+    /// The headings inside a chart: an energy-level chart's term columns
+    /// and group headers.
+    pub heading: String,
+    /// Axis titles, the colourbar's title and the legend entries.
+    pub text: String,
+    /// Axis and colourbar tick labels.
+    pub tick_labels: String,
+}
+
+impl Typeface {
+    /// Every role in the default face, as `Typeface::default()`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Figgy Dashboard Sans (#527), the face of the
+    /// [`ThemeFamily::Dashboard`] family: SemiBold titles, Medium headings
+    /// and Regular for the other texts and the tick labels. The renderer
+    /// bundles it behind its `font-dashboard` Cargo feature; without it the
+    /// families fall back to the default face unless a host registers the
+    /// font files.
+    pub fn dashboard_sans() -> Self {
+        Self {
+            title: Self::DASHBOARD_SANS_SEMIBOLD.to_owned(),
+            heading: Self::DASHBOARD_SANS_MEDIUM.to_owned(),
+            text: Self::DASHBOARD_SANS.to_owned(),
+            tick_labels: Self::DASHBOARD_SANS.to_owned(),
+        }
+    }
+
+    /// The family name of Figgy Dashboard Sans Regular, and Bold for a
+    /// bold segment.
+    pub const DASHBOARD_SANS: &'static str = "Figgy Dashboard Sans";
+    /// The family name of Figgy Dashboard Sans Medium.
+    pub const DASHBOARD_SANS_MEDIUM: &'static str = "Figgy Dashboard Sans Medium";
+    /// The family name of Figgy Dashboard Sans SemiBold.
+    pub const DASHBOARD_SANS_SEMIBOLD: &'static str = "Figgy Dashboard Sans SemiBold";
+
+    /// Sets [`Self::title`], for chained construction.
+    pub fn with_title(mut self, title: String) -> Self {
+        self.title = title;
+        self
+    }
+
+    /// Sets [`Self::heading`], for chained construction.
+    pub fn with_heading(mut self, heading: String) -> Self {
+        self.heading = heading;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: String) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::tick_labels`], for chained construction.
+    pub fn with_tick_labels(mut self, tick_labels: String) -> Self {
+        self.tick_labels = tick_labels;
         self
     }
 }
@@ -1660,8 +1746,9 @@ impl FeynmanTheme {
 /// [`crate::radial::RadialChart::apply_theme`]) or a custom value, which
 /// [`RadialTheme::apply`] writes. Its top-level slices take
 /// the palette; values, labels, the slice structure, the kind (pie or
-/// donut, and the hole), the light, the hover response and the font family
-/// stay, and so does a slice's own style.
+/// donut, and the hole), the light, the hover response and, unless the
+/// theme has a [`RadialTheme::typeface`], the font family stay, and so
+/// does a slice's own style.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -1682,6 +1769,10 @@ pub struct RadialTheme {
     pub font_size: f32,
     /// The chart title's size.
     pub title_size: f32,
+    /// The families of the labels ([`Typeface::text`]) and the chart
+    /// title ([`Typeface::title`]), #527; `None` keeps the chart's own.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub typeface: Option<Typeface>,
     pub material: Material,
     pub gloss: f32,
     pub roughness: f32,
@@ -1734,6 +1825,12 @@ impl RadialTheme {
     /// Sets [`Self::title_size`], for chained construction.
     pub fn with_title_size(mut self, title_size: f32) -> Self {
         self.title_size = title_size;
+        self
+    }
+
+    /// Sets [`Self::typeface`], for chained construction.
+    pub fn with_typeface(mut self, typeface: Option<Typeface>) -> Self {
+        self.typeface = typeface;
         self
     }
 
@@ -2213,6 +2310,7 @@ impl Theme {
                 major_tick_length: config.bottom_x.major_tick_length,
                 minor_tick_length: config.bottom_x.minor_tick_length,
                 font: String::new(),
+                typeface: None,
                 title_size: config.chart_title.text.font_size,
                 axis_title_size: config.bottom_x.title_option.text.font_size,
                 tick_label_size: config.bottom_x.label_style.font_size,
@@ -2799,7 +2897,7 @@ impl Theme {
                 if let (Some(look), Some(labels)) =
                     (energy.transition_labels, &mut style.wavelength_labels)
                 {
-                    self.style_text(&mut labels.text, look.color, look.size);
+                    self.style_text(&mut labels.text, TextRole::Text, look.color, look.size);
                 }
                 let texts = (levels.levels.iter_mut())
                     .filter_map(|level| level.label.as_mut())
@@ -2821,7 +2919,7 @@ impl Theme {
                     );
                 for (text, look) in texts {
                     if let Some(look) = look {
-                        self.style_text(text, look.color, look.size);
+                        self.style_text(text, TextRole::Text, look.color, look.size);
                     }
                 }
             }
@@ -2837,7 +2935,7 @@ impl Theme {
                 style.label_scale = feynman.label_scale;
                 if let Some(look) = feynman.vertex_labels {
                     for label in (diagram.vertices.iter_mut()).filter_map(|v| v.label.as_mut()) {
-                        self.style_text(label, look.color, look.size);
+                        self.style_text(label, TextRole::Text, look.color, look.size);
                     }
                 }
                 for line in &mut diagram.propagators {
@@ -2859,7 +2957,7 @@ impl Theme {
                     if let Some(look) = feynman.line_labels {
                         let momentum = line.momentum.as_mut().map(|arrow| &mut arrow.label);
                         for label in line.label.as_mut().into_iter().chain(momentum) {
-                            self.style_text(label, look.color, look.size);
+                            self.style_text(label, TextRole::Text, look.color, look.size);
                         }
                     }
                 }
@@ -3100,18 +3198,23 @@ impl Theme {
                     .into_iter()
                     .flatten();
                 for label in columns.filter_map(|column| column.rich_label.as_mut()) {
-                    self.style_text(label, look.color, look.size);
+                    self.style_text(label, TextRole::Heading, look.color, look.size);
                 }
             }
             if let (Some(look), Some(groups)) =
                 (energy.group_headers, &mut config.bottom_x.category_groups)
             {
                 for group in &mut groups.groups {
-                    self.style_text(&mut group.label, look.color, look.size);
+                    self.style_text(&mut group.label, TextRole::Heading, look.color, look.size);
                 }
             }
         }
-        self.style_text(&mut config.chart_title.text, chrome.ink, chrome.title_size);
+        self.style_text(
+            &mut config.chart_title.text,
+            TextRole::Title,
+            chrome.ink,
+            chrome.title_size,
+        );
         self.style_grid(&mut config.grid);
         if self.kind == ChartKind::RangeBars {
             hide_category_grid(config);
@@ -3159,19 +3262,36 @@ impl Theme {
         axis.line_width = chrome.axis_width;
         axis.label_style.color = chrome.label_ink;
         axis.label_style.font_size = chrome.tick_label_size;
-        axis.label_style.label_font.clone_from(&chrome.font);
+        axis.label_style
+            .label_font
+            .clone_from(self.family(TextRole::TickLabels));
         self.style_text(
             &mut axis.title_option.text,
+            TextRole::Text,
             chrome.ink,
             chrome.axis_title_size,
         );
     }
 
-    /// The colour, size and face of a text; its segments stay.
-    fn style_text(&self, text: &mut RichText, color: Color, size: f32) {
+    /// The colour, size and face of a text in `role`; its segments stay.
+    fn style_text(&self, text: &mut RichText, role: TextRole, color: Color, size: f32) {
         text.color = color;
         text.font_size = size;
-        text.font.clone_from(&self.chrome.font);
+        text.font.clone_from(self.family(role));
+    }
+
+    /// The font family of the chrome texts in `role`: the
+    /// [`ChromeTheme::typeface`]'s for that role, otherwise
+    /// [`ChromeTheme::font`].
+    fn family(&self, role: TextRole) -> &String {
+        let chrome = &self.chrome;
+        match (&chrome.typeface, role) {
+            (None, _) => &chrome.font,
+            (Some(face), TextRole::Title) => &face.title,
+            (Some(face), TextRole::Heading) => &face.heading,
+            (Some(face), TextRole::Text) => &face.text,
+            (Some(face), TextRole::TickLabels) => &face.tick_labels,
+        }
     }
 
     fn style_grid(&self, grid: &mut GridOptions) {
@@ -3220,7 +3340,7 @@ impl Theme {
         legend.border_color = chrome.legend_border;
         legend.padding = chrome.legend_padding;
         let ink = chrome.legend_ink.unwrap_or(chrome.label_ink);
-        self.style_text(&mut legend.content, ink, chrome.legend_size);
+        self.style_text(&mut legend.content, TextRole::Text, ink, chrome.legend_size);
         crate::legend::update_legend_symbols_preserving_text(&mut legend.content, series, colormap);
     }
 
@@ -3268,6 +3388,7 @@ impl RadialTheme {
             font_size: radial.font_size,
             // A plain radial title is half as large again as the labels.
             title_size: radial.font_size * 1.5,
+            typeface: None,
             material: style.material,
             gloss: style.gloss,
             roughness: style.roughness,
@@ -3287,8 +3408,9 @@ impl RadialTheme {
     /// Apply the theme to a radial chart: its background, label look,
     /// material, view, slice shape, outline and title, the palette on its
     /// top-level slices and [`Self::child_tint`] on the slices below them.
-    /// Values, labels, the slice structure, the kind and the font family
-    /// stay. A sunburst stays flat: its rings share one centre only without
+    /// Values, labels, the slice structure and the kind stay, and so does
+    /// the font family unless the theme has a [`Self::typeface`]. A
+    /// sunburst stays flat: its rings share one centre only without
     /// a tilt or a depth (`RuleKind::SunburstTilt`), so it takes the rest of
     /// a tilted theme and keeps its top view.
     pub fn apply(&self, chart: &mut RadialChart) {
@@ -3325,9 +3447,15 @@ impl RadialTheme {
                 self.tint_children(&mut split.children, parent.color, tint);
             }
         }
+        if let Some(face) = &self.typeface {
+            chart.font_family.clone_from(&face.text);
+        }
         if let Some(title) = &mut chart.chart_title {
             title.text.color = self.label_color;
             title.text.font_size = self.title_size;
+            if let Some(face) = &self.typeface {
+                title.text.font.clone_from(&face.title);
+            }
         }
     }
 
@@ -3347,6 +3475,16 @@ impl RadialTheme {
             self.tint_children(&mut child.children, child.color, tint);
         }
     }
+}
+
+/// The role of a chrome text, which picks its family from a
+/// [`Typeface`].
+#[derive(Clone, Copy)]
+enum TextRole {
+    Title,
+    Heading,
+    Text,
+    TickLabels,
 }
 
 /// A range bar chart's gridlines along a categorical position axis are

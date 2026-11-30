@@ -1349,8 +1349,9 @@ impl FiggyChart {
         self.replace_chart_config(config)
     }
 
-    /// Apply the theme family `name` (#291, #295: `gallery`, `cool-slate`,
-    /// `midnight` or `warm-paper`, as [`Self::theme_names`] lists them) to
+    /// Apply the theme family `name` (#291, #295, #527: `gallery`,
+    /// `cool-slate`, `midnight`, `warm-paper` or `dashboard`, as
+    /// [`Self::theme_names`] lists them) to
     /// the whole document: the chart, its overlays, every subplot and the
     /// series drawn there, then fit the layout to the theme's text sizes,
     /// as Rust's `Chart::apply_theme` does. The chart and every subplot
@@ -1521,8 +1522,9 @@ impl FiggyChart {
         self.replace_chart_state(config, series)
     }
 
-    /// The theme names (#291, #295), as an array of strings: the four
-    /// families, `gallery`, `cool-slate`, `midnight` and `warm-paper`.
+    /// The theme names (#291, #295, #527), as an array of strings: the five
+    /// families, `gallery`, `cool-slate`, `midnight`, `warm-paper` and
+    /// `dashboard`.
     ///
     /// Returns an array of strings, not a JSON string.
     #[wasm_bindgen(js_name = themeNames, unchecked_return_type = "string[]")]

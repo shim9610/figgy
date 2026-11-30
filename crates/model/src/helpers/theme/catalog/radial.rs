@@ -1,17 +1,19 @@
 //! Radial (pie, donut, sunburst) themes.
 
-use super::super::{RadialTheme, ThemeFamily};
-use super::{COOL_BG, COOL_INK, rgb};
+use super::super::{RadialTheme, ThemeFamily, Typeface};
+use super::{COOL_BG, COOL_INK, DASH_INK, DASH_PAGE, DASH_PALETTE, rgb};
 use crate::material::Material;
 
 /// `family`'s radial member: the gallery's ceramic chart, a flat dashboard
-/// donut for cool slate, the night portfolio and the pop-art pie on cream.
+/// donut for cool slate, the night portfolio, the pop-art pie on cream and
+/// the flat operations donut of the dashboard.
 pub(super) fn member(family: ThemeFamily) -> RadialTheme {
     match family {
         ThemeFamily::Gallery => ceramic(),
         ThemeFamily::CoolSlate => cool_slate(),
         ThemeFamily::Midnight => portfolio(),
         ThemeFamily::WarmPaper => pop_art(),
+        ThemeFamily::Dashboard => dashboard(),
     }
 }
 
@@ -127,6 +129,27 @@ fn cool_slate() -> RadialTheme {
     theme.gap_degrees = 1.2;
     theme.inner_corner = 0.02;
     theme.outer_corner = 0.02;
+    theme.child_tint = Some(0.22);
+    theme
+}
+
+/// The operations donut (#527): flat matte slices in the dashboard's blue,
+/// teal, amber, violet and sky seen from above with a narrow gap, navy
+/// labels in Figgy Dashboard Sans on the cool grey page.
+fn dashboard() -> RadialTheme {
+    let mut theme = RadialTheme::documented();
+    theme.palette = DASH_PALETTE[..5].to_vec();
+    theme.background = DASH_PAGE;
+    theme.label_color = DASH_INK;
+    theme.font_size = 18.0;
+    theme.title_size = 28.0;
+    theme.typeface = Some(Typeface::dashboard_sans());
+    theme.material = Material::Matte;
+    theme.gloss = 0.0;
+    theme.texture_strength = 0.0;
+    theme.gap_degrees = 1.0;
+    theme.inner_corner = 0.01;
+    theme.outer_corner = 0.01;
     theme.child_tint = Some(0.22);
     theme
 }

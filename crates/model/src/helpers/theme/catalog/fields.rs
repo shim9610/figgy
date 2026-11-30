@@ -2,8 +2,8 @@
 
 use super::super::{ChartKind, ParallelTheme, Theme, ThemeFamily};
 use super::{
-    GALLERY_INK, alpha, colormap, covered, document, family_chrome, gallery, gridded, inked_scene,
-    mark_colormap, palette, ramp, rgb,
+    DASH_INK, GALLERY_INK, alpha, colormap, covered, document, family_chrome, gallery, gridded,
+    inked_scene, mark_colormap, palette, paper, ramp, rgb,
 };
 use crate::color::Color;
 use crate::colormap::ColorMap;
@@ -34,6 +34,7 @@ fn designed(family: ThemeFamily, kind: ChartKind) -> Theme {
         (ChartKind::Radar, ThemeFamily::Gallery) => radar_gallery(),
         (ChartKind::Parallel, ThemeFamily::Midnight) => parallel_midnight(),
         (ChartKind::Ternary, ThemeFamily::WarmPaper) => ternary_warm_paper(),
+        (ChartKind::Polar, ThemeFamily::Dashboard) => polar_dashboard(),
         (ChartKind::Field, _) => field(family),
         (ChartKind::VectorField, _) => vector_field(family),
         (ChartKind::Surface3d, _) => surface_3d(family),
@@ -351,12 +352,13 @@ fn ternary_warm_paper() -> Theme {
 /// A field ink that stays readable on `family`'s maps: white on the
 /// gallery's and midnight's, which run dark to light, the dark slate of the
 /// cool-slate isolines on its pale to navy map, a deep brown on the warm
-/// one.
+/// one and the dashboard's navy ink on its pale to deep blue one.
 fn isoline_ink(family: ThemeFamily) -> Color {
     match family {
         ThemeFamily::Gallery | ThemeFamily::Midnight => Color::WHITE,
         ThemeFamily::CoolSlate => rgb(20, 28, 48),
         ThemeFamily::WarmPaper => rgb(60, 30, 30),
+        ThemeFamily::Dashboard => DASH_INK,
     }
 }
 
@@ -472,6 +474,33 @@ fn polar_midnight() -> Theme {
     theme
 }
 
+/// The dashboard's polar plots (#527): lines in the family's colours with
+/// a light fill and round markers, flat bars with small corners, the
+/// family's blue map under navy isolines, spokes and rings on the white
+/// panel.
+fn polar_dashboard() -> Theme {
+    let mut theme = gridded(family_chrome(ThemeFamily::Dashboard, ChartKind::Polar));
+    theme.chrome.colorbar.title_size = 18.0;
+    theme.series.palette = palette(ThemeFamily::Dashboard);
+    let lines = &mut theme.series.lines;
+    lines.line_width = 2.5;
+    lines.fill_opacity = Some(0.15);
+    lines.marker_size = 7.0;
+    let bars = &mut theme.series.bars;
+    bars.corner_radius = 2.0;
+    bars.gloss = 0.0;
+    bars.texture_strength = 0.0;
+    let fields = &mut theme.series.fields;
+    fields.colormap = colormap(ThemeFamily::Dashboard);
+    fields.nan_color = Color::new(0.0, 0.0, 0.0, 0.0);
+    fields.contour_color = Some(alpha(DASH_INK, 0.8));
+    fields.contour_width = 1.2;
+    fields.contour_label_color = DASH_INK;
+    fields.contour_label_size = 13.0;
+    fields.contour_label_padding = 3.0;
+    theme
+}
+
 /// A family's radar (cool slate, midnight, warm paper): outlines in the
 /// family's colours with a light fill and round markers, rings in the
 /// family's grid and spokes a shade stronger, no axis lines.
@@ -499,7 +528,7 @@ fn radar(family: ThemeFamily) -> Theme {
 fn parallel(family: ThemeFamily) -> Theme {
     let mut theme = covered(family_chrome(family, ChartKind::Parallel));
     let ink = theme.chrome.ink;
-    let paper = theme.chrome.background.unwrap_or(Color::WHITE);
+    let paper = paper(&theme.chrome);
     let chrome = &mut theme.chrome;
     chrome.axis_preset = AxisPreset::OpenOutward;
     chrome.frame_ink = match family {
@@ -535,7 +564,7 @@ fn parallel_rows(mut part: ParallelTheme, paper: Color) -> ParallelTheme {
 /// through their markers in strong colours, muted axes with outward ticks.
 fn ternary(family: ThemeFamily) -> Theme {
     let mut theme = gridded(family_chrome(family, ChartKind::Ternary));
-    let paper = theme.chrome.background.unwrap_or(Color::WHITE);
+    let paper = paper(&theme.chrome);
     let ink = theme.chrome.ink;
     let chrome = &mut theme.chrome;
     chrome.axis_preset = AxisPreset::OpenOutward;

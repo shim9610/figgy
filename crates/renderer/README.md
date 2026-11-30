@@ -143,6 +143,11 @@ it returns the same encoded values for the same source revision; see the
 | Feature | Purpose |
 | --- | --- |
 | `helpers` (default) | Host conveniences: `Default` on the document types, the `default` builders and series constructors, `theme`, `Renderer::headless`/`headless_blocking` and `save_blocking`. The library itself builds without it. |
+| `bundled-fonts` (default) | The three bundled fonts, `font-sans`, `font-math` and `font-handwritten` together. |
+| `font-sans` | Liberation Sans, four styles (SIL OFL 1.1): the default text face. |
+| `font-math` | New Computer Modern Math (GUST Font License): the math face of formulas. |
+| `font-handwritten` | Dewdrop Pen, four styles (MIT): the handwritten face of sketch charts. |
+| `font-dashboard` | Optional, off by default and not in `bundled-fonts`: Figgy Dashboard Sans, four weights (MIT, about 350 KB, tabular figures), the face of the `dashboard` theme family. `RichText.font` names it as `"Figgy Dashboard Sans"` (Regular, Bold for a bold segment), `"Figgy Dashboard Sans Medium"` and `"Figgy Dashboard Sans SemiBold"`; without the feature those names fall back like any unknown family. |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 
@@ -168,8 +173,10 @@ full native integration examples.
 
 Code is licensed under MIT OR Apache-2.0. Bundled fonts retain their respective
 notices in `fonts/`: Liberation Sans under the SIL OFL 1.1, Dewdrop Pen, the
-handwritten face, under the MIT License, and New Computer Modern Math, the math
-face, under the GUST Font License (shipped unmodified). The package includes source, shaders, fonts, guides,
+handwritten face, under the MIT License, New Computer Modern Math, the math
+face, under the GUST Font License (shipped unmodified), and Figgy Dashboard
+Sans, embedded only with the optional `font-dashboard` feature, under the MIT
+License. The package includes source, shaders, fonts, guides,
 runnable examples, tests and test fixtures. Gallery PNG/GIF assets and the egui
 examples (a separate crate) stay in the Git repository and are not installed
 with the crate. Architecture illustrations link to a fixed public source revision.

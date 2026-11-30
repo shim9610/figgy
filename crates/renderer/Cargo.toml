@@ -87,6 +87,13 @@ font-sans = []
 font-math = []
 # Dewdrop Pen v0.105, four styles (MIT): the handwritten face of sketch charts.
 font-handwritten = []
+# Figgy Dashboard Sans v0.102, four weights (MIT), off by default and not
+# part of `bundled-fonts` (#527): `RichText.font` names it as
+# "Figgy Dashboard Sans" (Regular, Bold for a bold segment),
+# "Figgy Dashboard Sans Medium" and "Figgy Dashboard Sans SemiBold". The
+# `dashboard` theme family names these; without the feature they fall back
+# like any unknown family.
+font-dashboard = []
 # Host conveniences re-exported from the model (#266): `Default` on the
 # document types and `renderer::default`. The library itself builds without it.
 helpers = ["model/helpers"]

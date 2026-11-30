@@ -125,7 +125,9 @@ workspace, so a root dependency bump does not refresh their `Cargo.lock`.
    builds with each bundled font feature alone (`font-sans`, `font-math`,
    `font-handwritten`) and with none, and the CPU-only `no_bundled_fonts`
    test checks that text without a face fails with `FiggyError::NoFont` and
-   works once a font is registered. A clippy gate fails on panic
+   works once a font is registered. The optional `font-dashboard` feature
+   (off by default) is checked alone, beside `bundled-fonts`, in the unit
+   tests and through the web crate. A clippy gate fails on panic
    paths, dropped errors and lock types in product code (`PANIC_GATE_LINTS` in
    `verify.py`).
 2. Compilation for `wasm32-unknown-unknown`, including every browser test target
@@ -138,7 +140,8 @@ workspace, so a root dependency bump does not refresh their `Cargo.lock`.
    excluded; relative guide links must resolve inside the extracted package.
    `package-audit.json` records exact sizes, SHA-256 values and file inventories.
 4. Extraction outside the checkout, followed by model/renderer unit tests, integration
-   tests and doctests with `serde` enabled. This includes native GPU pixel, SSOT edit,
+   tests and doctests with `serde` enabled, and the `dashboard_font` tests once
+   more with `font-dashboard` on. This includes native GPU pixel, SSOT edit,
    cache reuse, streaming, picking and memory regressions, plus radial, categorical,
    boxplot, radar series, polar, vector-field, area/step-line, overlay-layer, subplot and
    annotation-layer rendering tests. Radial interaction regressions select and drag
@@ -433,6 +436,7 @@ selftest, `examples/egui`의 egui 예제 빌드 검사, `tools/loom-poller`의 l
 렌더러 라이브러리가 내장 글꼴 기능(`font-sans`, `font-math`, `font-handwritten`)을 하나씩만 켜거나
 모두 끈 상태로도 빌드되는지 확인하고, CPU에서만 도는 `no_bundled_fonts` 테스트로 글꼴이 없을 때 텍스트가
 `FiggyError::NoFont`로 실패하고 글꼴을 등록하면 그려지는지 확인한다.
+기본값이 꺼진 선택 기능 `font-dashboard`도 단독으로, `bundled-fonts`와 함께, 단위 테스트에서, 웹 크레이트를 통해 빌드되는지 확인한다.
 selftest가 단계마다 내보낸 PNG는 실패해도 `playground-selftest`
 아티팩트로 7일간 남으므로 이전 실행과 비교해 렌더링 변화를 확인할 수 있다.
 이 작업은 변경 범위와 상관없이 매번 `cargo deny check`(`deny.toml`)도 실행해서, RustSec
@@ -447,7 +451,7 @@ GPU watchdog의 60초 제한을 넘기므로 `--disable-gpu-watchdog`을 켜고,
 `crates/`나 빌드 설정, 실행 스크립트, 워크플로가 바뀐 경우에만 테스트를 실행한다.
 
 세 운영체제에서 네이티브 빌드와 WASM 컴파일(브라우저 테스트 대상 포함), API 문서 링크 검사, 압축을 푼 패키지의
-단위·통합·문서 테스트를 실행한다. Linux는 GPU가 없을 때 lavapipe를 쓰고,
+단위·통합·문서 테스트를 실행하고, `dashboard_font` 테스트는 `font-dashboard`를 켜고 한 번 더 실행한다. Linux는 GPU가 없을 때 lavapipe를 쓰고,
 Windows는 WARP, macOS는 러너에 노출된 Metal 장치를 쓴다. 유료 GPU 러너는 사용하지 않는다.
 macOS / Metal은 아직 불안정한 실험 단계다. 정밀 Metal 셰이더 실험과 기존 전체 검사는
 별도로 실행하며, 작은 실험의 성공으로 기존 실패를 통과 처리하지 않는다.

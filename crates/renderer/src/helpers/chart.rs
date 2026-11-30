@@ -255,8 +255,8 @@ impl Chart {
         self
     }
 
-    /// Apply the theme family `name` (`gallery`, `cool-slate`, `midnight`
-    /// or `warm-paper`, [`Self::theme_names`]) to the whole document: the
+    /// Apply the theme family `name` (`gallery`, `cool-slate`, `midnight`,
+    /// `warm-paper` or `dashboard`, [`Self::theme_names`]) to the whole document: the
     /// chart, its overlays, every subplot and every series
     /// ([`Self::apply_theme_to`] with [`ThemeScope::All`]). The base chart
     /// and every subplot take the family's member for their own kind, so a

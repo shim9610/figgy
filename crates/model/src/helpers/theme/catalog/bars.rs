@@ -2,7 +2,8 @@
 
 use super::super::{ChartKind, Theme, ThemeFamily};
 use super::{
-    NIGHT_BG, NIGHT_GRID, NIGHT_INK, alpha, document, family_chrome, gallery, palette, rgb, scene,
+    DASH_BLUE, DASH_GREEN, DASH_INK, DASH_RED, NIGHT_BG, NIGHT_GRID, NIGHT_INK, alpha, document,
+    family_chrome, gallery, palette, rgb, scene,
 };
 use crate::color::Color;
 use crate::material::Material;
@@ -19,6 +20,8 @@ pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
         (ChartKind::RangeBars, ThemeFamily::CoolSlate) => range_bars_cool_slate(),
         (ChartKind::RangeBars, ThemeFamily::Midnight) => range_bars_midnight(),
         (ChartKind::RangeBars, ThemeFamily::WarmPaper) => range_bars_warm_paper(),
+        (ChartKind::Distribution, ThemeFamily::Dashboard) => distribution_dashboard(),
+        (ChartKind::RangeBars, ThemeFamily::Dashboard) => range_bars_dashboard(),
         (ChartKind::Histogram, _) => histogram(family),
         (ChartKind::CategoryBars, _) => category_bars(family),
         (ChartKind::Distribution, _) => distribution_midnight(),
@@ -193,6 +196,7 @@ fn histogram(family: ThemeFamily) -> Theme {
     bars.border_color = match family {
         ThemeFamily::Midnight => NIGHT_BG,
         ThemeFamily::CoolSlate => rgb(24, 98, 106),
+        ThemeFamily::Dashboard => rgb(18, 48, 98),
         _ => rgb(128, 52, 36),
     };
     bars.border_width = 0.8;
@@ -226,6 +230,48 @@ fn distribution_midnight() -> Theme {
     boxes.outlier_color = rgb(206, 216, 232);
     boxes.point_opacity = Some(0.6);
     boxes.color_by_category = true;
+    theme
+}
+
+/// The dashboard's box and violin panels (#527): the family's blue, teal
+/// and amber bodies one colour per category of a single series, navy
+/// outlines, medians and whiskers, translucent raw points, in the
+/// dashboard chrome at the distribution scenes' size.
+fn distribution_dashboard() -> Theme {
+    let mut theme = family_chrome(ThemeFamily::Dashboard, ChartKind::Distribution);
+    let chrome = &mut theme.chrome;
+    chrome.title_size = 26.0;
+    chrome.axis_title_size = 17.0;
+    chrome.tick_label_size = 15.0;
+    chrome.legend_size = 16.0;
+    theme.series.palette = palette(ThemeFamily::Dashboard);
+    let boxes = &mut theme.series.boxes;
+    boxes.ink = DASH_INK;
+    boxes.mean_color = rgb(222, 145, 32);
+    boxes.outlier_color = DASH_INK;
+    boxes.point_opacity = Some(0.5);
+    boxes.color_by_category = true;
+    theme
+}
+
+/// The dashboard's bridges, candles and timelines (#527): green rises,
+/// red falls and blue totals with small square-ish corners and slate
+/// connectors; task states in green, blue, amber and slate with their
+/// unfinished part faded, on the dashboard's white panel.
+fn range_bars_dashboard() -> Theme {
+    let mut theme = family_chrome(ThemeFamily::Dashboard, ChartKind::RangeBars);
+    theme.series.palette = palette(ThemeFamily::Dashboard);
+    theme.series.bars.corner_radius = 2.0;
+    theme.series.lines.line_width = 2.0;
+    let range = &mut theme.series.range_bars;
+    range.up = Some(DASH_GREEN);
+    range.down = Some(DASH_RED);
+    range.total = Some(DASH_BLUE);
+    range.states = vec![DASH_GREEN, DASH_BLUE, rgb(222, 145, 32), rgb(120, 132, 150)];
+    range.whisker_width = 1.5;
+    range.connector_color = rgb(150, 160, 174);
+    range.connector_width = 1.2;
+    range.remaining_opacity = Some(0.35);
     theme
 }
 

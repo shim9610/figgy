@@ -28,20 +28,31 @@ pub enum ThemeFamily {
     Midnight,
     /// Warm cream paper and brown ink, for reports and print.
     WarmPaper,
+    /// An operations dashboard (#527): white panels on a cool grey page,
+    /// navy ink, one strong blue for the first series, and its texts in
+    /// Figgy Dashboard Sans ([`super::Typeface::dashboard_sans`]).
+    Dashboard,
 }
 
 impl ThemeFamily {
     /// Every family, in the order of [`Self::NAMES`].
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Gallery,
         Self::CoolSlate,
         Self::Midnight,
         Self::WarmPaper,
+        Self::Dashboard,
     ];
 
     /// The families' names: the names `Chart::apply_theme`, the web's
     /// `apply_theme` and [`crate::radial::RadialChart::apply_theme`] take.
-    pub const NAMES: &'static [&'static str] = &["gallery", "cool-slate", "midnight", "warm-paper"];
+    pub const NAMES: &'static [&'static str] = &[
+        "gallery",
+        "cool-slate",
+        "midnight",
+        "warm-paper",
+        "dashboard",
+    ];
 
     /// The family's name.
     pub const fn name(self) -> &'static str {
@@ -50,6 +61,7 @@ impl ThemeFamily {
             Self::CoolSlate => "cool-slate",
             Self::Midnight => "midnight",
             Self::WarmPaper => "warm-paper",
+            Self::Dashboard => "dashboard",
         }
     }
 

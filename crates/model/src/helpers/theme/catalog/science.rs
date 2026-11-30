@@ -1,7 +1,7 @@
 //! Energy-level and Feynman themes.
 
 use super::super::{ChartKind, EnergyLevelTheme, TextLook, Theme, ThemeFamily};
-use super::{alpha, family_chrome, gallery, gridless, rgb, scene};
+use super::{DASH_BLUE, DASH_INK, DASH_MUTED, alpha, family_chrome, gallery, gridless, rgb, scene};
 use crate::color::Color;
 use crate::feynman::Wiggle;
 
@@ -162,6 +162,17 @@ fn energy_levels(family: ThemeFamily) -> Theme {
             headers: rgb(70, 60, 56),
             columns: rgb(50, 42, 38),
             band: rgb(212, 150, 48),
+        },
+        ThemeFamily::Dashboard => LevelInks {
+            levels: DASH_BLUE,
+            transitions: rgb(192, 57, 43),
+            wavelengths: rgb(150, 44, 34),
+            labels: DASH_MUTED,
+            limit: rgb(118, 86, 186),
+            limit_labels: rgb(92, 64, 160),
+            headers: DASH_INK,
+            columns: DASH_INK,
+            band: rgb(0, 137, 138),
         },
         _ => LevelInks {
             levels: rgb(44, 62, 112),
