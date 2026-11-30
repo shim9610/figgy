@@ -64,7 +64,10 @@ web-sys = { version = "0.3", features = ["Window"] }
 # `cargo test` only.
 # `default-features = false`, so a `--no-default-features` test run keeps the
 # bundled fonts off (#525); a plain `cargo test` still enables the defaults.
-figgy-renderer = { path = ".", default-features = false, features = ["test-internals"] }
+# `helpers` stays on: the model's and the renderer's unit tests build the
+# documents they test with it, as they did when this dev-dependency enabled
+# every default feature.
+figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers"] }
 winit = "0.30.13"
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
