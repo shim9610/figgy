@@ -18,6 +18,7 @@ use crate::layer::LayerRef;
 /// A named look with a member theme for every [`ChartKind`] and a member
 /// [`RadialTheme`]. Every member draws in the Precise style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ThemeFamily {
     /// White paper, navy ink, a slate frame and a pale grid: the gallery's
     /// look.
