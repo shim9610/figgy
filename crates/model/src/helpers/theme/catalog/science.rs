@@ -1,15 +1,16 @@
 //! Energy-level and Feynman themes.
 
-use super::super::{ChartKind, EnergyLevelTheme, TextLook, Theme, ThemeFamily};
-use super::{DASH_BLUE, DASH_INK, DASH_MUTED, alpha, family_chrome, gallery, gridless, rgb, scene};
+use super::super::{ChartKind, EnergyLevelTheme, TextLook, Theme};
+use super::dashboard::{self, BLUE, ORANGE, PURPLE, RED, TEAL};
+use super::{Look, alpha, family_chrome, gallery, gridless, rgb, scene};
 use crate::color::Color;
 use crate::feynman::Wiggle;
 
 /// `family`'s member for `kind`.
-pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
+pub(super) fn member(family: Look, kind: ChartKind) -> Theme {
     match (kind, family) {
-        (ChartKind::EnergyLevels, ThemeFamily::Gallery) => energy_levels_gallery(),
-        (ChartKind::Feynman, ThemeFamily::WarmPaper) => feynman_warm_paper(),
+        (ChartKind::EnergyLevels, Look::Gallery) => energy_levels_gallery(),
+        (ChartKind::Feynman, Look::WarmPaper) => feynman_warm_paper(),
         (ChartKind::EnergyLevels, _) => energy_levels(family),
         _ => feynman(family),
     }
@@ -138,10 +139,10 @@ struct LevelInks {
 /// arrows and their wavelengths in the family's accent, quieter level
 /// labels, a limit under a faint continuum and headers over the term
 /// columns, in the Grotrian frame without a grid.
-fn energy_levels(family: ThemeFamily) -> Theme {
+fn energy_levels(family: Look) -> Theme {
     let mut theme = gridless(family_chrome(family, ChartKind::EnergyLevels));
     let ink = match family {
-        ThemeFamily::Midnight => LevelInks {
+        Look::Midnight => LevelInks {
             levels: rgb(176, 196, 236),
             transitions: rgb(242, 186, 78),
             wavelengths: rgb(246, 206, 128),
@@ -152,7 +153,7 @@ fn energy_levels(family: ThemeFamily) -> Theme {
             columns: rgb(222, 230, 242),
             band: rgb(65, 227, 194),
         },
-        ThemeFamily::WarmPaper => LevelInks {
+        Look::WarmPaper => LevelInks {
             levels: rgb(84, 58, 46),
             transitions: rgb(204, 88, 64),
             wavelengths: rgb(150, 66, 40),
@@ -163,16 +164,16 @@ fn energy_levels(family: ThemeFamily) -> Theme {
             columns: rgb(50, 42, 38),
             band: rgb(212, 150, 48),
         },
-        ThemeFamily::Dashboard => LevelInks {
-            levels: DASH_BLUE,
-            transitions: rgb(192, 57, 43),
-            wavelengths: rgb(150, 44, 34),
-            labels: DASH_MUTED,
-            limit: rgb(118, 86, 186),
-            limit_labels: rgb(92, 64, 160),
-            headers: DASH_INK,
-            columns: DASH_INK,
-            band: rgb(0, 137, 138),
+        Look::Dashboard(dash) => LevelInks {
+            levels: dash.hue(BLUE),
+            transitions: dash.hue(RED),
+            wavelengths: dashboard::mix(dash.hue(RED), dash.ink, 0.3),
+            labels: dash.muted,
+            limit: dash.hue(PURPLE),
+            limit_labels: dashboard::mix(dash.hue(PURPLE), dash.ink, 0.3),
+            headers: dash.ink,
+            columns: dash.ink,
+            band: dash.hue(TEAL),
         },
         _ => LevelInks {
             levels: rgb(44, 62, 112),
@@ -212,11 +213,17 @@ const LABEL_SCALE: f32 = 1.5;
 /// bold arrowheads, photons, gluons, the W and scalars each in a colour of
 /// the family, ink labels, no frame and no grid, and a legend card a shade
 /// off the paper.
-fn feynman(family: ThemeFamily) -> Theme {
+fn feynman(family: Look) -> Theme {
     let mut theme = gridless(family_chrome(family, ChartKind::Feynman));
     let ink = theme.chrome.ink;
     let (lines, card, border, [photon, gluon, boson, scalar]) = match family {
-        ThemeFamily::Midnight => (
+        Look::Dashboard(dash) => (
+            dash.ink,
+            dash.panel,
+            dash.border,
+            [BLUE, TEAL, ORANGE, PURPLE].map(|place| dash.hue(place)),
+        ),
+        Look::Midnight => (
             rgb(222, 230, 244),
             rgb(22, 32, 52),
             rgb(52, 68, 96),
@@ -227,7 +234,7 @@ fn feynman(family: ThemeFamily) -> Theme {
                 rgb(196, 160, 250),
             ],
         ),
-        ThemeFamily::CoolSlate => (
+        Look::CoolSlate => (
             ink,
             Color::WHITE,
             rgb(214, 218, 232),
@@ -272,11 +279,7 @@ fn feynman(family: ThemeFamily) -> Theme {
     feynman.gluon = Some(gluon);
     feynman.boson = Some(boson);
     feynman.scalar = Some(scalar);
-    let size = if family == ThemeFamily::Gallery {
-        13.0
-    } else {
-        15.0
-    };
+    let size = if family == Look::Gallery { 13.0 } else { 15.0 };
     feynman.vertex_labels = text(lines, size);
     feynman.line_labels = text(lines, size - 1.0);
     theme

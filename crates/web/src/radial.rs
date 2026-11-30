@@ -661,7 +661,8 @@ impl FiggyRadialChart {
         Ok(())
     }
     /// Apply the radial member of the theme family `name` (#291, #295:
-    /// `gallery`, `cool-slate`, `midnight`, `warm-paper` or `dashboard`, as
+    /// `gallery`, `cool-slate`, `midnight`, `warm-paper`, `dashboard` or
+    /// `dashboard-dark`, as
     /// [`Self::theme_names`] lists them): the background, label look, material, view,
     /// slice shape and outline, the palette on the top-level slices and the
     /// theme's tint on the slices below them. Values, labels, the slice

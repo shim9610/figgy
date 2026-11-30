@@ -1,7 +1,7 @@
 //! Themes (#265, #291, #295): looks written into the document once.
 //!
 //! A theme family ([`ThemeFamily`]: `gallery`, `cool-slate`, `midnight`,
-//! `warm-paper`, `dashboard`) is the way to theme a chart by name: it has a member
+//! `warm-paper`, `dashboard`, `dashboard-dark`) is the way to theme a chart by name: it has a member
 //! [`Theme`] for every [`ChartKind`] and a member [`RadialTheme`], and
 //! [`Theme::apply_named`] gives each chart in scope its own kind's member,
 //! so one name themes any chart. Any other look is a custom theme: a
@@ -328,7 +328,8 @@ impl Typeface {
     }
 
     /// Figgy Dashboard Sans (#527), the face of the
-    /// [`ThemeFamily::Dashboard`] family: SemiBold titles, Medium headings
+    /// [`ThemeFamily::Dashboard`] and [`ThemeFamily::DashboardDark`]
+    /// families: SemiBold titles, Medium headings
     /// and Regular for the other texts and the tick labels. The renderer
     /// bundles it behind its `font-dashboard` Cargo feature; without it the
     /// families fall back to the default face unless a host registers the

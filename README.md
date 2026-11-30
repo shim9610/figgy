@@ -227,7 +227,7 @@ renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figg
 
 One more font is optional and off by default: `font-dashboard` bundles Figgy
 Dashboard Sans (four weights, about 350 KB, tabular figures), the face of the
-`dashboard` theme family. Text names it by family: `"Figgy Dashboard Sans"`
+`dashboard` and `dashboard-dark` theme families. Text names it by family: `"Figgy Dashboard Sans"`
 (Regular, Bold for a bold segment), `"Figgy Dashboard Sans Medium"` and
 `"Figgy Dashboard Sans SemiBold"`. Without the feature those names fall back
 to the default face, as any unknown family does:

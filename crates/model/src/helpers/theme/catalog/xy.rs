@@ -1,21 +1,35 @@
 //! Line, scatter, error-bar, stem and probability-paper themes.
 
-use super::super::{ChartKind, Theme, ThemeFamily};
-use super::{colormap, family_chrome, gallery, gridded, palette, rgb, scene};
+use super::super::{ChartKind, Theme};
+use super::{
+    DASH_LINE_WIDTH, Look, colormap, family_chrome, gallery, gridded, palette, rgb, scene,
+};
 use crate::colormap::ColorMap;
 
 /// `family`'s member for `kind`.
-pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
+pub(super) fn member(family: Look, kind: ChartKind) -> Theme {
+    let mut theme = designed(family, kind);
+    // The dashboard draws thin lines (#530).
+    if let Look::Dashboard(_) = family {
+        let lines = &mut theme.series.lines;
+        lines.line_width = DASH_LINE_WIDTH;
+        lines.fill_opacity = None;
+    }
+    theme
+}
+
+/// `family`'s member for `kind` as designed.
+fn designed(family: Look, kind: ChartKind) -> Theme {
     match (kind, family) {
-        (ChartKind::Line, ThemeFamily::Gallery) => line_gallery(),
-        (ChartKind::Line, ThemeFamily::CoolSlate) => line_cool_slate(),
-        (ChartKind::Line, ThemeFamily::Midnight) => line_midnight(),
-        (ChartKind::Scatter, ThemeFamily::CoolSlate) => scatter_cool_slate(),
-        (ChartKind::Scatter, ThemeFamily::WarmPaper) => scatter_warm_paper(),
-        (ChartKind::ErrorBars, ThemeFamily::Gallery) => error_bars_gallery(),
-        (ChartKind::Stem, ThemeFamily::CoolSlate) => stem_cool_slate(),
-        (ChartKind::Stem, ThemeFamily::WarmPaper) => stem_warm_paper(),
-        (ChartKind::Probability, ThemeFamily::WarmPaper) => probability_warm_paper(),
+        (ChartKind::Line, Look::Gallery) => line_gallery(),
+        (ChartKind::Line, Look::CoolSlate) => line_cool_slate(),
+        (ChartKind::Line, Look::Midnight) => line_midnight(),
+        (ChartKind::Scatter, Look::CoolSlate) => scatter_cool_slate(),
+        (ChartKind::Scatter, Look::WarmPaper) => scatter_warm_paper(),
+        (ChartKind::ErrorBars, Look::Gallery) => error_bars_gallery(),
+        (ChartKind::Stem, Look::CoolSlate) => stem_cool_slate(),
+        (ChartKind::Stem, Look::WarmPaper) => stem_warm_paper(),
+        (ChartKind::Probability, Look::WarmPaper) => probability_warm_paper(),
         (ChartKind::Line, _) => line(family),
         (ChartKind::Scatter, _) => scatter(family),
         (ChartKind::ErrorBars, _) => error_bars(family),
@@ -195,7 +209,7 @@ fn probability_warm_paper() -> Theme {
 
 /// A family's line chart (warm paper): its colours at three pixels with a
 /// light fill.
-fn line(family: ThemeFamily) -> Theme {
+fn line(family: Look) -> Theme {
     let mut theme = family_chrome(family, ChartKind::Line);
     theme.series.palette = palette(family);
     theme.series.lines.line_width = 3.0;
@@ -206,7 +220,7 @@ fn line(family: ThemeFamily) -> Theme {
 /// A family's scatter chart (gallery, midnight): a full grid, markers a
 /// little translucent so that overlaps stay readable, and the family's map
 /// for markers coloured by value.
-fn scatter(family: ThemeFamily) -> Theme {
+fn scatter(family: Look) -> Theme {
     let mut theme = gridded(family_chrome(family, ChartKind::Scatter));
     theme.series.palette = palette(family);
     theme.series.lines.marker_size = 7.0;
@@ -217,7 +231,7 @@ fn scatter(family: ThemeFamily) -> Theme {
 
 /// A family's measured curves (cool slate, midnight, warm paper): lines
 /// through markers with capped error bars.
-fn error_bars(family: ThemeFamily) -> Theme {
+fn error_bars(family: Look) -> Theme {
     let mut theme = family_chrome(family, ChartKind::ErrorBars);
     theme.series.palette = palette(family);
     let lines = &mut theme.series.lines;
@@ -231,7 +245,7 @@ fn error_bars(family: ThemeFamily) -> Theme {
 
 /// A family's stems (gallery, midnight): stems a shade lighter than their
 /// round heads.
-fn stem(family: ThemeFamily) -> Theme {
+fn stem(family: Look) -> Theme {
     let mut theme = family_chrome(family, ChartKind::Stem);
     theme.series.palette = palette(family);
     let lines = &mut theme.series.lines;
@@ -245,9 +259,9 @@ fn stem(family: ThemeFamily) -> Theme {
 /// A family's probability paper (gallery, cool slate, midnight): a full
 /// grid, the samples with their fitted lines, and compact text for papers
 /// side by side.
-fn probability(family: ThemeFamily) -> Theme {
+fn probability(family: Look) -> Theme {
     let mut theme = gridded(family_chrome(family, ChartKind::Probability));
-    if family != ThemeFamily::Gallery {
+    if !matches!(family, Look::Gallery | Look::Dashboard(_)) {
         theme.chrome.title_size = 28.0;
         theme.chrome.tick_label_size = 18.0;
     }

@@ -10,24 +10,74 @@
 //!   the text colour and a pale value grid;
 //! - [`cool_slate`], [`midnight`] and [`warm_paper`]: the scene chrome in
 //!   the colours of those families;
-//! - [`dashboard`]: the scene chrome on a cool grey page with white panels,
-//!   its texts in Figgy Dashboard Sans (#527).
+//! - [`dashboard`]: the scene chrome on a page with panels under the data,
+//!   its texts in Figgy Dashboard Sans (#527), every colour derived from the
+//!   page ([`Dash::on`], #530).
 
 use super::{ChartKind, ChromeTheme, RadialTheme, Theme, ThemeFamily, Typeface};
 use crate::color::Color;
 use crate::colormap::ColorMap;
 use crate::line::LineStylePreset;
 use crate::preset::{AxisPreset, ColorCycle};
+pub(super) use dashboard::Dash;
+#[cfg(test)]
+pub(super) use dashboard::{
+    GREEN, MIN_SECONDARY_CONTRAST, MIN_SERIES_CONTRAST, MIN_TEXT_CONTRAST, RED, distance, oklab,
+};
+
+/// The look a member is built in: a named family's, or a dashboard look
+/// derived from its page ([`Dash`]). The light and dark dashboard families
+/// and a custom dashboard background ([`Theme::dashboard_on`]) share every
+/// builder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Look {
+    Gallery,
+    CoolSlate,
+    Midnight,
+    WarmPaper,
+    Dashboard(Dash),
+}
+
+/// The light dashboard's page (#530): a near-white grey under white panels.
+pub(super) const DASH_LIGHT_PAGE: Color = rgb(244, 245, 245);
+/// The dark dashboard's page (#530): a near-black slate under panels one
+/// step lighter.
+pub(super) const DASH_DARK_PAGE: Color = rgb(17, 18, 23);
+
+impl Look {
+    /// `family`'s look.
+    pub(super) fn of(family: ThemeFamily) -> Self {
+        match family {
+            ThemeFamily::Gallery => Self::Gallery,
+            ThemeFamily::CoolSlate => Self::CoolSlate,
+            ThemeFamily::Midnight => Self::Midnight,
+            ThemeFamily::WarmPaper => Self::WarmPaper,
+            ThemeFamily::Dashboard => Self::Dashboard(Dash::on(DASH_LIGHT_PAGE)),
+            ThemeFamily::DashboardDark => Self::Dashboard(Dash::on(DASH_DARK_PAGE)),
+        }
+    }
+}
 
 mod bars;
+mod dashboard;
 mod fields;
 mod radial;
 mod science;
 mod xy;
 
-/// `family`'s member for `kind`, its palettes filled to
-/// [`MIN_PALETTE`] colours ([`filled`]).
+/// `family`'s member for `kind` ([`look_member`]).
 pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
+    look_member(Look::of(family), kind)
+}
+
+/// `family`'s radial member ([`look_radial_member`]).
+pub(super) fn radial_member(family: ThemeFamily) -> RadialTheme {
+    look_radial_member(Look::of(family))
+}
+
+/// The look `family`'s member for `kind`, its palettes filled to
+/// [`MIN_PALETTE`] colours ([`filled`]).
+pub(super) fn look_member(family: Look, kind: ChartKind) -> Theme {
     let mut theme = designed_member(family, kind);
     let paper = paper(&theme.chrome);
     let series = &mut theme.series;
@@ -47,7 +97,7 @@ fn paper(chrome: &ChromeTheme) -> Color {
 }
 
 /// `family`'s member for `kind` as designed, before [`filled`].
-fn designed_member(family: ThemeFamily, kind: ChartKind) -> Theme {
+fn designed_member(family: Look, kind: ChartKind) -> Theme {
     match kind {
         ChartKind::Line
         | ChartKind::Scatter
@@ -72,7 +122,7 @@ fn designed_member(family: ThemeFamily, kind: ChartKind) -> Theme {
 
 /// `family`'s radial member, its palette filled to [`MIN_PALETTE`]
 /// colours ([`filled`]).
-pub(super) fn radial_member(family: ThemeFamily) -> RadialTheme {
+pub(super) fn look_radial_member(family: Look) -> RadialTheme {
     let mut theme = radial::member(family);
     theme.palette = filled(&theme.palette, family, theme.background);
     theme
@@ -93,19 +143,20 @@ const MIN_FILL_CONTRAST: f32 = 1.5;
 
 /// The presets a family's palettes are filled from, in order (#357); the
 /// high-contrast set comes last, so a palette always fills.
-fn fill_sources(family: ThemeFamily) -> [ColorCycle; 3] {
+fn fill_sources(family: Look) -> [ColorCycle; 3] {
     let [first, second] = match family {
-        ThemeFamily::Gallery => [ColorCycle::Balanced, ColorCycle::Dark2],
-        ThemeFamily::CoolSlate => [ColorCycle::Tableau10, ColorCycle::Dark2],
-        ThemeFamily::Midnight => [ColorCycle::Set2, ColorCycle::Plotly],
-        ThemeFamily::WarmPaper => [ColorCycle::Dark2, ColorCycle::Tableau10],
-        ThemeFamily::Dashboard => [ColorCycle::Tableau10, ColorCycle::Dark2],
+        Look::Gallery => [ColorCycle::Balanced, ColorCycle::Dark2],
+        Look::CoolSlate => [ColorCycle::Tableau10, ColorCycle::Dark2],
+        Look::Midnight => [ColorCycle::Set2, ColorCycle::Plotly],
+        Look::WarmPaper => [ColorCycle::Dark2, ColorCycle::Tableau10],
+        Look::Dashboard(dash) if dash.dark => [ColorCycle::Set2, ColorCycle::Plotly],
+        Look::Dashboard(_) => [ColorCycle::Tableau10, ColorCycle::Dark2],
     };
     [first, second, ColorCycle::HighContrast]
 }
 
 /// WCAG contrast ratio of two opaque colours, 1 to 21.
-fn contrast(a: Color, b: Color) -> f32 {
+pub(super) fn contrast(a: Color, b: Color) -> f32 {
     let linear = |c: f32| {
         if c <= 0.040_45 {
             c / 12.92
@@ -125,7 +176,7 @@ fn contrast(a: Color, b: Color) -> f32 {
 /// when it lies within [`MIN_FILL_DISTANCE`] of a colour already in or
 /// falls below [`MIN_FILL_CONTRAST`] against `paper`, the fill it is drawn
 /// on. An empty palette, which keeps every series colour, stays empty.
-fn filled(palette: &[Color], family: ThemeFamily, paper: Color) -> Vec<Color> {
+fn filled(palette: &[Color], family: Look, paper: Color) -> Vec<Color> {
     let mut out = palette.to_vec();
     let Some(first) = palette.first() else {
         return out;
@@ -258,17 +309,6 @@ const WARM_BG: Color = rgb(252, 249, 244);
 const WARM_INK: Color = rgb(70, 60, 56);
 const WARM_GRID: Color = rgb(235, 228, 216);
 
-/// The dashboard family's page, panels, ink, secondary text and hairline
-/// grid, its primary blue, and the green and red of rises and falls (#527).
-const DASH_PAGE: Color = rgb(238, 242, 246);
-const DASH_PANEL: Color = Color::WHITE;
-const DASH_INK: Color = rgb(27, 36, 48);
-const DASH_MUTED: Color = rgb(91, 102, 118);
-const DASH_GRID: Color = rgb(226, 231, 238);
-const DASH_BLUE: Color = rgb(31, 78, 154);
-const DASH_GREEN: Color = rgb(26, 127, 90);
-const DASH_RED: Color = rgb(192, 57, 43);
-
 /// The gallery family's ink: the gallery's navy title.
 const GALLERY_INK: Color = rgb(24, 39, 63);
 
@@ -297,16 +337,6 @@ const NIGHT_PALETTE: [Color; 6] = [
     rgb(96, 208, 232),
     rgb(196, 160, 250),
 ];
-/// One strong blue first, then colours that stay apart from it and from
-/// the green and red the dashboard keeps for rises and falls.
-const DASH_PALETTE: [Color; 6] = [
-    DASH_BLUE,
-    rgb(0, 137, 138),
-    rgb(222, 145, 32),
-    rgb(118, 86, 186),
-    rgb(79, 148, 214),
-    rgb(120, 132, 150),
-];
 const WARM_PALETTE: [Color; 6] = [
     rgb(204, 88, 64),
     rgb(45, 140, 135),
@@ -317,13 +347,13 @@ const WARM_PALETTE: [Color; 6] = [
 ];
 
 /// `family`'s series colours.
-fn palette(family: ThemeFamily) -> Vec<Color> {
+fn palette(family: Look) -> Vec<Color> {
     match family {
-        ThemeFamily::Gallery => GALLERY_PALETTE,
-        ThemeFamily::CoolSlate => COOL_PALETTE,
-        ThemeFamily::Midnight => NIGHT_PALETTE,
-        ThemeFamily::WarmPaper => WARM_PALETTE,
-        ThemeFamily::Dashboard => DASH_PALETTE,
+        Look::Gallery => GALLERY_PALETTE,
+        Look::CoolSlate => COOL_PALETTE,
+        Look::Midnight => NIGHT_PALETTE,
+        Look::WarmPaper => WARM_PALETTE,
+        Look::Dashboard(dash) => return dash.palette.to_vec(),
     }
     .to_vec()
 }
@@ -338,10 +368,10 @@ fn ramp<const N: usize>(stops: [Color; N]) -> ColorMap {
 /// `family`'s colour map. Each ramp runs from the end that sits quietly
 /// on the family's paper to the end that stands out, and the midnight ramp
 /// starts at a blue that still stands off its screen.
-fn colormap(family: ThemeFamily) -> ColorMap {
+fn colormap(family: Look) -> ColorMap {
     match family {
-        ThemeFamily::Gallery => ColorMap::Viridis,
-        ThemeFamily::CoolSlate => ramp([
+        Look::Gallery => ColorMap::Viridis,
+        Look::CoolSlate => ramp([
             rgb(237, 248, 217),
             rgb(199, 233, 180),
             rgb(127, 205, 187),
@@ -350,71 +380,76 @@ fn colormap(family: ThemeFamily) -> ColorMap {
             rgb(34, 94, 168),
             rgb(12, 44, 132),
         ]),
-        ThemeFamily::Midnight => ramp([
+        Look::Midnight => ramp([
             rgb(52, 78, 170),
             rgb(50, 112, 186),
             rgb(38, 168, 180),
             rgb(110, 210, 150),
             rgb(246, 226, 110),
         ]),
-        ThemeFamily::WarmPaper => ramp([
+        Look::WarmPaper => ramp([
             rgb(250, 236, 204),
             rgb(242, 196, 128),
             rgb(220, 132, 76),
             rgb(170, 70, 58),
             rgb(96, 40, 56),
         ]),
-        ThemeFamily::Dashboard => ramp([
-            rgb(236, 242, 250),
-            rgb(192, 213, 238),
-            rgb(128, 170, 220),
-            rgb(66, 121, 190),
-            DASH_BLUE,
-            rgb(16, 40, 90),
-        ]),
+        Look::Dashboard(dash) => {
+            let (blue, panel) = (dash.hue(dashboard::BLUE), dash.panel);
+            ramp([
+                dashboard::mix(blue, panel, 0.88),
+                dashboard::mix(blue, panel, 0.6),
+                dashboard::mix(blue, panel, 0.3),
+                blue,
+                dashboard::mix(blue, dash.ink, 0.45),
+            ])
+        }
     }
 }
 
 /// `family`'s colour map for marks: markers, arrows, rows and surfaces
 /// coloured by value. Unlike a field's map, every stop stands off the
 /// family's paper.
-fn mark_colormap(family: ThemeFamily) -> ColorMap {
+fn mark_colormap(family: Look) -> ColorMap {
     match family {
-        ThemeFamily::CoolSlate => ramp([
+        Look::CoolSlate => ramp([
             rgb(244, 190, 72),
             rgb(238, 110, 92),
             rgb(170, 70, 160),
             rgb(70, 60, 160),
             rgb(24, 32, 96),
         ]),
-        ThemeFamily::WarmPaper => ramp([
+        Look::WarmPaper => ramp([
             rgb(230, 170, 70),
             rgb(214, 110, 64),
             rgb(170, 60, 70),
             rgb(100, 50, 110),
             rgb(45, 40, 90),
         ]),
-        ThemeFamily::Dashboard => ramp([
-            rgb(120, 170, 225),
-            rgb(60, 120, 196),
-            DASH_BLUE,
-            rgb(22, 48, 104),
-            rgb(14, 26, 58),
-        ]),
-        ThemeFamily::Gallery | ThemeFamily::Midnight => colormap(family),
+        Look::Dashboard(dash) => {
+            let blue = dash.hue(dashboard::BLUE);
+            ramp([
+                dashboard::mix(blue, dash.panel, 0.35),
+                blue,
+                dashboard::mix(blue, dash.ink, 0.3),
+                dashboard::mix(blue, dash.ink, 0.55),
+                dashboard::mix(blue, dash.ink, 0.75),
+            ])
+        }
+        Look::Gallery | Look::Midnight => colormap(family),
     }
 }
 
 /// `family`'s chrome for `kind`, the base of the members designed for the
 /// family, with the family's mark map on its colourbar. The scene families
 /// write contour labels in their ink.
-fn family_chrome(family: ThemeFamily, kind: ChartKind) -> Theme {
+fn family_chrome(family: Look, kind: ChartKind) -> Theme {
     let mut theme = match family {
-        ThemeFamily::Gallery => gallery(kind),
-        ThemeFamily::CoolSlate => cool_slate(kind),
-        ThemeFamily::Midnight => midnight(kind),
-        ThemeFamily::WarmPaper => warm_paper(kind),
-        ThemeFamily::Dashboard => dashboard(kind),
+        Look::Gallery => gallery(kind),
+        Look::CoolSlate => cool_slate(kind),
+        Look::Midnight => midnight(kind),
+        Look::WarmPaper => warm_paper(kind),
+        Look::Dashboard(dash) => dashboard(kind, &dash),
     };
     theme.series.fields.colormap = mark_colormap(family);
     theme
@@ -445,28 +480,35 @@ fn warm_paper(kind: ChartKind) -> Theme {
     inked_scene(kind, WARM_BG, WARM_INK, WARM_GRID)
 }
 
-/// The operations dashboard (#527): the scene chrome on a cool grey page
-/// with a white panel under the data and a white legend card, navy titles,
-/// slate tick labels, a hairline grid, compact text in Figgy Dashboard
-/// Sans and contour labels in its ink.
-fn dashboard(kind: ChartKind) -> Theme {
-    let mut theme = inked_scene(kind, DASH_PAGE, DASH_INK, DASH_GRID);
+/// The operations dashboard (#527, #530): the scene chrome on `dash`'s
+/// page with its panel under the data and a legend card in the panel
+/// colour, ink titles, secondary tick labels, a faint grid, compact text in
+/// Figgy Dashboard Sans and contour labels in its ink. Every colour comes
+/// from [`Dash::on`].
+fn dashboard(kind: ChartKind, dash: &Dash) -> Theme {
+    let mut theme = inked_scene(kind, dash.page, dash.ink, dash.grid);
     let chrome = &mut theme.chrome;
-    chrome.plot_background = Some(DASH_PANEL);
-    chrome.label_ink = DASH_MUTED;
-    chrome.frame_ink = rgb(160, 170, 184);
-    chrome.legend_ink = Some(DASH_INK);
+    chrome.plot_background = Some(dash.panel);
+    chrome.label_ink = dash.muted;
+    chrome.frame_ink = dash.frame;
+    chrome.legend_ink = Some(dash.ink);
     chrome.typeface = Some(Typeface::dashboard_sans());
-    chrome.title_size = 28.0;
-    chrome.axis_title_size = 18.0;
-    chrome.tick_label_size = 16.0;
-    chrome.legend_size = 17.0;
-    chrome.legend_fill = DASH_PANEL;
-    chrome.legend_border = rgb(214, 221, 230);
-    chrome.legend_padding = 12.0;
-    chrome.colorbar.label_size = 15.0;
+    chrome.title_size = DASH_TITLE_SIZE;
+    chrome.axis_title_size = 16.0;
+    chrome.tick_label_size = 14.0;
+    chrome.legend_size = 15.0;
+    chrome.legend_fill = dash.panel;
+    chrome.legend_border = dash.border;
+    chrome.legend_padding = 10.0;
+    chrome.colorbar.label_size = 14.0;
+    theme.series.lines.line_width = DASH_LINE_WIDTH;
     theme
 }
+
+/// The dashboard's small title (#530).
+pub(super) const DASH_TITLE_SIZE: f32 = 20.0;
+/// The dashboard's thin series lines, in logical pixels (#530).
+pub(super) const DASH_LINE_WIDTH: f32 = 1.5;
 
 /// A theme whose field covers the plot: no grid over it.
 fn covered(mut theme: Theme) -> Theme {

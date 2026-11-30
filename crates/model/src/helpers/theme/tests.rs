@@ -1995,6 +1995,7 @@ fn every_family_has_a_member_for_every_kind() {
             ThemeFamily::Midnight,
             ThemeFamily::WarmPaper,
             ThemeFamily::Dashboard,
+            ThemeFamily::DashboardDark,
         ] {
             assert!(
                 family.theme(kind).chrome.background.is_some(),
@@ -2230,9 +2231,9 @@ fn an_unknown_name_lists_the_family_names() {
             }
         );
         assert!(
-            error
-                .to_string()
-                .ends_with(": use one of gallery, cool-slate, midnight, warm-paper, dashboard"),
+            error.to_string().ends_with(
+                ": use one of gallery, cool-slate, midnight, warm-paper, dashboard, dashboard-dark"
+            ),
             "{error}"
         );
         assert_eq!((&config, &series), (&declared, &declared_series));
@@ -2409,7 +2410,7 @@ fn theme_errors_say_what_to_do_next() {
         "{wrong}"
     );
     assert!(
-        wrong.contains("gallery, cool-slate, midnight, warm-paper, dashboard"),
+        wrong.contains("gallery, cool-slate, midnight, warm-paper, dashboard, dashboard-dark"),
         "{wrong}"
     );
     // The text names a scope that leaves the refusing chart out: a
@@ -2437,7 +2438,7 @@ fn theme_errors_say_what_to_do_next() {
     );
     assert!(base.contains("apply_custom_theme"), "{base}");
     assert!(
-        base.contains("gallery, cool-slate, midnight, warm-paper, dashboard"),
+        base.contains("gallery, cool-slate, midnight, warm-paper, dashboard, dashboard-dark"),
         "{base}"
     );
     let style = ThemeError::UnsupportedDrawStyle {
@@ -2452,7 +2453,7 @@ fn theme_errors_say_what_to_do_next() {
     .to_string();
     assert_eq!(
         unknown,
-        "no theme family \"neon\": use one of gallery, cool-slate, midnight, warm-paper, dashboard"
+        "no theme family \"neon\": use one of gallery, cool-slate, midnight, warm-paper, dashboard, dashboard-dark"
     );
     // A subplot index error is a type of its own, which a theme error
     // wraps and names as its source.
@@ -3050,10 +3051,10 @@ fn with_palette_selects_a_preset() {
     }
 }
 
-// #527: the dashboard family names Figgy Dashboard Sans per text role:
+// #527: the dashboard families name Figgy Dashboard Sans per text role:
 // SemiBold for the chart's and the panels' titles, Regular for the axis
 // titles, the legend and the tick labels, on the base chart, its overlays
-// and every subplot. Its radial member sets the labels' and the title's
+// and every subplot. Their radial members set the labels' and the title's
 // families too.
 #[test]
 fn the_dashboard_family_sets_its_typeface_by_role() {
@@ -3062,45 +3063,205 @@ fn the_dashboard_family_sets_its_typeface_by_role() {
     assert_eq!(face.heading, "Figgy Dashboard Sans Medium");
     assert_eq!(face.text, "Figgy Dashboard Sans");
     assert_eq!(face.tick_labels, "Figgy Dashboard Sans");
-    for kind in ChartKind::ALL {
-        let member = ThemeFamily::Dashboard.theme(kind);
-        assert_eq!(member.chrome.typeface.as_ref(), Some(&face), "{kind}");
-        // The page is grey, the data sits on a white panel.
-        assert_eq!(member.chrome.plot_background, Some(Color::WHITE), "{kind}");
-    }
-    let (mut config, mut series) = rich_chart();
-    for subplot in &mut config.subplots {
-        subplot.config.chart_title.text = RichText::plain("Panel", Color::BLACK, 20.0, "");
-    }
-    Theme::apply_named("dashboard", &mut config, &mut series, ThemeScope::All).unwrap();
-    let charts = std::iter::once(&config).chain(config.subplots.iter().map(|s| &s.config));
-    for chart in charts {
-        assert_eq!(chart.chart_title.text.font, face.title);
-        for axis in [&chart.bottom_x, &chart.left_y, &chart.top_x, &chart.right_y] {
-            assert_eq!(axis.title_option.text.font, face.text);
-            assert_eq!(axis.label_style.label_font, face.tick_labels);
+    for family in DASHBOARDS {
+        for kind in ChartKind::ALL {
+            let member = family.theme(kind);
+            assert_eq!(
+                member.chrome.typeface.as_ref(),
+                Some(&face),
+                "{family} {kind}"
+            );
         }
-        assert_eq!(chart.legend.content.font, face.text);
-    }
-    let overlay = &config.overlays[0];
-    assert_eq!(overlay.y_axis.label_style.label_font, face.tick_labels);
-    assert_eq!(overlay.y_axis.title_option.text.font, face.text);
-    // The dashboard's rises, falls and totals.
-    let range = ThemeFamily::Dashboard.theme(ChartKind::RangeBars);
-    let range = range.series.range_bars;
-    assert_eq!(range.up, Some(catalog_color(26, 127, 90)));
-    assert_eq!(range.down, Some(catalog_color(192, 57, 43)));
-    assert_eq!(
-        ThemeFamily::Dashboard.theme(ChartKind::Line).series.palette[0],
-        catalog_color(31, 78, 154)
-    );
+        let (mut config, mut series) = rich_chart();
+        for subplot in &mut config.subplots {
+            subplot.config.chart_title.text = RichText::plain("Panel", Color::BLACK, 20.0, "");
+        }
+        Theme::apply_named(family.name(), &mut config, &mut series, ThemeScope::All).unwrap();
+        let charts = std::iter::once(&config).chain(config.subplots.iter().map(|s| &s.config));
+        for chart in charts {
+            assert_eq!(chart.chart_title.text.font, face.title);
+            for axis in [&chart.bottom_x, &chart.left_y, &chart.top_x, &chart.right_y] {
+                assert_eq!(axis.title_option.text.font, face.text);
+                assert_eq!(axis.label_style.label_font, face.tick_labels);
+            }
+            assert_eq!(chart.legend.content.font, face.text);
+        }
+        let overlay = &config.overlays[0];
+        assert_eq!(overlay.y_axis.label_style.label_font, face.tick_labels);
+        assert_eq!(overlay.y_axis.title_option.text.font, face.text);
 
-    let mut chart = crate::defaults::radial_chart().with_title("Title");
-    let radial = ThemeFamily::Dashboard.radial();
-    assert_eq!(radial.typeface.as_ref(), Some(&face));
-    radial.apply(&mut chart);
-    assert_eq!(chart.font_family, face.text);
-    assert_eq!(chart.chart_title.unwrap().text.font, face.title);
+        let mut chart = crate::defaults::radial_chart().with_title("Title");
+        let radial = family.radial();
+        assert_eq!(radial.typeface.as_ref(), Some(&face));
+        radial.apply(&mut chart);
+        assert_eq!(chart.font_family, face.text);
+        assert_eq!(chart.chart_title.unwrap().text.font, face.title);
+    }
+}
+
+/// The two dashboard families (#530).
+const DASHBOARDS: [ThemeFamily; 2] = [ThemeFamily::Dashboard, ThemeFamily::DashboardDark];
+
+/// The custom backgrounds the generator is swept over (#530): black,
+/// white, a mid grey, a navy and a saturated purple.
+const SWEPT_BACKGROUNDS: [(u8, u8, u8); 5] = [
+    (0, 0, 0),
+    (255, 255, 255),
+    (128, 128, 128),
+    (27, 42, 74),
+    (123, 31, 162),
+];
+
+/// The smallest OKLab distance between any two palette colours of a
+/// dashboard look: about four times a just-noticeable difference.
+const MIN_PALETTE_DISTANCE: f32 = 0.08;
+
+/// The WCAG contrast ratio of two opaque colours, as the catalog reads it.
+fn ratio(a: Color, b: Color) -> f32 {
+    catalog::contrast(a, b)
+}
+
+/// Every dashboard look the generator tests read: the two presets and the
+/// swept custom backgrounds, each with its derived colours.
+fn dashboard_looks() -> Vec<(String, catalog::Dash)> {
+    let mut looks = vec![
+        (
+            "dashboard".to_owned(),
+            catalog::Dash::on(catalog::DASH_LIGHT_PAGE),
+        ),
+        (
+            "dashboard-dark".to_owned(),
+            catalog::Dash::on(catalog::DASH_DARK_PAGE),
+        ),
+    ];
+    looks.extend(SWEPT_BACKGROUNDS.map(|(r, g, b)| {
+        (
+            format!("#{r:02X}{g:02X}{b:02X}"),
+            catalog::Dash::on(catalog_color(r, g, b)),
+        )
+    }));
+    looks
+}
+
+// #530: on both presets and a sweep of backgrounds, the ink reaches 4.5:1
+// against the page and the panel, the secondary text (tick labels) at
+// least 3:1 (it is held to 4.5:1, as every family's label ink is), and
+// every palette colour 3:1 against the panel.
+#[test]
+fn the_dashboard_generator_meets_its_contrast_floors() {
+    for (name, dash) in dashboard_looks() {
+        for (role, ink, floor) in [
+            ("ink", dash.ink, catalog::MIN_TEXT_CONTRAST),
+            ("muted", dash.muted, catalog::MIN_SECONDARY_CONTRAST),
+            ("muted", dash.muted, catalog::MIN_TEXT_CONTRAST),
+        ] {
+            for (on, fill) in [("page", dash.page), ("panel", dash.panel)] {
+                let ratio = ratio(ink, fill);
+                assert!(ratio >= floor, "{name}: {role} on the {on} at {ratio:.2}");
+            }
+        }
+        for (place, &color) in dash.palette.iter().enumerate() {
+            let ratio = ratio(color, dash.panel);
+            assert!(
+                ratio >= catalog::MIN_SERIES_CONTRAST,
+                "{name}: palette[{place}] {color:?} at {ratio:.2}"
+            );
+            assert_eq!(color.a, 1.0, "{name}: palette[{place}]");
+        }
+        // The panel: white on a light page, a step lighter than a dark one.
+        if dash.dark {
+            assert!(
+                catalog::oklab(dash.panel)[0] > catalog::oklab(dash.page)[0],
+                "{name}: a dark page's panel is lighter"
+            );
+        } else {
+            assert_eq!(dash.panel, Color::WHITE, "{name}");
+        }
+        // The grid is faint: nearer the panel than the ink.
+        assert!(
+            catalog::distance(dash.grid, dash.panel) < catalog::distance(dash.grid, dash.ink),
+            "{name}: the grid"
+        );
+    }
+}
+
+// #530: the palette's colours stay pairwise distinct on every look.
+#[test]
+fn the_dashboard_palette_stays_distinct() {
+    for (name, dash) in dashboard_looks() {
+        for (i, &a) in dash.palette.iter().enumerate() {
+            for (j, &b) in dash.palette.iter().enumerate().skip(i + 1) {
+                let distance = catalog::distance(a, b);
+                assert!(
+                    distance >= MIN_PALETTE_DISTANCE,
+                    "{name}: palette[{i}] and palette[{j}] at {distance:.3}"
+                );
+            }
+        }
+    }
+}
+
+// #530: both presets are the generator on their pages, and a custom
+// background reaches every member through the same builders: its chrome
+// paints the page and the panel, its palette and rise and fall colours are
+// the generator's, its lines are thin and its title small.
+#[test]
+fn the_dashboard_presets_are_the_generator_on_their_pages() {
+    let light = catalog::Dash::on(catalog::DASH_LIGHT_PAGE);
+    let dark = catalog::Dash::on(catalog::DASH_DARK_PAGE);
+    assert!(!light.dark && dark.dark);
+    // The new family's name round trips.
+    assert_eq!(
+        ThemeFamily::parse("dashboard-dark"),
+        Ok(ThemeFamily::DashboardDark)
+    );
+    assert_eq!(ThemeFamily::DashboardDark.to_string(), "dashboard-dark");
+    assert_eq!(light.page, catalog_color(244, 245, 245));
+    assert_eq!(dark.page, catalog_color(17, 18, 23));
+    for (family, page) in [
+        (ThemeFamily::Dashboard, catalog::DASH_LIGHT_PAGE),
+        (ThemeFamily::DashboardDark, catalog::DASH_DARK_PAGE),
+    ] {
+        for kind in ChartKind::ALL {
+            assert_eq!(
+                Theme::dashboard_on(page, kind),
+                family.theme(kind),
+                "{family} {kind}"
+            );
+        }
+        assert_eq!(RadialTheme::dashboard_on(page), family.radial(), "{family}");
+    }
+    for (name, dash) in dashboard_looks() {
+        let line = Theme::dashboard_on(dash.page, ChartKind::Line);
+        assert_eq!(line.chrome.background, Some(dash.page), "{name}");
+        assert_eq!(line.chrome.plot_background, Some(dash.panel), "{name}");
+        assert_eq!(line.chrome.ink, dash.ink, "{name}");
+        assert_eq!(line.chrome.label_ink, dash.muted, "{name}");
+        assert_eq!(line.chrome.grid.major_y.color, dash.grid, "{name}");
+        assert_eq!(line.series.palette, dash.palette.to_vec(), "{name}");
+        assert_eq!(line.series.lines.line_width, 1.5, "{name}");
+        assert!(
+            line.chrome.title_size
+                < ThemeFamily::CoolSlate
+                    .theme(ChartKind::Line)
+                    .chrome
+                    .title_size
+        );
+        let range = Theme::dashboard_on(dash.page, ChartKind::RangeBars);
+        assert_eq!(
+            range.series.range_bars.up,
+            Some(dash.hue(catalog::GREEN)),
+            "{name}"
+        );
+        assert_eq!(
+            range.series.range_bars.down,
+            Some(dash.hue(catalog::RED)),
+            "{name}"
+        );
+        let radial = RadialTheme::dashboard_on(dash.page);
+        assert_eq!(radial.background, dash.page, "{name}");
+        assert_eq!(radial.label_color, dash.ink, "{name}");
+    }
 }
 
 /// An 8-bit colour as the catalog writes it.
@@ -3192,4 +3353,48 @@ fn a_typeface_is_optional_on_the_wire() {
     json["chrome"].as_object_mut().unwrap().remove("typeface");
     let older: Theme = serde_json::from_value(json).unwrap();
     assert_eq!(older.chrome.typeface, None);
+}
+
+/// FNV-1a over `text`: a digest that pins a value's debug form.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+// #530: the dashboard generator leaves the earlier families as they were.
+// The digests pin the debug form of each family's members for every kind
+// and of its radial member, taken before the change. A deliberate change
+// to those families, or a new theme field, pins them again.
+#[test]
+fn the_earlier_families_keep_their_members() {
+    for (family, members, radial) in [
+        (
+            ThemeFamily::Gallery,
+            0x8faf_b796_8bea_5bf9_u64,
+            0x333d_2e10_0c1a_c7d9_u64,
+        ),
+        (
+            ThemeFamily::CoolSlate,
+            0xc367_a45d_97ec_7e06,
+            0x5450_5a5d_c8a1_eb78,
+        ),
+        (
+            ThemeFamily::Midnight,
+            0x07b6_beed_9bc3_ef0b,
+            0xcf61_070c_b16a_c6a3,
+        ),
+        (
+            ThemeFamily::WarmPaper,
+            0xa3b8_1a64_043d_03e7,
+            0x1dde_71f8_3371_51bc,
+        ),
+    ] {
+        let themes: Vec<Theme> = ChartKind::ALL
+            .into_iter()
+            .map(|kind| family.theme(kind))
+            .collect();
+        assert_eq!(fnv1a(&format!("{themes:?}")), members, "{family}");
+        assert_eq!(fnv1a(&format!("{:?}", family.radial())), radial, "{family}");
+    }
 }
