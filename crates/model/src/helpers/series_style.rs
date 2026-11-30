@@ -70,11 +70,11 @@ impl SeriesConfig {
 
     // Lines.
 
-    /// The colour of an x-y line's fill, set with [`Self::fill_to`] or
-    /// [`Self::fill_between`]; without it the fill is the line colour at a
-    /// quarter opacity.
+    /// The colour of an x-y or monotonic line's fill, set with
+    /// [`Self::fill_to`] or [`Self::fill_between`]; without it the fill is
+    /// the line colour at a quarter opacity.
     pub fn fill_color(mut self, color: Color) -> Self {
-        if let Some(line) = self.xy_line() {
+        if let Some(line) = self.baseline_fill_line() {
             line.fill_color = Some(color);
         }
         self
@@ -359,6 +359,18 @@ impl SeriesConfig {
             edit(style);
         }
         self
+    }
+
+    /// The line a fill to a baseline is drawn under: an x-y line, or a
+    /// monotonic line (#532).
+    pub(super) fn baseline_fill_line(&mut self) -> Option<&mut DataLineStyleConfig> {
+        match &mut self.render_type {
+            DataRenderType::MonotonicLine(series) => Some(&mut series.line),
+            DataRenderType::Xy(XySeries {
+                line: Some(line), ..
+            }) => Some(line),
+            _ => None,
+        }
     }
 
     fn xy_line(&mut self) -> Option<&mut DataLineStyleConfig> {

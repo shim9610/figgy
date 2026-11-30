@@ -528,11 +528,12 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(diagram.style.width),
         ),
-        // A monotonic channel reads as its line (#271).
+        // A monotonic channel reads as its line (#271), with the band of
+        // its fill to a baseline under it (#532).
         DataRenderType::MonotonicLine(series) => line_symbol(
             series.line.line_color,
             series.line.line_style,
-            None,
+            line_fill_band(&series.line),
             Some(series.line.line_width),
         ),
         // An arrow: a rule for the shaft and the right-pointing head glyph,
@@ -1226,6 +1227,22 @@ mod tests {
         assert_eq!(segs[0].text, '—');
         assert_eq!(segs[0].color, Some(red));
         assert_eq!(segs[0].font_size, None); // size stays live via the document
+    }
+
+    // A monotonic line filled to a baseline carries the band of its fill as
+    // an x-y line does (#532); unfilled, it carries none.
+    #[cfg(feature = "helpers")]
+    #[test]
+    fn a_filled_monotonic_line_carries_the_fill_band() {
+        let red = Color::new(1.0, 0.0, 0.0, 1.0);
+        let blue = Color::new(0.0, 0.0, 1.0, 0.5);
+        let plain = SeriesConfig::monotonic_line("m", "g", 0).color(red);
+        assert_eq!(series_symbol_segments(&plain, None)[0].rule_band, None);
+        let filled = plain.clone().fill_to(0.0).fill_color(blue);
+        let segs = series_symbol_segments(&filled, None);
+        assert!(segs[0].rule);
+        assert_eq!(segs[0].color, Some(red));
+        assert_eq!(segs[0].rule_band, Some(blue));
     }
 
     // A filled line carries its fill colour as a band under the rule, and a

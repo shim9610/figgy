@@ -3184,3 +3184,645 @@ fn a_slid_out_selection_draws_nothing_and_steps_back_in() {
     // edge, where its ring is clipped; the image still draws.
     export(&mut r, id, 1.0).expect("stepped");
 }
+
+// ---------------------------------------------------------------------------
+// #532: a fill to a baseline under the envelope
+// ---------------------------------------------------------------------------
+
+/// The fill colour of the filled tests: half-transparent orange, so a pixel
+/// the fill paints differs from one the line paints.
+const ORANGE: Color = Color {
+    r: 0.95,
+    g: 0.55,
+    b: 0.1,
+    a: 0.5,
+};
+
+/// [`named_monotonic`] filled to `baseline` in [`ORANGE`].
+fn filled_monotonic(id: &str, width: f32, baseline: f64) -> SeriesConfig {
+    named_monotonic(id, width)
+        .fill_to(baseline)
+        .fill_color(ORANGE)
+}
+
+/// [`full_series`] filled to `baseline` in [`ORANGE`]: the full-resolution
+/// fill, an ordinary line over every sample.
+fn filled_full(width: f32, baseline: f64) -> SeriesConfig {
+    full_series(width).fill_to(baseline).fill_color(ORANGE)
+}
+
+/// [`pair`] with both series filled to `baseline`, after `style` (a theme)
+/// has written both documents.
+fn filled_pair(
+    config: renderer::Config,
+    values: &[f64],
+    interval: f64,
+    baseline: f64,
+    style: impl Fn(&mut renderer::Config, &mut [SeriesConfig]),
+) -> Pair {
+    let mut r = renderer();
+    upload_full(&mut r, values, 0.0, interval);
+    let (mut full_config, mut full) = (config.clone(), [filled_full(1.0, baseline)]);
+    style(&mut full_config, &mut full);
+    let (mut monotonic_config, mut monotonic) = (config, [filled_monotonic("m", 1.0, baseline)]);
+    style(&mut monotonic_config, &mut monotonic);
+    let full = r
+        .register_chart(full_config, full.to_vec())
+        .expect("full chart");
+    let monotonic = r
+        .register_monotonic_chart(monotonic_config, monotonic.to_vec())
+        .expect("monotonic chart");
+    set(&mut r, monotonic, values, 0.0, interval);
+    Pair { r, monotonic, full }
+}
+
+/// The M2 numbers of one comparison: pixels painted in one image with
+/// nothing painted within 1 px in the other (the tolerance, must be 0),
+/// the same at 0 px, the pixels that differ at all, and the mean and
+/// largest channel difference over the pixels both paint.
+struct FillDiff {
+    misses_1px: usize,
+    misses_0px: usize,
+    differing: usize,
+    mean: f64,
+    max: u8,
+}
+
+fn fill_diff(a: &RasterImage, b: &RasterImage) -> FillDiff {
+    let (mut sum, mut max, mut count) = (0u64, 0u8, 0u64);
+    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
+        if pa[3] > 0 && pb[3] > 0 {
+            for (ca, cb) in pa.iter().zip(pb) {
+                let d = ca.abs_diff(*cb);
+                sum += u64::from(d);
+                max = max.max(d);
+            }
+            count += 4;
+        }
+    }
+    FillDiff {
+        misses_1px: misses(a, b, 1),
+        misses_0px: misses(a, b, 0),
+        differing: differing(a, b),
+        mean: sum as f64 / count.max(1) as f64,
+        max,
+    }
+}
+
+/// The M2 check of a fill: the line's tolerance (every pixel either image
+/// paints lies within one pixel of a pixel the other paints), with the
+/// numbers printed for the record.
+fn assert_fill_within_one_pixel(full: &RasterImage, monotonic: &RasterImage, what: &str) {
+    let diff = fill_diff(full, monotonic);
+    eprintln!(
+        "M2 fill {what}: misses(1px)={} misses(0px)={} differing={} of {} mean|d|={:.3} max|d|={}",
+        diff.misses_1px,
+        diff.misses_0px,
+        diff.differing,
+        full.width * full.height,
+        diff.mean,
+        diff.max
+    );
+    assert_within_one_pixel(full, monotonic, what);
+}
+
+/// The plot pixels the fill paints in the fill colour's hue (more red than
+/// blue): the fill is drawn, not only the line.
+fn fill_pixels(img: &RasterImage) -> usize {
+    img.rgba
+        .chunks_exact(4)
+        .filter(|p| p[3] > 0 && p[0] > p[2].saturating_add(40))
+        .count()
+}
+
+/// A dense view filled to a baseline below, inside and above the data's
+/// range: the envelope fill paints the full-resolution fill's pixels within
+/// one pixel (the line's M2 tolerance), at 1x and 2x.
+#[test]
+fn a_filled_dense_view_paints_within_one_pixel_of_the_full_fill() {
+    let values = signal_values(0..200_000);
+    let config = bare_config(600, 300, (0.0, 199_999.0), (-1.6, 1.6));
+    // Below the data (and off the plot), inside it, above it (on the plot).
+    for baseline in [-3.0, 0.2, 1.45] {
+        let mut p = filled_pair(config.clone(), &values, 1.0, baseline, |_, _| {});
+        for scale in [1.0, 2.0] {
+            let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
+            assert!(fill_pixels(&monotonic) > 1_000, "the fill is drawn");
+            assert_fill_within_one_pixel(
+                &full,
+                &monotonic,
+                &format!("dense, baseline {baseline}, at {scale}x"),
+            );
+        }
+    }
+}
+
+/// A sparse view keeps every sample, and the mixed view of 4.5 samples per
+/// column turns columns dense and sparse in turn: both fills stay within
+/// one pixel of the full fill, and the sparse one is byte-identical.
+#[test]
+fn filled_sparse_and_mixed_views_match_the_full_fill() {
+    let values = signal_values(0..1_500);
+    let config = bare_config(600, 300, (0.0, 1_499.0), (-1.6, 1.6));
+    let mut p = filled_pair(config, &values, 1.0, 0.0, |_, _| {});
+    for scale in [1.0, 2.0] {
+        let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
+        assert_fill_within_one_pixel(&full, &monotonic, &format!("sparse at {scale}x"));
+        assert_identical(&full, &monotonic, &format!("sparse fill at {scale}x"));
+    }
+    let config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
+    let data_width = config.data_area().expect("area").0.width as usize;
+    let n = data_width * 9 / 2;
+    let interval = 1.0 / (n - 1) as f64;
+    let values = signal_values(0..n);
+    let mut p = filled_pair(config, &values, interval, -0.5, |_, _| {});
+    for scale in [1.0, 2.0] {
+        let (full, monotonic) = p.images(scale, &values, 0.0, interval);
+        assert_fill_within_one_pixel(&full, &monotonic, &format!("mixed at {scale}x"));
+    }
+}
+
+/// A NaN gap one sample wide is drawn joined, fill included; a gap several
+/// columns wide breaks the line and its fill in both draws. Within one
+/// pixel of the full fill at 1x and 2x.
+#[test]
+fn a_filled_view_with_nan_gaps_matches_the_full_fill() {
+    let n = 100_000;
+    let mut values = signal_values(0..n);
+    values[30_017] = f64::NAN;
+    for value in &mut values[60_000..62_000] {
+        *value = f64::NAN;
+    }
+    let config = bare_config(600, 300, (0.0, (n - 1) as f64), (-1.6, 1.6));
+    let mut p = filled_pair(config.clone(), &values, 1.0, -1.2, |_, _| {});
+    for scale in [1.0, 2.0] {
+        let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
+        assert_fill_within_one_pixel(&full, &monotonic, &format!("gaps at {scale}x"));
+    }
+    let area = config.data_area().expect("area").0;
+    let column_of = |i: usize| area.x + (i as f64 / (n - 1) as f64 * f64::from(area.width)) as u32;
+    let monotonic = export(&mut p.r, p.monotonic, 1.0).expect("export");
+    let full = export(&mut p.r, p.full, 1.0).expect("export");
+    let inked = |img: &RasterImage, x: u32| {
+        (area.y + 2..area.y + area.height - 2).any(|y| painted(img, x, y))
+    };
+    assert!(
+        inked(&monotonic, column_of(30_017)),
+        "a sub-pixel gap is filled"
+    );
+    for img in [&monotonic, &full] {
+        assert!(
+            !inked(img, column_of(61_000)),
+            "a gap several columns wide breaks the fill"
+        );
+    }
+}
+
+/// The fill follows appends and slides as the line does: an envelope built
+/// by appends draws its fill as a full call does, byte for byte; slid by
+/// whole columns or parts of one, it stays within one pixel of the full
+/// fill of the moved window, at 1x and at 2x (the 2x export reduces again
+/// from the source).
+#[test]
+fn a_filled_view_follows_appends_and_slides() {
+    let config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
+    let width = config.data_area().expect("area").0.width as usize;
+    let window = width * 37;
+    let n = window + 40_000;
+    let values = signal_values(0..n);
+    let mut config = config;
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = window as f64;
+    let mut p = filled_pair(config.clone(), &values[..window / 2], 1.0, 0.3, |_, _| {});
+    // Appends without sliding fill the window up to its right edge.
+    let piece = [&values[window / 2..window]];
+    p.r.monotonic_chart(p.monotonic)
+        .expect("monotonic chart")
+        .append_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &piece),
+            MonotonicAppend { sliding: false },
+        )
+        .expect("append");
+    let fresh =
+        p.r.register_monotonic_chart(config, vec![filled_monotonic("fresh", 1.0, 0.3)])
+            .expect("fresh");
+    set(&mut p.r, fresh, &values[..window], 0.0, 1.0);
+    assert_identical(
+        &export(&mut p.r, p.monotonic, 1.0).expect("appended"),
+        &export(&mut p.r, fresh, 1.0).expect("full call"),
+        "an appended fill against a full call",
+    );
+    p.r.monotonic_chart(fresh)
+        .expect("fresh")
+        .remove()
+        .expect("remove fresh");
+    let mut at = window;
+    // One whole column, then parts of columns.
+    for k in [37, 1, 13, 1_000, 25_000] {
+        let piece = [&values[at..at + k]];
+        p.r.monotonic_chart(p.monotonic)
+            .expect("monotonic chart")
+            .append_monotonic(
+                "g",
+                &MonotonicSlices::new(0.0, 1.0, &piece),
+                MonotonicAppend { sliding: true },
+            )
+            .expect("slide");
+        at += k;
+        let moved = (at - window) as f64;
+        let mut config = p.r.chart(p.full).expect("config").config().clone();
+        config.bottom_x.min = moved;
+        config.bottom_x.max = moved + window as f64;
+        p.r.chart_mut(p.full)
+            .expect("full range")
+            .set_config(config)
+            .expect("full range");
+        upload_full(&mut p.r, &values[..at], 0.0, 1.0);
+        let full = export(&mut p.r, p.full, 1.0).expect("full");
+        let slid = export(&mut p.r, p.monotonic, 1.0).expect("slid");
+        assert_fill_within_one_pixel(&full, &slid, &format!("slid by {k} samples at 1x"));
+        // At 2x the export reduces the slid window again from the source.
+        let (full, slid) = p.images(2.0, &values[..at], 0.0, 1.0);
+        assert_fill_within_one_pixel(&full, &slid, &format!("slid by {k} samples at 2x"));
+    }
+}
+
+/// A fill follows `resize` and `fit_layout` as the line does: the image
+/// is what a fresh renderer draws at the new layout.
+#[test]
+fn a_filled_view_follows_resize_and_fit_layout() {
+    let values = signal_values(0..100_000);
+    let mut r = renderer();
+    let mut config = bare_config(600, 300, (0.0, 99_999.0), (-1.6, 1.6));
+    config.left_y.out_margin = 2.0;
+    let series = [filled_monotonic("m", 1.0, 0.0)];
+    let id = r
+        .register_monotonic_chart(config.clone(), series.to_vec())
+        .expect("chart");
+    set(&mut r, id, &values, 0.0, 1.0);
+    let narrower = Rect {
+        width: 500,
+        ..config.chart_area.0
+    };
+    lent(&values, |groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .resize(narrower, None, None, groups)
+    })
+    .expect("resize");
+    let resized = r.monotonic_chart_ref(id).expect("config").config().clone();
+    assert_identical(
+        &export(&mut r, id, 1.0).expect("resized"),
+        &fresh_image(&resized, &series, &values),
+        "a resized fill",
+    );
+    lent(&values, |groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .fit_layout(groups)
+    })
+    .expect("fit");
+    let fitted = r.monotonic_chart_ref(id).expect("config").config().clone();
+    assert_ne!(fitted, resized, "the fit moves the plot");
+    assert_identical(
+        &export(&mut r, id, 1.0).expect("fitted"),
+        &fresh_image(&fitted, &series, &values),
+        "a fitted fill",
+    );
+}
+
+/// The pixels counted by [`misses`] at 1 px, as `(x, y, painted in a)`.
+fn miss_set(a: &RasterImage, b: &RasterImage) -> Vec<(u32, u32, bool)> {
+    let near = |img: &RasterImage, x: u32, y: u32| {
+        (x.saturating_sub(1)..=(x + 1).min(img.width - 1)).any(|xx| {
+            (y.saturating_sub(1)..=(y + 1).min(img.height - 1)).any(|yy| painted(img, xx, yy))
+        })
+    };
+    let mut set = Vec::new();
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if painted(a, x, y) && !near(b, x, y) {
+                set.push((x, y, true));
+            }
+            if painted(b, x, y) && !near(a, x, y) {
+                set.push((x, y, false));
+            }
+        }
+    }
+    set
+}
+
+/// A dashboard-themed chart: the `dashboard` family's fill opacity and
+/// palette reach the monotonic fill as they reach a line's. The envelope
+/// fill stays within one pixel of the full fill at 1x and 2x, apart from
+/// what the same themed lines without a fill already differ by: the fill
+/// adds no pixel beyond the tolerance. (Unfilled, the themed 3 px lines
+/// differ at 2x by one faint fringe pixel near the plot's right edge, a
+/// line matter this test pins and does not widen.)
+#[test]
+fn a_dashboard_themed_fill_matches_the_full_fill() {
+    use renderer::theme::{Theme, ThemeScope};
+    // A slow swing with noise, about 370 samples per column: the themed
+    // 3 px line leaves the fill in view.
+    let values: Vec<f64> = (0..200_000usize)
+        .map(|i| (i as f64 * 3e-5).sin() + 0.1 * ((i * 2654435761) % 1000) as f64 / 1000.0)
+        .collect();
+    let config = bare_config(600, 300, (0.0, 199_999.0), (-1.6, 1.6));
+    let theme = |config: &mut renderer::Config, series: &mut [SeriesConfig]| {
+        Theme::apply_named("dashboard", config, series, ThemeScope::All).expect("dashboard theme");
+        // The theme fills the plot; the comparison reads painted pixels.
+        config.background = None;
+        config.plot_background = None;
+    };
+    let mut p = filled_pair(config.clone(), &values, 1.0, -0.4, theme);
+    let monotonic = p.r.monotonic_chart_ref(p.monotonic).expect("series");
+    let line = monotonic.series()[0]
+        .monotonic()
+        .expect("monotonic")
+        .line
+        .clone();
+    let full = p.r.chart(p.full).expect("series").series()[0].clone();
+    let renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries {
+        line: Some(full_line),
+        ..
+    }) = &full.render_type
+    else {
+        panic!("the full draw is an x-y line");
+    };
+    assert_eq!(
+        &line, full_line,
+        "the theme styles both lines and fills alike"
+    );
+    assert!(line.fill_color.is_some(), "the theme sets the fill colour");
+    // The same themed lines without a fill.
+    let mut plain = filled_pair(config, &values, 1.0, -0.4, |config, series| {
+        theme(config, series);
+        for item in series.iter_mut() {
+            use renderer::data_config::{DataRenderType, XySeries};
+            match &mut item.render_type {
+                DataRenderType::MonotonicLine(monotonic) => monotonic.line.fill = None,
+                DataRenderType::Xy(XySeries {
+                    line: Some(line), ..
+                }) => line.fill = None,
+                _ => {}
+            }
+        }
+    });
+    for scale in [1.0, 2.0] {
+        let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
+        let (plain_full, plain_monotonic) = plain.images(scale, &values, 0.0, 1.0);
+        let filled_only = (0..monotonic.height)
+            .flat_map(|y| (0..monotonic.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| painted(&monotonic, x, y) && !painted(&plain_monotonic, x, y))
+            .count();
+        assert!(filled_only > 1_000, "the fill is drawn: {filled_only}");
+        let what = format!("dashboard at {scale}x");
+        let diff = fill_diff(&full, &monotonic);
+        eprintln!(
+            "M2 fill {what}: misses(1px)={} misses(0px)={} differing={} of {} mean|d|={:.3} max|d|={}",
+            diff.misses_1px,
+            diff.misses_0px,
+            diff.differing,
+            full.width * full.height,
+            diff.mean,
+            diff.max
+        );
+        let line_misses = miss_set(&plain_full, &plain_monotonic);
+        assert!(
+            line_misses.len() <= 1,
+            "{what}: unfilled lines {line_misses:?}"
+        );
+        let fill_misses = miss_set(&full, &monotonic);
+        assert!(
+            fill_misses.iter().all(|miss| line_misses.contains(miss)),
+            "{what}: the fill adds pixels further apart than 1 px: {fill_misses:?} beyond {line_misses:?}"
+        );
+    }
+}
+
+/// Picks on a filled monotonic series: the fill is drawn ink, so a pointer
+/// inside it hits the series, as a filled line's fill does, and the pick
+/// reports the logical index of a kept point; outside the fill nothing is
+/// picked. The picked highlight and `step_selection` keep working.
+#[test]
+fn a_filled_series_picks_and_highlights_its_kept_points() {
+    let values = signal_values(0..100_000);
+    let config = bare_config(600, 300, (0.0, 99_999.0), (-1.6, 1.6));
+    let p = filled_pair(config.clone(), &values, 1.0, -1.5, |_, _| {});
+    let (mut r, id, full) = (p.r, p.monotonic, p.full);
+    // Inside the fill, well below the line and above the baseline.
+    let i = 50_000;
+    let inside = pixel_of(&config, i as f64, -1.45);
+    assert!(values[i] > -1.0, "the line is far above the point");
+    let index = picked_index(&pick(&mut r, id, inside)).expect("the fill is picked");
+    assert!(
+        matches!(
+            pick_full(&mut r, full, inside),
+            Some(renderer::PickedData::Point { .. })
+        ),
+        "a filled line's fill picks the same way"
+    );
+    assert!(
+        r.monotonic_chart_ref(id)
+            .expect("kept")
+            .kept_point("m", index)
+            .expect("kept")
+            .is_some(),
+        "the pick reports a kept point"
+    );
+    // Above the line, outside the fill.
+    let above = pixel_of(&config, i as f64, 1.58);
+    assert_eq!(pick(&mut r, id, above), None, "outside the fill");
+    assert_eq!(
+        pick_full(&mut r, full, above),
+        None,
+        "outside the full fill"
+    );
+    // The highlight rings the picked kept point; a step moves it.
+    let plain = export(&mut r, id, 1.0).expect("plain");
+    select(&mut r, id, Some(index));
+    let ringed = export(&mut r, id, 1.0).expect("ringed");
+    assert!(differing(&plain, &ringed) > 0, "the highlight is drawn");
+    let stepped = r
+        .monotonic_chart(id)
+        .expect("chart")
+        .step_selection(1, 0)
+        .expect("step");
+    assert!(stepped, "the selection steps to the next kept point");
+}
+
+/// A filled monotonic document round-trips through JSON byte for byte,
+/// and draws the same image, at 1x and 2x, once its source is lent.
+#[cfg(feature = "serde")]
+#[test]
+fn a_filled_document_round_trip_draws_the_same_image() {
+    let values = signal_values(0..20_000);
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 19_999.0), (-1.6, 1.6));
+    let id = r
+        .register_monotonic_chart(config, vec![filled_monotonic("m", 1.0, 0.25)])
+        .expect("chart");
+    set(&mut r, id, &values, 0.0, 1.0);
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let series = r.monotonic_chart_ref(id).expect("series").series().to_vec();
+    let series_json = serde_json::to_string(&series).expect("series json");
+    assert!(series_json.contains("\"ToBaseline\":0.25"), "{series_json}");
+    let config_json = serde_json::to_string(&config).expect("config json");
+    let config_back: renderer::Config = serde_json::from_str(&config_json).expect("config");
+    let series_back: Vec<SeriesConfig> = serde_json::from_str(&series_json).expect("series");
+    assert_eq!(series_back, series);
+    assert_eq!(
+        serde_json::to_string(&series_back).expect("json"),
+        series_json
+    );
+    let mut back = renderer();
+    let back_id = back
+        .register_monotonic_chart(config_back, series_back)
+        .expect("chart");
+    set(&mut back, back_id, &values, 0.0, 1.0);
+    for scale in [1.0, 2.0] {
+        let lend = |r: &mut Renderer, id| {
+            let channels = [values.as_slice()];
+            let source = MonotonicSlices::new(0.0, 1.0, &channels);
+            export_with(r, id, scale, &[MonotonicGroupRef::new("g", &source)])
+        };
+        assert_identical(
+            &lend(&mut back, back_id),
+            &lend(&mut r, id),
+            &format!("round trip at {scale}x"),
+        );
+    }
+}
+
+/// A fill to another series is refused on a monotonic series, by the
+/// monotonic chart and by `set_series`, and changes nothing.
+#[test]
+fn a_fill_to_another_series_is_refused() {
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 99.0), (-1.6, 1.6));
+    // `fill_between` is an x-y helper; the fill is written directly.
+    let mut series = named_monotonic("m", 1.0);
+    if let renderer::data_config::DataRenderType::MonotonicLine(m) = &mut series.render_type {
+        m.line.fill = Some(renderer::LineFill::ToSeries("other".into()));
+    }
+    let refused = r.register_monotonic_chart(config.clone(), vec![series.clone()]);
+    assert!(
+        matches!(
+            &refused,
+            Err(FiggyError::InvalidSeriesConfig {
+                kind: renderer::RuleKind::MonotonicFill,
+                ..
+            }) | Err(FiggyError::InvalidConfig {
+                kind: renderer::RuleKind::MonotonicFill,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    let id = r
+        .register_monotonic_chart(config, vec![filled_monotonic("m", 1.0, 0.0)])
+        .expect("a fill to a baseline is accepted");
+    let before = r.monotonic_chart_ref(id).expect("series").series().to_vec();
+    let refused = r
+        .monotonic_chart(id)
+        .expect("chart")
+        .set_series(vec![series]);
+    assert!(refused.is_err(), "set_series refuses a fill to a series");
+    assert_eq!(
+        r.monotonic_chart_ref(id).expect("series").series(),
+        before.as_slice()
+    );
+}
+
+/// A filled series on an overlay with its own y axis, and on a subplot with
+/// its own x range and width: each envelope fill paints within one pixel of
+/// the full fill of the same layer, at 1x and 2x.
+#[test]
+fn filled_overlays_and_subplots_match_the_full_fill() {
+    let values = signal_values(0..100_000);
+    let mut r = renderer();
+    upload_full(&mut r, &values, 0.0, 1.0);
+    let overlaid = |mut config: renderer::Config, series: &str| {
+        let mut overlay = renderer::OverlayLayer::default();
+        overlay.y_axis.min = -3.0;
+        overlay.y_axis.max = 2.0;
+        overlay.series = vec![series.into()];
+        config.overlays.push(overlay);
+        config
+    };
+    let subplotted = |series: &str| {
+        let mut parent = bare_config(600, 300, (0.0, 1.0), (0.0, 1.0));
+        let mut sub = bare_config(400, 200, (10_000.0, 90_000.0), (-1.6, 1.6));
+        sub.chart_area.0.y = 300;
+        parent.subplots = vec![renderer::Subplot {
+            config: sub,
+            series: vec![series.into()],
+            link_x: None,
+            link_y: None,
+            marker: None,
+            text_scale: Default::default(),
+            anchor: None,
+        }];
+        parent
+    };
+    let config = bare_config(600, 300, (0.0, 99_999.0), (-1.6, 1.6));
+    let layouts: [(&str, Box<dyn Fn(&str) -> renderer::Config>); 2] = [
+        (
+            "overlay",
+            Box::new(|series| overlaid(config.clone(), series)),
+        ),
+        ("subplot", Box::new(subplotted)),
+    ];
+    for (what, layout) in &layouts {
+        let full = r
+            .register_chart(layout("full"), vec![filled_full(1.0, -1.0)])
+            .expect("full");
+        let id = format!("m_{what}");
+        let monotonic = r
+            .register_monotonic_chart(layout(&id), vec![filled_monotonic(&id, 1.0, -1.0)])
+            .expect("monotonic");
+        let range = if *what == "subplot" {
+            MonotonicRange::X {
+                min: 10_000.0,
+                max: 90_000.0,
+            }
+        } else {
+            MonotonicRange::X {
+                min: 0.0,
+                max: 99_999.0,
+            }
+        };
+        set_range(&mut r, monotonic, &values, 0.0, 1.0, range).expect("full call");
+        for scale in [1.0, 2.0] {
+            let full_image = r
+                .export_rgba(
+                    ExportSource::Registered(full),
+                    ExportOptions::document(scale),
+                )
+                .block_on()
+                .expect("full");
+            let monotonic_image = lent(&values, |groups| {
+                r.export_rgba(
+                    ExportSource::Monotonic {
+                        chart: monotonic,
+                        monotonic: groups,
+                    },
+                    ExportOptions::document(scale),
+                )
+                .block_on()
+            })
+            .expect("monotonic");
+            assert_fill_within_one_pixel(
+                &full_image,
+                &monotonic_image,
+                &format!("{what} at {scale}x"),
+            );
+        }
+        r.chart_mut(full).expect("full").remove().expect("remove");
+        r.monotonic_chart(monotonic)
+            .expect("monotonic")
+            .remove()
+            .expect("remove");
+    }
+}

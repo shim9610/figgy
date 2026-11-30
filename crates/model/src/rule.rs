@@ -291,7 +291,7 @@ rule_kinds! {
         StreamlineColorMapColumn => "a streamline colour map names its column",
         MonotonicGroupEmpty => "a monotonic series names its group",
         MonotonicInterpolation => "a monotonic series is a polyline: the line interpolation must be Linear",
-        MonotonicFill => "a monotonic series has no fill",
+        MonotonicFill => "a monotonic series fills only to a baseline, not to another series",
         MonotonicColumns => "a monotonic series names two distinct envelope columns in x_column and y_column",
         MonotonicColumnsShared => "a monotonic series' envelope columns are its own: no other series of the chart reads them",
         MonotonicChartKind => "monotonic series are drawn on rectangular 2D charts, not ternary, parallel or 3D ones",
@@ -1869,7 +1869,10 @@ mod tests {
                 RuleKind::MonotonicInterpolation,
                 "a monotonic series is a polyline: the line interpolation must be Linear",
             ),
-            (RuleKind::MonotonicFill, "a monotonic series has no fill"),
+            (
+                RuleKind::MonotonicFill,
+                "a monotonic series fills only to a baseline, not to another series",
+            ),
             (
                 RuleKind::MonotonicColumns,
                 "a monotonic series names two distinct envelope columns in x_column and y_column",
