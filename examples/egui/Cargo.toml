@@ -15,5 +15,5 @@ description = "figgy charts embedded in egui/eframe hosts (examples only)."
 renderer = { package = "figgy-renderer", path = "../../crates/renderer" }
 eframe = { version = "0.36", default-features = false, features = ["wgpu", "x11", "wayland"] }
 egui = "0.36"
-egui-wgpu = "0.36"
+egui-wgpu = "0.37"
 wgpu = "30"
