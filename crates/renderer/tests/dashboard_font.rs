@@ -1,11 +1,11 @@
-//! The dashboard theme family and its optional face, Figgy Dashboard Sans
-//! (#527).
+//! The dashboard theme families, light (#527) and dark (#530), and their
+//! optional face, Figgy Dashboard Sans (#527).
 //!
 //! The same tests run with and without the `font-dashboard` Cargo feature:
 //! - with it, the four weights resolve by their family names, every figure
 //!   of the tick labels shares one advance, and a dashboard-themed chart
 //!   draws its texts in those faces (its image differs from the same chart
-//!   with the typeface taken out), as PNG at 1x and 2x;
+//!   with the typeface taken out), as PNG at 1x and 2x, in both families;
 //! - without it, the family names fall back like any unknown family: they
 //!   are not available, the same chart exports as PNG at 1x and 2x without
 //!   an error, and its image is the image of the chart without the
@@ -58,13 +58,16 @@ fn titled_chart() -> (Chart, Vec<SeriesConfig>) {
     (chart, series)
 }
 
-/// The chart with the dashboard family applied, and with its line member
+/// The two dashboard families (#530).
+const DASHBOARDS: [ThemeFamily; 2] = [ThemeFamily::Dashboard, ThemeFamily::DashboardDark];
+
+/// The chart with the dashboard `family` applied, and with its line member
 /// applied with the typeface taken out.
-fn themed() -> [(Chart, Vec<SeriesConfig>); 2] {
+fn themed(family: ThemeFamily) -> [(Chart, Vec<SeriesConfig>); 2] {
     let (mut dashboard, mut series) = titled_chart();
-    dashboard.apply_theme("dashboard", &mut series).unwrap();
+    dashboard.apply_theme(family.name(), &mut series).unwrap();
     let (mut plain, mut plain_series) = titled_chart();
-    let mut theme = ThemeFamily::Dashboard.theme(ChartKind::Line);
+    let mut theme = family.theme(ChartKind::Line);
     theme.chrome = theme.chrome.with_typeface(None);
     plain
         .apply_custom_theme_to(&theme, &mut plain_series, ThemeScope::All)
@@ -72,15 +75,23 @@ fn themed() -> [(Chart, Vec<SeriesConfig>); 2] {
     [(dashboard, series), (plain, plain_series)]
 }
 
-/// A dashboard-themed chart exports as PNG at 1x and 2x, with the
-/// feature and without it. With it the texts draw in Figgy Dashboard Sans,
-/// so the image differs from the chart without the typeface; without it the
-/// families fall back to the default face and the images are the same.
+/// A chart in either dashboard family exports as PNG at 1x and 2x, with
+/// the feature and without it. With it the texts draw in Figgy Dashboard
+/// Sans, so the image differs from the chart without the typeface; without
+/// it the families fall back to the default face and the images are the
+/// same.
 #[test]
 fn a_dashboard_chart_exports_at_1x_and_2x() {
     let mut renderer = headless_renderer();
     register_columns(&mut renderer);
-    let [(dashboard, series), (plain, plain_series)] = themed();
+    for family in DASHBOARDS {
+        exports_at_1x_and_2x(&mut renderer, family);
+    }
+}
+
+/// [`a_dashboard_chart_exports_at_1x_and_2x`] for `family`.
+fn exports_at_1x_and_2x(renderer: &mut Renderer, family: ThemeFamily) {
+    let [(dashboard, series), (plain, plain_series)] = themed(family);
     assert_eq!(
         dashboard.config().chart_title.text.font,
         Typeface::DASHBOARD_SANS_SEMIBOLD
@@ -91,14 +102,14 @@ fn a_dashboard_chart_exports_at_1x_and_2x() {
         let png = renderer
             .export_png_blocking(ExportSource::chart(&dashboard, &series), options)
             .unwrap();
-        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{scale}x");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{family} {scale}x");
         let drawn = renderer
             .export_rgba_blocking(ExportSource::chart(&dashboard, &series), options)
             .unwrap();
         assert_eq!(
             (drawn.width, drawn.height),
             ((640.0 * scale) as u32, (360.0 * scale) as u32),
-            "{scale}x"
+            "{family} {scale}x"
         );
         let fallback = renderer
             .export_rgba_blocking(ExportSource::chart(&plain, &plain_series), options)
@@ -106,12 +117,12 @@ fn a_dashboard_chart_exports_at_1x_and_2x() {
         if cfg!(feature = "font-dashboard") {
             assert!(
                 drawn.rgba != fallback.rgba,
-                "{scale}x: the dashboard faces draw the texts"
+                "{family} {scale}x: the dashboard faces draw the texts"
             );
         } else {
             assert!(
                 drawn.rgba == fallback.rgba,
-                "{scale}x: the family names fall back to the default face"
+                "{family} {scale}x: the family names fall back to the default face"
             );
         }
     }
@@ -205,17 +216,19 @@ fn every_figure_shares_one_advance() {
     }
 }
 
-/// The dashboard's radial member names the faces too, and a radial chart
-/// with it exports.
+/// The dashboard families' radial members name the faces too.
 #[test]
 fn the_dashboard_radial_member_names_the_faces() {
-    let theme = ThemeFamily::Dashboard.radial();
-    assert_eq!(theme.typeface, Some(Typeface::dashboard_sans()));
-    let mut chart = renderer::RadialChart::default().with_title("Share");
-    chart.apply_theme("dashboard").unwrap();
-    assert_eq!(chart.font_family, Typeface::DASHBOARD_SANS);
-    assert_eq!(
-        chart.chart_title.as_ref().unwrap().text.font,
-        Typeface::DASHBOARD_SANS_SEMIBOLD
-    );
+    for family in DASHBOARDS {
+        let theme = family.radial();
+        assert_eq!(theme.typeface, Some(Typeface::dashboard_sans()), "{family}");
+        let mut chart = renderer::RadialChart::default().with_title("Share");
+        chart.apply_theme(family.name()).unwrap();
+        assert_eq!(chart.font_family, Typeface::DASHBOARD_SANS, "{family}");
+        assert_eq!(
+            chart.chart_title.as_ref().unwrap().text.font,
+            Typeface::DASHBOARD_SANS_SEMIBOLD,
+            "{family}"
+        );
+    }
 }

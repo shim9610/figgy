@@ -69,7 +69,7 @@ WebAssembly에서는 시스템 글꼴을 찾지 않습니다.
 직접 글꼴을 등록하는 프로그램은 `default-features = false`로 끄고 필요한 기능만 켤 수 있습니다.
 어떤 글꼴로도 그릴 수 없는 텍스트는 빈 상자 대신 `FiggyError::NoFont` 오류가 됩니다.
 대시보드용 글꼴 Figgy Dashboard Sans는 선택 기능 `font-dashboard`로 켜며 기본값은 꺼져 있습니다.
-`dashboard` 테마가 이 글꼴을 쓰고, 기능을 켜지 않으면 기본 글꼴로 대신 그립니다.
+`dashboard`와 `dashboard-dark` 테마가 이 글꼴을 쓰고, 기능을 켜지 않으면 기본 글꼴로 대신 그립니다.
 
 기존 프로그램과 GPU 장치를 공유할 때는 **wgpu 30**을 사용합니다.
 렌더러는 GUI 프레임워크에 의존하지 않습니다. egui 예제는 자체 `Cargo.lock`을 가진 별도 크레이트
