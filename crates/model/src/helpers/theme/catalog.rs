@@ -22,7 +22,7 @@ use crate::preset::{AxisPreset, ColorCycle};
 pub(super) use dashboard::Dash;
 #[cfg(test)]
 pub(super) use dashboard::{
-    MIN_SECONDARY_CONTRAST, MIN_SERIES_CONTRAST, MIN_TEXT_CONTRAST, distance, oklab,
+    GREEN, MIN_SECONDARY_CONTRAST, MIN_SERIES_CONTRAST, MIN_TEXT_CONTRAST, RED, distance, oklab,
 };
 
 /// The look a member is built in: a named family's, or a dashboard look

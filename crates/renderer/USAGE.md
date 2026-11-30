@@ -1095,7 +1095,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
 
   Both dashboard families derive every colour from their page: the panel,
   the ink, the secondary text, the grid and a palette of saturated hues
-  (green, yellow, blue, orange, red, purple, teal, pink) whose lightness
+  (blue, green, orange, purple, red, teal, pink, yellow) whose lightness
   is moved until each reaches 3:1 against the panel.
   `Theme::dashboard_on(background, kind)` and
   `RadialTheme::dashboard_on(background)` derive the same look from any
@@ -2262,7 +2262,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
   | `dashboard-dark`(`DashboardDark`) | 어두운 운영 대시보드. 검은색에 가까운 바탕보다 한 단계 밝은 패널, 밝은 글자. 나머지는 `dashboard`와 같다 |
 
   두 대시보드 계열은 모든 색을 바탕색에서 끌어낸다. 패널, 글자, 보조 글자, 격자, 그리고 선명한 색상
-  (초록, 노랑, 파랑, 주황, 빨강, 보라, 청록, 분홍) 팔레트다. 팔레트의 각 색은 패널 대비 3:1이 될 때까지 밝기를 옮긴다.
+  (파랑, 초록, 주황, 보라, 빨강, 청록, 분홍, 노랑) 팔레트다. 팔레트의 각 색은 패널 대비 3:1이 될 때까지 밝기를 옮긴다.
   `Theme::dashboard_on(background, kind)`와 `RadialTheme::dashboard_on(background)`는 아무 바탕색에서나 같은 모양을 만든다.
   중립적인 바탕색에 맞춰 다듬었고, 채도가 높은 바탕색에서는 읽을 수는 있지만 다듬어진 결과는 아니다.
 

@@ -45,25 +45,27 @@ const MAX_SECONDARY_MIX: f32 = 0.6;
 /// The lightness step of every search.
 const STEP: f32 = 0.01;
 
-/// The series hues, in palette order: name, OKLCH hue in degrees and
-/// chroma. Green and red are the rise and fall colours.
+/// The series hues, in palette order: OKLCH hue in degrees and chroma.
+/// Blue leads; yellow comes last, as on a light panel it darkens to a
+/// mustard to reach its contrast floor. Green and red are the rise and fall
+/// colours.
 const HUES: [(f32, f32); 8] = [
-    // green
-    (145.0, 0.17),
-    // yellow
-    (95.0, 0.16),
     // blue
     (255.0, 0.16),
+    // green
+    (145.0, 0.17),
     // orange
     (55.0, 0.17),
-    // red
-    (20.0, 0.19),
     // purple
     (305.0, 0.16),
+    // red
+    (20.0, 0.19),
     // teal
     (195.0, 0.12),
     // pink
     (340.0, 0.16),
+    // yellow
+    (95.0, 0.16),
 ];
 /// The lightness each hue starts its search from: a vivid tone on a dark
 /// panel, a deeper one on a light panel.
@@ -96,18 +98,18 @@ pub(in crate::helpers::theme) struct Dash {
     pub frame: Color,
     /// The legend card's border.
     pub border: Color,
-    /// The series colours: green, yellow, blue, orange, red, purple, teal
-    /// and pink, each at least [`MIN_SERIES_CONTRAST`] against the panel.
+    /// The series colours: blue, green, orange, purple, red, teal, pink
+    /// and yellow, each at least [`MIN_SERIES_CONTRAST`] against the panel.
     pub palette: [Color; 8],
 }
 
 /// The palette's places.
-pub(in crate::helpers::theme) const GREEN: usize = 0;
-pub(in crate::helpers::theme) const BLUE: usize = 2;
-pub(in crate::helpers::theme) const ORANGE: usize = 3;
+pub(in crate::helpers::theme) const BLUE: usize = 0;
+pub(in crate::helpers::theme) const GREEN: usize = 1;
+pub(in crate::helpers::theme) const ORANGE: usize = 2;
+pub(in crate::helpers::theme) const PURPLE: usize = 3;
 pub(in crate::helpers::theme) const RED: usize = 4;
-pub(in crate::helpers::theme) const PURPLE: usize = 5;
-pub(in crate::helpers::theme) const TEAL: usize = 6;
+pub(in crate::helpers::theme) const TEAL: usize = 5;
 
 impl Dash {
     /// Every colour of the dashboard look on `page`, which is taken opaque.

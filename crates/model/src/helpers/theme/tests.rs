@@ -3248,10 +3248,14 @@ fn the_dashboard_presets_are_the_generator_on_their_pages() {
                     .title_size
         );
         let range = Theme::dashboard_on(dash.page, ChartKind::RangeBars);
-        assert_eq!(range.series.range_bars.up, Some(dash.palette[0]), "{name}");
+        assert_eq!(
+            range.series.range_bars.up,
+            Some(dash.hue(catalog::GREEN)),
+            "{name}"
+        );
         assert_eq!(
             range.series.range_bars.down,
-            Some(dash.palette[4]),
+            Some(dash.hue(catalog::RED)),
             "{name}"
         );
         let radial = RadialTheme::dashboard_on(dash.page);

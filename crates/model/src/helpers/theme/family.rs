@@ -134,8 +134,8 @@ impl Theme {
     ///   against the page and the panel; the secondary text and tick labels
     ///   are the ink mixed toward the page as far as that floor allows.
     /// - The grid is the ink mixed about 10 % into the panel.
-    /// - The series palette holds green, yellow, blue, orange, red, purple,
-    ///   teal and pink, each moved in OKLCH lightness until it reaches 3:1
+    /// - The series palette holds blue, green, orange, purple, red, teal,
+    ///   pink and yellow, each moved in OKLCH lightness until it reaches 3:1
     ///   against the panel. Rises are the green and falls the red.
     ///
     /// The derivation is curated for neutral backgrounds: greys, near-black
