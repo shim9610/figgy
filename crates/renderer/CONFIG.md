@@ -1200,9 +1200,11 @@ Draw order inside a panel is "every series' fill, then every series' body,
 then every picked highlight", each in the order of the series list, never
 re-sorted. Another series' fill therefore never covers this series'
 line, and fills composite over each other in declaration order. The fill is a
-property of the line, not a hit target: `ChartMut::pick` /
-`ChartMut::pick_data` (web `pickPoint` / `pickData`) and the selection overlay
-keep working on the line's samples, and selecting the series selects its fill. The legend mark of a filled series carries a band of
+property of the line and part of its drawn ink: a pointer inside a painted
+fill hits the series, as a pointer on its line does, and `ChartMut::pick` /
+`ChartMut::pick_data` (web `pickPoint` / `pickData`) answer the nearest of
+the line's samples. The selection overlay keeps working on the line's
+samples, and selecting the series selects its fill. The legend mark of a filled series carries a band of
 the fill colour under its rule, inside the same fixed-width symbol field.
 
 Constraints:
@@ -2244,7 +2246,7 @@ pub struct Config {
 - `fill_color: Option<Color>`는 채움색이다. 생략하면 `line_color`의 알파에 `DataLineStyleConfig::DEFAULT_FILL_ALPHA`(0.25)를 곱한 색을 쓰며, `effective_fill_color()`가 실제로 칠하는 색을 돌려준다.
 - `interpolation: LineInterpolation`은 표본 사이를 직선(`Linear`) 또는 축에 평행한 계단 조각으로 잇는다. `StepPre`는 `x[i]`에서 `y[i + 1]`로 먼저 오른 뒤 `x[i + 1]`까지 수평으로, `StepPost`는 `y[i]`로 `x[i + 1]`까지 간 뒤 그 자리에서 오르고, `StepMid`는 두 x 값의 데이터 좌표 중점에서(픽셀 중점이 아니다. 로그축에서는 둘이 다르다) 오른다. 점선과 피킹이 계단 경로를 따르므로 점선 계단선은 모서리마다 패턴이 이어지고, 수직선 위를 클릭하면 경로상 위치에 따라 두 원본 인덱스 중 가까운 쪽을 돌려준다.
 
-패널 안의 그리기 순서는 "모든 시리즈의 채움 → 모든 시리즈의 본체 → 모든 선택 강조"이며, 각 단계는 설정에 선언한 시리즈 순서를 그대로 따르고 자동으로 정렬하지 않는다. 따라서 다른 시리즈의 채움이 이 시리즈의 선을 덮는 일은 없고, 채움끼리는 선언 순서대로 겹친다. 채움은 선의 속성이지 별도 히트 대상이 아니다. `ChartMut::pick` / `ChartMut::pick_data`(웹 `pickPoint` / `pickData`)와 선택 표시는 선의 표본을 기준으로 동작하며 시리즈를 선택하면 채움도 함께 선택된다. 채움이 있는 시리즈의 범례 기호는 같은 고정 너비 영역 안에서 선 아래에 채움색 띠를 그린다.
+패널 안의 그리기 순서는 "모든 시리즈의 채움 → 모든 시리즈의 본체 → 모든 선택 강조"이며, 각 단계는 설정에 선언한 시리즈 순서를 그대로 따르고 자동으로 정렬하지 않는다. 따라서 다른 시리즈의 채움이 이 시리즈의 선을 덮는 일은 없고, 채움끼리는 선언 순서대로 겹친다. 채움은 선의 속성이며 그려진 잉크의 일부다. 칠해진 채움 안의 포인터는 선 위의 포인터처럼 시리즈에 적중하고, `ChartMut::pick` / `ChartMut::pick_data`(웹 `pickPoint` / `pickData`)는 선의 표본 가운데 가장 가까운 것을 알려 준다. 선택 표시는 선의 표본을 기준으로 동작하며 시리즈를 선택하면 채움도 함께 선택된다. 채움이 있는 시리즈의 범례 기호는 같은 고정 너비 영역 안에서 선 아래에 채움색 띠를 그린다.
 
 제약:
 

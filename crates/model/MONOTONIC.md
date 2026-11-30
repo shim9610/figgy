@@ -10,8 +10,9 @@ them. The image looks like a line drawn through every sample (see
 [Accuracy](#accuracy)), and the cost of a frame depends on the plot width
 and the number of channels, not on the number of samples.
 
-The chart draws lines only. A scatter plot would lose the points between
-the four kept samples of a column, so it is not offered.
+The chart draws lines, optionally filled to a baseline. A scatter plot
+would lose the points between the four kept samples of a column, so it is
+not offered.
 
 Your samples stay in your memory. You lend them, as a `MonotonicSource`, to
 each call that reads them, and the chart holds no reference to them after
@@ -123,8 +124,16 @@ so does any other series that reads one, in this chart or another.
 
 The document must suit the reduction, or the chart refuses it:
 
-- The line is linear (`line.interpolation` is `Linear`) and has no fill. A
-  monotonic line has no markers.
+- The line is linear (`line.interpolation` is `Linear`). A monotonic line
+  has no markers.
+- The line may be filled to a baseline, `line.fill =
+  Some(LineFill::ToBaseline(b))` (the helper `.fill_to(b)`, with
+  `.fill_color(c)` for its colour,
+  [#532](https://github.com/shim9610/figgy/issues/532)). The fill is the
+  ordinary line fill drawn under the envelope: the area between the kept
+  polyline and `y = b`, composited like any series fill (every fill of the
+  panel first, then every line). A fill to another series
+  (`LineFill::ToSeries`) is refused with `RuleKind::MonotonicFill`.
 - The x axis is linear, numeric and unbroken. A logarithmic, probability,
   categorical or broken x axis is refused.
 - The chart is a rectangular 2D chart. Polar, ternary, parallel and 3D
@@ -434,6 +443,15 @@ Compared with a chart that draws the same samples as an ordinary line:
   resolved at display resolution. A wider gap breaks the line, and zooming
   in until a gap spans a column shows it.
 - Kept points lie exactly where a full draw places them, slid or not.
+- **A fill to a baseline** (#532) follows the same rules: in each pixel
+  column the kept polyline passes through the column's lowest and highest
+  samples, so the fill covers `min(lowest, b) ..= max(highest, b)` there,
+  the span a fill of every sample covers. Compared with an ordinary line of
+  every sample with the same fill, a sparse view is byte-identical and a
+  dense, mixed, gapped or slid view paints within one pixel, at 1x and 2x,
+  whether the baseline is below, inside or above the data. The fill
+  follows full calls, appends, slides, `resize` and `fit_layout` exactly as
+  the line does.
 
 ## Interactions (M6)
 
@@ -443,12 +461,15 @@ Compared with a chart that draws the same samples as an ordinary line:
   logical sample index of the kept point nearest to the pointer: the
   nearest-datum kernel scans the kept points, and each row maps back to its
   sample index through the shared envelope. Off the line nothing is picked.
-  A dense column's drawn pixels come from exactly its kept points.
+  A dense column's drawn pixels come from exactly its kept points. A fill is
+  drawn ink too: as on an ordinary filled line, a pointer inside it hits
+  the series and reports the nearest kept point.
 - **The picked highlight** rings the kept point with the selected sample
   index. A sample the envelope does not keep has no ring.
 - **`step_selection`** steps through the kept points.
-- **The legend** shows a line swatch in the series' colour, and a theme's
-  palette recolours it.
+- **The legend** shows a line swatch in the series' colour, with a band
+  of the fill colour under it when the line is filled, and a theme's
+  palette and fill opacity restyle both.
 - **Layers**: overlays and subplots (their own x range and width) both
   work. An overlay follows the parent's x axis by default; with its
   `link_x` off it has an x axis of its own, so a group recorded on another
@@ -499,7 +520,7 @@ the error's `kind` field.
 | `RuleKind::MonotonicGeneralChart` | A monotonic series given to a general chart call. |
 | `RuleKind::MonotonicFeynman` | A Feynman series given to `register_monotonic_chart` or `MonotonicChart::set_series`. |
 | `RuleKind::StreamedMonotonic` | A monotonic series in a streamed display. |
-| `MonotonicXAxis`, `MonotonicChartKind`, `PolarMonotonic`, `MonotonicInterpolation`, `MonotonicFill`, `MonotonicGroupEmpty`, `MonotonicColumns`, `MonotonicColumnsShared` | The document breaks a rule of [The chart](#the-chart): the x axis, the chart kind, the line, an empty group name, or the envelope column ids. |
+| `MonotonicXAxis`, `MonotonicChartKind`, `PolarMonotonic`, `MonotonicInterpolation`, `MonotonicFill`, `MonotonicGroupEmpty`, `MonotonicColumns`, `MonotonicColumnsShared` | The document breaks a rule of [The chart](#the-chart): the x axis, the chart kind, the line, a fill to another series (`MonotonicFill`; a fill to a baseline is accepted), an empty group name, or the envelope column ids. |
 
 ## Limits
 
@@ -509,7 +530,8 @@ the error's `kind` field.
   edges as a full draw does; a wider stroke may miss ink at the plot's
   edges. Changing the width is a plain style edit and needs no source.
 - **x axis.** Linear, numeric and unbroken only, on a rectangular 2D chart.
-- **Lines only.** No scatter, no markers, no fill, no step interpolation.
+- **Lines only.** No scatter, no markers, no step interpolation. A fill
+  reaches a baseline only, not another series.
 - **No gestures that move the mapping without a source.** In the browser,
   wheel and drag zoom are off for monotonic charts, and a resize or
   plot-area resize waits for the host to pass the sources.
@@ -569,7 +591,9 @@ M1–M7.
   each column covers the same span as drawing every segment, and a sparse
   view draws the same image as a full draw. While sliding by fractions of a
   column, the image differs by less than one pixel column until the next
-  full call realigns it. A gap narrower than a column is not shown.
+  full call realigns it. A gap narrower than a column is not shown. A fill
+  to a baseline covers each column's span to the baseline, as a fill of
+  every sample does.
 - **M3. Memory.** The chart keeps only the envelope (at most 4 points per
   column, sized by the plot width and the channel count, never by the
   number of samples) and the scalars it was built with. It keeps no copy of
@@ -598,8 +622,8 @@ M1–M7.
 선을 그린다. 그림은 모든 샘플을 이은 선과 같아 보이며([정확도](#정확도) 참고), 프레임 비용은
 샘플 수가 아니라 플롯 너비와 채널 수로 정해진다.
 
-이 차트는 선만 그린다. 산점도로 그리면 열마다 남긴 네 샘플 사이의 점이 사라지므로 산점도는
-제공하지 않는다.
+이 차트는 선을 그리며, 기준선까지 채울 수도 있다. 산점도로 그리면 열마다 남긴 네 샘플 사이의
+점이 사라지므로 산점도는 제공하지 않는다.
 
 샘플은 호스트 메모리에 그대로 있다. 샘플을 읽는 호출마다 `MonotonicSource`로 빌려주며, 호출이
 끝나면 차트는 소스를 참조하지 않는다. 차트가 묶음마다 보관하는 것은 **엔벌로프**, 곧 채널별로
@@ -671,7 +695,12 @@ JSON 형태는 `{"MonotonicLine": {"group": .., "channel": .., "line": {..}}}`�
 
 문서가 축약에 맞지 않으면 차트가 거부한다.
 
-- 선은 직선으로 잇고(`line.interpolation`이 `Linear`) 채우지 않는다. 단조 선에는 마커가 없다.
+- 선은 직선으로 잇는다(`line.interpolation`이 `Linear`). 단조 선에는 마커가 없다.
+- 선 아래를 기준선까지 채울 수 있다. `line.fill = Some(LineFill::ToBaseline(b))`이며, 도우미로는
+  `.fill_to(b)`, 채움 색은 `.fill_color(c)`이다([#532](https://github.com/shim9610/figgy/issues/532)).
+  채움은 엔벌로프 아래에 그리는 보통 선 채움이다. 남긴 점을 이은 선과 `y = b` 사이를 칠하고,
+  다른 시리즈 채움처럼 합성한다(패널의 모든 채움을 먼저, 그다음 모든 선). 다른 시리즈까지
+  채우는 `LineFill::ToSeries`는 `RuleKind::MonotonicFill`로 거부한다.
 - x 축은 선형이고 수치형이며 끊김이 없어야 한다. 로그·확률·범주형·끊긴 x 축은 거부한다.
 - 차트는 직교 2D 차트여야 한다. 극좌표·삼각·평행좌표·3D 차트는 거부한다.
 
@@ -835,6 +864,12 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **픽셀 한 열보다 좁은 끊김**은 이어서 그린다. 화면 해상도로는 구분할 수 없는 끊김이다. 더 넓은
   끊김은 선을 끊으며, 끊김이 한 열을 차지할 때까지 확대하면 보인다.
 - 남긴 점은 밀어냈든 아니든 전체 그리기와 정확히 같은 자리에 놓인다.
+- **기준선까지 채우기**(#532)도 같은 규칙을 따른다. 남긴 점을 이은 선은 열마다 그 열의 가장 낮은
+  샘플과 가장 높은 샘플을 지나므로, 채움은 그 열에서 `min(lowest, b) ..= max(highest, b)`를
+  덮는다. 모든 샘플을 채운 것과 같은 범위다. 모든 샘플을 같은 채움으로 그린 보통 선과 비교하면
+  희소한 보기는 바이트까지 같고, 조밀하거나 섞이거나 끊기거나 밀어낸 보기는 기준선이 데이터
+  아래든 안이든 위든 1배와 2배에서 1픽셀 안에서 같다. 채움은 전체 호출, 덧붙이기, 밀어내기,
+  `resize`, `fit_layout`을 선과 똑같이 따른다.
 
 ### 상호작용(M6)
 
@@ -842,11 +877,13 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   읽어, 포인터에서 픽 사거리 안에 시리즈가 그린 잉크가 있으면 적중한다(#381). 적중하면 포인터에
   가장 가까운 남긴 점의 논리 샘플 번호를 알려 준다. 최근접 데이터 커널이 남긴 점을 훑고, 각 행은
   공유 엔벌로프를 거쳐 샘플 번호로 돌아간다. 선에서 벗어나면 아무것도 고르지 않는다. 조밀한 열의
-  픽셀은 정확히 그 열의 남긴 점으로 그린다.
+  픽셀은 정확히 그 열의 남긴 점으로 그린다. 채움도 그린 잉크이므로, 보통 채운 선처럼 채움 안의
+  포인터는 시리즈에 적중하고 가장 가까운 남긴 점을 알려 준다.
 - **선택 강조**는 선택한 샘플 번호의 남긴 점에 고리를 그린다. 엔벌로프가 남기지 않은 샘플에는
   고리가 없다.
 - **`step_selection`**은 남긴 점을 따라 이동한다.
-- **범례**에는 시리즈 색의 선 기호가 나오며, 테마 색 순환이 색을 바꾼다.
+- **범례**에는 시리즈 색의 선 기호가 나오고, 선을 채우면 그 아래에 채움 색 띠가 붙는다. 테마의
+  색 순환과 채움 불투명도가 둘 다 바꾼다.
 - **레이어**: 오버레이와 서브플롯(자기 x 범위와 너비)을 모두 지원한다. 오버레이는 기본으로 부모의
   x 축을 따르고, `link_x`를 끄면 자기 x 축을 가진다. 그래서 다른 시계나 다른 간격으로 기록한
   묶음도 같은 플롯에 겹치고, 묶음마다 전체 호출·추가·Autoscale이 자기 x 축만 움직인다(플레이그라운드의
@@ -890,7 +927,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 | `RuleKind::MonotonicGeneralChart` | 일반 차트 호출에 단조 시리즈를 넘겼다. |
 | `RuleKind::MonotonicFeynman` | `register_monotonic_chart`나 `MonotonicChart::set_series`에 Feynman 시리즈를 넘겼다. |
 | `RuleKind::StreamedMonotonic` | 스트리밍 표시에 단조 시리즈가 들어 있다. |
-| `MonotonicXAxis`, `MonotonicChartKind`, `PolarMonotonic`, `MonotonicInterpolation`, `MonotonicFill`, `MonotonicGroupEmpty`, `MonotonicColumns`, `MonotonicColumnsShared` | 문서가 [차트](#차트)의 규칙(x 축, 차트 종류, 선, 빈 묶음 이름, 엔벌로프 컬럼 id)을 어긴다. |
+| `MonotonicXAxis`, `MonotonicChartKind`, `PolarMonotonic`, `MonotonicInterpolation`, `MonotonicFill`, `MonotonicGroupEmpty`, `MonotonicColumns`, `MonotonicColumnsShared` | 문서가 [차트](#차트)의 규칙(x 축, 차트 종류, 선, 다른 시리즈까지 채우기(`MonotonicFill`. 기준선까지 채우기는 받는다), 빈 묶음 이름, 엔벌로프 컬럼 id)을 어긴다. |
 
 ### 한계
 
@@ -899,7 +936,8 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   똑같이 그린다. 더 굵은 선은 플롯 가장자리의 잉크를 놓칠 수 있다. 굵기 변경은 일반 스타일
   수정이므로 소스가 필요 없다.
 - **x 축.** 직교 2D 차트의 선형·수치형·끊김 없는 축만 쓴다.
-- **선만 그린다.** 산점도, 마커, 채우기, 계단 보간은 없다.
+- **선만 그린다.** 산점도, 마커, 계단 보간은 없다. 채움은 기준선까지만 하고 다른 시리즈까지는
+  하지 않는다.
 - **소스 없이 매핑을 바꾸는 몸짓은 없다.** 브라우저에서는 단조 차트의 휠·끌기 확대가 꺼져 있고,
   크기 조정과 데이터 영역 크기 조정은 호스트가 소스를 넘길 때까지 기다린다.
 - **스트리밍은 지원하지 않는다.**
@@ -945,7 +983,8 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **M2. 축약.** 픽셀 열마다 첫 샘플, 가장 낮은 샘플, 가장 높은 샘플, 마지막 샘플로 줄인다. 전체
   호출 뒤나 열 단위 변경 뒤에는 열마다 모든 선분을 그릴 때와 같은 범위를 덮으며, 희소한 보기는
   전체 그리기와 같은 그림을 그린다. 열보다 작게 밀어내는 동안에는 다음 전체 호출이 다시 맞출
-  때까지 픽셀 한 열 미만만큼 다를 수 있다. 열보다 좁은 끊김은 보이지 않는다.
+  때까지 픽셀 한 열 미만만큼 다를 수 있다. 열보다 좁은 끊김은 보이지 않는다. 기준선까지 채우면
+  열마다 그 열의 범위에서 기준선까지 덮으며, 모든 샘플을 채운 것과 같다.
 - **M3. 메모리.** 차트는 엔벌로프(열마다 점 4개 이하. 크기는 플롯 너비와 채널 수로 정해지며 샘플
   수와 무관하다)와 그것을 만들 때 쓴 스칼라 값만 보관한다. 샘플 복사본을 두지 않으므로
   엔벌로프를 다시 만드는 호출은 모두 소스를 받는다.
