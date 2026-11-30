@@ -29,20 +29,27 @@ pub enum ThemeFamily {
     Midnight,
     /// Warm cream paper and brown ink, for reports and print.
     WarmPaper,
-    /// An operations dashboard (#527): white panels on a cool grey page,
-    /// navy ink, one strong blue for the first series, and its texts in
-    /// Figgy Dashboard Sans ([`super::Typeface::dashboard_sans`]).
+    /// A light operations dashboard (#527, #530): white panels on a
+    /// near-white grey page (`#F4F5F5`), thin saturated lines, a faint
+    /// grid, a small title and its texts in Figgy Dashboard Sans
+    /// ([`super::Typeface::dashboard_sans`]). Every colour is derived from
+    /// the page, as [`Theme::dashboard_on`] derives them.
     Dashboard,
+    /// The dark operations dashboard (#530): panels one step lighter than
+    /// a near-black page (`#111217`), light ink, otherwise as
+    /// [`Self::Dashboard`].
+    DashboardDark,
 }
 
 impl ThemeFamily {
     /// Every family, in the order of [`Self::NAMES`].
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Gallery,
         Self::CoolSlate,
         Self::Midnight,
         Self::WarmPaper,
         Self::Dashboard,
+        Self::DashboardDark,
     ];
 
     /// The families' names: the names `Chart::apply_theme`, the web's
@@ -53,6 +60,7 @@ impl ThemeFamily {
         "midnight",
         "warm-paper",
         "dashboard",
+        "dashboard-dark",
     ];
 
     /// The family's name.
@@ -63,6 +71,7 @@ impl ThemeFamily {
             Self::Midnight => "midnight",
             Self::WarmPaper => "warm-paper",
             Self::Dashboard => "dashboard",
+            Self::DashboardDark => "dashboard-dark",
         }
     }
 
@@ -98,6 +107,15 @@ impl ThemeFamily {
     }
 }
 
+impl RadialTheme {
+    /// The dashboard radial member on a custom page `background` (#530),
+    /// derived as [`Theme::dashboard_on`] derives its members, and curated
+    /// for neutral backgrounds as it is.
+    pub fn dashboard_on(background: crate::color::Color) -> Self {
+        catalog::look_radial_member(catalog::Look::Dashboard(catalog::Dash::on(background)))
+    }
+}
+
 impl std::fmt::Display for ThemeFamily {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
@@ -105,6 +123,32 @@ impl std::fmt::Display for ThemeFamily {
 }
 
 impl Theme {
+    /// The dashboard member for `kind` on a custom page `background` (#530):
+    /// the look of [`ThemeFamily::Dashboard`] and
+    /// [`ThemeFamily::DashboardDark`], with every colour derived from
+    /// `background` (taken opaque) as those two families derive theirs.
+    ///
+    /// - The panel under the data is white on a light page and one step
+    ///   lighter than a dark page.
+    /// - The ink is light or dark by the page's luminance and reaches 4.5:1
+    ///   against the page and the panel; the secondary text and tick labels
+    ///   are the ink mixed toward the page as far as that floor allows.
+    /// - The grid is the ink mixed about 10 % into the panel.
+    /// - The series palette holds blue, green, orange, purple, red, teal,
+    ///   pink and yellow, each moved in OKLCH lightness until it reaches 3:1
+    ///   against the panel. Rises are the green and falls the red.
+    ///
+    /// The derivation is curated for neutral backgrounds: greys, near-black
+    /// and near-white, and dark desaturated blues. On a strongly saturated
+    /// background every floor above still holds, but the result is not
+    /// curated.
+    pub fn dashboard_on(background: crate::color::Color, kind: ChartKind) -> Self {
+        catalog::look_member(
+            catalog::Look::Dashboard(catalog::Dash::on(background)),
+            kind,
+        )
+    }
+
     /// Apply the theme family `name` ([`ThemeFamily::NAMES`]) to a chart
     /// and its series, each chart in scope taking the family's member for
     /// its own kind ([`ChartKind::of`]): the base chart and the subplots

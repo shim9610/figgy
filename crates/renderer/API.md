@@ -92,7 +92,7 @@ One more font is optional, off by default and not part of `bundled-fonts`
 
 | Feature | Face | Role | Size |
 | --- | --- | --- | --- |
-| `font-dashboard` | Figgy Dashboard Sans v0.102, four weights (MIT) | The texts of the `dashboard` theme family; any text that names it | about 350 KB |
+| `font-dashboard` | Figgy Dashboard Sans v0.102, four weights (MIT) | The texts of the `dashboard` and `dashboard-dark` theme families; any text that names it | about 350 KB |
 
 With it, the family lookup resolves `"Figgy Dashboard Sans"` to Regular
 (Bold for a bold segment), and `"Figgy Dashboard Sans Medium"` and
@@ -116,8 +116,9 @@ chart's and the panels' titles, the headings inside a chart (an energy-level
 chart's term columns and group headers), the other texts (axis titles, the
 colourbar title, legend entries, series labels) and the tick labels. A theme
 without one writes `ChromeTheme::font` into every chrome text.
-`Typeface::dashboard_sans()` is the `dashboard` family's: SemiBold titles,
-Medium headings, Regular otherwise. The other families name no typeface.
+`Typeface::dashboard_sans()` is the `dashboard` and `dashboard-dark`
+families': SemiBold titles, Medium headings, Regular otherwise. The other
+families name no typeface.
 
 When no face can draw a text at all (no bundled face of its role, no
 registered font and, on native, no system font) or a formula has no math

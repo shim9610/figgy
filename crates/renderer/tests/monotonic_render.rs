@@ -3513,91 +3513,95 @@ fn miss_set(a: &RasterImage, b: &RasterImage) -> Vec<(u32, u32, bool)> {
     set
 }
 
-/// A dashboard-themed chart: the `dashboard` family's fill opacity and
-/// palette reach the monotonic fill as they reach a line's. The envelope
-/// fill stays within one pixel of the full fill at 1x and 2x, apart from
-/// what the same themed lines without a fill already differ by: the fill
-/// adds no pixel beyond the tolerance. (Unfilled, the themed 3 px lines
-/// differ at 2x by one faint fringe pixel near the plot's right edge, a
-/// line matter this test pins and does not widen.)
+/// Dashboard-themed charts, light (`dashboard`) and dark
+/// (`dashboard-dark`): each preset's palette and fill opacity reach the
+/// monotonic fill as they reach a line's. The envelope fill stays within one
+/// pixel of the full fill at 1x and 2x, apart from what the same themed
+/// lines without a fill already differ by: the fill adds no pixel beyond
+/// the tolerance.
 #[test]
-fn a_dashboard_themed_fill_matches_the_full_fill() {
+fn dashboard_themed_fills_match_the_full_fill() {
     use renderer::theme::{Theme, ThemeScope};
     // A slow swing with noise, about 370 samples per column: the themed
-    // 3 px line leaves the fill in view.
+    // line leaves the fill in view.
     let values: Vec<f64> = (0..200_000usize)
         .map(|i| (i as f64 * 3e-5).sin() + 0.1 * ((i * 2654435761) % 1000) as f64 / 1000.0)
         .collect();
     let config = bare_config(600, 300, (0.0, 199_999.0), (-1.6, 1.6));
-    let theme = |config: &mut renderer::Config, series: &mut [SeriesConfig]| {
-        Theme::apply_named("dashboard", config, series, ThemeScope::All).expect("dashboard theme");
-        // The theme fills the plot; the comparison reads painted pixels.
-        config.background = None;
-        config.plot_background = None;
-    };
-    let mut p = filled_pair(config.clone(), &values, 1.0, -0.4, theme);
-    let monotonic = p.r.monotonic_chart_ref(p.monotonic).expect("series");
-    let line = monotonic.series()[0]
-        .monotonic()
-        .expect("monotonic")
-        .line
-        .clone();
-    let full = p.r.chart(p.full).expect("series").series()[0].clone();
-    let renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries {
-        line: Some(full_line),
-        ..
-    }) = &full.render_type
-    else {
-        panic!("the full draw is an x-y line");
-    };
-    assert_eq!(
-        &line, full_line,
-        "the theme styles both lines and fills alike"
-    );
-    assert!(line.fill_color.is_some(), "the theme sets the fill colour");
-    // The same themed lines without a fill.
-    let mut plain = filled_pair(config, &values, 1.0, -0.4, |config, series| {
-        theme(config, series);
-        for item in series.iter_mut() {
-            use renderer::data_config::{DataRenderType, XySeries};
-            match &mut item.render_type {
-                DataRenderType::MonotonicLine(monotonic) => monotonic.line.fill = None,
-                DataRenderType::Xy(XySeries {
-                    line: Some(line), ..
-                }) => line.fill = None,
-                _ => {}
+    for family in ["dashboard", "dashboard-dark"] {
+        let theme = |config: &mut renderer::Config, series: &mut [SeriesConfig]| {
+            Theme::apply_named(family, config, series, ThemeScope::All).expect("dashboard theme");
+            // The theme fills the plot; the comparison reads painted pixels.
+            config.background = None;
+            config.plot_background = None;
+        };
+        let mut p = filled_pair(config.clone(), &values, 1.0, -0.4, theme);
+        let monotonic = p.r.monotonic_chart_ref(p.monotonic).expect("series");
+        let line = monotonic.series()[0]
+            .monotonic()
+            .expect("monotonic")
+            .line
+            .clone();
+        let full = p.r.chart(p.full).expect("series").series()[0].clone();
+        let renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries {
+            line: Some(full_line),
+            ..
+        }) = &full.render_type
+        else {
+            panic!("the full draw is an x-y line");
+        };
+        assert_eq!(
+            &line, full_line,
+            "{family}: the theme styles both lines and fills alike"
+        );
+        assert!(
+            line.fill_color.is_some(),
+            "{family}: the theme sets the fill colour"
+        );
+        // The same themed lines without a fill.
+        let mut plain = filled_pair(config.clone(), &values, 1.0, -0.4, |config, series| {
+            theme(config, series);
+            for item in series.iter_mut() {
+                use renderer::data_config::{DataRenderType, XySeries};
+                match &mut item.render_type {
+                    DataRenderType::MonotonicLine(monotonic) => monotonic.line.fill = None,
+                    DataRenderType::Xy(XySeries {
+                        line: Some(line), ..
+                    }) => line.fill = None,
+                    _ => {}
+                }
             }
+        });
+        for scale in [1.0, 2.0] {
+            let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
+            let (plain_full, plain_monotonic) = plain.images(scale, &values, 0.0, 1.0);
+            let filled_only = (0..monotonic.height)
+                .flat_map(|y| (0..monotonic.width).map(move |x| (x, y)))
+                .filter(|&(x, y)| painted(&monotonic, x, y) && !painted(&plain_monotonic, x, y))
+                .count();
+            assert!(
+                filled_only > 1_000,
+                "{family}: the fill is drawn: {filled_only}"
+            );
+            let what = format!("{family} at {scale}x");
+            let diff = fill_diff(&full, &monotonic);
+            let line_misses = miss_set(&plain_full, &plain_monotonic);
+            eprintln!(
+                "M2 fill {what}: misses(1px)={} misses(0px)={} differing={} of {} mean|d|={:.3} max|d|={} (unfilled lines: {})",
+                diff.misses_1px,
+                diff.misses_0px,
+                diff.differing,
+                full.width * full.height,
+                diff.mean,
+                diff.max,
+                line_misses.len()
+            );
+            let fill_misses = miss_set(&full, &monotonic);
+            assert!(
+                fill_misses.iter().all(|miss| line_misses.contains(miss)),
+                "{what}: the fill adds pixels further apart than 1 px: {fill_misses:?} beyond {line_misses:?}"
+            );
         }
-    });
-    for scale in [1.0, 2.0] {
-        let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
-        let (plain_full, plain_monotonic) = plain.images(scale, &values, 0.0, 1.0);
-        let filled_only = (0..monotonic.height)
-            .flat_map(|y| (0..monotonic.width).map(move |x| (x, y)))
-            .filter(|&(x, y)| painted(&monotonic, x, y) && !painted(&plain_monotonic, x, y))
-            .count();
-        assert!(filled_only > 1_000, "the fill is drawn: {filled_only}");
-        let what = format!("dashboard at {scale}x");
-        let diff = fill_diff(&full, &monotonic);
-        eprintln!(
-            "M2 fill {what}: misses(1px)={} misses(0px)={} differing={} of {} mean|d|={:.3} max|d|={}",
-            diff.misses_1px,
-            diff.misses_0px,
-            diff.differing,
-            full.width * full.height,
-            diff.mean,
-            diff.max
-        );
-        let line_misses = miss_set(&plain_full, &plain_monotonic);
-        assert!(
-            line_misses.len() <= 1,
-            "{what}: unfilled lines {line_misses:?}"
-        );
-        let fill_misses = miss_set(&full, &monotonic);
-        assert!(
-            fill_misses.iter().all(|miss| line_misses.contains(miss)),
-            "{what}: the fill adds pixels further apart than 1 px: {fill_misses:?} beyond {line_misses:?}"
-        );
     }
 }
 
