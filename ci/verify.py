@@ -201,9 +201,18 @@ def static():
     # library builds with none, with each alone and with all of them (the
     # default, checked above). Without fonts, text no face can draw fails
     # with `FiggyError::NoFont`; that test draws on the CPU only.
-    for fonts in ([], ["font-sans"], ["font-math"], ["font-handwritten"]):
+    # Figgy Dashboard Sans (#527) is optional and off by default, outside
+    # `bundled-fonts`: the library builds with it alone and beside the
+    # defaults, the renderer's unit tests with it on, and the web crate
+    # forwards it.
+    for fonts in ([], ["font-sans"], ["font-math"], ["font-handwritten"], ["font-dashboard"],
+                  ["bundled-fonts", "font-dashboard"]):
         run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--no-default-features",
              *(["--features", ",".join(fonts)] if fonts else [])])
+    run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--profile", "test",
+         "--features", "serde,test-internals,font-dashboard"])
+    run(["cargo", "check", "--locked", "-p", "figgy", "--lib", "--target",
+         "wasm32-unknown-unknown", "--features", "font-dashboard"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
          "--features", "helpers,test-internals", "--test", "no_bundled_fonts"])
     # The model's tests also build without serde: a wire test is gated on it.
@@ -472,6 +481,13 @@ def packages(allow_dirty, shard="all"):
                  *shard_filters(shard)]]
         if whole:
             runs.append([*base, "--no-fail-fast", "--doc"])
+            # The optional Figgy Dashboard Sans (#527) is off in the runs
+            # above; its tests run once more with it on.
+            dashboard = ["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
+                         "--no-fail-fast", "--features",
+                         "serde,test-internals,font-dashboard"]
+            runs.append([*dashboard, "--test", "dashboard_font", "--", "--test-threads=1"])
+            runs.append([*dashboard, "--lib", "--", "--test-threads=1", "dashboard_faces"])
         for args in runs:
             try:
                 run(args, cwd=extracted)

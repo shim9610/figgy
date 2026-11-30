@@ -84,6 +84,11 @@ impl ResolvedFontCache {
 //   - `font-handwritten`: Dewdrop Pen v0.105, the handwritten face the sketch
 //     draw style selects, four styles (MIT, fonts/LICENSE-DewdropPen.txt).
 //   - `font-math`: New Computer Modern Math, in `math_font`.
+// One more is optional and off by default, outside `bundled-fonts`:
+//   - `font-dashboard`: Figgy Dashboard Sans v0.102, four weights (MIT,
+//     fonts/LICENSE-FiggyDashboardSans.txt), which `RichText.font` names
+//     by family ([`dashboard_font`]); the dashboard theme family uses it
+//     (#527).
 
 #[cfg(feature = "font-sans")]
 static EMBEDDED_REGULAR: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
@@ -101,6 +106,15 @@ static HANDWRITTEN_BOLD: &[u8] = include_bytes!("../fonts/DewdropPen-Bold.otf");
 static HANDWRITTEN_ITALIC: &[u8] = include_bytes!("../fonts/DewdropPen-Italic.otf");
 #[cfg(feature = "font-handwritten")]
 static HANDWRITTEN_BOLD_ITALIC: &[u8] = include_bytes!("../fonts/DewdropPen-BoldItalic.otf");
+
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_REGULAR: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-Regular.otf");
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_MEDIUM: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-Medium.otf");
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_SEMIBOLD: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-SemiBold.otf");
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_BOLD: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-Bold.otf");
 
 #[cfg(feature = "font-sans")]
 fn embedded_bytes(bold: bool, italic: bool) -> &'static [u8] {
@@ -387,7 +401,9 @@ const BUNDLED_FAMILY: &str = "Liberation Sans";
 /// family name), so `true` means resolution finds a face for the family.
 /// The empty string names the default face: it is available when some face
 /// resolves (always, with `font-sans`). With `font-sans`, `"Liberation Sans"`
-/// is always available too, on wasm included; apart from those, on wasm only
+/// is always available too, on wasm included, and with `font-dashboard` so
+/// are `"Figgy Dashboard Sans"`, `"Figgy Dashboard Sans Medium"` and
+/// `"Figgy Dashboard Sans SemiBold"` (#527); apart from those, on wasm only
 /// registered fonts count, because there is no system font database.
 /// Generic CSS names such as `"sans-serif"` are not family names and report
 /// `false`, because resolution falls back for them.
@@ -401,6 +417,7 @@ pub fn font_family_available(family: &str) -> bool {
         return true;
     }
     query_font(&font_registry().fonts.load().db, family, false, false).is_some()
+        || dashboard_font(family, false).is_some()
         || system_family_available(family)
 }
 
@@ -414,8 +431,58 @@ fn system_family_available(_family: &str) -> bool {
     false
 }
 
+/// The registered face for `family`, then, with the `font-dashboard`
+/// feature, the bundled Figgy Dashboard Sans face the family names
+/// ([`dashboard_font`]): a host's registered files win, as they win over
+/// installed ones.
 fn lookup_registered_font(family: &str, bold: bool, italic: bool) -> Option<FaceBacking> {
-    font_registry().fonts.load().lookup(family, bold, italic)
+    font_registry()
+        .fonts
+        .load()
+        .lookup(family, bold, italic)
+        .or_else(|| dashboard_font(family, bold))
+}
+
+/// The family names of the bundled Figgy Dashboard Sans (#527): Regular,
+/// with Bold for a bold segment, and the Medium and SemiBold weights under
+/// their legacy (RIBBI) family names. The font files name every weight's
+/// typographic family "Figgy Dashboard Sans", so these names are matched
+/// here rather than through a font database.
+#[cfg(feature = "font-dashboard")]
+const DASHBOARD_FAMILY: &str = "Figgy Dashboard Sans";
+#[cfg(feature = "font-dashboard")]
+const DASHBOARD_MEDIUM_FAMILY: &str = "Figgy Dashboard Sans Medium";
+#[cfg(feature = "font-dashboard")]
+const DASHBOARD_SEMIBOLD_FAMILY: &str = "Figgy Dashboard Sans SemiBold";
+
+/// The bundled Figgy Dashboard Sans face `family` names (#527), parsed once
+/// per weight: "Figgy Dashboard Sans" is Regular, or Bold when `bold`;
+/// "Figgy Dashboard Sans Medium" and "Figgy Dashboard Sans SemiBold" are
+/// those weights in either case, as a family with one face resolves. The
+/// font has no italic, so an italic segment takes the upright face. `None`
+/// for any other family and without the `font-dashboard` feature, so
+/// resolution goes on to the system fonts and the default face.
+fn dashboard_font(family: &str, bold: bool) -> Option<FontRef<'static>> {
+    #[cfg(feature = "font-dashboard")]
+    {
+        static REGULAR: OnceLock<FontRef<'static>> = OnceLock::new();
+        static MEDIUM: OnceLock<FontRef<'static>> = OnceLock::new();
+        static SEMIBOLD: OnceLock<FontRef<'static>> = OnceLock::new();
+        static BOLD: OnceLock<FontRef<'static>> = OnceLock::new();
+        let (cell, bytes) = match (family, bold) {
+            (DASHBOARD_FAMILY, false) => (&REGULAR, DASHBOARD_REGULAR),
+            (DASHBOARD_FAMILY, true) => (&BOLD, DASHBOARD_BOLD),
+            (DASHBOARD_MEDIUM_FAMILY, _) => (&MEDIUM, DASHBOARD_MEDIUM),
+            (DASHBOARD_SEMIBOLD_FAMILY, _) => (&SEMIBOLD, DASHBOARD_SEMIBOLD),
+            _ => return None,
+        };
+        Some(*cell.get_or_init(|| bundled_face(bytes)))
+    }
+    #[cfg(not(feature = "font-dashboard"))]
+    {
+        let _ = (family, bold);
+        None
+    }
 }
 
 fn lookup_registered_fallback(ch: char, bold: bool, italic: bool) -> Option<FaceBacking> {
@@ -608,7 +675,8 @@ fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
     not(any(
         feature = "font-sans",
         feature = "font-math",
-        feature = "font-handwritten"
+        feature = "font-handwritten",
+        feature = "font-dashboard"
     )),
     allow(dead_code)
 )]
@@ -1994,6 +2062,36 @@ mod dashed_rule_tests {
             assert_eq!(parsed.offset, 0);
         }
         assert!(math_font::MathFace::for_family("").is_some());
+    }
+
+    /// #527: with `font-dashboard`, each Figgy Dashboard Sans family name
+    /// resolves through the family lookup to its bundled face, a single face
+    /// at offset 0; the Regular family's bold segment takes the Bold face, a
+    /// one-face family keeps its face for bold, and an italic segment takes
+    /// the upright face (the font has no italic).
+    #[cfg(feature = "font-dashboard")]
+    #[test]
+    fn dashboard_faces_resolve_by_family_name() {
+        for (family, bold, bytes) in [
+            (DASHBOARD_FAMILY, false, DASHBOARD_REGULAR),
+            (DASHBOARD_FAMILY, true, DASHBOARD_BOLD),
+            (DASHBOARD_MEDIUM_FAMILY, false, DASHBOARD_MEDIUM),
+            (DASHBOARD_MEDIUM_FAMILY, true, DASHBOARD_MEDIUM),
+            (DASHBOARD_SEMIBOLD_FAMILY, false, DASHBOARD_SEMIBOLD),
+            (DASHBOARD_SEMIBOLD_FAMILY, true, DASHBOARD_SEMIBOLD),
+        ] {
+            let parsed = FontRef::from_index(bytes, 0).expect("bundled font parses");
+            assert_eq!(parsed.offset, 0);
+            for italic in [false, true] {
+                let face = resolve_font(family, bold, italic).expect("a face");
+                assert!(
+                    std::ptr::eq(face.data, bytes),
+                    "{family} bold={bold} italic={italic}"
+                );
+            }
+            assert!(font_family_available(family));
+        }
+        assert!(dashboard_font("figgy dashboard sans", false).is_none());
     }
 
     // The band of a filled line's legend mark is painted under the rule in

@@ -9,9 +9,11 @@
 //! - [`document`]: a transparent background, an open frame without ticks in
 //!   the text colour and a pale value grid;
 //! - [`cool_slate`], [`midnight`] and [`warm_paper`]: the scene chrome in
-//!   the colours of those families.
+//!   the colours of those families;
+//! - [`dashboard`]: the scene chrome on a cool grey page with white panels,
+//!   its texts in Figgy Dashboard Sans (#527).
 
-use super::{ChartKind, RadialTheme, Theme, ThemeFamily};
+use super::{ChartKind, ChromeTheme, RadialTheme, Theme, ThemeFamily, Typeface};
 use crate::color::Color;
 use crate::colormap::ColorMap;
 use crate::line::LineStylePreset;
@@ -27,17 +29,21 @@ mod xy;
 /// [`MIN_PALETTE`] colours ([`filled`]).
 pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
     let mut theme = designed_member(family, kind);
-    // The fill the series are drawn on, as the theme matrix test reads it.
-    let chrome = &theme.chrome;
-    let paper = match chrome.plot_background {
-        Some(fill) if fill.a == 1.0 => fill,
-        _ => chrome.background.unwrap_or(Color::WHITE),
-    };
+    let paper = paper(&theme.chrome);
     let series = &mut theme.series;
     series.palette = filled(&series.palette, family, paper);
     series.range_bars.states = filled(&series.range_bars.states, family, paper);
     series.ternary.regions = filled(&series.ternary.regions, family, paper);
     theme
+}
+
+/// The fill the series are drawn on, as the theme matrix test reads it:
+/// the plot's opaque fill, otherwise the chart's, otherwise white.
+fn paper(chrome: &ChromeTheme) -> Color {
+    match chrome.plot_background {
+        Some(fill) if fill.a == 1.0 => fill,
+        _ => chrome.background.unwrap_or(Color::WHITE),
+    }
 }
 
 /// `family`'s member for `kind` as designed, before [`filled`].
@@ -93,6 +99,7 @@ fn fill_sources(family: ThemeFamily) -> [ColorCycle; 3] {
         ThemeFamily::CoolSlate => [ColorCycle::Tableau10, ColorCycle::Dark2],
         ThemeFamily::Midnight => [ColorCycle::Set2, ColorCycle::Plotly],
         ThemeFamily::WarmPaper => [ColorCycle::Dark2, ColorCycle::Tableau10],
+        ThemeFamily::Dashboard => [ColorCycle::Tableau10, ColorCycle::Dark2],
     };
     [first, second, ColorCycle::HighContrast]
 }
@@ -251,6 +258,17 @@ const WARM_BG: Color = rgb(252, 249, 244);
 const WARM_INK: Color = rgb(70, 60, 56);
 const WARM_GRID: Color = rgb(235, 228, 216);
 
+/// The dashboard family's page, panels, ink, secondary text and hairline
+/// grid, its primary blue, and the green and red of rises and falls (#527).
+const DASH_PAGE: Color = rgb(238, 242, 246);
+const DASH_PANEL: Color = Color::WHITE;
+const DASH_INK: Color = rgb(27, 36, 48);
+const DASH_MUTED: Color = rgb(91, 102, 118);
+const DASH_GRID: Color = rgb(226, 231, 238);
+const DASH_BLUE: Color = rgb(31, 78, 154);
+const DASH_GREEN: Color = rgb(26, 127, 90);
+const DASH_RED: Color = rgb(192, 57, 43);
+
 /// The gallery family's ink: the gallery's navy title.
 const GALLERY_INK: Color = rgb(24, 39, 63);
 
@@ -279,6 +297,16 @@ const NIGHT_PALETTE: [Color; 6] = [
     rgb(96, 208, 232),
     rgb(196, 160, 250),
 ];
+/// One strong blue first, then colours that stay apart from it and from
+/// the green and red the dashboard keeps for rises and falls.
+const DASH_PALETTE: [Color; 6] = [
+    DASH_BLUE,
+    rgb(0, 137, 138),
+    rgb(222, 145, 32),
+    rgb(118, 86, 186),
+    rgb(79, 148, 214),
+    rgb(120, 132, 150),
+];
 const WARM_PALETTE: [Color; 6] = [
     rgb(204, 88, 64),
     rgb(45, 140, 135),
@@ -295,6 +323,7 @@ fn palette(family: ThemeFamily) -> Vec<Color> {
         ThemeFamily::CoolSlate => COOL_PALETTE,
         ThemeFamily::Midnight => NIGHT_PALETTE,
         ThemeFamily::WarmPaper => WARM_PALETTE,
+        ThemeFamily::Dashboard => DASH_PALETTE,
     }
     .to_vec()
 }
@@ -335,6 +364,14 @@ fn colormap(family: ThemeFamily) -> ColorMap {
             rgb(170, 70, 58),
             rgb(96, 40, 56),
         ]),
+        ThemeFamily::Dashboard => ramp([
+            rgb(236, 242, 250),
+            rgb(192, 213, 238),
+            rgb(128, 170, 220),
+            rgb(66, 121, 190),
+            DASH_BLUE,
+            rgb(16, 40, 90),
+        ]),
     }
 }
 
@@ -357,6 +394,13 @@ fn mark_colormap(family: ThemeFamily) -> ColorMap {
             rgb(100, 50, 110),
             rgb(45, 40, 90),
         ]),
+        ThemeFamily::Dashboard => ramp([
+            rgb(120, 170, 225),
+            rgb(60, 120, 196),
+            DASH_BLUE,
+            rgb(22, 48, 104),
+            rgb(14, 26, 58),
+        ]),
         ThemeFamily::Gallery | ThemeFamily::Midnight => colormap(family),
     }
 }
@@ -370,6 +414,7 @@ fn family_chrome(family: ThemeFamily, kind: ChartKind) -> Theme {
         ThemeFamily::CoolSlate => cool_slate(kind),
         ThemeFamily::Midnight => midnight(kind),
         ThemeFamily::WarmPaper => warm_paper(kind),
+        ThemeFamily::Dashboard => dashboard(kind),
     };
     theme.series.fields.colormap = mark_colormap(family);
     theme
@@ -398,6 +443,29 @@ fn midnight(kind: ChartKind) -> Theme {
 /// Warm cream paper and brown ink.
 fn warm_paper(kind: ChartKind) -> Theme {
     inked_scene(kind, WARM_BG, WARM_INK, WARM_GRID)
+}
+
+/// The operations dashboard (#527): the scene chrome on a cool grey page
+/// with a white panel under the data and a white legend card, navy titles,
+/// slate tick labels, a hairline grid, compact text in Figgy Dashboard
+/// Sans and contour labels in its ink.
+fn dashboard(kind: ChartKind) -> Theme {
+    let mut theme = inked_scene(kind, DASH_PAGE, DASH_INK, DASH_GRID);
+    let chrome = &mut theme.chrome;
+    chrome.plot_background = Some(DASH_PANEL);
+    chrome.label_ink = DASH_MUTED;
+    chrome.frame_ink = rgb(160, 170, 184);
+    chrome.legend_ink = Some(DASH_INK);
+    chrome.typeface = Some(Typeface::dashboard_sans());
+    chrome.title_size = 28.0;
+    chrome.axis_title_size = 18.0;
+    chrome.tick_label_size = 16.0;
+    chrome.legend_size = 17.0;
+    chrome.legend_fill = DASH_PANEL;
+    chrome.legend_border = rgb(214, 221, 230);
+    chrome.legend_padding = 12.0;
+    chrome.colorbar.label_size = 15.0;
+    theme
 }
 
 /// A theme whose field covers the plot: no grid over it.

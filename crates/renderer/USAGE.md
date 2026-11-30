@@ -1080,7 +1080,7 @@ theme.series.palette[0] = Color::from_rgb8(255, 120, 0);
 chart.apply_custom_theme(&theme, &mut series)?;
 ```
 
-- **Families.** Four families (`ThemeFamily`), each with a member theme for
+- **Families.** Five families (`ThemeFamily`), each with a member theme for
   all 19 chart kinds and for the radial chart. Every member draws in
   `DrawStyle::Precise`.
 
@@ -1090,6 +1090,14 @@ chart.apply_custom_theme(&theme, &mut series)?;
   | `cool-slate` (`CoolSlate`) | A light dashboard: slate ink on a cool off-white |
   | `midnight` (`Midnight`) | A dark screen: pale ink on midnight navy |
   | `warm-paper` (`WarmPaper`) | Warm cream paper and brown ink, for reports and print |
+  | `dashboard` (`Dashboard`) | An operations dashboard: white panels on a cool grey page, navy ink, one strong blue first series, green rises and red falls, texts in Figgy Dashboard Sans |
+
+  The `dashboard` family names its typeface (`ChromeTheme::typeface`,
+  `Typeface::dashboard_sans()`): SemiBold titles, Medium headings and
+  Regular for the other texts and the tick labels. The face is bundled by
+  the optional `font-dashboard` Cargo feature, off by default; without it
+  those texts draw in the default face ([fonts](API.md#fonts)). The other
+  families name no typeface.
 
   `ThemeFamily::NAMES` (and `chart.theme_names()`) list the names,
   `ThemeFamily::named(name)` returns a family or `None`,
@@ -2231,7 +2239,7 @@ theme.series.palette[0] = Color::from_rgb8(255, 120, 0);
 chart.apply_custom_theme(&theme, &mut series)?;
 ```
 
-- **계열.** 계열(`ThemeFamily`)은 네 가지이고, 각 계열은 19개 차트 종류와 원형 차트에 구성원
+- **계열.** 계열(`ThemeFamily`)은 다섯 가지이고, 각 계열은 19개 차트 종류와 원형 차트에 구성원
   테마를 하나씩 둔다. 구성원은 모두 `DrawStyle::Precise`로 그린다.
 
   | 계열 | 모양 |
@@ -2240,6 +2248,12 @@ chart.apply_custom_theme(&theme, &mut series)?;
   | `cool-slate`(`CoolSlate`) | 밝은 대시보드. 차가운 흰색 바탕에 슬레이트색 글자 |
   | `midnight`(`Midnight`) | 어두운 화면. 짙은 남색 바탕에 옅은 글자 |
   | `warm-paper`(`WarmPaper`) | 따뜻한 크림색 종이와 갈색 글자. 보고서와 인쇄용 |
+  | `dashboard`(`Dashboard`) | 운영 대시보드. 차가운 회색 바탕 위 흰 패널, 남색 글자, 진한 파란색 첫 계열, 상승은 초록·하락은 빨강, 글자는 Figgy Dashboard Sans |
+
+  `dashboard` 계열은 서체를 지정한다(`ChromeTheme::typeface`, `Typeface::dashboard_sans()`).
+  제목은 SemiBold, 소제목은 Medium, 나머지 글자와 눈금 레이블은 Regular로 그린다.
+  이 글꼴은 선택 Cargo 기능 `font-dashboard`로 들어가며 기본값은 꺼져 있다.
+  기능을 켜지 않으면 해당 글자는 기본 글꼴로 그린다([글꼴](API.md#fonts)). 다른 계열은 서체를 지정하지 않는다.
 
   `ThemeFamily::NAMES`(와 `chart.theme_names()`)는 이름 목록이고, `ThemeFamily::named(name)`은
   계열이나 `None`을, `ThemeFamily::parse(name)`은 계열이나 `ThemeError::UnknownName`을 돌려준다.

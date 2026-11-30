@@ -1994,6 +1994,7 @@ fn every_family_has_a_member_for_every_kind() {
             ThemeFamily::CoolSlate,
             ThemeFamily::Midnight,
             ThemeFamily::WarmPaper,
+            ThemeFamily::Dashboard,
         ] {
             assert!(
                 family.theme(kind).chrome.background.is_some(),
@@ -2231,7 +2232,7 @@ fn an_unknown_name_lists_the_family_names() {
         assert!(
             error
                 .to_string()
-                .ends_with(": use one of gallery, cool-slate, midnight, warm-paper"),
+                .ends_with(": use one of gallery, cool-slate, midnight, warm-paper, dashboard"),
             "{error}"
         );
         assert_eq!((&config, &series), (&declared, &declared_series));
@@ -2408,7 +2409,7 @@ fn theme_errors_say_what_to_do_next() {
         "{wrong}"
     );
     assert!(
-        wrong.contains("gallery, cool-slate, midnight, warm-paper"),
+        wrong.contains("gallery, cool-slate, midnight, warm-paper, dashboard"),
         "{wrong}"
     );
     // The text names a scope that leaves the refusing chart out: a
@@ -2436,7 +2437,7 @@ fn theme_errors_say_what_to_do_next() {
     );
     assert!(base.contains("apply_custom_theme"), "{base}");
     assert!(
-        base.contains("gallery, cool-slate, midnight, warm-paper"),
+        base.contains("gallery, cool-slate, midnight, warm-paper, dashboard"),
         "{base}"
     );
     let style = ThemeError::UnsupportedDrawStyle {
@@ -2451,7 +2452,7 @@ fn theme_errors_say_what_to_do_next() {
     .to_string();
     assert_eq!(
         unknown,
-        "no theme family \"neon\": use one of gallery, cool-slate, midnight, warm-paper"
+        "no theme family \"neon\": use one of gallery, cool-slate, midnight, warm-paper, dashboard"
     );
     // A subplot index error is a type of its own, which a theme error
     // wraps and names as its source.
@@ -3047,4 +3048,148 @@ fn with_palette_selects_a_preset() {
         };
         assert_eq!(xy.line.as_ref().unwrap().line_color, cycle.color(1));
     }
+}
+
+// #527: the dashboard family names Figgy Dashboard Sans per text role:
+// SemiBold for the chart's and the panels' titles, Regular for the axis
+// titles, the legend and the tick labels, on the base chart, its overlays
+// and every subplot. Its radial member sets the labels' and the title's
+// families too.
+#[test]
+fn the_dashboard_family_sets_its_typeface_by_role() {
+    let face = Typeface::dashboard_sans();
+    assert_eq!(face.title, "Figgy Dashboard Sans SemiBold");
+    assert_eq!(face.heading, "Figgy Dashboard Sans Medium");
+    assert_eq!(face.text, "Figgy Dashboard Sans");
+    assert_eq!(face.tick_labels, "Figgy Dashboard Sans");
+    for kind in ChartKind::ALL {
+        let member = ThemeFamily::Dashboard.theme(kind);
+        assert_eq!(member.chrome.typeface.as_ref(), Some(&face), "{kind}");
+        // The page is grey, the data sits on a white panel.
+        assert_eq!(member.chrome.plot_background, Some(Color::WHITE), "{kind}");
+    }
+    let (mut config, mut series) = rich_chart();
+    for subplot in &mut config.subplots {
+        subplot.config.chart_title.text = RichText::plain("Panel", Color::BLACK, 20.0, "");
+    }
+    Theme::apply_named("dashboard", &mut config, &mut series, ThemeScope::All).unwrap();
+    let charts = std::iter::once(&config).chain(config.subplots.iter().map(|s| &s.config));
+    for chart in charts {
+        assert_eq!(chart.chart_title.text.font, face.title);
+        for axis in [&chart.bottom_x, &chart.left_y, &chart.top_x, &chart.right_y] {
+            assert_eq!(axis.title_option.text.font, face.text);
+            assert_eq!(axis.label_style.label_font, face.tick_labels);
+        }
+        assert_eq!(chart.legend.content.font, face.text);
+    }
+    let overlay = &config.overlays[0];
+    assert_eq!(overlay.y_axis.label_style.label_font, face.tick_labels);
+    assert_eq!(overlay.y_axis.title_option.text.font, face.text);
+    // The dashboard's rises, falls and totals.
+    let range = ThemeFamily::Dashboard.theme(ChartKind::RangeBars);
+    let range = range.series.range_bars;
+    assert_eq!(range.up, Some(catalog_color(26, 127, 90)));
+    assert_eq!(range.down, Some(catalog_color(192, 57, 43)));
+    assert_eq!(
+        ThemeFamily::Dashboard.theme(ChartKind::Line).series.palette[0],
+        catalog_color(31, 78, 154)
+    );
+
+    let mut chart = crate::defaults::radial_chart().with_title("Title");
+    let radial = ThemeFamily::Dashboard.radial();
+    assert_eq!(radial.typeface.as_ref(), Some(&face));
+    radial.apply(&mut chart);
+    assert_eq!(chart.font_family, face.text);
+    assert_eq!(chart.chart_title.unwrap().text.font, face.title);
+}
+
+/// An 8-bit colour as the catalog writes it.
+fn catalog_color(r: u8, g: u8, b: u8) -> Color {
+    Color::new(
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        1.0,
+    )
+}
+
+// #527: a custom typeface sets the headings of an energy-level chart, and
+// a theme without one writes `ChromeTheme::font` into every chrome text as
+// before.
+#[test]
+fn a_typeface_names_each_role_and_none_keeps_the_single_font() {
+    let face = Typeface::new()
+        .with_title("T".into())
+        .with_heading("H".into())
+        .with_text("X".into())
+        .with_tick_labels("K".into());
+    let mut theme = Theme::documented(ChartKind::Line);
+    theme.chrome = theme.chrome.with_typeface(Some(face));
+    let (mut config, mut series) = rich_chart();
+    theme
+        .apply(&mut config, &mut series, ThemeScope::Base)
+        .unwrap();
+    assert_eq!(config.chart_title.text.font, "T");
+    assert_eq!(config.bottom_x.title_option.text.font, "X");
+    assert_eq!(config.bottom_x.label_style.label_font, "K");
+    assert_eq!(config.legend.content.font, "X");
+
+    let mut theme = Theme::documented(ChartKind::Line);
+    theme.chrome = theme.chrome.with_font("Single".into());
+    let (mut config, mut series) = rich_chart();
+    theme
+        .apply(&mut config, &mut series, ThemeScope::Base)
+        .unwrap();
+    assert_eq!(config.chart_title.text.font, "Single");
+    assert_eq!(config.bottom_x.title_option.text.font, "Single");
+    assert_eq!(config.bottom_x.label_style.label_font, "Single");
+    assert_eq!(config.legend.content.font, "Single");
+}
+
+// #527: the families before the dashboard name no typeface, so every
+// chrome text keeps the default face they drew with, and their saved form
+// has no `typeface` field.
+#[test]
+fn the_earlier_families_name_no_typeface() {
+    for family in [
+        ThemeFamily::Gallery,
+        ThemeFamily::CoolSlate,
+        ThemeFamily::Midnight,
+        ThemeFamily::WarmPaper,
+    ] {
+        for kind in ChartKind::ALL {
+            let member = family.theme(kind);
+            assert_eq!(member.chrome.typeface, None, "{family} {kind}");
+            assert_eq!(member.chrome.font, "", "{family} {kind}");
+        }
+        assert_eq!(family.radial().typeface, None, "{family}");
+        let (mut config, mut series) = rich_chart();
+        Theme::apply_named(family.name(), &mut config, &mut series, ThemeScope::All).unwrap();
+        assert_eq!(config.chart_title.text.font, "", "{family}");
+        assert_eq!(config.bottom_x.label_style.label_font, "", "{family}");
+        assert_eq!(config.legend.content.font, "", "{family}");
+    }
+}
+
+// #527: a theme saved before the typeface field reads it as `None`, and a
+// theme without one saves no `typeface` field; the dashboard's round
+// trips with its typeface.
+#[cfg(feature = "serde")]
+#[test]
+fn a_typeface_is_optional_on_the_wire() {
+    let gallery = serde_json::to_value(ThemeFamily::Gallery.theme(ChartKind::Line)).unwrap();
+    assert!(gallery["chrome"].get("typeface").is_none());
+    let radial = serde_json::to_value(ThemeFamily::Gallery.radial()).unwrap();
+    assert!(radial.get("typeface").is_none());
+    let dashboard = ThemeFamily::Dashboard.theme(ChartKind::Line);
+    let mut json = serde_json::to_value(&dashboard).unwrap();
+    assert_eq!(
+        json["chrome"]["typeface"]["title"],
+        "Figgy Dashboard Sans SemiBold"
+    );
+    let back: Theme = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(back, dashboard);
+    json["chrome"].as_object_mut().unwrap().remove("typeface");
+    let older: Theme = serde_json::from_value(json).unwrap();
+    assert_eq!(older.chrome.typeface, None);
 }

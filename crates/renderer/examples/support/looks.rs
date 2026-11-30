@@ -1,6 +1,7 @@
 //! The gallery's scene-specific looks: chart themes built as values for one
 //! picture each (#295). The public way to theme a chart is a family
-//! (`ThemeFamily`: `gallery`, `cool-slate`, `midnight`, `warm-paper`); a
+//! (`ThemeFamily`: `gallery`, `cool-slate`, `midnight`, `warm-paper`,
+//! `dashboard`); a
 //! look that is not a family member is a custom `Theme` the example builds
 //! here and applies with `Chart::apply_custom_theme`, or a `RadialTheme`
 //! applied with `RadialTheme::apply`.

@@ -225,6 +225,17 @@ boxes. Keep `helpers` for the `Default` impls the examples use:
 renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
 ```
 
+One more font is optional and off by default: `font-dashboard` bundles Figgy
+Dashboard Sans (four weights, about 350 KB, tabular figures), the face of the
+`dashboard` theme family. Text names it by family: `"Figgy Dashboard Sans"`
+(Regular, Bold for a bold segment), `"Figgy Dashboard Sans Medium"` and
+`"Figgy Dashboard Sans SemiBold"`. Without the feature those names fall back
+to the default face, as any unknown family does:
+
+```toml
+renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", features = ["font-dashboard"] }
+```
+
 With a local checkout, use `path = "../figgy/crates/renderer"` (relative to your
 application) instead of `git`. Code written for 0.18 needs the changes listed in
 the 0.19 entry of the [changelog](CHANGELOG.md); each breaking change there
@@ -438,7 +449,8 @@ Bundled fonts retain their own notices: [Liberation Sans](crates/renderer/fonts/
 (SIL OFL 1.1), [Dewdrop Pen](crates/renderer/fonts/LICENSE-DewdropPen.txt) (MIT), the
 handwritten face of sketch charts, and
 [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt) (GUST Font License),
-the face used for formulas in rich text.
+the face used for formulas in rich text, and, with the optional `font-dashboard`
+feature, [Figgy Dashboard Sans](crates/renderer/fonts/LICENSE-FiggyDashboardSans.txt) (MIT).
 The palette presets ([`ColorCycle`](crates/renderer/USAGE.md#palette-presets)) keep their
 sources' terms: ColorBrewer Set2 and Dark2 (Apache-2.0; this product includes color
 specifications and designs developed by Cynthia Brewer, http://colorbrewer.org/),
