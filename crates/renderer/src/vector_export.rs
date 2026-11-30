@@ -699,6 +699,10 @@ impl GlyphSink for VectorSink<'_> {
         rect_path(self.out, r);
         self.out.end_path();
     }
+
+    fn no_font(&mut self, role: crate::FontRole) {
+        self.error.get_or_insert(FiggyError::NoFont { role });
+    }
 }
 
 // The passes of a document.
@@ -1736,6 +1740,8 @@ impl GlyphSink for PartsTwin<'_> {
             (self.out)(WrittenPart::TextRect(r));
         }
     }
+
+    fn no_font(&mut self, _: crate::FontRole) {}
 }
 
 /// Every part [`Renderer::export_svg`] and

@@ -608,7 +608,12 @@ impl Formula<'_> {
             };
             return MBox::empty(width);
         }
-        let (font, glyph, math) = self.leaf_glyph(seg, ch, style);
+        let Some((font, glyph, math)) = self.leaf_glyph(seg, ch, style) else {
+            // No face draws the character (#525): it takes no room, and a
+            // painting sink fails the draw with `NoFont`.
+            sink.no_font(self.policy.role());
+            return MBox::empty(0.0);
+        };
         let g = glyph_extents_id(font, size, glyph);
         let (width, inset) = match seg.field_em {
             Some(f) => (f * size, (f * size - g.advance) * 0.5),
@@ -644,17 +649,17 @@ impl Formula<'_> {
     /// math and Greek characters from the math face (their mathematical
     /// alphanumeric, its script alternate in script styles), text from the
     /// policy's chain; a character the math face lacks falls back to the
-    /// standard chain.
+    /// standard chain. `None` when no face resolves at all (#525).
     fn leaf_glyph(
         &self,
         seg: &RichSegment,
         ch: char,
         style: Style,
-    ) -> (FontRef<'static>, u16, bool) {
+    ) -> Option<(FontRef<'static>, u16, bool)> {
         let ch = match seg.char_set {
             CharSet::Text => {
-                let font = glyph_font(self.policy, &self.rt.font, seg.bold, seg.italic, ch);
-                return (font, font.charmap().map(ch), false);
+                let font = glyph_font(self.policy, &self.rt.font, seg.bold, seg.italic, ch)?;
+                return Some((font, font.charmap().map(ch), false));
             }
             CharSet::Greek => greek_char(ch),
             CharSet::Math => ch,
@@ -672,15 +677,15 @@ impl Formula<'_> {
                 seg.bold,
                 seg.italic,
                 ch,
-            );
-            return (font, font.charmap().map(ch), false);
+            )?;
+            return Some((font, font.charmap().map(ch), false));
         }
         let level = style.level.saturating_sub(1);
-        (
+        Some((
             self.face.font,
             self.face.script_alternate(glyph, level),
             true,
-        )
+        ))
     }
 
     /// The shape of `stretched` at `size`, in `style`.
@@ -1910,6 +1915,7 @@ mod tests {
             self.0.push(glyph);
         }
         fn rect(&mut self, _: RectF, _: &Color) {}
+        fn no_font(&mut self, _: crate::FontRole) {}
     }
 
     fn tex(src: &str) -> RichText {
@@ -2036,9 +2042,9 @@ mod tests {
         };
         let prime = leaf('′', 0, 0);
         let script = Style::TEXT.sup();
-        let (_, base_glyph, _) = f.leaf_glyph(&prime, prime.text, Style::TEXT);
-        let (_, script_glyph, _) = f.leaf_glyph(&prime, prime.text, script);
-        let (_, tiny_glyph, _) = f.leaf_glyph(&prime, prime.text, script.sup());
+        let (_, base_glyph, _) = f.leaf_glyph(&prime, prime.text, Style::TEXT).unwrap();
+        let (_, script_glyph, _) = f.leaf_glyph(&prime, prime.text, script).unwrap();
+        let (_, tiny_glyph, _) = f.leaf_glyph(&prime, prime.text, script.sup()).unwrap();
         assert_eq!(base_glyph, face.glyph('′'));
         assert_eq!(script_glyph, face.script_alternate(base_glyph, 1));
         assert_eq!(tiny_glyph, face.script_alternate(base_glyph, 2));

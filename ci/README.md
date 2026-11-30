@@ -121,7 +121,11 @@ workspace, so a root dependency bump does not refresh their `Cargo.lock`.
 
 1. Native workspace checks with default and all optional features, including examples.
    The model and renderer libraries (and their unit tests) also build without
-   the default `helpers` feature, native and WASM. A clippy gate fails on panic
+   the default `helpers` feature, native and WASM. The renderer library also
+   builds with each bundled font feature alone (`font-sans`, `font-math`,
+   `font-handwritten`) and with none, and the CPU-only `no_bundled_fonts`
+   test checks that text without a face fails with `FiggyError::NoFont` and
+   works once a font is registered. A clippy gate fails on panic
    paths, dropped errors and lock types in product code (`PANIC_GATE_LINTS` in
    `verify.py`).
 2. Compilation for `wasm32-unknown-unknown`, including every browser test target
@@ -426,6 +430,9 @@ Vulkan(렌더 장치가 없으면 lavapipe)에서 체크아웃 자체를 검사�
 `figgy`)을 포함한 워크스페이스 전체 테스트를 실행하고, 워크스페이스에 속하지 않는 `tools/playground`의
 selftest, `examples/egui`의 egui 예제 빌드 검사, `tools/loom-poller`의 loom 검사를 실행한다.
 `static` 단계는 이 독립 크레이트들의 `Cargo.lock`이 `--locked`로 여전히 해석되는지도 확인한다.
+렌더러 라이브러리가 내장 글꼴 기능(`font-sans`, `font-math`, `font-handwritten`)을 하나씩만 켜거나
+모두 끈 상태로도 빌드되는지 확인하고, CPU에서만 도는 `no_bundled_fonts` 테스트로 글꼴이 없을 때 텍스트가
+`FiggyError::NoFont`로 실패하고 글꼴을 등록하면 그려지는지 확인한다.
 selftest가 단계마다 내보낸 PNG는 실패해도 `playground-selftest`
 아티팩트로 7일간 남으므로 이전 실행과 비교해 렌더링 변화를 확인할 수 있다.
 이 작업은 변경 범위와 상관없이 매번 `cargo deny check`(`deny.toml`)도 실행해서, RustSec

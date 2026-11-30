@@ -521,7 +521,7 @@ mod frame_key_tests {
             ("interaction", |c| {
                 c.interaction.selected = Some(RadialTarget::main(0))
             }),
-            ("font_family", |c| c.font_family = "Comic Neue".into()),
+            ("font_family", |c| c.font_family = "Dewdrop Pen".into()),
             ("font_size", |c| c.font_size = 20.),
             ("label_color", |c| c.label_color = crate::Color::BLACK),
             ("background", |c| c.background = crate::Color::BLACK),

@@ -365,7 +365,7 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
     config["bottom_x"]["max"] = serde_json::json!(2.0);
     config["left_y"]["min"] = serde_json::json!(0.0);
     config["left_y"]["max"] = serde_json::json!(2.0);
-    config["bottom_x"]["label_style"]["label_font"] = serde_json::json!("Comic Neue");
+    config["bottom_x"]["label_style"]["label_font"] = serde_json::json!("Dewdrop Pen");
     let mut colorbar_axis = config["left_y"].clone();
     colorbar_axis["min"] = serde_json::json!(0.0);
     colorbar_axis["max"] = serde_json::json!(4.0);
@@ -426,7 +426,9 @@ async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
         .expect("export after rejected spacing");
 
     chart
-        .register_font(include_bytes!("../../renderer/fonts/ComicNeue-Regular.ttf"))
+        .register_font(include_bytes!(
+            "../../renderer/fonts/DewdropPen-Regular.otf"
+        ))
         .expect("register browser font");
     chart.frame().expect("frame after font generation change");
     chart

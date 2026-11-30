@@ -41,7 +41,7 @@ const STRINGS: &[&str] = &[
     "v",
     "m",
     "z1",
-    "Comic Neue",
+    "Dewdrop Pen",
     "rec_b",
 ];
 
@@ -716,11 +716,11 @@ fn chart_series() -> Vec<SeriesConfig> {
 }
 
 /// Make the bundled handwritten face resolvable by family name, so a
-/// `label_font` edit to "Comic Neue" draws different glyphs on every host.
+/// `label_font` edit to "Dewdrop Pen" draws different glyphs on every host.
 /// Other tests register the same bytes; registration is idempotent.
-fn register_comic_neue() {
+fn register_dewdrop_pen() {
     crate::text_render::register_font_bytes(
-        include_bytes!("../../fonts/ComicNeue-Regular.ttf").to_vec(),
+        include_bytes!("../../fonts/DewdropPen-Regular.otf").to_vec(),
     )
     .unwrap();
 }
@@ -903,7 +903,7 @@ fn run_suite(name: &str, config: Config, series: Vec<SeriesConfig>, size: (u32, 
 #[test]
 fn every_leaf_that_changes_the_resident_bodies_changes_the_key() {
     let _fonts = font_lock();
-    register_comic_neue();
+    register_dewdrop_pen();
     let mut tally = run_suite("panel", chart_config(), chart_series(), SIZE);
     tally.absorb(run_suite("overlay", overlay_config(), chart_series(), SIZE));
     tally.absorb(run_suite("offsets", offset_config(), chart_series(), SIZE));

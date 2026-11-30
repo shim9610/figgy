@@ -24,6 +24,19 @@ Add this dependency to your application's `Cargo.toml`:
 renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
 ```
 
+The default features bundle three fonts (about 3 MB): Liberation Sans for text
+(`font-sans`), New Computer Modern Math for formulas (`font-math`) and Dewdrop
+Pen for sketch charts (`font-handwritten`); `bundled-fonts` enables all three.
+A host that ships its own fonts sets `default-features = false`, enables the
+features it keeps (`helpers` for the `Default` impls the examples use) and
+registers its faces with `renderer::register_font_bytes`. Text that no face can
+draw then fails with `FiggyError::NoFont { role }` instead of drawing boxes; see
+[fonts](https://github.com/shim9610/figgy/blob/master/crates/renderer/API.md#fonts).
+
+```toml
+renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+```
+
 The Cargo package is **`figgy-renderer`**; the Rust import is **`renderer`**.
 This README describes 0.19.0-beta.4, which is not on crates.io: the latest
 release there is 0.18.1 (with figgy-model 0.12.1), whose API differs. Until
@@ -154,9 +167,9 @@ full native integration examples.
 ## License and verification
 
 Code is licensed under MIT OR Apache-2.0. Bundled fonts retain their respective
-OFL and GUST notices in `fonts/`: Liberation Sans and Comic Neue under the SIL
-OFL 1.1, and New Computer Modern Math, the math face, under the GUST Font
-License (shipped unmodified). The package includes source, shaders, fonts, guides,
+notices in `fonts/`: Liberation Sans under the SIL OFL 1.1, Dewdrop Pen, the
+handwritten face, under the MIT License, and New Computer Modern Math, the math
+face, under the GUST Font License (shipped unmodified). The package includes source, shaders, fonts, guides,
 runnable examples, tests and test fixtures. Gallery PNG/GIF assets and the egui
 examples (a separate crate) stay in the Git repository and are not installed
 with the crate. Architecture illustrations link to a fixed public source revision.

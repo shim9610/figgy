@@ -214,6 +214,17 @@ renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figg
 ```
 
 This uses the default branch, `master`, which carries the current 0.19 beta.
+The default features bundle three fonts, about 3 MB in all: Liberation Sans for
+text (`font-sans`), New Computer Modern Math for formulas (`font-math`) and
+Dewdrop Pen for sketch charts (`font-handwritten`). A host that ships its own
+fonts turns them off and registers its faces with `register_font_bytes`; text
+no face can draw then fails with `FiggyError::NoFont` instead of drawing
+boxes. Keep `helpers` for the `Default` impls the examples use:
+
+```toml
+renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+```
+
 With a local checkout, use `path = "../figgy/crates/renderer"` (relative to your
 application) instead of `git`. Code written for 0.18 needs the changes listed in
 the 0.19 entry of the [changelog](CHANGELOG.md); each breaking change there
@@ -423,8 +434,9 @@ requests. Report suspected vulnerabilities privately using [SECURITY.md](SECURIT
 ## License
 
 Code: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
-Bundled fonts retain their OFL and GUST notices: [Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt)
-and [Comic Neue](crates/renderer/fonts/LICENSE-ComicNeue.txt) (SIL OFL 1.1), and
+Bundled fonts retain their own notices: [Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt)
+(SIL OFL 1.1), [Dewdrop Pen](crates/renderer/fonts/LICENSE-DewdropPen.txt) (MIT), the
+handwritten face of sketch charts, and
 [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt) (GUST Font License),
 the face used for formulas in rich text.
 The palette presets ([`ColorCycle`](crates/renderer/USAGE.md#palette-presets)) keep their

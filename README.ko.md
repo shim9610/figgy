@@ -62,8 +62,12 @@ cargo run --locked -p figgy-renderer --example line
 ```
 
 한글을 그리려면 시스템에 한글 글꼴이 있거나 `renderer::text_render::register_font_bytes`로
-글꼴을 등록해야 합니다. 내장 글꼴(Liberation Sans, Comic Neue)에는 한글이 없고,
+글꼴을 등록해야 합니다. 내장 글꼴(Liberation Sans, Dewdrop Pen)에는 한글이 없고,
 WebAssembly에서는 시스템 글꼴을 찾지 않습니다.
+
+내장 글꼴은 기본 기능(`font-sans`, `font-math`, `font-handwritten`)으로 들어가며 모두 합쳐 약 3 MB입니다.
+직접 글꼴을 등록하는 프로그램은 `default-features = false`로 끄고 필요한 기능만 켤 수 있습니다.
+어떤 글꼴로도 그릴 수 없는 텍스트는 빈 상자 대신 `FiggyError::NoFont` 오류가 됩니다.
 
 기존 프로그램과 GPU 장치를 공유할 때는 **wgpu 30**을 사용합니다.
 렌더러는 GUI 프레임워크에 의존하지 않습니다. egui 예제는 자체 `Cargo.lock`을 가진 별도 크레이트
@@ -105,5 +109,5 @@ Linux/Vulkan과 Windows/DX12에서 네이티브 렌더링·픽셀 검사를 수�
 ## 라이선스
 
 코드: [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE).
-내장 글꼴에는 각 OFL·GUST 고지가 적용됩니다.
-[Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt) · [Comic Neue](crates/renderer/fonts/LICENSE-ComicNeue.txt)(SIL OFL 1.1) · [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt)(GUST Font License, 수식용 글꼴).
+내장 글꼴에는 각자의 고지가 적용됩니다.
+[Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt)(SIL OFL 1.1) · [Dewdrop Pen](crates/renderer/fonts/LICENSE-DewdropPen.txt)(MIT, 스케치 차트용 손글씨 글꼴) · [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt)(GUST Font License, 수식용 글꼴).

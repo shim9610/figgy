@@ -9,8 +9,6 @@
 //! a cell holds math; nothing is cached and nothing allocates. Values are in
 //! font units; [`MathFace::px`] scales one to a size in pixels.
 
-use std::sync::OnceLock;
-
 use read_fonts::tables::gsub::{AlternateSubst, Gsub, SingleSubst, SubstitutionSubtables};
 use read_fonts::tables::head::Head;
 use read_fonts::tables::math::{
@@ -21,13 +19,23 @@ use read_fonts::{FontData, FontRead};
 use swash::FontRef;
 
 // Bundled math face (GUST Font License, fonts/LICENSE-NewCMMath.txt):
-// New Computer Modern Math, shipped verbatim.
+// New Computer Modern Math, shipped verbatim behind the `font-math` feature
+// (#525).
+#[cfg(feature = "font-math")]
 static NEW_CM_MATH: &[u8] = include_bytes!("../../fonts/NewCMMath-Regular.otf");
 
-/// The bundled math face, parsed once.
-pub(in crate::text_render) fn bundled_math_font() -> FontRef<'static> {
-    static FACE: OnceLock<FontRef<'static>> = OnceLock::new();
-    *FACE.get_or_init(|| super::bundled_face(NEW_CM_MATH))
+/// The bundled math face, parsed once; `None` without the `font-math`
+/// feature.
+pub(in crate::text_render) fn bundled_math_font() -> Option<FontRef<'static>> {
+    #[cfg(feature = "font-math")]
+    {
+        static FACE: std::sync::OnceLock<FontRef<'static>> = std::sync::OnceLock::new();
+        Some(*FACE.get_or_init(|| super::bundled_face(NEW_CM_MATH)))
+    }
+    #[cfg(not(feature = "font-math"))]
+    {
+        None
+    }
 }
 
 /// A face with a MATH table, read through `read-fonts`.
@@ -87,16 +95,20 @@ impl Assembly {
 
 impl MathFace {
     /// The math face of a text whose family is `family`: the family's face
-    /// when it has a MATH table with constants, the bundled face otherwise.
-    /// `None` only if the bundled face has no MATH table (a corrupted
-    /// bundle; a test checks it has one): math then lays out flat.
+    /// when it has a MATH table with constants, the bundled face otherwise
+    /// (`font-math`), otherwise the first registered family whose regular
+    /// face has one (#525). `None` when none has: the formula then measures
+    /// flat and its draw fails with `NoFont { role: Math }`. A test checks
+    /// the bundled face has its table.
     pub(in crate::text_render) fn for_family(family: &str) -> Option<MathFace> {
         if !family.is_empty()
-            && let Some(face) = MathFace::of(super::resolve_font(family, false, false))
+            && let Some(face) = super::resolve_font(family, false, false).and_then(MathFace::of)
         {
             return Some(face);
         }
-        MathFace::of(bundled_math_font())
+        bundled_math_font()
+            .and_then(MathFace::of)
+            .or_else(|| super::first_registered_face(MathFace::of))
     }
 
     /// The MATH table view of `font`, or `None` when it has none.
@@ -371,7 +383,7 @@ mod tests {
         // A family without a MATH table falls back to the bundled face.
         assert_eq!(
             MathFace::for_family("Liberation Sans").unwrap().font.key,
-            bundled_math_font().key
+            bundled_math_font().unwrap().key
         );
     }
 
