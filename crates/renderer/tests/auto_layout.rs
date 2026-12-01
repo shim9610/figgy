@@ -382,12 +382,13 @@ fn layout_changes(before: &Config, after: &Config) -> Vec<String> {
 //   padding), puts each axis title beside its labels in a band set to
 //   labels, the 9 px gap, title and padding (10 px past the 20 px bottom
 //   title, 11 px past the 22 px left one; the bottom title moves 8 px
-//   outward, the left one 26 px), holds the last x label's overhang past
+//   outward, the left one 25 px), holds the last x label's overhang past
 //   the 8 px right tick, shrinks the bottom colourbar's band to its labels,
 //   its 16 px title (half the 18 px label font past them) and 8 px of
 //   padding, and pads its two-line 30 px title by 0.3 em above and below;
 //   above its first baseline the band holds the font's line ascent, which
-//   rises past the ink of "Released".
+//   rises past the ink of "Released". The document is a sketch, so its text
+//   is drawn in the handwritten face (Dewdrop Pen since #525).
 #[cfg(feature = "serde")]
 #[test]
 fn auto_layout_sets_the_default_and_the_released_config_documents_to_exact_bands() {
@@ -435,14 +436,14 @@ fn auto_layout_sets_the_default_and_the_released_config_documents_to_exact_bands
             (
                 "edited",
                 &[
-                    "top_x.out_margin 8 -> 20",
-                    "bottom_x.out_margin 80 -> 54",
+                    "top_x.out_margin 8 -> 21",
+                    "bottom_x.out_margin 80 -> 51",
                     "bottom_x.title_option.offset_y 0 -> 8",
-                    "left_y.out_margin 120 -> 97",
-                    "left_y.title_option.offset_y 0 -> -26",
-                    "right_y.out_margin 8 -> 15",
-                    "colorbar.axis.out_margin 60 -> 48",
-                    "chart_title.top_margin 48 -> 80",
+                    "left_y.out_margin 120 -> 94",
+                    "left_y.title_option.offset_y 0 -> -25",
+                    "right_y.out_margin 8 -> 14",
+                    "colorbar.axis.out_margin 60 -> 49",
+                    "chart_title.top_margin 48 -> 82",
                 ][..],
             ),
             (
