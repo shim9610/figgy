@@ -1186,6 +1186,34 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
 
 ### Model (`figgy-model` 0.13.0)
 
+- **`SeriesConfig` and the series kinds are sealed for growth** ([#551](https://github.com/shim9610/figgy/issues/551), phase 2). No wire form changes: every document parses, re-serializes and exports as before. These structs are `#[non_exhaustive]`, so a 0.19.x patch can add a field to them without breaking a host: `SeriesConfig`, `XySeries`, `ErrorBars`, `Stem`, `PointColorMap`, `PointSizeMap`, `FieldSeries`, `MatrixRef`, `FieldFillConfig`, `ContourConfig`, `ContourLabelConfig`, `RgbImageSeries`, `VectorSeries`, `StreamlineSeries`, `StreamlineArrows`, `HistogramSeries`, `CategoryBarSeries`, `CategoryBarSeriesLabels`, `CategoryBarOverride`, `BarGroups`, `RangeBarSeries`, `RangeWhiskers`, `RangeTotal`, `RangeStateStyle`, `RangeProgress`, `RangeConnector`, `RangeLink`, `RangeLinkSeries`, `BoxSeries`, `BoxPlotSeriesLabels`, `BoxPlotOverride`, `Violin`, `ViolinHalf`, `BoxPoints`, `TernarySeries`, `ParallelSeries`, `RadarPolygonSeries`, `RadarSeriesLabels`, `LineOffsets`, `MonotonicLineSeries`, `MonotonicAppend`, `TriMeshSeries`, `MeshValues`, `EnergyLevelSeries`, `EnergyLevel`, `IonizationLimit`, `LevelBand`, `EnergyLevelStyle`, `LevelStrokeStyle`, `LevelBandStyle`, `TransitionArrowStyle`, `SpectralColors`, `WavelengthLabels`, `FeynmanSeries`, `FeynmanVertex`, `Propagator`, `MomentumArrow`, `FeynmanStyle`, `FeynmanPicked` and `FeynmanLayout`.
+  - Each has a `with_<field>` setter per field, taking and returning `self`, and a constructor. A type whose every field has a documented default has `new()`, which builds without the `helpers` feature and returns what `Default` (still behind `helpers`) returns. The others take the fields that have no natural default: `SeriesConfig::new(series_id, x_column, y_column, render_type)`, `XySeries::new(scatter, line)` with the shortcuts `XySeries::scatter(style)` and `XySeries::line(style)`, `ErrorBars::new(x, y, style)`, `FieldSeries::new(matrix)`, `MatrixRef::new(columns, orientation)`, `ContourConfig::new(levels, line)`, `VectorSeries::new(components)`, `HistogramSeries::new()`, `CategoryBarSeries::new(color)`, `RangeBarSeries::new(color, start)`, `BoxSeries::new(color)`, `TernarySeries::new(c_column)`, `TriMeshSeries::new(triangles, values)`, `EnergyLevel::new(id, column, energy)`, `MonotonicLineSeries::new(group, channel, line)`, `MonotonicAppend::new(sliding)` (or `MonotonicAppend::sliding()` / `growing()`), and so on; the constructors that existed (`FeynmanVertex::new`, `Propagator::new`, `RangeLink::new`, `Violin::new`, `BoxPlotOverride::new`, `CategoryBarOverride::new`) are unchanged. Column ids and other string fields take `impl Into<String>` in the constructors. The `helpers` constructors (`SeriesConfig::line`, `scatter`, `histogram`, …) and modifiers work as before.
+  - Migration: a struct literal outside `figgy-model` becomes a constructor chain; a literal with a base (`..other`) chains from the base, and an exhaustive pattern adds `..`. For example
+
+    ```rust,ignore
+    // Before
+    let series = SeriesConfig {
+        series_id: "sin".into(),
+        source_id: None,
+        label: None,
+        x_column: "x".into(),
+        y_column: "y".into(),
+        z_column: None,
+        render_type: DataRenderType::Xy(XySeries {
+            scatter: None,
+            line: Some(line),
+            errors: None,
+            stem: None,
+        }),
+    };
+    let levels = EnergyLevelSeries { levels, ..EnergyLevelSeries::default() };
+    let DataRenderType::Histogram(HistogramSeries { bar }) = &series.render_type else { return };
+
+    // After
+    let series = SeriesConfig::new("sin", "x", "y", DataRenderType::Xy(XySeries::line(line)));
+    let levels = EnergyLevelSeries::new().with_levels(levels);
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &series.render_type else { return };
+    ```
 - **Lists that grow are slices; `ColorCycle` is `#[non_exhaustive]`** (API review before the 0.19.0 tag). No wire form changes.
   - `ThemeFamily::ALL`, `ChartKind::ALL`, `ColorCycle::ALL` and `ColorCycle::PRESETS` are `&'static [Self]` instead of fixed-length arrays, as `ThemeFamily::NAMES` already was, so adding a family, a kind or a cycle no longer changes their type.
   - `ColorCycle` is `#[non_exhaustive]`, like the other enums that grow (#496).

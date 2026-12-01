@@ -47,7 +47,7 @@ daq.set_monotonic("daq", &source, MonotonicRange::Autoscale)?;
 // New samples only. `sliding` keeps the window's length and scrolls it.
 let fresh = [new0.as_slice(), new1.as_slice()];
 daq.append_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &fresh),
-    MonotonicAppend { sliding: true })?;
+    MonotonicAppend::sliding())?;
 
 // A zoom is a full call at the new x range.
 daq.set_monotonic("daq", &source, MonotonicRange::X { min: 0.0, max: 2.0 })?;
@@ -159,7 +159,7 @@ source:
 | `MonotonicChart::` | Source | What it does |
 |---|---|---|
 | `set_monotonic(group, &source, range)` | the whole data | Reduces the group from scratch and sets its x range. |
-| `append_monotonic(group, &new, MonotonicAppend { sliding })` | the new samples only | Adds samples; with `sliding`, scrolls the window. |
+| `append_monotonic(group, &new, MonotonicAppend::new(sliding))` | the new samples only | Adds samples; with `sliding`, scrolls the window. |
 | `resize(chart_area, plot_area, surface, &[MonotonicGroupRef])` | each moved group's | Resizes the chart, the plot or the display. |
 | `fit_layout(&[MonotonicGroupRef])` | each moved group's | Fits the layout to the labels and titles. |
 
@@ -202,7 +202,7 @@ this source.
 
 ### `append_monotonic`: new samples
 
-`append_monotonic(group, &new, MonotonicAppend { sliding })` takes only the
+`append_monotonic(group, &new, MonotonicAppend::new(sliding))` takes only the
 new samples, every channel the same count. Sample `j` of `new` becomes
 sample `len + j` of the group, at `start + (len + j) × interval`, where
 `len` is the number of samples the group holds. The new samples continue
@@ -550,7 +550,7 @@ promise. The rest of this section describes how the renderer uses it.
 
 - `MonotonicEnvelope::empty()` makes one. `set_monotonic(&source,
   &mapping)` is the full call, and `append_monotonic(&new,
-  MonotonicAppend { sliding })` the append, as above. Both return a
+  MonotonicAppend::new(sliding))` the append, as above. Both return a
   `MonotonicUpdate`.
 - `MonotonicMapping` holds the x range, the plot width in device pixels,
   the x scale, breaks and inversion, and `margin_px`, the whole pixel
@@ -720,7 +720,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 | `MonotonicChart::` | 소스 | 하는 일 |
 |---|---|---|
 | `set_monotonic(group, &source, range)` | 전체 데이터 | 묶음을 처음부터 축약하고 x 범위를 정한다. |
-| `append_monotonic(group, &new, MonotonicAppend { sliding })` | 새 샘플만 | 샘플을 덧붙인다. `sliding`이면 창을 민다. |
+| `append_monotonic(group, &new, MonotonicAppend::new(sliding))` | 새 샘플만 | 샘플을 덧붙인다. `sliding`이면 창을 민다. |
 | `resize(chart_area, plot_area, surface, &[MonotonicGroupRef])` | 옮겨지는 묶음의 소스 | 차트, 플롯, 표시 크기를 바꾼다. |
 | `fit_layout(&[MonotonicGroupRef])` | 옮겨지는 묶음의 소스 | 배치를 라벨과 제목에 맞춘다. |
 
@@ -754,7 +754,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 
 #### `append_monotonic`: 새 샘플
 
-`append_monotonic(group, &new, MonotonicAppend { sliding })`는 새 샘플만 받으며, 채널마다 개수가
+`append_monotonic(group, &new, MonotonicAppend::new(sliding))`는 새 샘플만 받으며, 채널마다 개수가
 같아야 한다. `new`의 샘플 `j`는 묶음의 샘플 `len + j`가 되어 `start + (len + j) × interval`에
 놓인다. `len`은 묶음이 가진 샘플 수다. 새 샘플은 마지막 전체 호출의 격자를 이어 가므로 `new`의
 `start`와 `interval`은 읽지 않으며 x 스케일도 바뀌지 않는다. 덧붙이기는 이전 샘플을 읽지 않으므로
@@ -952,7 +952,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 쓰는 방식이다.
 
 - `MonotonicEnvelope::empty()`로 만든다. `set_monotonic(&source, &mapping)`이 전체 호출이고
-  `append_monotonic(&new, MonotonicAppend { sliding })`이 덧붙이기이며, 동작은 위와 같다. 둘 다
+  `append_monotonic(&new, MonotonicAppend::new(sliding))`이 덧붙이기이며, 동작은 위와 같다. 둘 다
   `MonotonicUpdate`를 돌려준다.
 - `MonotonicMapping`은 x 범위, 장치 픽셀 단위의 플롯 너비, x 축 스케일·끊기·뒤집기, 그리고 플롯
   양쪽 바깥에 둘 픽셀 열 수인 `margin_px`를 담는다.

@@ -50,19 +50,14 @@ config.set_polar(Some(PolarOptions {
 }));
 r.add_column("categories", &column(vec![0.0, 1.0, 2.0, 3.0, 4.0]))?;
 r.add_column("release1", &column(vec![6.0, 8.0, 4.0, 5.0, 7.0]))?;
-let series = vec![SeriesConfig {
-    series_id: "release1".into(),
-    source_id: None,
-    label: None,
-    x_column: "categories".into(),
-    y_column: "release1".into(),
-    z_column: None,
-    render_type: DataRenderType::Radar(RadarPolygonSeries {
-        color: Color::from_rgb8(60, 110, 200),
-        style: RadarSeriesStyle::default(),
-        labels: Default::default(),
-    }),
-}];
+let polygon = RadarPolygonSeries::new(Color::from_rgb8(60, 110, 200))
+    .with_style(RadarSeriesStyle::default());
+let series = vec![SeriesConfig::new(
+    "release1",
+    "categories",
+    "release1",
+    DataRenderType::Radar(polygon),
+)];
 // Fit the radius axis to the values; the angle axis keeps its categories.
 let mut chart = Chart::new(config);
 chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)?;

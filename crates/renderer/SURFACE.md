@@ -60,23 +60,16 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     config.colorbar = Some(bar);
     let chart = Chart::new(config).with_title("Peak");
 
-    let series = [SeriesConfig {
-        series_id: "peak".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries { matrix: MatrixRef {
-                columns,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            }, fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }), contour: None, surface: None }),
-    }];
+    let field = renderer::data_config::FieldSeries::new(MatrixRef::new(
+        columns,
+        MatrixOrientation::ColumnsAreX,
+    ))
+    .with_fill(Some(
+        FieldFillConfig::new()
+            .with_mode(FillMode::Continuous)
+            .with_shading(Shading::Interpolated),
+    ));
+    let series = [SeriesConfig::new("peak", "x", "y", DataRenderType::Field(field))];
     let image = renderer.export_rgba_blocking(renderer::ExportSource::chart(&chart, &series), renderer::ExportOptions::panel(1.0))?;
     std::fs::write("surface.png", renderer::encode_png(&image)?)?;
     Ok(())

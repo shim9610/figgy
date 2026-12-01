@@ -33,7 +33,7 @@ use renderer::data_config::{BarOrientation, DataRenderType, HistogramSeries};
 let mut config = renderer.chart(chart_id)?.config().clone();
 let mut series = renderer.chart(chart_id)?.series().to_vec();
 for s in &mut series {
-    let DataRenderType::Histogram(HistogramSeries { bar }) = &mut s.render_type else {
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut s.render_type else {
         return Err("this example expects a histogram-only chart".into());
     };
     if bar.orientation == BarOrientation::Vertical {

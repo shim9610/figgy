@@ -19,33 +19,24 @@ use renderer::{
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
-    let diagram = FeynmanSeries {
-        vertices: vec![
+    let diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             FeynmanVertex::new("e-", VertexRole::Incoming),
             FeynmanVertex::new("e+", VertexRole::Incoming),
             FeynmanVertex::new("v1", VertexRole::Internal),
             FeynmanVertex::new("v2", VertexRole::Internal),
             FeynmanVertex::new("mu-", VertexRole::Outgoing),
             FeynmanVertex::new("mu+", VertexRole::Outgoing),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             Propagator::new("a", "e-", "v1", ParticleLine::Fermion),
             Propagator::new("b", "v1", "e+", ParticleLine::Fermion),
             Propagator::new("g", "v1", "v2", ParticleLine::Photon),
             Propagator::new("c", "v2", "mu-", ParticleLine::Fermion),
             Propagator::new("d", "mu+", "v2", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    };
-    let mut series = SeriesConfig {
-        series_id: "s-channel".into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::Feynman(diagram),
-    };
+        ]);
+    // DataLess: no columns are registered.
+    let mut series = SeriesConfig::new("s-channel", "", "", DataRenderType::Feynman(diagram));
     // The default config without axes, the frame of a Feynman chart.
     let mut chart = Chart::new(default::config_for_series(std::slice::from_mut(&mut series)));
     chart.set_x_range(0.0, 1.0);
