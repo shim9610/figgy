@@ -8,11 +8,11 @@ library names are `renderer` and `model`: code imports `renderer::...` and
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", version = "0.18.1" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
 A crate that uses the model types without the renderer depends on
-`model = { package = "figgy-model", version = "0.12.1" }`. To build against a
+`model = { package = "figgy-model", version = "0.13" }`. To build against a
 local checkout, replace `version` with a `path` to `crates/renderer` or
 `crates/model`.
 
@@ -67,7 +67,7 @@ that ships its own fonts turns them off and enables the subset it wants:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
 ```
 
 and registers its faces before it draws:
@@ -107,7 +107,7 @@ typographic family, so the Medium and SemiBold names resolve only with the
 feature.
 
 ```toml
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", features = ["font-dashboard"] }
+renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
 ```
 
 A theme names its faces through `ChromeTheme::typeface` (and
@@ -1074,7 +1074,7 @@ ships in a new 0.x minor.
 
 The crates.io releases are figgy-renderer / figgy-model 0.16.1 / 0.10.0 (the
 first, 2026-10-13), 0.17.0 / 0.11.0 (2026-10-16), 0.18.0 / 0.12.0
-(2026-10-20) and 0.18.1 / 0.12.1 (2026-10-21).
+(2026-10-20), 0.18.1 / 0.12.1 (2026-10-21) and 0.19.0 / 0.13.0.
 Published registry artifacts are immutable.
 
 Version 0.16.0 / model 0.10.0 added plot-area decoration state and targets:
@@ -1092,7 +1092,10 @@ and some low-level `data_render` signatures change.
 [Migrating from 0.17.0](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#migrating-from-0170)
 lists every change and the value to write for each new field. Version 0.18.1 /
 model 0.12.1 is a patch: it adds items without changing a signature or a
-serialized field.
+serialized field. Version 0.19.0 / model 0.13.0 is an incompatible minor with
+the public API overhaul; the
+[0.19.0 entry of the changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#unreleased)
+gives the migration for each breaking change.
 
 The optional serde representation is not an application file-format version.
 Serialized fields added since the first crates.io release (0.16.1 / 0.10.0) are

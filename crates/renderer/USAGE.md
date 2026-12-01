@@ -38,13 +38,13 @@ render targets and compatibility policy.
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", version = "0.18.1" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 wgpu     = "30"
 ```
 
-This installs `figgy-renderer` 0.18.1 from crates.io. A crate that uses the
+This installs `figgy-renderer` 0.19 from crates.io. A crate that uses the
 model types without the renderer depends on
-`model = { package = "figgy-model", version = "0.12.1" }`.
+`model = { package = "figgy-model", version = "0.13" }`.
 
 For a local checkout, replace `version` with a `path` relative to the consuming
 application's `Cargo.toml`. A native program needs no async executor: every call
@@ -1439,12 +1439,12 @@ Cargo 패키지 이름은 `figgy-renderer`·`figgy-model`이고 Rust 라이브�
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", version = "0.18.1" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 wgpu     = "30"
 ```
 
-이 설정은 crates.io에서 `figgy-renderer` 0.18.1을 받는다. 렌더러 없이 모델 타입만 쓰는
-크레이트는 `model = { package = "figgy-model", version = "0.12.1" }`을 의존성으로 지정한다.
+이 설정은 crates.io에서 `figgy-renderer` 0.19를 받는다. 렌더러 없이 모델 타입만 쓰는
+크레이트는 `model = { package = "figgy-model", version = "0.13" }`을 의존성으로 지정한다.
 
 로컬 체크아웃을 쓰려면 `version` 대신 `path = "../figgy/crates/renderer"`처럼 애플리케이션의
 `Cargo.toml` 기준 경로를 지정한다. 네이티브 프로그램에는 비동기 실행기가 필요 없다. GPU를

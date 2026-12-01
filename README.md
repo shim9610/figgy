@@ -201,19 +201,15 @@ range bars and radar series. Pies and donuts keep their values in their own mode
 
 Use **Rust 1.99 or later** and a working GPU driver. The repository pins Rust 1.99.0.
 
-This README and the guides describe figgy 0.19, which is not on crates.io yet.
-The latest crates.io release is [figgy-renderer](https://crates.io/crates/figgy-renderer)
-0.18.1 with figgy-model 0.12.1. The code below does not build against it: 0.18.1
-has no `Renderer::headless_blocking`, `Chart::sized`, `Renderer::fit_ranges` or
-`save_blocking`. Until 0.19.0 is published, depend on this repository. Add this
-to your application's `Cargo.toml`:
+This README and the guides describe figgy 0.19:
+[figgy-renderer](https://crates.io/crates/figgy-renderer) 0.19 with
+figgy-model 0.13. Add this to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
-This uses the default branch, `master`, which carries the current 0.19 beta.
 The default features bundle three fonts, about 3 MB in all: Liberation Sans for
 text (`font-sans`), New Computer Modern Math for formulas (`font-math`) and
 Dewdrop Pen for sketch charts (`font-handwritten`). A host that ships its own
@@ -222,7 +218,7 @@ no face can draw then fails with `FiggyError::NoFont` instead of drawing
 boxes. Keep `helpers` for the `Default` impls the examples use:
 
 ```toml
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
 ```
 
 One more font is optional and off by default: `font-dashboard` bundles Figgy
@@ -233,11 +229,12 @@ Dashboard Sans (four weights, about 350 KB, tabular figures), the face of the
 to the default face, as any unknown family does:
 
 ```toml
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", features = ["font-dashboard"] }
+renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
 ```
 
-With a local checkout, use `path = "../figgy/crates/renderer"` (relative to your
-application) instead of `git`. Code written for 0.18 needs the changes listed in
+To build against the repository's default branch, `master`, replace `version`
+with `git = "https://github.com/shim9610/figgy"`; with a local checkout, use
+`path = "../figgy/crates/renderer"` (relative to your application). Code written for 0.18 needs the changes listed in
 the 0.19 entry of the [changelog](CHANGELOG.md); each breaking change there
 names its migration.
 

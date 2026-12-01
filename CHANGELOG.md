@@ -13,16 +13,20 @@ at the time. The first crates.io publication is recorded below.
 
 <a id="unreleased"></a>
 
-## 0.19.0-beta.4 — renderer 0.19.0-beta.4 / model 0.13.0-beta.4 / figgy 0.16.0-beta.4
+## crates.io release — renderer 0.19.0 / model 0.13.0 / figgy 0.16.0 (2026-12-01)
 
-The fourth beta of 0.19 on `master` for feedback, not published to crates.io
-(the latest crates.io release stays renderer 0.18.1 / model 0.12.1). It
-replaces 0.19.0-beta.3 (6fd5bed), 0.19.0-beta.2 (b058f41) and 0.19.0-beta.1
-(f18bdd5); the entries below cover all four betas. This beta carries the
-public API overhaul (#495: model surface, renderer surface, renderer
-ergonomics, web API) and the frame guard (#494); their breaking changes are
-listed with migrations below. The
-0.19.0 release entry replaces this section.
+Renderer 0.19.0 and model 0.13.0 are new 0.x minor versions on crates.io;
+they follow four betas on `master` (0.19.0-beta.1 f18bdd5, beta.2 b058f41,
+beta.3 6fd5bed and beta.4 b1e0548), and the entries below cover all of them.
+This release carries the public API overhaul (#495: model surface, renderer
+surface, renderer ergonomics, web API) and the frame guard (#494); their
+breaking changes are listed with migrations below. Since beta.4 it adds the
+bundled fonts as Cargo features with Dewdrop Pen as the handwritten face
+(#525), the optional Figgy Dashboard Sans (#527), the light and dark
+dashboard theme families from one background-driven generator (#530), and
+monotonic line fills to a baseline (#532). The browser product advances to
+0.16.0 with the renderer dependency and is not published (`publish = false`).
+The egui host examples and the playground move to egui 0.37 (still wgpu 30).
 Every breaking change below carries its migration. Serialized documents
 written by model 0.12 and earlier parse, read back as the same value after a
 save and export the same image before and after it. A document that stored

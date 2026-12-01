@@ -5,10 +5,10 @@
 figgy의 브라우저용 제품인 [`crates/web`](README.md)이 사용하는 JSON 형식이다.
 설정 타입 자체는 Rust 모델에 정의되며 `serde`로 직렬화할 수 있다.
 
-이 문서는 이 저장소의 현재 소스가 읽고 쓰는 JSON 형식을 설명한다. `crates/web`은 같은 체크아웃의 렌더러를 경로 의존성으로 빌드한다. 소스의 패키지 버전은 crates.io에 배포하지 않은 베타인 `figgy` 0.16.0-beta.4, `figgy-renderer` 0.19.0-beta.4, `figgy-model` 0.13.0-beta.4다. crates.io의 최신 배포판은 `figgy-renderer` 0.18.1, `figgy-model` 0.12.1이며, 아래에서 figgy-model 0.12.1 이하가 무시하거나 거부한다고 적은 키와 값은 crates.io에 배포된 0.12.1 이후에 추가한 것이다. Rust 호스트에서 같은 JSON을 읽고 쓰려면 렌더러의 `serde` 기능을 켠다. 아래는 crates.io 배포판을 쓰는 설정이다. 이런 키와 값까지 쓰려면 `version` 대신 `path`로 체크아웃의 `crates/renderer`를 가리킨다.
+이 문서는 이 저장소의 현재 소스가 읽고 쓰는 JSON 형식을 설명한다. `crates/web`은 같은 체크아웃의 렌더러를 경로 의존성으로 빌드한다. 소스의 패키지 버전은 `figgy` 0.16.0, `figgy-renderer` 0.19.0, `figgy-model` 0.13.0이다. 아래에서 figgy-model 0.12.1 이하가 무시하거나 거부한다고 적은 키와 값은 0.13.0에서 추가한 것이다. Rust 호스트에서 같은 JSON을 읽고 쓰려면 렌더러의 `serde` 기능을 켠다. 아래는 crates.io 배포판을 쓰는 설정이며, 체크아웃의 소스로 빌드하려면 `version` 대신 `path`로 체크아웃의 `crates/renderer`를 가리킨다.
 
 ```toml
-renderer = { package = "figgy-renderer", version = "0.18.1", features = ["serde"] }
+renderer = { package = "figgy-renderer", version = "0.19", features = ["serde"] }
 ```
 
 figgy-model 0.12.1 이하가 쓴 문서는 그대로 읽히고, 저장했다가 다시 읽어도 같은 값이 된다. 같은 값을 두 곳에 저장하던 경우(#160, 예: 아래의 `picked_points`)는 새 형식으로 저장하며, 그 밖의 문서는 다시 직렬화해도 같은 바이트가 된다. 반대로 `polar`, `overlays`, `subplots`, `active_layer`, `annotations`, `point_color_map` / `point_size_map`, 선 스타일의 `fill` / `fill_color` / `interpolation`, `RichSegment.rule_band` 같은 키가 든 문서를 figgy-model 0.11.0 이하에서 읽으면 이 키는 오류 없이 무시되고, `"Vector"`나 `"Degrees"` 같은 열거형 값은 거부된다.

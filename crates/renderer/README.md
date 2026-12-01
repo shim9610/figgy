@@ -21,7 +21,7 @@ Add this dependency to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
 The default features bundle three fonts (about 3 MB): Liberation Sans for text
@@ -34,14 +34,13 @@ draw then fails with `FiggyError::NoFont { role }` instead of drawing boxes; see
 [fonts](https://github.com/shim9610/figgy/blob/master/crates/renderer/API.md#fonts).
 
 ```toml
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
 ```
 
 The Cargo package is **`figgy-renderer`**; the Rust import is **`renderer`**.
-This README describes 0.19.0-beta.4, which is not on crates.io: the latest
-release there is 0.18.1 (with figgy-model 0.12.1), whose API differs. Until
-0.19.0 is published, depend on the repository's default branch, `master`, as
-above, or, for a local checkout, replace `git` with
+This README describes 0.19.0 (with figgy-model 0.13.0). To build against the
+repository's default branch, `master`, replace `version` with
+`git = "https://github.com/shim9610/figgy"`, or, for a local checkout, with
 `path = "../figgy/crates/renderer"`. Code written for 0.18
 needs the changes listed in the 0.19 entry of the
 [changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md).

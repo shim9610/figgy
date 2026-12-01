@@ -20,7 +20,7 @@ and PNG output
 
 The radial chart API is in `figgy-renderer` on crates.io from 0.16.1. Up to
 0.18 it was drawn by a separate `RadialRenderer`; from 0.19.0 the radial
-chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0-beta.4
+chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0
 section maps each `RadialRenderer` call to its new form. The
 [annotation layer](#annotation-layer) and the chart's `chart_title` and
 `active_layer` fields are available from 0.18.0.
@@ -782,7 +782,7 @@ skipped, without changing the document or the selection
 
 원형 차트 API는 crates.io의 `figgy-renderer` 0.16.1부터 들어 있다. 0.18까지는 별도의
 `RadialRenderer`가 그렸고, 0.19.0부터는 `Renderer`에 원형 차트를 등록한다. CHANGELOG의
-0.19.0-beta.4 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
+0.19.0 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
 [주석 층](#주석-층)과 차트의 `chart_title`·`active_layer` 필드는 0.18.0부터 쓸 수 있다.
 
 ### API 구성

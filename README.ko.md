@@ -21,19 +21,17 @@
 **Rust 1.99 이상**과 정상 동작하는 GPU 드라이버가 필요합니다. 저장소의 툴체인은 1.99.0으로
 고정했습니다.
 
-이 문서와 안내 문서는 아직 crates.io에 올라가지 않은 figgy 0.19를 설명합니다.
-crates.io의 최신 배포는 figgy-renderer 0.18.1(figgy-model 0.12.1)이며, 아래 예제는 0.18.1로
-빌드되지 않습니다(`Renderer::headless_blocking`, `Chart::sized`, `Renderer::fit_ranges`,
-`save_blocking`이 없습니다). 0.19.0이 배포되기 전까지는 이 저장소를 의존성으로 씁니다.
+이 문서와 안내 문서는 figgy 0.19(crates.io의 figgy-renderer 0.19, figgy-model 0.13)를 설명합니다.
 애플리케이션의 `Cargo.toml`에 다음 의존성을 추가합니다.
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
-기본 브랜치 `master`에는 현재 0.19 베타가 있습니다. 로컬에 받은 저장소를 쓰려면 `git` 대신
-애플리케이션 기준 경로인 `path = "../figgy/crates/renderer"`를 지정합니다.
+저장소의 기본 브랜치 `master`로 빌드하려면 `version` 대신
+`git = "https://github.com/shim9610/figgy"`를, 로컬에 받은 저장소를 쓰려면 애플리케이션 기준 경로인
+`path = "../figgy/crates/renderer"`를 지정합니다.
 0.18용 코드에서 바꿔야 할 부분은 [변경 이력](CHANGELOG.md)의 0.19 항목에 있습니다.
 
 [영문 README의 빠른 시작](README.md#quick-start) 코드를 `src/main.rs`에 복사하고
