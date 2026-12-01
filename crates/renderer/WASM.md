@@ -16,7 +16,7 @@ The [streaming contract](#streaming-contract) and the [radial chart host](#bound
 renderer = { package = "figgy-renderer", version = "0.19", features = ["serde"] }
 ```
 
-렌더러 없이 모델 타입만 쓰는 크레이트는 `model = { package = "figgy-model", version = "0.13" }`을 지정한다. 체크아웃의 소스로 빌드하려면 `version` 대신 `path`로 체크아웃의 `crates/renderer`를 가리킨다. 0.18.x용으로 작성한 Rust 코드는 [0.19.0 변경 기록](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#unreleased)의 항목별 마이그레이션에 따라, 0.17.0용 코드는 먼저 [0.17.0 마이그레이션 안내](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#migrating-from-0170)에 따라 고친다.
+렌더러 없이 모델 타입만 쓰는 크레이트는 `model = { package = "figgy-model", version = "0.13" }`을 지정한다. 체크아웃의 소스로 빌드하려면 `version` 대신 `path`로 체크아웃의 `crates/renderer`를 가리킨다. 0.18.x용으로 작성한 Rust 코드는 [0.19.0 변경 기록](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#release-0190)의 항목별 마이그레이션에 따라, 0.17.0용 코드는 먼저 [0.17.0 마이그레이션 안내](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#migrating-from-0170)에 따라 고친다.
 
 `model`과 `renderer`는 모두 `wasm32-unknown-unknown`으로 빌드할 수 있다. 이 문서는 네이티브와 웹의 차이, 브라우저 초기화, 데이터 입력, 이벤트 처리와 이미지 출력을 설명한다.
 
