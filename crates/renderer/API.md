@@ -648,13 +648,10 @@ async fn edit_and_export(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     // The column pool holds Cartesian data; a radial chart uses none.
     let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)?;
-    let mut chart = RadialChart {
-        slices: vec![
-            RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
-            RadialSlice::new("B", 70.0, Color::from_rgb8(220, 160, 60)),
-        ],
-        ..Default::default()
-    };
+    let mut chart = RadialChart::new().with_slices(vec![
+        RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
+        RadialSlice::new("B", 70.0, Color::from_rgb8(220, 160, 60)),
+    ]);
     // The drawn label strings are written at edit time.
     chart.format_labels();
     // The renderer stores the document (#512).

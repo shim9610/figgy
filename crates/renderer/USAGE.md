@@ -1163,7 +1163,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
     which the renderer would drop: Constellation draws a line only with its
     markers. A theme in `DrawStyle::Precise`, every family member among
     them, draws everything.
-  - `ThemeError::SubplotIndex(SubplotIndexError { index, count })`: a
+  - `ThemeError::SubplotIndex(SubplotIndexError { index, count, .. })`: a
     `ThemeScope::Subplots`, a `ThemeScope::BaseAnd` or `subplot_theme` names a subplot past the chart's
     `count`.
 
@@ -1226,7 +1226,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
 - **Subplot text.** `chart.subplot_text_scale(i)` reads how subplot `i`'s
   text follows its cell (`Some(SubplotTextScale::Auto | Fixed)`, `None` past
   the subplots), `chart.set_subplot_text_scale(i, mode)` sets it
-  (`SubplotIndexError { index, count }` past the subplots) and
+  (`SubplotIndexError { index, count, .. }` past the subplots) and
   `chart.subplot_text_factor(i)` is the factor it draws with now. The names
   are the browser's.
 - **Palette presets.** `theme.with_palette(cycle)` (and
@@ -2308,7 +2308,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
     시리즈를 그리지 못한다(`renderer::draw_style_supports`). 그대로 두면 렌더러가 그 시리즈를 빼고
     그린다. Constellation은 선을 마커와 함께일 때만 그린다. `DrawStyle::Precise`인 테마는 모든
     시리즈를 그리며, 계열 구성원은 모두 이 스타일이다.
-  - `ThemeError::SubplotIndex(SubplotIndexError { index, count })`: `ThemeScope::Subplots`, `ThemeScope::BaseAnd`나
+  - `ThemeError::SubplotIndex(SubplotIndexError { index, count, .. })`: `ThemeScope::Subplots`, `ThemeScope::BaseAnd`나
     `subplot_theme`이 차트의 서브플롯 수(`count`)를 넘는 서브플롯을 가리킨다.
 
   모든 메시지는 다음에 할 일을 알려 준다. `Config`에 바로 쓰는
@@ -2353,7 +2353,7 @@ chart.apply_custom_theme(&theme, &mut series)?;
 - **서브플롯 글자.** `chart.subplot_text_scale(i)`는 서브플롯 `i`의 글자가 셀을 따르는 방식을
   읽고(`Some(SubplotTextScale::Auto | Fixed)`, 서브플롯 범위를 넘으면 `None`),
   `chart.set_subplot_text_scale(i, mode)`는 그 방식을 정하며(범위를 넘으면
-  `SubplotIndexError { index, count }`), `chart.subplot_text_factor(i)`는 지금 그리는 배율을
+  `SubplotIndexError { index, count, .. }`), `chart.subplot_text_factor(i)`는 지금 그리는 배율을
   돌려준다. 이름은 브라우저 메서드와 같다.
 - **팔레트 프리셋.** `theme.with_palette(cycle)`(와 `RadialTheme::with_palette`)는 테마의 팔레트를
   프리셋으로 바꾼다. 계열의 팔레트는 8색 이상이다. 더 적은 색으로 설계된 구성원은 그 색을 앞에 두고
