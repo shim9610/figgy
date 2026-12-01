@@ -219,12 +219,11 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
             *name,
             format!("class-{k}-sand"),
             format!("class-{k}-clay"),
-            DataRenderType::Ternary(TernarySeries {
-                c_column: format!("class-{k}-silt").into(),
-                scatter: None,
-                line: Some(DataLineStyleConfig::default()),
-                region: Some(TernaryRegionStyle::default()),
-            }),
+            DataRenderType::Ternary(
+                TernarySeries::new(format!("class-{k}-silt"))
+                    .with_line(Some(DataLineStyleConfig::default()))
+                    .with_region(Some(TernaryRegionStyle::default())),
+            ),
         ));
     }
 

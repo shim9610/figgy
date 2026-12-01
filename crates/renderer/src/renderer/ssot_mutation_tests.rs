@@ -163,8 +163,8 @@ fn picked_suite() -> (Config, Vec<SeriesConfig>) {
     let line = super::super::super::extract_line(&series.render_type)
         .unwrap()
         .into_owned();
-    series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(
+    series.render_type = DataRenderType::Xy(crate::data_config::XySeries::new(
+        Some(
             DataScatterStyleConfig::new()
                 .with_point_color(Color::BLACK)
                 .with_point_size(4.0)
@@ -175,10 +175,8 @@ fn picked_suite() -> (Config, Vec<SeriesConfig>) {
                 .with_point_color_map(None)
                 .with_point_size_map(None),
         ),
-        line: Some(line),
-        errors: None,
-        stem: None,
-    });
+        Some(line),
+    ));
     (c, vec![series])
 }
 

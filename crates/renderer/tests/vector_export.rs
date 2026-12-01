@@ -515,36 +515,17 @@ fn reach(scale: f32) -> u32 {
 /// 7 px wide: the only stroke of that width in its file.
 fn mid_level() -> SeriesConfig {
     use renderer::{EnergyLevel, EnergyLevelSeries, LevelRole};
-    let mut levels = EnergyLevelSeries {
-        levels: vec![EnergyLevel {
-            id: "mid".into(),
-            column: "Mid".into(),
-            configuration: String::new(),
-            term: String::new(),
-            j: String::new(),
-            g: None,
-            prefix: String::new(),
-            energy: 40.0,
-            suffix: String::new(),
-            uncertainty: None,
-            reference: String::new(),
-            role: LevelRole::Level,
-            label: None,
-            label_offset: [0.0; 2],
-        }],
-        ..EnergyLevelSeries::default()
-    };
+    let mut levels = EnergyLevelSeries::new().with_levels(vec![
+        EnergyLevel::new("mid", "Mid", 40.0).with_role(LevelRole::Level),
+    ]);
     levels.style.level.color = Color::from_rgb8(255, 0, 255);
     levels.style.level.width = LEVEL_WIDTH;
-    SeriesConfig {
-        series_id: "levels".into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: renderer::DataRenderType::EnergyLevels(levels),
-    }
+    SeriesConfig::new(
+        "levels",
+        String::new(),
+        String::new(),
+        renderer::DataRenderType::EnergyLevels(levels),
+    )
 }
 
 const LEVEL_WIDTH: f32 = 7.0;
@@ -960,12 +941,9 @@ fn a_streamed_source_is_rejected() {
         "streamed",
         "st_x",
         "st_y",
-        renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(scenes::line_style(Color::BLACK, 1.0)),
-            errors: None,
-            stem: None,
-        }),
+        renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries::line(
+            scenes::line_style(Color::BLACK, 1.0),
+        )),
     ));
     let chart = Chart::new(scene.config.clone());
     let rejected = |result: Result<(), FiggyError>| {

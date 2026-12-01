@@ -993,28 +993,20 @@ mod tests {
                 config.bottom_x.max = 100.0;
                 config.bottom_x.inverted = true;
             }
-            let series = vec![crate::data_config::SeriesConfig {
-                series_id: "edge".into(),
-                source_id: None,
-                label: None,
-                x_column: "x".into(),
-                y_column: "y".into(),
-                z_column: None,
-                render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                    scatter: None,
-                    line: Some(
-                        crate::data_config::DataLineStyleConfig::new()
-                            .with_line_color(crate::Color::BLACK)
-                            .with_line_width(2.0)
-                            .with_line_style(LineStylePreset::Solid)
-                            .with_fill(None)
-                            .with_fill_color(None)
-                            .with_interpolation(crate::data_config::LineInterpolation::Linear),
-                    ),
-                    errors: None,
-                    stem: None,
-                }),
-            }];
+            let series = vec![crate::data_config::SeriesConfig::new(
+                "edge",
+                "x",
+                "y",
+                DataRenderType::Xy(crate::data_config::XySeries::line(
+                    crate::data_config::DataLineStyleConfig::new()
+                        .with_line_color(crate::Color::BLACK)
+                        .with_line_width(2.0)
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
+                )),
+            )];
             let candidate = ViewPackedCandidate::for_chart(&config, &series, 4096, 1.0).unwrap();
             let cache = GpuViewCache {
                 view: candidate.view,

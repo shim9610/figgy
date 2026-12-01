@@ -114,19 +114,16 @@ fn outline_and_fill() -> RadarSeriesStyle {
 }
 
 fn radar(id: &str, values: &str, color: Color, style: RadarSeriesStyle) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "cat".into(),
-        y_column: values.into(),
-        z_column: None,
-        render_type: DataRenderType::Radar(RadarPolygonSeries {
-            color,
-            style,
-            labels: RadarSeriesLabels::default(),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "cat",
+        values,
+        DataRenderType::Radar(
+            RadarPolygonSeries::new(color)
+                .with_style(style)
+                .with_labels(RadarSeriesLabels::default()),
+        ),
+    )
 }
 
 /// Where category `i` at radius value `v` lands in an export at `scale`.

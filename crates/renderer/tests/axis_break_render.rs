@@ -74,28 +74,20 @@ fn config(y_min: f64, y_max: f64, cuts: &[(f64, f64)]) -> renderer::Config {
 }
 
 fn line(id: &str, x: &str, y: &str, color: Color, fill: Option<LineFill>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(color)
-                    .with_line_width(2.0)
-                    .with_fill_color(fill.as_ref().map(|_| GREEN))
-                    .with_fill(fill)
-                    .with_interpolation(LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(color)
+                .with_line_width(2.0)
+                .with_fill_color(fill.as_ref().map(|_| GREEN))
+                .with_fill(fill)
+                .with_interpolation(LineInterpolation::Linear),
+        )),
+    )
 }
 
 fn export(
@@ -894,13 +886,14 @@ fn overlays_subplots_and_line_offsets_draw_their_pieces() {
             text_scale: Default::default(),
             anchor: None,
         });
-        document.line_offsets = Some(renderer::data_config::LineOffsets {
-            series: vec!["lo0".into(), "lo1".into()],
-            // Far enough apart that no member's line covers the other's
-            // markers.
-            step_y: 3.0,
-            step_x: -0.6,
-        });
+        document.line_offsets = Some(
+            renderer::data_config::LineOffsets::new()
+                .with_series(vec!["lo0".into(), "lo1".into()])
+                // Far enough apart that no member's line covers the other's
+                // markers.
+                .with_step_y(3.0)
+                .with_step_x(-0.6),
+        );
         let series = [
             markers("m", "mx", "my", RED),
             markers("ov", "mx", "oy", BLUE),
@@ -1202,30 +1195,29 @@ fn category_bars_cross_a_value_axis_cut() {
                     ("val", "pos")
                 }
             };
-            config.set_bar_groups(Some(BarGroups {
-                mode: CategoryBarMode::Grouped,
-                direction,
-                group_width: 0.8,
-                bar_gap: 4.0,
-            }));
-            let series = [SeriesConfig {
-                series_id: "bars".into(),
-                source_id: None,
-                label: None,
-                x_column: x.into(),
-                y_column: y.into(),
-                z_column: None,
-                render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-                    color: RED,
-                    style: CategoryBarStyle::new()
-                        .with_material(renderer::Material::Flat)
-                        .with_corner_radius(0.0)
-                        .with_outline(false),
-                    labels: Default::default(),
-                    label_format: Default::default(),
-                    overrides: None,
-                }),
-            }];
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(direction)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            let series = [SeriesConfig::new(
+                "bars",
+                x,
+                y,
+                DataRenderType::CategoryBars(
+                    CategoryBarSeries::new(RED)
+                        .with_style(
+                            CategoryBarStyle::new()
+                                .with_material(renderer::Material::Flat)
+                                .with_corner_radius(0.0)
+                                .with_outline(false),
+                        )
+                        .with_labels(Default::default())
+                        .with_label_format(Default::default()),
+                ),
+            )];
             for scale in [1.0f32, 2.0] {
                 let img = export(&mut r, &config, &series, scale);
                 if let Ok(dir) = std::env::var("FIGGY_BREAK_DUMP") {

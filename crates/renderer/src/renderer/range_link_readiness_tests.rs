@@ -44,12 +44,13 @@ fn chart(r: &mut Renderer, links_first: bool) -> ChartId {
     });
     config.legend.visible = false;
     config.chart_title.visible = false;
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction: CategoryBarDirection::Horizontal,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     config.bottom_x.min = -1.0;
     config.bottom_x.max = 9.0;
     config.left_y.min = -0.5;

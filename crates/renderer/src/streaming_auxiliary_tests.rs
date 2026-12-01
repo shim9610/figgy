@@ -57,16 +57,12 @@ fn setup() -> (
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 1.0);
     chart.set_y_range(0.0, 1.0);
-    let series = vec![SeriesConfig {
-        source_id: Some("original".into()),
-        series_id: "series".into(),
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: None,
-            line: Some(
+    let series = vec![
+        SeriesConfig::new(
+            "series",
+            "x",
+            "y",
+            DataRenderType::Xy(crate::data_config::XySeries::line(
                 DataLineStyleConfig::new()
                     .with_line_color(Color::new(0.2, 0.6, 0.8, 0.45))
                     .with_line_width(2.0)
@@ -74,11 +70,10 @@ fn setup() -> (
                     .with_fill(None)
                     .with_fill_color(None)
                     .with_interpolation(crate::data_config::LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }];
+            )),
+        )
+        .with_source_id(Some("original".into())),
+    ];
     let id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
@@ -512,59 +507,43 @@ fn wide_values() -> Vec<(&'static str, Vec<f32>)> {
 
 /// A scatter of `x` over `y` with a two-row style table read through `ps`.
 fn styled_scatter(id: &str, x: &str, y: &str) -> SeriesConfig {
-    SeriesConfig {
-        source_id: None,
-        series_id: id.into(),
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(Color::new(0.1, 0.1, 0.6, 0.8))
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(6.0)
-                    .with_point_style_index_column(Some("ps".into()))
-                    .with_point_style_table(Some(vec![
-                        DataScatterPointStyleConfig::new().with_point_size(Some(4.0)),
-                        DataScatterPointStyleConfig::new().with_point_size(Some(8.0)),
-                    ]))
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(crate::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.1, 0.1, 0.6, 0.8))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(6.0)
+                .with_point_style_index_column(Some("ps".into()))
+                .with_point_style_table(Some(vec![
+                    DataScatterPointStyleConfig::new().with_point_size(Some(4.0)),
+                    DataScatterPointStyleConfig::new().with_point_size(Some(8.0)),
+                ]))
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 /// A line of `x` over `y`.
 fn wide_line(id: &str, y: &str) -> SeriesConfig {
-    SeriesConfig {
-        source_id: None,
-        series_id: id.into(),
-        label: None,
-        x_column: "x".into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_color(Color::new(0.2, 0.6, 0.2, 0.7))
-                    .with_line_width(1.5)
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "x",
+        y,
+        DataRenderType::Xy(crate::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_color(Color::new(0.2, 0.6, 0.2, 0.7))
+                .with_line_width(1.5)
+                .with_line_style(LineStylePreset::Solid)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(crate::data_config::LineInterpolation::Linear),
+        )),
+    )
 }
 
 /// The seven-column series: a line, styled markers and styled asymmetric
@@ -588,20 +567,18 @@ fn seven_column_series(id: &str) -> SeriesConfig {
     else {
         unreachable!()
     };
-    SeriesConfig {
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(scatter),
-            line: Some(line),
-            errors: Some(crate::data_config::ErrorBars {
-                x: Some(ErrorRef::Asymmetric {
+    wide_line(id, "y").with_render_type(DataRenderType::Xy(
+        crate::data_config::XySeries::new(Some(scatter), Some(line)).with_errors(Some(
+            crate::data_config::ErrorBars::new(
+                Some(ErrorRef::Asymmetric {
                     lower: "ex_lo".into(),
                     upper: "ex_hi".into(),
                 }),
-                y: Some(ErrorRef::Asymmetric {
+                Some(ErrorRef::Asymmetric {
                     lower: "ey_lo".into(),
                     upper: "ey_hi".into(),
                 }),
-                style: DataErrorBarStyleConfig::new()
+                DataErrorBarStyleConfig::new()
                     .with_error_bar_color(Color::new(0.6, 0.1, 0.1, 0.8))
                     .with_error_bar_width(1.0)
                     .with_error_bar_cap_size(3.0)
@@ -613,11 +590,9 @@ fn seven_column_series(id: &str) -> SeriesConfig {
                     ]))
                     .with_error_bar_style_index_column(Some("es".into()))
                     .with_error_bar_style_overrides(None),
-            }),
-            stem: None,
-        }),
-        ..wide_line(id, "y")
-    }
+            ),
+        )),
+    ))
 }
 
 /// A renderer streaming `series` from `wide_values` into a 240 x 180 chart
@@ -803,6 +778,7 @@ fn unstyled(mut series: SeriesConfig) -> SeriesConfig {
                     x: Some(_),
                     y: Some(_),
                     style: err_style,
+                    ..
                 }),
             ..
         }) => {

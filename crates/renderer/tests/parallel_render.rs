@@ -83,19 +83,15 @@ fn line(color: Color, width: f32) -> DataLineStyleConfig {
 
 /// The parallel series `id` over `columns`.
 fn series(id: &str, columns: &[String], color: Color, color_column: Option<&str>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: columns[0].clone(),
-        y_column: columns[1].clone(),
-        render_type: DataRenderType::Parallel(ParallelSeries {
-            columns: columns.to_vec(),
-            line: line(color, 2.0),
-            color_column: color_column.map(str::to_owned),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        columns[0].clone(),
+        columns[1].clone(),
+        DataRenderType::Parallel(
+            ParallelSeries::new(columns.to_vec(), line(color, 2.0))
+                .with_color_column(color_column.map(str::to_owned)),
+        ),
+    )
 }
 
 /// A parallel chart over the four axes with no grid, legend, axis lines or
@@ -930,12 +926,8 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
         renderer::RuleKind::ParallelSeriesColumnCount
     );
     let mut plain_line = series("rows", &columns, RED, None);
-    plain_line.render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-        scatter: None,
-        line: Some(line(RED, 1.0)),
-        errors: None,
-        stem: None,
-    });
+    plain_line.render_type =
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line(RED, 1.0)));
     assert_eq!(
         reason(&mut r, &config, vec![plain_line]),
         renderer::RuleKind::ParallelChartSeriesKind
@@ -1144,19 +1136,12 @@ fn a_million_rows_over_eight_axes_draw_and_pick() {
         label_backdrop: None,
         axes: (0..axes).map(|_| ParallelAxis::new(0.0, 100.0)).collect(),
     }));
-    let series = SeriesConfig {
-        series_id: "big".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: columns[0].clone(),
-        y_column: columns[1].clone(),
-        render_type: DataRenderType::Parallel(ParallelSeries {
-            columns: columns.clone(),
-            line: line(RED, 1.0),
-            color_column: None,
-        }),
-    };
+    let series = SeriesConfig::new(
+        "big",
+        columns[0].clone(),
+        columns[1].clone(),
+        DataRenderType::Parallel(ParallelSeries::new(columns.clone(), line(RED, 1.0))),
+    );
     let chart = Chart::new(config.clone());
     let started = std::time::Instant::now();
     let img = r

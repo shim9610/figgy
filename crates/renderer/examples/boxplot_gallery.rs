@@ -249,12 +249,8 @@ fn violin_series(id: &str, color: Color, violin: Violin) -> SeriesConfig {
 /// `peak` filling the half slot. A `None` fill takes the series colour or
 /// a box override's. The theme draws its outline.
 fn half(id: &str, peak: f64, fill: Option<Color>) -> ViolinHalf {
-    let mut half = ViolinHalf {
-        curve: format!("{id}.curve"),
-        density: format!("{id}.density"),
-        density_scale: 1.0,
-        style: ViolinStyle::new().with_fill(fill),
-    };
+    let mut half = ViolinHalf::new(format!("{id}.curve"), format!("{id}.density"), 1.0)
+        .with_style(ViolinStyle::new().with_fill(fill));
     half.fit_density_scale(peak);
     half
 }
@@ -343,24 +339,19 @@ fn violins(r: &mut Renderer, out: &Path) -> Result {
             .map(|label| Category::new(*label, *label))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        group_width: 0.9,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.9)));
     // One series holds both conditions as the halves of its violins and
     // draws no box (no record): a box would summarise one condition only.
     let mut split = violin_series(
         "rt",
         Color::BLACK,
-        Violin {
-            body: ViolinBody::Split {
-                // Each half has a fill of its own, which the theme
-                // colours: the series' colour and the one after it.
-                low: Some(half("rt-rested", peak, Some(Color::BLACK))),
-                high: Some(half("rt-tired", peak, Some(Color::BLACK))),
-            },
-            box_width: 0.0,
-        },
+        Violin::new(ViolinBody::Split {
+            // Each half has a fill of its own, which the theme
+            // colours: the series' colour and the one after it.
+            low: Some(half("rt-rested", peak, Some(Color::BLACK))),
+            high: Some(half("rt-tired", peak, Some(Color::BLACK))),
+        })
+        .with_box_width(0.0),
     );
     split.y_column.clear();
     chart.set_y_range(200., 1000.);
@@ -421,32 +412,29 @@ fn raincloud(r: &mut Renderer, out: &Path) -> Result {
             .map(|&(id, label, _)| Category::new(id, label))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Horizontal,
-        group_width: 0.92,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.92),
+    ));
     config.legend.visible = false;
     let cloud = violin_series(
         "commute",
         Color::BLACK,
-        Violin {
-            body: ViolinBody::Split {
-                low: None,
-                // No fill of its own: each category takes its box colour.
-                high: Some(half("commute", peak, None)),
-            },
-            box_width: 0.1,
-        },
+        Violin::new(ViolinBody::Split {
+            low: None,
+            // No fill of its own: each category takes its box colour.
+            high: Some(half("commute", peak, None)),
+        })
+        .with_box_width(0.1),
     )
     .style_box_plot(|parts| {
         parts.style.show_outliers = false;
         // The samples jittered in a band below each box.
-        parts.points = Some(BoxPoints {
-            positions: "commute.cat".into(),
-            values: "commute.value".into(),
-            style: BoxPointsStyle::new().with_jitter(0.4).with_offset(-0.45),
-        });
+        parts.points = Some(
+            BoxPoints::new("commute.cat", "commute.value")
+                .with_style(BoxPointsStyle::new().with_jitter(0.4).with_offset(-0.45)),
+        );
     });
     chart.set_x_range(0., 80.);
     chart.config_mut().bottom_x.major_spacing = 10.;

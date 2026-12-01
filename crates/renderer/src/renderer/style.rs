@@ -1002,28 +1002,31 @@ pub fn draw_style_supports(style: &DrawStyle, render_type: &DataRenderType) -> b
 /// than something wrong — but it would be correct by accident. The compiler
 /// stopping here makes it a decision.
 pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
+    use model::internal::fields::XySeriesFields;
     match rt {
-        DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(_),
-            line: Some(_),
-            errors: None,
-            stem: None,
-        }) => true,
-        // Stems are dropped with the series, as error bars are (#206).
-        DataRenderType::Xy(crate::data_config::XySeries { stem: Some(_), .. })
-        | DataRenderType::Xy(crate::data_config::XySeries { scatter: None, .. })
-        | DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(_),
-            line: None,
-            errors: None,
-            ..
-        })
-        | DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(_),
-            errors: Some(_),
-            ..
-        })
-        | DataRenderType::Histogram(_)
+        DataRenderType::Xy(xy) => match model::internal::fields::xy_series(xy) {
+            XySeriesFields {
+                scatter: Some(_),
+                line: Some(_),
+                errors: None,
+                stem: None,
+            } => true,
+            // Stems are dropped with the series, as error bars are (#206).
+            XySeriesFields { stem: Some(_), .. }
+            | XySeriesFields { scatter: None, .. }
+            | XySeriesFields {
+                scatter: Some(_),
+                line: None,
+                errors: None,
+                ..
+            }
+            | XySeriesFields {
+                scatter: Some(_),
+                errors: Some(_),
+                ..
+            } => false,
+        },
+        DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
         | DataRenderType::Vector(_)
@@ -1127,7 +1130,7 @@ impl Renderer {
         // (star placement, sketch wobble). Derived from the series id, so the
         // result stays deterministic for a given config; renaming a series
         // re-rolls its pattern.
-        let SeriesConfig {
+        let model::internal::fields::SeriesConfigFields {
             series_id,
             // Identity and column bindings: not part of the GPU style.
             source_id: _,
@@ -1136,7 +1139,7 @@ impl Renderer {
             y_column: _,
             z_column: _,
             render_type,
-        } = cfg;
+        } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);
         // A parallel series' rows take its line's colour and width (#141);
         // `extract_line` answers none for it, since its rows are not the
@@ -1252,13 +1255,13 @@ impl Renderer {
             _ => None,
         }
         .map(|stem| {
-            let crate::data_config::Stem {
+            let model::internal::fields::StemFields {
                 baseline,
                 direction,
                 color,
                 width,
                 line_style,
-            } = stem;
+            } = model::internal::fields::stem(stem);
             let mut s = PrimitiveStyle::from_color_with_width(*color, width * scale);
             s.pack_dash_pattern(line_style.pattern(), scale);
             let (hi, lo) = crate::data::split_f64_to_f32_pair(*baseline);

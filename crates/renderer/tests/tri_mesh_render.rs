@@ -108,11 +108,10 @@ fn line(color: Color, width: f32) -> DataLineStyleConfig {
 }
 
 fn fill(shading: Shading, mode: FillMode) -> FieldFillConfig {
-    FieldFillConfig {
-        mode,
-        shading,
-        opacity: 1.0,
-    }
+    FieldFillConfig::new()
+        .with_mode(mode)
+        .with_shading(shading)
+        .with_opacity(1.0)
 }
 
 fn mesh_series(
@@ -120,24 +119,16 @@ fn mesh_series(
     fill: Option<FieldFillConfig>,
     contour: Option<ContourConfig>,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "mesh".into(),
-        source_id: None,
-        label: None,
-        x_column: "mx".into(),
-        y_column: "my".into(),
-        z_column: None,
-        render_type: DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "tris".into(),
-            values: MeshValues {
-                column: "mv".into(),
-                at,
-            },
-            fill,
-            contour,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "mesh",
+        "mx",
+        "my",
+        DataRenderType::TriMesh(
+            TriMeshSeries::new("tris", MeshValues::new("mv", at))
+                .with_fill(fill)
+                .with_contour(contour),
+        ),
+    )
 }
 
 /// The square `0..2 × 0..2` as two triangles meeting on the diagonal from
@@ -305,12 +296,10 @@ fn bands_follow_the_levels() {
     let series = [mesh_series(
         MeshValueLocation::Vertices,
         Some(fill(Shading::Interpolated, FillMode::Bands)),
-        Some(ContourConfig {
-            levels: levels.clone(),
-            line: line(Color::new(0.0, 0.0, 0.0, 0.0), 0.0),
-            per_level_color: None,
-            labels: None,
-        }),
+        Some(ContourConfig::new(
+            levels.clone(),
+            line(Color::new(0.0, 0.0, 0.0, 0.0), 0.0),
+        )),
     )];
     let img = export(&mut renderer, &chart, &series, 1.0);
     save_probe("bands", &img);
@@ -448,12 +437,7 @@ fn a_contour_stroke_passes_through_the_analytic_crossings() {
     let series = [mesh_series(
         MeshValueLocation::Vertices,
         Some(fill(Shading::Interpolated, FillMode::Continuous)),
-        Some(ContourConfig {
-            levels: vec![2.0],
-            line: line(black, 3.0),
-            per_level_color: None,
-            labels: None,
-        }),
+        Some(ContourConfig::new(vec![2.0], line(black, 3.0))),
     )];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut renderer, &chart, &series, scale);
@@ -486,12 +470,10 @@ fn a_plateau_draws_no_contour() {
     let series = [mesh_series(
         MeshValueLocation::Vertices,
         Some(fill(Shading::Interpolated, FillMode::Continuous)),
-        Some(ContourConfig {
-            levels: vec![3.0],
-            line: line(Color::new(0.0, 0.0, 0.0, 1.0), 3.0),
-            per_level_color: None,
-            labels: None,
-        }),
+        Some(ContourConfig::new(
+            vec![3.0],
+            line(Color::new(0.0, 0.0, 0.0, 1.0), 3.0),
+        )),
     )];
     let img = export(&mut renderer, &chart, &series, 1.0);
     for (x, y) in [(1.5, 0.4), (0.4, 1.5), (1.0, 1.0)] {
@@ -1179,12 +1161,7 @@ fn pick_data_point(
 }
 
 fn contour(levels: Vec<f64>, width: f32) -> ContourConfig {
-    ContourConfig {
-        levels,
-        line: line(Color::BLACK, width),
-        per_level_color: None,
-        labels: None,
-    }
+    ContourConfig::new(levels, line(Color::BLACK, width))
 }
 
 /// Hover answers the triangle under the cursor with its vertex nearest the

@@ -1971,7 +1971,7 @@ impl Chart {
                     y.union(&member_y);
                 }
             }
-            if let DataRenderType::Histogram(HistogramSeries { bar }) = &cfg.render_type {
+            if let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &cfg.render_type {
                 let baseline = FitExtent {
                     min: bar.baseline,
                     max: bar.baseline,
@@ -2330,6 +2330,7 @@ impl Chart {
         let DataRenderType::Vector(VectorSeries {
             components: VectorComponents::Points { w: Some(w), .. },
             style,
+            ..
         }) = &cfg.render_type
         else {
             return Ok(None);

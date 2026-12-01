@@ -382,35 +382,28 @@ mod tests {
     use crate::data_config::{BarOrientation, DataBarStyleOverride, DataScatterPointStyleOverride};
 
     fn declaration() -> SeriesConfig {
-        SeriesConfig {
-            series_id: "selected".into(),
-            source_id: Some("source".into()),
-            label: None,
-            x_column: "x".into(),
-            y_column: "y".into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(
-                    DataScatterStyleConfig::new()
-                        .with_point_color(Color::BLACK)
-                        .with_point_shape(ScatterShape::CircleFilled)
-                        .with_point_size(0.0)
-                        .with_point_style_index_column(Some("index".into()))
-                        .with_point_style_table(Some(vec![
-                            DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
-                        ]))
-                        .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
-                            index: 2,
-                            style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
-                        }]))
-                        .with_point_color_map(None)
-                        .with_point_size_map(None),
-                ),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
-        }
+        SeriesConfig::new(
+            "selected",
+            "x",
+            "y",
+            DataRenderType::Xy(crate::data_config::XySeries::scatter(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(0.0)
+                    .with_point_style_index_column(Some("index".into()))
+                    .with_point_style_table(Some(vec![
+                        DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
+                    ]))
+                    .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                        index: 2,
+                        style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
+                    }]))
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            )),
+        )
+        .with_source_id(Some("source".into()))
     }
 
     fn point(index: usize) -> PickedDataRef {
@@ -623,26 +616,28 @@ mod tests {
         for kind in 0..3 {
             let mut declaration = declaration();
             if kind != 0 {
-                declaration.render_type = DataRenderType::Histogram(HistogramSeries {
-                    bar: DataBarStyleConfig::new()
-                        .with_fill_color(Color::BLACK)
-                        .with_border_color(Color::BLACK)
-                        .with_border_width(1.0)
-                        .with_baseline(0.0)
-                        .with_gap_px(0.0)
-                        .with_width_ratio(1.0)
-                        .with_orientation(if kind == 1 {
-                            BarOrientation::Vertical
-                        } else {
-                            BarOrientation::Horizontal
-                        })
-                        .with_bar_style_overrides(Some(vec![DataBarStyleOverride {
-                            index: 2,
-                            style: DataBarBinStyleConfig::new()
-                                .with_gap_px(Some(2.0))
-                                .with_width_ratio(Some(0.31)),
-                        }])),
-                });
+                declaration.render_type = DataRenderType::Histogram(
+                    HistogramSeries::new().with_bar(
+                        DataBarStyleConfig::new()
+                            .with_fill_color(Color::BLACK)
+                            .with_border_color(Color::BLACK)
+                            .with_border_width(1.0)
+                            .with_baseline(0.0)
+                            .with_gap_px(0.0)
+                            .with_width_ratio(1.0)
+                            .with_orientation(if kind == 1 {
+                                BarOrientation::Vertical
+                            } else {
+                                BarOrientation::Horizontal
+                            })
+                            .with_bar_style_overrides(Some(vec![DataBarStyleOverride {
+                                index: 2,
+                                style: DataBarBinStyleConfig::new()
+                                    .with_gap_px(Some(2.0))
+                                    .with_width_ratio(Some(0.31)),
+                            }])),
+                    ),
+                );
                 if kind == 2 {
                     std::mem::swap(&mut declaration.x_column, &mut declaration.y_column);
                 }

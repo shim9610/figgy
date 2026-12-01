@@ -72,69 +72,50 @@ fn bare_chart(width: u32, height: u32) -> Chart {
 }
 
 fn line_series(id: &str, x: &str, y: &str, color: Color, style: LineStylePreset) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(style)
-                    .with_line_color(color)
-                    .with_line_width(2.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(style)
+                .with_line_color(color)
+                .with_line_width(2.0)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+        )),
+    )
 }
 
 fn scatter_series(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(color)
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(7.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(color)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(7.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 /// Y-errorbar series whose anchor markers are fully transparent — the bars
 /// (and caps) are the only ink, so `color` isolates the errorbar pipeline.
 fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(
+            renderer::data_config::XySeries::scatter(
                 DataScatterStyleConfig::new()
                     .with_point_color(Color {
                         r: 0.0,
@@ -149,12 +130,11 @@ fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> Serie
                     .with_point_style_overrides(None)
                     .with_point_color_map(None)
                     .with_point_size_map(None),
-            ),
-            line: None,
-            errors: Some(renderer::data_config::ErrorBars {
-                x: None,
-                y: Some(ErrorRef::Symmetric { column: err.into() }),
-                style: DataErrorBarStyleConfig::new()
+            )
+            .with_errors(Some(renderer::data_config::ErrorBars::new(
+                None,
+                Some(ErrorRef::Symmetric { column: err.into() }),
+                DataErrorBarStyleConfig::new()
                     .with_error_bar_color(color)
                     .with_error_bar_width(2.0)
                     .with_error_bar_cap_size(4.0)
@@ -162,10 +142,9 @@ fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> Serie
                     .with_error_bar_style_table(None)
                     .with_error_bar_style_index_column(None)
                     .with_error_bar_style_overrides(None),
-            }),
-            stem: None,
-        }),
-    }
+            ))),
+        ),
+    )
 }
 
 /// Registers all combined-fixture columns on `r` and returns a 640×480 chart
@@ -733,12 +712,9 @@ fn logarithmic_lines_mask_nonpositive_samples_in_every_draw_style() {
                         else {
                             unreachable!()
                         };
-                        series.render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-                            scatter: Some(scatter),
-                            line: Some(line),
-                            errors: None,
-                            stem: None,
-                        });
+                        series.render_type = DataRenderType::Xy(
+                            renderer::data_config::XySeries::new(Some(scatter), Some(line)),
+                        );
                     }
                     series
                 };
@@ -833,12 +809,10 @@ fn logarithmic_scatter_masks_nonpositive_samples_below_old_clamp_floor() {
                     else {
                         unreachable!()
                     };
-                    series.render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-                        scatter: Some(scatter),
-                        line: Some(line),
-                        errors: None,
-                        stem: None,
-                    });
+                    series.render_type = DataRenderType::Xy(renderer::data_config::XySeries::new(
+                        Some(scatter),
+                        Some(line),
+                    ));
                 }
                 series
             };

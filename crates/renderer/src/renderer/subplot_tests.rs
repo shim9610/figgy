@@ -1372,10 +1372,11 @@ fn subplot_members_draw_shifted_in_their_own_area() {
         .unwrap();
     r.add_column("a3", &column(vec![0.5, 0.9, 0.6, 1.1, 0.7]))
         .unwrap();
-    let group = |ids: &[&str], step_y: f64| crate::data_config::LineOffsets {
-        series: ids.iter().map(|id| (*id).into()).collect(),
-        step_y,
-        step_x: 0.0,
+    let group = |ids: &[&str], step_y: f64| {
+        crate::data_config::LineOffsets::new()
+            .with_series(ids.iter().map(|id| (*id).into()).collect())
+            .with_step_y(step_y)
+            .with_step_x(0.0)
     };
     let host = |shifted: bool| {
         let mut list = series();
@@ -1504,11 +1505,12 @@ fn shaped(overlays: usize, members: usize) -> Config {
         })
         .collect();
     if members > 0 {
-        c.line_offsets = Some(crate::data_config::LineOffsets {
-            series: (0..members).map(|k| format!("m{k}")).collect(),
-            step_y: 0.002,
-            step_x: 0.0,
-        });
+        c.line_offsets = Some(
+            crate::data_config::LineOffsets::new()
+                .with_series((0..members).map(|k| format!("m{k}")).collect())
+                .with_step_y(0.002)
+                .with_step_x(0.0),
+        );
     }
     c
 }
@@ -1535,11 +1537,12 @@ fn rendered_panels_match_the_panel_layers_through_every_edit() {
 
     let mut members_in_subplot = document();
     members_in_subplot.subplots[0].series.push("t1".into());
-    members_in_subplot.subplots[0].config.line_offsets = Some(crate::data_config::LineOffsets {
-        series: vec!["s1".into(), "t1".into()],
-        step_y: 5.0,
-        step_x: 0.0,
-    });
+    members_in_subplot.subplots[0].config.line_offsets = Some(
+        crate::data_config::LineOffsets::new()
+            .with_series(vec!["s1".into(), "t1".into()])
+            .with_step_y(5.0)
+            .with_step_x(0.0),
+    );
     let mut squeezed = shaped(3, 5);
     squeezed.chart_area = ChartArea(Rect {
         x: 0,

@@ -455,7 +455,7 @@ fn appends_draw_as_a_full_call_would() {
                 .append_monotonic(
                     "g",
                     &MonotonicSlices::new(0.0, 1.0, &piece),
-                    MonotonicAppend { sliding: false },
+                    MonotonicAppend::new(false),
                 )
                 .expect("append");
         at += step;
@@ -500,7 +500,7 @@ fn whole_column_slides_draw_as_a_full_call_would() {
                 .append_monotonic(
                     "g",
                     &MonotonicSlices::new(0.0, 1.0, &piece),
-                    MonotonicAppend { sliding: true },
+                    MonotonicAppend::new(true),
                 )
                 .expect("slide");
         at += k;
@@ -587,7 +587,7 @@ fn fractional_slides_stay_within_a_sub_pixel_offset() {
                 .append_monotonic(
                     "g",
                     &MonotonicSlices::new(0.0, 1.0, &piece),
-                    MonotonicAppend { sliding: true },
+                    MonotonicAppend::new(true),
                 )
                 .expect("slide");
         at += k;
@@ -1292,7 +1292,7 @@ fn draws_and_picks_never_need_the_source() {
         .append_monotonic(
             "g",
             &MonotonicSlices::new(0.0, 1.0, &[&values[..100], &values[..100]]),
-            MonotonicAppend { sliding: true },
+            MonotonicAppend::new(true),
         )
         .expect("slide");
     check(&mut r, "slid");
@@ -2211,7 +2211,7 @@ fn overlays_and_subplots_draw_their_envelopes() {
         .append_monotonic(
             "g",
             &MonotonicSlices::new(0.0, 1.0, &piece),
-            MonotonicAppend { sliding: true },
+            MonotonicAppend::new(true),
         )
         .expect("slide");
     let stored = r.monotonic_chart_ref(monotonic).expect("config").config();
@@ -2347,7 +2347,7 @@ fn series_edits_and_column_ownership() {
             .append_monotonic(
                 "h",
                 &MonotonicSlices::new(0.0, 1.0, &[values.as_slice()]),
-                MonotonicAppend { sliding: false }
+                MonotonicAppend::new(false)
             ),
         Err(FiggyError::Monotonic {
             error: renderer::MonotonicError::NotBuilt,
@@ -2511,7 +2511,7 @@ fn groups_on_an_overlay_with_its_own_x_zoom_and_slide_independently() {
         .append_monotonic(
             "h",
             &MonotonicSlices::new(0.0, 2.5, &tail),
-            MonotonicAppend { sliding: true },
+            MonotonicAppend::new(true),
         )
         .expect("overlay slide");
     let slid = r.monotonic_chart_ref(id).expect("config").config().clone();
@@ -2634,22 +2634,19 @@ fn autoscale_keeps_every_group_on_a_shared_y_axis_in_view() {
 #[test]
 fn a_monotonic_chart_refuses_a_feynman_series() {
     use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
-    let diagram = SeriesConfig {
-        series_id: "d".into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: renderer::DataRenderType::Feynman(FeynmanSeries {
-            vertices: vec![
-                FeynmanVertex::new("a", VertexRole::Incoming),
-                FeynmanVertex::new("b", VertexRole::Outgoing),
-            ],
-            propagators: vec![Propagator::new("p", "a", "b", ParticleLine::Photon)],
-            ..FeynmanSeries::default()
-        }),
-    };
+    let diagram = SeriesConfig::new(
+        "d",
+        String::new(),
+        String::new(),
+        renderer::DataRenderType::Feynman(
+            FeynmanSeries::new()
+                .with_vertices(vec![
+                    FeynmanVertex::new("a", VertexRole::Incoming),
+                    FeynmanVertex::new("b", VertexRole::Outgoing),
+                ])
+                .with_propagators(vec![Propagator::new("p", "a", "b", ParticleLine::Photon)]),
+        ),
+    );
     let refused = |result: Result<(), FiggyError>| {
         matches!(
             result,
@@ -2914,7 +2911,7 @@ fn a_refused_sliding_append_changes_nothing() {
         .append_monotonic(
             "ga",
             &MonotonicSlices::new(0.0, 1.0, &channels),
-            MonotonicAppend { sliding: true },
+            MonotonicAppend::new(true),
         );
     assert!(
         matches!(
@@ -2966,7 +2963,7 @@ fn a_refused_sliding_append_changes_nothing() {
         .append_monotonic(
             "ga",
             &MonotonicSlices::new(0.0, 1.0, &channels),
-            MonotonicAppend { sliding: false },
+            MonotonicAppend::new(false),
         )
         .expect("non-sliding append");
     assert_eq!(r.monotonic_chart_ref(id).expect("config").config(), &config);
@@ -3136,7 +3133,7 @@ fn a_slid_out_selection_draws_nothing_and_steps_back_in() {
         .append_monotonic(
             "g",
             &MonotonicSlices::new(0.0, 1.0, &channels),
-            MonotonicAppend { sliding: true },
+            MonotonicAppend::new(true),
         )
         .expect("slide");
     assert_eq!(
@@ -3401,7 +3398,7 @@ fn a_filled_view_follows_appends_and_slides() {
         .append_monotonic(
             "g",
             &MonotonicSlices::new(0.0, 1.0, &piece),
-            MonotonicAppend { sliding: false },
+            MonotonicAppend::new(false),
         )
         .expect("append");
     let fresh =
@@ -3426,7 +3423,7 @@ fn a_filled_view_follows_appends_and_slides() {
             .append_monotonic(
                 "g",
                 &MonotonicSlices::new(0.0, 1.0, &piece),
-                MonotonicAppend { sliding: true },
+                MonotonicAppend::new(true),
             )
             .expect("slide");
         at += k;

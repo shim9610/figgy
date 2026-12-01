@@ -353,28 +353,29 @@ fn heatmap_browser_fixture_backend_diagnostic() {
             ("z0", column(vec![0.2, f64::NAN, 1.4, 9.0])),
             ("z1", column(vec![2.1, 3.8, 2.6])),
         ];
-        let series = vec![SeriesConfig {
-            series_id: "heat".into(),
-            source_id: Some("matrix".into()),
-            label: None,
-            x_column: "x".into(),
-            y_column: "y".into(),
-            z_column: None,
-            render_type: DataRenderType::Field(crate::data_config::FieldSeries {
-                matrix: crate::data_config::MatrixRef {
-                    columns: vec!["z0".into(), "z1".into(), "z0".into()],
-                    orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
-                    grid_layout: crate::data_config::GridLayout::Centers,
-                },
-                fill: Some(crate::data_config::FieldFillConfig {
-                    mode: crate::data_config::FillMode::Continuous,
-                    shading: crate::data_config::Shading::Interpolated,
-                    opacity: 0.63,
-                }),
-                contour: None,
-                surface: None,
-            }),
-        }];
+        let series = vec![
+            SeriesConfig::new(
+                "heat",
+                "x",
+                "y",
+                DataRenderType::Field(
+                    crate::data_config::FieldSeries::new(
+                        crate::data_config::MatrixRef::new(
+                            vec!["z0".into(), "z1".into(), "z0".into()],
+                            crate::data_config::MatrixOrientation::ColumnsAreX,
+                        )
+                        .with_grid_layout(crate::data_config::GridLayout::Centers),
+                    )
+                    .with_fill(Some(
+                        crate::data_config::FieldFillConfig::new()
+                            .with_mode(crate::data_config::FillMode::Continuous)
+                            .with_shading(crate::data_config::Shading::Interpolated)
+                            .with_opacity(0.63),
+                    )),
+                ),
+            )
+            .with_source_id(Some("matrix".into())),
+        ];
         let mut resident = make();
         for (id, values) in &columns {
             resident.add_hilo_column(*id, values).unwrap();

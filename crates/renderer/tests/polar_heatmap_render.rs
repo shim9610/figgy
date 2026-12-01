@@ -147,43 +147,40 @@ fn field(
     contour: Option<ContourConfig>,
     fill: bool,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "field".into(),
-        source_id: None,
-        label: None,
-        x_column: "ga".into(),
-        y_column: "gr".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.to_vec(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: layout,
-            },
-            fill: fill.then_some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading,
-                opacity: 1.0,
-            }),
-            contour,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "field",
+        "ga",
+        "gr",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids.to_vec(), MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(layout),
+            )
+            .with_fill(
+                fill.then_some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(shading)
+                        .with_opacity(1.0),
+                ),
+            )
+            .with_contour(contour),
+        ),
+    )
 }
 
 fn contour(levels: Vec<f64>, width: f32, labels: Option<ContourLabelConfig>) -> ContourConfig {
-    ContourConfig {
+    ContourConfig::new(
         levels,
-        line: DataLineStyleConfig::new()
+        DataLineStyleConfig::new()
             .with_line_style(LineStylePreset::Solid)
             .with_line_color(LINE)
             .with_line_width(width)
             .with_fill(None)
             .with_fill_color(None)
             .with_interpolation(LineInterpolation::Linear),
-        per_level_color: None,
-        labels,
-    }
+    )
+    .with_labels(labels)
 }
 
 /// The radius in export pixels of value `v` on the radius axis, linear or
@@ -1012,17 +1009,16 @@ fn ring_contour_labels_sit_on_their_circles() {
     let mut r = renderer();
     let ids = ring_field(&mut r);
     let chart = chart((0.0, 4.0), colorbar(0.0, 4.0));
-    let labels = ContourLabelConfig {
-        visible: true,
-        font_size: 14.0,
-        color: Color::WHITE,
-        format: LabelFormat::Decimal,
-        significant_digits: 2,
-        spacing_px: 90.0,
-        anchors: Vec::new(),
-        bg_color: Some(LABEL_BG),
-        bg_padding_px: 2.0,
-    };
+    let labels = ContourLabelConfig::new()
+        .with_visible(true)
+        .with_font_size(14.0)
+        .with_color(Color::WHITE)
+        .with_format(LabelFormat::Decimal)
+        .with_significant_digits(2)
+        .with_spacing_px(90.0)
+        .with_anchors(Vec::new())
+        .with_bg_color(Some(LABEL_BG))
+        .with_bg_padding_px(2.0);
     let series = [field(
         &ids,
         GridLayout::Centers,

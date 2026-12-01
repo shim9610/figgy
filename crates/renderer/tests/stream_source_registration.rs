@@ -53,30 +53,22 @@ fn source(id: &str, len: u64) -> StreamColumn {
 }
 
 fn series(id: &str, x: &str, y: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(renderer::Color::new(0.1, 0.2, 0.8, 1.0))
-                    .with_point_shape(renderer::ScatterShape::CircleFilled)
-                    .with_point_size(3.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(renderer::Color::new(0.1, 0.2, 0.8, 1.0))
+                .with_point_shape(renderer::ScatterShape::CircleFilled)
+                .with_point_size(3.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 fn registered(renderer: &Renderer, id: &str) -> StreamColumn {

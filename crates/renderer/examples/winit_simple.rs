@@ -465,13 +465,13 @@ fn build_field_panel(renderer: &mut WindowedRenderer<'_>, rect: Rect) -> PanelEn
         .shading(Shading::Interpolated)
         .color(ink)
         .width(1.5)
-        .contour_labels(ContourLabelConfig {
-            font_size: 11.0,
-            color: ink,
-            significant_digits: 1,
-            bg_color: Some(Color::from_rgb8(250, 250, 250)),
-            ..Default::default()
-        }),
+        .contour_labels(
+            ContourLabelConfig::new()
+                .with_font_size(11.0)
+                .with_color(ink)
+                .with_significant_digits(1)
+                .with_bg_color(Some(Color::from_rgb8(250, 250, 250))),
+        ),
     ];
     // Fit the margins to the labels and titles.
     chart.fit_layout();

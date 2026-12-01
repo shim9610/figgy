@@ -154,19 +154,17 @@ fn parse(levels_csv: &str, lines_csv: &str) -> Result<EnergyLevelSeries> {
             continue;
         };
         if field(row, term) == "Limit" {
-            out.limits.push(IonizationLimit {
-                id: field(row, conf),
-                energy: e,
-                label: Some(RichText::from_label(
-                    &format!("{}  {e:.3} eV", limit_name(&field(row, conf))),
-                    Color::from_rgb8(40, 50, 120),
-                    19.0,
-                    "",
-                )),
-                label_offset: [0.0; 2],
-                uncertainty: number(&field(row, unc)),
-                reference: field(row, reference),
-            });
+            out.limits.push(
+                IonizationLimit::new(field(row, conf), e)
+                    .with_label(Some(RichText::from_label(
+                        &format!("{}  {e:.3} eV", limit_name(&field(row, conf))),
+                        Color::from_rgb8(40, 50, 120),
+                        19.0,
+                        "",
+                    )))
+                    .with_uncertainty(number(&field(row, unc)))
+                    .with_reference(field(row, reference)),
+            );
             continue;
         }
         let t = field(row, term);
@@ -174,22 +172,22 @@ fn parse(levels_csv: &str, lines_csv: &str) -> Result<EnergyLevelSeries> {
             continue;
         };
         let configuration = field(row, conf);
-        out.levels.push(EnergyLevel {
-            id: format!("{configuration} {t} {}", field(row, j)),
-            column: column.to_string(),
-            configuration,
-            term: t.clone(),
-            j: field(row, j),
-            g: number(&field(row, g)),
-            prefix: field(row, prefix),
-            energy: e,
-            suffix: field(row, suffix),
-            uncertainty: number(&field(row, unc)),
-            reference: field(row, reference),
-            role: LevelRole::Level,
-            label: None,
-            label_offset: [0.0; 2],
-        });
+        out.levels.push(
+            EnergyLevel::new(
+                format!("{configuration} {t} {}", field(row, j)),
+                column.to_string(),
+                e,
+            )
+            .with_configuration(configuration)
+            .with_term(t.clone())
+            .with_j(field(row, j))
+            .with_g(number(&field(row, g)))
+            .with_prefix(field(row, prefix))
+            .with_suffix(field(row, suffix))
+            .with_uncertainty(number(&field(row, unc)))
+            .with_reference(field(row, reference))
+            .with_role(LevelRole::Level),
+        );
     }
     // Resolved multiplets: every J component keeps its row, and the host
     // adds the g-weighted centroid the main view draws.
@@ -215,15 +213,16 @@ fn parse(levels_csv: &str, lines_csv: &str) -> Result<EnergyLevelSeries> {
             .map(|l| l.g.unwrap_or(1.0) * l.energy)
             .sum::<f64>()
             / weight;
-        centroids.push(EnergyLevel {
-            id: format!("{} {}", level.configuration, level.term),
-            j: String::new(),
-            g: Some(weight),
-            energy,
-            uncertainty: None,
-            role: LevelRole::Centroid,
-            ..level.clone()
-        });
+        centroids.push(
+            level
+                .clone()
+                .with_id(format!("{} {}", level.configuration, level.term))
+                .with_j(String::new())
+                .with_g(Some(weight))
+                .with_energy(energy)
+                .with_uncertainty(None)
+                .with_role(LevelRole::Centroid),
+        );
     }
     for level in &mut out.levels {
         let id = format!("{} {}", level.configuration, level.term);
@@ -352,14 +351,15 @@ pub fn render(r: &mut Renderer, out: &Path, levels: &Path, lines: &Path) -> Resu
     series.style.transition.color = Color::from_rgb8(214, 120, 20);
     // Each line labelled with its wavelength to one decimal; the unit is
     // shown once, in a note in the plot's corner (#258).
-    series.style.wavelength_labels = Some(renderer::WavelengthLabels {
-        format: renderer::format::PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: false,
-        },
-        unit: None,
-        text: RichText::plain("", Color::from_rgb8(150, 90, 0), 18.0, ""),
-    });
+    series.style.wavelength_labels = Some(
+        renderer::WavelengthLabels::new()
+            .with_format(renderer::format::PlainNumberFormat {
+                decimals: Some(1),
+                trim_zeros: false,
+            })
+            .with_unit(None)
+            .with_text(RichText::plain("", Color::from_rgb8(150, 90, 0), 18.0, "")),
+    );
 
     let mut spec = SeriesConfig::energy_levels("he", series);
     // The default config in the frame of an energy-level chart (#357): the

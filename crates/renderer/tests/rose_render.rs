@@ -68,21 +68,17 @@ fn renderer(columns: &[(&str, &[f64])]) -> Renderer {
 }
 
 fn bars(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: id.into(),
-        render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-            color,
-            style: flat_style(),
-            labels: Default::default(),
-            label_format: Default::default(),
-            overrides: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        id,
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(color)
+                .with_style(flat_style())
+                .with_labels(Default::default())
+                .with_label_format(Default::default()),
+        ),
+    )
 }
 
 /// A polar chart with `n` categories on the angle axis, the first one up
@@ -115,12 +111,13 @@ fn chart(mode: CategoryBarMode, n: usize, value: (f64, f64)) -> Chart {
         clockwise: true,
         ..PolarOptions::default()
     }));
-    config.set_bar_groups(Some(BarGroups {
-        mode,
-        direction: CategoryBarDirection::Vertical,
-        group_width: GROUP_WIDTH,
-        bar_gap: BAR_GAP,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(mode)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(GROUP_WIDTH)
+            .with_bar_gap(BAR_GAP),
+    ));
     let mut chart = Chart::new(config);
     chart.set_y_range(value.0, value.1);
     chart

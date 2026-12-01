@@ -303,13 +303,14 @@ pub(super) fn build_fit_token_from_state(
             DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Points { .. },
                 style,
+                ..
             }) => match style.scale {
                 crate::data_config::VectorScale::Data { factor } => FitExtentParams::VectorTips {
                     factor_bits: factor.to_bits(),
                 },
                 crate::data_config::VectorScale::Pixels { .. } => FitExtentParams::Columns,
             },
-            DataRenderType::Histogram(HistogramSeries { bar }) => FitExtentParams::Histogram {
+            DataRenderType::Histogram(HistogramSeries { bar, .. }) => FitExtentParams::Histogram {
                 baseline_bits: bar.baseline.to_bits(),
                 orientation: match bar.orientation {
                     crate::data_config::BarOrientation::Vertical => 0,
@@ -1370,7 +1371,7 @@ impl Renderer {
                     }
                 }
                 for item in &state.series {
-                    let DataRenderType::Histogram(HistogramSeries { bar }) = &item.render_type
+                    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &item.render_type
                     else {
                         continue;
                     };
@@ -1995,7 +1996,10 @@ impl Renderer {
             kind,
         };
         let three_d = config.drawn_z_column(series).is_some();
-        let DataRenderType::Vector(VectorSeries { components, style }) = &series.render_type else {
+        let DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) = &series.render_type
+        else {
             return Err(refuse(series, crate::RuleKind::VectorFitNotVector));
         };
         if !target.is_finite() || target <= 0.0 {
@@ -2194,9 +2198,10 @@ fn fit_level_slots(config: &crate::Config, series: &mut [SeriesConfig]) {
 /// series [`Renderer::fit_vector_scales`] fits (#357).
 fn auto_scaled_components(series: &SeriesConfig) -> Option<&crate::data_config::VectorComponents> {
     match &series.render_type {
-        DataRenderType::Vector(VectorSeries { components, style })
-            if style.auto_scale
-                && matches!(style.scale, crate::data_config::VectorScale::Pixels { .. }) =>
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) if style.auto_scale
+            && matches!(style.scale, crate::data_config::VectorScale::Pixels { .. }) =>
         {
             Some(components)
         }

@@ -152,23 +152,17 @@ fn flat_style() -> BoxPlotStyle {
 }
 
 fn boxes(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: format!("{id}.record"),
-        z_column: None,
-        render_type: DataRenderType::BoxPlot(BoxSeries {
-            color,
-            style: flat_style(),
-            labels: BoxPlotSeriesLabels::default(),
-            outliers: (id == "one").then(|| "one.outliers".into()),
-            overrides: None,
-            violin: None,
-            points: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        format!("{id}.record"),
+        DataRenderType::BoxPlot(
+            BoxSeries::new(color)
+                .with_style(flat_style())
+                .with_labels(BoxPlotSeriesLabels::default())
+                .with_outliers((id == "one").then(|| "one.outliers".into())),
+        ),
+    )
 }
 
 fn style(series: &mut SeriesConfig) -> &mut BoxPlotStyle {
@@ -221,12 +215,13 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -808,10 +803,7 @@ fn a_replaced_record_redraws_and_mismatched_sources_are_errors() {
     );
     upload_outliers(&mut r, "one.outliers", &ONE_OUTLIERS);
     // A record that is not uploaded.
-    let missing = SeriesConfig {
-        y_column: "nowhere".into(),
-        ..boxes("two", BLUE)
-    };
+    let missing = boxes("two", BLUE).with_y_column("nowhere".into());
     let error = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &[missing]),
@@ -1339,10 +1331,10 @@ fn overrides_on_a_hundred_boxes_all_apply() {
     style(&mut series).show_mean = false;
     let restyled = flat_style().with_median_color(YELLOW).with_show_mean(false);
     *overrides(&mut series) = (0..N)
-        .map(|k| BoxPlotOverride {
-            color: Some(BLUE),
-            style: Some(restyled.clone()),
-            ..BoxPlotOverride::new(BoxPlotTarget::new(format!("c{k}"), "s"))
+        .map(|k| {
+            BoxPlotOverride::new(BoxPlotTarget::new(format!("c{k}"), "s"))
+                .with_color(Some(BLUE))
+                .with_style(Some(restyled.clone()))
         })
         .collect();
     let mut chart = chart(CategoryBarDirection::Vertical);

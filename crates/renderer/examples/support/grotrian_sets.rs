@@ -174,22 +174,15 @@ pub fn derived_break(series: &EnergyLevelSeries, min: f64, max: f64) -> Option<A
 }
 
 fn level(row: &LevelRow, column: &str, label: Option<RichText>) -> EnergyLevel {
-    EnergyLevel {
-        id: row.id(),
-        column: column.into(),
-        configuration: row.configuration.clone(),
-        term: row.term.clone(),
-        j: row.j.clone(),
-        g: row.g,
-        prefix: String::new(),
-        energy: row.energy,
-        suffix: String::new(),
-        uncertainty: row.uncertainty,
-        reference: row.reference.clone(),
-        role: LevelRole::Level,
-        label,
-        label_offset: [0.0; 2],
-    }
+    EnergyLevel::new(row.id(), column, row.energy)
+        .with_configuration(row.configuration.clone())
+        .with_term(row.term.clone())
+        .with_j(row.j.clone())
+        .with_g(row.g)
+        .with_uncertainty(row.uncertainty)
+        .with_reference(row.reference.clone())
+        .with_role(LevelRole::Level)
+        .with_label(label)
 }
 
 fn transition(id: &str, lower: &str, upper: &str, nm: f64, aki: Option<f64>) -> Transition {
@@ -201,14 +194,10 @@ fn transition(id: &str, lower: &str, upper: &str, nm: f64, aki: Option<f64>) -> 
 }
 
 fn limit(row: &LevelRow, text: &str) -> IonizationLimit {
-    IonizationLimit {
-        id: row.configuration.clone(),
-        energy: row.energy,
-        label: Some(plain(text)),
-        label_offset: [0.0; 2],
-        uncertainty: row.uncertainty,
-        reference: row.reference.clone(),
-    }
+    IonizationLimit::new(row.configuration.clone(), row.energy)
+        .with_label(Some(plain(text)))
+        .with_uncertainty(row.uncertainty)
+        .with_reference(row.reference.clone())
 }
 
 /// The strongest `count` lines between drawn levels, by Aki, one per pair.
@@ -270,14 +259,9 @@ fn band(series: &mut EnergyLevelSeries, column: &str, low: f64, high: f64, label
     }
     let (first, last) = (first.id.clone(), last.id.clone());
     let id = format!("band {column} {}", series.bands.len());
-    series.bands.push(LevelBand {
-        id,
-        column: column.into(),
-        first,
-        last,
-        label: Some(plain(label)),
-        label_offset: [0.0; 2],
-    });
+    series
+        .bands
+        .push(LevelBand::new(id, column, first, last).with_label(Some(plain(label))));
 }
 
 /// A term column: its NIST id (`1P*`), named by its term symbol as the
@@ -348,29 +332,27 @@ fn spec(id: &str, series: EnergyLevelSeries) -> SeriesConfig {
     if let Err(reason) = series.validate() {
         panic!("{id}: {reason}");
     }
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::EnergyLevels(series),
-    }
+    SeriesConfig::new(
+        id,
+        String::new(),
+        String::new(),
+        DataRenderType::EnergyLevels(series),
+    )
 }
 
 /// The lines labelled with their wavelengths in nm to one decimal, written
 /// by the renderer from each transition's `wavelength`; the unit is shown
 /// once, in a corner note (#258).
 fn labelled(mut series: EnergyLevelSeries) -> EnergyLevelSeries {
-    series.style.wavelength_labels = Some(WavelengthLabels {
-        format: PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: false,
-        },
-        unit: None,
-        text: plain(""),
-    });
+    series.style.wavelength_labels = Some(
+        WavelengthLabels::new()
+            .with_format(PlainNumberFormat {
+                decimals: Some(1),
+                trim_zeros: false,
+            })
+            .with_unit(None)
+            .with_text(plain("")),
+    );
     series
 }
 
@@ -462,16 +444,17 @@ pub fn helium() -> Result<(Chart, Vec<SeriesConfig>)> {
             .sum::<f64>()
             / weight;
         let label = members.iter().find_map(|l| l.label.clone());
-        centroids.push(EnergyLevel {
-            id: format!("{} {}", level.configuration, level.term),
-            j: String::new(),
-            g: Some(weight),
-            energy,
-            uncertainty: None,
-            role: LevelRole::Centroid,
-            label,
-            ..level.clone()
-        });
+        centroids.push(
+            level
+                .clone()
+                .with_id(format!("{} {}", level.configuration, level.term))
+                .with_j(String::new())
+                .with_g(Some(weight))
+                .with_energy(energy)
+                .with_uncertainty(None)
+                .with_role(LevelRole::Centroid)
+                .with_label(label),
+        );
     }
     for level in &mut series.levels {
         let id = format!("{} {}", level.configuration, level.term);

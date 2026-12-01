@@ -73,30 +73,22 @@ fn bare_chart(polar: PolarOptions) -> Chart {
 }
 
 fn scatter(id: &str, size: f32) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "theta".into(),
-        y_column: "r".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(RED)
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(size)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "theta",
+        "r",
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(RED)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(size)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 fn line_style(width: f32) -> DataLineStyleConfig {
@@ -110,20 +102,12 @@ fn line_style(width: f32) -> DataLineStyleConfig {
 }
 
 fn line(id: &str, line: DataLineStyleConfig) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "theta".into(),
-        y_column: "r".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(line),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "theta",
+        "r",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
+    )
 }
 
 fn upload(renderer: &mut Renderer, theta: Vec<f64>, r: Vec<f64>) {
@@ -527,10 +511,7 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         style.interpolation = LineInterpolation::Linear;
         let series = vec![
             scatter("points", 10.0),
-            SeriesConfig {
-                series_id: "path".into(),
-                ..line("path", style)
-            },
+            line("path", style).with_series_id("path".into()),
         ];
         let id = renderer
             .register_chart(chart.config().clone(), series.clone())
@@ -653,25 +634,24 @@ fn unsupported_series_and_overlays_are_explicit_errors() {
     let mut renderer = renderer();
     upload(&mut renderer, vec![0.0, 90.0, 180.0], vec![0.2, 0.6, 1.0]);
     let chart = bare_chart(PolarOptions::default());
-    let histogram = SeriesConfig {
-        series_id: "bins".into(),
-        source_id: None,
-        label: None,
-        x_column: "theta".into(),
-        y_column: "r".into(),
-        z_column: None,
-        render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig::new()
-                .with_fill_color(RED)
-                .with_border_color(Color::BLACK)
-                .with_border_width(1.0)
-                .with_baseline(0.0)
-                .with_gap_px(2.0)
-                .with_width_ratio(0.75)
-                .with_orientation(BarOrientation::Vertical)
-                .with_bar_style_overrides(None),
-        }),
-    };
+    let histogram = SeriesConfig::new(
+        "bins",
+        "theta",
+        "r",
+        DataRenderType::Histogram(
+            HistogramSeries::new().with_bar(
+                DataBarStyleConfig::new()
+                    .with_fill_color(RED)
+                    .with_border_color(Color::BLACK)
+                    .with_border_width(1.0)
+                    .with_baseline(0.0)
+                    .with_gap_px(2.0)
+                    .with_width_ratio(0.75)
+                    .with_orientation(BarOrientation::Vertical)
+                    .with_bar_style_overrides(None),
+            ),
+        ),
+    );
     match renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &[histogram]),

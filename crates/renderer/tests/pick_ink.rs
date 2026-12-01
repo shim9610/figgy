@@ -73,28 +73,20 @@ fn bare() -> Config {
 
 /// A 1 px line through `x` and `y`.
 fn thin_line(id: &str, x: &str, y: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(BLUE)
-                    .with_line_width(1.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(BLUE)
+                .with_line_width(1.0)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(LineInterpolation::Linear),
+        )),
+    )
 }
 
 /// Register `config` with `series`, shown at `scale` (letterboxed onto a

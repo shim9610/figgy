@@ -111,40 +111,41 @@ fn setup_columns_with_budget(
                 .collect(),
         )
         .unwrap();
-    let series = vec![SeriesConfig {
-        series_id: "heat".into(),
-        source_id: Some("matrix".into()),
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(crate::data_config::FieldSeries {
-            matrix: crate::data_config::MatrixRef {
-                columns: vec!["z0".into(), "z1".into(), "z0".into()],
-                orientation: if columns_are_y {
-                    crate::data_config::MatrixOrientation::ColumnsAreY
-                } else {
-                    crate::data_config::MatrixOrientation::ColumnsAreX
-                },
-                grid_layout: if centers {
-                    crate::data_config::GridLayout::Centers
-                } else {
-                    crate::data_config::GridLayout::Edges
-                },
-            },
-            fill: Some(crate::data_config::FieldFillConfig {
-                mode: crate::data_config::FillMode::Continuous,
-                shading: if interpolated {
-                    crate::data_config::Shading::Interpolated
-                } else {
-                    crate::data_config::Shading::Flat
-                },
-                opacity: 0.63,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    }];
+    let series = vec![
+        SeriesConfig::new(
+            "heat",
+            "x",
+            "y",
+            DataRenderType::Field(
+                crate::data_config::FieldSeries::new(
+                    crate::data_config::MatrixRef::new(
+                        vec!["z0".into(), "z1".into(), "z0".into()],
+                        if columns_are_y {
+                            crate::data_config::MatrixOrientation::ColumnsAreY
+                        } else {
+                            crate::data_config::MatrixOrientation::ColumnsAreX
+                        },
+                    )
+                    .with_grid_layout(if centers {
+                        crate::data_config::GridLayout::Centers
+                    } else {
+                        crate::data_config::GridLayout::Edges
+                    }),
+                )
+                .with_fill(Some(
+                    crate::data_config::FieldFillConfig::new()
+                        .with_mode(crate::data_config::FillMode::Continuous)
+                        .with_shading(if interpolated {
+                            crate::data_config::Shading::Interpolated
+                        } else {
+                            crate::data_config::Shading::Flat
+                        })
+                        .with_opacity(0.63),
+                )),
+            ),
+        )
+        .with_source_id(Some("matrix".into())),
+    ];
     let id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();
@@ -1032,40 +1033,38 @@ fn setup_grid(
                 .collect(),
         )
         .unwrap();
-    let series = vec![SeriesConfig {
-        series_id: "heat".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(crate::data_config::FieldSeries {
-            matrix: crate::data_config::MatrixRef {
-                columns: z_ids.iter().map(|id| (*id).into()).collect(),
-                orientation: if columns_are_y {
-                    crate::data_config::MatrixOrientation::ColumnsAreY
-                } else {
-                    crate::data_config::MatrixOrientation::ColumnsAreX
-                },
-                grid_layout: if centers {
+    let series = vec![SeriesConfig::new(
+        "heat",
+        "x",
+        "y",
+        DataRenderType::Field(
+            crate::data_config::FieldSeries::new(
+                crate::data_config::MatrixRef::new(
+                    z_ids.iter().map(|id| (*id).into()).collect(),
+                    if columns_are_y {
+                        crate::data_config::MatrixOrientation::ColumnsAreY
+                    } else {
+                        crate::data_config::MatrixOrientation::ColumnsAreX
+                    },
+                )
+                .with_grid_layout(if centers {
                     crate::data_config::GridLayout::Centers
                 } else {
                     crate::data_config::GridLayout::Edges
-                },
-            },
-            fill: Some(crate::data_config::FieldFillConfig {
-                mode: crate::data_config::FillMode::Continuous,
-                shading: if interpolated {
-                    crate::data_config::Shading::Interpolated
-                } else {
-                    crate::data_config::Shading::Flat
-                },
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    }];
+                }),
+            )
+            .with_fill(Some(
+                crate::data_config::FieldFillConfig::new()
+                    .with_mode(crate::data_config::FillMode::Continuous)
+                    .with_shading(if interpolated {
+                        crate::data_config::Shading::Interpolated
+                    } else {
+                        crate::data_config::Shading::Flat
+                    })
+                    .with_opacity(1.0),
+            )),
+        ),
+    )];
     let id = renderer
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();

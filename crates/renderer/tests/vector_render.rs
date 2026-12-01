@@ -77,22 +77,19 @@ fn data(factor: f64) -> VectorStyle {
 }
 
 fn points(id: &str, style: VectorStyle) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Points {
+    SeriesConfig::new(
+        id,
+        "x",
+        "y",
+        DataRenderType::Vector(
+            VectorSeries::new(VectorComponents::Points {
                 u: "u".into(),
                 v: "v".into(),
                 w: None,
-            },
-            style,
-        }),
-    }
+            })
+            .with_style(style),
+        ),
+    )
 }
 
 fn matrix(
@@ -100,11 +97,11 @@ fn matrix(
     orientation: &MatrixOrientation,
     grid_layout: &GridLayout,
 ) -> MatrixRef {
-    MatrixRef {
-        columns: columns.iter().map(|id| (*id).to_string()).collect(),
-        orientation: orientation.clone(),
-        grid_layout: grid_layout.clone(),
-    }
+    MatrixRef::new(
+        columns.iter().map(|id| (*id).to_string()).collect(),
+        orientation.clone(),
+    )
+    .with_grid_layout(grid_layout.clone())
 }
 
 fn grid(
@@ -114,21 +111,18 @@ fn grid(
     grid_layout: &GridLayout,
     style: VectorStyle,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "quiver".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Grid {
+    SeriesConfig::new(
+        "quiver",
+        "gx",
+        "gy",
+        DataRenderType::Vector(
+            VectorSeries::new(VectorComponents::Grid {
                 u: matrix(u, orientation, grid_layout),
                 v: matrix(v, orientation, grid_layout),
-            },
-            style,
-        }),
-    }
+            })
+            .with_style(style),
+        ),
+    )
 }
 
 /// One anchor per entry with its (u, v) components.
@@ -864,39 +858,34 @@ fn grid_arrows_draw_over_a_heatmap_and_contour_on_the_same_grid() {
         .unwrap();
     let mut chart = grid_chart();
     chart.config_mut().colorbar = Some(two_stop_colorbar(AxisScale::Linear, 0.0, 10.0));
-    let heatmap = SeriesConfig {
-        series_id: "field".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(
+    let heatmap = SeriesConfig::new(
+        "field",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(
                 &["z0", "z1", "z2"],
                 &MatrixOrientation::ColumnsAreX,
                 &GridLayout::Edges,
-            ),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels: vec![5.0],
-                line: DataLineStyleConfig::new()
+            ))
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(ContourConfig::new(
+                vec![5.0],
+                DataLineStyleConfig::new()
                     .with_line_style(LineStylePreset::Solid)
                     .with_line_color(BLUE)
                     .with_line_width(3.0)
                     .with_fill(None)
                     .with_fill_color(None)
                     .with_interpolation(LineInterpolation::Linear),
-                per_level_color: None,
-                labels: None,
-            }),
-            surface: None,
-        }),
-    };
+            ))),
+        ),
+    );
     let series = [
         heatmap,
         grid(
@@ -1406,14 +1395,14 @@ fn vector_series_are_validated_at_registration() {
     );
 
     let mut missing = points("v", pixels(1.0));
-    missing.render_type = DataRenderType::Vector(VectorSeries {
-        components: VectorComponents::Points {
+    missing.render_type = DataRenderType::Vector(
+        VectorSeries::new(VectorComponents::Points {
             u: "u".into(),
             v: "nope".into(),
             w: None,
-        },
-        style: pixels(1.0),
-    });
+        })
+        .with_style(pixels(1.0)),
+    );
     assert!(matches!(
         renderer.register_chart(config.clone(), vec![missing]),
         Err(FiggyError::UnknownColumn { id }) if id == "nope"
@@ -1507,31 +1496,23 @@ fn removing_a_component_column_removes_the_series() {
 // ── Streamlines ──────────────────────────────────────────────────────────────
 
 fn streamline_style(arrows: Option<StreamlineArrows>, color: Option<&str>) -> DataRenderType {
-    DataRenderType::Streamlines(StreamlineSeries {
-        line: DataLineStyleConfig::new()
-            .with_line_style(LineStylePreset::Solid)
-            .with_line_color(RED)
-            .with_line_width(4.0)
-            .with_fill(None)
-            .with_fill_color(None)
-            .with_interpolation(LineInterpolation::Linear),
-        arrows,
-        color_map: color.map(|column| PointColorMap {
-            column: column.into(),
-        }),
-    })
+    DataRenderType::Streamlines(
+        StreamlineSeries::new(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(RED)
+                .with_line_width(4.0)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(LineInterpolation::Linear),
+        )
+        .with_arrows(arrows)
+        .with_color_map(color.map(|column| PointColorMap::new(column))),
+    )
 }
 
 fn streamlines(arrows: Option<StreamlineArrows>, color: Option<&str>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "flow".into(),
-        source_id: None,
-        label: None,
-        x_column: "sx".into(),
-        y_column: "sy".into(),
-        z_column: None,
-        render_type: streamline_style(arrows, color),
-    }
+    SeriesConfig::new("flow", "sx", "sy", streamline_style(arrows, color))
 }
 
 /// Host-integrated paths: one series, streamlines separated by NaN rows.
@@ -1591,7 +1572,7 @@ fn colour_mapped_streamlines_follow_the_colourbar_ramp() {
     assert_colour_at(&img, data_to_px(&chart, 2.0, 3.0), BLUE, "missing value");
     // With arrowheads, a head takes the colour of the value at its centre:
     // slot 1 sits 60 px along the first streamline, its base behind.
-    let series = [streamlines(Some(ARROWS), Some("speed"))];
+    let series = [streamlines(Some(arrows()), Some("speed"))];
     let img = export(&mut renderer, &chart, &series);
     let a = data_to_px(&chart, 0.5, 1.0);
     let b = data_to_px(&chart, 3.5, 1.0);
@@ -1613,11 +1594,12 @@ fn colour_mapped_streamlines_follow_the_colourbar_ramp() {
 }
 
 /// 12 px long, 10 px wide heads every 40 px of drawn arc.
-const ARROWS: StreamlineArrows = StreamlineArrows {
-    spacing_px: 40.0,
-    head_length_px: 12.0,
-    head_width_px: 10.0,
-};
+fn arrows() -> StreamlineArrows {
+    StreamlineArrows::new()
+        .with_spacing_px(40.0)
+        .with_head_length_px(12.0)
+        .with_head_width_px(10.0)
+}
 
 /// Head ink beside a 1 px line: a pixel 3 px off the path is inked only
 /// inside a head (10 px wide).
@@ -1693,7 +1675,7 @@ fn arrowheads_sit_at_fixed_arc_spacing_and_follow_the_tangent() {
         ((0.5, 0.5), (3.5, 3.5)),
     ] {
         streamline_fixture(&mut renderer, &[from, to]);
-        let img = export(&mut renderer, &chart, &[thin_streamlines(Some(ARROWS))]);
+        let img = export(&mut renderer, &chart, &[thin_streamlines(Some(arrows()))]);
         let a = data_to_px(&chart, from.0, from.1);
         let b = data_to_px(&chart, to.0, to.1);
         let dir = unit(a, b);
@@ -1739,7 +1721,7 @@ fn arrowheads_skip_nan_gaps() {
             (3.5, 3.0),
         ],
     );
-    let img = export(&mut renderer, &chart, &[thin_streamlines(Some(ARROWS))]);
+    let img = export(&mut renderer, &chart, &[thin_streamlines(Some(arrows()))]);
     let a1 = data_to_px(&chart, 0.5, 1.0);
     let b1 = data_to_px(&chart, 3.5, 1.0);
     let a2 = data_to_px(&chart, 0.5, 3.0);
@@ -1771,7 +1753,7 @@ fn streamline_arrowheads_keep_pixel_spacing_at_1x_and_2x() {
     };
     let chart = bare_chart();
     streamline_fixture(&mut renderer, &[(0.5, 2.0), (3.5, 2.0)]);
-    let series = [thin_streamlines(Some(ARROWS))];
+    let series = [thin_streamlines(Some(arrows()))];
     let img = export(&mut renderer, &chart, &series);
     let a = data_to_px(&chart, 0.5, 2.0);
     assert!(head_at(&img, a, (1.0, 0.0), 60.0));
@@ -1806,7 +1788,7 @@ fn pan_respaces_arrowheads_in_pixels() {
         return;
     };
     streamline_fixture(&mut renderer, &[(0.5, 2.0), (3.5, 2.0)]);
-    let series = [thin_streamlines(Some(ARROWS))];
+    let series = [thin_streamlines(Some(arrows()))];
     let mut chart = bare_chart();
     for (min, max) in [(0.0, 4.0), (-1.0, 3.0), (0.0, 6.0)] {
         chart.set_x_range(min, max);
@@ -1864,7 +1846,7 @@ fn picked_streamline_point_draws_the_ring() {
         point_radius_extra_px: 8.0,
         ..Default::default()
     });
-    let img = export(&mut renderer, &chart, &[thin_streamlines(Some(ARROWS))]);
+    let img = export(&mut renderer, &chart, &[thin_streamlines(Some(arrows()))]);
     let a = data_to_px(&chart, 0.5, 3.0);
     for (dx, dy) in [(0.0, -8.0), (0.0, 8.0), (-8.0, 0.0)] {
         let p = at(&img, a, dx, dy);
@@ -1896,7 +1878,7 @@ fn streamlines_scale_by_their_overlay_axis() {
     overlay.y_axis.major_spacing = 2.0;
     overlay.series = vec!["flow".into()];
     chart.config_mut().overlays.push(overlay);
-    let series = [thin_streamlines(Some(ARROWS))];
+    let series = [thin_streamlines(Some(arrows()))];
     let img = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -1947,7 +1929,7 @@ fn streamlines_draw_inside_their_subplot() {
         text_scale: Default::default(),
         anchor: None,
     });
-    let series = [thin_streamlines(Some(ARROWS))];
+    let series = [thin_streamlines(Some(arrows()))];
     let img = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -2088,28 +2070,24 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
             ("zf2", &tens as &dyn renderer::ColumnSource),
         ])
         .unwrap();
-    let heatmap = SeriesConfig {
-        series_id: "field".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(
+    let heatmap = SeriesConfig::new(
+        "field",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(
                 &["zf0", "zf1", "zf2"],
                 &MatrixOrientation::ColumnsAreX,
                 &GridLayout::Edges,
-            ),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    };
+            ))
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
     let bar = two_stop_colorbar(AxisScale::Linear, 0.0, 10.0);
     let document =
         |id: &str, root_bar: Option<ColorBarOptions>, sub_bar: Option<ColorBarOptions>| {

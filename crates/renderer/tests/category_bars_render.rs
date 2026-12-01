@@ -61,21 +61,17 @@ fn bars(id: &str, color: Color, direction: CategoryBarDirection) -> SeriesConfig
         CategoryBarDirection::Vertical => ("pos", id),
         CategoryBarDirection::Horizontal => (id, "pos"),
     };
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-            color,
-            style: flat_style(),
-            labels: Default::default(),
-            label_format: Default::default(),
-            overrides: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(color)
+                .with_style(flat_style())
+                .with_labels(Default::default())
+                .with_label_format(Default::default()),
+        ),
+    )
 }
 
 /// Grid, legend and title off; three categories on the direction's
@@ -106,12 +102,13 @@ fn chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64, f6
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(mode)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -343,13 +340,7 @@ fn overrides_and_materials_restyle_only_their_bars() {
     let mut overridden = plain.clone();
     overridden[0] = with_overrides(
         plain[0].clone(),
-        vec![CategoryBarOverride {
-            target: CategoryBarTarget::new("b", "one"),
-            color: Some(GREEN),
-            style: None,
-            labels: None,
-            label_format: None,
-        }],
+        vec![CategoryBarOverride::new(CategoryBarTarget::new("b", "one")).with_color(Some(GREEN))],
     );
     for scale in [1.0f32, 2.0] {
         let before = r
@@ -440,17 +431,13 @@ fn overrides_and_materials_restyle_only_their_bars() {
     let mut styled = plain.clone();
     styled[1] = with_overrides(
         plain[1].clone(),
-        vec![CategoryBarOverride {
-            target: CategoryBarTarget::new("a", "two"),
-            color: None,
-            style: Some(
+        vec![
+            CategoryBarOverride::new(CategoryBarTarget::new("a", "two")).with_style(Some(
                 flat_style()
                     .with_material(Material::Paper)
                     .with_corner_radius(8.0),
-            ),
-            labels: None,
-            label_format: None,
-        }],
+            )),
+        ],
     );
     let restyled = r
         .export_rgba(
@@ -487,13 +474,11 @@ fn the_selection_outline_traces_an_overridden_bar() {
         let mut series = [bars("one", RED, direction), bars("two", BLUE, direction)];
         series[1] = with_overrides(
             series[1].clone(),
-            vec![CategoryBarOverride {
-                target: CategoryBarTarget::new("b", "two"),
-                color: Some(GREEN),
-                style: Some(flat_style().with_corner_radius(10.0)),
-                labels: None,
-                label_format: None,
-            }],
+            vec![
+                CategoryBarOverride::new(CategoryBarTarget::new("b", "two"))
+                    .with_color(Some(GREEN))
+                    .with_style(Some(flat_style().with_corner_radius(10.0))),
+            ],
         );
         for scale in [1.0f32, 2.0] {
             let case = format!("{direction:?} {scale}x");
@@ -1657,17 +1642,12 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
         .unwrap();
     let direction = CategoryBarDirection::Vertical;
     let mut ranges = bars("one", BLUE, direction);
-    ranges.render_type = DataRenderType::RangeBars(renderer::RangeBarSeries {
-        color: BLUE,
-        style: flat_style(),
-        start: "two".into(),
-        whiskers: None,
-        color_by: renderer::data_config::RangeColor::Single,
-        progress: None,
-        connector: None,
-        slot_width: None,
-        labels: Default::default(),
-    });
+    ranges.render_type = DataRenderType::RangeBars(
+        renderer::RangeBarSeries::new(BLUE, "two")
+            .with_style(flat_style())
+            .with_color_by(renderer::data_config::RangeColor::Single)
+            .with_labels(Default::default()),
+    );
     for series in [vec![bars("one", RED, direction)], vec![ranges]] {
         let mut chart = chart(CategoryBarMode::Grouped, direction, (0.0, 8.0));
         {

@@ -87,8 +87,8 @@ fn series(id: &str, y: &str) -> SeriesConfig {
     else {
         unreachable!("the declaration is a line")
     };
-    s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(
+    s.render_type = DataRenderType::Xy(crate::data_config::XySeries::new(
+        Some(
             crate::data_config::DataScatterStyleConfig::new()
                 .with_point_color(Color::new(0.1, 0.3, 0.9, 0.8))
                 .with_point_shape(crate::ScatterShape::Circle)
@@ -99,10 +99,8 @@ fn series(id: &str, y: &str) -> SeriesConfig {
                 .with_point_color_map(None)
                 .with_point_size_map(None),
         ),
-        line: Some(line),
-        errors: None,
-        stem: None,
-    });
+        Some(line),
+    ));
     s
 }
 

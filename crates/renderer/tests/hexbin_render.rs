@@ -155,28 +155,22 @@ fn chart() -> Chart {
 }
 
 fn hexbin(ids: &[String], orientation: MatrixOrientation) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "hex".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "hx".into(),
-        y_column: "hy".into(),
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.to_vec(),
-                orientation,
-                grid_layout: GridLayout::Hexagonal,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(
+                MatrixRef::new(ids.to_vec(), orientation).with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    )
 }
 
 /// The pixel is the colour the CPU ramp gives `want`, within the two
@@ -721,6 +715,7 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
         fill: Some(fill),
         contour: None,
         surface: _,
+        ..
     }) = &mut interpolated.render_type
     {
         fill.shading = Shading::Interpolated;
@@ -729,34 +724,29 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
         reason(&mut r, chart.config(), interpolated),
         renderer::RuleKind::HexagonalShading
     );
-    let contour = SeriesConfig {
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.clone(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Hexagonal,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels: vec![5.0],
-                line: DataLineStyleConfig::new()
+    let contour =
+        hexbin(&ids, MatrixOrientation::ColumnsAreX).with_render_type(DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(
+                MatrixRef::new(ids.clone(), MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(ContourConfig::new(
+                vec![5.0],
+                DataLineStyleConfig::new()
                     .with_line_style(LineStylePreset::Solid)
                     .with_line_color(Color::BLACK)
                     .with_line_width(1.0)
                     .with_fill(None)
                     .with_fill_color(None)
                     .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: None,
-                labels: None,
-            }),
-            surface: None,
-        }),
-        ..hexbin(&ids, MatrixOrientation::ColumnsAreX)
-    };
+            ))),
+        ));
     assert_eq!(
         reason(&mut r, chart.config(), contour),
         renderer::RuleKind::HexagonalContours
