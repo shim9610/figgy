@@ -516,6 +516,9 @@ fn vector_arrow_distance(
                 project_data_to_canvas_px(config, transform, x + factor * u, y + factor * v)?;
             [px, py]
         }
+        // #551: a variant this renderer does not know; covered by
+        // `VectorScale::ALL`. No tip.
+        _ => return None,
     };
     if !tip[0].is_finite() || !tip[1].is_finite() {
         return None;

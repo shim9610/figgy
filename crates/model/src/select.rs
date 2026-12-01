@@ -67,6 +67,7 @@ pub(crate) const INK_FRINGE: f32 = 1.0;
 
 /// What a selection highlight outlines.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub enum SelectionOutline {
     /// The box [`SelectionBox::rect`].
     #[default]
@@ -78,6 +79,29 @@ pub enum SelectionOutline {
     /// around them would cover the chart. The parts are the ones the
     /// selection sink saw; nothing is laid out twice.
     Parts(Vec<DrawnPart>),
+}
+
+impl SelectionOutline {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Rect, Self::Parts(Vec::new())];
+}
+
+/// [`SelectionOutline::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn selection_outline_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &SelectionOutline| match value {
+        SelectionOutline::Rect => 0,
+        SelectionOutline::Parts(_) => 1,
+    };
+    let positions: Vec<usize> = SelectionOutline::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The blue box drawn around a selected element, in the chart frame. Built
@@ -295,6 +319,7 @@ fn part_extent(part: &DrawnPart) -> RectF {
 /// box [`segment_grab_half_width`] either side of its line and the padding
 /// beyond its ends; a triangle is its `padded_triangle`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PartOutline {
     Quad([[f32; 2]; 4]),
     Triangle([[f32; 2]; 3]),

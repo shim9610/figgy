@@ -1596,6 +1596,14 @@ impl FiggyChart {
         Ok(match subplot.text_scale {
             renderer::SubplotTextScale::Auto => "Auto",
             renderer::SubplotTextScale::Fixed => "Fixed",
+            // #551: a variant this renderer does not know; covered by
+            // `SubplotTextScale::ALL`.
+            _ => {
+                return Err(web_error(
+                    "internal",
+                    "a subplot text scale this build does not know",
+                ));
+            }
         }
         .to_owned())
     }

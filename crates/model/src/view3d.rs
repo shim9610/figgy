@@ -48,6 +48,7 @@ pub(crate) const DEFAULT_BOX_ASPECT: [f64; 3] = [1.0, 1.0, 0.75];
 /// How the box is projected onto the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Projection3d {
     /// Parallel projection: a distance change scales the view.
     Orthographic,

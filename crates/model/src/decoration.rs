@@ -15,6 +15,7 @@ use crate::{
 /// radial indices refer to the original arrays, including zero-valued slices.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum DecorationId {
     /// The plot layout region; registered behind labels and axes.
     DataArea,

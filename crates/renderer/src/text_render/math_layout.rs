@@ -365,6 +365,9 @@ impl Formula<'_> {
             return Some(match seg.char_set {
                 CharSet::Text | CharSet::Greek => Atom::Ord,
                 CharSet::Math => char_atom(seg.text),
+                // #551: a variant this renderer does not know; covered by
+                // `CharSet::ALL`. An ordinary atom.
+                _ => Atom::Ord,
             });
         };
         Some(match node.kind {
@@ -529,6 +532,9 @@ impl Formula<'_> {
             MathKind::Accent(kind) => self.accent(seg.text, kind, slots[0], at, sink),
             MathKind::Over(kind) => self.over_under(seg.text, kind, true, slots, at, sink),
             MathKind::Under(kind) => self.over_under(seg.text, kind, false, slots, at, sink),
+            // #551: a variant this renderer does not know; covered by
+            // `MathKind::ALL`. Nothing is drawn.
+            _ => MBox::empty(0.0),
         }
     }
 
@@ -663,6 +669,9 @@ impl Formula<'_> {
             }
             CharSet::Greek => greek_char(ch),
             CharSet::Math => ch,
+            // #551: a variant this renderer does not know; covered by
+            // `CharSet::ALL`. No glyph.
+            _ => return None,
         };
         let mapped = self.face.glyph(math_alphanumeric(ch, seg.bold, seg.italic));
         let glyph = if mapped != 0 {
@@ -799,6 +808,9 @@ impl Formula<'_> {
                 level: 1,
                 ..at.style
             },
+            // #551: a variant this renderer does not know; covered by
+            // `FracStyle::ALL`. The current style.
+            _ => at.style,
         };
         let size = self.size(style, at.base);
         let c = self.face.constants().clone();
@@ -1535,6 +1547,9 @@ impl Formula<'_> {
                 }
             }
             OverUnder::Set => {}
+            // #551: a variant this renderer does not know; covered by
+            // `OverUnder::ALL`. No mark is drawn.
+            _ => {}
         }
         if has_label {
             let gap = match kind {

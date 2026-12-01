@@ -70,6 +70,7 @@ fn on_item(map: &AnnotationMap, layer: &AnnotationLayer, id: HitId) -> [f32; 2] 
                 points.iter().map(|p| p[1]).sum::<f32>() / n,
             ]
         }
+        _ => unreachable!("a variant this test does not cover (#551)"),
     }
 }
 

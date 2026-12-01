@@ -369,6 +369,13 @@ pub(in crate::renderer) fn validate_vector_series(
             }
             Some(u)
         }
+        // #551: a variant this renderer does not know; covered by
+        // `VectorComponents::ALL`.
+        _ => {
+            return Err(FiggyError::internal(
+                "vector components this renderer does not know",
+            ));
+        }
     };
     match (style.color_map.as_ref(), grid) {
         (None, _) => {}
@@ -437,6 +444,13 @@ pub(in crate::renderer) fn validate_line_fill<'s>(
                 }));
             }
             validate_registered_column(pool, &target.y_column)?;
+        }
+        // #551: a variant this renderer does not know; covered by
+        // `LineFill::ALL`.
+        Some(_) => {
+            return Err(FiggyError::internal(
+                "a line fill this renderer does not know",
+            ));
         }
     }
     Ok(())

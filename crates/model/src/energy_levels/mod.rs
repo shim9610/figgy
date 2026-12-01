@@ -356,6 +356,7 @@ impl EnergyLevel {
 /// What a level row is in a fine-structure multiplet.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LevelRole {
     /// A level drawn in the main view: a single J, or an unresolved
     /// multiplet as NIST lists it.
@@ -387,6 +388,7 @@ impl LevelRole {
 /// Which levels a series draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LevelView {
     /// Levels and multiplet centroids; fine-structure components are not
     /// drawn.
@@ -1007,6 +1009,7 @@ impl SpectralColors {
 /// [`SpectralColors`] (#357).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum WavelengthUnit {
     /// Nanometres.
     Nm,
@@ -1086,6 +1089,7 @@ fn spectral_rgb(nm: f64) -> Color {
 /// Which end of a transition arrow carries the head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TransitionDirection {
     /// From the upper level down to the lower one.
     Emission,
@@ -1098,6 +1102,7 @@ pub enum TransitionDirection {
 /// Where a level's label sits against its stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LevelLabelSide {
     /// Past the stroke's right end, centred on it.
     Right,
@@ -1113,12 +1118,38 @@ pub enum LevelLabelSide {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum LabelPart {
     Level,
     Transition,
     Limit,
     /// A level band's label (#205).
     Band,
+}
+
+impl LabelPart {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Level, Self::Transition, Self::Limit, Self::Band];
+}
+
+/// [`LabelPart::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn label_part_all_lists_every_variant() {
+    const ARMS: usize = 4;
+    let position = |value: &LabelPart| match value {
+        crate::energy_levels::LabelPart::Level => 0,
+        LabelPart::Transition => 1,
+        LabelPart::Limit => 2,
+        LabelPart::Band => 3,
+    };
+    let positions: Vec<usize> = LabelPart::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// A run of levels of one column the host shows as one band (#205): a
@@ -1821,6 +1852,7 @@ impl crate::config::Config {
 
 /// The picked row of an energy-level series the emit widens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PickedRow {
     Level(usize),
     Transition(usize),

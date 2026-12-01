@@ -32,6 +32,7 @@ use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LegendCorner {
     TopLeft,
     TopRight,
@@ -42,6 +43,7 @@ pub enum LegendCorner {
 /// Sample kinds for the convenience builders (mirrors what a series draws).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LegendEntryKind {
     /// Line sample only.
     Line,

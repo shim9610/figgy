@@ -232,6 +232,7 @@ impl VertexRole {
 /// How a vertex is marked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VertexMarker {
     /// No marker.
     Hidden,
@@ -389,6 +390,7 @@ impl Propagator {
 /// The particle a propagator carries: its stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ParticleLine {
     /// A plain line.
     Plain,
@@ -701,6 +703,7 @@ impl FeynmanStyle {
 /// The direction time runs in: where the layout puts the legs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TimeDirection {
     /// Incoming legs on the left, outgoing on the right.
     LeftToRight,
@@ -743,6 +746,7 @@ impl FeynmanLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum FeynmanLabelPart {
     Vertex,
     Propagator,
@@ -2280,10 +2284,39 @@ pub(crate) struct Geometry {
 
 /// What a pick of a Feynman series hit, by row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FeynmanHit {
     Vertex(usize),
     Propagator(usize),
     Label(FeynmanLabelPart, usize),
+}
+
+impl FeynmanHit {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Vertex(0),
+        Self::Propagator(0),
+        Self::Label(FeynmanLabelPart::Vertex, 0),
+    ];
+}
+
+/// [`FeynmanHit::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn feynman_hit_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &FeynmanHit| match value {
+        FeynmanHit::Vertex(_) => 0,
+        FeynmanHit::Propagator(_) => 1,
+        FeynmanHit::Label(..) => 2,
+    };
+    let positions: Vec<usize> = FeynmanHit::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// A series placed in a panel ([`FeynmanSeries::placed`]): the topology,

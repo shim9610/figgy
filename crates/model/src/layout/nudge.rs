@@ -10,6 +10,7 @@ use super::{
 // Nudge types.
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Element {
     ChartTitle,
     AxisTitle(Side),
@@ -83,6 +84,7 @@ pub enum NudgeResult {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum NudgeReject {
     OutOfBounds,
 }

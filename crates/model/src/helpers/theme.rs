@@ -2119,6 +2119,7 @@ impl std::error::Error for ThemeError {
 /// or both. A chart is themed with its overlays and the series drawn on
 /// it; a series drawn on a chart out of scope keeps its look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ThemeScope<'a> {
     /// The base chart and every subplot.
     All,

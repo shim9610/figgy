@@ -571,10 +571,16 @@ pub(super) fn range_bar_style_map(
     let states: &[crate::data_config::RangeStateStyle] = match &bars.color_by {
         RangeColor::State { styles, .. } => styles,
         RangeColor::Single | RangeColor::Direction { .. } | RangeColor::ByRow { .. } => &[],
+        // #551: a variant this renderer does not know; covered by
+        // `RangeColor::ALL`. No state slots.
+        _ => &[],
     };
     let rows: &[Color] = match &bars.color_by {
         RangeColor::ByRow { colors } => colors,
         RangeColor::Single | RangeColor::Direction { .. } | RangeColor::State { .. } => &[],
+        // #551: a variant this renderer does not know; covered by
+        // `RangeColor::ALL`. No row slots.
+        _ => &[],
     };
     let slot_count = RANGE_SLOT_STATES as usize + states.len() + rows.len();
     let mut parts = [none; RANGE_SLOT_STATES as usize];
@@ -708,6 +714,9 @@ pub(super) fn box_points_style_map(
     let shape = match style.shape {
         BoxOutlierShape::Circle => 0,
         BoxOutlierShape::Square => 1,
+        // #551: a variant this renderer does not know; covered by
+        // `BoxOutlierShape::ALL`. Drawn as a circle.
+        _ => 0,
     } + if style.filled { BOX_POINTS_FILLED } else { 0 };
     let slot = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(style.color),
@@ -817,6 +826,9 @@ pub(super) fn box_plot_part_slots(
             match outlier_shape {
                 crate::data_config::BoxOutlierShape::Circle => 0.0,
                 crate::data_config::BoxOutlierShape::Square => 1.0,
+                // #551: a variant this renderer does not know; covered by
+                // `BoxOutlierShape::ALL`. Drawn as a circle.
+                _ => 0.0,
             },
             if *outlier_filled { 1.0 } else { 0.0 },
         ],
@@ -1203,6 +1215,10 @@ impl Renderer {
                     LineFill::ToSeries(_) => {
                         s.primitive_flags |= crate::line_step::AREA_FILL_TO_SERIES;
                     }
+                    // #551: a variant this renderer does not know; covered by
+                    // `LineFill::ALL`. The area layer refuses
+                    // it, so this style is never drawn.
+                    _ => {}
                 }
                 s.series_salt = series_salt;
                 s

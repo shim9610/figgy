@@ -5,6 +5,7 @@ use super::*;
 /// The marker drawn at every vertex of a radar series.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum RadarMarker {
     /// No marker.
     None,
@@ -14,9 +15,34 @@ pub enum RadarMarker {
     Square,
 }
 
+impl RadarMarker {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::None, Self::Circle, Self::Square];
+}
+
+/// [`RadarMarker::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn radar_marker_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &RadarMarker| match value {
+        RadarMarker::None => 0,
+        RadarMarker::Circle => 1,
+        RadarMarker::Square => 2,
+    };
+    let positions: Vec<usize> = RadarMarker::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// Which vertices of a radar series carry value labels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum RadarLabels {
     /// No data labels (the default).
     None,
@@ -24,6 +50,30 @@ pub enum RadarLabels {
     Values,
     /// The vertices of the hovered or selected series only.
     Emphasized,
+}
+
+impl RadarLabels {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::None, Self::Values, Self::Emphasized];
+}
+
+/// [`RadarLabels::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn radar_labels_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &RadarLabels| match value {
+        RadarLabels::None => 0,
+        RadarLabels::Values => 1,
+        RadarLabels::Emphasized => 2,
+    };
+    let positions: Vec<usize> = RadarLabels::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The look of a radar series. Every field is optional: an unset field

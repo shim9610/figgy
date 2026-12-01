@@ -30,6 +30,9 @@ pub(in crate::renderer) fn gpu_pick_vector(
     let (scale_pixels, scale) = match scale {
         VectorScale::Data { factor } => (false, *factor as f32),
         VectorScale::Pixels { px_per_unit } => (true, *px_per_unit as f32),
+        // #551: a variant this renderer does not know; covered by
+        // `VectorScale::ALL`. Nothing is picked.
+        _ => return None,
     };
     Some(crate::gpu_pick::GpuPickVector {
         u_column: u.clone(),
@@ -583,6 +586,11 @@ pub(super) fn box_points_pick_descriptor(
         (BoxOutlierShape::Circle, true) => ScatterShape::CircleFilled,
         (BoxOutlierShape::Square, false) => ScatterShape::Square,
         (BoxOutlierShape::Square, true) => ScatterShape::SquareFilled,
+        // #551: a variant this renderer does not know; covered by
+        // `BoxOutlierShape::ALL`. Picked as the circle it
+        // is drawn as.
+        (_, false) => ScatterShape::Circle,
+        (_, true) => ScatterShape::CircleFilled,
     };
     let (x_column, y_column) = if horizontal {
         (points.values.clone(), points.positions.clone())

@@ -150,11 +150,43 @@ impl SeriesConfig {
 /// separate columns for the lower / upper bound.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ErrorRef {
     /// Column value is interpreted as ±σ (point ± column_value).
     Symmetric { column: ColumnId },
     /// Separate lower / upper columns (point − lower, point + upper).
     Asymmetric { lower: ColumnId, upper: ColumnId },
+}
+
+impl ErrorRef {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Symmetric {
+            column: String::new(),
+        },
+        Self::Asymmetric {
+            lower: String::new(),
+            upper: String::new(),
+        },
+    ];
+}
+
+/// [`ErrorRef::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn error_ref_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &ErrorRef| match value {
+        ErrorRef::Symmetric { .. } => 0,
+        ErrorRef::Asymmetric { .. } => 1,
+    };
+    let positions: Vec<usize> = ErrorRef::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// Series render type: what a series draws from its columns.

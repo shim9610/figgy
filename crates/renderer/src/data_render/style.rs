@@ -393,6 +393,9 @@ impl MaterialGpu {
             Material::Enamel => MATERIAL_ENAMEL,
             Material::Hatch => MATERIAL_HATCH,
             Material::Pearl => MATERIAL_PEARL,
+            // #551: a variant this renderer does not know; covered by
+            // `Material::ALL`. Drawn flat, unlit.
+            _ => MATERIAL_FLAT,
         };
         Self {
             params: [kind as f32, roughness, strength, scale],

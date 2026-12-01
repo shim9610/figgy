@@ -646,9 +646,9 @@ is not saved when it is `false`.
 JSON compatibility for missing fields differs from Rust source
 compatibility. Older `RadialSlice` struct literals need the new fields, so
 prefer `RadialSlice::new`. For charts and styles, use `..Default::default()`
-or a copy of an existing value. `Material` is not `#[non_exhaustive]`, so
-when materials are added an exhaustive `match` no longer compiles. Add the
-new materials to the match when upgrading.
+or a copy of an existing value. `Material` is `#[non_exhaustive]` (#551):
+materials are added in patch releases, so a `match` on it takes a wildcard
+arm.
 
 ## Native editor example
 
@@ -1258,8 +1258,8 @@ async fn update_hover(
 
 JSON의 누락 필드 호환과 Rust 소스 호환은 다르다. 이전 `RadialSlice` 구조체 리터럴은 새 필드가
 필요하므로 `RadialSlice::new`를 사용하는 편이 좋다. 차트·스타일은 `..Default::default()`나
-기존 값의 복사본을 사용한다. `Material`은 `#[non_exhaustive]`가 아니므로 재질이 늘어나면
-빠짐없이 분기하는 `match`는 컴파일되지 않는다. 버전을 올릴 때 새 재질을 분기에 추가한다.
+기존 값의 복사본을 사용한다. `Material`은 `#[non_exhaustive]`이다(#551). 패치
+릴리스에서 재질이 늘어날 수 있으므로 `match`에는 와일드카드 갈래를 둔다.
 
 ### 네이티브 편집 예제
 

@@ -20,6 +20,7 @@
 /// without the field routes the pointer to the chart's own elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LayerRef {
     /// The chart's own series, axes and decorations.
     Base,
@@ -36,6 +37,38 @@ pub enum LayerRef {
     /// subplot, with its own or linked X and Y axes). An overlay index past the subplot's list reads as the
     /// subplot itself; a subplot index past the list reads as `Base`.
     SubplotOverlay(usize, usize),
+}
+
+impl LayerRef {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Base,
+        Self::Overlay(0),
+        Self::Annotations,
+        Self::Subplot(0),
+        Self::SubplotOverlay(0, 0),
+    ];
+}
+
+/// [`LayerRef::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn layer_ref_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &LayerRef| match value {
+        LayerRef::Base => 0,
+        LayerRef::Overlay(_) => 1,
+        LayerRef::Annotations => 2,
+        LayerRef::Subplot(_) => 3,
+        LayerRef::SubplotOverlay(..) => 4,
+    };
+    let positions: Vec<usize> = LayerRef::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl LayerRef {
@@ -277,11 +310,35 @@ fn is_false(value: &bool) -> bool {
 /// document's own `Config`) or one of its subplots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CellRef {
     /// The document's own chart.
     Parent,
     /// `subplots[index]`.
     Subplot(usize),
+}
+
+impl CellRef {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Parent, Self::Subplot(0)];
+}
+
+/// [`CellRef::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn cell_ref_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &CellRef| match value {
+        CellRef::Parent => 0,
+        CellRef::Subplot(_) => 1,
+    };
+    let positions: Vec<usize> = CellRef::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// One more chart drawn in the same document: a subplot.
@@ -438,12 +495,36 @@ impl InsetAnchor {
 /// never stored, so the document keeps the sizes it was written with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum SubplotTextScale {
     /// Draw the text at the stored sizes times the cell's factor.
     #[default]
     Auto,
     /// Draw the text at the stored sizes.
     Fixed,
+}
+
+impl SubplotTextScale {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Auto, Self::Fixed];
+}
+
+/// [`SubplotTextScale::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn subplot_text_scale_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &SubplotTextScale| match value {
+        SubplotTextScale::Auto => 0,
+        SubplotTextScale::Fixed => 1,
+    };
+    let positions: Vec<usize> = SubplotTextScale::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl SubplotTextScale {

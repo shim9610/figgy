@@ -25,6 +25,7 @@ impl BoxPlotTarget {
 /// sample count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum BoxPlotLabels {
     None,
     Median,
@@ -34,9 +35,33 @@ pub enum BoxPlotLabels {
 /// The shape of a box's outlier markers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum BoxOutlierShape {
     Circle,
     Square,
+}
+
+impl BoxOutlierShape {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Circle, Self::Square];
+}
+
+/// [`BoxOutlierShape::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn box_outlier_shape_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &BoxOutlierShape| match value {
+        BoxOutlierShape::Circle => 0,
+        BoxOutlierShape::Square => 1,
+    };
+    let positions: Vec<usize> = BoxOutlierShape::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The look of a box: [`DataRenderType::BoxPlot`]'s `style`, and a complete
@@ -431,6 +456,7 @@ impl Violin {
 /// raincloud's half violin with the points on the other side).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ViolinBody {
     /// One curve drawn on both sides: one scale and one style.
     Symmetric(ViolinHalf),

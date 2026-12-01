@@ -632,6 +632,9 @@ impl ErrorPairColumns {
                 Some(ErrorRef::Asymmetric { lower, upper }) => {
                     Ok(Some((position(lower)?, position(upper)?)))
                 }
+                // #551: a variant this renderer does not know; covered by
+                // `ErrorRef::ALL`. The chunk is refused.
+                Some(_) => Err(PackReject::InvalidChunk),
             }
         };
         Ok(Self {
@@ -813,6 +816,9 @@ impl AxisProjection {
             // A streamed series on a probability axis is refused (rule 8,
             // #209): no residency projection.
             AxisScale::Probability(_) => return None,
+            // #551: a variant this renderer does not know; covered by
+            // `AxisScale::ALL`. No residency projection.
+            _ => return None,
         };
         let (min, max) = if logarithmic {
             (axis.min.log10(), axis.max.log10())

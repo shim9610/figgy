@@ -2333,6 +2333,7 @@ fn exact_gpu_step_lines_match_cpu_picker_on_runs_risers_and_corners() {
                             "mid: nothing at y_b before the midpoint"
                         );
                     }
+                    _ => unreachable!("a variant this test does not cover (#551)"),
                 }
             }
         }

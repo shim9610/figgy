@@ -52,14 +52,42 @@ pub enum AnnotationAxis {
 /// the document area, so over sibling subplots too, #418).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Anchor {
     Data { x: f64, y: f64 },
     Ratio { x: f32, y: f32 },
 }
 
+impl Anchor {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Data { x: 0.0, y: 0.0 },
+        Self::Ratio { x: 0.0, y: 0.0 },
+    ];
+}
+
+/// [`Anchor::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn anchor_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &Anchor| match value {
+        Anchor::Data { .. } => 0,
+        Anchor::Ratio { .. } => 1,
+    };
+    let positions: Vec<usize> = Anchor::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// The kind of an [`Anchor`], for conversions that keep the screen position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AnchorKind {
     Data,
     Ratio,
@@ -706,6 +734,7 @@ impl AnnotationLayer {
 
 /// How one document axis maps values to a fraction of the plot area.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AxisMap {
     /// A linear value axis over `min..max`.
     Linear { min: f64, max: f64 },
@@ -1028,6 +1057,7 @@ impl AnnotationSpace for PixelSpace {
 /// edges in screen order (left/top and right/bottom), whichever of `from`
 /// and `to` currently sits there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum AnnotationHandle {
     /// A span's edge at the smaller screen coordinate.
     Start,
@@ -1135,6 +1165,7 @@ pub(crate) const LINE_LABEL_INSET_EM: f32 = 1.0 / 3.0;
 /// Screen-space geometry of one item under a layer state, shared by the
 /// hit bounds and the raster so they cannot disagree.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AnnotationGeometry {
     /// A reference line from `a` to `b` (axis-aligned, clipped to the plot).
     Line { a: [f32; 2], b: [f32; 2] },
@@ -1148,6 +1179,54 @@ pub enum AnnotationGeometry {
     /// corners, an ellipse's chords, a polygon's vertices, in drawing
     /// order (one list per rasterized shape).
     Polygon(Vec<[f32; 2]>),
+}
+
+impl AnnotationGeometry {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Line {
+            a: [0.0; 2],
+            b: [0.0; 2],
+        },
+        Self::Span(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
+        Self::Text(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
+        Self::Arrow {
+            from: [0.0; 2],
+            to: [0.0; 2],
+        },
+        Self::Polygon(Vec::new()),
+    ];
+}
+
+/// [`AnnotationGeometry::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn annotation_geometry_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &AnnotationGeometry| match value {
+        AnnotationGeometry::Line { .. } => 0,
+        AnnotationGeometry::Span(_) => 1,
+        AnnotationGeometry::Text(_) => 2,
+        AnnotationGeometry::Arrow { .. } => 3,
+        AnnotationGeometry::Polygon(_) => 4,
+    };
+    let positions: Vec<usize> = AnnotationGeometry::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl AnnotationElement {

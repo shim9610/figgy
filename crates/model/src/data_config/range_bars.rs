@@ -63,6 +63,7 @@ impl RangeWhiskers {
 /// How the bars of a [`DataRenderType::RangeBars`] series are filled.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum RangeColor {
     /// Every bar in the series colour.
     Single,
@@ -96,6 +97,43 @@ pub enum RangeColor {
         /// The fill colours, opaque.
         colors: Vec<Color>,
     },
+}
+
+impl RangeColor {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Single,
+        Self::Direction {
+            up: crate::color::Color::BLACK,
+            down: crate::color::Color::BLACK,
+            total: None,
+        },
+        Self::State {
+            column: String::new(),
+            styles: Vec::new(),
+        },
+        Self::ByRow { colors: Vec::new() },
+    ];
+}
+
+/// [`RangeColor::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn range_color_all_lists_every_variant() {
+    const ARMS: usize = 4;
+    let position = |value: &RangeColor| match value {
+        RangeColor::Single => 0,
+        RangeColor::Direction { .. } => 1,
+        RangeColor::State { .. } => 2,
+        RangeColor::ByRow { .. } => 3,
+    };
+    let positions: Vec<usize> = RangeColor::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl RangeColor {

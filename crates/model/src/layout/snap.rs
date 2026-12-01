@@ -91,6 +91,7 @@ impl SnapGuides {
 
 /// What a dragged element can snap to.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum SnapTarget {
     /// The centre lines of an area (the chart, the plot, an axis): the
     /// element's centre snaps to them, and the guide spans the area.

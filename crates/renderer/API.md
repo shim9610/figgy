@@ -1065,15 +1065,24 @@ requirements can break consumers. Incompatible changes require a new 0.x
 minor version and migration notes; patch updates must preserve the supported
 contract.
 
-The document types (`Config`, `SeriesConfig`, the series kinds such as
-`XySeries`, the axis, legend, title and annotation options, `RichText`) keep
-public fields and exhaustive enums so that hosts and the renderer can build
-them with literals and match them completely. A new field or variant on one
-of them therefore ships in a new 0.x minor, not in a patch. A patch release
-(0.19.x) carries bug fixes and additions that do not touch those types: new
-items, new variants of `#[non_exhaustive]` enums, new optional fields on the
-sealed style and option structs (built with `new` and `with_*`), new theme
-families and new Cargo features. The low-level `gpu` module (device and surface setup) follows the
+After #551 the document types are sealed for growth as well. The document
+structs (`Config`, `SeriesConfig`, the series kinds such as `XySeries`, the
+axis, legend, title and annotation options, the layers and subplots,
+`RadialChart`, `RichText`) are `#[non_exhaustive]` and built with `new` and
+`with_*` setters, and the enums that may grow (`Material`, `LayerRef`,
+`AxisScale`, `LineInterpolation`, `DecorationId`, …) are `#[non_exhaustive]`,
+so a `match` on one outside the crate has a wildcard arm. A patch release
+(0.19.x) may therefore add a field to a sealed document type and a variant to
+a `#[non_exhaustive]` enum, besides bug fixes, new items, new theme families
+and new Cargo features. Only the open value types (`Color`, `Rect`, `RectF`,
+`TextExtents`, `RadialTarget` and the other plain values hosts build with
+literals) and the closed enums, whose variants are complete by nature
+(`Side`, `CategoryBarDirection`, `BarOrientation`, `MatrixOrientation`,
+`AnnotationAxis`, `MathClass`, `VectorPivot`, `ViolinSide`, `Limits`,
+`AccentKind`, `NudgeResult`, `UnicodeScript`, `BarAlign`,
+`FractionalSecondDigits`, `MomentumSide`, `NoteAlign`, `ResizeHandle`,
+`TickVisibility`, `VertexRole`, `Weekday`), stay fixed: a change to them ships
+in a new 0.x minor. The low-level `gpu` module (device and surface setup) follows the
 same policy. `axis_render` carries no compatibility promise: it holds the
 chrome layer kinds and the snap guide colour, and its CPU raster entry points
 are test support. The `test-internals` feature, which makes the renderer's

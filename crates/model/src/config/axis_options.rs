@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AxisScale {
     Linear,
     Logarithmic,
@@ -11,6 +12,38 @@ pub enum AxisScale {
     /// probabilities in `(0, 1)`, placed at `F⁻¹(p)` of the scale
     /// ([`crate::probability`]). JSON `{"Probability": "Normal"}`.
     Probability(ProbabilityScale),
+}
+
+impl AxisScale {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Linear,
+        Self::Logarithmic,
+        Self::Probability(crate::probability::ProbabilityScale::Normal),
+        Self::Probability(crate::probability::ProbabilityScale::Weibull),
+        Self::Probability(crate::probability::ProbabilityScale::Logistic),
+    ];
+}
+
+/// [`AxisScale::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn axis_scale_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &AxisScale| match value {
+        AxisScale::Linear => 0,
+        AxisScale::Logarithmic => 1,
+        AxisScale::Probability(crate::probability::ProbabilityScale::Normal) => 2,
+        AxisScale::Probability(crate::probability::ProbabilityScale::Weibull) => 3,
+        AxisScale::Probability(crate::probability::ProbabilityScale::Logistic) => 4,
+    };
+    let positions: Vec<usize> = AxisScale::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl AxisScale {
@@ -51,6 +84,7 @@ impl AxisScale {
 /// decided by the renderer's label pruning. A linear axis ignores the policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LogTickPolicy {
     /// Every `major_spacing`-th whole decade (`10^k`), the floored step at
     /// least 1, as every axis drew before the policy existed.
@@ -180,6 +214,7 @@ impl AxisBreaks {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum PieceSizing {
     /// In proportion to the pieces' spans: one scale for the whole axis.
     ByValue,
@@ -216,6 +251,7 @@ impl AxisBreak {
 /// lines, fills, contours and arrows differ in slope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AxisBreakStyle {
     /// One axis, linear (or logarithmic) within each piece: a line that
     /// crosses a gap is the straight line between its two drawn points,
@@ -230,6 +266,7 @@ pub enum AxisBreakStyle {
 /// What marks a gap of a broken axis on the axis line.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum BreakMark {
     None,
     /// Two parallel diagonal strokes across the axis line at the gap's edges,
@@ -423,6 +460,7 @@ impl LabelStyle {
 /// axis with fewer than two labels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LabelClearanceMode {
     /// Drop a label whose box comes within the visual gap (2 px in total
     /// at the default 18 px tick label font) of the corner label of the
@@ -820,6 +858,7 @@ impl CategoryBands {
 /// Which categories [`CategoryBands`] fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBandEvery {
     /// Every other category, starting at the second (indices 1, 3, 5, …
     /// of the axis' categories): the first row stays clear.

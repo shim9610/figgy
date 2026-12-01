@@ -53,6 +53,7 @@ pub use source::{
 
 /// Which part of the mapping changed since the envelope was built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MappingChange {
     /// The envelope was never built, or its last call failed.
     NotBuilt,

@@ -201,6 +201,9 @@ impl PrepareContext<'_> {
                     params.scale = px_per_unit as f32 * scale;
                     params.flags |= vector_render::VECTOR_FLAG_SCALE_PIXELS;
                 }
+                // #551: a variant this renderer does not know; covered by
+                // `VectorScale::ALL`. Zero-length arrows.
+                _ => params.scale = 0.0,
             }
         }
         if let Some((_, arrows)) = streamline {
@@ -356,6 +359,9 @@ impl PrepareContext<'_> {
                 }
                 vector_render::VectorInput::Grid
             }
+            // #551: a variant this renderer does not know; covered by
+            // `VectorComponents::ALL`. Nothing is drawn.
+            Some(_) => return Ok(None),
         };
 
         let mut stops = Vec::new();

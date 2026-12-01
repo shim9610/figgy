@@ -178,6 +178,7 @@ pub(crate) fn validate_streamline_series_rule(
 /// arrows over a field are one more series naming the same columns.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VectorComponents {
     /// `u` and `v` are index-aligned with the anchor columns. The draw count
     /// is the shortest of the four columns, or of five with a
@@ -210,6 +211,47 @@ pub enum VectorComponents {
 }
 
 impl VectorComponents {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Points {
+            u: String::new(),
+            v: String::new(),
+            w: None,
+        },
+        Self::Grid {
+            u: crate::data_config::MatrixRef {
+                columns: Vec::new(),
+                orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
+                grid_layout: crate::data_config::GridLayout::Edges,
+            },
+            v: crate::data_config::MatrixRef {
+                columns: Vec::new(),
+                orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
+                grid_layout: crate::data_config::GridLayout::Edges,
+            },
+        },
+    ];
+}
+
+/// [`VectorComponents::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn vector_components_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &VectorComponents| match value {
+        VectorComponents::Points { .. } => 0,
+        VectorComponents::Grid { .. } => 1,
+    };
+    let positions: Vec<usize> = VectorComponents::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+impl VectorComponents {
     /// The grid declarations of the grid form.
     pub fn grid(&self) -> Option<(&MatrixRef, &MatrixRef)> {
         match self {
@@ -222,6 +264,7 @@ impl VectorComponents {
 /// How an arrow's length is scaled.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VectorScale {
     /// The tip is `origin + factor * vector` in data units. Meaningful when
     /// both axes share a unit; the arrows zoom with the data.
@@ -236,6 +279,32 @@ pub enum VectorScale {
         /// Logical pixels of arrow length per unit of vector magnitude.
         px_per_unit: f64,
     },
+}
+
+impl VectorScale {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Data { factor: 1.0 },
+        Self::Pixels { px_per_unit: 1.0 },
+    ];
+}
+
+/// [`VectorScale::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn vector_scale_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &VectorScale| match value {
+        VectorScale::Data { .. } => 0,
+        VectorScale::Pixels { .. } => 1,
+    };
+    let positions: Vec<usize> = VectorScale::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// Which point of the arrow sits on the anchor.
@@ -255,6 +324,7 @@ pub enum VectorPivot {
 /// [`VectorComponents::Grid`].
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VectorColorMap {
     /// A value column index-aligned with the anchors.
     Column(ColumnId),

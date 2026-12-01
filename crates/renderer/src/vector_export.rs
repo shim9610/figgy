@@ -1563,7 +1563,7 @@ impl<'a> PartsTwin<'a> {
         let out = &mut *self.out;
         emit(&mut crate::sink::Parts(&mut |part| {
             use crate::sink::DrawnPart;
-            out(WrittenPart::Part(match part {
+            let part = match part {
                 DrawnPart::Segment { a, b, width } => DrawnPart::Segment {
                     a: map(a),
                     b: map(b),
@@ -1587,7 +1587,11 @@ impl<'a> PartsTwin<'a> {
                     points: points.iter().map(|p| map(*p)).collect(),
                     width: width * scale,
                 },
-            }));
+                // #551: a variant this renderer does not know; covered by
+                // `DrawnPart::ALL`. Not written.
+                _ => return,
+            };
+            out(WrittenPart::Part(part));
         }));
     }
 }

@@ -26,6 +26,7 @@
 /// ([`crate::config::AxisScale::Probability`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ProbabilityScale {
     /// Normal probability paper (probit): `p` at `Φ⁻¹(p)`. With a
     /// logarithmic x axis it is lognormal paper.

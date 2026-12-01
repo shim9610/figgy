@@ -166,6 +166,13 @@ impl PrepareContext<'_> {
                         Some(ErrorRef::Asymmetric { lower, upper }) => {
                             (lookup(lower)?, lookup(upper)?)
                         }
+                        // #551: a variant this renderer does not know; covered by
+                        // `ErrorRef::ALL`.
+                        Some(_) => {
+                            return Err(FiggyError::internal(
+                                "an error bar reference this renderer does not know",
+                            ));
+                        }
                         // The direction flag disables these attributes
                         // before the shader reads them. Reuse the anchor
                         // column so the bound slice still covers every draw.
@@ -178,6 +185,13 @@ impl PrepareContext<'_> {
                         }
                         Some(ErrorRef::Asymmetric { lower, upper }) => {
                             (lookup(lower)?, lookup(upper)?)
+                        }
+                        // #551: a variant this renderer does not know; covered by
+                        // `ErrorRef::ALL`.
+                        Some(_) => {
+                            return Err(FiggyError::internal(
+                                "an error bar reference this renderer does not know",
+                            ));
                         }
                         None => (x_h, x_h),
                     };

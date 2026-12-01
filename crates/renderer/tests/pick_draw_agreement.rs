@@ -2781,6 +2781,7 @@ fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length:
             let f = |p: f64| axis.scale.forward(p).expect("in domain");
             (f(value) - f(axis.min)) / (f(axis.max) - f(axis.min))
         }
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     start + t * length
 }
@@ -2811,6 +2812,7 @@ fn cpu_and_gpu_place_points_alike_at_every_magnitude() {
                 AxisScale::Linear => (magnitude, 2.0 * magnitude),
                 AxisScale::Logarithmic => (magnitude / 100.0, magnitude * 100.0),
                 AxisScale::Probability(_) => unreachable!("a linear or log sweep"),
+                _ => unreachable!("a variant this test does not cover (#551)"),
             };
             let value = |scale: &AxisScale, f: f64| {
                 let (lo, hi) = range(scale);
@@ -2818,6 +2820,7 @@ fn cpu_and_gpu_place_points_alike_at_every_magnitude() {
                     AxisScale::Linear => lo + f * (hi - lo),
                     AxisScale::Logarithmic => lo * (hi / lo).powf(f),
                     AxisScale::Probability(_) => unreachable!("a linear or log sweep"),
+                    _ => unreachable!("a variant this test does not cover (#551)"),
                 }
             };
             let xs: Vec<f64> = fractions.iter().map(|f| value(&x_scale, *f)).collect();

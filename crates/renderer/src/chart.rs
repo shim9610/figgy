@@ -79,6 +79,10 @@ pub(crate) fn apply_axis_range(
                 _ => {}
             }
         }
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. The axis keeps its tick and
+        // label settings.
+        _ => {}
     }
     // After the label format, which decides whether the unit applies.
     let (shown_min, shown_max) = axis.shown_range();
@@ -397,6 +401,9 @@ fn fitted_axis_range(
             probability_padded(&axis.scale, min, max, padding_ratio)
         }
         AxisScale::Linear => Chart::padded(ext.min, ext.max, padding_ratio),
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. Not fitted.
+        _ => return None,
     };
     (range.0.is_finite() && range.1.is_finite() && range.1 > range.0).then_some(range)
 }
@@ -616,6 +623,10 @@ pub(crate) fn category_bar_value_extent_measured(
             max: 100.0,
             min_positive: Some(100.0),
         }),
+        // #551: a variant this renderer does not know; covered by
+        // `CategoryBarMode::ALL`. Its bars add nothing to the
+        // extent.
+        _ => {}
     }
     Ok((extent, groups.direction))
 }
@@ -1466,6 +1477,9 @@ impl Chart {
             match root {
                 crate::CellRef::Parent => pair(config),
                 crate::CellRef::Subplot(root) => pair(&mut config.subplots[root].config),
+                // #551: a variant this renderer does not know; covered by
+                // `CellRef::ALL`. No root range moves.
+                _ => {}
             }
             if root != crate::CellRef::Subplot(index) {
                 pair(&mut config.subplots[index].config);
@@ -1775,6 +1789,9 @@ impl Chart {
                     target.y_axis = y_axis;
                 });
             }
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. Nothing is fitted.
+            _ => {}
         }
     }
 
@@ -2376,6 +2393,9 @@ impl Chart {
             }
             LayerRef::Overlay(overlay) => (config, Some(overlay)),
             LayerRef::Base | LayerRef::Annotations => (config, None),
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The offset is not applied.
+            _ => return (x, y),
         };
         let (x_axis, y_axis) = chart.scaling_axes(overlay);
         (x.shifted(dx, &x_axis.scale), y.shifted(dy, &y_axis.scale))
@@ -2703,6 +2723,7 @@ mod tests {
             ),
             AxisScale::Logarithmic => (1.0, 8, LabelFormat::Power),
             AxisScale::Probability(_) => unreachable!("a linear and log sweep"),
+            _ => unreachable!("a variant this test does not cover (#551)"),
         };
         for view_3d in [false, true] {
             for (main, partner) in [
