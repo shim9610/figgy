@@ -751,6 +751,7 @@ fn place_item(
 /// Where an annotation item that is not part of a layer yet would be drawn
 /// ([`preview_annotation`], #312).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AnnotationPreview {
     /// The item's screen geometry, the one its hit bounds and raster share:
     /// a span's or a reference line's whole extent before a broken axis'

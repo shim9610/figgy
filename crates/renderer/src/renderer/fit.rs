@@ -2471,6 +2471,7 @@ pub struct ResolvedLinkExitFit {
 
 /// What [`ResolvedLinkExitFit::write`] wrote (#357).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LinkExitWrite {
     /// The links whose exit was written.
     pub written: u64,

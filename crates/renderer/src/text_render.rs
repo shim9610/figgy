@@ -546,6 +546,7 @@ fn query_font(db: &fontdb::Database, family: &str, bold: bool, italic: bool) -> 
 /// explicitly through every measure/draw entry point so layout and raster
 /// always agree on glyph metrics.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub enum FontPolicy {
     /// Normal resolution: `RichText.font` family → registered fonts →
     /// system DB (native) → the default face (the bundled Liberation Sans

@@ -347,6 +347,7 @@ pub fn reconfigure_surface(
 /// Result of a render call. The caller branches on this to decide whether to
 /// reconfigure the surface or just retry the next frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderOutcome {
     /// Frame drawn and presented.
     Rendered,

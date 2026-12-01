@@ -21,7 +21,7 @@ Add this dependency to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
 The default features bundle three fonts (about 3 MB): Liberation Sans for text
@@ -34,14 +34,13 @@ draw then fails with `FiggyError::NoFont { role }` instead of drawing boxes; see
 [fonts](https://github.com/shim9610/figgy/blob/master/crates/renderer/API.md#fonts).
 
 ```toml
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
 ```
 
 The Cargo package is **`figgy-renderer`**; the Rust import is **`renderer`**.
-This README describes 0.19.0-beta.4, which is not on crates.io: the latest
-release there is 0.18.1 (with figgy-model 0.12.1), whose API differs. Until
-0.19.0 is published, depend on the repository's default branch, `master`, as
-above, or, for a local checkout, replace `git` with
+This README describes 0.19.0 (with figgy-model 0.13.0). To build against the
+repository's default branch, `master`, replace `version` with
+`git = "https://github.com/shim9610/figgy"`, or, for a local checkout, with
 `path = "../figgy/crates/renderer"`. Code written for 0.18
 needs the changes listed in the 0.19 entry of the
 [changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md).
@@ -99,8 +98,9 @@ sources or streamed data. Categorical bars and box plots are `Renderer`
 series over a categorical axis, and radar series over the categorical angle
 axis of a polar chart; the legacy `CategoricalChart`, `BoxPlotChart` and
 `RadarChart` documents are kept as readers for documents written before 0.13.
-Both renderers can share a
-`RendererDevice`; each maintains its own resource budget. Vector fields, point
+A radial chart is a chart kind of the same `Renderer`
+(`register_radial_chart`, reached through its `RadialChartId`), so it shares
+the renderer's device, resource budget and frames. Vector fields, point
 colour and size maps, area fills, step lines, overlay axes and subplots are
 `Renderer` features declared in `SeriesConfig` and `Config`; see the
 [configuration reference](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md). Budgets apply to checked
@@ -111,8 +111,8 @@ allocation paths, not total device VRAM; see the
 
 Prepare and draw the current model, pick against the displayed frame, then edit
 the model. For Cartesian charts, refresh changed axes/decorations and recreate
-affected caller-owned `ChartStyle` values before preparing again. The radial
-renderer updates its derived resources in `prepare`.
+affected caller-owned `ChartStyle` values before preparing again. A radial
+chart updates its derived resources in `radial_chart(id)?.prepare`.
 Export that same model to preserve selection, moved
 labels and the drawing area. Data picking and decoration hit maps are separate;
 use the renderer's measured bounds when selecting titles, labels, axes or handles.

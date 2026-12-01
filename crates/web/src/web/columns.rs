@@ -927,7 +927,7 @@ fn legend_after_removal(
 ///   began the transaction. An id staged twice is refused.
 /// - `push(id, offset, values)` writes a chunk into that column's staging,
 ///   in index order, with the checks and codes of `ColumnUploadHandle.push`.
-/// - `setState(config_json, series_json?)` stages the next Config and,
+/// - `setState(config, series?)` stages the next Config and,
 ///   when given, the next Series, which may read the staged columns.
 /// - `commit(chart)` installs every column, the state and the picker in one
 ///   renderer transaction; `cancel()` releases every staging buffer.
@@ -1109,7 +1109,9 @@ impl ColumnTransaction {
     pub fn set_state(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
-        #[wasm_bindgen(unchecked_param_type = "FiggySeriesConfig[]")] series: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggySeriesConfig[]")] series: Option<
+            JsValue,
+        >,
     ) -> Result<(), JsValue> {
         let fail = |error| transaction_error("state", None, error);
         self.check_open("state", None)?;

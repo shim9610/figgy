@@ -261,7 +261,7 @@ fn auto_layout_is_a_fixed_point_on_every_themed_scene_at_1x_and_2x() {
     let mut checked = 0;
     for (name, config, series) in &documents {
         let mut inputs = vec![("as built", config.clone())];
-        for family in ThemeFamily::ALL {
+        for &family in ThemeFamily::ALL {
             let mut themed = config.clone();
             let mut series = series.clone();
             Theme::apply_named(family.name(), &mut themed, &mut series, ThemeScope::All)

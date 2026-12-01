@@ -90,7 +90,9 @@ fn alloc_error_code(error: &AllocError) -> &'static str {
         AllocError::BudgetExceeded { .. } => "budget_exceeded",
         AllocError::ResourceLimit { .. } => "device_limit",
         AllocError::AllocationFailed { .. } => "allocation_failed",
-        AllocError::DuplicateId(_) => "duplicate_column",
+        // The same refusal as a record, ragged or triangle id that is
+        // already a column: one code for an id already taken.
+        AllocError::DuplicateId(_) => "duplicate_id",
         AllocError::EmptySource => "empty_column",
         AllocError::CounterExhausted { .. } => "counter_exhausted",
         AllocError::Internal { .. } => "internal",
@@ -417,7 +419,8 @@ pub(super) fn column_registration_error(error: renderer::FiggyError) -> JsValue 
 /// `error` as an `Error` with `code` and, for a memory refusal, the byte
 /// fields `requested_bytes`, `limit_bytes`, `largest_free_bytes` and
 /// `total_free_bytes` that apply (a count past 2^53 - 1 is a decimal
-/// string).
+/// string); a missing face (`no_font`) carries the font `role` it names
+/// (`"sans"`, `"math"` or `"handwritten"`).
 pub(super) fn figgy_error_with_fields(error: renderer::FiggyError, code: &str) -> JsValue {
     let (requested, limit, largest_free, total_free) = match &error {
         renderer::FiggyError::Pool(AllocError::OutOfSpace {
@@ -452,11 +455,16 @@ pub(super) fn figgy_error_with_fields(error: renderer::FiggyError, code: &str) -
             }
         })
     };
+    let role = match &error {
+        renderer::FiggyError::NoFont { role } => Some(JsValue::from_str(&role.to_string())),
+        _ => None,
+    };
     let fields = [
         ("requested_bytes", bytes(requested)),
         ("limit_bytes", bytes(limit)),
         ("largest_free_bytes", bytes(largest_free)),
         ("total_free_bytes", bytes(total_free)),
+        ("role", role),
     ];
     coded_error(
         &error.to_string(),

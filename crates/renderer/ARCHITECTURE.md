@@ -362,13 +362,13 @@ Web mutation API contracts:
 | API | Contract |
 |---|---|
 | `autoFitColorbar(padding)` | Fits the shared colorbar z axis to the upload-metadata union of every matrix and triangle-mesh value column, xy and ternary scatter `point_color_map` column, vector and streamline colour column and parallel colour column, together with the finite transition values of a `color_by_value` energy-level series. A chart without a colorbar is unchanged. |
-| `setColorbarAxis(json)` | Replaces the existing colorbar's complete `AxisOptions` SSoT, covering tick style/direction/length, inversion, tick-label style/offsets, and title options. |
+| `setColorbarAxis(axis)` | Replaces the existing colorbar's complete `AxisOptions` SSoT, covering tick style/direction/length, inversion, tick-label style/offsets, and title options. |
 | `setColorbarTitle(text)` | Sets the colorbar title and shows it; an empty string hides it. Fails when `Config.colorbar` is absent. |
-| `setContourNiceLevels(series_id, target_count, use_colormap_colors)` | Uses the colorbar axis tick rules to replace one contour series' explicit levels, optionally assigns color-map colors, records the result in series SSoT, and returns the resulting level count. |
-| `seriesDrawInfo(series_id)` | Reports `{ drawn_count, cols, rows, truncated }`. The raw wasm `FiggyChart` returns a JSON string; the `<figgy-chart>` facade parses it and returns the object. |
-| `pickData(x, y, max_distance_px)` | Asynchronously returns a tagged point/bin/cell/contour identity or `null`; raw wasm returns its JSON string or `undefined`, and the facade parses it. |
-| `setPickedData(json)` | Accepts `DataSelectionsConfig` or `null` and replaces only `Config.picked_data`. Refs retain stable indices and provenance; current geometry stays in the GPU-backed chart SSoT. |
-| `setClearColor(r, g, b, a)` | Accepts linear RGBA components, clamps each to `0..1`, and schedules a surface redraw. Clear color is host/surface state and does not modify Config JSON or force an axis-raster refresh. |
+| `setContourNiceLevels(seriesId, targetCount, useColormapColors)` | Uses the colorbar axis tick rules to replace one contour series' explicit levels, optionally assigns color-map colors, records the result in series SSoT, and returns the resulting level count. |
+| `seriesDrawInfo(seriesId)` | Returns the object `{ drawn_count, cols, rows, truncated }`, on the raw wasm `FiggyChart` and the `<figgy-chart>` facade alike. |
+| `pickData(x, y, maxDistancePx)` | Asynchronously returns a tagged point/bin/cell/contour identity as an object; on a miss raw wasm returns `undefined` and the facade `null`. |
+| `setPickedData(picked)` | Accepts `DataSelectionsConfig` or `null` and replaces only `Config.picked_data`. Refs retain stable indices and provenance; current geometry stays in the GPU-backed chart SSoT. |
+| `setClearColor({ r, g, b, a })` | Accepts an object of linear RGBA components, clamps each to `0..1`, and schedules a surface redraw. Clear color is host/surface state and does not modify Config JSON or force an axis-raster refresh. |
 
 ### Dashed-line arc scan (GPU)
 
@@ -573,9 +573,9 @@ Every module that places data is assembled twice from one fragment list (`assemb
 - The rule is enforced where a pipeline is used, not only where a chart arrives: resolving a frame's items (frame and export), the arc scan, the contour label anchors and the two pick entries refuse such a chart on basic shaders with an internal error, so an entry that did not admit its chart fails instead of drawing it without the feature. The basic twins also draw nothing for a transform with a probability code or the polar flag (`prob_in_domain`, `polar_sample_valid` and `polar_fragment_visible` are false there).
 - Streaming is not extended to broken axes, probability axes or polar charts (rule 8), so a streamed chart is placed the same by either set. A break added to a streaming chart is a view change that ends the stream, and its restart is refused with `StreamedBreak`; a probability axis and polar coordinates are refused the same way by their own rules.
 - In a browser the startup warm-up schedules the render pipelines of the renderer's starting set (basic by default) in the background; the vector, 3D surface and ternary region modules and the compute scans compile on demand. The prewarm contract (`shader_pipeline_contract.json`) stores each pipeline once, under the basic source, and a full module finds its descriptors through its twin (`shader_assembly::contract_source`).
-- `ContourLabelPipelines::new` and the public `*_SHADER` constants keep the full module: a host may draw any transform through them. The renderer keeps no other public single-pipeline builder (#341); its pipelines are built from its own shader set.
+- `ContourLabelPipelines::new` and the `*_SHADER` constants keep the full module, so the renderer's own tests may draw any transform through them. Since #497 they are reachable only under the `test-internals` feature and are not public API. The renderer has no public single-pipeline builder (#341); its pipelines are built from its own shader set.
 - Besides the two assemblies, a draw function reads the whole `transform` uniform once (`let tf = transform;`) and passes that to the shared functions: each read of the whole uniform is compiled as its own copy of the struct (SHADER_COMMON §4).
-- A host can choose. `Renderer::require_shader_set(ShaderSet::Full)` makes the move early, before such a chart arrives; it only moves up and is idempotent. To start on the full set, the host gives the device bundle `RendererDevice::with_shader_set(ShaderSet::Full)` (for `Renderer::try_new` and its siblings) or builds a window or canvas renderer with `Renderer::for_window`; such a renderer creates and compiles no module of the basic set.
+- A host can choose. `Renderer::require_shader_set(ShaderSet::Full)` makes the move early, before such a chart arrives; it only moves up and is idempotent. To start on the full set, the host gives the device bundle `RendererDevice::with_shader_set(ShaderSet::Full)` (for `Renderer::try_new` and its siblings) or builds a window or canvas renderer with `Renderer::for_window(.., WindowOptions::new().with_shader_set(ShaderSet::Full))` (`WindowOptions` starts on `ShaderSet::Basic`); such a renderer creates and compiles no module of the basic set.
 - In a browser, a renderer that started the asynchronous compile of its render pipelines when it was built (`for_window`) schedules the full set's render pipelines on its `CompileQueue` at the move; the basic compiles not issued yet end as superseded. At most as many compiles as the browser reports cores are in flight, what the screen needs first. Until a series' pipelines have compiled, a frame leaves that series out (`frame_complete`, `series_ready`) and the chart fills in as they finish.
 
 ### Triangle meshes on the GPU
@@ -943,13 +943,13 @@ GPU 피킹은 차트 ID를 받는 API로 제공한다. 첫 픽이 피킹을 켠�
 | API | 동작 |
 |---|---|
 | `autoFitColorbar(padding)` | 행렬과 삼각 메시의 값 컬럼, xy·삼각 좌표 산점도의 `point_color_map` 컬럼, 벡터와 유선의 색상 컬럼, 평행 좌표의 색상 컬럼의 업로드 통계와 `color_by_value`인 에너지 준위 시리즈의 유한한 전이 값을 합쳐 공유 Z축 범위를 맞춘다. 색상 막대가 없으면 차트를 바꾸지 않는다. |
-| `setColorbarAxis(json)` | 기존 색상 막대의 전체 `AxisOptions`를 교체한다. 눈금 모양·방향·길이, 축 반전, 라벨 스타일·위치, 제목 옵션을 함께 설정한다. |
+| `setColorbarAxis(axis)` | 기존 색상 막대의 전체 `AxisOptions`를 교체한다. 눈금 모양·방향·길이, 축 반전, 라벨 스타일·위치, 제목 옵션을 함께 설정한다. |
 | `setColorbarTitle(text)` | 제목을 지정하고 표시한다. 빈 문자열이면 숨기며 `Config.colorbar`가 없으면 실패한다. |
-| `setContourNiceLevels(series_id, target_count, use_colormap_colors)` | 색상 막대 눈금 규칙으로 한 시리즈의 등고선 값을 만들고 필요하면 색상표의 색을 지정한다. 시리즈 설정에 반영한 뒤 레벨 수를 반환한다. |
-| `seriesDrawInfo(series_id)` | `{ drawn_count, cols, rows, truncated }`를 반환한다. 저수준 WASM은 JSON 문자열, 웹 래퍼는 객체를 반환한다. |
-| `pickData(x, y, max_distance_px)` | 점·구간·셀·등고선 레벨을 구분하는 식별자를 비동기로 반환한다. 저수준 WASM은 JSON 문자열 또는 `undefined`, 래퍼는 객체 또는 `null`이다. |
-| `setPickedData(json)` | `DataSelectionsConfig` 또는 `null`로 `Config.picked_data`만 교체한다. 참조는 출처와 인덱스만 보관하며 현재 도형은 차트의 GPU 자원에서 계산한다. |
-| `setClearColor(r, g, b, a)` | 선형 RGBA 각 성분을 0~1로 제한하고 다시 그리기를 요청한다. 화면 배경 상태이므로 Config JSON을 바꾸거나 축 이미지를 갱신하지 않는다. |
+| `setContourNiceLevels(seriesId, targetCount, useColormapColors)` | 색상 막대 눈금 규칙으로 한 시리즈의 등고선 값을 만들고 필요하면 색상표의 색을 지정한다. 시리즈 설정에 반영한 뒤 레벨 수를 반환한다. |
+| `seriesDrawInfo(seriesId)` | 객체 `{ drawn_count, cols, rows, truncated }`를 반환한다. 저수준 WASM `FiggyChart`와 `<figgy-chart>` 래퍼가 같다. |
+| `pickData(x, y, maxDistancePx)` | 점·구간·셀·등고선 레벨을 구분하는 식별자를 비동기로 객체로 반환한다. 맞은 것이 없으면 저수준 WASM은 `undefined`, 래퍼는 `null`을 반환한다. |
+| `setPickedData(picked)` | `DataSelectionsConfig` 또는 `null`로 `Config.picked_data`만 교체한다. 참조는 출처와 인덱스만 보관하며 현재 도형은 차트의 GPU 자원에서 계산한다. |
+| `setClearColor({ r, g, b, a })` | 선형 RGBA 성분 객체를 받아 각 성분을 0~1로 제한하고 다시 그리기를 요청한다. 화면 배경 상태이므로 Config JSON을 바꾸거나 축 이미지를 갱신하지 않는다. |
 
 `FiggyChart.loadDemo()`는 데모 상태 전체를 한 번에 교체한다. 컬럼 4개, 최종 `Config`와 시리즈 순서, 피킹 상태, 호스트 메타데이터, 유효한 범위 캐시를 함께 반영한다. 동기 준비 중 오류가 나면 기존 전체 상태를 유지한다. 트랜잭션 중에는 범위 계산 명령을 제출하지 않는다. 무효화된 캐시는 변경을 확정한 뒤 기존의 지연 생성·재시도 경로로 다시 만든다.
 
@@ -1099,9 +1099,9 @@ annotation_selection_dirty = false;
 - 이 규칙은 차트가 들어오는 곳뿐 아니라 파이프라인을 쓰는 곳에서도 확인한다. 프레임 항목을 확정하는 단계(프레임과 이미지 출력), 경로 길이 계산, 등고선 라벨 위치 계산, 두 피킹 진입점은 `Basic` 셰이더에서 이런 차트를 내부 오류로 거부한다. 그래서 차트를 알리지 않은 진입점은 그 기능 없이 그리는 대신 실패한다. 기본 세트의 짝 조각도 확률 눈금 코드나 극좌표 표시가 있는 변환에는 아무것도 그리지 않는다(`prob_in_domain`, `polar_sample_valid`, `polar_fragment_visible`이 거짓이다).
 - 스트리밍은 끊긴 축, 확률 축, 극좌표 차트를 지원하지 않으므로(규칙 8) 스트리밍 차트는 어느 세트로도 같은 자리에 그린다. 스트리밍 중인 차트에 끊김을 넣으면 데이터를 놓는 자리가 바뀌므로 스트림이 끝나고, 다시 시작하려 하면 `StreamedBreak`로 거부한다. 확률 축과 극좌표도 각자의 규칙으로 똑같이 거부한다.
 - 브라우저에서 시작할 때 하는 사전 준비는 렌더러의 시작 세트(기본값은 `Basic`)의 렌더링 파이프라인을 백그라운드 컴파일 일정에 올린다. 벡터·3D 곡면·삼각 좌표 영역 모듈과 컴퓨트 스캔은 필요할 때 컴파일한다. 사전 준비 계약(`shader_pipeline_contract.json`)은 파이프라인마다 `Basic` 소스 아래에 한 번만 저장하고, `Full` 모듈은 짝이 되는 모듈을 통해 디스크립터를 찾는다(`shader_assembly::contract_source`).
-- `ContourLabelPipelines::new`와 공개된 `*_SHADER` 상수는 `Full` 모듈을 그대로 쓴다. 호스트가 이것들로 어떤 변환이든 그릴 수 있기 때문이다. 그 밖의 공개 단일 파이프라인 생성 함수는 두지 않으며(#341), 렌더러의 파이프라인은 자신의 셰이더 세트로 만든다.
+- `ContourLabelPipelines::new`와 `*_SHADER` 상수는 `Full` 모듈을 그대로 쓴다. 렌더러 자체 테스트가 이것들로 어떤 변환이든 그릴 수 있게 하기 위해서다. #497부터는 `test-internals` 기능에서만 쓸 수 있으며 공개 API가 아니다. 공개 단일 파이프라인 생성 함수는 두지 않으며(#341), 렌더러의 파이프라인은 자신의 셰이더 세트로 만든다.
 - 두 세트와 별개로, 그리기 함수는 `transform` 유니폼 전체를 한 번만 읽어(`let tf = transform;`) 공통 함수에 넘긴다. 유니폼 전체를 읽을 때마다 컴파일러가 구조체 사본을 따로 만들기 때문이다(SHADER_COMMON §4).
-- 호스트가 직접 고를 수도 있다. `Renderer::require_shader_set(ShaderSet::Full)`은 그런 차트가 오기 전에 미리 올린다. 올리기만 하고 여러 번 불러도 결과가 같다. 처음부터 전체 세트로 만들려면 장치 묶음에 `RendererDevice::with_shader_set(ShaderSet::Full)`을 주거나(`Renderer::try_new` 계열), 창과 캔버스에는 `Renderer::for_window`를 쓴다. 이렇게 만든 렌더러는 기본 세트의 모듈을 만들지도 컴파일하지도 않는다.
+- 호스트가 직접 고를 수도 있다. `Renderer::require_shader_set(ShaderSet::Full)`은 그런 차트가 오기 전에 미리 올린다. 올리기만 하고 여러 번 불러도 결과가 같다. 처음부터 전체 세트로 만들려면 장치 묶음에 `RendererDevice::with_shader_set(ShaderSet::Full)`을 주거나(`Renderer::try_new` 계열), 창과 캔버스에는 `Renderer::for_window(.., WindowOptions::new().with_shader_set(ShaderSet::Full))`를 쓴다(`WindowOptions`의 기본값은 `ShaderSet::Basic`이다). 이렇게 만든 렌더러는 기본 세트의 모듈을 만들지도 컴파일하지도 않는다.
 - 브라우저에서 만들 때 렌더링 파이프라인의 비동기 컴파일을 시작해 둔 렌더러(`for_window`)는 전체 세트로 올라갈 때 전체 세트의 렌더링 파이프라인을 자신의 `CompileQueue`에 올린다. 아직 보내지 않은 `Basic` 컴파일은 대체됨(superseded)으로 끝난다. 동시에 진행하는 컴파일은 브라우저가 알려 주는 코어 수까지이며, 화면에 필요한 것부터 보낸다. 시리즈의 파이프라인이 컴파일되기 전까지 프레임은 그 시리즈를 빼고 그리며(`frame_complete`, `series_ready`), 컴파일이 끝나는 대로 차트가 채워진다.
 
 ### GPU의 삼각 메시 처리

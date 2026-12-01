@@ -422,11 +422,30 @@ export interface FiggyStreamingLimits {
     maxInFlightGpuBytes: number;
 }
 
-/** `FiggyChart.createWithOptions`. */
+/**
+ * One init stage reported by `createWithProgress`, the `onProgress` of
+ * `createWithOptions`, `prewarmAllWithProgress` and the element's
+ * `figgy-init-progress` event. An output: `scope` and `stage` name the
+ * renderer's stages and gain values as it changes, so a host keeps a
+ * default branch when it switches on them.
+ */
+export interface FiggyInitProgressEvent {
+    scope: string;
+    stage: string;
+    phase: "started" | "finished";
+}
+
+/**
+ * The callback of `createWithProgress`, the `onProgress` of
+ * `createWithOptions` and `prewarmAllWithProgress`. It must not call the
+ * chart; an exception it throws rejects the call that reported the stage.
+ */
+export type FiggyInitProgressCallback = (event: FiggyInitProgressEvent) => void;
+
+/** `FiggyChart.createWithOptions`: both optional; any other key is refused. */
 export interface FiggyCreateOptions {
     shaders?: "basic" | "full";
-    on_event?: (event: { scope: string; stage: string; phase: "started" | "finished" }) => void;
-    [key: string]: unknown;
+    onProgress?: FiggyInitProgressCallback;
 }
 
 /** A radial document (`FiggyBoundedChart`). */
@@ -974,7 +993,10 @@ export interface FiggyChromeTheme {
     axis_width: number;
     major_tick_length: number;
     minor_tick_length: number;
+    /** The family of every chrome text; empty is the default face. */
     font: string;
+    /** One family per text role (#527), replacing `font` for the roles it names. */
+    typeface?: FiggyTypeface | null;
     title_size: number;
     axis_title_size: number;
     tick_label_size: number;
@@ -985,6 +1007,23 @@ export interface FiggyChromeTheme {
     legend_padding: number;
     colorbar: FiggyColorBarTheme;
     highlight: FiggyHighlightTheme;
+}
+
+/**
+ * The font families a theme gives each role of its chrome texts (#527), as
+ * `FiggyRichText.font` names them; an omitted or empty role is the default
+ * face, and a family the renderer cannot resolve falls back like any
+ * unknown family.
+ */
+export interface FiggyTypeface {
+    /** The chart title and every subplot's title. */
+    title?: string;
+    /** The headings inside a chart: an energy-level chart's term columns and group headers. */
+    heading?: string;
+    /** Axis titles, the colourbar's title and the legend entries. */
+    text?: string;
+    /** Axis and colourbar tick labels. */
+    tick_labels?: string;
 }
 
 export interface FiggySeriesTheme {

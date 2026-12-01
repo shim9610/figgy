@@ -8,11 +8,11 @@ library names are `renderer` and `model`: code imports `renderer::...` and
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", version = "0.18.1" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
 A crate that uses the model types without the renderer depends on
-`model = { package = "figgy-model", version = "0.12.1" }`. To build against a
+`model = { package = "figgy-model", version = "0.13" }`. To build against a
 local checkout, replace `version` with a `path` to `crates/renderer` or
 `crates/model`.
 
@@ -27,7 +27,10 @@ Rust 1.99 is the declared support floor (`rust-version`), not a claim that
 earlier toolchains cannot compile the code. CI tests with the toolchain pinned
 in the source repository's `rust-toolchain.toml` (1.99.0). Direct host
 device/queue/render-pass sharing requires wgpu 30; a host on another wgpu major
-must adapt or upgrade its integration.
+must adapt or upgrade its integration. The crate re-exports the wgpu it is
+built against as `renderer::wgpu`, so a host can name figgy's wgpu types
+exactly (`renderer::wgpu::Device`, `renderer::wgpu::TextureFormat`) without
+keeping its own `wgpu` dependency on the same version.
 
 For a complete headless Cartesian program, run the shipped `line` example
 (`cargo run --locked -p figgy-renderer --example line -- line.png` in a source
@@ -45,7 +48,7 @@ Tested revisions and results are in the
 ## Fonts
 
 Text resolves its face in this order: the `RichText.font` family among the
-fonts registered with `renderer::text_render::register_font_bytes` (TTF, OTF
+fonts registered with `renderer::register_font_bytes` (TTF, OTF
 or TTC bytes; every target), then among the installed system fonts (native
 only; WASM has none), then the default face. A character the face cannot
 draw falls back per character to the registered faces, the bundled
@@ -67,7 +70,7 @@ that ships its own fonts turns them off and enables the subset it wants:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", default-features = false, features = ["helpers", "font-math"] }
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
 ```
 
 and registers its faces before it draws:
@@ -107,7 +110,7 @@ typographic family, so the Medium and SemiBold names resolve only with the
 feature.
 
 ```toml
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy", features = ["font-dashboard"] }
+renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
 ```
 
 A theme names its faces through `ChromeTheme::typeface` (and
@@ -310,7 +313,7 @@ field setters:
 | `with_title(...)` | Replace the title text and grow its band when the measured text is taller than the current band. The band never shrinks. `$…$` spans are TeX ([math in labels](USAGE.md#math-in-labels)). |
 | `with_x_title(...)` / `with_y_title(...)` | Replace the bottom/left axis title text, `$…$` spans as TeX; these helpers do not fit margins. |
 | `FeynmanSeries::place_vertices()` / `chart_mut(chart).place_feynman_vertices(series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `ChartRef::series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`ChartMut::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
-| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
+| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(config)` is the same call, taking and returning the config as an object. |
 
 Fit padding is an explicit caller argument: `0.05` adds 5% on each side of a
 linear range, while `0.0` adds no padding. The renderer does not impose a global
@@ -937,9 +940,8 @@ if let (Some(k), Some(bytes)) = (key, gpu.pipeline_cache_data()) {
   Mesa's own disk cache), so lavapipe gains nothing from it.
 - **Not cached:** streaming pipelines (rule 8), the exact pick pipelines that
   only streamed screens use, the standalone column pool's expansion kernel
-  (`GpuAllocCtx` carries no cache), and the standalone public constructors that
-  take a bare `wgpu::Device` (`ContourLabelPipelines::new`,
-  `GpuErrorbarExtentEngine::new_observed_async`).
+  (`GpuAllocCtx` carries no cache), and the standalone public constructor that
+  takes a bare `wgpu::Device` (`GpuErrorbarExtentEngine::new_observed_async`).
 
 ## Ownership and frame validity
 
@@ -1057,10 +1059,24 @@ available. No project file persistence or application event loop is required.
 The enums and result structs that grow are `#[non_exhaustive]` (#497), so a
 new variant or field is not a breaking change; a `match` on one of them
 outside the crate has a wildcard arm, and a result struct is read, not built
-with a literal. Removing or changing fields or variants and changing trait
+with a literal. `RasterImage` is the exception and stays a plain struct: a
+host builds one to pass to `encode_png`. Lists that grow (`ThemeFamily::ALL`,
+`ChartKind::ALL`, `ColorCycle::ALL` and `PRESETS`, `PreparationFeature::ALL`,
+`GpuResourceKind::ALL`) are `&'static` slices, so a new entry does not change
+their type. Removing or changing fields or variants and changing trait
 requirements can break consumers. Incompatible changes require a new 0.x
 minor version and migration notes; patch updates must preserve the supported
-contract. The low-level `gpu` module (device and surface setup) follows the
+contract.
+
+The document types (`Config`, `SeriesConfig`, the series kinds such as
+`XySeries`, the axis, legend, title and annotation options, `RichText`) keep
+public fields and exhaustive enums so that hosts and the renderer can build
+them with literals and match them completely. A new field or variant on one
+of them therefore ships in a new 0.x minor, not in a patch. A patch release
+(0.19.x) carries bug fixes and additions that do not touch those types: new
+items, new variants of `#[non_exhaustive]` enums, new optional fields on the
+sealed style and option structs (built with `new` and `with_*`), new theme
+families and new Cargo features. The low-level `gpu` module (device and surface setup) follows the
 same policy. `axis_render` carries no compatibility promise: it holds the
 chrome layer kinds and the snap guide colour, and its CPU raster entry points
 are test support. The `test-internals` feature, which makes the renderer's
@@ -1074,7 +1090,7 @@ ships in a new 0.x minor.
 
 The crates.io releases are figgy-renderer / figgy-model 0.16.1 / 0.10.0 (the
 first, 2026-10-13), 0.17.0 / 0.11.0 (2026-10-16), 0.18.0 / 0.12.0
-(2026-10-20) and 0.18.1 / 0.12.1 (2026-10-21).
+(2026-10-20), 0.18.1 / 0.12.1 (2026-10-21) and 0.19.0 / 0.13.0.
 Published registry artifacts are immutable.
 
 Version 0.16.0 / model 0.10.0 added plot-area decoration state and targets:
@@ -1092,7 +1108,10 @@ and some low-level `data_render` signatures change.
 [Migrating from 0.17.0](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#migrating-from-0170)
 lists every change and the value to write for each new field. Version 0.18.1 /
 model 0.12.1 is a patch: it adds items without changing a signature or a
-serialized field.
+serialized field. Version 0.19.0 / model 0.13.0 is an incompatible minor with
+the public API overhaul; the
+[0.19.0 entry of the changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#unreleased)
+gives the migration for each breaking change.
 
 The optional serde representation is not an application file-format version.
 Serialized fields added since the first crates.io release (0.16.1 / 0.10.0) are

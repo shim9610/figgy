@@ -20,7 +20,7 @@ and PNG output
 
 The radial chart API is in `figgy-renderer` on crates.io from 0.16.1. Up to
 0.18 it was drawn by a separate `RadialRenderer`; from 0.19.0 the radial
-chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0-beta.4
+chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0
 section maps each `RadialRenderer` call to its new form. The
 [annotation layer](#annotation-layer) and the chart's `chart_title` and
 `active_layer` fields are available from 0.18.0.
@@ -762,7 +762,7 @@ The `BoundedAnnotationFrame` returned by
 `annotations()`. Bands are skipped, so there is no layer drawn below the
 slices. Editing annotations and selecting with
 `decorations.selected = Annotation(i)` do not rebuild the frame or the label
-raster. In the browser, `FiggyBoundedChart.annotationPreview(json)` reports
+raster. In the browser, `FiggyBoundedChart.annotationPreview(item)` reports
 where an item that is not added yet would be drawn, or why it would be
 skipped, without changing the document or the selection
 ([#334](https://github.com/shim9610/figgy/issues/334)). For the full contract, see the
@@ -782,7 +782,7 @@ skipped, without changing the document or the selection
 
 원형 차트 API는 crates.io의 `figgy-renderer` 0.16.1부터 들어 있다. 0.18까지는 별도의
 `RadialRenderer`가 그렸고, 0.19.0부터는 `Renderer`에 원형 차트를 등록한다. CHANGELOG의
-0.19.0-beta.4 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
+0.19.0 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
 [주석 층](#주석-층)과 차트의 `chart_title`·`active_layer` 필드는 0.18.0부터 쓸 수 있다.
 
 ### API 구성
@@ -1348,5 +1348,5 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 `renderer.radial_chart(id)?.prepare_annotations(size, scale)`가 돌려주는 `BoundedAnnotationFrame`은
 `frame.draw` 다음에 `draw_overlay`로 그리고, 히트 맵은 `annotations()`로 얻는다. 구간은
 건너뛰므로 조각 아래에 그리는 층은 없다. 주석 편집과 `decorations.selected = Annotation(i)` 선택은 프레임과 라벨 래스터를 다시 만들지
-않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(json)`가 아직 넣지 않은 항목이 그려질 자리나
+않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(item)`가 아직 넣지 않은 항목이 그려질 자리나
 건너뛸 이유를 문서와 선택을 바꾸지 않고 알려 준다(#334). 자세한 계약은 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md#annotation-layer)를 참고한다.
