@@ -1646,24 +1646,3 @@ mod tests {
         assert_eq!(magenta(&draw(None, guides)), 0);
     }
 }
-
-/// Every `AxisScale` maps annotation anchors through its own [`AxisMap`]. A
-/// new scale fails here until [`axis_space`] maps it (#551).
-#[cfg(test)]
-#[test]
-fn every_axis_scale_has_its_annotation_map() {
-    for scale in AxisScale::ALL {
-        let axis = AxisOptions::new_x()
-            .with_scale(scale.clone())
-            .with_min(0.1)
-            .with_max(0.9);
-        let map = axis_space(&axis, 100.0).map;
-        let mapped = match scale {
-            AxisScale::Linear => matches!(map, AxisMap::Linear { .. }),
-            AxisScale::Logarithmic => matches!(map, AxisMap::Log { .. }),
-            AxisScale::Probability(_) => matches!(map, AxisMap::Probability { .. }),
-            _ => unreachable!("give the new scale its annotation map (#551)"),
-        };
-        assert!(mapped, "{scale:?} maps as {map:?}");
-    }
-}

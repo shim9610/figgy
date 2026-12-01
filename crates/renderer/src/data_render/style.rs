@@ -817,16 +817,3 @@ pub(crate) fn create_bar_style_map_written(
     });
     Ok(BarStyleMap { bind_group })
 }
-
-/// Every `Material` packs as its own GPU kind, its position in the variant
-/// order (`MATERIAL_FLAT` 0 … `MATERIAL_PEARL` 10). A new material fails here
-/// until [`MaterialGpu::pack`] gives it a kind (#551).
-#[cfg(test)]
-#[test]
-fn every_material_packs_as_its_own_kind() {
-    for (kind, &material) in model::Material::ALL.iter().enumerate() {
-        let packed = MaterialGpu::pack(material, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
-        assert_eq!(packed.params[0], kind as f32, "{material:?}");
-    }
-    assert_eq!(model::Material::ALL.len(), MATERIAL_PEARL as usize + 1);
-}

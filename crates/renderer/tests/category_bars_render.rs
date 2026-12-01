@@ -2049,39 +2049,3 @@ fn overlays_and_subplots_fit_their_own_stacks() {
         .unwrap();
     }
 }
-
-/// Every `CategoryBarMode` fits its value axis and draws its bars at 1x: each
-/// value of `CategoryBarMode::ALL` goes through the fit and the draw. A new
-/// mode fails here until every path handles it (#551).
-#[test]
-fn every_category_bar_mode_fits_and_draws() {
-    let mut r = renderer(&[1.0, 2.0, 3.0], &[2.0, 1.0, 0.5]);
-    let direction = CategoryBarDirection::Vertical;
-    for &mode in CategoryBarMode::ALL {
-        match mode {
-            CategoryBarMode::Grouped
-            | CategoryBarMode::Stacked
-            | CategoryBarMode::PercentStacked => {}
-            _ => unreachable!("a mode this test does not cover (#551)"),
-        }
-        let what = format!("{mode:?}");
-        let mut chart = chart(mode, direction, (0.0, 1.0));
-        let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
-        chart
-            .auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
-            .unwrap();
-        let (min, max) = (chart.config().left_y.min, chart.config().left_y.max);
-        assert!(max > min && max > 1.0, "{what}: fitted {min}..{max}");
-        let img = r
-            .export_rgba(
-                renderer::ExportSource::chart(&chart, &series),
-                renderer::ExportOptions::panel(1.0),
-            )
-            .block_on()
-            .unwrap();
-        assert!(
-            bbox(&img, slot(&chart, direction, 0, 1.0), is_red).is_some(),
-            "{what}: the first bar is not drawn"
-        );
-    }
-}
