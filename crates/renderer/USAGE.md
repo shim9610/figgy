@@ -63,9 +63,9 @@ host crates you use (the repository's egui examples are a separate
 winit = "0.30"
 
 # egui embedded
-eframe    = { version = "0.36", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui      = "0.36"
-egui-wgpu = "0.36"
+eframe    = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
+egui      = "0.37"
+egui-wgpu = "0.37"
 ```
 
 The X11/Wayland features above enable Linux window creation; select the Linux
@@ -1461,9 +1461,9 @@ wgpu     = "30"
 winit = "0.30"
 
 # egui 임베드
-eframe    = { version = "0.36", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui      = "0.36"
-egui-wgpu = "0.36"
+eframe    = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
+egui      = "0.37"
+egui-wgpu = "0.37"
 ```
 
 위 egui 설정의 `x11`·`wayland` 기능은 Linux에서 창을 만들 때 쓴다. 호스트 환경에 맞는

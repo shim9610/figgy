@@ -7,7 +7,7 @@ package, so figgy-renderer itself carries no egui dependency. The examples
 use only the renderer's public API.
 
 egui-wgpu is built on one wgpu major version. It must match the one figgy
-uses (wgpu 30 for figgy 0.19), so these examples use egui 0.36.
+uses (wgpu 30 for figgy 0.19), so these examples use egui 0.37.
 
 The crate depends on `crates/renderer` by path, so a root dependency bump does
 not refresh its `Cargo.lock`. `python3 ci/verify.py static` fails when that
