@@ -1323,14 +1323,13 @@ fn picks_are_highlighted_in_the_panel_of_their_series() {
             .block_on()
             .unwrap();
         let mut picked = plain.clone();
-        picked.picked_data = Some(crate::config::DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
+        picked.picked_data = Some(crate::config::DataSelectionsConfig::new().with_refs(vec![
+            PickedDataRef::Point {
                 source_id: None,
                 series_id: series_id.into(),
                 point_index: 3,
-            }],
-            ..Default::default()
-        });
+            },
+        ]));
         let image = r
             .export_rgba(
                 crate::ExportSource::chart(&Chart::new(picked), &series()),

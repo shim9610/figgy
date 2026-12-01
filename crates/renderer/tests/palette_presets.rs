@@ -177,18 +177,19 @@ fn cycled_series_pick_highlight_and_step() {
 
     let plain = export(&mut r, &chart, &series, 1.0);
     let magenta = Color::new(1.0, 0.0, 1.0, 1.0);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "s2".into(),
-            point_index: index,
-        }],
-        highlight_color: magenta,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 4.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "s2".into(),
+                point_index: index,
+            }])
+            .with_highlight_color(magenta)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(4.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let highlighted = export(&mut r, &chart, &series, 1.0);
     assert_eq!(has_color(&plain, magenta), 0);
     assert!(has_color(&highlighted, magenta) > 10, "the highlight draws");

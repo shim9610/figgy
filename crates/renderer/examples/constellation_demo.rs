@@ -82,13 +82,13 @@ fn main() {
     ];
 
     let cons = |density: f32, width: f32, intensity: f32, seed: u32| {
-        DrawStyle::Milkyway(MilkywayOptions {
-            star_density: density,
-            ribbon_width_px: width,
-            ribbon_intensity: intensity,
-            seed,
-            ..MilkywayOptions::default()
-        })
+        DrawStyle::Milkyway(
+            MilkywayOptions::new()
+                .with_star_density(density)
+                .with_ribbon_width_px(width)
+                .with_ribbon_intensity(intensity)
+                .with_seed(seed),
+        )
     };
 
     let cases = [
@@ -117,11 +117,11 @@ fn main() {
         );
     }
     for (name, density, bias) in faint_cases {
-        let style = DrawStyle::Milkyway(MilkywayOptions {
-            star_density: density,
-            faint_bias: bias,
-            ..MilkywayOptions::default()
-        });
+        let style = DrawStyle::Milkyway(
+            MilkywayOptions::new()
+                .with_star_density(density)
+                .with_faint_bias(bias),
+        );
         export(
             &mut r,
             &mut build_chart(style),
@@ -232,10 +232,7 @@ fn main() {
             Color::from_rgb8(120, 190, 255),
         ),
     ];
-    let style = DrawStyle::Milkyway(MilkywayOptions {
-        star_density: 30.0,
-        ..MilkywayOptions::default()
-    });
+    let style = DrawStyle::Milkyway(MilkywayOptions::new().with_star_density(30.0));
     export(
         &mut r,
         &mut build_chart(style),

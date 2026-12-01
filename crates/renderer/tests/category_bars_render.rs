@@ -492,19 +492,20 @@ fn the_selection_outline_traces_an_overridden_bar() {
                 .unwrap();
             let region = slot(&chart, direction, 1, scale);
             let bar = bbox(&painted, region, is_green).expect("the overridden bar paints");
-            chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "two".into(),
-                    bin_index: 1,
-                    half: None,
-                }],
-                highlight_color: MAGENTA,
-                outline_width_px: 3.0,
-                point_radius_extra_px: 0.0,
-                contour_width_extra_px: 0.0,
-            });
+            chart.config_mut().picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "two".into(),
+                        bin_index: 1,
+                        half: None,
+                    }])
+                    .with_highlight_color(MAGENTA)
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(0.0)
+                    .with_contour_width_extra_px(0.0),
+            );
             let outlined = r
                 .export_rgba(
                     renderer::ExportSource::chart(&chart, &series),
@@ -1084,19 +1085,20 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
         assert!((end - want).abs() <= 2.0 * scale && start < end, "{scale}x");
     }
     // The selected first bar is outlined in the top slot.
-    inverted.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "one".into(),
-            bin_index: 0,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    inverted.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "one".into(),
+                bin_index: 0,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&inverted, &series),
@@ -1288,19 +1290,20 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
         }
     }
     // The picked highlight outlines the last bar and no other.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "one".into(),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "one".into(),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     // At 2x, where a bar is wide enough for a solid outline.
     let outlined = r
         .export_rgba(
@@ -1503,19 +1506,20 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         ),
         "stacked pick: {hit:?}"
     );
-    stacked.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "s39".into(),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    stacked.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "s39".into(),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&stacked, &series),
@@ -1658,19 +1662,20 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
                     .map(|k| Category::new(format!("c{k}"), format!("C{k}")))
                     .collect(),
             );
-            config.picked_data = Some(DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "one".into(),
-                    bin_index: 5,
-                    half: None,
-                }],
-                highlight_color: MAGENTA,
-                outline_width_px: 2.0,
-                point_radius_extra_px: 0.0,
-                contour_width_extra_px: 0.0,
-            });
+            config.picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "one".into(),
+                        bin_index: 5,
+                        half: None,
+                    }])
+                    .with_highlight_color(MAGENTA)
+                    .with_outline_width_px(2.0)
+                    .with_point_radius_extra_px(0.0)
+                    .with_contour_width_extra_px(0.0),
+            );
         }
         let export = |r: &mut Renderer, config: &renderer::Config| {
             [1.0f32, 2.0].map(|scale| {

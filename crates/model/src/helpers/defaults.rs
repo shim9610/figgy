@@ -727,14 +727,8 @@ impl Default for crate::layout::ChartArea {
     }
 }
 
-// Series styles a document always spells out (#265). They have no
-// `defaults/` source because no document omits them: these values exist for
-// hosts only. Strokes take the ink of the documented line default (black,
-// 1 px); a bar fills with the first colour of the balanced palette. A theme
-// recolours them.
-
-/// Ink for the stroke-only host defaults below.
-const INK: crate::color::Color = crate::color::Color::BLACK;
+// Series styles a document always spells out (#265): no document omits
+// them, so their `defaults/` sources exist for hosts (`new` and `Default`).
 
 impl Default for crate::data_config::Stem {
     fn default() -> Self {
@@ -786,10 +780,7 @@ impl Default for crate::data_config::RangeConnector {
 
 impl Default for crate::view3d::SurfaceWireframe {
     fn default() -> Self {
-        Self {
-            color: INK,
-            width: 1.0,
-        }
+        crate::defaults::surface_wireframe()
     }
 }
 

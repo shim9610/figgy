@@ -32,6 +32,7 @@ use crate::line::LineStylePreset;
 /// its values grow in, and the offset its tick labels were dragged by.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ParallelAxis {
     /// The value at the bottom of the axis (the top when `inverted`).
     pub min: f64,
@@ -57,6 +58,38 @@ pub struct ParallelAxis {
         serde(default, skip_serializing_if = "is_zero_offset")
     )]
     pub label_offset: [f32; 2],
+}
+
+impl ParallelAxis {
+    /// Sets [`Self::min`], for chained construction.
+    pub fn with_min(mut self, min: f64) -> Self {
+        self.min = min;
+        self
+    }
+
+    /// Sets [`Self::max`], for chained construction.
+    pub fn with_max(mut self, max: f64) -> Self {
+        self.max = max;
+        self
+    }
+
+    /// Sets [`Self::inverted`], for chained construction.
+    pub fn with_inverted(mut self, inverted: bool) -> Self {
+        self.inverted = inverted;
+        self
+    }
+
+    /// Sets [`Self::scale`], for chained construction.
+    pub fn with_scale(mut self, scale: AxisScale) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -152,6 +185,7 @@ impl ParallelAxis {
     feature = "serde",
     serde(default = "crate::defaults::parallel_options")
 )]
+#[non_exhaustive]
 pub struct ParallelOptions {
     pub axes: Vec<ParallelAxis>,
     /// Whether the axis names (`bottom_x`'s category labels,
@@ -176,6 +210,33 @@ pub struct ParallelOptions {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub label_backdrop: Option<crate::Color>,
+}
+
+impl ParallelOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ParallelOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::parallel_options()
+    }
+
+    /// Sets [`Self::axes`], for chained construction.
+    pub fn with_axes(mut self, axes: Vec<ParallelAxis>) -> Self {
+        self.axes = axes;
+        self
+    }
+
+    /// Sets [`Self::names_on_top`], for chained construction.
+    pub fn with_names_on_top(mut self, names_on_top: bool) -> Self {
+        self.names_on_top = names_on_top;
+        self
+    }
+
+    /// Sets [`Self::label_backdrop`], for chained construction.
+    pub fn with_label_backdrop(mut self, label_backdrop: Option<crate::Color>) -> Self {
+        self.label_backdrop = label_backdrop;
+        self
+    }
 }
 
 /// The margin of a [`ParallelOptions::label_backdrop`] box around its

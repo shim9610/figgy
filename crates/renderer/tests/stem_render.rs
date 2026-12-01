@@ -604,14 +604,15 @@ fn stems_draw_on_overlays_subplots_and_broken_axes() {
     let mut broken = bare_chart(300, 300);
     broken.set_x_range(0.0, 4.0);
     broken.set_y_range(0.0, 100.0);
-    broken.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(40.0, 60.0)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 24.0,
-        mark: BreakMark::None,
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    broken.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(40.0, 60.0)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(24.0)
+            .with_mark(BreakMark::None)
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let img = export(&mut r, &broken, &series, 1.0);
     save("broken_stems", &img);
     let da = broken.config().data_area().unwrap();

@@ -1120,6 +1120,7 @@ fn push_legend_warnings(
 /// Legend box rendered in one corner of the chart's data area.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Legend {
     pub visible: bool,
     /// The whole legend as one rich document. `'\n'` segments break lines;
@@ -1138,6 +1139,63 @@ pub struct Legend {
     /// Box background and border.
     pub bg_color: Color,
     pub border_color: Color,
+}
+
+impl Legend {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `Legend::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::legend()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::content`], for chained construction.
+    pub fn with_content(mut self, content: RichText) -> Self {
+        self.content = content;
+        self
+    }
+
+    /// Sets [`Self::corner`], for chained construction.
+    pub fn with_corner(mut self, corner: LegendCorner) -> Self {
+        self.corner = corner;
+        self
+    }
+
+    /// Sets [`Self::offset_x`], for chained construction.
+    pub fn with_offset_x(mut self, offset_x: f32) -> Self {
+        self.offset_x = offset_x;
+        self
+    }
+
+    /// Sets [`Self::offset_y`], for chained construction.
+    pub fn with_offset_y(mut self, offset_y: f32) -> Self {
+        self.offset_y = offset_y;
+        self
+    }
+
+    /// Sets [`Self::padding`], for chained construction.
+    pub fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// Sets [`Self::bg_color`], for chained construction.
+    pub fn with_bg_color(mut self, bg_color: Color) -> Self {
+        self.bg_color = bg_color;
+        self
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Color) -> Self {
+        self.border_color = border_color;
+        self
+    }
 }
 
 #[cfg(test)]

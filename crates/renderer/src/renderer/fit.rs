@@ -2177,7 +2177,7 @@ fn fit_level_slots(config: &crate::Config, series: &mut [SeriesConfig]) {
             };
             let panel = &panel.config;
             let space = crate::annotation::pixel_space_for_config(panel);
-            let placement = crate::energy_levels::LevelPlacement {
+            let placement = model::internal::energy_levels::LevelPlacement {
                 space: &space,
                 categories: panel.bottom_x.categories.as_deref().unwrap_or(&[]),
                 view: levels.show,

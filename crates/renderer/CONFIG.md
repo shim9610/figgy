@@ -345,7 +345,7 @@ Annotations are placed by ratio only. Subplots carry their own `view_3d`.
 ### `TernaryOptions` (`Config::ternary`)
 
 `ternary: None` (default, key absent in JSON) is the rectangular chart.
-`Some(TernaryOptions {})` (JSON `{ "ternary": {} }`) draws an equilateral
+`Some(TernaryOptions::new())` (JSON `{ "ternary": {} }`) draws an equilateral
 triangle in the data area and places each sample of a `Ternary` series at
 its three components weighted onto the corners, `(x·L + y·T + c·R) /
 (x + y + c)`. `TernaryOptions` has no field in this release: it is the

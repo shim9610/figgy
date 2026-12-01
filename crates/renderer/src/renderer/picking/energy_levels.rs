@@ -15,9 +15,8 @@ pub(in crate::renderer) fn pick_energy_levels(
     request: &GpuPickRequest,
 ) -> Result<Option<crate::gpu_data_pick::RankedPickedData>> {
     use crate::pick::PickedData;
-    use crate::{
-        energy_levels::LevelHit, energy_levels::LevelPlacement, energy_levels::drawn_records,
-    };
+    use crate::{energy_levels::LevelHit, energy_levels::drawn_records};
+    use model::internal::energy_levels::LevelPlacement;
     let scale = if request.display_scale.is_finite() && request.display_scale > 0.0 {
         request.display_scale
     } else {

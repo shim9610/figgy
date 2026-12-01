@@ -60,16 +60,17 @@ fn config(y_min: f64, y_max: f64, cuts: &[(f64, f64)]) -> renderer::Config {
     config.bottom_x.max = 10.0;
     config.left_y.min = y_min;
     config.left_y.max = y_max;
-    config.left_y.breaks = Some(AxisBreaks {
-        ranges: cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect(),
-        style: AxisBreakStyle::Continuous,
-        // 0.1 of this chart's 190 px y axis, the gap these cases were
-        // written for (#249).
-        gap_px: 19.0,
-        mark: BreakMark::None,
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    config.left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect())
+            .with_style(AxisBreakStyle::Continuous)
+            // 0.1 of this chart's 190 px y axis, the gap these cases were
+            // written for (#249).
+            .with_gap_px(19.0)
+            .with_mark(BreakMark::None)
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     config
 }
 
@@ -439,9 +440,8 @@ fn panels(mut config: renderer::Config) -> renderer::Config {
 
 /// `config` with `bottom_x` cut by `cuts` as well.
 fn with_x_cuts(mut config: renderer::Config, cuts: &[(f64, f64)]) -> renderer::Config {
-    config.bottom_x.breaks = config.left_y.breaks.clone().map(|breaks| AxisBreaks {
-        ranges: cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect(),
-        ..breaks
+    config.bottom_x.breaks = config.left_y.breaks.clone().map(|breaks| {
+        breaks.with_ranges(cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect())
     });
     config
 }
@@ -870,10 +870,11 @@ fn overlays_subplots_and_line_offsets_draw_their_pieces() {
         let mut overlay = renderer::OverlayLayer::default();
         overlay.y_axis.min = 0.0;
         overlay.y_axis.max = 200.0;
-        overlay.y_axis.breaks = base.left_y.breaks.clone().map(|breaks| AxisBreaks {
-            ranges: vec![AxisBreak::new(20.0, 180.0)],
-            ..breaks
-        });
+        overlay.y_axis.breaks = base
+            .left_y
+            .breaks
+            .clone()
+            .map(|breaks| breaks.with_ranges(vec![AxisBreak::new(20.0, 180.0)]));
         overlay.series = vec!["ov".into()];
         let mut document = base.clone();
         document.overlays.push(overlay);
@@ -976,14 +977,13 @@ fn the_picked_highlight_rings_the_mark_on_its_piece() {
         }
         for (index, &(x, y)) in points.iter().enumerate() {
             let mut picked = plain.clone();
-            picked.picked_data = Some(renderer::DataSelectionsConfig {
-                refs: vec![renderer::PickedDataRef::Point {
+            picked.picked_data = Some(renderer::DataSelectionsConfig::new().with_refs(vec![
+                renderer::PickedDataRef::Point {
                     source_id: None,
                     series_id: "m".into(),
                     point_index: index,
-                }],
-                ..Default::default()
-            });
+                },
+            ]));
             let mut images = vec![(1.0, screen(&mut r, &picked, &series))];
             for scale in [1.0f32, 2.0] {
                 images.push((scale, export(&mut r, &picked, &series, scale)));
@@ -1173,14 +1173,15 @@ fn category_bars_cross_a_value_axis_cut() {
                 ]
                 .into(),
             );
-            let cut = Some(AxisBreaks {
-                ranges: vec![AxisBreak::new(30.0, 85.0)],
-                style,
-                gap_px: 24.0,
-                mark: BreakMark::None,
-                frame_each_panel: false,
-                sizing: Default::default(),
-            });
+            let cut = Some(
+                AxisBreaks::new()
+                    .with_ranges(vec![AxisBreak::new(30.0, 85.0)])
+                    .with_style(style)
+                    .with_gap_px(24.0)
+                    .with_mark(BreakMark::None)
+                    .with_frame_each_panel(false)
+                    .with_sizing(Default::default()),
+            );
             let (x, y) = match direction {
                 CategoryBarDirection::Vertical => {
                     config.bottom_x.categories = categories;

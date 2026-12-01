@@ -182,6 +182,7 @@ impl PickedDataRef {
     feature = "serde",
     serde(default = "crate::defaults::data_selections_config")
 )]
+#[non_exhaustive]
 pub struct DataSelectionsConfig {
     pub visible: bool,
     pub refs: Vec<PickedDataRef>,
@@ -189,6 +190,51 @@ pub struct DataSelectionsConfig {
     pub outline_width_px: f32,
     pub point_radius_extra_px: f32,
     pub contour_width_extra_px: f32,
+}
+
+impl DataSelectionsConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DataSelectionsConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::data_selections_config()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::refs`], for chained construction.
+    pub fn with_refs(mut self, refs: Vec<PickedDataRef>) -> Self {
+        self.refs = refs;
+        self
+    }
+
+    /// Sets [`Self::highlight_color`], for chained construction.
+    pub fn with_highlight_color(mut self, highlight_color: Color) -> Self {
+        self.highlight_color = highlight_color;
+        self
+    }
+
+    /// Sets [`Self::outline_width_px`], for chained construction.
+    pub fn with_outline_width_px(mut self, outline_width_px: f32) -> Self {
+        self.outline_width_px = outline_width_px;
+        self
+    }
+
+    /// Sets [`Self::point_radius_extra_px`], for chained construction.
+    pub fn with_point_radius_extra_px(mut self, point_radius_extra_px: f32) -> Self {
+        self.point_radius_extra_px = point_radius_extra_px;
+        self
+    }
+
+    /// Sets [`Self::contour_width_extra_px`], for chained construction.
+    pub fn with_contour_width_extra_px(mut self, contour_width_extra_px: f32) -> Self {
+        self.contour_width_extra_px = contour_width_extra_px;
+        self
+    }
 }
 
 impl DataSelectionsConfig {

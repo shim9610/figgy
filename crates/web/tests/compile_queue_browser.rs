@@ -531,7 +531,7 @@ async fn a_ternary_region_waits_for_its_module() {
     }
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.set_ternary(Some(renderer::TernaryOptions {}));
+    config.set_ternary(Some(renderer::TernaryOptions::new()));
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
@@ -539,12 +539,13 @@ async fn a_ternary_region_waits_for_its_module() {
         "region",
         "ta",
         "tb",
-        DataRenderType::Ternary(TernarySeries::new("tc").with_region(Some(
-            renderer::TernaryRegionStyle {
-                color: renderer::Color::BLACK,
-                opacity: 0.5,
-            },
-        ))),
+        DataRenderType::Ternary(
+            TernarySeries::new("tc").with_region(Some(
+                renderer::TernaryRegionStyle::new()
+                    .with_color(renderer::Color::BLACK)
+                    .with_opacity(0.5),
+            )),
+        ),
     );
     chart
         .set_series_json(&serde_json::to_string(&vec![region]).unwrap())

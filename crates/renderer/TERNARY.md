@@ -2,7 +2,7 @@
 
 A ternary chart shows samples of three components that share a whole:
 alloy compositions, soil textures, phase diagrams, vote shares. Set
-`Config.ternary` to `Some(TernaryOptions {})` and draw `DataRenderType::Ternary`
+`Config.ternary` to `Some(TernaryOptions::new())` and draw `DataRenderType::Ternary`
 series. The data area then holds an equilateral triangle whose corners are
 the 100 % of each component. `ternary: None` (the default, omitted from
 JSON) draws the rectangular chart, so older documents are unchanged.
@@ -29,7 +29,7 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut config = default::default_config();
     config.chart_area = ChartArea(Rect { x: 0, y: 0, width: 800, height: 640 });
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     for axis in [&mut config.bottom_x, &mut config.left_y, &mut config.right_y] {
         axis.min = 0.0; // every axis spans the whole triangle
         axis.max = 100.0;

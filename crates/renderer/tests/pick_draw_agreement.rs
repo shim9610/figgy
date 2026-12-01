@@ -793,11 +793,9 @@ fn polar_clip_cuts_markers_for_picking_as_it_cuts_them_for_drawing() {
     );
     for (polar, what) in [
         (
-            PolarOptions {
-                sector: Some([0.0, 90.0]),
-                inner_radius_fraction: 0.3,
-                ..PolarOptions::default()
-            },
+            PolarOptions::new()
+                .with_sector(Some([0.0, 90.0]))
+                .with_inner_radius_fraction(0.3),
             "sector with a hole",
         ),
         (PolarOptions::default(), "full circle"),
@@ -1017,11 +1015,12 @@ fn sketch_markers_and_strokes_pick_where_the_wobble_draws_them() {
         vec![4.0, 4.9, 5.4, 6.1],
         vec![4.2, 5.6, 4.6, 5.9],
     );
-    let chart = styled_chart(DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 4.0,
-        wavelength_px: 12.0,
-        seed: 7,
-    }));
+    let chart = styled_chart(DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(4.0)
+            .with_wavelength_px(12.0)
+            .with_seed(7),
+    ));
     // The contour noise of `sketch_marker_distance` has a seam at the angle
     // ±π: a marker centred on a pixel row would put that row on the seam,
     // where the sign of a rounding error picks the side. These markers sit
@@ -1123,11 +1122,12 @@ fn random_composite_lines_pick_where_they_draw() {
         let style = if rng.chance(0.5) {
             DrawStyle::Precise
         } else {
-            DrawStyle::Sketch(SketchOptions {
-                amplitude_px: rng.range(0.0, 5.0) as f32,
-                wavelength_px: rng.range(6.0, 30.0) as f32,
-                seed: rng.next_u64() as u32,
-            })
+            DrawStyle::Sketch(
+                SketchOptions::new()
+                    .with_amplitude_px(rng.range(0.0, 5.0) as f32)
+                    .with_wavelength_px(rng.range(6.0, 30.0) as f32)
+                    .with_seed(rng.next_u64() as u32),
+            )
         };
         let preset = PRESETS[rng.index(PRESETS.len())];
         let width = rng.range(0.3, 5.0) as f32;
@@ -1318,11 +1318,12 @@ fn far_along_the_arc_dashes_and_wobble_pick_where_they_draw() {
         .collect();
     upload_xy(&mut renderer, xs, ys);
     let precise = bare_chart();
-    let sketch = styled_chart(DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 4.0,
-        wavelength_px: 12.0,
-        seed: 7,
-    }));
+    let sketch = styled_chart(DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(4.0)
+            .with_wavelength_px(12.0)
+            .with_seed(7),
+    ));
     for (what, chart) in [("precise", &precise), ("sketch", &sketch)] {
         for style in [LineStylePreset::Dash, LineStylePreset::DashDotDot] {
             for scale in [1.0, 2.0] {
@@ -1460,10 +1461,11 @@ fn constellation_stars_and_lines_pick_within_their_drawn_envelope() {
         assert!(painted > 50, "{painted}");
     }
     // Zero opacities draw nothing and pick nothing.
-    let hidden = styled_chart(DrawStyle::Constellation(ConstellationOptions {
-        star_opacity: 0.0,
-        line_opacity: 0.0,
-    }));
+    let hidden = styled_chart(DrawStyle::Constellation(
+        ConstellationOptions::new()
+            .with_star_opacity(0.0)
+            .with_line_opacity(0.0),
+    ));
     let (ax, ay) = data_to_px(&hidden, 4.0, 4.5, 1.0);
     let (bx, by) = data_to_px(&hidden, 5.0, 5.5, 1.0);
     assert_nothing_picks_at(
@@ -1781,18 +1783,18 @@ fn picked_ring_clears_the_drawn_marker_by_radius_extra() {
     const EXTRA: f32 = 4.0;
     const WIDTH_PX: f32 = 2.0;
     let ring = |chart: &mut Chart| {
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            visible: true,
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "marker".into(),
-                point_index: 0,
-            }],
-            highlight_color: BLUE,
-            outline_width_px: WIDTH_PX,
-            point_radius_extra_px: EXTRA,
-            ..Default::default()
-        });
+        chart.config_mut().picked_data = Some(
+            DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "marker".into(),
+                    point_index: 0,
+                }])
+                .with_highlight_color(BLUE)
+                .with_outline_width_px(WIDTH_PX)
+                .with_point_radius_extra_px(EXTRA),
+        );
     };
     // `geometry`: the marker's coverage edge is its painted edge (else its
     // farthest painted pixel counts); `slack`: the gap's upper bound past
@@ -1887,11 +1889,12 @@ fn picked_ring_clears_the_drawn_marker_by_radius_extra() {
         // unmapped ring rings that radius: a ring at the override's 12 px
         // would sit 8 px too far, past the wobble's 3 px amplitude.
         const SKETCH_AMPLITUDE_PX: f32 = 3.0;
-        let sketch = styled_chart(DrawStyle::Sketch(SketchOptions {
-            amplitude_px: SKETCH_AMPLITUDE_PX,
-            wavelength_px: 15.0,
-            seed: 3,
-        }));
+        let sketch = styled_chart(DrawStyle::Sketch(
+            SketchOptions::new()
+                .with_amplitude_px(SKETCH_AMPLITUDE_PX)
+                .with_wavelength_px(15.0)
+                .with_seed(3),
+        ));
         check(
             &mut renderer,
             &sketch,
@@ -1935,11 +1938,12 @@ fn picked_ring_clears_the_drawn_marker_by_radius_extra() {
         // and a star's envelope reach past their painted edge.
         for (style, geometry) in [
             (
-                DrawStyle::Sketch(SketchOptions {
-                    amplitude_px: 3.0,
-                    wavelength_px: 15.0,
-                    seed: 3,
-                }),
+                DrawStyle::Sketch(
+                    SketchOptions::new()
+                        .with_amplitude_px(3.0)
+                        .with_wavelength_px(15.0)
+                        .with_seed(3),
+                ),
                 true,
             ),
             (DrawStyle::Milkyway(MilkywayOptions::default()), false),
@@ -2290,13 +2294,13 @@ fn polar_heatmaps_and_contours_pick_where_they_paint() {
             .map(|(id, c)| (id.as_str(), c as &dyn renderer::ColumnSource)),
     );
     renderer.add_columns(&batch).expect("upload");
-    let mut chart = bare_polar_chart(renderer::PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        inner_radius_fraction: 0.1,
-        sector: Some([10.0, 330.0]),
-        ..renderer::PolarOptions::default()
-    });
+    let mut chart = bare_polar_chart(
+        renderer::PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_inner_radius_fraction(0.1)
+            .with_sector(Some([10.0, 330.0])),
+    );
     let mut bar = renderer::default::default_colorbar_options();
     bar.colormap = renderer::ColorMap::Custom {
         stops: vec![
@@ -2588,25 +2592,26 @@ fn contour_label_gaps_pick_and_highlight_nothing() {
 
         // The selected level's highlight skips the same gaps.
         let mut selected = Chart::new(chart.config().clone());
-        selected.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-            visible: true,
-            refs: vec![renderer::PickedDataRef::ContourLevel {
-                source_id: None,
-                series_id: "iso".into(),
-                level_index: 1,
-                x_index: 0,
-                y_index: 0,
-            }],
-            highlight_color: Color {
-                r: 0.0,
-                g: 1.0,
-                b: 0.0,
-                a: 1.0,
-            },
-            outline_width_px: 2.0,
-            point_radius_extra_px: 3.0,
-            contour_width_extra_px: 2.0,
-        });
+        selected.config_mut().picked_data = Some(
+            renderer::DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(vec![renderer::PickedDataRef::ContourLevel {
+                    source_id: None,
+                    series_id: "iso".into(),
+                    level_index: 1,
+                    x_index: 0,
+                    y_index: 0,
+                }])
+                .with_highlight_color(Color {
+                    r: 0.0,
+                    g: 1.0,
+                    b: 0.0,
+                    a: 1.0,
+                })
+                .with_outline_width_px(2.0)
+                .with_point_radius_extra_px(3.0)
+                .with_contour_width_extra_px(2.0),
+        );
         let highlighted = renderer
             .export_rgba(
                 renderer::ExportSource::chart(&selected, &labelled),
@@ -3264,10 +3269,8 @@ fn inverted_and_broken_probability_axes_place_points_as_their_chrome() {
         if case == "inverted" {
             chart.config_mut().left_y.inverted = true;
         } else {
-            chart.config_mut().left_y.breaks = Some(AxisBreaks {
-                ranges: vec![AxisBreak::new(0.3, 0.6)],
-                ..Default::default()
-            });
+            chart.config_mut().left_y.breaks =
+                Some(AxisBreaks::new().with_ranges(vec![AxisBreak::new(0.3, 0.6)]));
         }
         let series = [scatter("points", ScatterShape::SquareFilled, 4.0, RED)];
         let image = renderer
@@ -3658,11 +3661,12 @@ fn error_bars_pick_where_their_stems_and_caps_are_drawn() {
     let mut log = bare_chart();
     log.config_mut().left_y.scale = AxisScale::Logarithmic;
     log.set_y_range(1.0, 10.0);
-    let sketch = styled_chart(DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 3.0,
-        wavelength_px: 12.0,
-        seed: 11,
-    }));
+    let sketch = styled_chart(DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(3.0)
+            .with_wavelength_px(12.0)
+            .with_seed(11),
+    ));
     for scale in [1.0, 2.0] {
         for (chart, style, what) in [
             (&precise, &plain, "precise"),
@@ -3769,11 +3773,12 @@ fn stems_pick_where_they_paint() {
     let mut log = bare_chart();
     log.config_mut().left_y.scale = AxisScale::Logarithmic;
     log.set_y_range(1.0, 10.0);
-    let sketch = styled_chart(DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 3.0,
-        wavelength_px: 12.0,
-        seed: 11,
-    }));
+    let sketch = styled_chart(DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(3.0)
+            .with_wavelength_px(12.0)
+            .with_seed(11),
+    ));
     for scale in [1.0, 2.0] {
         for (chart, what) in [(&precise, "precise"), (&log, "log y"), (&sketch, "sketch")] {
             for (direction, baseline, dash, kind) in [
@@ -4854,19 +4859,15 @@ fn radar_polygons_pick_their_outline_closing_segment_markers_and_fill() {
         .with_marker(Some(RadarMarker::Circle));
     for (polar, what) in [
         (
-            PolarOptions {
-                zero_angle_degrees: 90.0,
-                clockwise: true,
-                ..PolarOptions::default()
-            },
+            PolarOptions::new()
+                .with_zero_angle_degrees(90.0)
+                .with_clockwise(true),
             "full circle",
         ),
         (
-            PolarOptions {
-                sector: Some([0.0, 270.0]),
-                inner_radius_fraction: 0.2,
-                ..PolarOptions::default()
-            },
+            PolarOptions::new()
+                .with_sector(Some([0.0, 270.0]))
+                .with_inner_radius_fraction(0.2),
             "sector with a hole",
         ),
     ] {

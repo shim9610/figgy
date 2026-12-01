@@ -221,10 +221,9 @@ fn candlestick(r: &mut Renderer, out: &Path) -> Result {
     let trend = SeriesConfig::line("sma", "cd-t", "cd-sma").label("20-day moving average");
     let config = chart.config_mut();
     config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
-    config.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
-        label: TimestampLabelMode::Pattern("%m/%d".into()),
-        ..TimestampLabelFormat::default()
-    });
+    config.bottom_x.label_style.format = LabelFormat::Timestamp(
+        TimestampLabelFormat::new().with_label(TimestampLabelMode::Pattern("%m/%d".into())),
+    );
     let mut specs = [candles, trend];
     chart.set_x_range(T0 - DAY, T0 + n as f64 * DAY);
     chart.set_y_range(95., 125.);
@@ -314,10 +313,9 @@ fn gantt(r: &mut Renderer, out: &Path) -> Result {
             .with_direction(CategoryBarDirection::Horizontal)
             .with_group_width(0.62),
     ));
-    config.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
-        label: TimestampLabelMode::Pattern("%m/%d".into()),
-        ..TimestampLabelFormat::default()
-    });
+    config.bottom_x.label_style.format = LabelFormat::Timestamp(
+        TimestampLabelFormat::new().with_label(TimestampLabelMode::Pattern("%m/%d".into())),
+    );
     chart.set_x_range(T0 - 2.0 * DAY, T0 + 66.0 * DAY);
     // Finish-to-start dependencies between the tasks above (rows of the
     // task columns), routed between the bars on every draw (#357). Listed

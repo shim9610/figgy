@@ -419,10 +419,7 @@ fn sketch_seed_separates() {
     let Some(mut r) = try_renderer() else { return };
     let (mut chart, series) = build_combined(&mut r);
 
-    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions {
-        seed: 0,
-        ..SketchOptions::default()
-    });
+    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions::new().with_seed(0));
     let s0 = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -430,10 +427,7 @@ fn sketch_seed_separates() {
         )
         .block_on()
         .unwrap();
-    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions {
-        seed: 1,
-        ..SketchOptions::default()
-    });
+    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions::new().with_seed(1));
     let s1 = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -509,10 +503,7 @@ fn sketch_amplitude_is_bounded() {
     let (pmin, pmax) = red_rows(&img_p).expect("precise horizontal line drew no ink");
 
     const AMP: f32 = 3.0;
-    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions {
-        amplitude_px: AMP,
-        ..SketchOptions::default()
-    });
+    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions::new().with_amplitude_px(AMP));
     let img_s = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),

@@ -535,15 +535,15 @@ fn the_pick_answers_the_painted_cell() {
     );
     // The picked cell steps over the lattice as any matrix cell.
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "hex".into(),
-            x_index: 2,
-            y_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "hex".into(),
+                x_index: 2,
+                y_index: 1,
+            }]),
+        );
     let series = vec![hexbin(&ids, MatrixOrientation::ColumnsAreX)];
     let len = |id: &str| match id {
         "hx" => Some(COLS),
@@ -585,19 +585,20 @@ fn the_selected_hexagon_outlines_its_six_edges() {
     let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
     let mut chart = chart();
     let width_px = 3.0f32;
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "hex".into(),
-            x_index: 2,
-            y_index: 1,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: width_px,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "hex".into(),
+                x_index: 2,
+                y_index: 1,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(width_px)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let series = [hexbin(&ids, MatrixOrientation::ColumnsAreX)];
     let img = r
         .export_rgba(

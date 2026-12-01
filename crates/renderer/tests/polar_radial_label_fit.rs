@@ -122,11 +122,11 @@ fn wind_rose_config(categories: usize) -> Config {
     config.bottom_x.title_option.visible = false;
     config.left_y.title_option.visible = false;
     config.left_y.label_style.format = LabelFormat::Percent;
-    config.set_polar(Some(PolarOptions {
-        clockwise: true,
-        zero_angle_degrees: 90.0,
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_clockwise(true)
+            .with_zero_angle_degrees(90.0),
+    ));
     config.set_bar_groups(Some(
         BarGroups::new()
             .with_mode(CategoryBarMode::Stacked)

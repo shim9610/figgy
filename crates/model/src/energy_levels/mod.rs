@@ -38,9 +38,9 @@ use crate::data_config::{MAX_CATEGORY_BAR_LABEL_CHARS, MAX_VALUE_LABEL_OFFSET, S
 use crate::layout::{NudgeReject, NudgeResult};
 use crate::text::RichText;
 
-mod placement;
+pub(crate) mod placement;
 
-pub use placement::*;
+pub use placement::{LevelHit, LevelLayout};
 
 /// The most characters of one text field of a level, limit or transition
 /// (configuration, term, J, reference, intensity, …): a text-length limit,
@@ -1956,6 +1956,7 @@ impl crate::config::Config {
 /// draws them and the inset's plot lies clear of the window, the two
 /// connectors from the window's facing corners to the inset's plot.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct InsetMarkerParts {
     pub window: crate::layout::RectF,
     pub links: Option<[[[f32; 2]; 2]; 2]>,
@@ -2874,6 +2875,7 @@ mod wavelength_label_tests {
     use crate::layout::{BreakMap, RectF};
     use crate::sink::{DrawnPart, Parts};
     use crate::text::{MeasureText, TextExtents};
+    use placement::LevelPlacement;
 
     /// Eight pixels a character, 10 up and 3 down.
     struct Fixed;

@@ -387,10 +387,11 @@ fn stream_arc_exact_constellation_dash_and_dot() {
                 514,
                 Some(257),
                 io,
-                DrawStyle::Constellation(crate::config::ConstellationOptions {
-                    star_opacity: 0.71,
-                    line_opacity: 0.37,
-                }),
+                DrawStyle::Constellation(
+                    crate::config::ConstellationOptions::new()
+                        .with_star_opacity(0.71)
+                        .with_line_opacity(0.37),
+                ),
                 line_style,
                 hilo,
                 samples,

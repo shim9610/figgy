@@ -254,19 +254,20 @@ fn selected_matrix_cell_outlines_the_canonical_xy_cell() {
     edges_fixture(&mut renderer);
     let bar = colorbar(0.0, 5.0, AxisScale::Linear);
     let mut chart = ranged_chart(bar);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "field".into(),
-            x_index: 1,
-            y_index: 0,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: 4.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "field".into(),
+                x_index: 1,
+                y_index: 0,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(4.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let series = vec![heatmap(
         &["z0", "z1", "z2"],
         MatrixOrientation::ColumnsAreX,
@@ -313,20 +314,21 @@ fn selected_contour_level_is_redrawn_from_the_same_field_snapshot() {
     edges_fixture(&mut renderer);
     let bar = colorbar(0.0, 5.0, AxisScale::Linear);
     let mut chart = ranged_chart(bar);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::ContourLevel {
-            source_id: None,
-            series_id: "field".into(),
-            level_index: 0,
-            x_index: 1,
-            y_index: 0,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: 0.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 5.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::ContourLevel {
+                source_id: None,
+                series_id: "field".into(),
+                level_index: 0,
+                x_index: 1,
+                y_index: 0,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(0.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(5.0),
+    );
     let series = vec![heatmap(
         &["z0", "z1", "z2"],
         MatrixOrientation::ColumnsAreX,

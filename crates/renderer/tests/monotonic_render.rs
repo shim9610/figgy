@@ -890,10 +890,10 @@ fn only_the_monotonic_calls_move_the_mapping() {
             c.bottom_x.min = 1.0;
         }),
         ("breaks", |c| {
-            c.bottom_x.breaks = Some(renderer::config::AxisBreaks {
-                ranges: vec![renderer::config::AxisBreak::new(40_000.0, 50_000.0)],
-                ..Default::default()
-            })
+            c.bottom_x.breaks = Some(
+                renderer::config::AxisBreaks::new()
+                    .with_ranges(vec![renderer::config::AxisBreak::new(40_000.0, 50_000.0)]),
+            )
         }),
         ("plot edge", |c| c.right_y.out_margin += 30.0),
     ];
@@ -1361,15 +1361,15 @@ fn every_other_setting_draws_without_the_source() {
                 }));
         }),
         ("selection", |c, _| {
-            c.picked_data = Some(renderer::DataSelectionsConfig {
-                visible: true,
-                refs: vec![renderer::PickedDataRef::Point {
-                    series_id: "m".into(),
-                    source_id: None,
-                    point_index: 0,
-                }],
-                ..renderer::DataSelectionsConfig::empty()
-            });
+            c.picked_data = Some(
+                renderer::DataSelectionsConfig::empty()
+                    .with_visible(true)
+                    .with_refs(vec![renderer::PickedDataRef::Point {
+                        series_id: "m".into(),
+                        source_id: None,
+                        point_index: 0,
+                    }]),
+            );
         }),
         ("title drag", |c, m| {
             let moved = renderer::select::ChartTitleElement.drag_by(c, m, 12.0, 4.0);
@@ -1931,14 +1931,14 @@ fn a_pick_reports_the_logical_index_of_a_kept_point() {
 
 fn select(r: &mut Renderer, id: MonotonicChartId, index: Option<usize>) {
     let mut config = r.monotonic_chart_ref(id).expect("config").config().clone();
-    config.picked_data = index.map(|point_index| renderer::DataSelectionsConfig {
-        visible: true,
-        refs: vec![renderer::PickedDataRef::Point {
-            series_id: "m".into(),
-            source_id: None,
-            point_index,
-        }],
-        ..renderer::DataSelectionsConfig::empty()
+    config.picked_data = index.map(|point_index| {
+        renderer::DataSelectionsConfig::empty()
+            .with_visible(true)
+            .with_refs(vec![renderer::PickedDataRef::Point {
+                series_id: "m".into(),
+                source_id: None,
+                point_index,
+            }])
     });
     edit(r, id, config).expect("select");
 }

@@ -614,16 +614,16 @@ fn violins_and_points_pick_and_highlight_what_they_paint() {
     };
     assert!((200..300).contains(&index), "a point of c: {index}");
     // The point's highlight rings it.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "v".into(),
-            point_index: index,
-        }],
-        highlight_color: Color::from_rgb8(255, 0, 255),
-        outline_width_px: 2.0,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "v".into(),
+                point_index: index,
+            }])
+            .with_highlight_color(Color::from_rgb8(255, 0, 255))
+            .with_outline_width_px(2.0),
+    );
     let ringed = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -639,17 +639,17 @@ fn violins_and_points_pick_and_highlight_what_they_paint() {
     }
     assert!(magenta > 4, "the picked point's ring: {magenta} px");
     // The violin's highlight rings its body.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "v".into(),
-            bin_index: 1,
-            half: None,
-        }],
-        highlight_color: Color::from_rgb8(255, 0, 255),
-        outline_width_px: 2.0,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "v".into(),
+                bin_index: 1,
+                half: None,
+            }])
+            .with_highlight_color(Color::from_rgb8(255, 0, 255))
+            .with_outline_width_px(2.0),
+    );
     let ringed = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -1295,16 +1295,16 @@ fn a_split_violin_picks_and_highlights_each_half() {
             ),
             "{direction:?}: the box: {hit:?}"
         );
-        let select = |half| DataSelectionsConfig {
-            refs: vec![PickedDataRef::HistogramBin {
-                source_id: None,
-                series_id: "v".into(),
-                bin_index: 2,
-                half,
-            }],
-            highlight_color: Color::from_rgb8(255, 0, 255),
-            outline_width_px: 2.0,
-            ..Default::default()
+        let select = |half| {
+            DataSelectionsConfig::new()
+                .with_refs(vec![PickedDataRef::HistogramBin {
+                    source_id: None,
+                    series_id: "v".into(),
+                    bin_index: 2,
+                    half,
+                }])
+                .with_highlight_color(Color::from_rgb8(255, 0, 255))
+                .with_outline_width_px(2.0)
         };
         // Selecting the low half rings it alone, not the high half nor the
         // box.

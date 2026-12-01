@@ -19,6 +19,11 @@ pub mod monotonic {
     pub use crate::monotonic::mapping::MonotonicMapping;
     pub use crate::monotonic::reduce::{CELL_POINTS, EnvelopeCell};
 }
+/// The argument bundle an energy-level series is placed with each draw
+/// ([`energy_levels::LevelPlacement`]): built by the renderer, not a host API.
+pub mod energy_levels {
+    pub use crate::energy_levels::placement::LevelPlacement;
+}
 pub mod sink;
 pub mod validate;
 

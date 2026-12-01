@@ -346,11 +346,11 @@ impl FrameKey {
             background,
             inner_label_fallback,
         } = chart;
-        let model::DecorationLayout {
+        let model::internal::fields::DecorationLayoutFields {
             data_area,
             offsets,
             selected,
-        } = decorations;
+        } = model::internal::fields::decoration_layout(decorations);
         Self {
             data_area: *data_area,
             offsets: offsets.clone(),
@@ -394,11 +394,11 @@ impl FrameKey {
             background,
             inner_label_fallback,
         } = chart;
-        let model::DecorationLayout {
+        let model::internal::fields::DecorationLayoutFields {
             data_area,
             offsets,
             selected,
-        } = decorations;
+        } = model::internal::fields::decoration_layout(decorations);
         self.data_area == *data_area
             && self.offsets == *offsets
             && self.selected.as_ref() == frame_selection(selected)

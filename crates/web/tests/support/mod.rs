@@ -154,15 +154,15 @@ pub async fn details(chart: &FiggyChart) -> serde_json::Value {
 
 pub fn select(chart: &mut FiggyChart, series_id: &str, bin_index: usize) {
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: series_id.into(),
-            bin_index,
-            half: None,
-        }],
-        ..Default::default()
-    });
+    config.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: series_id.into(),
+                bin_index,
+                half: None,
+            }]),
+        );
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();

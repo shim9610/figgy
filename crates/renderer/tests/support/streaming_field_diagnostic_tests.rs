@@ -333,19 +333,20 @@ fn heatmap_browser_fixture_backend_diagnostic() {
         bar.nan_color = Color::new(0.9, 0.1, 0.4, 0.45);
         config.colorbar = Some(bar);
         if selected {
-            config.picked_data = Some(crate::config::DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::MatrixCell {
-                    source_id: Some("matrix".into()),
-                    series_id: "heat".into(),
-                    x_index: 1,
-                    y_index: 1,
-                }],
-                highlight_color: Color::new(0.9, 0.1, 0.6, 0.65),
-                outline_width_px: 3.0,
-                point_radius_extra_px: 3.0,
-                contour_width_extra_px: 2.0,
-            });
+            config.picked_data = Some(
+                crate::config::DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::MatrixCell {
+                        source_id: Some("matrix".into()),
+                        series_id: "heat".into(),
+                        x_index: 1,
+                        y_index: 1,
+                    }])
+                    .with_highlight_color(Color::new(0.9, 0.1, 0.6, 0.65))
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(3.0)
+                    .with_contour_width_extra_px(2.0),
+            );
         }
         let columns = vec![
             ("x", column(vec![1e12 + 0.5, 1e12 + 1.5, 1e12 + 3.0])),

@@ -272,13 +272,13 @@ fn drum(r: &mut Renderer, out: &Path) -> Result {
     // The zero level runs along the nodal lines and the rim, where the
     // displacement is zero to rounding; leave it out.
     levels.retain(|level| level.abs() > 1e-9);
-    chart.config_mut().set_view_3d(Some(View3d {
-        azimuth_degrees: -55.,
-        elevation_degrees: 32.,
-        distance: 2.4,
-        box_aspect: Some([1., 1., 0.6]),
-        ..View3d::default()
-    }));
+    chart.config_mut().set_view_3d(Some(
+        View3d::new()
+            .with_azimuth_degrees(-55.)
+            .with_elevation_degrees(32.)
+            .with_distance(2.4)
+            .with_box_aspect(Some([1., 1., 0.6])),
+    ));
     // The theme draws the mesh as a wireframed surface and colours each
     // floor contour from the ramp at its level.
     let mut specs = [mesh_series("drum", levels).z("drum-value")];

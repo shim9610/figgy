@@ -728,10 +728,8 @@ fn every_picked_part_is_drawn_in_the_picked_style() {
         let plain = export(&mut r, &chart, &list, scale);
         for (name, reference, place) in cases {
             assert!(!gold_in(&plain, place), "{scale}x {name}: unpicked");
-            chart.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-                refs: vec![reference],
-                ..Default::default()
-            });
+            chart.config_mut().picked_data =
+                Some(renderer::DataSelectionsConfig::new().with_refs(vec![reference]));
             let picked = export(&mut r, &chart, &list, scale);
             assert!(gold_in(&picked, place), "{scale}x {name}: picked");
             chart.config_mut().picked_data = None;
@@ -946,14 +944,15 @@ fn a_pick_inside_a_break_gap_answers_nothing() {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.55, 0.62)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 40.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.55, 0.62)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(40.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     // A vertical photon from (0.5, 0.2) to (0.5, 0.9) crosses the cut.
     let diagram = FeynmanSeries::new()
         .with_vertices(vec![
@@ -1321,14 +1320,15 @@ fn the_vector_parts_are_clipped_to_each_break_piece() {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().bottom_x.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.45, 0.55)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 24.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().bottom_x.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.45, 0.55)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(24.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let mut diagram = bent_scalar();
     diagram.propagators[0].bend = None;
     diagram.propagators[0].particle = ParticleLine::Photon;
@@ -1639,10 +1639,8 @@ fn labels_draw_pick_drag_and_export_at_the_label_scale() {
         );
         // The picked highlight boxes the scaled block.
         let mut picked = Chart::new(chart.config().clone());
-        picked.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-            refs: vec![label.clone()],
-            ..Default::default()
-        });
+        picked.config_mut().picked_data =
+            Some(renderer::DataSelectionsConfig::new().with_refs(vec![label.clone()]));
         assert!(gold_in(
             &export(&mut r, &picked, &large_list, scale),
             edge(scale)

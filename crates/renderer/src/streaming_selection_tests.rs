@@ -159,20 +159,22 @@ fn fixture_with_display(
 }
 
 fn select(config: &mut Config, indices: &[usize]) {
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: indices
-            .iter()
-            .map(|index| PickedDataRef::Point {
-                source_id: Some("source".into()),
-                series_id: "point".into(),
-                point_index: *index,
-            })
-            .collect(),
-        highlight_color: Color::new(0.0, 1.0, 0.0, 0.5),
-        outline_width_px: 2.0,
-        point_radius_extra_px: 7.0,
-        ..Default::default()
-    });
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(
+                indices
+                    .iter()
+                    .map(|index| PickedDataRef::Point {
+                        source_id: Some("source".into()),
+                        series_id: "point".into(),
+                        point_index: *index,
+                    })
+                    .collect(),
+            )
+            .with_highlight_color(Color::new(0.0, 1.0, 0.0, 0.5))
+            .with_outline_width_px(2.0)
+            .with_point_radius_extra_px(7.0),
+    );
 }
 
 fn supply(

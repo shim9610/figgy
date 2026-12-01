@@ -94,6 +94,7 @@ pub struct DecorationOffset {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::decoration_layout")
 )]
+#[non_exhaustive]
 pub struct DecorationLayout {
     /// Explicit plot region in logical pixels. None uses the measured automatic
     /// region; a chosen region must fit inside it to retain space for labels.
@@ -101,6 +102,33 @@ pub struct DecorationLayout {
     pub offsets: Vec<DecorationOffset>,
     /// Decoration selection is separate from data selection and hover.
     pub selected: Option<DecorationId>,
+}
+
+impl DecorationLayout {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DecorationLayout::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::decoration_layout()
+    }
+
+    /// Sets [`Self::data_area`], for chained construction.
+    pub fn with_data_area(mut self, data_area: Option<RectF>) -> Self {
+        self.data_area = data_area;
+        self
+    }
+
+    /// Sets [`Self::offsets`], for chained construction.
+    pub fn with_offsets(mut self, offsets: Vec<DecorationOffset>) -> Self {
+        self.offsets = offsets;
+        self
+    }
+
+    /// Sets [`Self::selected`], for chained construction.
+    pub fn with_selected(mut self, selected: Option<DecorationId>) -> Self {
+        self.selected = selected;
+        self
+    }
 }
 
 impl DecorationLayout {

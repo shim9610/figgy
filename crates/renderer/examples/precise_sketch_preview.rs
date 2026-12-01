@@ -43,11 +43,12 @@ fn main() -> Result {
             ),
             (
                 "sketch",
-                DrawStyle::Sketch(SketchOptions {
-                    amplitude_px: 2.2,
-                    wavelength_px: 55.,
-                    seed: 1,
-                }),
+                DrawStyle::Sketch(
+                    SketchOptions::new()
+                        .with_amplitude_px(2.2)
+                        .with_wavelength_px(55.)
+                        .with_seed(1),
+                ),
                 vec![
                     Color::from_rgb8(218, 157, 200),
                     Color::from_rgb8(147, 193, 207),

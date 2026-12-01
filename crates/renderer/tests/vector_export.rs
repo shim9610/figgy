@@ -312,11 +312,12 @@ fn the_sketch_and_milkyway_styles_read_back() {
     let mut r = renderer(&gpu);
     let scene = scenes::build(&mut r, SceneKind::Lines, BIG_DATA_POINTS).unwrap();
     let mut sketch = scene.config.clone();
-    sketch.draw_style = DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 1.5,
-        wavelength_px: 60.0,
-        seed: 7,
-    });
+    sketch.draw_style = DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(1.5)
+            .with_wavelength_px(60.0)
+            .with_seed(7),
+    );
     for scale in SCALES {
         let chart = Chart::new(sketch.clone());
         check_document(

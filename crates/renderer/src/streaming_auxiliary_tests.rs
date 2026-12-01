@@ -1174,14 +1174,14 @@ fn an_auto_stream_walks_its_own_snapshot_through_series_edits() {
             assert!(edited.iter().any(|s| s.series_id == point.series_id));
         }
         let mut selected = renderer.chart_config(id).unwrap().clone();
-        selected.picked_data = Some(crate::DataSelectionsConfig {
-            refs: vec![crate::PickedDataRef::Point {
-                source_id: None,
-                series_id: edited.last().unwrap().series_id.clone(),
-                point_index: 3,
-            }],
-            ..Default::default()
-        });
+        selected.picked_data =
+            Some(
+                crate::DataSelectionsConfig::new().with_refs(vec![crate::PickedDataRef::Point {
+                    source_id: None,
+                    series_id: edited.last().unwrap().series_id.clone(),
+                    point_index: 3,
+                }]),
+            );
         renderer.set_chart_config(id, selected).unwrap();
         for _ in 0..100 {
             match renderer.request_stream_selection_ranges(id).unwrap() {

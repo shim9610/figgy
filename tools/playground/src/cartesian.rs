@@ -888,15 +888,16 @@ impl CartesianHost {
 
     fn apply_picks(&mut self, r: &mut Renderer) {
         let mut config = self.config(r);
-        config.picked_data = (!self.picks.is_empty()).then(|| DataSelectionsConfig {
-            visible: true,
-            refs: self.picks.iter().map(PickedData::to_ref).collect(),
-            // The default (3 px ring, gold) nearly vanishes on a 2 px line;
-            // a test bench wants the hit obvious.
-            highlight_color: Color::from_rgb8(230, 20, 120),
-            outline_width_px: 3.0,
-            point_radius_extra_px: 8.0,
-            contour_width_extra_px: 4.0,
+        config.picked_data = (!self.picks.is_empty()).then(|| {
+            DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(self.picks.iter().map(PickedData::to_ref).collect())
+                // The default (3 px ring, gold) nearly vanishes on a 2 px line;
+                // a test bench wants the hit obvious.
+                .with_highlight_color(Color::from_rgb8(230, 20, 120))
+                .with_outline_width_px(3.0)
+                .with_point_radius_extra_px(8.0)
+                .with_contour_width_extra_px(4.0)
         });
         self.commit(r, config);
     }

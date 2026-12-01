@@ -413,14 +413,15 @@ async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
     ]);
     config["left_y"]["min"] = serde_json::json!(-0.5);
     config["left_y"]["max"] = serde_json::json!(25.0);
-    config["left_y"]["breaks"] = serde_json::to_value(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.25, 19.6)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 12.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    })
+    config["left_y"]["breaks"] = serde_json::to_value(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.25, 19.6)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(12.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    )
     .unwrap();
     chart.set_config_json(&config.to_string()).unwrap();
     chart

@@ -59,7 +59,7 @@ fn bare_config() -> Config {
         axis.tick = TickVisibility::None;
         axis.title_option.visible = false;
     }
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     config
 }
 
@@ -478,17 +478,17 @@ fn the_picked_point_ring_is_on_its_marker() {
     let rows = [[70.0, 10.0, 20.0], [10.0, 70.0, 20.0], [20.0, 20.0, 60.0]];
     upload(&mut r, &rows);
     let mut config = bare_config();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "points".into(),
-            point_index: 1,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 3.0,
-        ..DataSelectionsConfig::default()
-    });
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "points".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0),
+    );
     let series = [ternary("points", Some(marker_style(10.0)), None)];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -943,7 +943,9 @@ fn a_replaced_c_column_redraws() {
 // ───── region fills (#49, #55) ─────
 
 fn region(color: Color, opacity: f32) -> renderer::TernaryRegionStyle {
-    renderer::TernaryRegionStyle { color, opacity }
+    renderer::TernaryRegionStyle::new()
+        .with_color(color)
+        .with_opacity(opacity)
 }
 
 /// A region series over `rows` (polygons separated by NaN rows) with no
@@ -1556,17 +1558,17 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
         None,
         Some(flat_colorbar(renderer::Color::from_rgb8(0, 0, 255))),
     );
-    parent.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "p".into(),
-            point_index: 1,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 3.0,
-        ..DataSelectionsConfig::default()
-    });
+    parent.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "p".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0),
+    );
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r

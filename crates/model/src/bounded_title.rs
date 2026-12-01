@@ -8,9 +8,32 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct BoundedTitleOptions {
     pub visible: bool,
     pub text: RichText,
+}
+
+impl BoundedTitleOptions {
+    /// A visible title of `text`.
+    pub fn new(text: RichText) -> Self {
+        Self {
+            text,
+            visible: true,
+        }
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: RichText) -> Self {
+        self.text = text;
+        self
+    }
 }
 
 /// The text sizes of a categorical, box plot or radar document by role, in
@@ -24,11 +47,49 @@ pub struct BoundedTitleOptions {
 /// so a document built in Rust draws its text as a Cartesian chart does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DocumentTextSizes {
     pub title: f32,
     pub axis_title: f32,
     pub tick_label: f32,
     pub legend: f32,
+}
+
+impl DocumentTextSizes {
+    /// The text sizes `title`, `axis_title`, `tick_label` and `legend`, in
+    /// points.
+    pub fn new(title: f32, axis_title: f32, tick_label: f32, legend: f32) -> Self {
+        Self {
+            title,
+            axis_title,
+            tick_label,
+            legend,
+        }
+    }
+
+    /// Sets [`Self::title`], for chained construction.
+    pub fn with_title(mut self, title: f32) -> Self {
+        self.title = title;
+        self
+    }
+
+    /// Sets [`Self::axis_title`], for chained construction.
+    pub fn with_axis_title(mut self, axis_title: f32) -> Self {
+        self.axis_title = axis_title;
+        self
+    }
+
+    /// Sets [`Self::tick_label`], for chained construction.
+    pub fn with_tick_label(mut self, tick_label: f32) -> Self {
+        self.tick_label = tick_label;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: f32) -> Self {
+        self.legend = legend;
+        self
+    }
 }
 
 impl DocumentTextSizes {

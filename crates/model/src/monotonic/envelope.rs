@@ -48,6 +48,7 @@ impl MonotonicAppend {
 
 /// The result of a call.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MonotonicUpdate {
     /// The samples the group holds after the call (its logical length).
     pub len: usize,

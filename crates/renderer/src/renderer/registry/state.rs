@@ -132,7 +132,7 @@ pub(in crate::renderer) fn break_geometry_equal(left: &AxisOptions, right: &Axis
         &crate::config::PieceSizing,
     )> {
         axis.breaks.as_ref().map(|breaks| {
-            let crate::config::AxisBreaks {
+            let model::internal::fields::AxisBreaksFields {
                 ranges,
                 style,
                 gap_px,
@@ -140,7 +140,7 @@ pub(in crate::renderer) fn break_geometry_equal(left: &AxisOptions, right: &Axis
                 mark: _,
                 frame_each_panel: _,
                 sizing,
-            } = breaks;
+            } = model::internal::fields::axis_breaks(breaks);
             (ranges.as_slice(), *style, *gap_px, sizing)
         })
     }

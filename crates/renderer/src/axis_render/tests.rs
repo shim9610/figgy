@@ -569,10 +569,9 @@ fn calendar_ticks_walk_no_spacing_and_raise_no_warning() {
     assert!(tick_warnings(&cfg).is_empty(), "{:?}", tick_warnings(&cfg));
 
     // The numeric policy walks both settings, so both are reported.
-    cfg.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
-        tick_policy: TimestampTickPolicy::NumericSpacing,
-        ..TimestampLabelFormat::default()
-    });
+    cfg.bottom_x.label_style.format = LabelFormat::Timestamp(
+        TimestampLabelFormat::new().with_tick_policy(TimestampTickPolicy::NumericSpacing),
+    );
     let warned: Vec<_> = tick_warnings(&cfg)
         .iter()
         .filter_map(RenderWarning::axis)
@@ -1017,14 +1016,12 @@ fn logarithmic_labels_respect_precision_without_losing_tiny_values() {
 fn plain_labels_ignore_scale_spacing_and_digits() {
     for plain in [
         crate::format::PlainNumberFormat::AUTO,
-        crate::format::PlainNumberFormat {
-            decimals: Some(2),
-            trim_zeros: false,
-        },
-        crate::format::PlainNumberFormat {
-            decimals: Some(2),
-            trim_zeros: true,
-        },
+        crate::format::PlainNumberFormat::new()
+            .with_decimals(Some(2))
+            .with_trim_zeros(false),
+        crate::format::PlainNumberFormat::new()
+            .with_decimals(Some(2))
+            .with_trim_zeros(true),
     ] {
         let format = LabelFormat::Plain(plain);
         for value in [0.0, 2.5, 1000.0, 1.5e7, 3e-4, -12.25] {
@@ -1246,10 +1243,7 @@ fn sketch_test_config(seed: u32) -> Config {
     cfg.legend.content = RichText::plain("series A", Color::BLACK, 14.0, "");
     cfg.grid.show_minor_x = true;
     cfg.grid.show_minor_y = true;
-    cfg.draw_style = DrawStyle::Sketch(SketchOptions {
-        seed,
-        ..SketchOptions::default()
-    });
+    cfg.draw_style = DrawStyle::Sketch(SketchOptions::new().with_seed(seed));
     cfg
 }
 

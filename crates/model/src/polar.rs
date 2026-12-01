@@ -128,6 +128,7 @@ impl AngleMap {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::polar_options"))]
+#[non_exhaustive]
 pub struct PolarOptions {
     /// Where the angle value 0 points, in screen degrees: 0 right, 90 up.
     pub zero_angle_degrees: f64,
@@ -186,6 +187,78 @@ pub struct PolarOptions {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub radius_labels_skipped: Option<u32>,
+}
+
+impl PolarOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `PolarOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::polar_options()
+    }
+
+    /// Sets [`Self::zero_angle_degrees`], for chained construction.
+    pub fn with_zero_angle_degrees(mut self, zero_angle_degrees: f64) -> Self {
+        self.zero_angle_degrees = zero_angle_degrees;
+        self
+    }
+
+    /// Sets [`Self::clockwise`], for chained construction.
+    pub fn with_clockwise(mut self, clockwise: bool) -> Self {
+        self.clockwise = clockwise;
+        self
+    }
+
+    /// Sets [`Self::angle_unit`], for chained construction.
+    pub fn with_angle_unit(mut self, angle_unit: AngleUnit) -> Self {
+        self.angle_unit = angle_unit;
+        self
+    }
+
+    /// Sets [`Self::sector`], for chained construction.
+    pub fn with_sector(mut self, sector: Option<[f64; 2]>) -> Self {
+        self.sector = sector;
+        self
+    }
+
+    /// Sets [`Self::inner_radius_fraction`], for chained construction.
+    pub fn with_inner_radius_fraction(mut self, inner_radius_fraction: f32) -> Self {
+        self.inner_radius_fraction = inner_radius_fraction;
+        self
+    }
+
+    /// Sets [`Self::interpolation`], for chained construction.
+    pub fn with_interpolation(mut self, interpolation: PolarInterpolation) -> Self {
+        self.interpolation = interpolation;
+        self
+    }
+
+    /// Sets [`Self::radial_label_angle_degrees`], for chained construction.
+    pub fn with_radial_label_angle_degrees(
+        mut self,
+        radial_label_angle_degrees: Option<f64>,
+    ) -> Self {
+        self.radial_label_angle_degrees = radial_label_angle_degrees;
+        self
+    }
+
+    /// Sets [`Self::grid_shape`], for chained construction.
+    pub fn with_grid_shape(mut self, grid_shape: Option<GridShape>) -> Self {
+        self.grid_shape = grid_shape;
+        self
+    }
+
+    /// Sets [`Self::hide_first_radius_label`], for chained construction.
+    pub fn with_hide_first_radius_label(mut self, hide_first_radius_label: bool) -> Self {
+        self.hide_first_radius_label = hide_first_radius_label;
+        self
+    }
+
+    /// Sets [`Self::radius_labels_skipped`], for chained construction.
+    pub fn with_radius_labels_skipped(mut self, radius_labels_skipped: Option<u32>) -> Self {
+        self.radius_labels_skipped = radius_labels_skipped;
+        self
+    }
 }
 
 /// The ray of the radius labels while

@@ -958,14 +958,14 @@ fn automatic_stream_builds_chart_local_packed_rows_without_promoting_global_colu
         Some(3)
     );
     let mut selected = narrowed;
-    selected.picked_data = Some(crate::DataSelectionsConfig {
-        refs: vec![crate::PickedDataRef::Point {
-            source_id: None,
-            series_id: "s".into(),
-            point_index: 4,
-        }],
-        ..Default::default()
-    });
+    selected.picked_data =
+        Some(
+            crate::DataSelectionsConfig::new().with_refs(vec![crate::PickedDataRef::Point {
+                source_id: None,
+                series_id: "s".into(),
+                point_index: 4,
+            }]),
+        );
     r.set_chart_config(chart_id, selected).unwrap();
     assert!(
         matches!(
@@ -2613,10 +2613,10 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
     assert_eq!(r.shader_set(), ShaderSet::Basic);
 
     let mut broken = config.clone();
-    broken.left_y.breaks = Some(crate::config::AxisBreaks {
-        ranges: vec![crate::config::AxisBreak::new(10.0, 90.0)],
-        ..Default::default()
-    });
+    broken.left_y.breaks = Some(
+        crate::config::AxisBreaks::new()
+            .with_ranges(vec![crate::config::AxisBreak::new(10.0, 90.0)]),
+    );
     r.set_chart_config(a, broken.clone()).unwrap();
     // The draw job that started without the break is over.
     assert!(r.request_chart_stream_draw(job).is_err());

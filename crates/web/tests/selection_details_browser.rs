@@ -45,10 +45,7 @@ fn histogram(id: &str, edges: &str, values: &str, orientation: BarOrientation) -
 fn select(chart: &mut FiggyChart, reference: PickedDataRef) {
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![reference],
-        ..Default::default()
-    });
+    config.picked_data = Some(DataSelectionsConfig::new().with_refs(vec![reference]));
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();

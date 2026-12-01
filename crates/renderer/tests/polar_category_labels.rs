@@ -53,11 +53,11 @@ fn config() -> Config {
             .map(|i| Category::new(format!("c{i}"), format!("Label {i}")))
             .collect(),
     );
-    cfg.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    cfg.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     cfg
 }
 

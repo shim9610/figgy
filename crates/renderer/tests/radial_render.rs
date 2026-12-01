@@ -1153,7 +1153,9 @@ fn radial_ssot_fields_are_explicit() {
         inner_label_fallback: _,
     } = RadialChart::default();
     // Independent title fields are covered by the three CPU layout/pixel tests.
-    // Keep this exhaustive so additions require an explicit editing/cache review.
+    // `ChartTitleOptions` is sealed (#551): a new field fails to compile in
+    // `ssot_invalidation_tests`, whose `internal::fields` view of it is
+    // exhaustive, and the review belongs there. The rich text stays exhaustive.
     // The offsets and `top_margin` must be 0 on a radial chart (its
     // position is in `decorations`); validation enforces it.
     let renderer::config::ChartTitleOptions {
@@ -1169,6 +1171,7 @@ fn radial_ssot_fields_are_explicit() {
                 font: _,
                 align: _,
             },
+        ..
     } = renderer::config::ChartTitleOptions::from_legacy_plain("Title", "", 16., Color::BLACK);
     let RadialStyle {
         material: _,
