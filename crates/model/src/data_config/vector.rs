@@ -7,6 +7,7 @@ use super::*;
 /// like `point_size`; an export at a larger scale scales them with it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct StreamlineArrows {
     /// The arc length between two arrowheads along the drawn path. The
     /// first sits half a spacing from the start of the series.
@@ -15,6 +16,33 @@ pub struct StreamlineArrows {
     pub head_length_px: f32,
     /// Full head width across the path.
     pub head_width_px: f32,
+}
+
+impl StreamlineArrows {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `StreamlineArrows::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::streamline_arrows()
+    }
+
+    /// Sets [`Self::spacing_px`], for chained construction.
+    pub fn with_spacing_px(mut self, spacing_px: f32) -> Self {
+        self.spacing_px = spacing_px;
+        self
+    }
+
+    /// Sets [`Self::head_length_px`], for chained construction.
+    pub fn with_head_length_px(mut self, head_length_px: f32) -> Self {
+        self.head_length_px = head_length_px;
+        self
+    }
+
+    /// Sets [`Self::head_width_px`], for chained construction.
+    pub fn with_head_width_px(mut self, head_width_px: f32) -> Self {
+        self.head_width_px = head_width_px;
+        self
+    }
 }
 
 impl StreamlineArrows {
@@ -46,6 +74,7 @@ impl StreamlineArrows {
 /// The fields of a [`DataRenderType::Streamlines`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct StreamlineSeries {
     /// The line the streamlines are drawn with. `interpolation` must
     /// be `Linear` and `fill` `None`.
@@ -63,6 +92,35 @@ pub struct StreamlineSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub color_map: Option<PointColorMap>,
+}
+
+impl StreamlineSeries {
+    /// Streamlines drawn with `line`, without arrowheads or a colour map.
+    pub fn new(line: DataLineStyleConfig) -> Self {
+        Self {
+            line,
+            arrows: None,
+            color_map: None,
+        }
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::arrows`], for chained construction.
+    pub fn with_arrows(mut self, arrows: Option<StreamlineArrows>) -> Self {
+        self.arrows = arrows;
+        self
+    }
+
+    /// Sets [`Self::color_map`], for chained construction.
+    pub fn with_color_map(mut self, color_map: Option<PointColorMap>) -> Self {
+        self.color_map = color_map;
+        self
+    }
 }
 
 impl DataRenderType {
@@ -454,7 +512,30 @@ impl VectorStyle {
 /// The fields of a [`DataRenderType::Vector`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct VectorSeries {
     pub components: VectorComponents,
     pub style: VectorStyle,
+}
+
+impl VectorSeries {
+    /// Vectors of `components` in the default [`VectorStyle`].
+    pub fn new(components: VectorComponents) -> Self {
+        Self {
+            components,
+            style: crate::defaults::vector_style(),
+        }
+    }
+
+    /// Sets [`Self::components`], for chained construction.
+    pub fn with_components(mut self, components: VectorComponents) -> Self {
+        self.components = components;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: VectorStyle) -> Self {
+        self.style = style;
+        self
+    }
 }

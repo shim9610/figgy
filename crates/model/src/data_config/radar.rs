@@ -178,6 +178,7 @@ impl RadarSeriesStyle {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::radar_series_labels")
 )]
+#[non_exhaustive]
 pub struct RadarSeriesLabels {
     pub placement: RadarLabels,
     /// Fixed decimals of a written value, `0..=6`.
@@ -195,6 +196,45 @@ pub struct RadarSeriesLabels {
     pub offsets: Vec<[f32; 2]>,
 }
 
+impl RadarSeriesLabels {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadarSeriesLabels::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::radar_series_labels()
+    }
+
+    /// Sets [`Self::placement`], for chained construction.
+    pub fn with_placement(mut self, placement: RadarLabels) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// Sets [`Self::decimals`], for chained construction.
+    pub fn with_decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self
+    }
+
+    /// Sets [`Self::value_suffix`], for chained construction.
+    pub fn with_value_suffix(mut self, value_suffix: String) -> Self {
+        self.value_suffix = value_suffix;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: Vec<String>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::offsets`], for chained construction.
+    pub fn with_offsets(mut self, offsets: Vec<[f32; 2]>) -> Self {
+        self.offsets = offsets;
+        self
+    }
+}
+
 /// The most characters of one radar value label.
 pub(crate) const MAX_RADAR_LABEL_CHARS: usize = 160;
 
@@ -207,6 +247,7 @@ pub(crate) const RADAR_FILL_BASELINE: f64 = -(f32::MAX as f64);
 /// The fields of a [`DataRenderType::Radar`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RadarPolygonSeries {
     /// The outline and marker colour; the fill uses it at the style's
     /// fill opacity unless the style names a fill.
@@ -225,6 +266,35 @@ pub struct RadarPolygonSeries {
         serde(default = "crate::defaults::radar_series_labels")
     )]
     pub labels: RadarSeriesLabels,
+}
+
+impl RadarPolygonSeries {
+    /// A polygon in `color` with the default style and labels.
+    pub fn new(color: Color) -> Self {
+        Self {
+            color,
+            style: crate::defaults::radar_series_style(),
+            labels: crate::defaults::radar_series_labels(),
+        }
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: RadarSeriesStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: RadarSeriesLabels) -> Self {
+        self.labels = labels;
+        self
+    }
 }
 
 impl RadarPolygonSeries {

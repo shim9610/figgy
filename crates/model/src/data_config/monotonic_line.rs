@@ -29,6 +29,7 @@ use super::*;
 /// parallel and 3D charts.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct MonotonicLineSeries {
     /// The group the series reads: the name its calls supply the source
     /// under.
@@ -37,6 +38,35 @@ pub struct MonotonicLineSeries {
     pub channel: usize,
     /// The line the envelope is drawn with.
     pub line: DataLineStyleConfig,
+}
+
+impl MonotonicLineSeries {
+    /// Channel `channel` of the monotonic group `group`, drawn with `line`.
+    pub fn new(group: impl Into<String>, channel: usize, line: DataLineStyleConfig) -> Self {
+        Self {
+            group: group.into(),
+            channel,
+            line,
+        }
+    }
+
+    /// Sets [`Self::group`], for chained construction.
+    pub fn with_group(mut self, group: String) -> Self {
+        self.group = group;
+        self
+    }
+
+    /// Sets [`Self::channel`], for chained construction.
+    pub fn with_channel(mut self, channel: usize) -> Self {
+        self.channel = channel;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
+        self.line = line;
+        self
+    }
 }
 
 impl MonotonicLineSeries {

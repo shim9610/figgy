@@ -246,3 +246,16 @@ pub(crate) fn wavelength_labels() -> WavelengthLabels {
 pub(crate) fn energy_level_picked_width_scale() -> f32 {
     2.0
 }
+
+/// The default of [`SpectralColors`]: what [`SpectralColors::new`] and,
+/// with `helpers`, `Default` give (#357). Wavelengths in nanometres, a
+/// violet-grey for the ultraviolet and a warm grey for the infrared: muted,
+/// so a line outside the visible band does not read as the deep violet or
+/// red at its edges.
+pub(crate) fn spectral_colors() -> SpectralColors {
+    SpectralColors {
+        unit: WavelengthUnit::Nm,
+        ultraviolet: Color::from_rgb8(118, 104, 164),
+        infrared: Color::from_rgb8(140, 96, 84),
+    }
+}

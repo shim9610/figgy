@@ -36,6 +36,7 @@ use crate::view3d::SurfaceStyle;
 /// A field over host-given triangles. See the [module documentation](self).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct TriMeshSeries {
     /// The triangle index column (`Renderer::upsert_triangles`): three
     /// vertex rows per triangle.
@@ -66,14 +67,81 @@ pub struct TriMeshSeries {
     pub surface: Option<SurfaceStyle>,
 }
 
+impl TriMeshSeries {
+    /// A mesh of the `triangles` index column with `values`, with no fill,
+    /// contours or surface style yet.
+    pub fn new(triangles: impl Into<ColumnId>, values: MeshValues) -> Self {
+        Self {
+            triangles: triangles.into(),
+            values,
+            fill: None,
+            contour: None,
+            surface: None,
+        }
+    }
+
+    /// Sets [`Self::triangles`], for chained construction.
+    pub fn with_triangles(mut self, triangles: ColumnId) -> Self {
+        self.triangles = triangles;
+        self
+    }
+
+    /// Sets [`Self::values`], for chained construction.
+    pub fn with_values(mut self, values: MeshValues) -> Self {
+        self.values = values;
+        self
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<FieldFillConfig>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::contour`], for chained construction.
+    pub fn with_contour(mut self, contour: Option<ContourConfig>) -> Self {
+        self.contour = contour;
+        self
+    }
+
+    /// Sets [`Self::surface`], for chained construction.
+    pub fn with_surface(mut self, surface: Option<SurfaceStyle>) -> Self {
+        self.surface = surface;
+        self
+    }
+}
+
 /// The value column of a mesh and where its values sit.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct MeshValues {
     /// The value column.
     pub column: ColumnId,
     /// Whether row `i` is the value of vertex `i` or of triangle `i`.
     pub at: MeshValueLocation,
+}
+
+impl MeshValues {
+    /// Values from `column`, given per `at`.
+    pub fn new(column: impl Into<ColumnId>, at: MeshValueLocation) -> Self {
+        Self {
+            column: column.into(),
+            at,
+        }
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: ColumnId) -> Self {
+        self.column = column;
+        self
+    }
+
+    /// Sets [`Self::at`], for chained construction.
+    pub fn with_at(mut self, at: MeshValueLocation) -> Self {
+        self.at = at;
+        self
+    }
 }
 
 /// Where the values of a mesh sit.

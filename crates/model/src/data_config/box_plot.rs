@@ -320,11 +320,38 @@ impl BoxPlotStyle {
 /// replaces the series' style whole.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct BoxPlotOverride {
     pub target: BoxPlotTarget,
     pub color: Option<Color>,
     pub style: Option<BoxPlotStyle>,
     pub labels: Option<BoxPlotLabels>,
+}
+
+impl BoxPlotOverride {
+    /// Sets [`Self::target`], for chained construction.
+    pub fn with_target(mut self, target: BoxPlotTarget) -> Self {
+        self.target = target;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: Option<BoxPlotStyle>) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: Option<BoxPlotLabels>) -> Self {
+        self.labels = labels;
+        self
+    }
 }
 
 impl BoxPlotOverride {
@@ -347,6 +374,7 @@ impl BoxPlotOverride {
 /// `density_scale`, and estimates nothing.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Violin {
     pub body: ViolinBody,
     /// The share of the slot's thickness the box takes, `0..=1`, centred on
@@ -356,6 +384,20 @@ pub struct Violin {
         serde(default = "crate::defaults::violin_box_width")
     )]
     pub box_width: f32,
+}
+
+impl Violin {
+    /// Sets [`Self::body`], for chained construction.
+    pub fn with_body(mut self, body: ViolinBody) -> Self {
+        self.body = body;
+        self
+    }
+
+    /// Sets [`Self::box_width`], for chained construction.
+    pub fn with_box_width(mut self, box_width: f32) -> Self {
+        self.box_width = box_width;
+        self
+    }
 }
 
 impl Violin {
@@ -432,6 +474,7 @@ pub enum ViolinSide {
 /// undefined; a NaN breaks the outline.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ViolinHalf {
     pub curve: ColumnId,
     pub density: ColumnId,
@@ -440,6 +483,47 @@ pub struct ViolinHalf {
     pub density_scale: f64,
     #[cfg_attr(feature = "serde", serde(default = "crate::defaults::violin_style"))]
     pub style: ViolinStyle,
+}
+
+impl ViolinHalf {
+    /// A half drawn from the `curve` and `density` columns at `density_scale`,
+    /// in the default [`ViolinStyle`].
+    pub fn new(
+        curve: impl Into<ColumnId>,
+        density: impl Into<ColumnId>,
+        density_scale: f64,
+    ) -> Self {
+        Self {
+            curve: curve.into(),
+            density: density.into(),
+            density_scale,
+            style: crate::defaults::violin_style(),
+        }
+    }
+
+    /// Sets [`Self::curve`], for chained construction.
+    pub fn with_curve(mut self, curve: ColumnId) -> Self {
+        self.curve = curve;
+        self
+    }
+
+    /// Sets [`Self::density`], for chained construction.
+    pub fn with_density(mut self, density: ColumnId) -> Self {
+        self.density = density;
+        self
+    }
+
+    /// Sets [`Self::density_scale`], for chained construction.
+    pub fn with_density_scale(mut self, density_scale: f64) -> Self {
+        self.density_scale = density_scale;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: ViolinStyle) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 impl ViolinHalf {
@@ -519,6 +603,7 @@ impl ViolinStyle {
 /// There is no limit on the number of points.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct BoxPoints {
     pub positions: ColumnId,
     pub values: ColumnId,
@@ -527,6 +612,36 @@ pub struct BoxPoints {
         serde(default = "crate::defaults::box_points_style")
     )]
     pub style: BoxPointsStyle,
+}
+
+impl BoxPoints {
+    /// Raw points from the `positions` and `values` columns in the default
+    /// [`BoxPointsStyle`].
+    pub fn new(positions: impl Into<ColumnId>, values: impl Into<ColumnId>) -> Self {
+        Self {
+            positions: positions.into(),
+            values: values.into(),
+            style: crate::defaults::box_points_style(),
+        }
+    }
+
+    /// Sets [`Self::positions`], for chained construction.
+    pub fn with_positions(mut self, positions: ColumnId) -> Self {
+        self.positions = positions;
+        self
+    }
+
+    /// Sets [`Self::values`], for chained construction.
+    pub fn with_values(mut self, values: ColumnId) -> Self {
+        self.values = values;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: BoxPointsStyle) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 /// The look and the placement of a box plot's raw points. Sizes are
@@ -616,6 +731,7 @@ pub(crate) const MAX_BOX_PLOT_LABEL_CHARS: usize = 160;
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::box_plot_series_labels")
 )]
+#[non_exhaustive]
 pub struct BoxPlotSeriesLabels {
     pub placement: BoxPlotLabels,
     /// Fixed decimals of a written median, `0..=6`.
@@ -633,9 +749,49 @@ pub struct BoxPlotSeriesLabels {
     pub offsets: Vec<[f32; 2]>,
 }
 
+impl BoxPlotSeriesLabels {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `BoxPlotSeriesLabels::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::box_plot_series_labels()
+    }
+
+    /// Sets [`Self::placement`], for chained construction.
+    pub fn with_placement(mut self, placement: BoxPlotLabels) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// Sets [`Self::decimals`], for chained construction.
+    pub fn with_decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self
+    }
+
+    /// Sets [`Self::value_suffix`], for chained construction.
+    pub fn with_value_suffix(mut self, value_suffix: String) -> Self {
+        self.value_suffix = value_suffix;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: Vec<String>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::offsets`], for chained construction.
+    pub fn with_offsets(mut self, offsets: Vec<[f32; 2]>) -> Self {
+        self.offsets = offsets;
+        self
+    }
+}
+
 /// The fields of a [`DataRenderType::BoxPlot`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct BoxSeries {
     /// The fill colour of the series' boxes, opaque.
     pub color: Color,
@@ -678,6 +834,64 @@ pub struct BoxSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub points: Option<BoxPoints>,
+}
+
+impl BoxSeries {
+    /// Boxes in `color` with the default style and labels, and no outliers,
+    /// overrides, violin or points.
+    pub fn new(color: Color) -> Self {
+        Self {
+            color,
+            style: crate::defaults::box_plot_style(),
+            labels: crate::defaults::box_plot_series_labels(),
+            outliers: None,
+            overrides: None,
+            violin: None,
+            points: None,
+        }
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: BoxPlotStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: BoxPlotSeriesLabels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::outliers`], for chained construction.
+    pub fn with_outliers(mut self, outliers: Option<ColumnId>) -> Self {
+        self.outliers = outliers;
+        self
+    }
+
+    /// Sets [`Self::overrides`], for chained construction.
+    pub fn with_overrides(mut self, overrides: Option<Vec<BoxPlotOverride>>) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    /// Sets [`Self::violin`], for chained construction.
+    pub fn with_violin(mut self, violin: Option<Violin>) -> Self {
+        self.violin = violin;
+        self
+    }
+
+    /// Sets [`Self::points`], for chained construction.
+    pub fn with_points(mut self, points: Option<BoxPoints>) -> Self {
+        self.points = points;
+        self
+    }
 }
 
 impl BoxSeries {
