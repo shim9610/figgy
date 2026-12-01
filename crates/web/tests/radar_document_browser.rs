@@ -51,14 +51,13 @@ fn canvas() -> HtmlCanvasElement {
 
 fn select(chart: &mut FiggyChart, series_id: &str, point_index: usize) {
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: series_id.into(),
             point_index,
-        }],
-        ..Default::default()
-    });
+        }]),
+    );
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();

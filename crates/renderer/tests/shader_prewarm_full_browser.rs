@@ -61,10 +61,10 @@ async fn a_renderer_with_a_broken_chart_prewarms_the_full_modules() {
     assert_eq!(renderer.shader_set(), ShaderSet::Basic);
     let mut chart = Chart::new(renderer::default::default_config());
     chart.set_y_range(0., 1.);
-    chart.config_mut().left_y.breaks = Some(renderer::config::AxisBreaks {
-        ranges: vec![renderer::config::AxisBreak::new(0.4, 0.6)],
-        ..Default::default()
-    });
+    chart.config_mut().left_y.breaks = Some(
+        renderer::config::AxisBreaks::new()
+            .with_ranges(vec![renderer::config::AxisBreak::new(0.4, 0.6)]),
+    );
     renderer
         .register_chart(chart.config().clone(), Vec::new())
         .expect("a chart with a broken axis");

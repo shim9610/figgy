@@ -105,14 +105,14 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     // The details read the triangle's indices and their samples back from
     // the GPU columns the draw used.
     let mut selected = config.clone();
-    selected.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MeshTriangle {
-            source_id: Some("solver".into()),
-            series_id: "mesh".into(),
-            triangle_index: 0,
-        }],
-        ..Default::default()
-    });
+    selected.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MeshTriangle {
+                source_id: Some("solver".into()),
+                series_id: "mesh".into(),
+                triangle_index: 0,
+            }]),
+        );
     chart
         .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();

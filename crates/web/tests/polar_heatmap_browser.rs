@@ -68,15 +68,15 @@ fn z(i: usize, j: usize) -> f64 {
 
 fn select(chart: &mut FiggyChart, x_index: usize, y_index: usize) {
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "radar".into(),
-            x_index,
-            y_index,
-        }],
-        ..Default::default()
-    });
+    config.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "radar".into(),
+                x_index,
+                y_index,
+            }]),
+        );
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
@@ -96,11 +96,11 @@ async fn a_polar_heatmap_picks_selects_steps_and_exports() {
             .unwrap();
     }
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 360.0;
     config.left_y.min = 0.0;

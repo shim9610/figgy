@@ -443,14 +443,14 @@ async fn selection_details_report_the_mapped_radius() {
     };
     for (index, hidden) in [(0, false), (1, false), (2, true), (3, false)] {
         let mut config = config_of(&chart);
-        config.picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "s".into(),
-                point_index: index,
-            }],
-            ..Default::default()
-        });
+        config.picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "s".into(),
+                    point_index: index,
+                }]),
+            );
         chart
             .set_config_json(&serde_json::to_string(&config).unwrap())
             .unwrap();
@@ -500,11 +500,11 @@ async fn range_fits_keep_an_explicit_percent_radius_format() {
             .map(|i| renderer::config::Category::new(format!("row-{i}"), format!("D{i}")))
             .collect(),
     );
-    config.set_polar(Some(renderer::PolarOptions {
-        clockwise: true,
-        zero_angle_degrees: 90.0,
-        ..renderer::PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        renderer::PolarOptions::new()
+            .with_clockwise(true)
+            .with_zero_angle_degrees(90.0),
+    ));
     config.set_bar_groups(Some(
         BarGroups::new()
             .with_mode(CategoryBarMode::Stacked)

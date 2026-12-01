@@ -4348,7 +4348,7 @@ mod web {
                     axis.max = 100.0;
                     axis.major_spacing = 20.0;
                 }
-                config.set_ternary(Some(renderer::TernaryOptions {}));
+                config.set_ternary(Some(renderer::TernaryOptions::new()));
             }
             fn parallel(config: &mut renderer::Config) {
                 use renderer::{ParallelAxis, ParallelOptions};
@@ -4361,11 +4361,12 @@ mod web {
                 config.left_y.min = 0.0;
                 config.left_y.max = 1.0;
                 config.left_y.categories = None;
-                config.set_parallel(Some(ParallelOptions {
-                    names_on_top: false,
-                    label_backdrop: None,
-                    axes: (0..AXES).map(|_| ParallelAxis::new(0.0, 10.0)).collect(),
-                }));
+                config.set_parallel(Some(
+                    ParallelOptions::new()
+                        .with_axes((0..AXES).map(|_| ParallelAxis::new(0.0, 10.0)).collect())
+                        .with_names_on_top(false)
+                        .with_label_backdrop(None),
+                ));
             }
             let record_fields = |names: &[&'static str]| {
                 names
@@ -4904,10 +4905,10 @@ mod web {
             for scene in selection_scenes() {
                 let mut chart = scene_chart(&scene).await;
                 let mut config = chart.chart_config().unwrap().clone();
-                config.picked_data = Some(renderer::config::DataSelectionsConfig {
-                    refs: vec![scene.pick.clone()],
-                    ..Default::default()
-                });
+                config.picked_data = Some(
+                    renderer::config::DataSelectionsConfig::new()
+                        .with_refs(vec![scene.pick.clone()]),
+                );
                 chart
                     .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                     .unwrap_or_else(|e| panic!("{}: pick: {e:?}", scene.name));
