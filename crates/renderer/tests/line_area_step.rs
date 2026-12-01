@@ -1585,3 +1585,45 @@ fn forty_offset_members_draw_and_pick() {
         );
     }
 }
+
+/// Every `LineFill` paints its area between the line and what it fills to
+/// at 1x: each value of `LineFill::ALL`, given a baseline or the series it
+/// fills to, is validated, prepared and drawn. A new variant fails here
+/// until it has a target and every path handles it (#551).
+#[test]
+fn every_line_fill_paints_its_area() {
+    let mut r = renderer();
+    r.add_column("ef_x", &col_f64(vec![0.0, 1.0, 2.0])).unwrap();
+    r.add_column("ef_hi", &col_f64(vec![0.8, 1.0, 0.8]))
+        .unwrap();
+    r.add_column("ef_lo", &col_f64(vec![0.2, 0.6, 0.2]))
+        .unwrap();
+    let mut chart = bare_chart(400, 300);
+    chart.set_x_range(-0.5, 2.5);
+    chart.set_y_range(-0.5, 1.5);
+    for fill in LineFill::ALL {
+        let fill = match fill {
+            LineFill::ToBaseline(_) => LineFill::ToBaseline(0.0),
+            LineFill::ToSeries(_) => LineFill::ToSeries("lower".into()),
+            _ => unreachable!("give the new fill a target (#551)"),
+        };
+        let what = format!("{fill:?}");
+        let series = [
+            series(
+                "lower",
+                "ef_x",
+                "ef_lo",
+                line(None, None, LineInterpolation::Linear).with_line_color(BLUE),
+            ),
+            filled("upper", "ef_x", "ef_hi", fill, GREEN),
+        ];
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::panel(1.0),
+            )
+            .block_on()
+            .unwrap();
+        expect(&img, &chart, 1.0, 0.8, is_green, &what);
+    }
+}

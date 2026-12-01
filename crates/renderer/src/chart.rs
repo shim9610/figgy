@@ -3201,3 +3201,29 @@ mod tests {
         }
     }
 }
+
+/// Every `AxisScale` fits a range inside `(0, 1)` and takes the tick and
+/// label settings of its scale. A new scale fails here until
+/// [`fitted_axis_range`] and [`apply_axis_range`] handle it (#551).
+#[cfg(test)]
+#[test]
+fn every_axis_scale_fits_and_takes_its_tick_settings() {
+    let extent = FitExtent {
+        min: 0.2,
+        max: 0.8,
+        min_positive: Some(0.2),
+    };
+    for scale in AxisScale::ALL {
+        let minor_count = match scale {
+            AxisScale::Linear => 4,
+            AxisScale::Logarithmic => 8,
+            AxisScale::Probability(_) => 1,
+            _ => unreachable!("give the new scale a fit and its tick settings (#551)"),
+        };
+        let mut axis = crate::config::AxisOptions::new_x().with_scale(scale.clone());
+        let (min, max) = fitted_axis_range(&axis, &extent, 0.05)
+            .unwrap_or_else(|| panic!("{scale:?} fits no range"));
+        apply_axis_range(&mut axis, min, max, scale);
+        assert_eq!(axis.minor_count, minor_count, "{scale:?}");
+    }
+}

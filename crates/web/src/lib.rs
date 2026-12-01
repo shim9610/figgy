@@ -5151,3 +5151,28 @@ mod radial;
 /// browser tests (#313).
 #[cfg(target_arch = "wasm32")]
 pub use radial::FiggyRadialChart;
+
+/// Every `LayerRef` reaches its chart and its subplot through
+/// [`chart_of_layer`] and [`layer_subplot`]: each value of
+/// `LayerRef::ALL` names a layer of a document that has one overlay and one
+/// subplot with an overlay. A new variant fails here until both handle it
+/// (#551).
+#[cfg(test)]
+#[test]
+fn every_layer_ref_reaches_its_chart() {
+    use renderer::LayerRef;
+    let mut config = renderer::default::default_config();
+    config.overlays.push(renderer::OverlayLayer::new());
+    let mut subplot = renderer::Subplot::new(renderer::default::default_config(), &[]);
+    subplot.config.overlays.push(renderer::OverlayLayer::new());
+    config.subplots.push(subplot);
+    for &layer in LayerRef::ALL {
+        let subplot = match layer {
+            LayerRef::Base | LayerRef::Overlay(_) | LayerRef::Annotations => None,
+            LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => Some(index),
+            _ => unreachable!("give the new layer its chart (#551)"),
+        };
+        assert_eq!(layer_subplot(layer), subplot, "{layer:?}");
+        assert!(chart_of_layer(&config, layer).is_some(), "{layer:?}");
+    }
+}

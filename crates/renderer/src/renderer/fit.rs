@@ -3644,3 +3644,42 @@ fn leads_category_bar_group(
     })?;
     std::ptr::eq(leader, item).then_some(own)
 }
+
+/// Every `AxisScale` has its own fit stamp, and every `LayerRef` its panel
+/// and an existence check: each list value goes through
+/// [`axis_fit_stamp`], [`fit_cell`] and [`fit_layer_exists`]. A new variant
+/// fails here until they handle it (#551).
+#[cfg(test)]
+#[test]
+fn every_scale_and_layer_reaches_the_fit_helpers() {
+    use crate::config::{AxisScale, ProbabilityScale};
+    use crate::{CellRef, LayerRef};
+    for scale in AxisScale::ALL {
+        let expected = match scale {
+            AxisScale::Linear => 0,
+            AxisScale::Logarithmic => 1,
+            AxisScale::Probability(ProbabilityScale::Normal) => 2,
+            AxisScale::Probability(ProbabilityScale::Weibull) => 3,
+            AxisScale::Probability(ProbabilityScale::Logistic) => 4,
+            _ => unreachable!("give the new scale its fit stamp (#551)"),
+        };
+        let axis = AxisOptions::new_x().with_scale(scale.clone());
+        assert_eq!(axis_fit_stamp(&axis).0, expected, "{scale:?}");
+    }
+    let mut config = crate::Config::default();
+    config.overlays.push(crate::OverlayLayer::new());
+    let mut subplot = crate::Subplot::new(crate::Config::default(), &[]);
+    subplot.config.overlays.push(crate::OverlayLayer::new());
+    config.subplots.push(subplot);
+    for &layer in LayerRef::ALL {
+        let cell = match layer {
+            LayerRef::Base | LayerRef::Overlay(_) | LayerRef::Annotations => CellRef::Parent,
+            LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => {
+                CellRef::Subplot(index)
+            }
+            _ => unreachable!("give the new layer its fit panel (#551)"),
+        };
+        assert_eq!(fit_cell(layer), cell, "{layer:?}");
+        assert!(fit_layer_exists(&config, layer), "{layer:?}");
+    }
+}

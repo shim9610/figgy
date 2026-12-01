@@ -2037,3 +2037,80 @@ mod tests {
         assert_ne!(script_glyph, base_glyph);
     }
 }
+
+/// Every `MathKind`, `FracStyle` and `OverUnder` lays out through its own arm
+/// of [`MathLayout`] and every `CharSet` finds a glyph: each is parsed from
+/// TeX (or set on a plain segment) and measured with ink. A new variant fails
+/// here until it has a source and an arm (#551).
+#[cfg(test)]
+#[test]
+fn every_math_kind_frac_style_over_under_and_char_set_lays_out() {
+    use crate::text::math::{FracStyle, MathKind, OverUnder};
+    use crate::text::{CharSet, RichSegment, RichText};
+    use crate::text_render::{FontPolicy, measure_rich_text};
+    // `exact`: the kind with its style, not only its variant.
+    let laid_out = |src: &str, kind: &MathKind, exact: bool| {
+        let text = RichText::from_tex(src, Color::BLACK, 16.0, "")
+            .unwrap_or_else(|e| panic!("{src}: {e}"));
+        let has_kind = text.segments.iter().any(|segment| {
+            segment.math_node.is_some_and(|node| {
+                if exact {
+                    node.kind == *kind
+                } else {
+                    std::mem::discriminant(&node.kind) == std::mem::discriminant(kind)
+                }
+            })
+        });
+        assert!(has_kind, "{src} parses to no {kind:?}");
+        let width = measure_rich_text(&text, FontPolicy::Standard).width;
+        assert!(width > 0.0, "{src} lays out empty");
+    };
+    for kind in MathKind::ALL {
+        let src = match kind {
+            MathKind::Math(_) => r"$x$",
+            MathKind::Frac(_) => r"$\frac{a}{b}$",
+            MathKind::Binom(_) => r"$\binom{n}{k}$",
+            MathKind::Sqrt => r"$\sqrt{x}$",
+            MathKind::Scripts => r"$x^2$",
+            MathKind::BigOp(_) => r"$\sum_i x$",
+            MathKind::OpName(_) => r"$\operatorname{sin} x$",
+            MathKind::Delim { .. } => r"$\left( x \right)$",
+            MathKind::Middle => r"$\left( a \middle| b \right)$",
+            MathKind::Sized { .. } => r"$\big( x$",
+            MathKind::Accent(_) => r"$\hat{x}$",
+            MathKind::Over(_) => r"$\overline{x}$",
+            MathKind::Under(_) => r"$\underline{x}$",
+            _ => unreachable!("give the new math kind a TeX source and a layout arm (#551)"),
+        };
+        laid_out(src, kind, false);
+    }
+    for style in FracStyle::ALL {
+        let src = match style {
+            FracStyle::Auto => r"$\frac{a}{b}$",
+            FracStyle::Display => r"$\dfrac{a}{b}$",
+            FracStyle::Text => r"$\tfrac{a}{b}$",
+            _ => unreachable!("give the new fraction style a TeX source (#551)"),
+        };
+        laid_out(src, &MathKind::Frac(*style), true);
+    }
+    for over in OverUnder::ALL {
+        let src = match over {
+            OverUnder::Line => r"$\overline{x}$",
+            OverUnder::Brace => r"$\overbrace{x}$",
+            OverUnder::Arrow => r"$\xrightarrow{x}$",
+            OverUnder::Set => r"$\overset{a}{b}$",
+            _ => unreachable!("give the new over/under mark a TeX source (#551)"),
+        };
+        laid_out(src, &MathKind::Over(*over), true);
+    }
+    for char_set in CharSet::ALL {
+        let text = RichText::new(
+            vec![RichSegment::plain('a').with_char_set(*char_set)],
+            Color::BLACK,
+            16.0,
+            "",
+        );
+        let width = measure_rich_text(&text, FontPolicy::Standard).width;
+        assert!(width > 0.0, "{char_set:?} draws no glyph");
+    }
+}

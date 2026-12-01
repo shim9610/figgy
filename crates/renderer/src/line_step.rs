@@ -272,3 +272,30 @@ mod tests {
         assert_eq!(AREA_FILL_TO_SERIES, 0b1_0000);
     }
 }
+
+/// Every `LineInterpolation` has its own shader step mode, and every
+/// `PolarInterpolation` its arc pieces. A new variant fails here until both
+/// functions handle it (#551).
+#[cfg(test)]
+#[test]
+fn every_interpolation_has_its_step_mode_and_arc_pieces() {
+    for &interpolation in LineInterpolation::ALL {
+        let expected = match interpolation {
+            LineInterpolation::Linear => 0,
+            LineInterpolation::StepPre => 1,
+            LineInterpolation::StepPost => 2,
+            LineInterpolation::StepMid => 3,
+            _ => unreachable!("give the new interpolation its step mode (#551)"),
+        };
+        assert_eq!(step_mode(interpolation), expected, "{interpolation:?}");
+    }
+    for &interpolation in PolarInterpolation::ALL {
+        let expected = match interpolation {
+            PolarInterpolation::Chord => 0,
+            PolarInterpolation::Arc { pieces } => pieces.max(1),
+            _ => unreachable!("give the new polar interpolation its arc pieces (#551)"),
+        };
+        let polar = PolarOptions::new().with_interpolation(interpolation);
+        assert_eq!(arc_pieces(Some(&polar)), expected, "{interpolation:?}");
+    }
+}

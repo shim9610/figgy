@@ -449,3 +449,21 @@ pub(crate) fn transform_constants(config: &Config) -> ([f32; 4], [f32; 4]) {
         ],
     )
 }
+
+/// Every `AxisScale` has its shader probability code. A new scale fails
+/// here until [`probability_code`] handles it (#551).
+#[cfg(test)]
+#[test]
+fn every_axis_scale_has_its_probability_code() {
+    use crate::config::{AxisScale, ProbabilityScale};
+    for scale in AxisScale::ALL {
+        let expected = match scale {
+            AxisScale::Linear | AxisScale::Logarithmic => 0.0,
+            AxisScale::Probability(ProbabilityScale::Normal) => 1.0,
+            AxisScale::Probability(ProbabilityScale::Weibull) => 2.0,
+            AxisScale::Probability(ProbabilityScale::Logistic) => 3.0,
+            _ => unreachable!("give the new scale its probability code (#551)"),
+        };
+        assert_eq!(probability_code(scale), expected, "{scale:?}");
+    }
+}
