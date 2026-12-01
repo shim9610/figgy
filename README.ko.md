@@ -59,7 +59,7 @@ renderer = { package = "figgy-renderer", version = "0.19" }
 cargo run --locked -p figgy-renderer --example line
 ```
 
-한글을 그리려면 시스템에 한글 글꼴이 있거나 `renderer::text_render::register_font_bytes`로
+한글을 그리려면 시스템에 한글 글꼴이 있거나 `renderer::register_font_bytes`로
 글꼴을 등록해야 합니다. 내장 글꼴(Liberation Sans, Dewdrop Pen)에는 한글이 없고,
 WebAssembly에서는 시스템 글꼴을 찾지 않습니다.
 

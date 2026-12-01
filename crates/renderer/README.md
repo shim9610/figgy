@@ -98,8 +98,9 @@ sources or streamed data. Categorical bars and box plots are `Renderer`
 series over a categorical axis, and radar series over the categorical angle
 axis of a polar chart; the legacy `CategoricalChart`, `BoxPlotChart` and
 `RadarChart` documents are kept as readers for documents written before 0.13.
-Both renderers can share a
-`RendererDevice`; each maintains its own resource budget. Vector fields, point
+A radial chart is a chart kind of the same `Renderer`
+(`register_radial_chart`, reached through its `RadialChartId`), so it shares
+the renderer's device, resource budget and frames. Vector fields, point
 colour and size maps, area fills, step lines, overlay axes and subplots are
 `Renderer` features declared in `SeriesConfig` and `Config`; see the
 [configuration reference](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md). Budgets apply to checked
@@ -110,8 +111,8 @@ allocation paths, not total device VRAM; see the
 
 Prepare and draw the current model, pick against the displayed frame, then edit
 the model. For Cartesian charts, refresh changed axes/decorations and recreate
-affected caller-owned `ChartStyle` values before preparing again. The radial
-renderer updates its derived resources in `prepare`.
+affected caller-owned `ChartStyle` values before preparing again. A radial
+chart updates its derived resources in `radial_chart(id)?.prepare`.
 Export that same model to preserve selection, moved
 labels and the drawing area. Data picking and decoration hit maps are separate;
 use the renderer's measured bounds when selecting titles, labels, axes or handles.

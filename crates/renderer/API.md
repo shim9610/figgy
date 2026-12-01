@@ -45,7 +45,7 @@ Tested revisions and results are in the
 ## Fonts
 
 Text resolves its face in this order: the `RichText.font` family among the
-fonts registered with `renderer::text_render::register_font_bytes` (TTF, OTF
+fonts registered with `renderer::register_font_bytes` (TTF, OTF
 or TTC bytes; every target), then among the installed system fonts (native
 only; WASM has none), then the default face. A character the face cannot
 draw falls back per character to the registered faces, the bundled
@@ -310,7 +310,7 @@ field setters:
 | `with_title(...)` | Replace the title text and grow its band when the measured text is taller than the current band. The band never shrinks. `$…$` spans are TeX ([math in labels](USAGE.md#math-in-labels)). |
 | `with_x_title(...)` / `with_y_title(...)` | Replace the bottom/left axis title text, `$…$` spans as TeX; these helpers do not fit margins. |
 | `FeynmanSeries::place_vertices()` / `chart_mut(chart).place_feynman_vertices(series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `ChartRef::series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`ChartMut::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
-| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
+| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(config)` is the same call, taking and returning the config as an object. |
 
 Fit padding is an explicit caller argument: `0.05` adds 5% on each side of a
 linear range, while `0.0` adds no padding. The renderer does not impose a global
@@ -937,9 +937,8 @@ if let (Some(k), Some(bytes)) = (key, gpu.pipeline_cache_data()) {
   Mesa's own disk cache), so lavapipe gains nothing from it.
 - **Not cached:** streaming pipelines (rule 8), the exact pick pipelines that
   only streamed screens use, the standalone column pool's expansion kernel
-  (`GpuAllocCtx` carries no cache), and the standalone public constructors that
-  take a bare `wgpu::Device` (`ContourLabelPipelines::new`,
-  `GpuErrorbarExtentEngine::new_observed_async`).
+  (`GpuAllocCtx` carries no cache), and the standalone public constructor that
+  takes a bare `wgpu::Device` (`GpuErrorbarExtentEngine::new_observed_async`).
 
 ## Ownership and frame validity
 

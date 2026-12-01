@@ -4514,11 +4514,11 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     |---|---|
     | `set_config`, `get_config`, `set_series`, `get_series` | `setConfig`, `getConfig`, `setSeries`, `getSeries` |
     | `pick_point`, `pick_data`, `hit_test`, `step_selection`, `selection_details` | `pickPoint`, `pickData`, `hitTest`, `stepSelection`, `selectionDetails` |
-    | `on_press`, `on_move`, `on_release`, `on_wheel`, `set_snap_modifier` | `onPress`, `onMove`, `onRelease`, `onWheel`, `setSnapModifier` |
+    | `on_press`, `on_move`, `on_release`, `set_snap_modifier` | `onPress`, `onMove`, `onRelease`, `setSnapModifier` |
     | `export_png`, `export_png_with_background`, `export_svg`, `export_pdf` | `exportPng`, `exportPngWithBackground`, `exportSvg`, `exportPdf` |
-    | `register_column`, `begin_column_upload`, `begin_column_transaction` | `registerColumn`, `beginColumnUpload`, `beginColumnTransaction` |
+    | `register_column_f32`, `register_column_f64`, `register_columns_f32`, `register_columns_f64`, `begin_column_upload`, `begin_columns_transaction` | `registerColumnF32`, `registerColumnF64`, `registerColumnsF32`, `registerColumnsF64`, `beginColumnUpload`, `beginColumnsTransaction` |
     | `set_categorical_document`, `convert_categorical_document` (and the box plot and radar forms) | `setCategoricalDocument`, `convertCategoricalDocument` |
-    | `register_monotonic_chart`, `set_monotonic`, `append_monotonic`, `resize_monotonic` | `registerMonotonicChart`, `setMonotonic`, `appendMonotonic`, `resizeMonotonic` |
+    | `set_monotonic_document`, `set_monotonic`, `append_monotonic`, `resize_monotonic` | `setMonotonicDocument`, `setMonotonic`, `appendMonotonic`, `resizeMonotonic` |
     | `default_config`, `validate_config`, `normalize_config`, `auto_layout`, `rich_text_from_tex`, `color_cycle_css` | `defaultConfig`, `validateConfig`, `normalizeConfig`, `autoLayout`, `richTextFromTex`, `colorCycleCss` |
     | `_request_auto_streaming_chart`, `_stream_step`, `_begin_stream_export` (internal) | `_requestAutoStreamingChart`, `_streamStep`, `_beginStreamExport` |
     | `max_distance_px`, `source_revision` (parameters) | `maxDistancePx`, `sourceRevision` |

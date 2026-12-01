@@ -235,7 +235,7 @@ let id = renderer.register_chart(chart.config().clone(), vec![cfg.clone()])?;
 let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, ViewOptions::new())?;
 renderer.draw_registered(Color::WHITE, &mut [RegisteredChartDrawItem { chart_id: id, view: &mut view }])?;
 // On a click at window pixel (x, y), within 6 px of the ink:
-let hit = renderer.pick_window_data(id, [x, y], 6.0)?.resolve_blocking()?;
+let hit = renderer.pick_window_data(id, [x, y], 6.0)?.resolve_full_blocking()?;
 // Highlight it: the selection is part of the document.
 let mut config = renderer.chart(id)?.config().clone();
 let mut selections = DataSelectionsConfig::empty();
@@ -278,13 +278,15 @@ pub trait ColumnSource {
     /// are never streamed keep the default, which reports `Unsupported`.
     fn write_pair_range(
         &self,
-        start: u64,
-        writer: &mut ColumnPairWriter<'_>,
-    ) -> Result<(), ColumnRangeWriteError>;
+        _start: u64,
+        _writer: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), ColumnRangeWriteError> {
+        Err(ColumnRangeWriteError::Unsupported)  // default
+    }
 }
 ```
 
-**Built-in implementors**: `Vec<T>`, `Vec<T>`, `[T]` and `&[T]` for `T` = `f64`, `f32`, `u32` and `Option<f64>` (`None` → NaN). Arrays are not implementors: pass `&arr.as_slice()`. The `f32` ones return `ColumnLanes::Single`.
+**Built-in implementors**: `Vec<T>`, `[T]` and `&[T]` for `T` = `f64`, `f32`, `u32` and `Option<f64>` (`None` → NaN). Arrays are not implementors: pass `&arr.as_slice()`. The `f32` ones return `ColumnLanes::Single`.
 
 ```rust
 pub trait HiLoColumnSource {
@@ -297,9 +299,11 @@ pub trait HiLoColumnSource {
     /// One streamed chunk, as for `ColumnSource`.
     fn write_pair_range(
         &self,
-        start: u64,
-        writer: &mut ColumnPairWriter<'_>,
-    ) -> Result<(), ColumnRangeWriteError>;
+        _start: u64,
+        _writer: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), ColumnRangeWriteError> {
+        Err(ColumnRangeWriteError::Unsupported)  // default
+    }
 }
 ```
 
@@ -587,13 +591,16 @@ let series = [
 The families: `line`, `scatter`, `scatter_line`, `stem`, `histogram`,
 `heatmap`, `contours`, `hexbin`, `rgb_image`, `vectors`, `vectors_grid`,
 `vectors_3d`, `streamlines`, `category_bars`, `box_plot`, `range_bars`,
-`radar`, `ternary`, `parallel`, `tri_mesh`, `energy_levels`, `feynman` and
-`monotonic_line` (and `of_kind` for any `DataRenderType`). Each is named
-after its kind, and none takes a colour: a series starts in the first
-colour of the default cycle (`ColorCycle::DEFAULT`, the `Balanced` preset)
-until `.color(c)` or a theme's palette colours it
+`timeline_bars`, `range_links`, `radar`, `ternary`, `parallel`, `tri_mesh`,
+`energy_levels`, `feynman` and `monotonic_line` (and `of_kind` for any
+`DataRenderType`). Each is named after its kind (`timeline_bars` builds a
+`range_bars` series in the timeline look), and none takes a colour: a
+series starts in the first colour of the default cycle
+(`ColorCycle::DEFAULT`, the `Balanced` preset) until `.color(c)` or a
+theme's palette colours it
 ([#357](https://github.com/shim9610/figgy/issues/357); it started in black
-before). A constructor cannot know where its series will stand, so the
+before), except that `timeline_bars` colours its bars by row and
+`range_links` starts amber. A constructor cannot know where its series will stand, so the
 series list gives the order: `config.apply_palette(&mut series, palette)`
 gives series `i` the palette's colour `i` in every part its kind draws in
 a palette colour, and `default::config_for_series(&mut series)` applies
@@ -1080,7 +1087,7 @@ theme.series.palette[0] = Color::from_rgb8(255, 120, 0);
 chart.apply_custom_theme(&theme, &mut series)?;
 ```
 
-- **Families.** Five families (`ThemeFamily`), each with a member theme for
+- **Families.** Six families (`ThemeFamily`), each with a member theme for
   all 19 chart kinds and for the radial chart. Every member draws in
   `DrawStyle::Precise`.
 
@@ -1607,7 +1614,7 @@ let id = renderer.register_chart(chart.config().clone(), vec![cfg.clone()])?;
 let mut view = renderer.create_chart_view(&chart, chart.config().chart_area.0, ViewOptions::new())?;
 renderer.draw_registered(Color::WHITE, &mut [RegisteredChartDrawItem { chart_id: id, view: &mut view }])?;
 // 창 픽셀 (x, y)를 클릭했을 때, 잉크에서 6 px 이내:
-let hit = renderer.pick_window_data(id, [x, y], 6.0)?.resolve_blocking()?;
+let hit = renderer.pick_window_data(id, [x, y], 6.0)?.resolve_full_blocking()?;
 // 강조 표시한다. 선택은 문서의 일부다.
 let mut config = renderer.chart(id)?.config().clone();
 let mut selections = DataSelectionsConfig::empty();
@@ -1651,13 +1658,15 @@ pub trait ColumnSource {
     /// 스트리밍하지 않는 소스는 `Unsupported`를 반환하는 기본 구현을 쓴다.
     fn write_pair_range(
         &self,
-        start: u64,
-        writer: &mut ColumnPairWriter<'_>,
-    ) -> Result<(), ColumnRangeWriteError>;
+        _start: u64,
+        _writer: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), ColumnRangeWriteError> {
+        Err(ColumnRangeWriteError::Unsupported)  // 디폴트 제공
+    }
 }
 ```
 
-**기본 제공 구현체**: `T`가 `f64`, `f32`, `u32`, `Option<f64>`일 때의 `Vec<T>`, `Vec<T>`, `[T]`, `&[T]` (`None` → NaN). 배열은 구현체가 아니므로 `&arr.as_slice()`로 넘긴다. `f32` 구현체는 `ColumnLanes::Single`을 반환한다.
+**기본 제공 구현체**: `T`가 `f64`, `f32`, `u32`, `Option<f64>`일 때의 `Vec<T>`, `[T]`, `&[T]` (`None` → NaN). 배열은 구현체가 아니므로 `&arr.as_slice()`로 넘긴다. `f32` 구현체는 `ColumnLanes::Single`을 반환한다.
 
 `write_pairs`에는 기본 구현이 없으므로 모든 소스가 직접 구현한다. 컬럼 통계는 언제나 소스가 쓴 값에서 나온다. `HiLoColumnSource`도 같은 이름의 메서드로 `(hi, lo)` 쌍을 기록한다.
 
@@ -1845,10 +1854,12 @@ let series = [
 
 생성 함수: `line`, `scatter`, `scatter_line`, `stem`, `histogram`, `heatmap`, `contours`, `hexbin`,
 `rgb_image`, `vectors`, `vectors_grid`, `vectors_3d`, `streamlines`, `category_bars`, `box_plot`,
-`range_bars`, `radar`, `ternary`, `parallel`, `tri_mesh`, `energy_levels`, `feynman`,
-`monotonic_line`. 그 밖의 `DataRenderType`은 `of_kind`로 만든다. 생성 함수 이름은 종류 이름과 같고
-색을 인자로 받지 않는다. 시리즈는 `.color(c)`나 테마 팔레트가 색을 정하기 전까지 기본 색 순환
-(`ColorCycle::DEFAULT`, `Balanced` 프리셋)의 첫 색이다(#357, 이전에는 검은색). 생성 함수는 시리즈의
+`range_bars`, `timeline_bars`, `range_links`, `radar`, `ternary`, `parallel`, `tri_mesh`,
+`energy_levels`, `feynman`, `monotonic_line`. 그 밖의 `DataRenderType`은 `of_kind`로 만든다. 생성 함수 이름은 종류 이름과 같고
+(`timeline_bars`는 타임라인 모양의 `range_bars` 시리즈를 만든다) 색을 인자로 받지 않는다. 시리즈는
+`.color(c)`나 테마 팔레트가 색을 정하기 전까지 기본 색 순환(`ColorCycle::DEFAULT`, `Balanced` 프리셋)의
+첫 색이다(#357, 이전에는 검은색). 다만 `timeline_bars`는 막대를 행마다 다른 색으로 칠하고
+`range_links`는 호박색으로 시작한다. 생성 함수는 시리즈의
 순서를 모르므로 순서는 시리즈 목록이 정한다. `config.apply_palette(&mut series, palette)`는 시리즈
 `i`가 팔레트 색으로 그리는 모든 부분에 팔레트의 `i`번째 색을 쓰고, `default::config_for_series(&mut series)`는
 이 방법으로 `ColorCycle::DEFAULT`를 적용한다. 필드·메시, RGB 이미지, 에너지 준위 도표, 파인만 도표는 제
@@ -2249,7 +2260,7 @@ theme.series.palette[0] = Color::from_rgb8(255, 120, 0);
 chart.apply_custom_theme(&theme, &mut series)?;
 ```
 
-- **계열.** 계열(`ThemeFamily`)은 다섯 가지이고, 각 계열은 19개 차트 종류와 원형 차트에 구성원
+- **계열.** 계열(`ThemeFamily`)은 여섯 가지이고, 각 계열은 19개 차트 종류와 원형 차트에 구성원
   테마를 하나씩 둔다. 구성원은 모두 `DrawStyle::Precise`로 그린다.
 
   | 계열 | 모양 |

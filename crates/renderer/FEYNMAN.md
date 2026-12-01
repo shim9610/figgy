@@ -107,7 +107,7 @@ series draw a Feynman diagram ([#357](https://github.com/shim9610/figgy/issues/3
 The frame is chosen there, once, never at draw time, so axes the host turns
 back on (`Config::apply_axis_preset`, then the grid flags) stay on. A theme
 sets the same frame (`FeynmanTheme::axis_preset`). In the browser,
-`defaultConfigForSeries(seriesJson)` returns the same config as JSON.
+`defaultConfigForSeries(series)` returns the same config as an object.
 
 An axis fit (`Renderer::fit_ranges`, the candidate fits and the whole-chart
 auto-fit) fits a diagram to its vertices' positions, then widens the axes

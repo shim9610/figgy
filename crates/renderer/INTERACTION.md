@@ -611,7 +611,7 @@ panel's tick warnings, overlay ones tagged `WarningAxis::OverlayY(index)` and
 **Interaction target.** `chart_mut(chart).set_active_layer(LayerRef)` and
 `chart(chart).active_layer()` choose the layer the hit map addresses; the model has the
 same `Config::set_active_layer` / `active_layer()` for low-level hosts and the
-WASM wrapper exposes `setActiveLayer(json)` / `activeLayer()`. Build the hit
+WASM wrapper exposes `setActiveLayer(layer)` / `activeLayer()`. Build the hit
 map with `HitMap::for_active_layer(&config)`: `Base` is exactly
 `standard_chart()`. An active overlay registers the shared elements first: the
 data area, the parent's axes it shares with their label bands and titles,
@@ -1061,14 +1061,15 @@ draws the layer at the export scale, measured like the axes, so 1× and 2×
 exports place each item where their hit maps do.
 
 The WASM wrappers expose the layer on both classes (`FiggyChart`,
-`FiggyBoundedChart`): `annotations()`, `hitAnnotation(x, y)`,
-`selectAnnotation(index | null)`, `selectedAnnotation()`,
-`annotationHandle(index, x, y)`, `dragAnnotation(index, dx, dy, handle)`,
-`addAnnotation(json)`, `setAnnotation(index, json)`,
-`removeAnnotation(index)`, `setAnnotationsVisible(bool)`,
+`FiggyBoundedChart`): `annotations()`, `hitAnnotation(x, y)` (the item's
+id), `selectAnnotation(id | null)`, `selectedAnnotation()`,
+`annotationHandle(id, x, y)`, `dragAnnotation(id, dx, dy, handle)`,
+`addAnnotation(item)` (returns the id), `setAnnotation(id, item)`,
+`removeAnnotation(id)`, `setAnnotationsVisible(bool)`,
 `pointerToAnchor(x, y, "Data" | "Ratio")`, `annotationWarnings()` and
-`annotationPreview(json)` (#312, #334: where an item not added yet would be
-drawn, read-only); see
+`annotationPreview(item)` (#312, #334: where an item not added yet would be
+drawn, read-only). Since #499 they name an annotation by its `id` and take
+the item as an object; see
 [the WASM guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host). Their pointer methods (`hitTest`, `onPress`,
 `onMove` and `decorationBounds` on `FiggyChart`; `hitTest`, `onPress`,
 `onMove`, `selectDecoration`, `resizeHandle` and `dragDecoration` on `FiggyBoundedChart`) follow
