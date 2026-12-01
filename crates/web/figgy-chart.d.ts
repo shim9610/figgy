@@ -30,12 +30,15 @@ import type {
   FiggyDrawnAnnotation,
   FiggyFitScope,
   FiggyGpuMemoryStatus,
+  FiggyInitProgressCallback,
+  FiggyInitProgressEvent,
   FiggyLayerRef,
   FiggyMonotonicNeed,
   FiggyMonotonicRange,
   FiggyMonotonicSamples,
   FiggyMonotonicSource,
   FiggyMonotonicUpdate,
+  FiggyNoteAlign,
   FiggyPanelHit,
   FiggyPipelineFailure,
   FiggyPipelineStatus,
@@ -117,7 +120,7 @@ export interface FiggyRenderJob {
 export interface FiggyChartEventMap extends HTMLElementEventMap {
   "figgy-ready": CustomEvent<Record<string, unknown>>;
   "figgy-error": CustomEvent<{ error: unknown; stage?: string } & Record<string, unknown>>;
-  "figgy-init-progress": CustomEvent<{ scope: string; stage: string; phase: "started" | "finished" }>;
+  "figgy-init-progress": CustomEvent<FiggyInitProgressEvent>;
   "figgy-resize": CustomEvent<{ width: number; height: number; monotonic?: boolean } & Record<string, unknown>>;
   "figgy-plot-resize": CustomEvent<{ plotArea: FiggyRect; monotonic: true }>;
   "figgy-select": CustomEvent<Record<string, unknown>>;
@@ -165,7 +168,7 @@ export declare class FiggyChartElement extends HTMLElement {
   pipelineFailures(): FiggyPipelineFailure[];
   ensureExtentEngine(): Promise<void>;
   prewarmGpuPicking(): Promise<void>;
-  prewarmAllWithProgress(onEvent: (event: unknown) => void): Promise<void>;
+  prewarmAllWithProgress(onEvent: FiggyInitProgressCallback): Promise<void>;
   prewarmAll(): Promise<void>;
   readiness(): import("./pkg/figgy.js").FiggyReadiness;
   registerFont(bytes: Uint8Array): void;
@@ -299,7 +302,7 @@ export declare class FiggyChartElement extends HTMLElement {
 
   // Editor queries (#312).
   annotationPreview(item: FiggyAnnotation): FiggyAnnotationPreview;
-  convertAnnotationAnchor(item: FiggyAnnotation, kind: "Data" | "Ratio"): FiggyAnnotation;
+  convertAnnotationAnchor(item: FiggyAnnotation, anchorKind: "Data" | "Ratio"): FiggyAnnotation;
   inspectDocumentLayout(config?: FiggyConfig, surfaceWidth?: number, surfaceHeight?: number): FiggyDocumentLayout;
   panelAt(x: number, y: number): FiggyPanelHit | null;
   dataAreaRect(): FiggyDataAreaRect;
@@ -311,7 +314,7 @@ export declare class FiggyChartElement extends HTMLElement {
   annotations(): FiggyDrawnAnnotation[];
   annotationIds(): string[];
   addAnnotation(item: FiggyAnnotation): string;
-  addCornerNote(text: FiggyRichText, corner: string): string;
+  addCornerNote(text: FiggyRichText, corner: FiggyNoteAlign): string;
   setAnnotation(id: string, item: FiggyAnnotation): void;
   removeAnnotation(id: string): void;
   dragAnnotation(id: string, dx: number, dy: number, handle?: string): boolean;
