@@ -11,7 +11,7 @@ at the time. The first crates.io publication is recorded below.
 
 [Usage and gallery](README.md) · [Backend verification](ci/STATUS.md)
 
-<a id="unreleased"></a>
+<a id="release-0190"></a>
 
 ## crates.io release — renderer 0.19.0 / model 0.13.0 / figgy 0.16.0 (2026-12-01)
 
@@ -453,8 +453,8 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   ([#357](https://github.com/shim9610/figgy/issues/357), approved in
   [this comment](https://github.com/shim9610/figgy/issues/357#issuecomment-7077230337),
   amended in [this one](https://github.com/shim9610/figgy/issues/357#issuecomment-7077549205)).
-  Range links are unreleased (crates.io tops out at renderer 0.18.1), so
-  the exit's new field is not a migration.
+  Range links are new in 0.19 (no earlier release had them), so the exit's
+  new field is not a migration.
   - The layout writes an exit into every link whose `exit_fraction` is
     `None`: `Renderer::fit_ranges`, a `Fitted` chart's registration
     (`register_chart`'s first fit) and `commit_auto_fit_all`, and in the
@@ -506,7 +506,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   - No migration: no released or published document carries a range
     link (`tests/fixtures/released` has none), so every released document
     parses, re-serializes and exports as before. Code written against the
-    unreleased pixel field sets `exit_fraction: Some(0.5)` for the bar's
+    beta's pixel field sets `exit_fraction: Some(0.5)` for the bar's
     middle; `drag_link_exit`'s third argument is now the drawn length
     (required) rather than an optional clamp. Tests
     (`range_bars_render.rs`):
@@ -754,8 +754,8 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     `ColorCycle::DEFAULT`. The browser `apply_color_cycle(cycle)` goes
     through the same method, so its legend refresh now also covers
     overlays and subplots, and it leaves the kinds above in their colours.
-  - **Removed:** `ColorCycle::color_unset` (added earlier in this beta,
-    never released). Its rule, "only series still in the starting
+  - **Removed:** `ColorCycle::color_unset` (added in an earlier 0.19 beta,
+    never in a release). Its rule, "only series still in the starting
     colour", could not tell an unset colour from a chosen one.
   - **One-time fits.** `Renderer::register_chart` with a new chart's
     config (`LayoutState::Fitted`: `Chart::sized`, `Chart::placed`,
@@ -1182,7 +1182,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     `&mut BoxSeries`, so `*parts.slot_width = w` becomes
     `parts.slot_width = w`.
 
-<a id="unreleased-model"></a>
+<a id="release-0190-model"></a>
 
 ### Model (`figgy-model` 0.13.0)
 
@@ -1240,7 +1240,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   - Tests: `a_fill_to_a_baseline_is_accepted_and_to_a_series_refused`, `the_series_round_trips_byte_identically` (filled) and `a_filled_monotonic_line_carries_the_fill_band`.
 - **Dashboard themes from one background-driven generator: light and dark** ([#530](https://github.com/shim9610/figgy/issues/530)).
   - One generator in the theme catalog derives every colour of a dashboard look from its page: the panel under the data (white on a light page, one OKLab lightness step lighter than a dark page), the ink (light or dark by the page's luminance, at least 4.5:1 against the page and the panel), the secondary text and tick labels (the ink mixed toward the page as far as 4.5:1 allows; the plan's floor is 3:1, and the theme matrix holds every `label_ink` to 4.5:1), a faint grid (the ink mixed 10 % into the panel), and a palette of eight saturated hues (blue, green, orange, purple, red, teal, pink, yellow: blue leads and yellow, which darkens to a mustard on a light panel, comes last) whose OKLCH lightness is moved until each reaches 3:1 against the panel. Rises are the green and falls the red. The colour maths (WCAG contrast, OKLab and OKLCH with gamut clipping) is a few pure functions next to the generator; no dependency is added.
-  - `ThemeFamily::Dashboard` (`"dashboard"`) is now the generator on a near-white page `#F4F5F5` with white panels. Its look changes from #527: thin 1.5 px series lines without an area fill, a faint grid, smaller text (a 20 px title) and the new palette. #527 is unreleased, so no migration note applies.
+  - `ThemeFamily::Dashboard` (`"dashboard"`) is now the generator on a near-white page `#F4F5F5` with white panels. Its look changes from #527: thin 1.5 px series lines without an area fill, a faint grid, smaller text (a 20 px title) and the new palette. #527 was in no release before 0.19.0, so no migration note applies.
   - New `ThemeFamily::DashboardDark` (`"dashboard-dark"`, last in `ThemeFamily::ALL` and `NAMES`): the generator on a near-black page `#111217` with panels `#191A1F`, otherwise as `dashboard`. Both families keep the Figgy Dashboard Sans roles of #527 and cover every chart kind and the radial chart.
   - The derived colours (page, panel, ink, tick labels, grid; palette blue, green, orange, purple, red, teal, pink, yellow):
     - `dashboard`: #F4F5F5, #FFFFFF, #212222, #6D6E6E, #E6E6E6; #3986E4 #2F9F3D #CA6800 #9D69D2 #E14754 #009A9A #C35AA4 #9E8400.
@@ -1988,7 +1988,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   supplies the density curve; any number of curve points, categories and
   raw points is drawn. Both fields are omitted from a document when unset. Code that
   builds `DataRenderType::BoxPlot` by struct literal adds `violin: None,
-  points: None` (`BoxPlot` is unreleased).
+  points: None` (`BoxPlot` is new in 0.19).
 - **A picked split violin names its half**
   ([#53](https://github.com/shim9610/figgy/issues/53)).
   `PickedDataRef::HistogramBin` and the renderer's
@@ -2166,8 +2166,8 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   draws to a `Sink` (`model::sink`): the renderer's canvas sink paints them,
   the model's sinks answer bounds, hit tests and selection boxes from the
   same parts, and drag containment reads the same parts. The renderer
-  and browser sides are under [Renderer](#unreleased-renderer) and
-  [Browser product](#unreleased-web). Migration:
+  and browser sides are under [Renderer](#release-0190-renderer) and
+  [Browser product](#release-0190-web). Migration:
   - `Selectable` requires `emit(&self, cfg, measure, sink) -> bool` instead of
     `bounds`; `bounds`, `contains` and `selection_box` are provided by the
     blanket trait `SelectionGeometry` (import it next to `Selectable`) and
@@ -2382,7 +2382,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   `CategoricalChart`, `BoxPlotChart` and `RadarChart` stay only as
   readers of the documents of releases up to 0.12, and every
   document model 0.12.1 wrote still reads. Every migration is under
-  [Migrating from the bounded group](#unreleased-bounded-migration).
+  [Migrating from the bounded group](#release-0190-bounded-migration).
   - **The radial chart is the DataLess chart**
     ([#40](https://github.com/shim9610/figgy/issues/40)). The model
     documents two chart classes: a DataLess chart is defined by its
@@ -2599,7 +2599,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   - **Value label offsets, the label hit id and the label selection**
     ([#40](https://github.com/shim9610/figgy/issues/40)). The value
     labels of `CategoryBars`, `BoxPlot` and `Radar` series are drawn (see
-    [Renderer](#unreleased-renderer)); their strings stay `labels.text`, written
+    [Renderer](#release-0190-renderer)); their strings stay `labels.text`, written
     at edit time. `CategoryBarSeriesLabels`, `BoxPlotSeriesLabels` and
     `RadarSeriesLabels` gain `offsets: Vec<[f32; 2]>`: the drag offset of each
     label in logical pixels (x right, y down), one per category, empty (and
@@ -2862,7 +2862,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   on `DataRenderType` adds `TriMesh(_)`, one on `PickedDataRef` adds
   `MeshTriangle { .. }`.
 
-<a id="unreleased-renderer"></a>
+<a id="release-0190-renderer"></a>
 
 ### Renderer (`figgy-renderer` 0.19.0)
 
@@ -4093,7 +4093,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   serialized field changes.
 - **Selection and placement, renderer side**
   ([#38](https://github.com/shim9610/figgy/issues/38); the model side is
-  under [Model](#unreleased-model)). Migration:
+  under [Model](#release-0190-model)). Migration:
   - `Renderer::refresh_axis_with_selection` takes the selected element's id
     (`Selectable::element_id`, `Option<&str>`) instead of boxes;
     `Renderer::selection_box(chart, id)` returns the box it draws.
@@ -4143,7 +4143,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     so a fit computed before such an edit could be committed on top of it.
 
   The third, in the browser product, is under
-  [Browser product](#unreleased-web). No public API or serialized field
+  [Browser product](#release-0190-web). No public API or serialized field
   changes.
 - **Annotation revision.** `ChartRenderStamp::needs_annotation_raster_since`
   now reports an annotation raster after a demo load whose items differ, a
@@ -4175,7 +4175,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   radar series through the polar line, area and scatter paths; the three
   legacy renderers and the bounded chrome are removed. Migrations and the
   look changes are under
-  [Migrating from the bounded group](#unreleased-bounded-migration).
+  [Migrating from the bounded group](#release-0190-bounded-migration).
   - **Radial decorations on the shared sinks and hit map**
     ([#40](https://github.com/shim9610/figgy/issues/40)). The radial
     frame's title, plot area and slice labels are `Selectable<RadialChart>`
@@ -4541,7 +4541,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   so a broken axis' piece frames (`frame_each_panel`) are crisp at 1x and
   2x is 1x doubled; the Grotrian scenes draw their pieces framed.
 
-<a id="unreleased-web"></a>
+<a id="release-0190-web"></a>
 
 ### Browser product (`figgy` 0.16.0)
 
@@ -4998,7 +4998,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   ([#40](https://github.com/shim9610/figgy/issues/40)). Categorical
   bar, box plot and radar documents open in `FiggyChart`; `FiggyBoundedChart`
   is the radial chart's host. Migrations are under
-  [Migrating from the bounded group](#unreleased-bounded-migration).
+  [Migrating from the bounded group](#release-0190-bounded-migration).
   - **Asynchronous radial picks.** `FiggyBoundedChart.pick`, `hover` and
     `hit_decoration` return Promises, because a radial chart picks its slices on
     the GPU ([#40](https://github.com/shim9610/figgy/issues/40)).
@@ -5059,7 +5059,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
     `"radar"` families stay errors naming the `FiggyChart` method for this
     release; an unknown family and a canvas below 160 × 160 name the radial
     chart in their errors. `FiggyChart.step_selection(dx, dy)` calls
-    `Config::step_selection` (see [Model](#unreleased-model)); it steps as
+    `Config::step_selection` (see [Model](#release-0190-model)); it steps as
     before, except that a column the wrapper has not registered counts as
     empty instead of trapping.
 
@@ -5111,7 +5111,7 @@ parallel options' `names_on_top` and `label_backdrop`, a transition's
   `null`), its plain `text` (or `null`) and its drag `offset`. A label of an
   energy-level series without `part` is refused with an error that says so.
 
-<a id="unreleased-bounded-migration"></a>
+<a id="release-0190-bounded-migration"></a>
 
 ### Migrating from the bounded group ([#40](https://github.com/shim9610/figgy/issues/40))
 
@@ -5206,7 +5206,7 @@ entries above describe the changes.
   `background`, the Cartesian selection outline or the polar picked ring
   instead of a brightened series, and the value labels described under
   Renderer; the marks themselves keep their places and shading (see
-  [Renderer](#unreleased-renderer)). A legacy
+  [Renderer](#release-0190-renderer)). A legacy
   radar document's `style.emphasis_brightness` is kept in the document but
   not drawn. The radial title moves about 2 px down into its band and is
   clipped instead of refused when wider than the canvas, and a selected

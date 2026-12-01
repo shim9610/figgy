@@ -1116,7 +1116,7 @@ lists every change and the value to write for each new field. Version 0.18.1 /
 model 0.12.1 is a patch: it adds items without changing a signature or a
 serialized field. Version 0.19.0 / model 0.13.0 is an incompatible minor with
 the public API overhaul; the
-[0.19.0 entry of the changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#unreleased)
+[0.19.0 entry of the changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#release-0190)
 gives the migration for each breaking change.
 
 The optional serde representation is not an application file-format version.
