@@ -331,8 +331,13 @@ pub use model::parallel::{ParallelAxis, ParallelOptions};
 pub mod energy_levels {
     pub use model::energy_levels::{
         InsetMarkerParts, LevelBand, LevelBandStyle, LevelHit, LevelLabelSide, LevelLayout,
-        LevelPlacement, LevelStrokeStyle, PickedRow, TransitionArrowStyle, drawn_records,
+        LevelStrokeStyle, PickedRow, TransitionArrowStyle, drawn_records,
     };
+    /// The placement bundle, for the renderer's own tests
+    /// (`test-internals`); it lives in the model's hidden `internal` module.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub use model::internal::energy_levels::LevelPlacement;
 }
 pub use model::energy_levels::{
     EnergyLevel, EnergyLevelSeries, EnergyLevelStyle, IonizationLimit, LabelPart, LevelRole,

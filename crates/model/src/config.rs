@@ -26,6 +26,7 @@ pub use picked_data::*;
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ChartTitleOptions {
     pub text: RichText,
     pub visible: bool,
@@ -38,6 +39,45 @@ pub struct ChartTitleOptions {
     ///
     /// [`fit_chart_title_margin`]: crate::layout::fit_chart_title_margin
     pub top_margin: f32,
+}
+
+impl ChartTitleOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ChartTitleOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::chart_title_options()
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: RichText) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::offset_x`], for chained construction.
+    pub fn with_offset_x(mut self, offset_x: f32) -> Self {
+        self.offset_x = offset_x;
+        self
+    }
+
+    /// Sets [`Self::offset_y`], for chained construction.
+    pub fn with_offset_y(mut self, offset_y: f32) -> Self {
+        self.offset_y = offset_y;
+        self
+    }
+
+    /// Sets [`Self::top_margin`], for chained construction.
+    pub fn with_top_margin(mut self, top_margin: f32) -> Self {
+        self.top_margin = top_margin;
+        self
+    }
 }
 
 impl ChartTitleOptions {
@@ -66,6 +106,7 @@ impl ChartTitleOptions {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct GridOptions {
     pub show_major_x: bool,
     pub major_x_color: Color,
@@ -88,12 +129,118 @@ pub struct GridOptions {
     pub minor_y_style: LineStylePreset,
 }
 
+impl GridOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `GridOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::grid_options()
+    }
+
+    /// Sets [`Self::show_major_x`], for chained construction.
+    pub fn with_show_major_x(mut self, show_major_x: bool) -> Self {
+        self.show_major_x = show_major_x;
+        self
+    }
+
+    /// Sets [`Self::major_x_color`], for chained construction.
+    pub fn with_major_x_color(mut self, major_x_color: Color) -> Self {
+        self.major_x_color = major_x_color;
+        self
+    }
+
+    /// Sets [`Self::major_x_width`], for chained construction.
+    pub fn with_major_x_width(mut self, major_x_width: f32) -> Self {
+        self.major_x_width = major_x_width;
+        self
+    }
+
+    /// Sets [`Self::major_x_style`], for chained construction.
+    pub fn with_major_x_style(mut self, major_x_style: LineStylePreset) -> Self {
+        self.major_x_style = major_x_style;
+        self
+    }
+
+    /// Sets [`Self::show_major_y`], for chained construction.
+    pub fn with_show_major_y(mut self, show_major_y: bool) -> Self {
+        self.show_major_y = show_major_y;
+        self
+    }
+
+    /// Sets [`Self::major_y_color`], for chained construction.
+    pub fn with_major_y_color(mut self, major_y_color: Color) -> Self {
+        self.major_y_color = major_y_color;
+        self
+    }
+
+    /// Sets [`Self::major_y_width`], for chained construction.
+    pub fn with_major_y_width(mut self, major_y_width: f32) -> Self {
+        self.major_y_width = major_y_width;
+        self
+    }
+
+    /// Sets [`Self::major_y_style`], for chained construction.
+    pub fn with_major_y_style(mut self, major_y_style: LineStylePreset) -> Self {
+        self.major_y_style = major_y_style;
+        self
+    }
+
+    /// Sets [`Self::show_minor_x`], for chained construction.
+    pub fn with_show_minor_x(mut self, show_minor_x: bool) -> Self {
+        self.show_minor_x = show_minor_x;
+        self
+    }
+
+    /// Sets [`Self::minor_x_color`], for chained construction.
+    pub fn with_minor_x_color(mut self, minor_x_color: Color) -> Self {
+        self.minor_x_color = minor_x_color;
+        self
+    }
+
+    /// Sets [`Self::minor_x_width`], for chained construction.
+    pub fn with_minor_x_width(mut self, minor_x_width: f32) -> Self {
+        self.minor_x_width = minor_x_width;
+        self
+    }
+
+    /// Sets [`Self::minor_x_style`], for chained construction.
+    pub fn with_minor_x_style(mut self, minor_x_style: LineStylePreset) -> Self {
+        self.minor_x_style = minor_x_style;
+        self
+    }
+
+    /// Sets [`Self::show_minor_y`], for chained construction.
+    pub fn with_show_minor_y(mut self, show_minor_y: bool) -> Self {
+        self.show_minor_y = show_minor_y;
+        self
+    }
+
+    /// Sets [`Self::minor_y_color`], for chained construction.
+    pub fn with_minor_y_color(mut self, minor_y_color: Color) -> Self {
+        self.minor_y_color = minor_y_color;
+        self
+    }
+
+    /// Sets [`Self::minor_y_width`], for chained construction.
+    pub fn with_minor_y_width(mut self, minor_y_width: f32) -> Self {
+        self.minor_y_width = minor_y_width;
+        self
+    }
+
+    /// Sets [`Self::minor_y_style`], for chained construction.
+    pub fn with_minor_y_style(mut self, minor_y_style: LineStylePreset) -> Self {
+        self.minor_y_style = minor_y_style;
+        self
+    }
+}
+
 /// Hand-drawn ("sketch") render-mode parameters. Every field has a default —
 /// JSON `{"mode":"sketch"}` alone enables the mode with stock values
 /// (`serde(default = "crate::defaults::sketch_options")`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::sketch_options"))]
+#[non_exhaustive]
 pub struct SketchOptions {
     /// Perpendicular path-displacement amplitude, in px. Default 1.5.
     pub amplitude_px: f32,
@@ -102,6 +249,33 @@ pub struct SketchOptions {
     pub wavelength_px: f32,
     /// Global seed. Same (config, data) → byte-identical output. Default 0.
     pub seed: u32,
+}
+
+impl SketchOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `SketchOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::sketch_options()
+    }
+
+    /// Sets [`Self::amplitude_px`], for chained construction.
+    pub fn with_amplitude_px(mut self, amplitude_px: f32) -> Self {
+        self.amplitude_px = amplitude_px;
+        self
+    }
+
+    /// Sets [`Self::wavelength_px`], for chained construction.
+    pub fn with_wavelength_px(mut self, wavelength_px: f32) -> Self {
+        self.wavelength_px = wavelength_px;
+        self
+    }
+
+    /// Sets [`Self::seed`], for chained construction.
+    pub fn with_seed(mut self, seed: u32) -> Self {
+        self.seed = seed;
+        self
+    }
 }
 
 /// Milkyway draw-style parameters. All fields have defaults — JSON
@@ -116,6 +290,7 @@ pub struct SketchOptions {
     feature = "serde",
     serde(default = "crate::defaults::milkyway_options")
 )]
+#[non_exhaustive]
 pub struct MilkywayOptions {
     /// Stars per 100 px of arc length. Default 14.0.
     pub star_density: f32,
@@ -159,6 +334,93 @@ pub struct MilkywayOptions {
     pub seed: u32,
 }
 
+impl MilkywayOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `MilkywayOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::milkyway_options()
+    }
+
+    /// Sets [`Self::star_density`], for chained construction.
+    pub fn with_star_density(mut self, star_density: f32) -> Self {
+        self.star_density = star_density;
+        self
+    }
+
+    /// Sets [`Self::ribbon_width_px`], for chained construction.
+    pub fn with_ribbon_width_px(mut self, ribbon_width_px: f32) -> Self {
+        self.ribbon_width_px = ribbon_width_px;
+        self
+    }
+
+    /// Sets [`Self::ribbon_intensity`], for chained construction.
+    pub fn with_ribbon_intensity(mut self, ribbon_intensity: f32) -> Self {
+        self.ribbon_intensity = ribbon_intensity;
+        self
+    }
+
+    /// Sets [`Self::star_scale`], for chained construction.
+    pub fn with_star_scale(mut self, star_scale: f32) -> Self {
+        self.star_scale = star_scale;
+        self
+    }
+
+    /// Sets [`Self::star_brightness`], for chained construction.
+    pub fn with_star_brightness(mut self, star_brightness: f32) -> Self {
+        self.star_brightness = star_brightness;
+        self
+    }
+
+    /// Sets [`Self::spread_px`], for chained construction.
+    pub fn with_spread_px(mut self, spread_px: f32) -> Self {
+        self.spread_px = spread_px;
+        self
+    }
+
+    /// Sets [`Self::structure_scale`], for chained construction.
+    pub fn with_structure_scale(mut self, structure_scale: f32) -> Self {
+        self.structure_scale = structure_scale;
+        self
+    }
+
+    /// Sets [`Self::faint_bias`], for chained construction.
+    pub fn with_faint_bias(mut self, faint_bias: f32) -> Self {
+        self.faint_bias = faint_bias;
+        self
+    }
+
+    /// Sets [`Self::glow`], for chained construction.
+    pub fn with_glow(mut self, glow: f32) -> Self {
+        self.glow = glow;
+        self
+    }
+
+    /// Sets [`Self::nebula`], for chained construction.
+    pub fn with_nebula(mut self, nebula: f32) -> Self {
+        self.nebula = nebula;
+        self
+    }
+
+    /// Sets [`Self::dust`], for chained construction.
+    pub fn with_dust(mut self, dust: f32) -> Self {
+        self.dust = dust;
+        self
+    }
+
+    /// Sets [`Self::planet_rim`], for chained construction.
+    pub fn with_planet_rim(mut self, planet_rim: f32) -> Self {
+        self.planet_rim = planet_rim;
+        self
+    }
+
+    /// Sets [`Self::seed`], for chained construction.
+    pub fn with_seed(mut self, seed: u32) -> Self {
+        self.seed = seed;
+        self
+    }
+}
+
 /// Constellation draw-style parameters. All fields have defaults. Only
 /// `ScatterLine` series are drawn: PSF-rendered stars sit at the scatter data
 /// points, connected by a translucent line.
@@ -168,11 +430,33 @@ pub struct MilkywayOptions {
     feature = "serde",
     serde(default = "crate::defaults::constellation_options")
 )]
+#[non_exhaustive]
 pub struct ConstellationOptions {
     /// Opacity applied to the point stars. Default 1.0.
     pub star_opacity: f32,
     /// Opacity applied to the connecting line. Default 0.45.
     pub line_opacity: f32,
+}
+
+impl ConstellationOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ConstellationOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::constellation_options()
+    }
+
+    /// Sets [`Self::star_opacity`], for chained construction.
+    pub fn with_star_opacity(mut self, star_opacity: f32) -> Self {
+        self.star_opacity = star_opacity;
+        self
+    }
+
+    /// Sets [`Self::line_opacity`], for chained construction.
+    pub fn with_line_opacity(mut self, line_opacity: f32) -> Self {
+        self.line_opacity = line_opacity;
+        self
+    }
 }
 
 /// UI-facing metadata for one stylized-mode parameter.
@@ -349,6 +633,7 @@ pub enum BarAlign {
 ///   cannot have two colourbars with different scales.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ColorBarOptions {
     /// False draws nothing and reserves no band. Field and colour-mapped
     /// series still render.
@@ -388,6 +673,93 @@ pub struct ColorBarOptions {
     pub border_width: f32,
     /// The z axis. See the type docs — this is the SSoT for the z range.
     pub axis: AxisOptions,
+}
+
+impl ColorBarOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ColorBarOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::host_color_bar_options()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::side`], for chained construction.
+    pub fn with_side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+
+    /// Sets [`Self::thickness_px`], for chained construction.
+    pub fn with_thickness_px(mut self, thickness_px: f32) -> Self {
+        self.thickness_px = thickness_px;
+        self
+    }
+
+    /// Sets [`Self::gap_px`], for chained construction.
+    pub fn with_gap_px(mut self, gap_px: f32) -> Self {
+        self.gap_px = gap_px;
+        self
+    }
+
+    /// Sets [`Self::length_frac`], for chained construction.
+    pub fn with_length_frac(mut self, length_frac: f32) -> Self {
+        self.length_frac = length_frac;
+        self
+    }
+
+    /// Sets [`Self::align`], for chained construction.
+    pub fn with_align(mut self, align: BarAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// Sets [`Self::offset_x`], for chained construction.
+    pub fn with_offset_x(mut self, offset_x: f32) -> Self {
+        self.offset_x = offset_x;
+        self
+    }
+
+    /// Sets [`Self::offset_y`], for chained construction.
+    pub fn with_offset_y(mut self, offset_y: f32) -> Self {
+        self.offset_y = offset_y;
+        self
+    }
+
+    /// Sets [`Self::colormap`], for chained construction.
+    pub fn with_colormap(mut self, colormap: ColorMap) -> Self {
+        self.colormap = colormap;
+        self
+    }
+
+    /// Sets [`Self::nan_color`], for chained construction.
+    pub fn with_nan_color(mut self, nan_color: Color) -> Self {
+        self.nan_color = nan_color;
+        self
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Color) -> Self {
+        self.border_color = border_color;
+        self
+    }
+
+    /// Sets [`Self::border_width`], for chained construction.
+    pub fn with_border_width(mut self, border_width: f32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Sets [`Self::axis`], for chained construction.
+    pub fn with_axis(mut self, axis: AxisOptions) -> Self {
+        self.axis = axis;
+        self
+    }
 }
 
 impl ColorBarOptions {

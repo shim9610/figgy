@@ -86,17 +86,17 @@ fn gamma_spectrum(r: &mut Renderer, out: &Path) -> Result {
     }
     // The cut and its marks need the axis line they sit on.
     config.bottom_x.line_visible = true;
-    config.bottom_x.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(760., 1080.)],
-        style: AxisBreakStyle::Continuous,
-        mark: BreakMark::Slash {
-            size: 14.,
-            color: Some(ink),
-            width: 2.,
-        },
-        frame_each_panel: false,
-        ..AxisBreaks::default()
-    });
+    config.bottom_x.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(760., 1080.)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_mark(BreakMark::Slash {
+                size: 14.,
+                color: Some(ink),
+                width: 2.,
+            })
+            .with_frame_each_panel(false),
+    );
     let label = |x: f64, y: f64, text: &str, size: f32, color: Color| {
         Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Data { x, y },

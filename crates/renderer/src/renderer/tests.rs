@@ -6321,18 +6321,18 @@ fn picked_overlay_rings_a_zero_size_scatter_errorbar_anchor() {
     r.add_column("ey", &col_f64(vec![1.0])).unwrap();
 
     let mut chart = basic_errorbar_chart();
-    chart.config_mut().picked_data = Some(crate::config::DataSelectionsConfig {
-        visible: true,
-        refs: vec![crate::config::PickedDataRef::Point {
-            source_id: None,
-            series_id: "err".into(),
-            point_index: 0,
-        }],
-        highlight_color: Color::new(0.0, 1.0, 0.0, 1.0),
-        outline_width_px: 3.0,
-        point_radius_extra_px: 8.0,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        crate::config::DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![crate::config::PickedDataRef::Point {
+                source_id: None,
+                series_id: "err".into(),
+                point_index: 0,
+            }])
+            .with_highlight_color(Color::new(0.0, 1.0, 0.0, 1.0))
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(8.0),
+    );
     let mut scatter = test_scatter_style();
     scatter.point_size = 0.0;
     let series = [SeriesConfig::new(
@@ -6757,18 +6757,18 @@ fn override_only_scatter_picked_ring_paints_on_screen_and_export() {
     renderer.add_column("y", &col_f64(vec![2.5, 2.5])).unwrap();
 
     let mut chart = basic_errorbar_chart();
-    chart.config_mut().picked_data = Some(crate::config::DataSelectionsConfig {
-        visible: true,
-        refs: vec![crate::config::PickedDataRef::Point {
-            source_id: None,
-            series_id: "ov-scatter".into(),
-            point_index: 0,
-        }],
-        highlight_color: Color::new(0.0, 1.0, 0.0, 1.0),
-        outline_width_px: 3.0,
-        point_radius_extra_px: 8.0,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        crate::config::DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![crate::config::PickedDataRef::Point {
+                source_id: None,
+                series_id: "ov-scatter".into(),
+                point_index: 0,
+            }])
+            .with_highlight_color(Color::new(0.0, 1.0, 0.0, 1.0))
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(8.0),
+    );
     let series = [override_only_scatter_series("ov-scatter", "x", "y")];
     let rendered = render_mapped_style_case(&mut renderer, &chart, &series);
 
@@ -7064,17 +7064,17 @@ fn picked_ring_follows_the_size_map() {
         None,
         Some(("s", SizeScale::Radius)),
     )];
-    let picked = |point_index: usize| crate::config::DataSelectionsConfig {
-        visible: true,
-        refs: vec![crate::config::PickedDataRef::Point {
-            source_id: None,
-            series_id: "ring".into(),
-            point_index,
-        }],
-        highlight_color: Color::new(0.0, 1.0, 0.0, 1.0),
-        outline_width_px: 3.0,
-        point_radius_extra_px: 4.0,
-        ..Default::default()
+    let picked = |point_index: usize| {
+        crate::config::DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![crate::config::PickedDataRef::Point {
+                source_id: None,
+                series_id: "ring".into(),
+                point_index,
+            }])
+            .with_highlight_color(Color::new(0.0, 1.0, 0.0, 1.0))
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(4.0)
     };
 
     let mut chart = basic_errorbar_chart();
@@ -8387,14 +8387,14 @@ fn milkyway_arc_star_density_is_sampling_invariant() {
     // Stars only: ribbon/backdrop/glow off so the ink count measures the
     // star field alone. Density 60 needs ~540 stars over this arc — the
     // old per-segment budget would cap the 8-point series at 7·24 = 168.
-    config.draw_style = crate::config::DrawStyle::Milkyway(crate::config::MilkywayOptions {
-        star_density: 60.0,
-        ribbon_intensity: 0.0,
-        nebula: 0.0,
-        dust: 0.0,
-        glow: 0.0,
-        ..Default::default()
-    });
+    config.draw_style = crate::config::DrawStyle::Milkyway(
+        crate::config::MilkywayOptions::new()
+            .with_star_density(60.0)
+            .with_ribbon_intensity(0.0)
+            .with_nebula(0.0)
+            .with_dust(0.0)
+            .with_glow(0.0),
+    );
     let mut chart = Chart::new(config);
     chart.set_x_range(-0.05, 1.05);
     chart.set_y_range(0.0, 100.0);
@@ -8486,14 +8486,14 @@ fn milkyway_stars_draw_past_two_million_arc_slots() {
         width: 640,
         height: 400,
     });
-    config.draw_style = crate::config::DrawStyle::Milkyway(crate::config::MilkywayOptions {
-        star_density: 60.0,
-        ribbon_intensity: 0.0,
-        nebula: 0.0,
-        dust: 0.0,
-        glow: 0.0,
-        ..Default::default()
-    });
+    config.draw_style = crate::config::DrawStyle::Milkyway(
+        crate::config::MilkywayOptions::new()
+            .with_star_density(60.0)
+            .with_ribbon_intensity(0.0)
+            .with_nebula(0.0)
+            .with_dust(0.0)
+            .with_glow(0.0),
+    );
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 1.0);
     chart.set_y_range(0.0, 100.0);
@@ -8661,12 +8661,12 @@ fn milkyway_export_zero_dust_zero_nebula_has_plain_background() {
         axis.tick = crate::config::TickVisibility::None;
         axis.line_visible = false;
     }
-    config.draw_style = crate::config::DrawStyle::Milkyway(crate::config::MilkywayOptions {
-        nebula: 0.0,
-        dust: 0.0,
-        glow: 0.0,
-        ..Default::default()
-    });
+    config.draw_style = crate::config::DrawStyle::Milkyway(
+        crate::config::MilkywayOptions::new()
+            .with_nebula(0.0)
+            .with_dust(0.0)
+            .with_glow(0.0),
+    );
     let chart = Chart::new(config);
 
     for scale in [1.0, 2.0] {

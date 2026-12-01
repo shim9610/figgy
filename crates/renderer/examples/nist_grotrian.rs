@@ -353,10 +353,11 @@ pub fn render(r: &mut Renderer, out: &Path, levels: &Path, lines: &Path) -> Resu
     // shown once, in a note in the plot's corner (#258).
     series.style.wavelength_labels = Some(
         renderer::WavelengthLabels::new()
-            .with_format(renderer::format::PlainNumberFormat {
-                decimals: Some(1),
-                trim_zeros: false,
-            })
+            .with_format(
+                renderer::format::PlainNumberFormat::new()
+                    .with_decimals(Some(1))
+                    .with_trim_zeros(false),
+            )
             .with_unit(None)
             .with_text(RichText::plain("", Color::from_rgb8(150, 90, 0), 18.0, "")),
     );
@@ -392,23 +393,12 @@ pub fn render(r: &mut Renderer, out: &Path, levels: &Path, lines: &Path) -> Resu
     }
     // The headers name the total spin S in TeX.
     let header = |text: &str| RichText::from_tex(text, Color::from_rgb8(24, 39, 63), 21.0, "");
-    c.config_mut().bottom_x.category_groups = Some(renderer::config::CategoryGroups {
-        groups: vec![
-            renderer::config::CategoryGroup {
-                label: header(r"Singlets ($S = 0$)")?,
-                first: "1S".into(),
-                last: "1F*".into(),
-                bracket: true,
-            },
-            renderer::config::CategoryGroup {
-                label: header(r"Triplets ($S = 1$)")?,
-                first: "3S".into(),
-                last: "3F*".into(),
-                bracket: true,
-            },
-        ],
-        offset: [0.0; 2],
-    });
+    c.config_mut().bottom_x.category_groups = Some(renderer::config::CategoryGroups::new(vec![
+        renderer::config::CategoryGroup::new(header(r"Singlets ($S = 0$)")?, "1S", "1F*")
+            .with_bracket(true),
+        renderer::config::CategoryGroup::new(header(r"Triplets ($S = 1$)")?, "3S", "3F*")
+            .with_bracket(true),
+    ]));
     c.config_mut().bottom_x.categories = Some(categories.into());
     // Text read beside the levels: energy ticks at 20 px, the title at 22.
     let config = c.config_mut();

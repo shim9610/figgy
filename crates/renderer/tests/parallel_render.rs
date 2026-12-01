@@ -130,14 +130,17 @@ fn bare_config() -> Config {
     config.left_y.min = 0.0;
     config.left_y.max = 1.0;
     config.left_y.major_spacing = 0.25;
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: RANGES
-            .iter()
-            .map(|(min, max)| ParallelAxis::new(*min, *max))
-            .collect(),
-    }));
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes(
+                RANGES
+                    .iter()
+                    .map(|(min, max)| ParallelAxis::new(*min, *max))
+                    .collect(),
+            )
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
     config
 }
 
@@ -495,18 +498,19 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
 
     let mut highlighted = config.clone();
     let width_px = 3.0f32;
-    highlighted.picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "rows".into(),
-            point_index: 1,
-        }],
-        highlight_color: HIGHLIGHT,
-        outline_width_px: width_px,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    highlighted.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "rows".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(HIGHLIGHT)
+            .with_outline_width_px(width_px)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let chart = Chart::new(highlighted);
     let img = r
         .export_rgba(
@@ -543,14 +547,13 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
 #[test]
 fn step_selection_walks_the_rows() {
     let mut config = bare_config();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "rows".into(),
             point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let columns = ids("rows");
     let series = [series("rows", &columns, RED, None)];
     let len = |id: &str| (id == "rows_2").then_some(3).or(Some(5));
@@ -1131,11 +1134,12 @@ fn a_million_rows_over_eight_axes_draw_and_pick() {
             .map(|i| Category::new(format!("x{i}"), format!("x{i}")))
             .collect(),
     );
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: (0..axes).map(|_| ParallelAxis::new(0.0, 100.0)).collect(),
-    }));
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes((0..axes).map(|_| ParallelAxis::new(0.0, 100.0)).collect())
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
     let series = SeriesConfig::new(
         "big",
         columns[0].clone(),

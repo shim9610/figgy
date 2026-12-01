@@ -116,18 +116,18 @@ fn edits() -> Vec<Edit> {
     edit!(bottom_x.label_style.significant_digits, 5, Prefix);
     edit!(
         bottom_x.label_style.format,
-        crate::format::LabelFormat::Auto(crate::format::AutoNumberFormat {
-            uniform_decimals: false,
-            ..crate::format::AutoNumberFormat::DEFAULT
-        }),
+        crate::format::LabelFormat::Auto(
+            crate::format::AutoNumberFormat::DEFAULT.with_uniform_decimals(false)
+        ),
         Prefix
     );
     edit!(
         bottom_x.label_style.format,
-        crate::format::LabelFormat::Plain(crate::format::PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: true,
-        }),
+        crate::format::LabelFormat::Plain(
+            crate::format::PlainNumberFormat::new()
+                .with_decimals(Some(1))
+                .with_trim_zeros(true)
+        ),
         Prefix
     );
     macro_rules! grid {
@@ -613,10 +613,10 @@ fn category_edits() -> Vec<Edit> {
     category!(
         "bottom_x.category_bands",
         |c| {
-            c.bottom_x.category_bands = Some(crate::config::CategoryBands {
-                fill: crate::Color::from_rgb8(200, 210, 230),
-                every: crate::config::CategoryBandEvery::Alternate,
-            })
+            c.bottom_x.category_bands = Some(
+                crate::config::CategoryBands::new(crate::Color::from_rgb8(200, 210, 230))
+                    .with_every(crate::config::CategoryBandEvery::Alternate),
+            )
         },
         Prefix,
         Changed
@@ -624,10 +624,10 @@ fn category_edits() -> Vec<Edit> {
     category!(
         "top_x.category_bands",
         |c| {
-            c.top_x.category_bands = Some(crate::config::CategoryBands {
-                fill: crate::Color::from_rgb8(200, 210, 230),
-                every: crate::config::CategoryBandEvery::Alternate,
-            })
+            c.top_x.category_bands = Some(
+                crate::config::CategoryBands::new(crate::Color::from_rgb8(200, 210, 230))
+                    .with_every(crate::config::CategoryBandEvery::Alternate),
+            )
         },
         Prefix,
         Unchanged
@@ -686,15 +686,14 @@ fn category_edits() -> Vec<Edit> {
     );
     category!(
         "bottom_x.category_groups (None -> Some)",
-        |c| c.bottom_x.category_groups = Some(crate::config::CategoryGroups {
-            groups: vec![crate::config::CategoryGroup {
-                label: crate::text::RichText::plain("Group", crate::Color::BLACK, 12.0, ""),
-                first: "a".into(),
-                last: "b".into(),
-                bracket: true,
-            }],
-            offset: [0.0; 2],
-        }),
+        |c| c.bottom_x.category_groups = Some(crate::config::CategoryGroups::new(vec![
+            crate::config::CategoryGroup::new(
+                crate::text::RichText::plain("Group", crate::Color::BLACK, 12.0, ""),
+                "a",
+                "b"
+            )
+            .with_bracket(true)
+        ])),
         Prefix,
         Changed
     );
@@ -835,10 +834,7 @@ fn baseline_with_log_axes() -> Config {
 /// A break cutting `from..to` out of an axis, `Continuous` with the default
 /// gap and mark (#200).
 fn cut(from: f64, to: f64) -> crate::config::AxisBreaks {
-    crate::config::AxisBreaks {
-        ranges: vec![crate::config::AxisBreak::new(from, to)],
-        ..Default::default()
-    }
+    crate::config::AxisBreaks::new().with_ranges(vec![crate::config::AxisBreak::new(from, to)])
 }
 
 /// The baseline with `bottom_x` cut `Continuous` and `left_y` cut `Panels`,
@@ -846,10 +842,7 @@ fn cut(from: f64, to: f64) -> crate::config::AxisBreaks {
 fn baseline_with_breaks() -> Config {
     let mut c = baseline();
     c.bottom_x.breaks = Some(cut(0.4, 0.55));
-    c.left_y.breaks = Some(crate::config::AxisBreaks {
-        style: crate::config::AxisBreakStyle::Panels,
-        ..cut(0.45, 0.6)
-    });
+    c.left_y.breaks = Some(cut(0.45, 0.6).with_style(crate::config::AxisBreakStyle::Panels));
     c
 }
 
@@ -966,11 +959,11 @@ fn baseline_with_crowded_corner() -> Config {
     for (a, font) in [(&mut c.bottom_x, 24.0), (&mut c.left_y, 40.0)] {
         a.min = 0.0;
         a.label_style.font_size = font;
-        a.label_style.format =
-            crate::format::LabelFormat::Plain(crate::format::PlainNumberFormat {
-                decimals: Some(2),
-                trim_zeros: false,
-            });
+        a.label_style.format = crate::format::LabelFormat::Plain(
+            crate::format::PlainNumberFormat::new()
+                .with_decimals(Some(2))
+                .with_trim_zeros(false),
+        );
     }
     // The corner drops a label as drawn, and `Keep` draws it.
     let left = |c: &Config| {
@@ -2112,9 +2105,6 @@ fn matrix(resident: bool, cache: bool) {
 // against this same catalogue.
 #[test]
 fn config_fields_are_classified() {
-    use crate::config::{
-        AxisTitleOptions, ChartTitleOptions, ColorBarOptions, GridOptions, LabelStyle,
-    };
     let with_colorbar = baseline_with_colorbar();
     let model::internal::fields::ConfigFields {
         chart_area: _,  // chart_area.x/y/width/height: Packed
@@ -2170,7 +2160,7 @@ fn config_fields_are_classified() {
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
     } = model::internal::fields::axis_options(top_x);
-    let LabelStyle {
+    let model::internal::fields::LabelStyleFields {
         visible: _,
         color: _,
         font_size: _,
@@ -2181,21 +2171,21 @@ fn config_fields_are_classified() {
         format: _,
         significant_digits: _,
         clearance: _, // axis!(...).label_style.clearance + label_clearance_edits(): Prefix
-    } = label_style;
-    let AxisTitleOptions {
+    } = model::internal::fields::label_style(label_style);
+    let model::internal::fields::AxisTitleOptionsFields {
         text: _,
         visible: _,
         offset_x: _,
         offset_y: _,
-    } = title_option;
-    let ChartTitleOptions {
+    } = model::internal::fields::axis_title_options(title_option);
+    let model::internal::fields::ChartTitleOptionsFields {
         text: _,
         visible: _,
         offset_x: _,
         offset_y: _,
         top_margin: _,
-    } = chart_title;
-    let GridOptions {
+    } = model::internal::fields::chart_title_options(chart_title);
+    let model::internal::fields::GridOptionsFields {
         show_major_x: _,
         major_x_color: _,
         major_x_width: _,
@@ -2212,8 +2202,8 @@ fn config_fields_are_classified() {
         minor_y_color: _,
         minor_y_width: _,
         minor_y_style: _,
-    } = grid;
-    let crate::legend::Legend {
+    } = model::internal::fields::grid_options(grid);
+    let model::internal::fields::LegendFields {
         visible: _,
         content: _,
         corner: _,
@@ -2222,8 +2212,8 @@ fn config_fields_are_classified() {
         padding: _,
         bg_color: _,
         border_color: _,
-    } = baseline().legend;
-    let ColorBarOptions {
+    } = model::internal::fields::legend(&baseline().legend);
+    let model::internal::fields::ColorBarOptionsFields {
         visible: _,
         side: _,
         thickness_px: _,
@@ -2237,9 +2227,11 @@ fn config_fields_are_classified() {
         border_color: _,
         border_width: _,
         axis: _,
-    } = colorbar
-        .as_ref()
-        .expect("the colourbar baseline has a colourbar");
+    } = model::internal::fields::color_bar_options(
+        colorbar
+            .as_ref()
+            .expect("the colourbar baseline has a colourbar"),
+    );
     // The annotation layer: `visible` skips the composite only (no raster,
     // no annotation raster); `items` redo the annotation rasters only
     // (`annotation_edits`, the annotation revision), never the axis raster.
@@ -2890,25 +2882,23 @@ fn feynman_family() -> EditFamily {
             ("x range", |c| c.bottom_x.max = 1.4),
             ("y range", |c| c.left_y.min = -0.2),
             ("a picked vertex", |c| {
-                c.picked_data = Some(crate::config::DataSelectionsConfig {
-                    refs: vec![crate::config::PickedDataRef::FeynmanVertex {
+                c.picked_data = Some(crate::config::DataSelectionsConfig::new().with_refs(vec![
+                    crate::config::PickedDataRef::FeynmanVertex {
                         source_id: None,
                         series_id: "d".into(),
                         vertex_index: 1,
-                    }],
-                    ..Default::default()
-                })
+                    },
+                ]))
             }),
             ("a picked label", |c| {
-                c.picked_data = Some(crate::config::DataSelectionsConfig {
-                    refs: vec![crate::config::PickedDataRef::FeynmanLabel {
+                c.picked_data = Some(crate::config::DataSelectionsConfig::new().with_refs(vec![
+                    crate::config::PickedDataRef::FeynmanLabel {
                         source_id: None,
                         series_id: "d".into(),
                         part: crate::FeynmanLabelPart::Propagator,
                         index: 1,
-                    }],
-                    ..Default::default()
-                })
+                    },
+                ]))
             }),
             ("a narrower plot", |c| c.left_y.out_margin = 60.0),
         ],
@@ -3153,14 +3143,13 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
             c.right_y.scale = AxisScale::Logarithmic;
         }),
         ("picked_data", |c| {
-            c.picked_data = Some(crate::DataSelectionsConfig {
-                refs: vec![crate::PickedDataRef::Point {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::Point {
                     source_id: None,
                     series_id: "s".into(),
                     point_index: 2,
-                }],
-                ..crate::DataSelectionsConfig::default()
-            });
+                },
+            ]));
         }),
     ];
     for (name, apply) in config_edits {
@@ -3222,14 +3211,13 @@ fn ssot_selection_edits_replace_only_the_overlay() {
         ("refs.clear", |s| s.refs.clear()),
     ];
     let mut base = baseline();
-    base.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    base.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "s".into(),
             point_index: 2,
-        }],
-        ..Default::default()
-    });
+        }]),
+    );
     let edited = |name: &str, edit: fn(&mut DataSelectionsConfig)| {
         let mut c = base.clone();
         edit(c.picked_data.as_mut().unwrap());

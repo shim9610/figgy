@@ -59,20 +59,18 @@ fn test_config(style: DrawStyle) -> Config {
 
 fn styles() -> [DrawStyle; 3] {
     [
-        DrawStyle::Sketch(SketchOptions {
-            amplitude_px: 2.4,
-            wavelength_px: 43.0,
-            seed: 73,
-        }),
-        DrawStyle::Milkyway(MilkywayOptions {
-            seed: 291,
-            planet_rim: 0.67,
-            ..Default::default()
-        }),
-        DrawStyle::Constellation(ConstellationOptions {
-            star_opacity: 0.79,
-            line_opacity: 0.37,
-        }),
+        DrawStyle::Sketch(
+            SketchOptions::new()
+                .with_amplitude_px(2.4)
+                .with_wavelength_px(43.0)
+                .with_seed(73),
+        ),
+        DrawStyle::Milkyway(MilkywayOptions::new().with_seed(291).with_planet_rim(0.67)),
+        DrawStyle::Constellation(
+            ConstellationOptions::new()
+                .with_star_opacity(0.79)
+                .with_line_opacity(0.37),
+        ),
     ]
 }
 

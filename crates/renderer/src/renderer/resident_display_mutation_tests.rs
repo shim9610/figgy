@@ -398,12 +398,12 @@ fn radar_config() -> Config {
     );
     c.left_y.min = 0.0;
     c.left_y.max = 1.0;
-    c.set_polar(Some(crate::PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        grid_shape: Some(crate::GridShape::Polygon),
-        ..Default::default()
-    }));
+    c.set_polar(Some(
+        crate::PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_grid_shape(Some(crate::GridShape::Polygon)),
+    ));
     c
 }
 
@@ -524,12 +524,12 @@ fn feynman_series() -> Vec<SeriesConfig> {
 /// A polar panel holding the panel's heatmap and its contours (#208).
 fn polar_field_config() -> Config {
     let mut c = chart_config();
-    c.set_polar(Some(crate::PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        inner_radius_fraction: 0.1,
-        ..Default::default()
-    }));
+    c.set_polar(Some(
+        crate::PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_inner_radius_fraction(0.1),
+    ));
     c
 }
 

@@ -972,14 +972,15 @@ fn a_broken_axis_shades_each_piece_and_leaves_the_gap_empty() {
     )];
     for style in [AxisBreakStyle::Continuous, AxisBreakStyle::Panels] {
         let mut chart = chart(Some(bar.clone()));
-        chart.config_mut().bottom_x.breaks = Some(AxisBreaks {
-            ranges: vec![AxisBreak::new(0.8, 1.2)],
-            style,
-            gap_px: 24.0,
-            mark: BreakMark::None,
-            frame_each_panel: false,
-            sizing: Default::default(),
-        });
+        chart.config_mut().bottom_x.breaks = Some(
+            AxisBreaks::new()
+                .with_ranges(vec![AxisBreak::new(0.8, 1.2)])
+                .with_style(style)
+                .with_gap_px(24.0)
+                .with_mark(BreakMark::None)
+                .with_frame_each_panel(false)
+                .with_sizing(Default::default()),
+        );
         let config = chart.config().clone();
         for scale in [1.0f32, 2.0] {
             let img = export(&mut renderer, &chart, &series, scale);
@@ -1392,13 +1393,13 @@ fn the_highlight_outlines_the_triangle_and_widens_the_level() {
         let plain = wide_chart(Some(colorbar(0.0, 6.0)));
         let selected = |refs| {
             let mut chart = wide_chart(Some(colorbar(0.0, 6.0)));
-            chart.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-                refs: vec![refs],
-                highlight_color: highlight,
-                outline_width_px: 3.0,
-                contour_width_extra_px: 6.0,
-                ..renderer::DataSelectionsConfig::default()
-            });
+            chart.config_mut().picked_data = Some(
+                renderer::DataSelectionsConfig::new()
+                    .with_refs(vec![refs])
+                    .with_highlight_color(highlight)
+                    .with_outline_width_px(3.0)
+                    .with_contour_width_extra_px(6.0),
+            );
             chart
         };
         let before = export(&mut renderer, &plain, &series, scale);

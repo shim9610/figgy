@@ -1582,11 +1582,11 @@ fn polar(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.left_y.min = 0.0;
     config.left_y.max = 3.0;
     config.left_y.major_spacing = 0.5;
-    config.set_polar(Some(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 6 },
-        radial_label_angle_degrees: Some(90.0),
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_interpolation(PolarInterpolation::Arc { pieces: 6 })
+            .with_radial_label_angle_degrees(Some(90.0)),
+    ));
     rebuild_legends(&mut config, &series);
     Ok(CartesianScene {
         config,
@@ -3437,10 +3437,11 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             DataRenderType::Ternary(
                 TernarySeries::new("tn_field_cr")
                     .with_line(Some(line_style(Color::from_rgb8(214, 96, 40), 1.2)))
-                    .with_region(Some(renderer::TernaryRegionStyle {
-                        color: Color::from_rgb8(244, 160, 90),
-                        opacity: 0.3,
-                    })),
+                    .with_region(Some(
+                        renderer::TernaryRegionStyle::new()
+                            .with_color(Color::from_rgb8(244, 160, 90))
+                            .with_opacity(0.3),
+                    )),
             ),
         ),
         series(
@@ -3475,7 +3476,7 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         right.title_option.text.font.clone(),
     );
     config.right_y = right;
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     for axis in [
         &mut config.bottom_x,
         &mut config.left_y,
@@ -3580,14 +3581,15 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                         .expect("the surface scene's colourbar range gives nice levels");
                     contour
                 }))
-                .with_surface(Some(SurfaceStyle {
-                    wireframe: Some(SurfaceWireframe {
-                        color: Color::new(0.1, 0.1, 0.1, 0.35),
-                        width: 0.8,
-                    }),
-                    material: renderer::Material::Matte,
-                    ..SurfaceStyle::default()
-                })),
+                .with_surface(Some(
+                    SurfaceStyle::new()
+                        .with_wireframe(Some(
+                            SurfaceWireframe::new()
+                                .with_color(Color::new(0.1, 0.1, 0.1, 0.35))
+                                .with_width(0.8),
+                        ))
+                        .with_material(renderer::Material::Matte),
+                )),
             ),
         ),
         trajectory,
@@ -3749,14 +3751,15 @@ fn tri_mesh(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     cylinder_mesh(r)?;
-    let mut pressure = cylinder_series(Some(SurfaceStyle {
-        wireframe: Some(SurfaceWireframe {
-            color: Color::new(0.1, 0.1, 0.1, 0.3),
-            width: 0.6,
-        }),
-        material: renderer::Material::Matte,
-        ..SurfaceStyle::default()
-    }));
+    let mut pressure = cylinder_series(Some(
+        SurfaceStyle::new()
+            .with_wireframe(Some(
+                SurfaceWireframe::new()
+                    .with_color(Color::new(0.1, 0.1, 0.1, 0.3))
+                    .with_width(0.6),
+            ))
+            .with_material(renderer::Material::Matte),
+    ));
     pressure.z_column = Some("tm_cp".into());
     let series = vec![pressure];
     // Short axis titles and five x labels: a box edge is foreshortened, so a
@@ -4227,12 +4230,12 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|d| Category::new(d.to_lowercase(), *d))
             .collect(),
     );
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        radial_label_angle_degrees: Some(90.0),
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_radial_label_angle_degrees(Some(90.0)),
+    ));
     config.set_bar_groups(Some(
         BarGroups::new()
             .with_mode(CategoryBarMode::Stacked)
@@ -4381,12 +4384,12 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .collect(),
     )?;
     let cut = |style, from, to| {
-        Some(AxisBreaks {
-            ranges: vec![AxisBreak::new(from, to)],
-            style,
-            gap_px: 12.0,
-            ..AxisBreaks::default()
-        })
+        Some(
+            AxisBreaks::new()
+                .with_ranges(vec![AxisBreak::new(from, to)])
+                .with_style(style)
+                .with_gap_px(12.0),
+        )
     };
     let (w, h) = (DOC_W, DOC_H / 2);
     let mut config = base_config(
@@ -4546,19 +4549,22 @@ fn parallel(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.grid.show_minor_x = false;
     config.grid.show_minor_y = false;
     // Each axis spans its measurement with a little room past the data.
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: ranges
-            .iter()
-            .map(|(lo, hi)| {
-                let pad = (hi - lo) * 0.05;
-                let lo = ((lo - pad) * 10.0).floor() / 10.0;
-                let hi = ((hi + pad) * 10.0).ceil() / 10.0;
-                ParallelAxis::new(lo, hi)
-            })
-            .collect(),
-    }));
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes(
+                ranges
+                    .iter()
+                    .map(|(lo, hi)| {
+                        let pad = (hi - lo) * 0.05;
+                        let lo = ((lo - pad) * 10.0).floor() / 10.0;
+                        let hi = ((hi + pad) * 10.0).ceil() / 10.0;
+                        ParallelAxis::new(lo, hi)
+                    })
+                    .collect(),
+            )
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
     let mut bar = default::default_colorbar_options();
     bar.colormap = ColorMap::Viridis;
     bar.axis.min = 0.0;
@@ -4974,10 +4980,11 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     // (#258).
     series.style.wavelength_labels = Some(
         renderer::WavelengthLabels::new()
-            .with_format(renderer::format::PlainNumberFormat {
-                decimals: Some(1),
-                trim_zeros: false,
-            })
+            .with_format(
+                renderer::format::PlainNumberFormat::new()
+                    .with_decimals(Some(1))
+                    .with_trim_zeros(false),
+            )
             .with_unit(None)
             .with_text(RichText::plain("", Color::from_rgb8(150, 90, 0), 10.0, "")),
     );
@@ -5022,38 +5029,26 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     config.bottom_x.categories = Some(categories.into());
     let header = |text: &str| RichText::plain(text, Color::from_rgb8(24, 39, 63), 14.0, "");
-    config.bottom_x.category_groups = Some(renderer::config::CategoryGroups {
-        groups: vec![
-            CategoryGroup {
-                label: header("Singlets (S = 0)"),
-                first: "1S".into(),
-                last: "1F*".into(),
-                bracket: true,
-            },
-            CategoryGroup {
-                label: header("Triplets (S = 1)"),
-                first: "3S".into(),
-                last: "3F*".into(),
-                bracket: true,
-            },
-        ],
-        offset: [0.0; 2],
-    });
+    config.bottom_x.category_groups = Some(renderer::config::CategoryGroups::new(vec![
+        CategoryGroup::new(header("Singlets (S = 0)"), "1S", "1F*").with_bracket(true),
+        CategoryGroup::new(header("Triplets (S = 1)"), "3S", "3F*").with_bracket(true),
+    ]));
     config.bottom_x.out_margin = 72.0;
     // The ground state keeps a thin strip below the break.
     config.left_y.min = -0.15;
     config.left_y.max = 25.2;
     config.left_y.minor_count = 1;
-    config.left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.25, 19.6)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 12.0,
-        mark: renderer::config::BreakMark::default(),
-        // Framed pieces: the frames snap to whole logical pixels (#205).
-        frame_each_panel: true,
-        // Sized by the Grotrian preset below.
-        sizing: renderer::config::PieceSizing::ByValue,
-    });
+    config.left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.25, 19.6)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(12.0)
+            .with_mark(renderer::config::BreakMark::default())
+            // Framed pieces: the frames snap to whole logical pixels (#205).
+            .with_frame_each_panel(true)
+            // Sized by the Grotrian preset below.
+            .with_sizing(renderer::config::PieceSizing::ByValue),
+    );
     // A Grotrian diagram reads by its levels: no grid, no mirrored ticks,
     // and the ground-state strip thin at a scale of its own (#205).
     config.apply_axis_preset(renderer::AxisPreset::Grotrian);
@@ -5232,14 +5227,14 @@ fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     bar.axis.title_option.text = RichText::plain("dBZ", Color::BLACK, 12.0, "");
     bar.axis.title_option.visible = true;
     config.colorbar = Some(bar);
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        inner_radius_fraction: 0.06,
-        // Between the 0° and 45° spokes, clear of the top angle label.
-        radial_label_angle_degrees: Some(67.5),
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_inner_radius_fraction(0.06)
+            // Between the 0° and 45° spokes, clear of the top angle label.
+            .with_radial_label_angle_degrees(Some(67.5)),
+    ));
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 360.0);
     chart.set_y_range(0.0, 150.0);

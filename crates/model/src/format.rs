@@ -70,6 +70,7 @@ pub enum LabelFormat {
     feature = "serde",
     serde(default = "crate::defaults::auto_number_format")
 )]
+#[non_exhaustive]
 pub struct AutoNumberFormat {
     /// Every tick of the axis keeps the decimals the step needs (`0.0`,
     /// `0.5`, `1.0`); `false` trims each tick's trailing zeros (`0`, `0.5`,
@@ -91,6 +92,39 @@ pub struct AutoNumberFormat {
     /// least this. Default `6`; omitted from JSON then.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_default_high"))]
     pub exponent_high: i8,
+}
+
+impl AutoNumberFormat {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AutoNumberFormat::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::auto_number_format()
+    }
+
+    /// Sets [`Self::uniform_decimals`], for chained construction.
+    pub fn with_uniform_decimals(mut self, uniform_decimals: bool) -> Self {
+        self.uniform_decimals = uniform_decimals;
+        self
+    }
+
+    /// Sets [`Self::notation`], for chained construction.
+    pub fn with_notation(mut self, notation: ExponentNotation) -> Self {
+        self.notation = notation;
+        self
+    }
+
+    /// Sets [`Self::exponent_low`], for chained construction.
+    pub fn with_exponent_low(mut self, exponent_low: i8) -> Self {
+        self.exponent_low = exponent_low;
+        self
+    }
+
+    /// Sets [`Self::exponent_high`], for chained construction.
+    pub fn with_exponent_high(mut self, exponent_high: i8) -> Self {
+        self.exponent_high = exponent_high;
+        self
+    }
 }
 
 /// The exponent form of [`AutoNumberFormat`].
@@ -321,6 +355,7 @@ impl AutoNumberFormat {
     feature = "serde",
     serde(default = "crate::defaults::plain_number_format")
 )]
+#[non_exhaustive]
 pub struct PlainNumberFormat {
     /// Fixed decimal places, or `None` for the automatic form.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -328,6 +363,27 @@ pub struct PlainNumberFormat {
     /// With fixed decimals, drop trailing fractional zeros and a bare point.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "std::ops::Not::not"))]
     pub trim_zeros: bool,
+}
+
+impl PlainNumberFormat {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `PlainNumberFormat::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::plain_number_format()
+    }
+
+    /// Sets [`Self::decimals`], for chained construction.
+    pub fn with_decimals(mut self, decimals: Option<u8>) -> Self {
+        self.decimals = decimals;
+        self
+    }
+
+    /// Sets [`Self::trim_zeros`], for chained construction.
+    pub fn with_trim_zeros(mut self, trim_zeros: bool) -> Self {
+        self.trim_zeros = trim_zeros;
+        self
+    }
 }
 
 impl PlainNumberFormat {
@@ -496,6 +552,7 @@ pub enum TimestampTickPolicy {
     feature = "serde",
     serde(default = "crate::defaults::timestamp_label_format")
 )]
+#[non_exhaustive]
 pub struct TimestampLabelFormat {
     pub unit: TimestampUnit,
     pub timezone: TimestampZone,
@@ -521,6 +578,57 @@ pub struct TimestampLabelFormat {
         serde(default, skip_serializing_if = "std::ops::Not::not")
     )]
     pub period_labels: bool,
+}
+
+impl TimestampLabelFormat {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `TimestampLabelFormat::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::timestamp_label_format()
+    }
+
+    /// Sets [`Self::unit`], for chained construction.
+    pub fn with_unit(mut self, unit: TimestampUnit) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Sets [`Self::timezone`], for chained construction.
+    pub fn with_timezone(mut self, timezone: TimestampZone) -> Self {
+        self.timezone = timezone;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: TimestampLabelMode) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::fractional`], for chained construction.
+    pub fn with_fractional(mut self, fractional: FractionalSecondDigits) -> Self {
+        self.fractional = fractional;
+        self
+    }
+
+    /// Sets [`Self::tick_policy`], for chained construction.
+    pub fn with_tick_policy(mut self, tick_policy: TimestampTickPolicy) -> Self {
+        self.tick_policy = tick_policy;
+        self
+    }
+
+    /// Sets [`Self::step`], for chained construction.
+    pub fn with_step(mut self, step: Option<CalendarStep>) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Sets [`Self::period_labels`], for chained construction.
+    pub fn with_period_labels(mut self, period_labels: bool) -> Self {
+        self.period_labels = period_labels;
+        self
+    }
 }
 
 impl TimestampLabelFormat {

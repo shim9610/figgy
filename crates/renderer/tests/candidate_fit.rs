@@ -996,11 +996,11 @@ fn wind_rose() -> (Renderer, Config, Vec<SeriesConfig>) {
             .map(|i| renderer::config::Category::new(format!("row-{i}"), format!("D{i}")))
             .collect(),
     );
-    config.set_polar(Some(renderer::PolarOptions {
-        clockwise: true,
-        zero_angle_degrees: 90.0,
-        ..renderer::PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        renderer::PolarOptions::new()
+            .with_clockwise(true)
+            .with_zero_angle_degrees(90.0),
+    ));
     config.set_bar_groups(Some(
         BarGroups::new()
             .with_mode(CategoryBarMode::Stacked)

@@ -60,10 +60,11 @@ fn numeric_twin(axis: &mut AxisOptions, n: usize) {
     axis.max = n as f64 - 0.5;
     axis.major_spacing = 1.0;
     axis.minor_count = 0;
-    axis.label_style.format = LabelFormat::Plain(PlainNumberFormat {
-        decimals: Some(0),
-        trim_zeros: true,
-    });
+    axis.label_style.format = LabelFormat::Plain(
+        PlainNumberFormat::new()
+            .with_decimals(Some(0))
+            .with_trim_zeros(true),
+    );
 }
 
 fn base_config() -> Config {
@@ -297,14 +298,14 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
         .block_on()
         .unwrap();
     let mut selected = cfg.clone();
-    selected.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            series_id: "m".into(),
-            source_id: None,
-            point_index: 3,
-        }],
-        ..Default::default()
-    });
+    selected.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                series_id: "m".into(),
+                source_id: None,
+                point_index: 3,
+            }]),
+        );
     let highlighted = r
         .export_rgba(
             renderer::ExportSource::chart(&Chart::new(selected), &series),

@@ -329,3 +329,12 @@ pub(crate) fn radial_label_decimals() -> usize {
 pub(crate) fn parallel_axis_scale() -> crate::config::AxisScale {
     crate::config::AxisScale::Linear
 }
+
+/// The default of [`SurfaceWireframe`]: what [`SurfaceWireframe::new`] and,
+/// with `helpers`, `Default` give. A black wireframe 1 px wide.
+pub(crate) fn surface_wireframe() -> SurfaceWireframe {
+    SurfaceWireframe {
+        color: Color::BLACK,
+        width: 1.0,
+    }
+}

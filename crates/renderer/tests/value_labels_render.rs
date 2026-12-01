@@ -762,11 +762,11 @@ fn box_labels_sit_beside_the_median() {
 fn radar_chart() -> Chart {
     let mut config = bare_config();
     config.bottom_x.categories = Some(categories(4).into());
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     let mut chart = Chart::new(config);
     chart.set_y_range(0.0, 1.0);
     chart
@@ -934,14 +934,14 @@ fn radar_labels_sit_outside_the_vertex_along_the_spoke() {
         .unwrap();
     assert_eq!(bbox(&img, all, is_label), None);
     let mut selected = Chart::new(chart.config().clone());
-    selected.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "radar".into(),
-            point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    selected.config_mut().picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "radar".into(),
+                point_index: 1,
+            }]),
+        );
     let img = r
         .export_rgba(
             renderer::ExportSource::chart(&selected, &emphasized),
@@ -1124,15 +1124,15 @@ fn a_moved_radar_label_is_outlined_where_it_is_drawn() {
                 )
                 .block_on()
                 .unwrap();
-            chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                refs: vec![PickedDataRef::ValueLabel {
-                    source_id: None,
-                    series_id: id.into(),
-                    category_index: i,
-                    part: None,
-                }],
-                ..DataSelectionsConfig::default()
-            });
+            chart.config_mut().picked_data =
+                Some(
+                    DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                        source_id: None,
+                        series_id: id.into(),
+                        category_index: i,
+                        part: None,
+                    }]),
+                );
             let selected = r
                 .export_rgba(
                     renderer::ExportSource::chart(&chart, &series),
@@ -1216,15 +1216,15 @@ fn the_selected_label_is_outlined_by_its_frame() {
             )
             .block_on()
             .unwrap();
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::ValueLabel {
-                source_id: None,
-                series_id: "two".into(),
-                category_index: 0,
-                part: None,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        chart.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                    source_id: None,
+                    series_id: "two".into(),
+                    category_index: 0,
+                    part: None,
+                }]),
+            );
         let selected = r
             .export_rgba(
                 renderer::ExportSource::chart(&chart, &series),

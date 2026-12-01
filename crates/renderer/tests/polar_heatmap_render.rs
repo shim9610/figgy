@@ -126,11 +126,11 @@ fn chart(radius: (f64, f64), bar: ColorBarOptions) -> Chart {
         axis.title_option.visible = false;
     }
     config.colorbar = Some(bar);
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     let mut chart = Chart::new(config);
     chart.set_y_range(radius.0, radius.1);
     chart
@@ -664,15 +664,15 @@ fn the_pick_answers_the_annular_cell_and_the_selection_steps() {
         "past the ring"
     );
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "field".into(),
-            x_index: 0,
-            y_index: 0,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "field".into(),
+                x_index: 0,
+                y_index: 0,
+            }]),
+        );
     let len = |id: &str| match id {
         "ga" => Some(ANGLES + 1),
         "gr" => Some(RINGS + 1),
@@ -727,19 +727,20 @@ fn the_picked_highlight_outlines_the_annular_cell() {
     let series = [field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
     let (ci, cj) = (2usize, 1usize);
     for scale in [1.0f32, 2.0] {
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            visible: true,
-            refs: vec![PickedDataRef::MatrixCell {
-                source_id: None,
-                series_id: "field".into(),
-                x_index: ci,
-                y_index: cj,
-            }],
-            highlight_color: MAGENTA,
-            outline_width_px: 3.0,
-            point_radius_extra_px: 0.0,
-            contour_width_extra_px: 0.0,
-        });
+        chart.config_mut().picked_data = Some(
+            DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(vec![PickedDataRef::MatrixCell {
+                    source_id: None,
+                    series_id: "field".into(),
+                    x_index: ci,
+                    y_index: cj,
+                }])
+                .with_highlight_color(MAGENTA)
+                .with_outline_width_px(3.0)
+                .with_point_radius_extra_px(0.0)
+                .with_contour_width_extra_px(0.0),
+        );
         let img = export(&mut r, &chart, &series, scale);
         save(&format!("polar-heatmap-highlight-{scale}x"), &img);
         let (centre, _, _) = geometry(&chart, scale);
@@ -1083,20 +1084,21 @@ fn a_ring_contour_picks_and_highlights_its_level() {
             );
         }
     }
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::ContourLevel {
-            source_id: None,
-            series_id: "field".into(),
-            level_index: 1,
-            x_index: 0,
-            y_index: 0,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 2.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 2.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::ContourLevel {
+                source_id: None,
+                series_id: "field".into(),
+                level_index: 1,
+                x_index: 0,
+                y_index: 0,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(2.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(2.0),
+    );
     let img = export(&mut r, &chart, &series, 1.0);
     save("polar-heatmap-contour-highlight", &img);
     let ring = radius_px(&chart, 1.0, 2.5);

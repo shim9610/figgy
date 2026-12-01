@@ -64,11 +64,12 @@ fn main() {
     );
     export(
         &mut r,
-        &mut star_chart(DrawStyle::Sketch(SketchOptions {
-            amplitude_px: 2.2,
-            wavelength_px: 55.0,
-            seed: 1,
-        })),
+        &mut star_chart(DrawStyle::Sketch(
+            SketchOptions::new()
+                .with_amplitude_px(2.2)
+                .with_wavelength_px(55.0)
+                .with_seed(1),
+        )),
         &star_series,
         "target/sketch_demo/sketch.png",
     );
@@ -122,11 +123,12 @@ fn main() {
     config.grid.show_minor_y = true;
     config.grid.minor_x_style = LineStylePreset::Dot;
     config.grid.minor_y_style = LineStylePreset::Dot;
-    config.draw_style = DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 2.5,
-        wavelength_px: 45.0,
-        seed: 3,
-    });
+    config.draw_style = DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(2.5)
+            .with_wavelength_px(45.0)
+            .with_seed(3),
+    );
     // The legend marks are hand-picked: a solid rule for the dashed trend
     // and a circle for the diamond markers, unlike the series' own marks.
     let mut chart = chart

@@ -161,16 +161,17 @@ pub fn derived_break(series: &EnergyLevelSeries, min: f64, max: f64) -> Option<A
     } else {
         vec![9.0, 1.0]
     };
-    Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(low + pad, high - pad)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 12.0,
-        mark: BreakMark::default(),
-        // The Grotrian frame is open: the slashes on the energy axis mark
-        // the gap, with no panel lines across the columns.
-        frame_each_panel: false,
-        sizing: renderer::config::PieceSizing::Weights(weights),
-    })
+    Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(low + pad, high - pad)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(12.0)
+            .with_mark(BreakMark::default())
+            // The Grotrian frame is open: the slashes on the energy axis mark
+            // the gap, with no panel lines across the columns.
+            .with_frame_each_panel(false)
+            .with_sizing(renderer::config::PieceSizing::Weights(weights)),
+    )
 }
 
 fn level(row: &LevelRow, column: &str, label: Option<RichText>) -> EnergyLevel {
@@ -306,18 +307,14 @@ fn themed(
 }
 
 fn groups(c: &mut Chart, groups: &[(&str, &str, &str)]) {
-    c.config_mut().bottom_x.category_groups = Some(CategoryGroups {
-        groups: groups
+    c.config_mut().bottom_x.category_groups = Some(CategoryGroups::new(
+        groups
             .iter()
-            .map(|(label, first, last)| CategoryGroup {
-                label: plain(label),
-                first: (*first).into(),
-                last: (*last).into(),
-                bracket: true,
+            .map(|(label, first, last)| {
+                CategoryGroup::new(plain(label), *first, *last).with_bracket(true)
             })
             .collect(),
-        offset: [0.0; 2],
-    });
+    ));
 }
 
 /// The energy range `min..=max` and the break the host derives from the
@@ -346,10 +343,11 @@ fn spec(id: &str, series: EnergyLevelSeries) -> SeriesConfig {
 fn labelled(mut series: EnergyLevelSeries) -> EnergyLevelSeries {
     series.style.wavelength_labels = Some(
         WavelengthLabels::new()
-            .with_format(PlainNumberFormat {
-                decimals: Some(1),
-                trim_zeros: false,
-            })
+            .with_format(
+                PlainNumberFormat::new()
+                    .with_decimals(Some(1))
+                    .with_trim_zeros(false),
+            )
             .with_unit(None)
             .with_text(plain("")),
     );

@@ -296,15 +296,15 @@ fn chrome_annotation_selection_and_pick_edits_never_draw_the_bodies_again() {
     let drawn = r.resident_display_serial(&view).unwrap();
     let mut previous = painted_like_direct(&r, frame, 1);
 
-    let picked = |index: usize, ring: Color| DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "s0".into(),
-            point_index: index,
-        }],
-        highlight_color: ring,
-        ..DataSelectionsConfig::default()
+    let picked = |index: usize, ring: Color| {
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "s0".into(),
+                point_index: index,
+            }])
+            .with_highlight_color(ring)
     };
     let cases: Vec<(&str, Box<dyn Fn(&mut Config)>)> = vec![
         (
@@ -796,15 +796,15 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
             ("annotation visibility", [false, false])
         }
         6 => {
-            c.picked_data = (rng.below(3) != 0).then(|| DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::Point {
-                    source_id: None,
-                    series_id: if rng.below(2) == 0 { "s0" } else { "s1" }.into(),
-                    point_index: rng.below(POINTS as u64) as usize,
-                }],
-                highlight_color: ring(rng),
-                ..DataSelectionsConfig::default()
+            c.picked_data = (rng.below(3) != 0).then(|| {
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::Point {
+                        source_id: None,
+                        series_id: if rng.below(2) == 0 { "s0" } else { "s1" }.into(),
+                        point_index: rng.below(POINTS as u64) as usize,
+                    }])
+                    .with_highlight_color(ring(rng))
             });
             ("pick", [false, false])
         }

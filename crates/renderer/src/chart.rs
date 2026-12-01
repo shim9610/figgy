@@ -2497,10 +2497,9 @@ mod tests {
             );
             assert_eq!(axis.label_style.significant_digits, 3);
         }
-        let engineering = LabelFormat::Auto(AutoNumberFormat {
-            notation: ExponentNotation::Engineering,
-            ..AutoNumberFormat::DEFAULT
-        });
+        let engineering = LabelFormat::Auto(
+            AutoNumberFormat::DEFAULT.with_notation(ExponentNotation::Engineering),
+        );
         axis.label_style.format = engineering.clone();
         apply_axis_range(&mut axis, 0.0, 2.0, &AxisScale::Linear);
         assert_eq!(axis.label_style.format, engineering);

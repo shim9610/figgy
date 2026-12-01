@@ -166,19 +166,18 @@ fn value_span(b: Region, direction: CategoryBarDirection) -> (f32, f32) {
 }
 
 fn selection(series_id: &str, row: usize) -> DataSelectionsConfig {
-    DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
+    DataSelectionsConfig::new()
+        .with_visible(true)
+        .with_refs(vec![PickedDataRef::HistogramBin {
             source_id: None,
             series_id: series_id.into(),
             bin_index: row,
             half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    }
+        }])
+        .with_highlight_color(MAGENTA)
+        .with_outline_width_px(3.0)
+        .with_point_radius_extra_px(0.0)
+        .with_contour_width_extra_px(0.0)
 }
 
 /// Every bar floats from its start to its end value, whichever is larger,
@@ -1405,15 +1404,15 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
         r.chart_mut(id).unwrap().remove().unwrap();
 
         // The selected label is outlined around where it is drawn.
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::ValueLabel {
-                source_id: None,
-                series_id: "one".into(),
-                category_index: 1,
-                part: None,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        chart.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                    source_id: None,
+                    series_id: "one".into(),
+                    category_index: 1,
+                    part: None,
+                }]),
+            );
         let selected = r
             .export_rgba(
                 renderer::ExportSource::chart(&mut chart, &series),

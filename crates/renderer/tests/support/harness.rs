@@ -406,14 +406,13 @@ pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
 }
 
 pub fn picked(mut config: ::renderer::Config, series_id: &str, index: usize) -> ::renderer::Config {
-    config.picked_data = Some(::renderer::DataSelectionsConfig {
-        refs: vec![::renderer::PickedDataRef::Point {
+    config.picked_data = Some(::renderer::DataSelectionsConfig::new().with_refs(vec![
+        ::renderer::PickedDataRef::Point {
             source_id: None,
             series_id: series_id.into(),
             point_index: index,
-        }],
-        ..Default::default()
-    });
+        },
+    ]));
     config
 }
 

@@ -121,13 +121,11 @@ fn a_heatmap_on_a_3d_chart_draws_as_a_surface() {
     let mut r = renderer();
     upload_grid(&mut r, 40, 32, ridge);
     let config = chart_3d();
-    let style = SurfaceStyle {
-        wireframe: Some(SurfaceWireframe {
-            color: Color::new(0.1, 0.1, 0.1, 0.6),
-            width: 1.0,
-        }),
-        ..SurfaceStyle::default()
-    };
+    let style = SurfaceStyle::new().with_wireframe(Some(
+        SurfaceWireframe::new()
+            .with_color(Color::new(0.1, 0.1, 0.1, 0.6))
+            .with_width(1.0),
+    ));
     let series = [surface_series(40, Shading::Interpolated, Some(style))];
     let img = export(&mut r, &config, &series, 1.0);
     save("surface-ridge", &img);
@@ -229,16 +227,16 @@ fn the_picked_sample_patch_is_highlighted() {
     let mut r = renderer();
     upload_grid(&mut r, 21, 17, ridge);
     let mut config = chart_3d();
-    config.picked_data = Some(renderer::DataSelectionsConfig {
-        refs: vec![renderer::PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "ridge".into(),
-            x_index: 10,
-            y_index: 3,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        ..renderer::DataSelectionsConfig::default()
-    });
+    config.picked_data = Some(
+        renderer::DataSelectionsConfig::new()
+            .with_refs(vec![renderer::PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "ridge".into(),
+                x_index: 10,
+                y_index: 3,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0)),
+    );
     let series = [surface_series(21, Shading::Interpolated, None)];
     let (x, y) = (0.5, 3.0 / 16.0);
     for scale in [1.0f32, 2.0] {
@@ -723,10 +721,7 @@ fn a_lit_material_shades_the_surface() {
         &[surface_series(21, Shading::Interpolated, None)],
         1.0,
     );
-    let lit_style = SurfaceStyle {
-        material: renderer::Material::Matte,
-        ..SurfaceStyle::default()
-    };
+    let lit_style = SurfaceStyle::new().with_material(renderer::Material::Matte);
     let lit = export(
         &mut r,
         &config,
@@ -1100,14 +1095,13 @@ fn the_id_pick_answers_markers_and_segment_ends() {
     }
     // `step_selection` walks the picked series' samples.
     let mut stepped = config.clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    stepped.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "dots".into(),
             point_index: 25,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let len = |id: &str| (id == "tx" || id == "ty" || id == "tz").then_some(n);
     assert_eq!(stepped.step_selection(&series, 1, 0, len), Ok(true));
     assert!(matches!(
@@ -1134,14 +1128,13 @@ fn the_picked_ring_surrounds_the_3d_marker() {
         DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     )];
     let plain = export(&mut r, &config, &series, 1.0);
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "dots".into(),
             point_index: 12,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let selection = config.picked_data.clone().unwrap();
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -1358,14 +1351,14 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
     };
     for (chart, last) in [(&config, 11), (&flat, 19)] {
         let mut stepped = chart.clone();
-        stepped.picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "dots".into(),
-                point_index: 5,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        stepped.picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "dots".into(),
+                    point_index: 5,
+                }]),
+            );
         assert_eq!(stepped.step_selection(&series, 100, 0, len), Ok(true));
         assert!(
             matches!(
@@ -1896,14 +1889,13 @@ fn the_picked_ring_surrounds_the_3d_arrow_anchor() {
         VectorPivot::Tail,
     )];
     let unpicked = config.clone();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "arrows".into(),
             point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let selection = config.picked_data.clone().unwrap();
     for scale in [1.0f32, 2.0] {
         let plain = export(&mut r, &unpicked, &series, scale);
@@ -2072,14 +2064,13 @@ fn a_million_arrows_draw_pick_and_step() {
         other => panic!("{other:?}"),
     }
     let mut stepped = config.clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    stepped.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "arrows".into(),
             point_index: n - 2,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let len = |_: &str| Some(n);
     assert_eq!(stepped.step_selection(&series, 5, 0, len), Ok(true));
     assert!(matches!(
@@ -2140,14 +2131,14 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
     };
     for (chart, last) in [(&config, 11), (&flat, 19)] {
         let mut stepped = chart.clone();
-        stepped.picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "arrows".into(),
-                point_index: 5,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        stepped.picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "arrows".into(),
+                    point_index: 5,
+                }]),
+            );
         assert_eq!(stepped.step_selection(&series, 100, 0, len), Ok(true));
         assert!(
             matches!(
@@ -2450,15 +2441,15 @@ fn the_picked_triangle_is_highlighted() {
     let mut r = renderer();
     upload_mesh(&mut r, N, ridge);
     let mut config = chart_3d();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MeshTriangle {
-            source_id: None,
-            series_id: "mesh".into(),
-            triangle_index: lower_triangle(5, 1, N),
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        ..DataSelectionsConfig::default()
-    });
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::MeshTriangle {
+                source_id: None,
+                series_id: "mesh".into(),
+                triangle_index: lower_triangle(5, 1, N),
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0)),
+    );
     let series = [mesh_surface_series(None, true, None)];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -2606,10 +2597,7 @@ fn a_lit_wireframed_mesh_surface_shades_and_outlines_its_triangles() {
         &mut r,
         &config,
         &[mesh_surface_series(
-            Some(SurfaceStyle {
-                material: renderer::Material::Matte,
-                ..SurfaceStyle::default()
-            }),
+            Some(SurfaceStyle::new().with_material(renderer::Material::Matte)),
             true,
             None,
         )],
@@ -2627,13 +2615,13 @@ fn a_lit_wireframed_mesh_surface_shades_and_outlines_its_triangles() {
         &mut r,
         &config,
         &[mesh_surface_series(
-            Some(SurfaceStyle {
-                wireframe: Some(SurfaceWireframe {
-                    color: Color::new(0.0, 0.0, 0.0, 1.0),
-                    width: 1.0,
-                }),
-                ..SurfaceStyle::default()
-            }),
+            Some(
+                SurfaceStyle::new().with_wireframe(Some(
+                    SurfaceWireframe::new()
+                        .with_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                        .with_width(1.0),
+                )),
+            ),
             true,
             None,
         )],
@@ -2863,17 +2851,17 @@ fn temperature_chart(az: f64, el: f64, distance: f64, perspective: bool) -> Conf
     bar.axis.out_margin = 72.0;
     bar.axis.line_visible = false;
     config.colorbar = Some(bar);
-    config.set_view_3d(Some(View3d {
-        azimuth_degrees: az,
-        elevation_degrees: el,
-        distance,
-        projection: if perspective {
-            renderer::view3d::Projection3d::Perspective
-        } else {
-            renderer::view3d::Projection3d::Orthographic
-        },
-        ..View3d::default()
-    }));
+    config.set_view_3d(Some(
+        View3d::new()
+            .with_azimuth_degrees(az)
+            .with_elevation_degrees(el)
+            .with_distance(distance)
+            .with_projection(if perspective {
+                renderer::view3d::Projection3d::Perspective
+            } else {
+                renderer::view3d::Projection3d::Orthographic
+            }),
+    ));
     config
 }
 

@@ -626,19 +626,20 @@ fn the_selection_outline_traces_an_overridden_box() {
                 .unwrap();
             let region = slot(&chart, direction, 1, scale);
             let body = bbox(&painted, region, is_green).expect("the overridden box paints");
-            chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "two".into(),
-                    bin_index: 1,
-                    half: None,
-                }],
-                highlight_color: MAGENTA,
-                outline_width_px: 3.0,
-                point_radius_extra_px: 0.0,
-                contour_width_extra_px: 0.0,
-            });
+            chart.config_mut().picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "two".into(),
+                        bin_index: 1,
+                        half: None,
+                    }])
+                    .with_highlight_color(MAGENTA)
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(0.0)
+                    .with_contour_width_extra_px(0.0),
+            );
             let outlined = r
                 .export_rgba(
                     renderer::ExportSource::chart(&chart, &series),
@@ -1237,19 +1238,20 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
         }
     }
     // The picked highlight outlines the last box and no other.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: format!("s{}", M - 1),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: format!("s{}", M - 1),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -1477,19 +1479,20 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
             assert!(across_span(blue, direction).1 < across_span(red, direction).0);
         }
     }
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: format!("s{}", M - 1),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: format!("s{}", M - 1),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),

@@ -193,7 +193,7 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
     config.right_y = config.left_y.clone();
     config.right_y.title_option.text.segments =
         renderer::text::rich_segments_from_label("Silt (%)");
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     for axis in [
         &mut config.bottom_x,
         &mut config.left_y,

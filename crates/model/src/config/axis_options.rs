@@ -98,6 +98,7 @@ pub const MAX_AXIS_BREAK_GAP_PX: f32 = 200.0;
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::axis_breaks")
 )]
+#[non_exhaustive]
 pub struct AxisBreaks {
     /// The cut ranges, in data units, sorted and not overlapping; at most
     /// [`MAX_AXIS_BREAKS`].
@@ -124,6 +125,51 @@ pub struct AxisBreaks {
         )
     )]
     pub sizing: PieceSizing,
+}
+
+impl AxisBreaks {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AxisBreaks::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::axis_breaks()
+    }
+
+    /// Sets [`Self::ranges`], for chained construction.
+    pub fn with_ranges(mut self, ranges: Vec<AxisBreak>) -> Self {
+        self.ranges = ranges;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: AxisBreakStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::gap_px`], for chained construction.
+    pub fn with_gap_px(mut self, gap_px: f32) -> Self {
+        self.gap_px = gap_px;
+        self
+    }
+
+    /// Sets [`Self::mark`], for chained construction.
+    pub fn with_mark(mut self, mark: BreakMark) -> Self {
+        self.mark = mark;
+        self
+    }
+
+    /// Sets [`Self::frame_each_panel`], for chained construction.
+    pub fn with_frame_each_panel(mut self, frame_each_panel: bool) -> Self {
+        self.frame_each_panel = frame_each_panel;
+        self
+    }
+
+    /// Sets [`Self::sizing`], for chained construction.
+    pub fn with_sizing(mut self, sizing: PieceSizing) -> Self {
+        self.sizing = sizing;
+        self
+    }
 }
 
 /// How the pieces of a broken axis share its length (#205), the gaps
@@ -212,6 +258,7 @@ pub enum TickVisibility {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct AxisTitleOptions {
     pub text: RichText,
     pub visible: bool,
@@ -219,8 +266,42 @@ pub struct AxisTitleOptions {
     pub offset_y: f32,
 }
 
+impl AxisTitleOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AxisTitleOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::axis_title_options()
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: RichText) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::offset_x`], for chained construction.
+    pub fn with_offset_x(mut self, offset_x: f32) -> Self {
+        self.offset_x = offset_x;
+        self
+    }
+
+    /// Sets [`Self::offset_y`], for chained construction.
+    pub fn with_offset_y(mut self, offset_y: f32) -> Self {
+        self.offset_y = offset_y;
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct LabelStyle {
     pub visible: bool,
     pub color: Color,
@@ -243,6 +324,80 @@ pub struct LabelStyle {
         serde(default, skip_serializing_if = "LabelClearanceMode::is_auto")
     )]
     pub clearance: LabelClearanceMode,
+}
+
+impl LabelStyle {
+    /// A new chart's x axis tick labels: [`AxisOptions::new_x`]'s
+    /// `label_style`. Built without the `helpers` feature.
+    pub fn new_x() -> Self {
+        crate::defaults::host_axis_options_x().label_style
+    }
+
+    /// A new chart's y axis tick labels: [`AxisOptions::new_y`]'s
+    /// `label_style`. Built without the `helpers` feature.
+    pub fn new_y() -> Self {
+        crate::defaults::host_axis_options_y().label_style
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::label_visible`], for chained construction.
+    pub fn with_label_visible(mut self, label_visible: bool) -> Self {
+        self.label_visible = label_visible;
+        self
+    }
+
+    /// Sets [`Self::label_font`], for chained construction.
+    pub fn with_label_font(mut self, label_font: String) -> Self {
+        self.label_font = label_font;
+        self
+    }
+
+    /// Sets [`Self::label_offset_x`], for chained construction.
+    pub fn with_label_offset_x(mut self, label_offset_x: f32) -> Self {
+        self.label_offset_x = label_offset_x;
+        self
+    }
+
+    /// Sets [`Self::label_offset_y`], for chained construction.
+    pub fn with_label_offset_y(mut self, label_offset_y: f32) -> Self {
+        self.label_offset_y = label_offset_y;
+        self
+    }
+
+    /// Sets [`Self::format`], for chained construction.
+    pub fn with_format(mut self, format: LabelFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Sets [`Self::significant_digits`], for chained construction.
+    pub fn with_significant_digits(mut self, significant_digits: u8) -> Self {
+        self.significant_digits = significant_digits;
+        self
+    }
+
+    /// Sets [`Self::clearance`], for chained construction.
+    pub fn with_clearance(mut self, clearance: LabelClearanceMode) -> Self {
+        self.clearance = clearance;
+        self
+    }
 }
 
 /// How an axis' tick labels make way where they collide with the labels of
@@ -631,12 +786,35 @@ impl AxisOptions {
 /// over the slot of each category `every` picks, one category wide.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct CategoryBands {
     /// The band colour, every channel in `0..=1`; a translucent fill tints
     /// the plot background.
     pub fill: crate::color::Color,
     /// Which categories carry a band.
     pub every: CategoryBandEvery,
+}
+
+impl CategoryBands {
+    /// Bands of `fill` behind every other category.
+    pub fn new(fill: crate::color::Color) -> Self {
+        Self {
+            fill,
+            every: CategoryBandEvery::Alternate,
+        }
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: crate::color::Color) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::every`], for chained construction.
+    pub fn with_every(mut self, every: CategoryBandEvery) -> Self {
+        self.every = every;
+        self
+    }
 }
 
 /// Which categories [`CategoryBands`] fill.
@@ -695,6 +873,7 @@ impl AxisUnit {
 /// earlier home.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Category {
     pub id: String,
     pub label: String,
@@ -722,6 +901,32 @@ pub struct Category {
 }
 
 impl Category {
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: String) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::rich_label`], for chained construction.
+    pub fn with_rich_label(mut self, rich_label: Option<crate::text::RichText>) -> Self {
+        self.rich_label = rich_label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+}
+
+impl Category {
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -738,6 +943,7 @@ impl Category {
 /// singlet term columns of an energy-level diagram.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct CategoryGroups {
     /// The groups, in axis order; runs do not overlap. No count limit.
     pub groups: Vec<CategoryGroup>,
@@ -751,9 +957,32 @@ pub struct CategoryGroups {
     pub offset: [f32; 2],
 }
 
+impl CategoryGroups {
+    /// A row of `groups`, in place.
+    pub fn new(groups: Vec<CategoryGroup>) -> Self {
+        Self {
+            groups,
+            offset: [0.0; 2],
+        }
+    }
+
+    /// Sets [`Self::groups`], for chained construction.
+    pub fn with_groups(mut self, groups: Vec<CategoryGroup>) -> Self {
+        self.groups = groups;
+        self
+    }
+
+    /// Sets [`Self::offset`], for chained construction.
+    pub fn with_offset(mut self, offset: [f32; 2]) -> Self {
+        self.offset = offset;
+        self
+    }
+}
+
 /// One group header of [`CategoryGroups`].
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct CategoryGroup {
     /// The drawn header.
     pub label: crate::text::RichText,
@@ -766,6 +995,47 @@ pub struct CategoryGroup {
     /// in the header's colour.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_not"))]
     pub bracket: bool,
+}
+
+impl CategoryGroup {
+    /// A group `label` over the categories `first` through `last`, without a
+    /// bracket.
+    pub fn new(
+        label: crate::text::RichText,
+        first: impl Into<String>,
+        last: impl Into<String>,
+    ) -> Self {
+        Self {
+            label,
+            first: first.into(),
+            last: last.into(),
+            bracket: false,
+        }
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: crate::text::RichText) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::first`], for chained construction.
+    pub fn with_first(mut self, first: String) -> Self {
+        self.first = first;
+        self
+    }
+
+    /// Sets [`Self::last`], for chained construction.
+    pub fn with_last(mut self, last: String) -> Self {
+        self.last = last;
+        self
+    }
+
+    /// Sets [`Self::bracket`], for chained construction.
+    pub fn with_bracket(mut self, bracket: bool) -> Self {
+        self.bracket = bracket;
+        self
+    }
 }
 
 #[cfg(feature = "serde")]

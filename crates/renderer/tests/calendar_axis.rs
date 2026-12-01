@@ -164,12 +164,11 @@ fn relative_and_custom_labels_follow_the_origin() {
         start: Weekday::Monday,
     });
     let set = |chart: &mut Chart, label: TimestampLabelMode| {
-        chart.config_mut().bottom_x.label_style.format =
-            LabelFormat::Timestamp(TimestampLabelFormat {
-                label,
-                step: week,
-                ..TimestampLabelFormat::default()
-            });
+        chart.config_mut().bottom_x.label_style.format = LabelFormat::Timestamp(
+            TimestampLabelFormat::new()
+                .with_label(label)
+                .with_step(week),
+        );
     };
     set(
         &mut chart,

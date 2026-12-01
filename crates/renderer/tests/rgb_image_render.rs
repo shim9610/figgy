@@ -634,15 +634,15 @@ fn the_pick_answers_the_cell_and_the_selection_steps_the_grid() {
     );
     // The picked cell steps over the grid.
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "img".into(),
-            x_index: 1,
-            y_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "img".into(),
+                x_index: 1,
+                y_index: 1,
+            }]),
+        );
     let series = vec![flat("img", &ids)];
     let len = |id: &str| match id {
         "img_x" => Some(COLS),
@@ -668,19 +668,20 @@ fn the_picked_highlight_outlines_the_cell() {
     let ids = upload(&mut r, "img", &MatrixOrientation::ColumnsAreX, 1.0);
     let mut chart = chart();
     let width_px = 3.0f32;
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "img".into(),
-            x_index: 1,
-            y_index: 1,
-        }],
-        highlight_color: HIGHLIGHT,
-        outline_width_px: width_px,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "img".into(),
+                x_index: 1,
+                y_index: 1,
+            }])
+            .with_highlight_color(HIGHLIGHT)
+            .with_outline_width_px(width_px)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let series = [flat("img", &ids)];
     let img = r
         .export_rgba(

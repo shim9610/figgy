@@ -98,11 +98,9 @@ fn chart(polar: PolarOptions) -> Chart {
 }
 
 fn up_clockwise() -> PolarOptions {
-    PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }
+    PolarOptions::new()
+        .with_zero_angle_degrees(90.0)
+        .with_clockwise(true)
 }
 
 /// An opaque outline, an opaque fill and no marker.
@@ -238,11 +236,9 @@ fn the_first_category_follows_the_zero_angle_and_the_direction() {
     for polar in [
         up_clockwise(),
         PolarOptions::default(),
-        PolarOptions {
-            zero_angle_degrees: 200.0,
-            clockwise: true,
-            ..PolarOptions::default()
-        },
+        PolarOptions::new()
+            .with_zero_angle_degrees(200.0)
+            .with_clockwise(true),
     ] {
         let chart = chart(polar.clone());
         let img = export(&mut r, &chart, &series, 1.0);
@@ -285,11 +281,9 @@ fn a_nan_vertex_breaks_the_outline_and_the_fill_beside_it() {
 #[test]
 fn a_sector_spreads_the_categories_and_closes_the_outline_but_not_the_fill() {
     let mut r = renderer();
-    let polar = PolarOptions {
-        sector: Some([0.0, 180.0]),
-        inner_radius_fraction: 0.25,
-        ..PolarOptions::default()
-    };
+    let polar = PolarOptions::new()
+        .with_sector(Some([0.0, 180.0]))
+        .with_inner_radius_fraction(0.25);
     let chart = chart(polar);
     let series = [radar("one", "one", RED, outline_and_fill())];
     for scale in [1.0, 2.0] {
@@ -369,10 +363,7 @@ fn several_series_draw_in_order_with_their_own_look() {
 fn the_grid_is_rings_at_the_radius_ticks_and_spokes_at_the_categories() {
     let mut r = renderer();
     for shape in [GridShape::Circle, GridShape::Polygon] {
-        let mut chart = chart(PolarOptions {
-            grid_shape: Some(shape),
-            ..up_clockwise()
-        });
+        let mut chart = chart(up_clockwise().with_grid_shape(Some(shape)));
         let config = chart.config_mut();
         config.grid.show_major_x = true;
         config.grid.show_major_y = true;
@@ -533,15 +524,15 @@ fn a_picked_vertex_takes_the_picked_ring() {
             .with_marker_size_px(Some(8.0)),
     )];
     let plain = export(&mut r, &chart, &series, 1.0);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "one".into(),
-            point_index: 2,
-        }],
-        highlight_color: BLUE,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "one".into(),
+                point_index: 2,
+            }])
+            .with_highlight_color(BLUE),
+    );
     for scale in [1.0, 2.0] {
         let img = export(&mut r, &chart, &series, scale);
         let at = vertex(&chart, scale, 2.0, ONE[2]);
@@ -615,10 +606,7 @@ fn radar_series_are_validated_against_their_chart_and_columns() {
         "{reason}"
     );
     // Arc interpolation.
-    let arcs = chart(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 4 },
-        ..up_clockwise()
-    });
+    let arcs = chart(up_clockwise().with_interpolation(PolarInterpolation::Arc { pieces: 4 }));
     let reason = invalid(
         r.export_rgba(
             renderer::ExportSource::chart(&arcs, &series),
@@ -665,10 +653,7 @@ fn radar_series_are_validated_against_their_chart_and_columns() {
         "{reason}"
     );
     // A polygon grid needs the categorical angle axis too.
-    let mut polygon = chart(PolarOptions {
-        grid_shape: Some(GridShape::Polygon),
-        ..up_clockwise()
-    });
+    let mut polygon = chart(up_clockwise().with_grid_shape(Some(GridShape::Polygon)));
     polygon.config_mut().bottom_x.categories = None;
     assert!(
         r.export_rgba(
@@ -1276,15 +1261,15 @@ fn a_hundred_spokes_draw_pick_and_highlight() {
     .expect("the last vertex picks");
     assert_eq!((hit.series_id.as_str(), hit.point_index), ("many", N - 1));
     // Its picked ring draws outside the marker, and nowhere near vertex 0.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "many".into(),
-            point_index: N - 1,
-        }],
-        highlight_color: BLUE,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "many".into(),
+                point_index: N - 1,
+            }])
+            .with_highlight_color(BLUE),
+    );
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &chart, &series, scale);
         save(&format!("radar-hundred-{scale}x"), &img);
@@ -1380,15 +1365,15 @@ fn twenty_radar_series_draw_pick_and_highlight() {
     .unwrap()
     .expect("the last series' vertex picks");
     assert_eq!((hit.series_id.as_str(), hit.point_index), ("s19", 3));
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "s19".into(),
-            point_index: 3,
-        }],
-        highlight_color: GREEN,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "s19".into(),
+                point_index: 3,
+            }])
+            .with_highlight_color(GREEN),
+    );
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &chart, &series, scale);
         let s = f64::from(scale);

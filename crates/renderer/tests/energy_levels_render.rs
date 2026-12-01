@@ -227,15 +227,15 @@ fn the_picked_level_is_drawn_wider() {
     };
     let plain = export(&mut r, &chart, &list, 1.0);
     let before = thickness(&plain, 1.0);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "he".into(),
-            bin_index: 0,
-            half: None,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    chart.config_mut().picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "he".into(),
+                bin_index: 0,
+                half: None,
+            }]),
+        );
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &chart, &list, scale);
         let after = thickness(&img, scale);
@@ -250,14 +250,15 @@ fn the_picked_level_is_drawn_wider() {
 fn a_continuous_break_moves_the_levels_with_the_axis_and_draws_none_in_the_gap() {
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(25.0, 35.0)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 24.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(25.0, 35.0)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(24.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let mut levels = records();
     // A level inside the cut is not placed.
     levels.levels.push(level("cut", "a", 30.0));
@@ -472,14 +473,15 @@ fn levels_transitions_and_labels_pick_with_their_rows() {
 fn a_pick_inside_a_break_gap_answers_nothing() {
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(25.0, 35.0)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 40.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(25.0, 35.0)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(40.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let list = [series("he", records())];
     for scale in [1.0f32, 2.0] {
         let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
@@ -1528,15 +1530,15 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
     // The base-layer pick's selection steps over the subplot's drawn rows
     // as any energy-level selection does: the series list is the chart's.
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "inset".into(),
-            bin_index: 2,
-            half: None,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "inset".into(),
+                bin_index: 2,
+                half: None,
+            }]),
+        );
     assert_eq!(stepped.step_selection(&list, 1, 0, |_| None), Ok(true));
     assert!(
         matches!(
@@ -2590,10 +2592,11 @@ fn centre_px(rect: renderer::layout::RectF, scale: f32) -> (u32, u32) {
 /// unit, `nm`, in magenta.
 fn wavelength_labels() -> renderer::WavelengthLabels {
     renderer::WavelengthLabels::new()
-        .with_format(renderer::format::PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: false,
-        })
+        .with_format(
+            renderer::format::PlainNumberFormat::new()
+                .with_decimals(Some(1))
+                .with_trim_zeros(false),
+        )
         .with_unit(Some("nm".into()))
         .with_text(renderer::text::RichText::plain("", MAGENTA, 14.0, ""))
 }
@@ -3066,14 +3069,14 @@ fn transition_colours_follow_their_precedence_and_labels_knock_out_shafts() {
         }
         // The picked highlight draws the same gap.
         let mut picked = Chart::new(chart.config().clone());
-        picked.config_mut().picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "he".into(),
-                point_index: 0,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        picked.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "he".into(),
+                    point_index: 0,
+                }]),
+            );
         let lit = export(&mut r, &picked, &[series("he", knocked.clone())], scale);
         assert!(
             under.iter().all(|p| !green_at(&lit, *p, scale)),
@@ -3135,10 +3138,8 @@ fn formatted_labels_follow_the_selection_and_the_inset_view() {
     let (_, rect) = transition_label(&chart, &levels).unwrap();
     let list = [series("he", levels.clone())];
     let select = |chart: &mut Chart, reference: Option<PickedDataRef>| {
-        chart.config_mut().picked_data = reference.map(|reference| DataSelectionsConfig {
-            refs: vec![reference],
-            ..DataSelectionsConfig::default()
-        });
+        chart.config_mut().picked_data =
+            reference.map(|reference| DataSelectionsConfig::new().with_refs(vec![reference]));
     };
     for scale in [1.0f32, 2.0] {
         select(&mut chart, None);
@@ -4330,14 +4331,14 @@ fn a_transition_width_override_widens_only_its_shaft() {
     }
     // The picked highlight widens the effective width.
     let mut picked = crate::chart();
-    picked.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "he".into(),
-            point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    picked.config_mut().picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "he".into(),
+                point_index: 1,
+            }]),
+        );
     let scale_by = wide.style.picked_width_scale;
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &picked, &[series("he", wide.clone())], scale);

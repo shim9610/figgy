@@ -1098,18 +1098,18 @@ fn picked_point_vector_draws_the_ring_at_its_anchor() {
     };
     point_fixture(&mut renderer, &[(1.0, 1.0), (3.0, 3.0)], &[(40.0, 0.0); 2]);
     let mut chart = bare_chart();
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "arrows".into(),
-            point_index: 1,
-        }],
-        highlight_color: GREEN,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 4.0,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "arrows".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(GREEN)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(4.0),
+    );
     let img = export(&mut renderer, &chart, &[points("arrows", pixels(1.0))]);
     let a = data_to_px(&chart, 3.0, 3.0);
     // Radius 5 + 4 extra: the ring's centreline is 9 px out.
@@ -1134,19 +1134,20 @@ fn selected_grid_vector_cell_outlines_its_cell() {
     };
     grid_fixture(&mut renderer, &GridLayout::Edges);
     let mut chart = grid_chart();
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "quiver".into(),
-            x_index: 1,
-            y_index: 0,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: 4.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "quiver".into(),
+                x_index: 1,
+                y_index: 0,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(4.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let series = [grid(
         &["ux0", "ux1", "ux2"],
         &["vx0", "vx1", "vx2"],
@@ -1834,18 +1835,18 @@ fn picked_streamline_point_draws_the_ring() {
         ],
     );
     let mut chart = bare_chart();
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "flow".into(),
-            point_index: 4,
-        }],
-        highlight_color: GREEN,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 8.0,
-        ..Default::default()
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "flow".into(),
+                point_index: 4,
+            }])
+            .with_highlight_color(GREEN)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(8.0),
+    );
     let img = export(&mut renderer, &chart, &[thin_streamlines(Some(arrows()))]);
     let a = data_to_px(&chart, 0.5, 3.0);
     for (dx, dy) in [(0.0, -8.0), (0.0, 8.0), (-8.0, 0.0)] {

@@ -205,10 +205,7 @@ mod tests {
         for pair in out[..4].windows(2) {
             assert_eq!(pair[0].b, pair[1].a);
         }
-        let polar = PolarOptions {
-            interpolation: PolarInterpolation::Arc { pieces: 12 },
-            ..Default::default()
-        };
+        let polar = PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 12 });
         assert_eq!(arc_pieces(Some(&polar)), 12);
         assert_eq!(arc_pieces(Some(&PolarOptions::default())), 0);
         assert_eq!(arc_pieces(None), 0);

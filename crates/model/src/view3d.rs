@@ -63,6 +63,7 @@ pub enum Projection3d {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::view3d"))]
+#[non_exhaustive]
 pub struct View3d {
     /// The camera's turn around the z axis, in degrees from the +x axis
     /// towards +y. Any finite value; it is read modulo 360.
@@ -86,14 +87,75 @@ pub struct View3d {
     pub box_aspect: Option<[f64; 3]>,
 }
 
+impl View3d {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `View3d::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::view3d()
+    }
+
+    /// Sets [`Self::azimuth_degrees`], for chained construction.
+    pub fn with_azimuth_degrees(mut self, azimuth_degrees: f64) -> Self {
+        self.azimuth_degrees = azimuth_degrees;
+        self
+    }
+
+    /// Sets [`Self::elevation_degrees`], for chained construction.
+    pub fn with_elevation_degrees(mut self, elevation_degrees: f64) -> Self {
+        self.elevation_degrees = elevation_degrees;
+        self
+    }
+
+    /// Sets [`Self::distance`], for chained construction.
+    pub fn with_distance(mut self, distance: f64) -> Self {
+        self.distance = distance;
+        self
+    }
+
+    /// Sets [`Self::projection`], for chained construction.
+    pub fn with_projection(mut self, projection: Projection3d) -> Self {
+        self.projection = projection;
+        self
+    }
+
+    /// Sets [`Self::box_aspect`], for chained construction.
+    pub fn with_box_aspect(mut self, box_aspect: Option<[f64; 3]>) -> Self {
+        self.box_aspect = box_aspect;
+        self
+    }
+}
+
 /// The grid lines a surface draws over its fill, along the grid's rows and
 /// columns only.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct SurfaceWireframe {
     pub color: Color,
     /// Logical pixels, constant on screen.
     pub width: f32,
+}
+
+impl SurfaceWireframe {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `SurfaceWireframe::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::surface_wireframe()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
 }
 
 /// The look of a heatmap drawn as a surface on a 3D chart. The fill's
@@ -104,6 +166,7 @@ pub struct SurfaceWireframe {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::surface_style")
 )]
+#[non_exhaustive]
 pub struct SurfaceStyle {
     /// A second grid of the same shape to colour the surface by; `None`
     /// (the default, omitted from JSON) colours by the height.
@@ -119,6 +182,57 @@ pub struct SurfaceStyle {
     pub texture_scale: f32,
     /// The brightness the picked sample's patch gains.
     pub emphasis_brightness: f32,
+}
+
+impl SurfaceStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `SurfaceStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::surface_style()
+    }
+
+    /// Sets [`Self::color_matrix`], for chained construction.
+    pub fn with_color_matrix(mut self, color_matrix: Option<MatrixRef>) -> Self {
+        self.color_matrix = color_matrix;
+        self
+    }
+
+    /// Sets [`Self::wireframe`], for chained construction.
+    pub fn with_wireframe(mut self, wireframe: Option<SurfaceWireframe>) -> Self {
+        self.wireframe = wireframe;
+        self
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::texture_scale`], for chained construction.
+    pub fn with_texture_scale(mut self, texture_scale: f32) -> Self {
+        self.texture_scale = texture_scale;
+        self
+    }
+
+    /// Sets [`Self::emphasis_brightness`], for chained construction.
+    pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
+        self.emphasis_brightness = emphasis_brightness;
+        self
+    }
 }
 
 impl SurfaceStyle {

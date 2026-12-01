@@ -131,11 +131,12 @@ pub fn editorial() -> Theme {
         rgb(78, 67, 56),
         rgb(225, 215, 195),
     );
-    theme.chrome.draw_style = DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 1.5,
-        wavelength_px: 64.0,
-        seed: 7,
-    });
+    theme.chrome.draw_style = DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(1.5)
+            .with_wavelength_px(64.0)
+            .with_seed(7),
+    );
     theme.series.palette = vec![rgb(190, 81, 51), rgb(49, 121, 107)];
     theme.series.lines.line_width = 3.0;
     theme.series.lines.marker_size = 7.0;
@@ -179,21 +180,22 @@ fn night_sky(style: DrawStyle) -> Theme {
 /// The milky-way preview: the night sky drawn in `DrawStyle::Milkyway`.
 pub fn milkyway() -> Theme {
     let documented = MilkywayOptions::default();
-    night_sky(DrawStyle::Milkyway(MilkywayOptions {
-        star_density: 70.0,
-        ribbon_width_px: 24.0,
-        ribbon_intensity: 0.08,
-        star_scale: documented.star_scale,
-        star_brightness: 0.32,
-        spread_px: 8.0,
-        structure_scale: documented.structure_scale,
-        faint_bias: 4.5,
-        glow: 0.35,
-        nebula: 0.6,
-        dust: 0.7,
-        planet_rim: 0.0,
-        seed: documented.seed,
-    }))
+    night_sky(DrawStyle::Milkyway(
+        MilkywayOptions::new()
+            .with_star_density(70.0)
+            .with_ribbon_width_px(24.0)
+            .with_ribbon_intensity(0.08)
+            .with_star_scale(documented.star_scale)
+            .with_star_brightness(0.32)
+            .with_spread_px(8.0)
+            .with_structure_scale(documented.structure_scale)
+            .with_faint_bias(4.5)
+            .with_glow(0.35)
+            .with_nebula(0.6)
+            .with_dust(0.7)
+            .with_planet_rim(0.0)
+            .with_seed(documented.seed),
+    ))
 }
 
 /// The constellation preview: the night sky drawn in

@@ -101,13 +101,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut series = [SeriesConfig::scatter_line("rose", "rose_deg", "rose")];
         {
             let config = chart.config_mut();
-            config.set_polar(Some(PolarOptions {
-                zero_angle_degrees: 90.0,
-                clockwise: true,
-                interpolation: PolarInterpolation::Arc { pieces: 6 },
-                radial_label_angle_degrees: Some(45.0),
-                ..PolarOptions::default()
-            }));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true)
+                    .with_interpolation(PolarInterpolation::Arc { pieces: 6 })
+                    .with_radial_label_angle_degrees(Some(45.0)),
+            ));
             config.bottom_x.major_spacing = 45.0;
             config.bottom_x.label_style.format = LabelFormat::Degrees;
             config.left_y.major_spacing = 1.0;
@@ -129,10 +129,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .dash(LineStylePreset::Dash)];
         {
             let config = chart.config_mut();
-            config.set_polar(Some(PolarOptions {
-                interpolation: PolarInterpolation::Arc { pieces: 16 },
-                ..PolarOptions::default()
-            }));
+            config.set_polar(Some(
+                PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 16 }),
+            ));
             config.bottom_x.major_spacing = 45.0;
             config.bottom_x.label_style.format = LabelFormat::Degrees;
             config.left_y.major_spacing = 1.0;
@@ -157,13 +156,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut series = [SeriesConfig::line("response", "phase", "response").fill_to(0.0)];
         {
             let config = chart.config_mut();
-            config.set_polar(Some(PolarOptions {
-                angle_unit: AngleUnit::Radians,
-                sector: Some([-PI / 2.0, PI / 2.0]),
-                inner_radius_fraction: 0.2,
-                radial_label_angle_degrees: Some(90.0),
-                ..PolarOptions::default()
-            }));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_angle_unit(AngleUnit::Radians)
+                    .with_sector(Some([-PI / 2.0, PI / 2.0]))
+                    .with_inner_radius_fraction(0.2)
+                    .with_radial_label_angle_degrees(Some(90.0)),
+            ));
             config.bottom_x.major_spacing = PI / 4.0;
             config.bottom_x.label_style.format = LabelFormat::Radians;
             config.left_y.major_spacing = 0.5;
@@ -221,13 +220,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )];
         {
             let config = chart.config_mut();
-            config.set_polar(Some(PolarOptions {
-                zero_angle_degrees: 90.0,
-                clockwise: true,
-                inner_radius_fraction: 0.08,
-                radial_label_angle_degrees: Some(90.0),
-                ..PolarOptions::default()
-            }));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true)
+                    .with_inner_radius_fraction(0.08)
+                    .with_radial_label_angle_degrees(Some(90.0)),
+            ));
             config.bottom_x.major_spacing = 30.0;
             config.bottom_x.label_style.format = LabelFormat::Degrees;
             config.left_y.major_spacing = 1.0;
@@ -352,14 +351,14 @@ fn wave_spectrum(r: &mut Renderer, out: &Path) -> gallery::Result {
                 .map(|d| Category::new(d.to_lowercase(), *d))
                 .collect(),
         );
-        config.set_polar(Some(PolarOptions {
-            zero_angle_degrees: 90.0,
-            clockwise: true,
-            inner_radius_fraction: 0.1,
-            // Up the empty north-north-west sector.
-            radial_label_angle_degrees: Some(112.5),
-            ..PolarOptions::default()
-        }));
+        config.set_polar(Some(
+            PolarOptions::new()
+                .with_zero_angle_degrees(90.0)
+                .with_clockwise(true)
+                .with_inner_radius_fraction(0.1)
+                // Up the empty north-north-west sector.
+                .with_radial_label_angle_degrees(Some(112.5)),
+        ));
         config.left_y.major_spacing = 0.05;
         config.left_y.label_style.format = LabelFormat::Plain(PlainNumberFormat::AUTO);
         // The energy scale; the theme draws the bar and its ramp.
@@ -444,18 +443,18 @@ fn wind_rose(r: &mut Renderer, out: &Path) -> gallery::Result {
                 .map(|d| Category::new(d.to_lowercase(), *d))
                 .collect(),
         );
-        config.set_polar(Some(PolarOptions {
-            zero_angle_degrees: 90.0,
-            clockwise: true,
-            // A calm circle at the centre.
-            inner_radius_fraction: 0.07,
-            // Along the south-south-east spoke: the labels sit on its left,
-            // over the quiet south-east.
-            radial_label_angle_degrees: Some(-67.5),
-            // No 0% on the calm circle's edge (#259).
-            hide_first_radius_label: true,
-            ..PolarOptions::default()
-        }));
+        config.set_polar(Some(
+            PolarOptions::new()
+                .with_zero_angle_degrees(90.0)
+                .with_clockwise(true)
+                // A calm circle at the centre.
+                .with_inner_radius_fraction(0.07)
+                // Along the south-south-east spoke: the labels sit on its left,
+                // over the quiet south-east.
+                .with_radial_label_angle_degrees(Some(-67.5))
+                // No 0% on the calm circle's edge (#259).
+                .with_hide_first_radius_label(true),
+        ));
         config.set_bar_groups(Some(
             BarGroups::new()
                 .with_mode(CategoryBarMode::Stacked)

@@ -24,8 +24,8 @@ pub(crate) struct StyleVariant {
 
 /// sketch: `[0] = (amplitude_px, wavelength_px, seed, 0)`, rest 0.
 pub(super) fn pack_sketch_params(style: &DrawStyle) -> [f32; 12] {
-    match style.sketch() {
-        Some(crate::config::SketchOptions {
+    match style.sketch().map(model::internal::fields::sketch_options) {
+        Some(model::internal::fields::SketchOptionsFields {
             amplitude_px,
             wavelength_px,
             seed,
@@ -52,8 +52,11 @@ pub(super) fn pack_sketch_params(style: &DrawStyle) -> [f32; 12] {
 /// `[2] = (structure_scale, star_brightness, 0, 0)`.
 /// `glow`/`nebula`/`dust` are CPU-raster parameters and never reach the GPU.
 pub(super) fn pack_milkyway_params(style: &DrawStyle) -> [f32; 12] {
-    match style.milkyway() {
-        Some(crate::config::MilkywayOptions {
+    match style
+        .milkyway()
+        .map(model::internal::fields::milkyway_options)
+    {
+        Some(model::internal::fields::MilkywayOptionsFields {
             star_density,
             ribbon_width_px,
             ribbon_intensity,
@@ -89,8 +92,11 @@ pub(super) fn pack_milkyway_params(style: &DrawStyle) -> [f32; 12] {
 /// `[1]`/`[2]` = 0.
 /// Only ScatterLine series use this style.
 pub(super) fn pack_constellation_params(style: &DrawStyle) -> [f32; 12] {
-    match style.constellation() {
-        Some(crate::config::ConstellationOptions {
+    match style
+        .constellation()
+        .map(model::internal::fields::constellation_options)
+    {
+        Some(model::internal::fields::ConstellationOptionsFields {
             star_opacity,
             line_opacity,
         }) => [

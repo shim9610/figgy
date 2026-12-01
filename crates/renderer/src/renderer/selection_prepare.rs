@@ -418,23 +418,23 @@ mod tests {
     fn selection_ordinals_preserve_duplicates_order_and_provenance() {
         let series = declaration();
         let mut config = crate::default::default_config();
-        config.picked_data = Some(DataSelectionsConfig {
-            refs: vec![
-                point(10),
-                PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "selected".into(),
-                    bin_index: 2,
-                    half: None,
-                },
-                point(2),
-                point(10),
-            ],
-            highlight_color: Color::new(0.0, 1.0, 0.0, 0.5),
-            outline_width_px: 5.0,
-            point_radius_extra_px: 11.0,
-            ..Default::default()
-        });
+        config.picked_data = Some(
+            DataSelectionsConfig::new()
+                .with_refs(vec![
+                    point(10),
+                    PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "selected".into(),
+                        bin_index: 2,
+                        half: None,
+                    },
+                    point(2),
+                    point(10),
+                ])
+                .with_highlight_color(Color::new(0.0, 1.0, 0.0, 0.5))
+                .with_outline_width_px(5.0)
+                .with_point_radius_extra_px(11.0),
+        );
         let visuals = point_selection_visuals(&config, &series, SelectionRefFilter::All);
         assert_eq!(
             visuals.iter().map(|v| v.point_index).collect::<Vec<_>>(),
@@ -649,22 +649,22 @@ mod tests {
                 width: 320,
                 height: 240,
             });
-            config.picked_data = Some(DataSelectionsConfig {
-                refs: vec![if kind == 0 {
-                    point(2)
-                } else {
-                    PickedDataRef::HistogramBin {
-                        source_id: Some("source".into()),
-                        series_id: "selected".into(),
-                        bin_index: 2,
-                        half: None,
-                    }
-                }],
-                highlight_color: Color::new(0.0, 1.0, 0.0, 1.0),
-                outline_width_px: 3.0,
-                point_radius_extra_px: 4.0,
-                ..Default::default()
-            });
+            config.picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_refs(vec![if kind == 0 {
+                        point(2)
+                    } else {
+                        PickedDataRef::HistogramBin {
+                            source_id: Some("source".into()),
+                            series_id: "selected".into(),
+                            bin_index: 2,
+                            half: None,
+                        }
+                    }])
+                    .with_highlight_color(Color::new(0.0, 1.0, 0.0, 1.0))
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(4.0),
+            );
             let mut chart = Chart::new(config);
             chart.set_x_range(0.0, 1.0);
             chart.set_y_range(0.0, 1.0);
