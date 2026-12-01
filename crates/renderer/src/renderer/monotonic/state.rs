@@ -519,6 +519,9 @@ pub(super) fn x_axis_mut<'c>(
                     .get_mut(root)
                     .map(|subplot| &mut subplot.config.bottom_x),
                 crate::CellRef::Parent => Some(&mut config.bottom_x),
+                // #551: a variant this renderer does not know; covered by
+                // `CellRef::ALL`. No axis is moved.
+                _ => None,
             }
         }
         _ => Some(&mut config.bottom_x),
@@ -634,6 +637,9 @@ pub(super) fn panel_config_mut(config: &mut Config, layer: crate::LayerRef) -> O
                     .get_mut(root)
                     .map(|subplot| &mut subplot.config),
                 crate::CellRef::Parent => Some(config),
+                // #551: a variant this renderer does not know; covered by
+                // `CellRef::ALL`. No axis is moved.
+                _ => None,
             }
         }
         _ => Some(config),

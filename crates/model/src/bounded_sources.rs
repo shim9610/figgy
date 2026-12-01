@@ -85,6 +85,7 @@ pub(crate) fn radar_values_column(series_id: &str) -> ColumnId {
 /// One field of the box plot record, in the order of the renderer's
 /// `BOX_PLOT_RECORD` schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BoxField {
     Median,
     Q1,
@@ -149,6 +150,7 @@ impl BoxField {
 /// category. Nothing is copied: every value is computed from the summaries
 /// when it is written.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum BoxColumn<'a> {
     /// One record field, one row per category; a missing box is NaN.
     Field(&'a [Option<BoxSummary>], BoxField),
@@ -221,6 +223,7 @@ fn outlier_count(summaries: &[Option<BoxSummary>]) -> usize {
 /// The values one column of a converted document uploads, borrowed from the
 /// document.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum UploadValues<'a> {
     /// The category positions `0, 1, ..., n - 1`.
     Positions(usize),
@@ -316,6 +319,7 @@ pub struct SeriesUpload<'a> {
     derive(serde::Serialize),
     serde(rename_all = "snake_case")
 )]
+#[non_exhaustive]
 pub enum ConversionNoteKind {
     /// The value has no counterpart in the converted chart: it is not
     /// carried at all.
@@ -348,6 +352,7 @@ pub struct ConversionNote {
     derive(serde::Serialize),
     serde(rename_all = "snake_case")
 )]
+#[non_exhaustive]
 pub enum ConvertedColumnRole {
     /// The shared category positions `0..n` ([`UploadValues::Positions`]).
     Positions,

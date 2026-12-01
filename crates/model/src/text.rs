@@ -101,6 +101,7 @@ impl RichText {
 /// (no slack) is unaffected. Tab-column cells move with their line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TextAlign {
     /// Every line starts at the block's left edge — the layout all text had
     /// before alignment existed.
@@ -137,6 +138,7 @@ impl TextAlign {
 /// have always carried, plus a `math` flag written only for [`CharSet::Math`]
 /// (see [`RichSegment`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CharSet {
     /// The character as given, from the text font: the layout of every
     /// segment written with `"greek": false`.
@@ -152,6 +154,30 @@ pub enum CharSet {
     /// a math node spaced by its Unicode math class ([`math_class`]). A
     /// consumer that ignores the set draws it as [`CharSet::Text`].
     Math,
+}
+
+impl CharSet {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Text, Self::Greek, Self::Math];
+}
+
+/// [`CharSet::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn char_set_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &CharSet| match value {
+        CharSet::Text => 0,
+        CharSet::Greek => 1,
+        CharSet::Math => 2,
+    };
+    let positions: Vec<usize> = CharSet::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl CharSet {

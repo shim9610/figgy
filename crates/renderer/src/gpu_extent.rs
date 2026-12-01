@@ -226,6 +226,9 @@ impl GpuSeriesFitMode {
             // A hexagonal grid's centres reach half a pitch out as centres
             // cells do; the ticket adds the hexagons' overhang (#134).
             (GridLayout::Hexagonal, _) => GpuFieldExtentMode::CentersCells,
+            // #551: a variant this renderer does not know; covered by
+            // `GridLayout::ALL`. Not measured.
+            _ => return None,
         };
         Some(Self::Field(mode))
     }
@@ -279,6 +282,9 @@ impl GpuSeriesExtentMode {
             }) => Some(match style.scale {
                 crate::data_config::VectorScale::Data { .. } => Self::VectorTips,
                 crate::data_config::VectorScale::Pixels { .. } => Self::Points,
+                // #551: a variant this renderer does not know; covered by
+                // `VectorScale::ALL`. The anchors alone.
+                _ => Self::Points,
             }),
             DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Grid { .. },

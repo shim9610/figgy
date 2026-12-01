@@ -93,6 +93,10 @@ fn axis_space(axis: &AxisOptions, len: f32) -> AxisSpace {
             let (min, max) = crate::layout::guarded_probability_range(axis.min, axis.max);
             AxisMap::Probability { scale, min, max }
         }
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. No value maps onto it,
+        // so no item anchored to its values is drawn.
+        _ => AxisMap::Index { count: 0 },
     };
     AxisSpace {
         map,
@@ -423,6 +427,9 @@ fn skip_reason(
     let finite_anchor = |a: &Anchor| match *a {
         Anchor::Data { x, y } => x.is_finite() && y.is_finite(),
         Anchor::Ratio { x, y } => x.is_finite() && y.is_finite(),
+        // #551: a variant this renderer does not know; covered by
+        // `Anchor::ALL`. Skipped as non-finite.
+        _ => false,
     };
     let axis_has_values = |axis: AnnotationAxis| match axis {
         AnnotationAxis::X => axes[0],

@@ -28,6 +28,7 @@ fn mesh(at: MeshValueLocation, values: &str) -> SeriesConfig {
                     .with_shading(match at {
                         MeshValueLocation::Vertices => Shading::Interpolated,
                         MeshValueLocation::Faces => Shading::Flat,
+                        _ => unreachable!("a variant this test does not cover (#551)"),
                     })
                     .with_opacity(1.0),
             )),

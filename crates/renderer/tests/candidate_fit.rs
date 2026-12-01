@@ -306,6 +306,7 @@ fn scale_of(series: &SeriesConfig) -> f64 {
         DataRenderType::Vector(VectorSeries { style, .. }) => match style.scale {
             VectorScale::Pixels { px_per_unit } => px_per_unit,
             VectorScale::Data { factor } => factor,
+            _ => unreachable!("a variant this test does not cover (#551)"),
         },
         other => panic!("not a vector field: {other:?}"),
     }

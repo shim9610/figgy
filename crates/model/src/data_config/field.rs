@@ -145,6 +145,7 @@ pub enum MatrixOrientation {
 /// of a hexagonal lattice.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum GridLayout {
     /// `n + 1` coordinates bounding `n` cells.
     Edges,
@@ -162,6 +163,30 @@ pub enum GridLayout {
     /// view read a rectangular lattice and are rejected
     /// (`Config::validate_hexagonal_series`).
     Hexagonal,
+}
+
+impl GridLayout {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Edges, Self::Centers, Self::Hexagonal];
+}
+
+/// [`GridLayout::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn grid_layout_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &GridLayout| match value {
+        GridLayout::Edges => 0,
+        GridLayout::Centers => 1,
+        GridLayout::Hexagonal => 2,
+    };
+    let positions: Vec<usize> = GridLayout::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl MatrixRef {
@@ -247,6 +272,7 @@ impl FieldFillConfig {
 /// Continuous ramp, or quantized into the contour levels' bands.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum FillMode {
     Continuous,
     /// One flat colour per interval between contour levels. With no levels this
@@ -272,6 +298,7 @@ pub(super) fn is_default_image_opacity(opacity: &f32) -> bool {
 /// Whether a cell is one colour or interpolated across its corners.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Shading {
     /// One colour per cell, from that cell's own z.
     Flat,

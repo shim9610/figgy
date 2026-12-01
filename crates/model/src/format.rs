@@ -130,6 +130,7 @@ impl AutoNumberFormat {
 /// The exponent form of [`AutoNumberFormat`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ExponentNotation {
     /// ASCII scientific with a normalized mantissa: `2e9`, `1.5e-6`.
     Scientific,
@@ -439,6 +440,7 @@ fn trim_fraction_zeros(text: String) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TimestampUnit {
     Seconds,
     Milliseconds,
@@ -448,6 +450,7 @@ pub enum TimestampUnit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TimestampZone {
     Utc,
     /// Fixed offset from UTC in minutes. Korea Standard Time is 540.
@@ -456,6 +459,7 @@ pub enum TimestampZone {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TimestampLabelMode {
     Auto,
     /// Minimal strftime-like pattern: %Y %m %d %H %M %S %f, %b (the month's
@@ -490,6 +494,7 @@ pub enum TimestampLabelMode {
 /// zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CalendarStep {
     /// Every midnight.
     Day,
@@ -540,6 +545,7 @@ pub enum FractionalSecondDigits {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TimestampTickPolicy {
     /// Calendar-aware ticks such as minutes, hours, days, months, and years.
     AutoCalendar,

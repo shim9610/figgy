@@ -147,6 +147,7 @@ impl MeshValues {
 /// Where the values of a mesh sit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum MeshValueLocation {
     /// One value per vertex, interpolated linearly across each triangle
     /// (`Shading::Interpolated`); the contour lines are the level sets of

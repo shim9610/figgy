@@ -207,6 +207,7 @@ fn bars_span_their_values_in_every_mode_direction_and_scale() {
                 CategoryBarMode::Grouped => (0.0, 25.0),
                 CategoryBarMode::Stacked => (0.0, 40.0),
                 CategoryBarMode::PercentStacked => (0.0, 100.0),
+                _ => unreachable!("a variant this test does not cover (#551)"),
             };
             let chart = chart(mode, direction, range);
             let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
@@ -240,6 +241,7 @@ fn bars_span_their_values_in_every_mode_direction_and_scale() {
                             let share = one / (one + two) * 100.0;
                             ((0.0, share), (share, 100.0))
                         }
+                        _ => unreachable!("a variant this test does not cover (#551)"),
                     };
                     let slack = 2.0 * scale;
                     for (name, b, (from, to)) in [("one", red, red_span), ("two", blue, blue_span)]

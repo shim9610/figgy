@@ -1775,6 +1775,8 @@ fn to_space(axis: &AxisOptions, v: f64) -> f64 {
         AxisScale::Linear => v,
         // The model's scale map (#209); a value off the paper stays put.
         AxisScale::Probability(_) => axis.scale.forward(v).unwrap_or(v),
+        // #551: a scale this playground does not know stays linear.
+        _ => v,
     }
 }
 
@@ -1783,6 +1785,8 @@ fn from_space(axis: &AxisOptions, v: f64) -> f64 {
         AxisScale::Logarithmic => 10f64.powf(v),
         AxisScale::Linear => v,
         AxisScale::Probability(_) => axis.scale.inverse(v).unwrap_or(v),
+        // #551: a scale this playground does not know stays linear.
+        _ => v,
     }
 }
 
@@ -2481,6 +2485,8 @@ fn vector_controls(
     let mut mode = match style.scale {
         VectorScale::Pixels { .. } => "Pixels",
         VectorScale::Data { .. } => "Data",
+        // #551: a mode this playground does not know offers no control.
+        _ => return,
     };
     if choice(ui, "scale", &mut mode, &["Pixels", "Data"]) {
         style.scale = match mode {
@@ -2501,6 +2507,8 @@ fn vector_controls(
                 *factor = value as f64;
             }
         }
+        // #551: a mode this playground does not know offers no control.
+        _ => {}
     }
     match components {
         VectorComponents::Points { .. } => {
@@ -2519,6 +2527,8 @@ fn vector_controls(
                 egui::Checkbox::new(&mut mapped, "colour map grid (set by the scene)"),
             );
         }
+        // #551: components this playground does not know offer no control.
+        _ => {}
     }
 }
 

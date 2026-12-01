@@ -2456,10 +2456,39 @@ impl LevelPlacement<'_> {
 
 /// What a pick of an energy-level series hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LevelHit {
     Level(usize),
     Transition(usize),
     Label(LabelPart, usize),
+}
+
+impl LevelHit {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Level(0),
+        Self::Transition(0),
+        Self::Label(crate::energy_levels::LabelPart::Level, 0),
+    ];
+}
+
+/// [`LevelHit::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn level_hit_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &LevelHit| match value {
+        LevelHit::Level(_) => 0,
+        LevelHit::Transition(_) => 1,
+        LevelHit::Label(..) => 2,
+    };
+    let positions: Vec<usize> = LevelHit::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The distance from `p` to the segment `a`–`b`.

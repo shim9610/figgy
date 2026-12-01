@@ -397,6 +397,7 @@ fn the_grid_is_rings_at_the_radius_ticks_and_spokes_at_the_categories() {
                     assert!(near(&img, chord, is_red), "{scale}x: polygon chord");
                     assert!(!is_red(pixel(&img, arc)), "{scale}x: no arc");
                 }
+                _ => unreachable!("a variant this test does not cover (#551)"),
             }
         }
     }

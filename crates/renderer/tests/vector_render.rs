@@ -149,6 +149,7 @@ fn grid_fixture(renderer: &mut Renderer, layout: &GridLayout) {
         GridLayout::Edges => (vec![0.0, 1.0, 2.0, 3.0], vec![0.0, 1.0, 2.0]),
         GridLayout::Centers => (vec![0.5, 1.5, 2.5], vec![0.5, 1.5]),
         GridLayout::Hexagonal => unreachable!("a grid vector reads a rectangular lattice"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     let two_u = col_f64(vec![20.0, 20.0]);
     let two_v = col_f64(vec![0.0, 0.0]);
@@ -188,6 +189,7 @@ fn axis_t(axis: &AxisOptions, v: f64) -> f64 {
         AxisScale::Logarithmic => (v.ln() - axis.min.ln()) / (axis.max.ln() - axis.min.ln()),
         AxisScale::Linear => (v - axis.min) / (axis.max - axis.min),
         AxisScale::Probability(_) => unreachable!("these charts are linear or logarithmic"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     if axis.inverted { 1.0 - t } else { t }
 }

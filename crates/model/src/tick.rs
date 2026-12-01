@@ -54,6 +54,7 @@ pub(crate) const AXIS_LOG_TARGET: usize = 7;
 /// How the first stage of `nice_linear_step` rounds the span up to a
 /// 1·2·5 × 10^k "loose range" before dividing it into steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LooseRange {
     /// The smallest of 1, 2, 5 and 10 × 10^k at least the span (Heckbert's
     /// closed classes). `AxisOptions::compute_nice_ticks` uses it, and
@@ -837,6 +838,7 @@ pub const LOG_LADDER_MIN_MAJORS: usize = 4;
 /// Which multiples of every decade a logarithmic axis draws as majors
 /// ([`log_ladder`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LogLadder {
     /// Every `step`-th whole decade `10^k`, `step` at least 1.
     Decades(i32),

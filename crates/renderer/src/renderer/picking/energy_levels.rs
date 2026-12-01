@@ -73,6 +73,9 @@ pub(in crate::renderer) fn pick_energy_levels(
                     index,
                     distance_px,
                 },
+                // #551: a variant this renderer does not know; covered by
+                // `FeynmanHit::ALL`. Nothing is picked.
+                _ => continue,
             };
             let candidate = crate::gpu_data_pick::RankedPickedData { picked };
             if best
@@ -130,6 +133,9 @@ pub(in crate::renderer) fn pick_energy_levels(
                 part: Some(part),
                 distance_px,
             },
+            // #551: a variant this renderer does not know; covered by
+            // `LevelHit::ALL`. Nothing is picked.
+            _ => continue,
         };
         let candidate = crate::gpu_data_pick::RankedPickedData { picked };
         if best

@@ -73,6 +73,7 @@ fn prefix_error_column(error: &mut ErrorRef) {
             prefix(lower);
             prefix(upper);
         }
+        _ => unreachable!("a variant this test does not cover (#551)"),
     }
 }
 

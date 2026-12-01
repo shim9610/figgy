@@ -705,6 +705,12 @@ impl Renderer {
             FeynmanHit::Label(..) => Ok(crate::layout::NudgeResult::Rejected(
                 crate::layout::NudgeReject::OutOfBounds,
             )),
+            // #551: a variant this renderer does not know; covered by
+            // `FeynmanHit::ALL`. The drag is rejected, as a
+            // label's is.
+            _ => Ok(crate::layout::NudgeResult::Rejected(
+                crate::layout::NudgeReject::OutOfBounds,
+            )),
         }
         .map_err(|error| crate::renderer::feynman_error(series_id, error))?;
         if moved == crate::layout::NudgeResult::Moved {

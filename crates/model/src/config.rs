@@ -1154,6 +1154,7 @@ impl Config {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum LayoutState {
     /// The layout is the stored one and is never fitted on its own: a
     /// document read from JSON without the field, a layout the user moved

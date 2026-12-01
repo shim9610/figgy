@@ -9077,6 +9077,7 @@ fn gpu_arc_prefix_follows_the_stepped_path_per_interpolation_mode() {
                 LineInterpolation::StepMid => {
                     vec![(xa, ya, xm, ya), (xm, ya, xm, yb), (xm, yb, xb, yb)]
                 }
+                _ => unreachable!("a variant this test does not cover (#551)"),
             };
             for (x0, y0, x1, y1) in pieces {
                 let a = px(x0, y0);

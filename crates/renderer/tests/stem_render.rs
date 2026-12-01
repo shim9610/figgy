@@ -108,6 +108,7 @@ fn data_x_to_px(chart: &Chart, value: f64) -> f32 {
                 / (cfg.bottom_x.max.log10() - cfg.bottom_x.min.log10())
         }
         AxisScale::Probability(_) => unreachable!("these charts are linear or logarithmic"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     da.x as f32 + t as f32 * da.width as f32
 }

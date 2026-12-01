@@ -1157,6 +1157,9 @@ pub(super) fn emit_decoration(
                     }
                 }
                 RadialLabels::None => {}
+                // #551: a variant this renderer does not know; covered by
+                // `RadialLabels::ALL`. No label is drawn.
+                _ => {}
             }
         }
         _ => {}

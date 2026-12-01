@@ -20,6 +20,7 @@ fn edit_radial(frame: &RadialFrame, chart: &mut RadialChart, key: DecorationId) 
                 _ => None,
             }),
             renderer::SelectionOutline::Rect => None,
+            _ => unreachable!("a variant this test does not cover (#551)"),
         })
         .unwrap_or(b);
     assert_eq!(

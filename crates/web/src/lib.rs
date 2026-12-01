@@ -142,6 +142,9 @@ fn range_link_drag_along(config: &renderer::Config, series_id: &str, dx: f32, dy
         renderer::LayerRef::Base
         | renderer::LayerRef::Subplot(_)
         | renderer::LayerRef::Annotations => None,
+        // #551: a variant this renderer does not know; covered by
+        // `LayerRef::ALL`. The chart's own axes.
+        _ => None,
     };
     let (x, y) = config.series_chart(series_id).scaling_axes(overlay);
     let horizontal = config.bar_groups_of(layer).direction
@@ -1148,6 +1151,9 @@ fn chart_of_layer(
         LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => {
             config.subplot_config(index).map(std::borrow::Cow::Owned)
         }
+        // #551: a variant this renderer does not know; covered by
+        // `LayerRef::ALL`. No chart.
+        _ => None,
     }
 }
 
@@ -1520,6 +1526,10 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
             "shape": "polygon",
             "points": points.iter().map(|p| point(*p)).collect::<serde_json::Value>(),
         }),
+        // #551: a variant this renderer does not know; covered by
+        // `AnnotationGeometry::ALL`. No shape: the
+        // preview gives its bounds alone.
+        _ => serde_json::json!({}),
     };
     value["bounds"] = rect(preview.bounds);
     value

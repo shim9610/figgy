@@ -147,6 +147,11 @@ pub(in crate::renderer) fn validate_error_ref_columns(
             validate_registered_column(pool, lower)?;
             validate_registered_column(pool, upper)
         }
+        // #551: a variant this renderer does not know; covered by
+        // `ErrorRef::ALL`.
+        _ => Err(FiggyError::internal(
+            "an error bar reference this renderer does not know",
+        )),
     }
 }
 

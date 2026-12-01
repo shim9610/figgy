@@ -26,6 +26,7 @@ pub const MAX_POLAR_ARC_PIECES: u32 = 64;
 /// How the angle column is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AngleUnit {
     /// Degrees, 360 per turn (the default).
     Degrees,
@@ -46,6 +47,7 @@ impl AngleUnit {
 /// How a line segment between two polar samples is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum PolarInterpolation {
     /// A straight segment on screen between the two projected samples.
     Chord,
@@ -60,6 +62,29 @@ pub enum PolarInterpolation {
 }
 
 impl PolarInterpolation {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Chord, Self::Arc { pieces: 1 }];
+}
+
+/// [`PolarInterpolation::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn polar_interpolation_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &PolarInterpolation| match value {
+        PolarInterpolation::Chord => 0,
+        PolarInterpolation::Arc { .. } => 1,
+    };
+    let positions: Vec<usize> = PolarInterpolation::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+impl PolarInterpolation {
     /// Whether segments are straight chords (the default).
     pub fn is_chord(&self) -> bool {
         matches!(self, Self::Chord)
@@ -69,6 +94,7 @@ impl PolarInterpolation {
 /// The shape of a polar chart's rings: the radius grid and the outer ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum GridShape {
     /// Circles (the default).
     Circle,

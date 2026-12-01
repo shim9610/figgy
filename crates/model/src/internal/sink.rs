@@ -181,6 +181,7 @@ pub trait Sink {
 /// The stored form of one emitted part, in the chart frame: what the
 /// geometry sinks keep and what a per-part selection outlines.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum DrawnPart {
     /// A block of glyphs, rotation applied: one tick label, a title.
     Text(RectF),
@@ -203,6 +204,60 @@ pub enum DrawnPart {
     /// names, control points included, in order. A Bézier lies inside its
     /// control points' hull, so their extent bounds the drawn curve.
     Path { points: Vec<[f32; 2]>, width: f32 },
+}
+
+impl DrawnPart {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Text(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
+        Self::Segment {
+            a: [0.0; 2],
+            b: [0.0; 2],
+            width: 0.0,
+        },
+        Self::Rect(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
+        Self::Triangle([[0.0; 2]; 3]),
+        Self::Polygon {
+            points: Vec::new(),
+            width: 0.0,
+        },
+        Self::Path {
+            points: Vec::new(),
+            width: 0.0,
+        },
+    ];
+}
+
+/// [`DrawnPart::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn drawn_part_all_lists_every_variant() {
+    const ARMS: usize = 6;
+    let position = |value: &DrawnPart| match value {
+        DrawnPart::Text(_) => 0,
+        DrawnPart::Segment { .. } => 1,
+        DrawnPart::Rect(_) => 2,
+        DrawnPart::Triangle(_) => 3,
+        DrawnPart::Polygon { .. } => 4,
+        DrawnPart::Path { .. } => 5,
+    };
+    let positions: Vec<usize> = DrawnPart::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl DrawnPart {

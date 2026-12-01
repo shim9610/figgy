@@ -266,6 +266,7 @@ fn walk_tree<'a>(slices: &'a [RadialSlice], f: &mut dyn FnMut(&'a RadialSlice) -
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum RadialKind {
     Pie,
     Donut { inner_radius: f32 },
@@ -281,15 +282,41 @@ impl RadialKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum RadialLabels {
     None,
     Inside,
     Outside,
 }
 
+impl RadialLabels {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::None, Self::Inside, Self::Outside];
+}
+
+/// [`RadialLabels::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn radial_labels_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &RadialLabels| match value {
+        RadialLabels::None => 0,
+        RadialLabels::Inside => 1,
+        RadialLabels::Outside => 2,
+    };
+    let positions: Vec<usize> = RadialLabels::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// Label content is independent of placement and can be overridden per slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum RadialLabelFormat {
     Name,
     Value,
@@ -1053,6 +1080,7 @@ impl RadialChart {
 /// read (#357, [`RadialChart::inner_label_fallback`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum InnerLabelFallback {
     /// Not drawn and not hit (the default).
     #[default]

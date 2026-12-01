@@ -256,6 +256,7 @@ impl XySeries {
 /// and tests that outcome rather than masking it.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LineFill {
     /// Fill between the line and a constant y value in data units. `0.0` is
     /// the usual area chart. On a logarithmic y axis a baseline at or below
@@ -272,6 +273,29 @@ pub enum LineFill {
     ToSeries(SeriesRef),
 }
 
+impl LineFill {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::ToBaseline(0.0), Self::ToSeries(String::new())];
+}
+
+/// [`LineFill::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn line_fill_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &LineFill| match value {
+        LineFill::ToBaseline(_) => 0,
+        LineFill::ToSeries(_) => 1,
+    };
+    let positions: Vec<usize> = LineFill::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// How consecutive samples of a line series are connected.
 ///
 /// A step mode draws every segment as axis-aligned pieces instead of one
@@ -280,6 +304,7 @@ pub enum LineFill {
 /// and a pick on a riser still resolves to one of the two source indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LineInterpolation {
     /// Straight segments between consecutive samples.
     Linear,
@@ -293,6 +318,31 @@ pub enum LineInterpolation {
     /// of `x[i]` and `x[i + 1]` (in data units), a riser there, then a
     /// horizontal run at `y[i + 1]`.
     StepMid,
+}
+
+impl LineInterpolation {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Linear, Self::StepPre, Self::StepPost, Self::StepMid];
+}
+
+/// [`LineInterpolation::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn line_interpolation_all_lists_every_variant() {
+    const ARMS: usize = 4;
+    let position = |value: &LineInterpolation| match value {
+        LineInterpolation::Linear => 0,
+        LineInterpolation::StepPre => 1,
+        LineInterpolation::StepPost => 2,
+        LineInterpolation::StepMid => 3,
+    };
+    let positions: Vec<usize> = LineInterpolation::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl LineInterpolation {
@@ -537,6 +587,7 @@ impl PointColorMap {
 /// How a size value becomes a marker radius.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum SizeScale {
     /// The value is proportional to marker area (the radius grows with its
     /// square root), which is how bubble sizes are read.

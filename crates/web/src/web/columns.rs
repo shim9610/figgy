@@ -30,6 +30,9 @@ pub(super) fn vector_columns(rt: &DataRenderType) -> Option<VectorColumns<'_>> {
                 _ => None,
             },
         },
+        // #551: a variant this renderer does not know; covered by
+        // `VectorComponents::ALL`. No columns.
+        _ => return None,
     })
 }
 

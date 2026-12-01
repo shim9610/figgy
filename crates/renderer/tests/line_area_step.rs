@@ -593,6 +593,7 @@ fn the_right_axis_takes_the_left_axis_scale_and_its_ticks() {
         Linear => (renderer::tick::axis_major_spacing(&Linear, 1.0, 1000.0), 4),
         Logarithmic => (1.0, 8),
         AxisScale::Probability(_) => unreachable!("a linear and log sweep"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     for (left, right) in [
         (Logarithmic, Linear),
@@ -670,6 +671,7 @@ fn the_right_axis_takes_the_left_axis_scale_and_its_ticks() {
                 AxisScale::Linear => (v - 1.0) / 999.0,
                 AxisScale::Logarithmic => v.log10() / 3.0,
                 AxisScale::Probability(_) => unreachable!("a linear and log sweep"),
+                _ => unreachable!("a variant this test does not cover (#551)"),
             };
             bottom as f64 - t * da.height as f64
         };
@@ -682,6 +684,7 @@ fn the_right_axis_takes_the_left_axis_scale_and_its_ticks() {
                 .collect(),
             AxisScale::Logarithmic => [10.0, 100.0].map(to_px).to_vec(),
             AxisScale::Probability(_) => unreachable!("a linear and log sweep"),
+            _ => unreachable!("a variant this test does not cover (#551)"),
         };
         expected.sort_by(f64::total_cmp);
         let majors: Vec<f64> = runs(line_x - 4)

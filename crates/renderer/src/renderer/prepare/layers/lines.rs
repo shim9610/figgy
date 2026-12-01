@@ -188,6 +188,13 @@ impl PrepareContext<'_> {
                     }
                     lookup(&target.y_column)?
                 }
+                // #551: a variant this renderer does not know; covered by
+                // `LineFill::ALL`.
+                _ => {
+                    return Err(FiggyError::internal(
+                        "a line fill this renderer does not know",
+                    ));
+                }
             };
             Some(data_render::ColumnAreaLayer {
                 pipeline: pipelines

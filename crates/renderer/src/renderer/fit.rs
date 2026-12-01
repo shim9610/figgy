@@ -162,6 +162,10 @@ pub(super) fn axis_fit_stamp(axis: &AxisOptions) -> (u8, u64, u64) {
         AxisScale::Probability(crate::config::ProbabilityScale::Normal) => 2,
         AxisScale::Probability(crate::config::ProbabilityScale::Weibull) => 3,
         AxisScale::Probability(crate::config::ProbabilityScale::Logistic) => 4,
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. Its own stamp, so it never
+        // matches a known scale's.
+        _ => u8::MAX,
     };
     (scale, axis.min.to_bits(), axis.max.to_bits())
 }
@@ -209,6 +213,11 @@ pub(super) fn push_fit_error_stamps(
             push_fit_column_stamp(pool, streaming_sources, columns, lower_role, lower)?;
             push_fit_column_stamp(pool, streaming_sources, columns, upper_role, upper)
         }
+        // #551: a variant this renderer does not know; covered by
+        // `ErrorRef::ALL`.
+        _ => Err(FiggyError::internal(
+            "an error bar reference this renderer does not know",
+        )),
     }
 }
 
@@ -309,6 +318,9 @@ pub(super) fn build_fit_token_from_state(
                     factor_bits: factor.to_bits(),
                 },
                 crate::data_config::VectorScale::Pixels { .. } => FitExtentParams::Columns,
+                // #551: a variant this renderer does not know; covered by
+                // `VectorScale::ALL`. The extent is the columns'.
+                _ => FitExtentParams::Columns,
             },
             DataRenderType::Histogram(HistogramSeries { bar, .. }) => FitExtentParams::Histogram {
                 baseline_bits: bar.baseline.to_bits(),
@@ -534,6 +546,9 @@ pub(super) fn begin_series_fit_extent_from_pool(
                     Some(ErrorRef::Asymmetric { lower, upper }) => {
                         (Some(lower.as_str()), Some(upper.as_str()))
                     }
+                    // #551: a variant this renderer does not know; covered by
+                    // `ErrorRef::ALL`. No error extent.
+                    Some(_) => (None, None),
                 }
             }
             let (x_lower, x_upper) = ids(extract_err_x(&series.render_type));
@@ -2028,6 +2043,9 @@ impl Renderer {
                 };
                 fitted.fit_scale(bounds(grid(u)?), bounds(grid(v)?), target)
             }
+            // #551: a variant this renderer does not know; covered by
+            // `VectorComponents::ALL`.
+            _ => return Err(refuse(series, crate::RuleKind::VectorFitNotVector)),
         };
         if !fits {
             return Err(refuse(series, crate::RuleKind::VectorFitExtent));
@@ -2132,6 +2150,9 @@ impl Renderer {
                 .columns
                 .iter()
                 .try_fold(0usize, |sum, id| Ok(sum + len(id)?)),
+            // #551: a variant this renderer does not know; covered by
+            // `VectorComponents::ALL`. No arrows.
+            _ => Ok(0),
         }
     }
 
@@ -2289,6 +2310,10 @@ fn fit_cell(layer: crate::LayerRef) -> crate::CellRef {
         crate::LayerRef::Base | crate::LayerRef::Overlay(_) | crate::LayerRef::Annotations => {
             crate::CellRef::Parent
         }
+        // #551: a variant this renderer does not know; covered by
+        // `LayerRef::ALL`. `fit_layer_exists`
+        // refuses it before a fit reads its cell.
+        _ => crate::CellRef::Parent,
     }
 }
 
@@ -2302,6 +2327,9 @@ fn fit_axis_identity(
     let root = |x: bool| match cell {
         crate::CellRef::Parent => crate::CellRef::Parent,
         crate::CellRef::Subplot(index) => config.subplot_link_root(index, x),
+        // #551: a variant this renderer does not know; covered by
+        // `CellRef::ALL`.
+        _ => crate::CellRef::Parent,
     };
     let overlay = config.overlay_of_layer(layer);
     match axis {
@@ -2328,6 +2356,9 @@ fn fit_layer_exists(config: &crate::Config, layer: crate::LayerRef) -> bool {
             .subplots
             .get(index)
             .is_some_and(|subplot| overlay < subplot.config.overlays.len()),
+        // #551: a variant this renderer does not know; covered by
+        // `LayerRef::ALL`. Nothing is fitted.
+        _ => false,
     }
 }
 
@@ -3222,6 +3253,10 @@ impl Renderer {
             crate::data_config::CategoryBarMode::PercentStacked => {
                 crate::gpu_extent::PolarBarFold::Percent
             }
+            // #551: a variant this renderer does not know; covered by
+            // `CategoryBarMode::ALL`. This cell's labels are
+            // not fitted; the next cell's are.
+            _ => return self.begin_radial_label_fit_unreported(config, series, cell + 1),
         };
         let made;
         let engine = match self.errorbar_extent_engine.as_ref() {

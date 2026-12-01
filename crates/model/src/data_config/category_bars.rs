@@ -7,6 +7,7 @@ use super::*;
 /// How the bars of one bar group share a category slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBarMode {
     /// Side by side, one bar per series in series order.
     Grouped,
@@ -18,6 +19,30 @@ pub enum CategoryBarMode {
     /// whose value column's minimum is below 0 when it draws or picks the
     /// group (`InvalidSeriesConfig`, naming the series and the mode).
     PercentStacked,
+}
+
+impl CategoryBarMode {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Grouped, Self::Stacked, Self::PercentStacked];
+}
+
+/// [`CategoryBarMode::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn category_bar_mode_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &CategoryBarMode| match value {
+        CategoryBarMode::Grouped => 0,
+        CategoryBarMode::Stacked => 1,
+        CategoryBarMode::PercentStacked => 2,
+    };
+    let positions: Vec<usize> = CategoryBarMode::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The direction bars grow in.
@@ -33,6 +58,7 @@ pub enum CategoryBarDirection {
 /// Where a bar's value label goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBarLabels {
     None,
     Inside,
@@ -46,9 +72,42 @@ pub enum CategoryBarLabels {
     InsideOrBeside,
 }
 
+impl CategoryBarLabels {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::None,
+        Self::Inside,
+        Self::Outside,
+        Self::Auto,
+        Self::InsideOrBeside,
+    ];
+}
+
+/// [`CategoryBarLabels::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn category_bar_labels_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &CategoryBarLabels| match value {
+        CategoryBarLabels::None => 0,
+        CategoryBarLabels::Inside => 1,
+        CategoryBarLabels::Outside => 2,
+        CategoryBarLabels::Auto => 3,
+        CategoryBarLabels::InsideOrBeside => 4,
+    };
+    let positions: Vec<usize> = CategoryBarLabels::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// What a bar's value label says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBarLabelFormat {
     Value,
     /// The bar's share of its category total.
