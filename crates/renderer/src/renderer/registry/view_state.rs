@@ -7,6 +7,7 @@ use super::*;
 /// This value is never stored as a parallel truth source. The getter derives
 /// it from `Config`; the setter applies it back to those same four axes.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChartViewState {
     pub chart_area: Rect,
     pub top_x: AxisViewState,
@@ -30,6 +31,7 @@ pub struct ChartViewState {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AxisViewState {
     pub scale: AxisScale,
     pub min: f64,

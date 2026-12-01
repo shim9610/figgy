@@ -54,7 +54,7 @@ pub enum ChartKind {
 
 impl ChartKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: &'static [Self] = &[
         Self::Line,
         Self::Scatter,
         Self::ErrorBars,

@@ -43,7 +43,7 @@ pub enum ThemeFamily {
 
 impl ThemeFamily {
     /// Every family, in the order of [`Self::NAMES`].
-    pub const ALL: [Self; 6] = [
+    pub const ALL: &'static [Self] = &[
         Self::Gallery,
         Self::CoolSlate,
         Self::Midnight,
@@ -77,7 +77,10 @@ impl ThemeFamily {
 
     /// The family `name`, or `None`.
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|family| family.name() == name)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|family| family.name() == name)
     }
 
     /// The family `name`, or [`ThemeError::UnknownName`] listing the

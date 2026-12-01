@@ -132,7 +132,8 @@ impl FiggyChart {
             .collect();
         sources.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
         let resources: Vec<_> = GpuResourceKind::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|kind| {
                 serde_json::json!({
                     "kind": kind.label(),

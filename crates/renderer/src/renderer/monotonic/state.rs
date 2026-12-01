@@ -19,6 +19,7 @@ pub(crate) const MARGIN_PX: u32 = 64;
 /// A monotonic series that draws nothing until its group's first full call
 /// ([`MonotonicChartRef::needs_source`]).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MonotonicSourceNeed {
     /// The series.
     pub series_id: String,
@@ -72,9 +73,10 @@ pub enum MonotonicRange {
     /// series are drawn against as a slide writes it: the rest of the axis
     /// (its ticks and labels) and the y range stay as they are.
     X { min: f64, max: f64 },
-    /// The x range fitted to the samples' span, `start ..= start + (len -
-    /// 1) × interval`, and the y range, padded by 5 % on each side, to the
-    /// lowest and highest value the reduction keeps in the plot.
+    /// The x range fitted to the samples' span,
+    /// `start ..= start + (len - 1) × interval`, and the y range, padded by
+    /// 5 % on each side, to the lowest and highest value the reduction keeps
+    /// in the plot.
     Autoscale,
 }
 

@@ -78,6 +78,7 @@ const _: [(); 64] = [(); std::mem::size_of::<ParamsGpu>()];
 
 /// Scalar fit extent reconstructed from the GPU-reduced `(hi, lo)` bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GpuErrorbarExtent {
     pub min: f64,
     pub max: f64,
@@ -86,6 +87,7 @@ pub struct GpuErrorbarExtent {
 
 /// Exact paired x/y result for one drawable series.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GpuSeriesExtent {
     pub x: GpuErrorbarExtent,
     pub y: GpuErrorbarExtent,

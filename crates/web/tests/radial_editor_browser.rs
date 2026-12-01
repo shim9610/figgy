@@ -905,7 +905,10 @@ fn color_cycle_mirrors_every_model_cycle() {
         Web::HighContrast,
     ];
     assert_eq!(web.len(), renderer::ColorCycle::ALL.len());
-    for (web, model) in web.into_iter().zip(renderer::ColorCycle::ALL) {
+    for (web, model) in web
+        .into_iter()
+        .zip(renderer::ColorCycle::ALL.iter().copied())
+    {
         assert_eq!(
             wasm_bindgen::JsValue::from(web).as_string(),
             Some(format!("{model:?}"))

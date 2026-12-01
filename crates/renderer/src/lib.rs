@@ -30,6 +30,11 @@ pub mod demo;
 mod error;
 mod gpu_compile;
 
+/// The wgpu crate figgy is built against. A host that shares its device,
+/// queue or render pass with figgy names these types as `renderer::wgpu::*`,
+/// so they are figgy's wgpu exactly, whatever version the host itself
+/// depends on.
+pub use wgpu;
 /// GPU device and surface setup: the instance, adapter and device a
 /// renderer is built on ([`RendererDevice::new`] takes the device and queue),
 /// and the window surface helpers. A host that already owns a device skips
@@ -157,6 +162,9 @@ pub use ::model::{
     bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
     data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
 };
+// The sink types, at the root for the renderer's own modules and tests; hidden
+// like `sink` itself.
+#[doc(hidden)]
 pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 #[cfg(feature = "helpers")]
 mod helpers;

@@ -164,6 +164,7 @@ impl RenderRevision {
 /// compiles (native, or a browser renderer that compiled everything at
 /// creation) reports zero of each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PipelineStatus {
     /// The compiles the last screen frame needed. Its `total` only changes
     /// with the chart.
@@ -204,6 +205,7 @@ impl std::fmt::Debug for PipelineReadiness {
 /// `frame_complete` (only a draw decides that), and whether the renderer
 /// was dropped. A dropped renderer counts zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReadinessStatus {
     /// The compiles the renderer's last screen frame needed.
     pub screen: PipelineCounts,
@@ -285,6 +287,7 @@ pub enum PipelineFailureKind {
 /// [`Renderer::pipeline_failures`] or carried by the error of
 /// [`Renderer::series_ready`] and [`Renderer::pipelines_ready`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PipelineFailure {
     /// The pipeline's label (`figgy line columnar pipeline`).
     pub label: String,
