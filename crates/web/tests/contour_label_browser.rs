@@ -6,8 +6,7 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use figgy::FiggyChart;
 use renderer::data_config::{
-    ContourConfig, ContourLabelConfig, DataLineStyleConfig, GridLayout, MatrixOrientation,
-    MatrixRef,
+    ContourConfig, ContourLabelConfig, DataLineStyleConfig, MatrixOrientation, MatrixRef,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
@@ -139,45 +138,42 @@ fn chart() -> Chart {
 fn automatic_series(levels: Vec<f64>) -> SeriesConfig {
     let count = levels.len();
     let transparent = Color::new(0.0, 0.0, 0.0, 0.0);
-    SeriesConfig {
-        series_id: "browser-label-capacity".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: vec!["p0".into(), "p1".into(), "p2".into()],
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            },
-            fill: None,
-            contour: Some(ContourConfig {
-                levels,
-                line: DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(transparent)
-                    .with_line_width(1.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: Some(vec![transparent; count]),
-                labels: Some(ContourLabelConfig {
-                    visible: true,
-                    font_size: 8.0,
-                    color: Color::BLACK,
-                    format: renderer::format::LabelFormat::Decimal,
-                    significant_digits: 0,
-                    spacing_px: 2000.0,
-                    anchors: Vec::new(),
-                    bg_color: Some(Color::new(1.0, 0.0, 1.0, 1.0)),
-                    bg_padding_px: 2.0,
-                }),
-            }),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "browser-label-capacity",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(MatrixRef::new(
+                vec!["p0".into(), "p1".into(), "p2".into()],
+                MatrixOrientation::ColumnsAreX,
+            ))
+            .with_contour(Some(
+                ContourConfig::new(
+                    levels,
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(transparent)
+                        .with_line_width(1.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                )
+                .with_per_level_color(Some(vec![transparent; count]))
+                .with_labels(Some(
+                    ContourLabelConfig::new()
+                        .with_visible(true)
+                        .with_font_size(8.0)
+                        .with_color(Color::BLACK)
+                        .with_format(renderer::format::LabelFormat::Decimal)
+                        .with_significant_digits(0)
+                        .with_spacing_px(2000.0)
+                        .with_anchors(Vec::new())
+                        .with_bg_color(Some(Color::new(1.0, 0.0, 1.0, 1.0)))
+                        .with_bg_padding_px(2.0),
+                )),
+            )),
+        ),
+    )
 }
 
 #[wasm_bindgen_test(async)]

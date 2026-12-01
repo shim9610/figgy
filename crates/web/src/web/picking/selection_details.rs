@@ -640,7 +640,7 @@ impl FiggyChart {
         bin_index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue> {
-        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar }) =
+        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar, .. }) =
             &series.render_type
         else {
             return Err(web_error(

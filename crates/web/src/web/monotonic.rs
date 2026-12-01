@@ -560,7 +560,7 @@ impl FiggyChart {
             columns.as_deref(),
         )?;
         let mut chart = self.monotonic_chart()?;
-        let options = MonotonicAppend { sliding };
+        let options = MonotonicAppend::new(sliding);
         let update = with_source!(source, s => chart.append_monotonic(&group, s, options))
             .map_err(js_err)?;
         if sliding {
