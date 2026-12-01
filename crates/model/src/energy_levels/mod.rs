@@ -2875,6 +2875,7 @@ mod wavelength_label_tests {
     use crate::layout::{BreakMap, RectF};
     use crate::sink::{DrawnPart, Parts};
     use crate::text::{MeasureText, TextExtents};
+    use placement::LevelPlacement;
 
     /// Eight pixels a character, 10 up and 3 down.
     struct Fixed;
