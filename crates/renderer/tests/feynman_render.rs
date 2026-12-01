@@ -1001,11 +1001,10 @@ fn a_diagram_draws_under_the_annotation_layer() {
             renderer::AnnotationKind::ReferenceLine {
                 axis: renderer::AnnotationAxis::Y,
                 value: 0.2,
-                style: renderer::AnnotationLineStyle {
-                    color: Color::from_rgb8(0, 0, 255),
-                    width: 3.0,
-                    style: renderer::line::LineStylePreset::Solid,
-                },
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(Color::from_rgb8(0, 0, 255))
+                    .with_width(3.0)
+                    .with_style(renderer::line::LineStylePreset::Solid),
                 label: None,
             },
         ));
@@ -1106,15 +1105,9 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
     overlay.series = vec!["over".into()];
     let config = chart.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     let pair = |a: [f64; 2], b: [f64; 2]| {
         FeynmanSeries::new()
             .with_vertices(vec![
@@ -1716,10 +1709,8 @@ fn charged(sign: fn(char) -> Vec<renderer::text::RichSegment>) -> FeynmanSeries 
     ] {
         let mut segments = vec![RichSegment::plain(letter)];
         segments.extend(sign(charge));
-        diagram.vertices[k].label = Some(RichText {
-            segments,
-            ..RichText::plain("", Color::BLACK, 16.0, "")
-        });
+        diagram.vertices[k].label =
+            Some(RichText::plain("", Color::BLACK, 16.0, "").with_segments(segments));
     }
     diagram
 }

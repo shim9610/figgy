@@ -11,10 +11,11 @@ fn renderer_serde_feature_covers_reexported_chart_models() {
         serde_json::to_value(restored).unwrap()
     );
 
-    let radial = renderer::RadialChart {
-        slices: vec![renderer::RadialSlice::new("A", 1., renderer::Color::BLACK)],
-        ..Default::default()
-    };
+    let radial = renderer::RadialChart::new().with_slices(vec![renderer::RadialSlice::new(
+        "A",
+        1.,
+        renderer::Color::BLACK,
+    )]);
     let restored: renderer::RadialChart =
         serde_json::from_str(&serde_json::to_string(&radial).unwrap()).unwrap();
     assert_eq!(radial, restored);

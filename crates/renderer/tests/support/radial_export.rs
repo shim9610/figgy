@@ -25,23 +25,21 @@ fn red_top(rgba: &[u8], width: u32) -> usize {
 
 pub async fn check(gpu: RendererDevice) {
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let mut chart = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.45 },
-        labels: RadialLabels::Inside,
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.45 })
+        .with_labels(RadialLabels::Inside)
+        .with_slices(vec![
             RadialSlice::new("A", 1., Color::from_rgb8(220, 70, 40)),
             RadialSlice::new("B", 1., Color::from_rgb8(40, 70, 220)),
-        ],
-        style: RadialStyle {
-            depth: 0.2,
-            tilt_degrees: 55.,
-            hover_lift: 0.18,
-            hover_brightness: 0.,
-            bevel: 0.02,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+        ])
+        .with_style(
+            RadialStyle::new()
+                .with_depth(0.2)
+                .with_tilt_degrees(55.)
+                .with_hover_lift(0.18)
+                .with_hover_brightness(0.)
+                .with_bevel(0.02),
+        );
     chart.format_labels();
     let id = r.register_radial_chart_async(chart.clone()).await.unwrap();
     for scale in [1., 2.] {

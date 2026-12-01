@@ -2164,15 +2164,11 @@ fn overlays_and_subplots_draw_their_envelopes() {
         let mut parent = bare_config(600, 300, (0.0, 1.0), (0.0, 1.0));
         let mut sub = bare_config(400, 200, (100.0, 900.0), (-1.6, 1.6));
         sub.chart_area.0.y = 300;
-        parent.subplots = vec![renderer::Subplot {
-            config: sub,
-            series: vec![series.into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        }];
+        parent.subplots = vec![
+            renderer::Subplot::new(sub, &[])
+                .with_series(vec![series.into()])
+                .with_text_scale(Default::default()),
+        ];
         parent
     };
     let full = r
@@ -2437,11 +2433,11 @@ fn groups_on_an_overlay_with_its_own_x_zoom_and_slide_independently() {
         MonotonicSlices::new(0.0, 2.5, &cb),
     );
     let mut config = bare_config(600, 300, (0.0, 10_000.0), (-2.0, 2.0));
-    config.overlays.push(renderer::OverlayLayer {
-        link_x: false,
-        series: vec!["o".to_string()],
-        ..Default::default()
-    });
+    config.overlays.push(
+        renderer::OverlayLayer::new()
+            .with_link_x(false)
+            .with_series(vec!["o".to_string()]),
+    );
     config.overlays[0].x_axis.min = 0.0;
     config.overlays[0].x_axis.max = 10_000.0;
     config.overlays[0].x_axis.out_margin = 30.0;
@@ -2584,12 +2580,12 @@ fn autoscale_keeps_every_group_on_a_shared_y_axis_in_view() {
         MonotonicSlices::new(0.0, 3.0, &ch),
     );
     let mut config = bare_config(600, 300, (0.0, 8_000.0), (-9.0, 9.0));
-    config.overlays.push(renderer::OverlayLayer {
-        link_x: false,
-        link_y: true,
-        series: vec!["o".to_string()],
-        ..Default::default()
-    });
+    config.overlays.push(
+        renderer::OverlayLayer::new()
+            .with_link_x(false)
+            .with_link_y(true)
+            .with_series(vec!["o".to_string()]),
+    );
     config.overlays[0].x_axis.max = 9_000.0;
     let series = vec![
         SeriesConfig::monotonic_line("m", "g", 0).color(BLUE),
@@ -3756,15 +3752,11 @@ fn filled_overlays_and_subplots_match_the_full_fill() {
         let mut parent = bare_config(600, 300, (0.0, 1.0), (0.0, 1.0));
         let mut sub = bare_config(400, 200, (10_000.0, 90_000.0), (-1.6, 1.6));
         sub.chart_area.0.y = 300;
-        parent.subplots = vec![renderer::Subplot {
-            config: sub,
-            series: vec![series.into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        }];
+        parent.subplots = vec![
+            renderer::Subplot::new(sub, &[])
+                .with_series(vec![series.into()])
+                .with_text_scale(Default::default()),
+        ];
         parent
     };
     let config = bare_config(600, 300, (0.0, 99_999.0), (-1.6, 1.6));

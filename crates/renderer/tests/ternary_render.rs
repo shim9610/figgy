@@ -661,11 +661,7 @@ fn a_ternary_subplot_draws_in_its_own_cell() {
         height: HEIGHT / 2,
     });
     let cell = inner.clone();
-    parent.subplots.push(Subplot {
-        config: inner,
-        series: vec!["p".into()],
-        ..Subplot::default()
-    });
+    parent.subplots.push(Subplot::new(inner, &["p"]));
     let series = [ternary("p", Some(marker_style(8.0)), None)];
     let img = r
         .export_rgba(
@@ -706,11 +702,7 @@ fn a_registered_ternary_subplot_beside_a_cartesian_root_draws_and_picks() {
         height: HEIGHT / 2,
     });
     let cell = inner.clone();
-    parent.subplots.push(Subplot {
-        config: inner,
-        series: vec!["p".into()],
-        ..Subplot::default()
-    });
+    parent.subplots.push(Subplot::new(inner, &["p"]));
     assert!(parent.ternary().is_none(), "the root stays rectangular");
     let series = [ternary("p", Some(marker_style(8.0)), None)];
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
@@ -1488,11 +1480,7 @@ fn colour_mapped_subplot_document(
         height: HEIGHT / 2,
     });
     inner.colorbar = subplot_bar;
-    parent.subplots.push(Subplot {
-        config: inner,
-        series: vec!["p".into()],
-        ..Subplot::default()
-    });
+    parent.subplots.push(Subplot::new(inner, &["p"]));
     let mut style = marker_style(10.0);
     style.point_color_map = Some(renderer::data_config::PointColorMap::new("v"));
     let series = vec![

@@ -71,15 +71,13 @@ fn save(name: &str, img: &RasterImage) {
 fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
     let _guard = LOCK.lock().unwrap();
     let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let mut c = RadialChart {
-        style: RadialStyle::three_dimensional(),
-        kind: RadialKind::Donut { inner_radius: 0.5 },
-        slices: vec![
+    let mut c = RadialChart::new()
+        .with_style(RadialStyle::three_dimensional())
+        .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+        .with_slices(vec![
             RadialSlice::new("High", 35., Color::from_rgb8(100, 145, 185)),
             RadialSlice::new("Low", 65., Color::from_rgb8(175, 95, 140)),
-        ],
-        ..Default::default()
-    };
+        ]);
     c.set_title_text("Editable donut labels");
     c.format_labels();
     for scale in [1., 2.] {
@@ -184,11 +182,13 @@ fn radial_label_click_drag_changes_pixels_leader_and_roundtrips() {
 fn inside_radial_labels_pick_at_lifted_position_and_drag_without_jump() {
     let _guard = LOCK.lock().unwrap();
     let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let mut c = RadialChart {
-        labels: RadialLabels::Inside,
-        slices: vec![RadialSlice::new("High", 1., Color::from_rgb8(20, 65, 115))],
-        ..Default::default()
-    };
+    let mut c = RadialChart::new()
+        .with_labels(RadialLabels::Inside)
+        .with_slices(vec![RadialSlice::new(
+            "High",
+            1.,
+            Color::from_rgb8(20, 65, 115),
+        )]);
     c.format_labels();
     c.style.tilt_degrees = 55.;
     c.style.depth = 0.18;
@@ -486,14 +486,12 @@ fn every_radial_decoration_uses_public_edit_reset_and_snapshot_contracts() {
     check!(
         RadialHost,
         [{
-            let mut chart = RadialChart {
-                kind: RadialKind::Donut { inner_radius: 0.5 },
-                slices: vec![
+            let mut chart = RadialChart::new()
+                .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+                .with_slices(vec![
                     RadialSlice::new("A", 35.0, color),
                     RadialSlice::new("B", 65.0, Color::BLACK),
-                ],
-                ..Default::default()
-            };
+                ]);
             chart.set_title_text("Editable donut title");
             chart.format_labels();
             chart
@@ -599,13 +597,10 @@ fn independent_rich_titles_refresh_export_cache_and_keep_public_drag_contract() 
         }};
     }
     check!(RadialHost, {
-        let mut chart = RadialChart {
-            slices: vec![
-                RadialSlice::new("A", 30., Color::BLACK),
-                RadialSlice::new("B", 70., Color::from_rgb8(70, 120, 170)),
-            ],
-            ..Default::default()
-        };
+        let mut chart = RadialChart::new().with_slices(vec![
+            RadialSlice::new("A", 30., Color::BLACK),
+            RadialSlice::new("B", 70., Color::from_rgb8(70, 120, 170)),
+        ]);
         chart.format_labels();
         chart
     });
@@ -631,12 +626,10 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
             Color::from_rgb8((i * 37 % 255) as u8, 90, 160),
         )
     };
-    let mut prepared = RadialChart {
-        kind: RadialKind::Pie,
-        labels: RadialLabels::Outside,
-        slices: (0..4).map(|i| slice(i, 1.0)).collect(),
-        ..Default::default()
-    };
+    let mut prepared = RadialChart::new()
+        .with_kind(RadialKind::Pie)
+        .with_labels(RadialLabels::Outside)
+        .with_slices((0..4).map(|i| slice(i, 1.0)).collect());
     prepared.set_title_text("Prepared");
     prepared.format_labels();
     let mut other = prepared.clone();
@@ -683,24 +676,24 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
 
     // 63 tiny slices cluster on the right of the start angle; the large
     // one's label sits alone on the left.
-    let mut full = RadialChart {
-        kind: RadialKind::Pie,
-        labels: RadialLabels::Outside,
-        start_angle_degrees: -10.0,
-        slices: (0..::renderer::MAX_RADIAL_SLICES)
-            .map(|i| {
-                slice(
-                    i,
-                    if i + 1 == ::renderer::MAX_RADIAL_SLICES {
-                        1e4
-                    } else {
-                        1.0
-                    },
-                )
-            })
-            .collect(),
-        ..Default::default()
-    };
+    let mut full = RadialChart::new()
+        .with_kind(RadialKind::Pie)
+        .with_labels(RadialLabels::Outside)
+        .with_start_angle_degrees(-10.0)
+        .with_slices(
+            (0..::renderer::MAX_RADIAL_SLICES)
+                .map(|i| {
+                    slice(
+                        i,
+                        if i + 1 == ::renderer::MAX_RADIAL_SLICES {
+                            1e4
+                        } else {
+                            1.0
+                        },
+                    )
+                })
+                .collect(),
+        );
     full.set_title_text("Crowded");
     full.format_labels();
     full.validate().unwrap();

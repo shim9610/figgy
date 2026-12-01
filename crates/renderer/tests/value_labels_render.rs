@@ -1340,15 +1340,9 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(Subplot {
-        config: sub,
-        series: vec!["sub".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(Subplot::new(sub, &["sub"]).with_text_scale(Default::default()));
     let mut sub_bars = bars(
         "sub",
         RED,

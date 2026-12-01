@@ -34,12 +34,13 @@ fn boxed_text(anchor: Anchor) -> Annotation {
     Annotation::new(AnnotationKind::Text {
         anchor,
         text: text("note"),
-        box_style: Some(BoxStyle {
-            fill: Color::WHITE,
-            border_color: Color::BLACK,
-            border_width: 1.,
-            padding: 10.,
-        }),
+        box_style: Some(
+            BoxStyle::new()
+                .with_fill(Color::WHITE)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.)
+                .with_padding(10.),
+        ),
         align: Default::default(),
     })
 }
@@ -324,26 +325,21 @@ macro_rules! family_contract {
 }
 
 fn annotated_radial() -> RadialChart {
-    let mut chart = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.5 },
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+        .with_slices(vec![
             RadialSlice::new("High", 35., Color::from_rgb8(100, 145, 185)),
             RadialSlice::new("Low", 65., Color::from_rgb8(175, 95, 140)),
-        ],
-        annotations: AnnotationLayer {
-            visible: true,
-            items: vec![
-                boxed_text(Anchor::Ratio { x: 0.05, y: 0.05 }),
-                Annotation::new(AnnotationKind::Arrow {
-                    from: Anchor::Ratio { x: 0.1, y: 0.9 },
-                    to: Anchor::Ratio { x: 0.4, y: 0.6 },
-                    style: Default::default(),
-                    text: Some(text("hole")),
-                }),
-            ],
-        },
-        ..Default::default()
-    };
+        ])
+        .with_annotations(AnnotationLayer::new().with_visible(true).with_items(vec![
+            boxed_text(Anchor::Ratio { x: 0.05, y: 0.05 }),
+            Annotation::new(AnnotationKind::Arrow {
+                from: Anchor::Ratio { x: 0.1, y: 0.9 },
+                to: Anchor::Ratio { x: 0.4, y: 0.6 },
+                style: Default::default(),
+                text: Some(text("hole")),
+            }),
+        ]));
     chart.set_title_text("Annotated donut");
     chart.format_labels();
     chart
@@ -635,13 +631,10 @@ fn radial_data_anchors_are_warnings() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let mut c = RadialChart {
-        slices: vec![
-            RadialSlice::new("High", 35., Color::from_rgb8(100, 145, 185)),
-            RadialSlice::new("Low", 65., Color::from_rgb8(175, 95, 140)),
-        ],
-        ..Default::default()
-    };
+    let mut c = RadialChart::new().with_slices(vec![
+        RadialSlice::new("High", 35., Color::from_rgb8(100, 145, 185)),
+        RadialSlice::new("Low", 65., Color::from_rgb8(175, 95, 140)),
+    ]);
     c.format_labels();
     let plain = r
         .radial_with(&c)
@@ -717,13 +710,7 @@ fn annotation_hit_regions_follow_the_drawn_items() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // The radial chart has no value axes, so every item is ratio-anchored.
     let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let thick = ArrowStyle {
-        line: AnnotationLineStyle {
-            width: 12.,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let thick = ArrowStyle::new().with_line(AnnotationLineStyle::new().with_width(12.));
     let items = [
         (
             "thick arrow",
@@ -757,14 +744,12 @@ fn annotation_hit_regions_follow_the_drawn_items() {
     // plus the label padding (2 px), plus a pixel of rounding.
     const SLACK: f32 = 6.0;
     for (name, item) in items {
-        let mut c = RadialChart {
-            slices: vec![
+        let mut c = RadialChart::new()
+            .with_slices(vec![
                 RadialSlice::new("High", 35., Color::from_rgb8(100, 145, 185)),
                 RadialSlice::new("Low", 65., Color::from_rgb8(175, 95, 140)),
-            ],
-            labels: RadialLabels::None,
-            ..Default::default()
-        };
+            ])
+            .with_labels(RadialLabels::None);
         c.format_labels();
         c.annotations.items = vec![item];
         for scale in [1., 2.] {

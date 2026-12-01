@@ -1,6 +1,7 @@
 use super::*;
 use crate::annotation::{ArrowStyle, ShapeStyle};
 use crate::layer::AnnotationLayer;
+use crate::layer::{CellRef, Subplot};
 
 const RED: Color = Color::from_rgb8(200, 30, 30);
 

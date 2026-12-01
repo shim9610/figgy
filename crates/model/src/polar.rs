@@ -81,6 +81,7 @@ pub enum GridShape {
 /// How an angle-axis value maps to a screen angle
 /// ([`PolarOptions::angle_map`]): the one mapping the GPU transform, the
 /// polar grid, the angle labels and the picker share.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AngleMap {
     /// The screen angle of value 0, in radians counter-clockwise from the
@@ -266,6 +267,7 @@ impl PolarOptions {
 pub const DEFAULT_RADIAL_LABEL_ANGLE_DEGREES: f64 = 90.0;
 
 /// The circle a polar chart draws into, in the chart's pixel space.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PolarGeometry {
     /// The centre of the data area.

@@ -23,6 +23,7 @@ const MAX_LABEL_LINE_CHARS: usize = 400;
 /// chart settings. Zero-valued slices keep their index but have no visible surface.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RadialSlice {
     pub label: String,
     pub value: f64,
@@ -79,6 +80,75 @@ pub struct RadialSlice {
     )]
     pub children: Vec<RadialSlice>,
 }
+
+impl RadialSlice {
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: String) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::value`], for chained construction.
+    pub fn with_value(mut self, value: f64) -> Self {
+        self.value = value;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::explode`], for chained construction.
+    pub fn with_explode(mut self, explode: f32) -> Self {
+        self.explode = explode;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: Option<RadialStyle>) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: Option<RadialLabels>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::label_format`], for chained construction.
+    pub fn with_label_format(mut self, label_format: Option<RadialLabelFormat>) -> Self {
+        self.label_format = label_format;
+        self
+    }
+
+    /// Sets [`Self::label_color`], for chained construction.
+    pub fn with_label_color(mut self, label_color: Option<Color>) -> Self {
+        self.label_color = label_color;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: Option<String>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::text_generated`], for chained construction.
+    pub fn with_text_generated(mut self, text_generated: bool) -> Self {
+        self.text_generated = text_generated;
+        self
+    }
+
+    /// Sets [`Self::children`], for chained construction.
+    pub fn with_children(mut self, children: Vec<RadialSlice>) -> Self {
+        self.children = children;
+        self
+    }
+}
+
 impl RadialSlice {
     pub fn new(label: impl Into<String>, value: f64, color: Color) -> Self {
         Self {
@@ -232,6 +302,7 @@ pub enum RadialLabelFormat {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RadialOutline {
     pub rim: bool,
     pub separators: bool,
@@ -239,6 +310,45 @@ pub struct RadialOutline {
     /// Logical pixels, independent of DPR/export scale.
     pub width: f32,
     pub color: Color,
+}
+
+impl RadialOutline {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadialOutline::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::radial_outline()
+    }
+
+    /// Sets [`Self::rim`], for chained construction.
+    pub fn with_rim(mut self, rim: bool) -> Self {
+        self.rim = rim;
+        self
+    }
+
+    /// Sets [`Self::separators`], for chained construction.
+    pub fn with_separators(mut self, separators: bool) -> Self {
+        self.separators = separators;
+        self
+    }
+
+    /// Sets [`Self::emphasis`], for chained construction.
+    pub fn with_emphasis(mut self, emphasis: bool) -> Self {
+        self.emphasis = emphasis;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
 }
 
 /// Index in the original array (including zero-valued slices). group 1 is
@@ -262,6 +372,7 @@ impl RadialTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RadialInteraction {
     /// Current animation target; the host advances it with [`Self::animate_hover`].
     pub hovered: Option<RadialTarget>,
@@ -269,6 +380,33 @@ pub struct RadialInteraction {
     pub selected: Option<RadialTarget>,
     /// Linear progress in 0..1. Rendering applies smoothstep via [`Self::amount`].
     pub hover_progress: f32,
+}
+
+impl RadialInteraction {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadialInteraction::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::radial_interaction()
+    }
+
+    /// Sets [`Self::hovered`], for chained construction.
+    pub fn with_hovered(mut self, hovered: Option<RadialTarget>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+
+    /// Sets [`Self::selected`], for chained construction.
+    pub fn with_selected(mut self, selected: Option<RadialTarget>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Sets [`Self::hover_progress`], for chained construction.
+    pub fn with_hover_progress(mut self, hover_progress: f32) -> Self {
+        self.hover_progress = hover_progress;
+        self
+    }
 }
 
 impl RadialInteraction {
@@ -317,6 +455,7 @@ impl RadialInteraction {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::radial_style"))]
+#[non_exhaustive]
 pub struct RadialStyle {
     pub material: Material,
     /// Orthographic camera tilt, 0..65 degrees. Zero is an undistorted top view.
@@ -349,6 +488,119 @@ pub struct RadialStyle {
     /// Finite pattern rotation in degrees, reduced modulo 360 by the renderer.
     pub texture_angle_degrees: f32,
 }
+
+impl RadialStyle {
+    /// The host default style, built without the `helpers` feature: the
+    /// value `RadialStyle::default()` gives where that feature is on
+    /// ([`Self::sunburst`]).
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self::sunburst()
+    }
+
+    /// Sets [`Self::material`], for chained construction.
+    pub fn with_material(mut self, material: Material) -> Self {
+        self.material = material;
+        self
+    }
+
+    /// Sets [`Self::tilt_degrees`], for chained construction.
+    pub fn with_tilt_degrees(mut self, tilt_degrees: f32) -> Self {
+        self.tilt_degrees = tilt_degrees;
+        self
+    }
+
+    /// Sets [`Self::depth`], for chained construction.
+    pub fn with_depth(mut self, depth: f32) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    /// Sets [`Self::bevel`], for chained construction.
+    pub fn with_bevel(mut self, bevel: f32) -> Self {
+        self.bevel = bevel;
+        self
+    }
+
+    /// Sets [`Self::gap_degrees`], for chained construction.
+    pub fn with_gap_degrees(mut self, gap_degrees: f32) -> Self {
+        self.gap_degrees = gap_degrees;
+        self
+    }
+
+    /// Sets [`Self::roughness`], for chained construction.
+    pub fn with_roughness(mut self, roughness: f32) -> Self {
+        self.roughness = roughness;
+        self
+    }
+
+    /// Sets [`Self::texture_strength`], for chained construction.
+    pub fn with_texture_strength(mut self, texture_strength: f32) -> Self {
+        self.texture_strength = texture_strength;
+        self
+    }
+
+    /// Sets [`Self::texture_scale`], for chained construction.
+    pub fn with_texture_scale(mut self, texture_scale: f32) -> Self {
+        self.texture_scale = texture_scale;
+        self
+    }
+
+    /// Sets [`Self::light`], for chained construction.
+    pub fn with_light(mut self, light: [f32; 3]) -> Self {
+        self.light = light;
+        self
+    }
+
+    /// Sets [`Self::shadow`], for chained construction.
+    pub fn with_shadow(mut self, shadow: bool) -> Self {
+        self.shadow = shadow;
+        self
+    }
+
+    /// Sets [`Self::inner_corner`], for chained construction.
+    pub fn with_inner_corner(mut self, inner_corner: f32) -> Self {
+        self.inner_corner = inner_corner;
+        self
+    }
+
+    /// Sets [`Self::outer_corner`], for chained construction.
+    pub fn with_outer_corner(mut self, outer_corner: f32) -> Self {
+        self.outer_corner = outer_corner;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: RadialOutline) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::hover_lift`], for chained construction.
+    pub fn with_hover_lift(mut self, hover_lift: f32) -> Self {
+        self.hover_lift = hover_lift;
+        self
+    }
+
+    /// Sets [`Self::hover_brightness`], for chained construction.
+    pub fn with_hover_brightness(mut self, hover_brightness: f32) -> Self {
+        self.hover_brightness = hover_brightness;
+        self
+    }
+
+    /// Sets [`Self::gloss`], for chained construction.
+    pub fn with_gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+
+    /// Sets [`Self::texture_angle_degrees`], for chained construction.
+    pub fn with_texture_angle_degrees(mut self, texture_angle_degrees: f32) -> Self {
+        self.texture_angle_degrees = texture_angle_degrees;
+        self
+    }
+}
+
 impl RadialStyle {
     /// Oblique 3D view used by the native editor. Explicit preset so existing
     /// flat charts and serialized styles do not silently change appearance.
@@ -544,6 +796,7 @@ impl RadialInteraction {
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RadialSplit {
     pub slice_index: usize,
     /// Same units as the parent. Their sum must equal the parent's value.
@@ -552,9 +805,40 @@ pub struct RadialSplit {
     pub kind: RadialKind,
 }
 
+impl RadialSplit {
+    /// Slice `slice_index` split into `children`, whose values sum to its
+    /// value, drawn as `kind`.
+    pub fn new(slice_index: usize, children: Vec<RadialSlice>, kind: RadialKind) -> Self {
+        Self {
+            slice_index,
+            children,
+            kind,
+        }
+    }
+
+    /// Sets [`Self::slice_index`], for chained construction.
+    pub fn with_slice_index(mut self, slice_index: usize) -> Self {
+        self.slice_index = slice_index;
+        self
+    }
+
+    /// Sets [`Self::children`], for chained construction.
+    pub fn with_children(mut self, children: Vec<RadialSlice>) -> Self {
+        self.children = children;
+        self
+    }
+
+    /// Sets [`Self::kind`], for chained construction.
+    pub fn with_kind(mut self, kind: RadialKind) -> Self {
+        self.kind = kind;
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "radial_wire::RadialChartWire"))]
+#[non_exhaustive]
 pub struct RadialChart {
     /// Editable decoration positions and selection, in logical pixels.
     #[cfg_attr(
@@ -637,6 +921,132 @@ pub struct RadialChart {
         serde(default, skip_serializing_if = "InnerLabelFallback::is_hide")
     )]
     pub inner_label_fallback: InnerLabelFallback,
+}
+
+impl RadialChart {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RadialChart::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::host_radial_chart()
+    }
+
+    /// Sets [`Self::decorations`], for chained construction.
+    pub fn with_decorations(mut self, decorations: crate::DecorationLayout) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    /// Sets [`Self::chart_title`], for chained construction.
+    pub fn with_chart_title(
+        mut self,
+        chart_title: Option<crate::config::ChartTitleOptions>,
+    ) -> Self {
+        self.chart_title = chart_title;
+        self
+    }
+
+    /// Sets [`Self::active_layer`], for chained construction.
+    pub fn with_active_layer(mut self, active_layer: crate::LayerRef) -> Self {
+        self.active_layer = active_layer;
+        self
+    }
+
+    /// Sets [`Self::annotations`], for chained construction.
+    pub fn with_annotations(mut self, annotations: crate::AnnotationLayer) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Sets [`Self::slices`], for chained construction.
+    pub fn with_slices(mut self, slices: Vec<RadialSlice>) -> Self {
+        self.slices = slices;
+        self
+    }
+
+    /// Sets [`Self::kind`], for chained construction.
+    pub fn with_kind(mut self, kind: RadialKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Sets [`Self::start_angle_degrees`], for chained construction.
+    pub fn with_start_angle_degrees(mut self, start_angle_degrees: f32) -> Self {
+        self.start_angle_degrees = start_angle_degrees;
+        self
+    }
+
+    /// Sets [`Self::split`], for chained construction.
+    pub fn with_split(mut self, split: Option<RadialSplit>) -> Self {
+        self.split = split;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: RadialStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: RadialLabels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::label_format`], for chained construction.
+    pub fn with_label_format(mut self, label_format: RadialLabelFormat) -> Self {
+        self.label_format = label_format;
+        self
+    }
+
+    /// Sets [`Self::label_decimals`], for chained construction.
+    pub fn with_label_decimals(mut self, label_decimals: usize) -> Self {
+        self.label_decimals = label_decimals;
+        self
+    }
+
+    /// Sets [`Self::value_suffix`], for chained construction.
+    pub fn with_value_suffix(mut self, value_suffix: String) -> Self {
+        self.value_suffix = value_suffix;
+        self
+    }
+
+    /// Sets [`Self::interaction`], for chained construction.
+    pub fn with_interaction(mut self, interaction: RadialInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    /// Sets [`Self::font_family`], for chained construction.
+    pub fn with_font_family(mut self, font_family: String) -> Self {
+        self.font_family = font_family;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::label_color`], for chained construction.
+    pub fn with_label_color(mut self, label_color: Color) -> Self {
+        self.label_color = label_color;
+        self
+    }
+
+    /// Sets [`Self::background`], for chained construction.
+    pub fn with_background(mut self, background: Color) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Sets [`Self::inner_label_fallback`], for chained construction.
+    pub fn with_inner_label_fallback(mut self, inner_label_fallback: InnerLabelFallback) -> Self {
+        self.inner_label_fallback = inner_label_fallback;
+        self
+    }
 }
 
 /// What a sunburst does with an inside label on an inner ring too small to

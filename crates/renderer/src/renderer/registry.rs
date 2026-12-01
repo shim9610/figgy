@@ -3,7 +3,6 @@
 //! removal plans, the demo loader and the web-derived snapshot.
 
 use super::*;
-use crate::{OverlayLayer, Subplot};
 
 mod chart_state;
 mod charts;

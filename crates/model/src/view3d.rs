@@ -418,6 +418,7 @@ fn axis_band(axis: &AxisOptions) -> f32 {
 /// positions (moved out by the axis' `line_offset`), and the unit screen
 /// direction away from the box, along which the ticks, labels and title
 /// sit.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxEdge {
     /// Box points of the axis' 0 and 1 ends.

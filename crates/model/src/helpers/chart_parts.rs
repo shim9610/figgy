@@ -9,8 +9,7 @@ use crate::annotation::{
     Anchor, Annotation, AnnotationAxis, AnnotationKind, AnnotationLineStyle, BoxStyle, NoteAlign,
 };
 use crate::color::Color;
-use crate::config::{AxisOptions, AxisScale, AxisUnit, Config};
-use crate::layer::{CellRef, Subplot};
+use crate::config::{AxisOptions, AxisScale, AxisUnit};
 use crate::line::LineStylePreset;
 use crate::text::RichText;
 
@@ -161,38 +160,6 @@ impl AxisOptions {
             let (min, max) = self.shown_range();
             self.major_spacing = crate::tick::axis_major_spacing(&self.scale, min, max);
         }
-        self
-    }
-}
-
-impl Subplot {
-    /// A subplot drawing `config` with the series `series` names, its axes
-    /// its own and no inset marker.
-    pub fn new(config: Config, series: &[&str]) -> Self {
-        let mut subplot = crate::defaults::subplot();
-        subplot.config = config;
-        subplot.series = series.iter().map(|id| (*id).to_owned()).collect();
-        subplot
-    }
-
-    /// The subplot with its x axis following `target`'s `bottom_x` range,
-    /// scale and ticks.
-    pub fn with_link_x(mut self, target: CellRef) -> Self {
-        self.link_x = Some(target);
-        self
-    }
-
-    /// The subplot with its y axis following `target`'s `left_y` range,
-    /// scale and ticks.
-    pub fn with_link_y(mut self, target: CellRef) -> Self {
-        self.link_y = Some(target);
-        self
-    }
-
-    /// The subplot with its text following its cell (`Auto`, the default)
-    /// or drawn at its stored sizes (`Fixed`) (#292).
-    pub fn with_text_scale(mut self, text_scale: crate::layer::SubplotTextScale) -> Self {
-        self.text_scale = text_scale;
         self
     }
 }

@@ -295,6 +295,7 @@ impl MathErrorKind {
 
 /// A malformed segment tree: what is wrong, at which segment of the
 /// [`RichText`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathError {
     /// Index of the offending segment in `RichText.segments`.
@@ -318,6 +319,7 @@ impl std::fmt::Display for MathError {
 impl std::error::Error for MathError {}
 
 /// One open node of a [`MathCursor`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathFrame {
     pub id: u32,
@@ -336,6 +338,7 @@ const EMPTY_FRAME: MathFrame = MathFrame {
 };
 
 /// Where [`MathCursor::step`] placed a segment.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathStep {
     /// How many nodes enclose the segment (0 for plain text).

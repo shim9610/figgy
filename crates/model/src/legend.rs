@@ -936,6 +936,7 @@ pub enum LegendMismatch {
 }
 
 /// One legend entry whose symbol does not match the series it names.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendSymbolMismatch {
     /// The entry's index, as [`legend_entry_count`] counts entries.
@@ -944,6 +945,20 @@ pub struct LegendSymbolMismatch {
     pub series_id: String,
     /// How it differs.
     pub reason: LegendMismatch,
+}
+
+impl LegendSymbolMismatch {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(entry: usize, series_id: String, reason: LegendMismatch) -> Self {
+        Self {
+            entry,
+            series_id,
+            reason,
+        }
+    }
 }
 
 /// The colours a symbol draws: each segment's ink and rule band.
@@ -1017,6 +1032,7 @@ pub fn legend_symbol_mismatches(
 
 /// A legend entry of a chart whose symbol does not match the series it
 /// names ([`crate::config::Config::legend_warnings`], #483).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendWarning {
     /// The layer whose legend it is: [`crate::LayerRef::Base`] for
@@ -1026,6 +1042,16 @@ pub struct LegendWarning {
     pub layer: crate::LayerRef,
     /// The entry and how its symbol differs.
     pub mismatch: LegendSymbolMismatch,
+}
+
+impl LegendWarning {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(layer: crate::LayerRef, mismatch: LegendSymbolMismatch) -> Self {
+        Self { layer, mismatch }
+    }
 }
 
 impl LegendWarning {

@@ -210,12 +210,28 @@ impl DecorationLayout {
 }
 /// Renderer-measured base bounds, before user offsets. A fresh frame supplies
 /// these after resizing/reflow; hosts never reconstruct text or axis geometry.
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct DecorationElement {
     pub id: DecorationId,
     pub base_bounds: RectF,
     pub canvas_size: (u32, u32),
 }
+
+impl DecorationElement {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(id: DecorationId, base_bounds: RectF, canvas_size: (u32, u32)) -> Self {
+        Self {
+            id,
+            base_bounds,
+            canvas_size,
+        }
+    }
+}
+
 impl Selectable<DecorationLayout> for DecorationElement {
     /// The renderer-measured bounds, moved by the stored offset: the data
     /// area resolves the explicit plot region, an edge is a resize target

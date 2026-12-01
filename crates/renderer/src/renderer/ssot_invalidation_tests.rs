@@ -1542,15 +1542,8 @@ fn baseline_with_subplot() -> Config {
     chart.left_y.min = 0.0;
     chart.left_y.max = 2.0;
     chart.left_y.major_spacing = 0.5;
-    c.subplots.push(crate::Subplot {
-        config: chart,
-        series: vec!["s".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    c.subplots
+        .push(crate::Subplot::new(chart, &["s"]).with_text_scale(Default::default()));
     c
 }
 
@@ -2235,23 +2228,23 @@ fn config_fields_are_classified() {
     // The annotation layer: `visible` skips the composite only (no raster,
     // no annotation raster); `items` redo the annotation rasters only
     // (`annotation_edits`, the annotation revision), never the axis raster.
-    let crate::AnnotationLayer {
+    let model::internal::fields::AnnotationLayerFields {
         visible: _,
         items: _,
-    } = crate::AnnotationLayer::default();
-    let crate::OverlayLayer {
+    } = model::internal::fields::annotation_layer(&crate::AnnotationLayer::default());
+    let model::internal::fields::OverlayLayerFields {
         y_axis: _, // every AxisOptions field, as overlay!(y_axis.*)
         link_x: _, // overlays[0].link_x, both ways (overlay_x_edits)
         x_axis: _, // overlay_x_edits(): x_axis.* as y_axis.* (own x)
         link_y: _, // overlays[0].link_y
         series: _, // overlays[0].series
         legend: _, // overlays[0].legend (None -> Some)
-    } = overlays.first().cloned().unwrap_or_default();
+    } = model::internal::fields::overlay_layer(&overlays.first().cloned().unwrap_or_default());
     let _ = baseline_with_overlay();
     // A subplot's chart is a `Config` classified by the same catalogue (its
     // geometry and its chrome, `subplot_edits`); its series list and links
     // decide what it draws and against which range.
-    let crate::Subplot {
+    let model::internal::fields::SubplotFields {
         config: _, // subplots[0].config.* (geometry Packed, chrome Prefix)
         series: _, // subplots[0].series
         link_x: _, // same rule as link_y
@@ -2261,7 +2254,7 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
-    } = subplots.first().cloned().unwrap_or_default();
+    } = model::internal::fields::subplot(&subplots.first().cloned().unwrap_or_default());
     let _ = baseline_with_subplot();
 }
 

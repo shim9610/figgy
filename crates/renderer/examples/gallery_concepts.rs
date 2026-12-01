@@ -173,17 +173,15 @@ fn radial_concepts(out: &Path) -> Result {
     let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let slice = |label: &str, value: f64| RadialSlice::new(label, value, Color::BLACK);
     let theme = ThemeFamily::WarmPaper.radial();
-    let mut chart = RadialChart {
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_slices(vec![
             slice("Design", 38.),
             slice("Build", 32.),
             slice("Explore", 18.),
             slice("Share", 12.),
-        ],
-        label_decimals: 0,
-        ..Default::default()
-    }
-    .with_title("Studio time / a creative week");
+        ])
+        .with_label_decimals(0)
+        .with_title("Studio time / a creative week");
     theme.apply(&mut chart);
     chart.format_labels();
     // The renderer stores the radial document; a later edit replaces it.

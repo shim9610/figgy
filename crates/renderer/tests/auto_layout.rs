@@ -148,11 +148,10 @@ fn gallery_subplot_documents() -> [(&'static str, Config, Vec<renderer::SeriesCo
         .into_iter()
         .zip(sensors)
         .enumerate()
-        .map(|(k, ((x, y), (id, title, unit, ..)))| Subplot {
-            config: cell(x, y, title, "Hour", unit).config().clone(),
-            series: vec![id.to_string()],
-            link_x: (k > 0).then_some(CellRef::Subplot(0)),
-            ..Default::default()
+        .map(|(k, ((x, y), (id, title, unit, ..)))| {
+            let mut subplot = Subplot::new(cell(x, y, title, "Hour", unit).config().clone(), &[id]);
+            subplot.link_x = (k > 0).then_some(CellRef::Subplot(0));
+            subplot
         })
         .collect();
     let mut small = Chart::new(small);
@@ -188,10 +187,9 @@ fn gallery_subplot_documents() -> [(&'static str, Config, Vec<renderer::SeriesCo
             .with_x_title(x_title)
             .with_y_title(y_title)
     };
-    let subplot = |chart: Chart, series: &[&str]| Subplot {
-        config: chart.config().clone(),
-        series: series.iter().map(|id| id.to_string()).collect(),
-        ..Default::default()
+    let subplot = |chart: Chart, series: &[&str]| {
+        Subplot::new(chart.config().clone(), &[])
+            .with_series(series.iter().map(|id| id.to_string()).collect())
     };
     let mut mixed = cell(0, 0, "Temperature", "Hour", "°C").config().clone();
     let mut pressure = subplot(cell(480, 0, "Pressure", "Hour", "hPa"), &["pressure"]);

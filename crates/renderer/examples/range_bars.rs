@@ -384,10 +384,11 @@ fn timeline(r: &mut Renderer, out: &Path) -> Result {
     let mut config = renderer::default::default_calendar_timeline_config();
     config.left_y.categories = Some(tasks.iter().map(|t| Category::new(t.0, t.1)).collect());
     let ink = Color::from_rgb8(55, 65, 81);
-    let line = |color: Color, width: f32| AnnotationLineStyle {
-        color,
-        width,
-        style: LineStylePreset::Solid,
+    let line = |color: Color, width: f32| {
+        AnnotationLineStyle::new()
+            .with_color(color)
+            .with_width(width)
+            .with_style(LineStylePreset::Solid)
     };
     let font = config.left_y.label_style.label_font.clone();
     let items = &mut config.annotations.items;

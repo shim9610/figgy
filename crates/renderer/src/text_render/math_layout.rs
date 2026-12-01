@@ -1212,11 +1212,9 @@ impl Formula<'_> {
         let size = self.size(at.style, at.base);
         let glyph = self.face.glyph(symbol);
         if glyph == 0 {
-            let leaf = RichSegment {
-                char_set: CharSet::Math,
-                color: Some(at.color),
-                ..RichSegment::plain(symbol)
-            };
+            let leaf = RichSegment::plain(symbol)
+                .with_char_set(CharSet::Math)
+                .with_color(Some(at.color));
             let b = self.leaf(&leaf, at.style, at.base, sink, at.pen);
             return self.scripts(b, upper_r, lower_r, true, at, sink);
         }
@@ -1346,11 +1344,9 @@ impl Formula<'_> {
             return MBox::empty(NULL_DELIMITER_EM * size);
         }
         let Some(shape) = self.stretch(c, target, false, size, at.style) else {
-            let leaf = RichSegment {
-                char_set: CharSet::Math,
-                color: Some(at.color),
-                ..RichSegment::plain(c)
-            };
+            let leaf = RichSegment::plain(c)
+                .with_char_set(CharSet::Math)
+                .with_color(Some(at.color));
             return self.leaf(&leaf, at.style, at.base, sink, at.pen);
         };
         let dy = self.axis_shift(&shape, size);
@@ -1604,28 +1600,21 @@ mod tests {
     const Z: char = '\u{200B}';
 
     fn node(text: char, id: u32, kind: MathKind, parent: Option<(u32, u8)>) -> RichSegment {
-        RichSegment {
-            math_node: Some(MathNode { id, kind }),
-            math_parent: parent.map(|(id, slot)| MathSlot { id, slot }),
-            ..RichSegment::plain(text)
-        }
+        RichSegment::plain(text)
+            .with_math_node(Some(MathNode { id, kind }))
+            .with_math_parent(parent.map(|(id, slot)| MathSlot { id, slot }))
     }
 
     /// An italic math letter, digit or operator in slot `slot` of `id`.
     fn leaf(text: char, id: u32, slot: u8) -> RichSegment {
-        RichSegment {
-            char_set: CharSet::Math,
-            italic: text.is_ascii_alphabetic(),
-            math_parent: Some(MathSlot { id, slot }),
-            ..RichSegment::plain(text)
-        }
+        RichSegment::plain(text)
+            .with_char_set(CharSet::Math)
+            .with_italic(text.is_ascii_alphabetic())
+            .with_math_parent(Some(MathSlot { id, slot }))
     }
 
     fn text(segments: Vec<RichSegment>, size: f32) -> RichText {
-        RichText {
-            segments,
-            ..RichText::plain("", Color::BLACK, size, "")
-        }
+        RichText::plain("", Color::BLACK, size, "").with_segments(segments)
     }
 
     /// `$\frac{a+b}{c}$`.
@@ -1794,11 +1783,7 @@ mod tests {
         let flat = text(
             fraction()
                 .into_iter()
-                .map(|s| RichSegment {
-                    math_node: None,
-                    math_parent: None,
-                    ..s
-                })
+                .map(|s| s.with_math_node(None).with_math_parent(None))
                 .collect(),
             20.0,
         );
@@ -1819,24 +1804,14 @@ mod tests {
             vec![
                 RichSegment::plain('1'),
                 RichSegment::plain('0'),
-                RichSegment {
-                    superscript: true,
-                    ..RichSegment::plain('−')
-                },
-                RichSegment {
-                    superscript: true,
-                    ..RichSegment::plain('3')
-                },
-                RichSegment {
-                    subscript: true,
-                    ..RichSegment::plain('k')
-                },
+                RichSegment::plain('−').with_superscript(true),
+                RichSegment::plain('3').with_superscript(true),
+                RichSegment::plain('k').with_subscript(true),
             ],
             14.0,
         );
-        let child = |c: char, slot: u8| RichSegment {
-            math_parent: Some(MathSlot { id: 0, slot }),
-            ..RichSegment::plain(c)
+        let child = |c: char, slot: u8| {
+            RichSegment::plain(c).with_math_parent(Some(MathSlot { id: 0, slot }))
         };
         let node = text(
             vec![
@@ -1866,11 +1841,7 @@ mod tests {
         broken[5].math_parent = Some(MathSlot { id: 9, slot: 0 });
         let flat: Vec<RichSegment> = broken
             .iter()
-            .map(|s| RichSegment {
-                math_node: None,
-                math_parent: None,
-                ..s.clone()
-            })
+            .map(|s| s.clone().with_math_node(None).with_math_parent(None))
             .collect();
         let (a, b) = (text(broken, 16.0), text(flat, 16.0));
         assert_eq!(

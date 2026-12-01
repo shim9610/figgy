@@ -6,8 +6,7 @@
 //! cargo run -p figgy-renderer --example radial_gallery -- target/radial-gallery
 use renderer::{
     Color, ExportOptions, Material, RadialChart, RadialKind, RadialLabelFormat, RadialLabels,
-    RadialOutline, RadialSlice, RadialSplit, RadialStyle, RadialTarget, Renderer,
-    theme::RadialTheme,
+    RadialOutline, RadialSlice, RadialSplit, RadialTarget, Renderer, theme::RadialTheme,
 };
 use std::path::PathBuf;
 #[path = "support/looks.rs"]
@@ -21,20 +20,18 @@ fn slice(label: &str, value: f64) -> RadialSlice {
 
 /// The traffic donut every material case draws, in `theme`.
 fn base(theme: &RadialTheme) -> RadialChart {
-    let mut chart = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.5 },
-        labels: RadialLabels::Outside,
-        label_format: RadialLabelFormat::NamePercent,
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+        .with_labels(RadialLabels::Outside)
+        .with_label_format(RadialLabelFormat::NamePercent)
+        .with_slices(vec![
             slice("Search", 40.0),
             slice("Direct", 25.0),
             slice("Email", 15.0),
             slice("Union", 12.0),
             slice("Video", 8.0),
-        ],
-        ..Default::default()
-    }
-    .with_title("Regional share");
+        ])
+        .with_title("Regional share");
     theme.apply(&mut chart);
     chart
 }
@@ -45,17 +42,16 @@ fn base(theme: &RadialTheme) -> RadialChart {
 /// the outer ring empty past them. The sunburst look (`looks::sunburst`) colours the groups
 /// and steps each ring paler.
 fn sunburst(theme: &RadialTheme) -> RadialChart {
-    let node = |label: &str, value: f64, children: Vec<RadialSlice>| RadialSlice {
-        children,
-        ..slice(label, value)
+    let node = |label: &str, value: f64, children: Vec<RadialSlice>| {
+        slice(label, value).with_children(children)
     };
     let leaf = |label: &str, value: f64| slice(label, value);
-    let mut chart = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.14 },
-        labels: RadialLabels::Outside,
-        label_format: RadialLabelFormat::NamePercent,
-        label_decimals: 0,
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.14 })
+        .with_labels(RadialLabels::Outside)
+        .with_label_format(RadialLabelFormat::NamePercent)
+        .with_label_decimals(0)
+        .with_slices(vec![
             node(
                 "Renewables",
                 46.0,
@@ -88,10 +84,8 @@ fn sunburst(theme: &RadialTheme) -> RadialChart {
                 ],
             ),
             leaf("Nuclear", 16.0),
-        ],
-        ..Default::default()
-    }
-    .with_title("Electricity generation / group, source, technology");
+        ])
+        .with_title("Electricity generation / group, source, technology");
     theme.apply(&mut chart);
     chart
 }
@@ -182,15 +176,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // One slice edited by hand: its own colour, finish and label.
     let mut edited = base(&matte).with_title("Selected slice / individual edits");
     edited.interaction.selected = Some(RadialTarget::main(0));
-    let style = RadialStyle {
-        material: Material::Ceramic,
-        outline: RadialOutline {
-            emphasis: true,
-            width: 1.5,
-            ..Default::default()
-        },
-        ..edited.style.clone()
-    };
+    let style = edited
+        .style
+        .clone()
+        .with_material(Material::Ceramic)
+        .with_outline(RadialOutline::new().with_emphasis(true).with_width(1.5));
     let slice = edited.slice_mut(RadialTarget::main(0)).unwrap();
     slice.color = Color::from_rgb8(195, 80, 210);
     slice.style = Some(style);
@@ -200,14 +190,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut split = base(&matte).with_title("Regional share / Video breakdown");
     split.labels = RadialLabels::Inside;
     split.label_format = RadialLabelFormat::Percent;
-    split.split = Some(RadialSplit {
-        slice_index: 4,
-        kind: RadialKind::Donut { inner_radius: 0.4 },
-        children: vec![
+    split.split = Some(RadialSplit::new(
+        4,
+        vec![
             RadialSlice::new("D", 2.0, Color::from_rgb8(72, 176, 205)),
             RadialSlice::new("E", 6.0, Color::from_rgb8(106, 218, 234)),
         ],
-    });
+        RadialKind::Donut { inner_radius: 0.4 },
+    ));
     cases.push(("pie-of-pie".into(), split));
     let burst = looks::sunburst();
     cases.push(("gallery-sunburst".into(), sunburst(&burst)));

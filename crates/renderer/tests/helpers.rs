@@ -83,14 +83,12 @@ fn a_radial_chart_saves_by_format() {
     let (device, queue) = test_gpu::device();
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
     let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let chart = RadialChart {
-        labels: RadialLabels::None,
-        slices: vec![
+    let chart = RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_slices(vec![
             RadialSlice::new("A", 25.0, Color::new(1.0, 0.0, 0.0, 1.0)),
             RadialSlice::new("B", 75.0, Color::new(0.0, 0.0, 1.0, 1.0)),
-        ],
-        ..Default::default()
-    };
+        ]);
     let id = renderer.register_radial_chart(chart).unwrap();
     let mut renderer = renderer.radial_chart(id).unwrap();
     let options = ExportOptions::document(1.0);
@@ -770,10 +768,7 @@ fn a_custom_theme_themes_the_charts_of_its_kind() {
     );
     assert_eq!(
         chart.subplot_theme(2, "midnight", &series),
-        Err(ThemeError::SubplotIndex(SubplotIndexError {
-            index: 2,
-            count: 1
-        }))
+        Err(ThemeError::SubplotIndex(SubplotIndexError::new(2, 1)))
     );
     assert!(matches!(
         chart.subplot_theme(0, "editorial", &series),
@@ -809,17 +804,11 @@ fn a_custom_theme_themes_the_charts_of_its_kind() {
     let line = ThemeFamily::Midnight.theme(ChartKind::Line);
     assert_eq!(
         chart.apply_custom_theme_to(&line, &mut series, ThemeScope::BaseAnd(&[3])),
-        Err(ThemeError::SubplotIndex(SubplotIndexError {
-            index: 3,
-            count: 1
-        }))
+        Err(ThemeError::SubplotIndex(SubplotIndexError::new(3, 1)))
     );
     assert_eq!(
         chart.apply_theme_to("gallery", &mut series, ThemeScope::BaseAnd(&[3])),
-        Err(ThemeError::SubplotIndex(SubplotIndexError {
-            index: 3,
-            count: 1
-        }))
+        Err(ThemeError::SubplotIndex(SubplotIndexError::new(3, 1)))
     );
     // No chart of a polar theme's kind.
     let polar = ThemeFamily::Midnight.theme(ChartKind::Polar);
@@ -946,10 +935,7 @@ fn a_theme_scope_names_the_base_chart_a_subplot_or_both() {
     };
     let (line_kind, scatter_kind) = (ChartKind::Line, ChartKind::Scatter);
     let (base, inset) = (renderer::LayerRef::Base, renderer::LayerRef::Subplot(0));
-    let past = Err(ThemeError::SubplotIndex(SubplotIndexError {
-        index: 5,
-        count: 2,
-    }));
+    let past = Err(ThemeError::SubplotIndex(SubplotIndexError::new(5, 2)));
     for (theme, scope, expected) in [
         (
             &scatter,
@@ -1046,7 +1032,7 @@ fn a_chart_reads_and_sets_its_subplot_text_mode() {
     let before = chart.config().clone();
     assert_eq!(
         chart.set_subplot_text_scale(1, SubplotTextScale::Auto),
-        Err(SubplotIndexError { index: 1, count: 1 })
+        Err(SubplotIndexError::new(1, 1))
     );
     assert_eq!(chart.config(), &before);
     assert_eq!(chart.subplot_text_scale(1), None);
@@ -1163,15 +1149,13 @@ fn chart_placement_overlay_swatch_and_png_save() {
 fn a_headless_renderer_draws_a_titled_radial_chart() {
     let mut headless =
         Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer");
-    let chart = RadialChart {
-        labels: RadialLabels::None,
-        slices: vec![
+    let chart = RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_slices(vec![
             RadialSlice::new("A", 25.0, Color::new(1.0, 0.0, 0.0, 1.0)),
             RadialSlice::new("B", 75.0, Color::new(0.0, 0.0, 1.0, 1.0)),
-        ],
-        ..Default::default()
-    }
-    .with_title("Share");
+        ])
+        .with_title("Share");
     let title = chart.chart_title.as_ref().unwrap();
     assert_eq!(
         (title.top_margin, title.offset_x, title.offset_y),

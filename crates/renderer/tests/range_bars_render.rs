@@ -982,15 +982,9 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     // The overlay and the subplot colour their bars by row (#357), each
     // over a series colour of its own that must not show.
     let by_row = |id: &str, color: Color| {
@@ -1663,15 +1657,10 @@ fn the_timeline_look_bands_every_other_row_under_the_bars() {
     // A subplot of the same look draws its own bands.
     let mut parent = timeline(0);
     let sub = timeline(HEIGHT).config().clone();
-    parent.config_mut().subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .config_mut()
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     let both = [
         SeriesConfig::timeline_bars("one", "pos", "start", "end"),
         SeriesConfig::timeline_bars("below", "pos", "start", "end"),
@@ -1923,15 +1912,9 @@ fn range_links_draw_on_overlays_and_subplots() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into(), "below-links".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        renderer::Subplot::new(sub, &["below", "below-links"]).with_text_scale(Default::default()),
+    );
     let links = links_series();
     let named = |id: &str, bars: &str| {
         let mut l = links.clone();

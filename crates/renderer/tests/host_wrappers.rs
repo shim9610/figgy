@@ -554,14 +554,12 @@ fn a_radial_chart_waits_for_a_frame_open_on_the_bundle() {
     let held = settled_retired(&frame);
     assert!(held > 0, "the frame holds its retired raster");
 
-    let pie = renderer::RadialChart {
-        labels: renderer::RadialLabels::None,
-        slices: vec![
+    let pie = renderer::RadialChart::new()
+        .with_labels(renderer::RadialLabels::None)
+        .with_slices(vec![
             renderer::RadialSlice::new("A", 1.0, renderer::Color::new(1.0, 0.0, 0.0, 1.0)),
             renderer::RadialSlice::new("B", 2.0, renderer::Color::new(0.0, 0.0, 1.0, 1.0)),
-        ],
-        ..Default::default()
-    };
+        ]);
     drop(radial.radial_with(&pie).prepare((200, 200), 1.0).unwrap());
     radial.radial().clear_cache().unwrap();
     radial.end_gpu_frame();

@@ -86,12 +86,34 @@ pub(crate) fn set_bounded_active_layer(
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::annotation_layer")
 )]
+#[non_exhaustive]
 pub struct AnnotationLayer {
     /// Skips the layer's composite draws without re-rasterizing anything.
     pub visible: bool,
     /// The annotations in draw order. Omitted from JSON when empty.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub items: Vec<crate::annotation::Annotation>,
+}
+
+impl AnnotationLayer {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AnnotationLayer::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::annotation_layer()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::items`], for chained construction.
+    pub fn with_items(mut self, items: Vec<crate::annotation::Annotation>) -> Self {
+        self.items = items;
+        self
+    }
 }
 
 impl AnnotationLayer {
@@ -136,6 +158,7 @@ impl AnnotationLayer {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::overlay_layer")
 )]
+#[non_exhaustive]
 pub struct OverlayLayer {
     /// The overlay's own Y axis, drawn on the right side of the data area.
     /// Its `min` / `max` / `scale` / `inverted` are the data-to-pixel mapping
@@ -169,6 +192,51 @@ pub struct OverlayLayer {
     /// means the parent's single merged legend lists every layer's series.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub legend: Option<crate::legend::Legend>,
+}
+
+impl OverlayLayer {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `OverlayLayer::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::overlay_layer()
+    }
+
+    /// Sets [`Self::y_axis`], for chained construction.
+    pub fn with_y_axis(mut self, y_axis: crate::config::AxisOptions) -> Self {
+        self.y_axis = y_axis;
+        self
+    }
+
+    /// Sets [`Self::link_x`], for chained construction.
+    pub fn with_link_x(mut self, link_x: bool) -> Self {
+        self.link_x = link_x;
+        self
+    }
+
+    /// Sets [`Self::x_axis`], for chained construction.
+    pub fn with_x_axis(mut self, x_axis: crate::config::AxisOptions) -> Self {
+        self.x_axis = x_axis;
+        self
+    }
+
+    /// Sets [`Self::link_y`], for chained construction.
+    pub fn with_link_y(mut self, link_y: bool) -> Self {
+        self.link_y = link_y;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<String>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: Option<crate::legend::Legend>) -> Self {
+        self.legend = legend;
+        self
+    }
 }
 
 impl OverlayLayer {
@@ -237,6 +305,7 @@ pub enum CellRef {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::subplot")
 )]
+#[non_exhaustive]
 pub struct Subplot {
     /// The subplot's chart. Its own `subplots` must be empty (one level of
     /// nesting), its `annotations` default (the document has one annotation
@@ -296,15 +365,62 @@ pub struct Subplot {
     pub anchor: Option<InsetAnchor>,
 }
 
+impl Subplot {
+    /// Sets [`Self::config`], for chained construction.
+    pub fn with_config(mut self, config: crate::config::Config) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<String>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::marker`], for chained construction.
+    pub fn with_marker(mut self, marker: Option<InsetMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// Sets [`Self::anchor`], for chained construction.
+    pub fn with_anchor(mut self, anchor: Option<InsetAnchor>) -> Self {
+        self.anchor = anchor;
+        self
+    }
+}
+
 /// An inset's placement in its parent's plot ([`Subplot::anchor`], #392).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct InsetAnchor {
     /// The panel whose data area holds the inset.
     pub parent: CellRef,
     /// The frame's edges as fractions of the parent's data area,
     /// `[[left, right], [top, bottom]]`.
     pub frame: [[f64; 2]; 2],
+}
+
+impl InsetAnchor {
+    /// An inset over panel `parent` with its frame's edges at `frame`:
+    /// fractions of the parent's data area, `[[left, right], [top, bottom]]`.
+    pub fn new(parent: CellRef, frame: [[f64; 2]; 2]) -> Self {
+        Self { parent, frame }
+    }
+
+    /// Sets [`Self::parent`], for chained construction.
+    pub fn with_parent(mut self, parent: CellRef) -> Self {
+        self.parent = parent;
+        self
+    }
+
+    /// Sets [`Self::frame`], for chained construction.
+    pub fn with_frame(mut self, frame: [[f64; 2]; 2]) -> Self {
+        self.frame = frame;
+        self
+    }
 }
 
 /// How a subplot's text follows the size of its cell
@@ -347,6 +463,7 @@ impl SubplotTextScale {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::inset_marker")
 )]
+#[non_exhaustive]
 pub struct InsetMarker {
     /// The window in the parent's data coordinates, `[[x0, x1], [y0, y1]]`.
     /// `None` (default, omitted) derives it from the inset
@@ -359,7 +476,64 @@ pub struct InsetMarker {
     pub connectors: bool,
 }
 
+impl InsetMarker {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `InsetMarker::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::inset_marker()
+    }
+
+    /// Sets [`Self::window`], for chained construction.
+    pub fn with_window(mut self, window: Option<[[f64; 2]; 2]>) -> Self {
+        self.window = window;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: crate::annotation::AnnotationLineStyle) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::connectors`], for chained construction.
+    pub fn with_connectors(mut self, connectors: bool) -> Self {
+        self.connectors = connectors;
+        self
+    }
+}
+
 impl Subplot {
+    /// A subplot drawing `config` with the series `series` names, its axes
+    /// its own and no inset marker.
+    pub fn new(config: crate::config::Config, series: &[&str]) -> Self {
+        let mut subplot = crate::defaults::subplot();
+        subplot.config = config;
+        subplot.series = series.iter().map(|id| (*id).to_owned()).collect();
+        subplot
+    }
+
+    /// The subplot with its x axis following `target`'s `bottom_x` range,
+    /// scale and ticks.
+    pub fn with_link_x(mut self, target: CellRef) -> Self {
+        self.link_x = Some(target);
+        self
+    }
+
+    /// The subplot with its y axis following `target`'s `left_y` range,
+    /// scale and ticks.
+    pub fn with_link_y(mut self, target: CellRef) -> Self {
+        self.link_y = Some(target);
+        self
+    }
+
+    /// The subplot with its text following its cell (`Auto`, the default)
+    /// or drawn at its stored sizes (`Fixed`) (#292).
+    pub fn with_text_scale(mut self, text_scale: SubplotTextScale) -> Self {
+        self.text_scale = text_scale;
+        self
+    }
+
     /// `true` when this subplot draws `series_id`, on its base layer or on
     /// one of its overlays.
     pub fn owns_series(&self, series_id: &str) -> bool {

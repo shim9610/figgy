@@ -20,6 +20,7 @@ impl Config {
 }
 
 /// Draw origin and optional rotation for a chart or axis title.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TitlePlacement {
     pub origin: (f32, f32),
@@ -90,6 +91,7 @@ pub(crate) fn chart_title_placement(
 /// ([`MeasureText::measure_rich`]), the line of its font at its font size
 /// ([`MeasureText::font_line`]) and that font size, which sets the padding
 /// of its band ([`Self::padding`]).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeasuredTitle {
     /// The measured ink: the first line's rise above its baseline and
@@ -256,6 +258,7 @@ pub fn fit_chart_title_margin(cfg: &mut Config, measure: &dyn MeasureText) -> bo
 /// A struct rather than three loose `f32` parameters: they are all pixel
 /// lengths measured along the same direction, and a positional swap between
 /// them would move a title without failing to compile.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TitleBand {
     /// The axis' own outer margin — the band its title and tick labels share.
@@ -270,6 +273,20 @@ pub struct TitleBand {
     /// touches the chart edge, and a title on the colourbar's side would be
     /// drawn on top of the bar.
     pub edge_inset: f32,
+}
+
+impl TitleBand {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(out_margin: f32, chart_title_margin: f32, edge_inset: f32) -> Self {
+        Self {
+            out_margin,
+            chart_title_margin,
+            edge_inset,
+        }
+    }
 }
 
 /// Where an axis title sits inside its side's margin.

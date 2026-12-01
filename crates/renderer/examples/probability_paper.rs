@@ -105,11 +105,10 @@ fn probability_paper(r: &mut Renderer, out: &Path) -> Result {
     for axis in [&mut config.left_y, &mut config.right_y] {
         axis.scale = AxisScale::Probability(normal);
     }
-    let mut times = Subplot {
-        config: cell(600, "Time to failure", "Time [h]", "Unreliability"),
-        series: vec!["failures".into(), "weibull_fit".into()],
-        ..Default::default()
-    };
+    let mut times = Subplot::new(
+        cell(600, "Time to failure", "Time [h]", "Unreliability"),
+        &["failures", "weibull_fit"],
+    );
     for axis in [&mut times.config.left_y, &mut times.config.right_y] {
         axis.scale = AxisScale::Probability(weibull);
     }

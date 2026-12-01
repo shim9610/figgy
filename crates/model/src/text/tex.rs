@@ -84,6 +84,7 @@ impl TexErrorKind {
 
 /// A TeX string that cannot be converted: what is wrong, at which bytes of
 /// the input.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TexError {
     pub at: Range<usize>,

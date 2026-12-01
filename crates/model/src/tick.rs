@@ -10,6 +10,7 @@
 use crate::config::{AxisOptions, AxisScale, AxisUnit, Config, LogTickPolicy};
 use crate::layout::{guarded_log_range, guarded_probability_range};
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TickPlan {
     pub min: f64,
@@ -1186,6 +1187,7 @@ enum MajorWalk {
 /// (#205): its value range, low then high, and the major spacing its ticks
 /// walk. Shown units on an axis with a [`AxisOptions::unit`] (#273): the
 /// range is the piece's [`AxisOptions::shown_interval`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PieceTicks {
     pub low: f64,

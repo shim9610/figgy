@@ -217,15 +217,8 @@ fn subplot_config() -> (Config, (u32, u32)) {
     });
     chart.chart_title.text = text("Below");
     chart.legend.visible = false;
-    c.subplots.push(crate::Subplot {
-        config: chart,
-        series: vec!["hist".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    c.subplots
+        .push(crate::Subplot::new(chart, &["hist"]).with_text_scale(Default::default()));
     (c, (SIZE.0, SIZE.1 * 2))
 }
 

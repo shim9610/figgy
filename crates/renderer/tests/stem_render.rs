@@ -579,15 +579,9 @@ fn stems_draw_on_overlays_subplots_and_broken_axes() {
         width: 300,
         height: 300,
     });
-    doc.config_mut().subplots.push(renderer::Subplot {
-        config: sub.clone(),
-        series: vec!["ov".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    doc.config_mut()
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["ov"]).with_text_scale(Default::default()));
     let img = export_document(&mut r, &doc, &series);
     save("subplot_stems", &img);
     let sda = sub.data_area().unwrap();

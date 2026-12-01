@@ -714,15 +714,10 @@ fn polar_and_cartesian_subplots_share_a_document_and_cartesian_pixels_are_unchan
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.config_mut().subplots.push(Subplot {
-        config: subplot.clone(),
-        series: vec!["polar_points".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .config_mut()
+        .subplots
+        .push(Subplot::new(subplot.clone(), &["polar_points"]).with_text_scale(Default::default()));
     let mut polar_points = scatter("polar_points", 8.0);
     polar_points.series_id = "polar_points".into();
     let series = [scatter("points", 8.0), polar_points];

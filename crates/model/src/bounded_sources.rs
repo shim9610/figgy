@@ -301,6 +301,7 @@ impl UploadValues<'_> {
 /// One upload of a converted document: the id its series read and the
 /// values, borrowed from the document. A box plot's record and outliers are
 /// uploads too, under their record and ragged ids.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeriesUpload<'a> {
     pub column: ColumnId,
@@ -325,6 +326,7 @@ pub enum ConversionNoteKind {
 
 /// One field of a legacy document that its conversion did not carry as it
 /// was set ([`ConversionReport::notes`]).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConversionNote {
@@ -360,6 +362,7 @@ pub enum ConvertedColumnRole {
 
 /// Which document series an upload of a conversion belongs to
 /// ([`ConversionReport::columns`]).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConvertedColumn {
@@ -379,6 +382,7 @@ pub struct ConvertedColumn {
 /// element) or its value is not the documented default the document takes
 /// when it omits the field: a parsed document cannot tell an omitted field
 /// from one that writes its default.
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConversionReport {

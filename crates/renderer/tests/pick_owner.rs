@@ -235,13 +235,13 @@ fn a_bar_under_a_line_picks_the_bar_and_the_line_picks_its_point() {
             bars_and_line(&mut r);
             let mut config = bare(480, 360);
             if overlay {
-                config.overlays.push(OverlayLayer {
-                    y_axis: AxisOptions::overlay_y("line", BLUE),
-                    link_x: true,
-                    link_y: true,
-                    series: vec!["line".into()],
-                    ..OverlayLayer::default()
-                });
+                config.overlays.push(
+                    OverlayLayer::new()
+                        .with_y_axis(AxisOptions::overlay_y("line", BLUE))
+                        .with_link_x(true)
+                        .with_link_y(true)
+                        .with_series(vec!["line".into()]),
+                );
             }
             let series = [
                 bars("hist", "edges", "heights"),

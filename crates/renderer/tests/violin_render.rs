@@ -908,15 +908,9 @@ fn overlays_and_subplots_draw_their_violins_and_points() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["sub".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["sub"]).with_text_scale(Default::default()));
     let base = with_points(
         violin_series("base", ViolinBody::Symmetric(half("sym", RED)), 0.0),
         0.0,

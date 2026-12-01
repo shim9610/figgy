@@ -731,15 +731,9 @@ fn a_polar_subplot_draws_its_own_radar_series() {
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.subplots.push(Subplot {
-        config: cell,
-        series: vec!["one".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .subplots
+        .push(Subplot::new(cell, &["one"]).with_text_scale(Default::default()));
     let chart = Chart::new(parent);
     let series = [radar("one", "one", RED, outline_and_fill())];
     for scale in [1.0, 2.0] {

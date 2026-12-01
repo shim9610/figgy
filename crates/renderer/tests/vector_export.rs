@@ -983,14 +983,14 @@ fn a_streamed_source_is_rejected() {
 fn radial_cases() -> Vec<(&'static str, RadialChart)> {
     let plain = scenes::radial::radial_chart();
     let mut split = scenes::radial::radial_chart();
-    split.split = Some(RadialSplit {
-        slice_index: 1,
-        children: vec![
+    split.split = Some(RadialSplit::new(
+        1,
+        vec![
             RadialSlice::new("A", 15.0, Color::from_rgb8(200, 40, 40)),
             RadialSlice::new("B", 10.0, Color::from_rgb8(40, 200, 40)),
         ],
-        kind: RadialKind::Pie,
-    });
+        RadialKind::Pie,
+    ));
     split.format_labels();
     let mut annotated = scenes::radial::radial_chart();
     annotated
@@ -1096,11 +1096,11 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
 fn the_radial_vector_parts_refuse_a_chart_that_does_not_validate() {
     for slice_index in [scenes::radial::radial_chart().slices.len(), usize::MAX] {
         let mut chart = scenes::radial::radial_chart();
-        chart.split = Some(RadialSplit {
+        chart.split = Some(RadialSplit::new(
             slice_index,
-            children: vec![RadialSlice::new("A", 1.0, Color::BLACK)],
-            kind: RadialKind::Pie,
-        });
+            vec![RadialSlice::new("A", 1.0, Color::BLACK)],
+            RadialKind::Pie,
+        ));
         let mut written = 0usize;
         let result = written_vector_parts(&chart, (800, 520), 1.0, &mut |_| written += 1);
         assert!(

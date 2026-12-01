@@ -102,11 +102,10 @@ fn baseline(axis: AnnotationAxis, ink: Color) -> Annotation {
     Annotation::new(AnnotationKind::ReferenceLine {
         axis,
         value: 0.,
-        style: AnnotationLineStyle {
-            color: faded(ink, 0.7),
-            width: 1.5,
-            style: LineStylePreset::Solid,
-        },
+        style: AnnotationLineStyle::new()
+            .with_color(faded(ink, 0.7))
+            .with_width(1.5)
+            .with_style(LineStylePreset::Solid),
         label: None,
     })
 }

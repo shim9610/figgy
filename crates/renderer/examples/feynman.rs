@@ -240,15 +240,14 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
                     x: x + 0.975,
                     y: y + 0.97,
                 },
-                style: ShapeStyle {
-                    fill: Some(chrome.legend_fill),
-                    border: AnnotationLineStyle {
-                        color: chrome.legend_border,
-                        width: 1.,
-                        ..Default::default()
-                    },
-                    below: true,
-                },
+                style: ShapeStyle::new()
+                    .with_fill(Some(chrome.legend_fill))
+                    .with_border(
+                        AnnotationLineStyle::new()
+                            .with_color(chrome.legend_border)
+                            .with_width(1.),
+                    )
+                    .with_below(true),
             }));
         config
             .annotations
@@ -258,11 +257,9 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
                     x: x + 0.07,
                     y: y + 0.93,
                 },
-                text: RichText {
-                    color: chrome.ink,
-                    font_size: chrome.legend_size,
-                    ..tex(caption)
-                },
+                text: tex(caption)
+                    .with_color(chrome.ink)
+                    .with_font_size(chrome.legend_size),
                 box_style: None,
                 align: Default::default(),
             }));

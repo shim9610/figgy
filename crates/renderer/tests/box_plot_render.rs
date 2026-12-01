@@ -840,15 +840,9 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     let mut below = boxes("below", GREEN);
     below.y_column = "one.record".into();
     style(&mut below).median_color = MAGENTA;
@@ -1060,11 +1054,9 @@ fn the_annotation_layer_maps_categories_and_values() {
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: value_axis,
                 value: 90.0,
-                style: AnnotationLineStyle {
-                    color: Color::from_rgb8(0, 0, 0),
-                    width: 2.0,
-                    ..AnnotationLineStyle::default()
-                },
+                style: AnnotationLineStyle::new()
+                    .with_color(Color::from_rgb8(0, 0, 0))
+                    .with_width(2.0),
                 label: None,
             }),
         ];

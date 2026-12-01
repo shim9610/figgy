@@ -1135,15 +1135,9 @@ fn a_polar_heatmap_subplot_draws_its_cells() {
         height: HEIGHT,
     });
     let sub_chart = Chart::new(cell.clone());
-    parent.subplots.push(Subplot {
-        config: cell,
-        series: vec!["field".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .subplots
+        .push(Subplot::new(cell, &["field"]).with_text_scale(Default::default()));
     let doc = Chart::new(parent);
     let series = [field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
     for scale in [1.0f32, 2.0] {
@@ -1181,12 +1175,13 @@ fn annotations_on_a_polar_heatmap() {
         Annotation::new(AnnotationKind::Text {
             anchor,
             text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
-            box_style: Some(BoxStyle {
-                fill: Color::WHITE,
-                border_color: Color::BLACK,
-                border_width: 1.0,
-                padding: 6.0,
-            }),
+            box_style: Some(
+                BoxStyle::new()
+                    .with_fill(Color::WHITE)
+                    .with_border_color(Color::BLACK)
+                    .with_border_width(1.0)
+                    .with_padding(6.0),
+            ),
             align: Default::default(),
         })
     };

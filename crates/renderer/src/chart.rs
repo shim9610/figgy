@@ -2402,15 +2402,9 @@ mod tests {
         let mut subplot = base.clone();
         let mut inner = base.clone();
         on(&mut inner.bottom_x);
-        subplot.subplots.push(crate::Subplot {
-            config: inner,
-            series: vec![],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
+        subplot
+            .subplots
+            .push(crate::Subplot::new(inner, &[]).with_text_scale(Default::default()));
         for config in [left, subplot] {
             validate_renderer_config(&config).expect("a probability axis draws");
         }
@@ -2760,10 +2754,7 @@ mod tests {
                 check(&fitted, "apply_auto_fit_all");
 
                 let mut parent = dummy_config();
-                parent.subplots = vec![Subplot {
-                    config: base.clone(),
-                    ..Default::default()
-                }];
+                parent.subplots = vec![Subplot::new(base.clone(), &[])];
                 let mut c = Chart::new(parent);
                 c.set_subplot_x_range(0, 1.0, 1000.0);
                 c.set_subplot_y_range(0, 1.0, 1000.0);
@@ -2859,24 +2850,16 @@ mod tests {
         use crate::text::{MathKind, MathNode, MathSlot, RichSegment};
         let mut cfg = dummy_config();
         cfg.colorbar = Some(crate::default::default_colorbar_options());
-        cfg.overlays.push(crate::OverlayLayer {
-            legend: Some(cfg.legend.clone()),
-            ..Default::default()
-        });
+        cfg.overlays
+            .push(crate::OverlayLayer::new().with_legend(Some(cfg.legend.clone())));
         assert!(validate_renderer_config(&cfg).is_ok());
         // A slot child of a node that is not open.
         let broken = vec![
-            RichSegment {
-                math_node: Some(MathNode {
-                    id: 0,
-                    kind: MathKind::Math(crate::text::MathStyle::Text),
-                }),
-                ..RichSegment::plain('\u{200B}')
-            },
-            RichSegment {
-                math_parent: Some(MathSlot { id: 3, slot: 0 }),
-                ..RichSegment::plain('x')
-            },
+            RichSegment::plain('\u{200B}').with_math_node(Some(MathNode {
+                id: 0,
+                kind: MathKind::Math(crate::text::MathStyle::Text),
+            })),
+            RichSegment::plain('x').with_math_parent(Some(MathSlot { id: 3, slot: 0 })),
         ];
         type Pick = fn(&mut Config) -> &mut crate::text::RichText;
         let fields: [(&str, Pick); 9] = [
@@ -2917,10 +2900,8 @@ mod tests {
         c.annotations.items.push(crate::annotation::Annotation::new(
             crate::annotation::AnnotationKind::Text {
                 anchor: crate::annotation::Anchor::Ratio { x: 0.5, y: 0.5 },
-                text: crate::text::RichText {
-                    segments: broken,
-                    ..crate::text::RichText::plain("", Color::BLACK, 12.0, "")
-                },
+                text: crate::text::RichText::plain("", Color::BLACK, 12.0, "")
+                    .with_segments(broken),
                 box_style: None,
                 align: Default::default(),
             },
@@ -3177,10 +3158,11 @@ mod tests {
                 let y = patterns[(k + 3) % patterns.len()];
                 let mut cfg = dummy_config();
                 cfg.subplots = (0..n)
-                    .map(|i| Subplot {
-                        link_x: x(i),
-                        link_y: y(i),
-                        ..Default::default()
+                    .map(|i| {
+                        let mut subplot = Subplot::default();
+                        subplot.link_x = x(i);
+                        subplot.link_y = y(i);
+                        subplot
                     })
                     .collect();
                 let mut c = Chart::new(cfg);

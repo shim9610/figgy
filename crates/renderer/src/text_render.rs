@@ -1950,7 +1950,6 @@ fn place_dashed_rule(
 #[cfg(test)]
 mod dashed_rule_tests {
     use super::*;
-    use crate::text::TextAlign;
 
     /// The mask cache stays inside its byte budget however many sizes a
     /// thread rasterizes, and the metrics cache inside its entry cap (#152).
@@ -2101,14 +2100,16 @@ mod dashed_rule_tests {
     #[test]
     fn rule_band_fills_under_the_rule_without_changing_the_symbol_metrics() {
         let band = Color::new(0.0, 0.0, 1.0, 1.0);
-        let make = |band: Option<Color>| RichText {
-            segments: vec![
-                RichSegment::rule(2.0, Some(Color::new(1.0, 0.0, 0.0, 1.0))).with_rule_band(band),
-            ],
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let make = |band: Option<Color>| {
+            RichText::new(
+                vec![
+                    RichSegment::rule(2.0, Some(Color::new(1.0, 0.0, 0.0, 1.0)))
+                        .with_rule_band(band),
+                ],
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         let plain = make(None);
         let banded = make(Some(band));
@@ -2146,14 +2147,13 @@ mod dashed_rule_tests {
     // stores none keeps the thickness every rule had before the field.
     #[test]
     fn rule_thickness_follows_the_stored_em_and_defaults_to_the_legacy_bar() {
-        let make = |thickness: Option<f32>| RichText {
-            segments: vec![
-                RichSegment::rule(2.0, Some(Color::BLACK)).with_rule_thickness(thickness),
-            ],
-            color: Color::BLACK,
-            font_size: 20.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let make = |thickness: Option<f32>| {
+            RichText::new(
+                vec![RichSegment::rule(2.0, Some(Color::BLACK)).with_rule_thickness(thickness)],
+                Color::BLACK,
+                20.0,
+                String::new(),
+            )
         };
         let inked_rows = |rt: &RichText| {
             let mut canvas = Canvas::new(48, 40).unwrap();
@@ -2183,17 +2183,16 @@ mod dashed_rule_tests {
 
     #[test]
     fn dashed_rule_renders_visible_gaps_inside_fixed_field() {
-        let rt = RichText {
-            segments: vec![RichSegment::dashed_rule(
+        let rt = RichText::new(
+            vec![RichSegment::dashed_rule(
                 2.0,
                 Some(Color::BLACK),
                 vec![0.25, 0.25],
             )],
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
+            Color::BLACK,
+            16.0,
+            String::new(),
+        );
         let mut canvas = Canvas::new(48, 32).unwrap();
         draw_rich_text(&mut canvas, &rt, (4.0, 20.0), FontPolicy::Standard).unwrap();
         let rgba = canvas.into_rgba();
@@ -2898,12 +2897,13 @@ mod tests {
     // versus plain 'V0' while keeping the digit smaller than full size.
     #[test]
     fn rich_text_subscript_drops_below_baseline() {
-        let mk = |s: &str| RichText {
-            segments: rich_segments_from_text(s),
-            color: Color::BLACK,
-            font_size: 18.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |s: &str| {
+            RichText::new(
+                rich_segments_from_text(s),
+                Color::BLACK,
+                18.0,
+                String::new(),
+            )
         };
         let plain = measure_rich_text_std(&mk("V0"));
         let sub = measure_rich_text_std(&mk("V₀"));
@@ -3153,13 +3153,13 @@ mod tests {
             let mut segments = rich_segments_from_text("Ж");
             segments[0].bold = bold;
             segments[0].italic = italic;
-            let rich = RichText {
+            let rich = RichText::new(
                 segments,
-                color: Color::BLACK,
-                font_size: FALLBACK_SIZE,
-                font: "Dewdrop Pen".to_string(),
-                align: crate::text::TextAlign::Left,
-            };
+                Color::BLACK,
+                FALLBACK_SIZE,
+                "Dewdrop Pen".to_string(),
+            )
+            .with_align(crate::text::TextAlign::Left);
             assert_eq!(measure_rich_text(&rich, policy).width, alpha.width);
 
             let drawn = draw(&[("Ж", 4.0)]);
@@ -3329,13 +3329,7 @@ mod tests {
 
     /// A rich text of `segments` at the fallback size in the default family.
     fn rich_of(segments: Vec<RichSegment>) -> RichText {
-        RichText {
-            segments,
-            color: Color::BLACK,
-            font_size: FALLBACK_SIZE,
-            font: String::new(),
-            align: TextAlign::Left,
-        }
+        RichText::new(segments, Color::BLACK, FALLBACK_SIZE, String::new())
     }
 
     /// A segment drawing `c` in the given style and script flags.
@@ -3346,13 +3340,11 @@ mod tests {
         superscript: bool,
         subscript: bool,
     ) -> RichSegment {
-        RichSegment {
-            bold,
-            italic,
-            superscript,
-            subscript,
-            ..RichSegment::plain(c)
-        }
+        RichSegment::plain(c)
+            .with_bold(bold)
+            .with_italic(italic)
+            .with_superscript(superscript)
+            .with_subscript(subscript)
     }
 
     /// Draw rich `runs` of (text, left x) onto one fresh canvas, in order,
@@ -3483,12 +3475,13 @@ mod tests {
     #[test]
     fn legend_symbol_forms_share_exact_width() {
         use crate::config::{LegendEntryKind, symbol_segments};
-        let mk = |kind: &LegendEntryKind| RichText {
-            segments: symbol_segments(kind, Color::BLACK),
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |kind: &LegendEntryKind| {
+            RichText::new(
+                symbol_segments(kind, Color::BLACK),
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         let line = measure_rich_text_std(&mk(&LegendEntryKind::Line));
         let scatter = measure_rich_text_std(&mk(&LegendEntryKind::Scatter));
@@ -3527,12 +3520,13 @@ mod tests {
     // width. This is what equalizes legend symbol fields.
     #[test]
     fn rich_text_tab_aligns_columns_across_lines() {
-        let mk = |s: &str| RichText {
-            segments: rich_segments_from_text(s),
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |s: &str| {
+            RichText::new(
+                rich_segments_from_text(s),
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         // Line 1 pre-tab cell ("WWW") is much wider than line 2's ("i").
         let rt = mk("WWW\tX\ni\tX");
@@ -3569,10 +3563,7 @@ mod tests {
     }
 
     fn aligned(s: &str, align: TextAlign) -> RichText {
-        RichText {
-            align,
-            ..RichText::plain(s, Color::BLACK, 16.0, "")
-        }
+        RichText::plain(s, Color::BLACK, 16.0, "").with_align(align)
     }
 
     fn draw_to_rgba(rt: &RichText, size: (u32, u32), origin: (f32, f32)) -> Vec<u8> {
@@ -3699,12 +3690,13 @@ mod tests {
     // widest line, and drawing puts ink in two vertically separated bands.
     #[test]
     fn rich_text_newline_breaks_lines() {
-        let mk = |s: &str| RichText {
-            segments: rich_segments_from_text(s),
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |s: &str| {
+            RichText::new(
+                rich_segments_from_text(s),
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         let one = measure_rich_text_std(&mk("abc"));
         let two = measure_rich_text_std(&mk("abc\nde"));
@@ -3741,13 +3733,8 @@ mod tests {
         let mut segments = rich_segments_from_text("ll");
         segments[0].color = Some(red);
         segments[0].underline = true;
-        let rt = RichText {
-            segments,
-            color: Color::BLACK, // document default stays black
-            font_size: 24.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
+        let rt = // document default stays black
+RichText::new(segments, Color::BLACK, 24.0, String::new());
 
         let mut canvas = Canvas::new(60, 40).unwrap();
         draw_rich_text(&mut canvas, &rt, (5.0, 30.0), FontPolicy::Standard).unwrap();
@@ -3779,13 +3766,7 @@ mod tests {
             if override_first {
                 segments[0].font_size = Some(36.0);
             }
-            RichText {
-                segments,
-                color: Color::BLACK,
-                font_size: 16.0,
-                font: String::new(),
-                align: TextAlign::Left,
-            }
+            RichText::new(segments, Color::BLACK, 16.0, String::new())
         };
         let plain = measure_rich_text_std(&mk(false));
         let overridden = measure_rich_text_std(&mk(true));
@@ -3807,20 +3788,14 @@ mod tests {
     // rich drawing must produce ink too.
     #[test]
     fn rich_text_superscript_extends_envelope() {
-        let plain = RichText {
-            segments: rich_segments_from_text("10"),
-            color: Color::BLACK,
-            font_size: 18.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
-        let sup = RichText {
-            segments: rich_segments_from_text("10³"), // '³' maps to a superscript segment
-            color: Color::BLACK,
-            font_size: 18.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
+        let plain = RichText::new(
+            rich_segments_from_text("10"),
+            Color::BLACK,
+            18.0,
+            String::new(),
+        );
+        let sup = // '³' maps to a superscript segment
+RichText::new(rich_segments_from_text("10³"), Color::BLACK, 18.0, String::new());
         let m_plain = measure_rich_text_std(&plain);
         let m_sup = measure_rich_text_std(&sup);
         assert!(
@@ -3840,12 +3815,9 @@ mod tests {
     // alphabet.
     #[test]
     fn char_set_picks_the_drawn_character() {
-        let with = |text: char, char_set: CharSet| RichText {
-            segments: vec![RichSegment {
-                char_set,
-                ..RichSegment::plain(text)
-            }],
-            ..RichText::plain("", Color::BLACK, 20.0, "")
+        let with = |text: char, char_set: CharSet| {
+            RichText::plain("", Color::BLACK, 20.0, "")
+                .with_segments(vec![RichSegment::plain(text).with_char_set(char_set)])
         };
         let draw = |rt: &RichText| draw_to_rgba(rt, (40, 40), (5.0, 30.0));
 
@@ -3863,11 +3835,9 @@ mod tests {
             assert_eq!(glyph, font.charmap().map(c), "math {c} draws as given");
             assert_ne!(draw(&math), draw(&with(c, CharSet::Text)));
         }
-        let italic = RichSegment {
-            char_set: CharSet::Math,
-            italic: true,
-            ..RichSegment::plain('x')
-        };
+        let italic = RichSegment::plain('x')
+            .with_char_set(CharSet::Math)
+            .with_italic(true);
         let rt = with('x', CharSet::Math);
         let (font, glyph) = face(&rt, &italic, 'x').unwrap();
         assert_eq!(glyph, font.charmap().map('\u{1D465}'));
@@ -3919,11 +3889,11 @@ mod tests {
         );
 
         let flags = |superscript: bool, subscript: bool| {
-            DrawnChar::of(&RichSegment {
-                superscript,
-                subscript,
-                ..RichSegment::plain('2')
-            })
+            DrawnChar::of(
+                &RichSegment::plain('2')
+                    .with_superscript(superscript)
+                    .with_subscript(subscript),
+            )
             .position
         };
         assert_eq!(flags(false, false), ScriptPosition::Base);

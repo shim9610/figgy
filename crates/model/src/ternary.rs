@@ -105,6 +105,7 @@ impl TernaryRegionStyle {
 
 /// The triangle a ternary chart draws into, in the chart's pixel space
 /// (y down).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TernaryGeometry {
     /// The corners L (bottom-left, x's 100 %), T (top, y's 100 %) and R

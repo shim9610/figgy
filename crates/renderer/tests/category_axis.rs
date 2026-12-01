@@ -451,10 +451,8 @@ fn category_labels_are_the_tick_label_element_of_their_side() {
 fn an_overlay_axis_may_be_categorical() {
     let mut cfg = base_config();
     cfg.right_y.label_style.label_visible = false;
-    cfg.overlays.push(OverlayLayer {
-        series: vec!["level".into()],
-        ..Default::default()
-    });
+    cfg.overlays
+        .push(OverlayLayer::new().with_series(vec!["level".into()]));
     cfg.overlays[0].y_axis.categories = categories(&DAYS);
     cfg.overlays[0].y_axis.label_style.label_visible = true;
     cfg.set_active_layer(LayerRef::Overlay(0));

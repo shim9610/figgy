@@ -82,11 +82,10 @@ fn small_multiples(r: &mut Renderer, out: &Path) -> Result {
         .into_iter()
         .zip(sensors)
         .enumerate()
-        .map(|(k, ((x, y), sensor))| Subplot {
-            config: cell(x, y, sensor.1, sensor.2),
-            series: vec![sensor.0.to_string()],
-            link_x: (k > 0).then_some(CellRef::Subplot(0)),
-            ..Default::default()
+        .map(|(k, ((x, y), sensor))| {
+            let mut subplot = Subplot::new(cell(x, y, sensor.1, sensor.2), &[sensor.0]);
+            subplot.link_x = (k > 0).then_some(CellRef::Subplot(0));
+            subplot
         })
         .collect();
     let mut chart = Chart::new(config);
@@ -181,10 +180,9 @@ fn mixed_axes(r: &mut Renderer, out: &Path) -> Result {
             .with_x_title(x_title)
             .with_y_title(y_title)
     };
-    let subplot = |chart: Chart, series: &[&str]| Subplot {
-        config: chart.config().clone(),
-        series: series.iter().map(|id| id.to_string()).collect(),
-        ..Default::default()
+    let subplot = |chart: Chart, series: &[&str]| {
+        Subplot::new(chart.config().clone(), &[])
+            .with_series(series.iter().map(|id| id.to_string()).collect())
     };
 
     // The document's own chart is the upper-left cell; three subplots fill

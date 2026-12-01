@@ -65,12 +65,13 @@ fn annotated_config() -> Config {
         Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Ratio { x: 0.0, y: 0.0 },
             text: text("over the legend"),
-            box_style: Some(BoxStyle {
-                fill: Color::WHITE,
-                border_color: Color::WHITE,
-                border_width: 1.0,
-                padding: 12.0,
-            }),
+            box_style: Some(
+                BoxStyle::new()
+                    .with_fill(Color::WHITE)
+                    .with_border_color(Color::WHITE)
+                    .with_border_width(1.0)
+                    .with_padding(12.0),
+            ),
             align: Default::default(),
         }),
         Annotation::new(AnnotationKind::Arrow {
