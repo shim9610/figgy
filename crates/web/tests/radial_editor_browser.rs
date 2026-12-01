@@ -41,17 +41,15 @@ fn canvas(dpr: u32) -> HtmlCanvasElement {
 /// A titled two-slice pie with outside `NamePercent` labels and no drawn
 /// text: opening it writes the generated texts.
 fn chart() -> RadialChart {
-    let mut chart = RadialChart {
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_slices(vec![
             RadialSlice::new("A", 25.0, Color::new(1.0, 0.0, 0.0, 1.0)),
             RadialSlice::new("B", 75.0, Color::new(0.0, 0.0, 1.0, 1.0)),
-        ],
-        labels: RadialLabels::Outside,
-        label_format: RadialLabelFormat::NamePercent,
-        label_decimals: 0,
-        background: Color::new(0.4, 0.6, 0.8, 1.0),
-        ..Default::default()
-    };
+        ])
+        .with_labels(RadialLabels::Outside)
+        .with_label_format(RadialLabelFormat::NamePercent)
+        .with_label_decimals(0)
+        .with_background(Color::new(0.4, 0.6, 0.8, 1.0));
     chart.set_title_text("Budget");
     chart
 }

@@ -1476,11 +1476,7 @@ async fn a_transaction_installs_a_colour_mapped_ternary_subplot_with_its_own_col
     bar.axis.min = 0.0;
     bar.axis.max = 1.0;
     cell.colorbar = Some(bar.clone());
-    root.subplots.push(renderer::Subplot {
-        config: cell,
-        series: vec!["p".into()],
-        ..renderer::Subplot::default()
-    });
+    root.subplots.push(renderer::Subplot::new(cell, &["p"]));
     let mut style = renderer::DataScatterStyleConfig::default();
     style.point_color_map = Some(renderer::data_config::PointColorMap::new("v"));
     let ternary = SeriesConfig::new(

@@ -117,13 +117,10 @@ async fn settle() {
 }
 
 fn radial_document() -> String {
-    let chart = RadialChart {
-        slices: vec![
-            RadialSlice::new("A", 25.0, renderer::Color::new(1.0, 0.0, 0.0, 1.0)),
-            RadialSlice::new("B", 75.0, renderer::Color::new(0.0, 0.0, 1.0, 1.0)),
-        ],
-        ..Default::default()
-    };
+    let chart = RadialChart::new().with_slices(vec![
+        RadialSlice::new("A", 25.0, renderer::Color::new(1.0, 0.0, 0.0, 1.0)),
+        RadialSlice::new("B", 75.0, renderer::Color::new(0.0, 0.0, 1.0, 1.0)),
+    ]);
     serde_json::to_string(&chart).unwrap()
 }
 
@@ -269,10 +266,11 @@ async fn a_host_supplied_device_is_never_destroyed() {
         .unwrap();
     // A radial chart's bundle handles go with the renderer (#512).
     renderer
-        .register_radial_chart_async(RadialChart {
-            slices: vec![RadialSlice::new("A", 1.0, renderer::Color::BLACK)],
-            ..Default::default()
-        })
+        .register_radial_chart_async(RadialChart::new().with_slices(vec![RadialSlice::new(
+            "A",
+            1.0,
+            renderer::Color::BLACK,
+        )]))
         .await
         .unwrap();
     drop(renderer);

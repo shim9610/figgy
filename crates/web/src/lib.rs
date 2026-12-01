@@ -1059,13 +1059,13 @@ fn prepare_demo_declarations(
                 .checked_add(1)
                 .ok_or_else(|| "series color sequence exhausted".to_string())?;
         }
-        let rich_label = renderer::text::RichText {
-            segments: renderer::text::rich_segments_from_text(label),
-            color: config.legend.content.color,
-            font_size: config.legend.content.font_size,
-            font: config.legend.content.font.clone(),
-            align: config.legend.content.align,
-        };
+        let rich_label = renderer::text::RichText::new(
+            renderer::text::rich_segments_from_text(label),
+            config.legend.content.color,
+            config.legend.content.font_size,
+            config.legend.content.font.clone(),
+        )
+        .with_align(config.legend.content.align);
         let item = SeriesConfig::new(
             series_id.to_string(),
             x_column.to_string(),
@@ -1606,14 +1606,7 @@ fn render_warning_json(warning: &renderer::RenderWarning) -> serde_json::Value {
             reason,
         } => serde_json::json!({
             "kind": "LegendSymbolMismatch",
-            "legend": renderer::config::LegendWarning {
-                layer: *layer,
-                mismatch: renderer::config::LegendSymbolMismatch {
-                    entry: *entry,
-                    series_id: series_id.clone(),
-                    reason: *reason,
-                },
-            }
+            "legend": renderer::config::LegendWarning::new(*layer, renderer::config::LegendSymbolMismatch::new(*entry, series_id.clone(), *reason))
             .legend_path(),
             "entry": entry,
             "series_id": series_id,
@@ -1805,14 +1798,8 @@ mod tests {
 
         let mut config = renderer::default::default_config();
         config.chart_title.text.segments = vec![
-            RichSegment {
-                char_set: CharSet::Greek,
-                ..RichSegment::plain('s')
-            },
-            RichSegment {
-                char_set: CharSet::Math,
-                ..RichSegment::plain('≤')
-            },
+            RichSegment::plain('s').with_char_set(CharSet::Greek),
+            RichSegment::plain('≤').with_char_set(CharSet::Math),
             RichSegment::plain('1'),
         ];
         let json = serde_json::to_string(&config).unwrap();
@@ -2145,15 +2132,9 @@ mod tests {
         let mut sub = renderer::default::default_config();
         sub.set_bar_groups(groups(CategoryBarDirection::Horizontal));
         sub.bottom_x.inverted = true;
-        config.subplots.push(renderer::Subplot {
-            config: sub,
-            series: vec!["deps".into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
+        config
+            .subplots
+            .push(renderer::Subplot::new(sub, &["deps"]).with_text_scale(Default::default()));
         assert_eq!(along(&config, "deps", 5.0, 3.0), -5.0);
         assert_eq!(along(&config, "other", 5.0, 3.0), -3.0);
     }

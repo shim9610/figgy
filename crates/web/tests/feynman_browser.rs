@@ -197,10 +197,8 @@ fn charged(sign: fn(char) -> Vec<renderer::text::RichSegment>) -> SeriesConfig {
     ] {
         let mut segments = vec![RichSegment::plain(letter)];
         segments.extend(sign(charge));
-        diagram.vertices[k].label = Some(RichText {
-            segments,
-            ..RichText::plain("", renderer::Color::BLACK, 16.0, "")
-        });
+        diagram.vertices[k].label =
+            Some(RichText::plain("", renderer::Color::BLACK, 16.0, "").with_segments(segments));
     }
     series
 }
