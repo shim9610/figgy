@@ -1066,7 +1066,17 @@ host builds one to pass to `encode_png`. Lists that grow (`ThemeFamily::ALL`,
 their type. Removing or changing fields or variants and changing trait
 requirements can break consumers. Incompatible changes require a new 0.x
 minor version and migration notes; patch updates must preserve the supported
-contract. The low-level `gpu` module (device and surface setup) follows the
+contract.
+
+The document types (`Config`, `SeriesConfig`, the series kinds such as
+`XySeries`, the axis, legend, title and annotation options, `RichText`) keep
+public fields and exhaustive enums so that hosts and the renderer can build
+them with literals and match them completely. A new field or variant on one
+of them therefore ships in a new 0.x minor, not in a patch. A patch release
+(0.19.x) carries bug fixes and additions that do not touch those types: new
+items, new variants of `#[non_exhaustive]` enums, new optional fields on the
+sealed style and option structs (built with `new` and `with_*`), new theme
+families and new Cargo features. The low-level `gpu` module (device and surface setup) follows the
 same policy. `axis_render` carries no compatibility promise: it holds the
 chrome layer kinds and the snap guide colour, and its CPU raster entry points
 are test support. The `test-internals` feature, which makes the renderer's

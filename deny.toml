@@ -29,6 +29,12 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# figgy-renderer bundles fonts under their own licenses (LICENSE, fonts/):
+# Liberation Sans (OFL-1.1) and New Computer Modern Math (GUST Font License,
+# LPPL-1.3c). Only that crate may carry them.
+exceptions = [
+    { crate = "figgy-renderer", allow = ["OFL-1.1", "LPPL-1.3c"] },
+]
 
 [bans]
 # Duplicate versions come from the wgpu and winit graphs and are not
