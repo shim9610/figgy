@@ -40,28 +40,26 @@ fn canvas() -> HtmlCanvasElement {
 }
 
 fn field() -> SeriesConfig {
-    SeriesConfig {
-        series_id: "radar".into(),
-        source_id: None,
-        label: None,
-        x_column: "az".into(),
-        y_column: "range".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(FieldSeries {
-            matrix: MatrixRef {
-                columns: (0..ANGLES).map(|i| format!("z{i}")).collect(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Edges,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "radar",
+        "az",
+        "range",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(
+                    (0..ANGLES).map(|i| format!("z{i}")).collect(),
+                    MatrixOrientation::ColumnsAreX,
+                )
+                .with_grid_layout(GridLayout::Edges),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    )
 }
 
 fn z(i: usize, j: usize) -> f64 {

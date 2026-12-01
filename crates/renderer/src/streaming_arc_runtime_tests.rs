@@ -118,8 +118,8 @@ fn parity_with_samples(
         .with_fill_color(None)
         .with_interpolation(crate::data_config::LineInterpolation::Linear);
     let render_type = if matches!(chart.config().draw_style, DrawStyle::Constellation(_)) {
-        DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(
+        DataRenderType::Xy(crate::data_config::XySeries::new(
+            Some(
                 crate::data_config::DataScatterStyleConfig::new()
                     .with_point_size(4.0)
                     .with_point_color(Color::new(0.8, 0.3, 0.2, 0.65))
@@ -130,27 +130,12 @@ fn parity_with_samples(
                     .with_point_color_map(None)
                     .with_point_size_map(None),
             ),
-            line: Some(line),
-            errors: None,
-            stem: None,
-        })
+            Some(line),
+        ))
     } else {
-        DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: None,
-            line: Some(line),
-            errors: None,
-            stem: None,
-        })
+        DataRenderType::Xy(crate::data_config::XySeries::line(line))
     };
-    let series = vec![SeriesConfig {
-        series_id: "line".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type,
-    }];
+    let series = vec![SeriesConfig::new("line", "x", "y", render_type)];
     let id = streamed
         .register_chart(chart.config().clone(), series.clone())
         .unwrap();

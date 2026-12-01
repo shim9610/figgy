@@ -33,10 +33,12 @@ fn text(value: &str) -> Value {
 /// One series of every builder (#357 families), with a label.
 fn every_series() -> Vec<SeriesConfig> {
     use renderer::data_config::{GridLayout, MatrixOrientation, MatrixRef};
-    let matrix = || MatrixRef {
-        columns: vec!["m0".into(), "m1".into()],
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Edges,
+    let matrix = || {
+        MatrixRef::new(
+            vec!["m0".into(), "m1".into()],
+            MatrixOrientation::ColumnsAreX,
+        )
+        .with_grid_layout(GridLayout::Edges)
     };
     vec![
         SeriesConfig::line("line", "x", "y").label("Line $x^2$"),

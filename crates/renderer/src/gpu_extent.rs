@@ -156,7 +156,7 @@ impl GpuSeriesFitMode {
                 matrix,
                 fill: Some(fill),
                 contour: None,
-                surface: _,
+                ..
             }) => (matrix, matches!(fill.shading, Shading::Interpolated)),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix, fill: None, ..
@@ -169,7 +169,7 @@ impl GpuSeriesFitMode {
                 matrix,
                 fill: Some(fill),
                 contour: Some(_),
-                surface: _,
+                ..
             }) => {
                 // The fit covers the union of fill and isolines. A flat fill
                 // reaches cell edges; an interpolated fill and the contour both
@@ -275,6 +275,7 @@ impl GpuSeriesExtentMode {
             DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Points { .. },
                 style,
+                ..
             }) => Some(match style.scale {
                 crate::data_config::VectorScale::Data { .. } => Self::VectorTips,
                 crate::data_config::VectorScale::Pixels { .. } => Self::Points,

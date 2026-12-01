@@ -1001,12 +1001,13 @@ fn wind_rose() -> (Renderer, Config, Vec<SeriesConfig>) {
         zero_angle_degrees: 90.0,
         ..renderer::PolarOptions::default()
     }));
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Vertical,
-        mode: CategoryBarMode::Stacked,
-        group_width: 0.75,
-        bar_gap: 0.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Stacked)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(0.75)
+            .with_bar_gap(0.0),
+    ));
     config.left_y.label_style.format = renderer::format::LabelFormat::Percent;
     (renderer, config, series)
 }

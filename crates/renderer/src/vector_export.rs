@@ -2072,10 +2072,11 @@ mod tests {
             overlay.series = vec![id];
             overlay
         };
-        let members = |prefix: &str, n: usize| LineOffsets {
-            series: (0..n).map(|i| format!("{prefix}{i}")).collect(),
-            step_y: 1.0,
-            step_x: 0.0,
+        let members = |prefix: &str, n: usize| {
+            LineOffsets::new()
+                .with_series((0..n).map(|i| format!("{prefix}{i}")).collect())
+                .with_step_y(1.0)
+                .with_step_x(0.0)
         };
         let single = default_config();
         let mut hidden = default_config();

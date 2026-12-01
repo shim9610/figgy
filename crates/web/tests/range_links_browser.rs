@@ -54,12 +54,13 @@ fn unhook() {
 fn config(chart: &FiggyChart) -> serde_json::Value {
     let mut config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config["bar_groups"] = serde_json::to_value(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction: CategoryBarDirection::Horizontal,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    })
+    config["bar_groups"] = serde_json::to_value(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    )
     .unwrap();
     config["legend"]["visible"] = false.into();
     config["bottom_x"]["min"] = (-1.0).into();

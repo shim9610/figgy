@@ -64,44 +64,28 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     let mut bar = default::default_colorbar_options();
     bar.axis.min = 0.0;
     bar.axis.max = 2.0;
-    let mut contour = ContourConfig {
-        levels: vec![],
-        line: DataLineStyleConfig::new()
-            .with_line_style(LineStylePreset::Solid)
-            .with_line_color(Color::from_rgb8(30, 30, 30))
-            .with_line_width(1.0)
-            .with_fill(None)
-            .with_fill_color(None)
-            .with_interpolation(LineInterpolation::Linear),
-        per_level_color: None,
-        labels: None, // contour labels are refused on a mesh
-    };
+    // No labels: contour labels are refused on a mesh.
+    let line = DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(30, 30, 30))
+        .with_line_width(1.0)
+        .with_interpolation(LineInterpolation::Linear);
+    let mut contour = ContourConfig::new(vec![], line);
     contour.set_nice_levels(&bar.axis, 4)?;
     config.colorbar = Some(bar);
     let chart = Chart::new(config).with_title("Pressure");
 
-    let series = [SeriesConfig {
-        series_id: "pressure".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None, // Some("p".into()) on a 3D chart: the vertex heights
-        render_type: DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "tri".into(),
-            values: MeshValues {
-                column: "p".into(),
-                at: MeshValueLocation::Vertices,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour: Some(contour),
-            surface: None, // the look on a 3D chart; None draws SurfaceStyle::default()
-        }),
-    }];
+    // `with_surface` sets the look on a 3D chart; none draws
+    // `SurfaceStyle::default()`.
+    let mesh = TriMeshSeries::new("tri", MeshValues::new("p", MeshValueLocation::Vertices))
+        .with_fill(Some(
+            FieldFillConfig::new()
+                .with_mode(FillMode::Continuous)
+                .with_shading(Shading::Interpolated),
+        ))
+        .with_contour(Some(contour));
+    // `.with_z_column(Some("p".into()))` on a 3D chart: the vertex heights.
+    let series = [SeriesConfig::new("pressure", "x", "y", DataRenderType::TriMesh(mesh))];
     let image = renderer.export_rgba_blocking(renderer::ExportSource::chart(&chart, &series), renderer::ExportOptions::panel(1.0))?;
     std::fs::write("mesh.png", renderer::encode_png(&image)?)?;
     Ok(())

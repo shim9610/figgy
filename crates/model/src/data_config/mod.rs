@@ -57,6 +57,7 @@ pub use xy::*;
     derive(serde::Serialize, serde::Deserialize),
     serde(remote = "Self")
 )]
+#[non_exhaustive]
 pub struct SeriesConfig {
     pub series_id: String,
     #[cfg_attr(
@@ -80,6 +81,69 @@ pub struct SeriesConfig {
     )]
     pub z_column: Option<ColumnId>,
     pub render_type: DataRenderType,
+}
+
+impl SeriesConfig {
+    /// A series `series_id` of `render_type` over the `x_column` and `y_column`
+    /// columns: unlabelled, from no named source and flat (no `z_column`).
+    pub fn new(
+        series_id: impl Into<String>,
+        x_column: impl Into<ColumnId>,
+        y_column: impl Into<ColumnId>,
+        render_type: DataRenderType,
+    ) -> Self {
+        Self {
+            series_id: series_id.into(),
+            x_column: x_column.into(),
+            y_column: y_column.into(),
+            render_type,
+            source_id: None,
+            label: None,
+            z_column: None,
+        }
+    }
+
+    /// Sets [`Self::series_id`], for chained construction.
+    pub fn with_series_id(mut self, series_id: String) -> Self {
+        self.series_id = series_id;
+        self
+    }
+
+    /// Sets [`Self::source_id`], for chained construction.
+    pub fn with_source_id(mut self, source_id: Option<String>) -> Self {
+        self.source_id = source_id;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::x_column`], for chained construction.
+    pub fn with_x_column(mut self, x_column: ColumnId) -> Self {
+        self.x_column = x_column;
+        self
+    }
+
+    /// Sets [`Self::y_column`], for chained construction.
+    pub fn with_y_column(mut self, y_column: ColumnId) -> Self {
+        self.y_column = y_column;
+        self
+    }
+
+    /// Sets [`Self::z_column`], for chained construction.
+    pub fn with_z_column(mut self, z_column: Option<ColumnId>) -> Self {
+        self.z_column = z_column;
+        self
+    }
+
+    /// Sets [`Self::render_type`], for chained construction.
+    pub fn with_render_type(mut self, render_type: DataRenderType) -> Self {
+        self.render_type = render_type;
+        self
+    }
 }
 
 /// Errorbar column reference: either a single column read as ±σ, or two
@@ -382,6 +446,7 @@ pub enum DataRenderType {
 /// The fields of a [`DataRenderType::Parallel`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ParallelSeries {
     /// One column id per axis of the parallel chart, in order.
     pub columns: Vec<ColumnId>,
@@ -393,6 +458,35 @@ pub struct ParallelSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub color_column: Option<ColumnId>,
+}
+
+impl ParallelSeries {
+    /// Rows across the axes of `columns`, drawn with `line` and no colour column.
+    pub fn new(columns: Vec<ColumnId>, line: DataLineStyleConfig) -> Self {
+        Self {
+            columns,
+            line,
+            color_column: None,
+        }
+    }
+
+    /// Sets [`Self::columns`], for chained construction.
+    pub fn with_columns(mut self, columns: Vec<ColumnId>) -> Self {
+        self.columns = columns;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::color_column`], for chained construction.
+    pub fn with_color_column(mut self, color_column: Option<ColumnId>) -> Self {
+        self.color_column = color_column;
+        self
+    }
 }
 
 /// Identifier of another series in the same chart: its `series_id`. Plain
@@ -570,6 +664,7 @@ impl SeriesConfig {
 /// The fields of a [`DataRenderType::Ternary`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct TernarySeries {
     /// The third component's column, read on `right_y`.
     pub c_column: ColumnId,
@@ -590,4 +685,41 @@ pub struct TernarySeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub region: Option<crate::ternary::TernaryRegionStyle>,
+}
+
+impl TernarySeries {
+    /// A ternary series whose third component is `c_column`, with no markers,
+    /// line or region yet.
+    pub fn new(c_column: impl Into<ColumnId>) -> Self {
+        Self {
+            c_column: c_column.into(),
+            scatter: None,
+            line: None,
+            region: None,
+        }
+    }
+
+    /// Sets [`Self::c_column`], for chained construction.
+    pub fn with_c_column(mut self, c_column: ColumnId) -> Self {
+        self.c_column = c_column;
+        self
+    }
+
+    /// Sets [`Self::scatter`], for chained construction.
+    pub fn with_scatter(mut self, scatter: Option<DataScatterStyleConfig>) -> Self {
+        self.scatter = scatter;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: Option<DataLineStyleConfig>) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::region`], for chained construction.
+    pub fn with_region(mut self, region: Option<crate::ternary::TernaryRegionStyle>) -> Self {
+        self.region = region;
+        self
+    }
 }

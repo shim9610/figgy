@@ -39,28 +39,16 @@ fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
     config.right_y.label_style.label_visible = true;
     let chart = Chart::new(config).with_title("Alloys");
 
-    let series = [SeriesConfig {
-        series_id: "alloys".into(),
-        source_id: None,
-        label: None,
-        x_column: "fe".into(), // x: the bottom-left corner
-        y_column: "ni".into(), // y: the top corner
-        z_column: None,
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "cr".into(), // c: the bottom-right corner
-            scatter: Some(DataScatterStyleConfig::new()
-                .with_point_color(Color::from_rgb8(40, 90, 200))
-                .with_point_shape(ScatterShape::CircleFilled)
-                .with_point_size(6.0)
-                .with_point_style_table(None)
-                .with_point_style_index_column(None)
-                .with_point_style_overrides(None)
-                .with_point_color_map(None)
-                .with_point_size_map(None)),
-            line: None,
-            region: None, // Some(TernaryRegionStyle { .. }) fills the polygons the samples outline
-        }),
-    }];
+    // c: the bottom-right corner. `with_region(Some(..))` fills the polygons
+    // the samples outline.
+    let ternary = TernarySeries::new("cr").with_scatter(Some(
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::from_rgb8(40, 90, 200))
+            .with_point_shape(ScatterShape::CircleFilled)
+            .with_point_size(6.0),
+    ));
+    // x: the bottom-left corner, y: the top corner.
+    let series = [SeriesConfig::new("alloys", "fe", "ni", DataRenderType::Ternary(ternary))];
     let image = renderer.export_rgba_blocking(renderer::ExportSource::chart(&chart, &series), renderer::ExportOptions::panel(1.0))?;
     std::fs::write("ternary.png", renderer::encode_png(&image)?)?;
     Ok(())

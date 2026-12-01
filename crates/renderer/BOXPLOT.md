@@ -67,18 +67,12 @@ r.upsert_ragged(
         offsets: &column(vec![0.0, 2.0, 2.0]),
     },
 )?;
-let series = [SeriesConfig {
-    x_column: "positions".into(),
-    y_column: "response.record".into(),
-    render_type: DataRenderType::BoxPlot(BoxSeries {
-        color: Color::from_rgb8(65, 144, 208),
-        style: Default::default(),
-        labels: Default::default(),
-        outliers: Some("response.outliers".into()),
-        overrides: None,
-    }),
-    ..template
-}];
+let boxes = BoxSeries::new(Color::from_rgb8(65, 144, 208))
+    .with_outliers(Some("response.outliers".into()));
+let series = [template
+    .with_x_column("positions".into())
+    .with_y_column("response.record".into())
+    .with_render_type(DataRenderType::BoxPlot(boxes))];
 let mut chart = Chart::new(config);
 chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
 # Ok(())
@@ -214,24 +208,12 @@ use renderer::data_config::{
 
 // A raincloud: the host's density on the high side, a narrow box, the
 // raw points jittered on the low side.
-let mut half = ViolinHalf {
-    curve: "kde".into(),
-    density: "kde.density".into(),
-    density_scale: 1.0,
-    style: ViolinStyle::default(),
-};
+let mut half = ViolinHalf::new("kde", "kde.density", 1.0).with_style(ViolinStyle::default());
 half.fit_density_scale(0.042); // the density column's maximum
-let violin = Violin {
-    body: ViolinBody::Split { low: None, high: Some(half) },
-    box_width: 0.12,
-};
-let points = BoxPoints {
-    positions: "sample.category".into(),
-    values: "sample.value".into(),
-    style: BoxPointsStyle::new()
-        .with_offset(-0.5)
-        .with_jitter(0.35),
-};
+let violin = Violin::new(ViolinBody::Split { low: None, high: Some(half) })
+    .with_box_width(0.12);
+let points = BoxPoints::new("sample.category", "sample.value")
+    .with_style(BoxPointsStyle::new().with_offset(-0.5).with_jitter(0.35));
 # let _ = (violin, points);
 ```
 

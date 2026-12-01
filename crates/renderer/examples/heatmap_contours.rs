@@ -70,10 +70,7 @@ fn contours(r: &mut Renderer, out: &Path) -> Result {
         SeriesConfig::contours("potential", "field-x", "field-y", matrix, levels)
             .filled()
             .shading(Shading::Interpolated)
-            .contour_labels(ContourLabelConfig {
-                spacing_px: 140.0,
-                ..Default::default()
-            }),
+            .contour_labels(ContourLabelConfig::new().with_spacing_px(140.0)),
     ];
     let mut c = titled("A smooth field, exact contour levels", "x", "y", (960, 640));
     c.set_x_range(-3.0, 3.0);

@@ -531,6 +531,7 @@ fn extract_vector_points(rt: &DataRenderType) -> Option<&crate::data_config::Vec
         DataRenderType::Vector(VectorSeries {
             components: crate::data_config::VectorComponents::Points { .. },
             style,
+            ..
         }) => Some(style),
         _ => None,
     }
@@ -1606,28 +1607,20 @@ mod tests {
     }
 
     fn line_series(id: &str, x: &str, y: &str) -> SeriesConfig {
-        SeriesConfig {
-            series_id: id.into(),
-            source_id: None,
-            label: None,
-            x_column: x.into(),
-            y_column: y.into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: None,
-                line: Some(
-                    DataLineStyleConfig::new()
-                        .with_line_style(LineStylePreset::Solid)
-                        .with_line_color(Color::BLACK)
-                        .with_line_width(1.0)
-                        .with_fill(None)
-                        .with_fill_color(None)
-                        .with_interpolation(crate::data_config::LineInterpolation::Linear),
-                ),
-                errors: None,
-                stem: None,
-            }),
-        }
+        SeriesConfig::new(
+            id,
+            x,
+            y,
+            DataRenderType::Xy(crate::data_config::XySeries::line(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(Color::BLACK)
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
+            )),
+        )
     }
 
     fn scatter_series(id: &str, x: &str, y: &str, source_id: Option<&str>) -> SeriesConfig {
@@ -1641,30 +1634,23 @@ mod tests {
         source_id: Option<&str>,
         point_size: f32,
     ) -> SeriesConfig {
-        SeriesConfig {
-            series_id: id.into(),
-            source_id: source_id.map(str::to_string),
-            label: None,
-            x_column: x.into(),
-            y_column: y.into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(
-                    DataScatterStyleConfig::new()
-                        .with_point_color(Color::BLACK)
-                        .with_point_shape(ScatterShape::CircleFilled)
-                        .with_point_size(point_size)
-                        .with_point_style_table(None)
-                        .with_point_style_index_column(None)
-                        .with_point_style_overrides(None)
-                        .with_point_color_map(None)
-                        .with_point_size_map(None),
-                ),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
-        }
+        SeriesConfig::new(
+            id,
+            x,
+            y,
+            DataRenderType::Xy(crate::data_config::XySeries::scatter(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(point_size)
+                    .with_point_style_table(None)
+                    .with_point_style_index_column(None)
+                    .with_point_style_overrides(None)
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            )),
+        )
+        .with_source_id(source_id.map(str::to_string))
     }
 
     fn scatter_errorbar_y_series(
@@ -1674,15 +1660,12 @@ mod tests {
         err_y: &str,
         point_size: f32,
     ) -> SeriesConfig {
-        SeriesConfig {
-            series_id: id.into(),
-            source_id: None,
-            label: None,
-            x_column: x.into(),
-            y_column: y.into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(
+        SeriesConfig::new(
+            id,
+            x,
+            y,
+            DataRenderType::Xy(
+                crate::data_config::XySeries::scatter(
                     DataScatterStyleConfig::new()
                         .with_point_color(Color::BLACK)
                         .with_point_shape(ScatterShape::CircleFilled)
@@ -1692,14 +1675,13 @@ mod tests {
                         .with_point_style_overrides(None)
                         .with_point_color_map(None)
                         .with_point_size_map(None),
-                ),
-                line: None,
-                errors: Some(crate::data_config::ErrorBars {
-                    x: None,
-                    y: Some(ErrorRef::Symmetric {
+                )
+                .with_errors(Some(crate::data_config::ErrorBars::new(
+                    None,
+                    Some(ErrorRef::Symmetric {
                         column: err_y.into(),
                     }),
-                    style: DataErrorBarStyleConfig::new()
+                    DataErrorBarStyleConfig::new()
                         .with_error_bar_color(Color::BLACK)
                         .with_error_bar_width(1.0)
                         .with_error_bar_cap_size(6.0)
@@ -1707,10 +1689,9 @@ mod tests {
                         .with_error_bar_style_table(None)
                         .with_error_bar_style_index_column(None)
                         .with_error_bar_style_overrides(None),
-                }),
-                stem: None,
-            }),
-        }
+                ))),
+            ),
+        )
     }
 
     fn pick(
@@ -1849,6 +1830,7 @@ mod tests {
                     x: None,
                     y: Some(_),
                     style: _,
+                    ..
                 }),
             ..
         }) = &mut series.render_type
@@ -1902,31 +1884,30 @@ mod tests {
     }
 
     fn vector_points_series(id: &str, u: &str, v: &str) -> SeriesConfig {
-        SeriesConfig {
-            series_id: id.into(),
-            source_id: None,
-            label: None,
-            x_column: "x".into(),
-            y_column: "y".into(),
-            z_column: None,
-            render_type: DataRenderType::Vector(VectorSeries {
-                components: crate::data_config::VectorComponents::Points {
+        SeriesConfig::new(
+            id,
+            "x",
+            "y",
+            DataRenderType::Vector(
+                VectorSeries::new(crate::data_config::VectorComponents::Points {
                     u: u.into(),
                     v: v.into(),
                     w: None,
-                },
-                style: crate::data_config::VectorStyle::new()
-                    .with_color(Color::BLACK)
-                    .with_width_px(4.0)
-                    .with_scale(crate::data_config::VectorScale::Pixels { px_per_unit: 1.0 })
-                    .with_pivot(crate::data_config::VectorPivot::Tail)
-                    .with_head_length_px(10.0)
-                    .with_head_width_px(10.0)
-                    .with_min_length_px(0.0)
-                    .with_color_map(None)
-                    .with_auto_scale(false),
-            }),
-        }
+                })
+                .with_style(
+                    crate::data_config::VectorStyle::new()
+                        .with_color(Color::BLACK)
+                        .with_width_px(4.0)
+                        .with_scale(crate::data_config::VectorScale::Pixels { px_per_unit: 1.0 })
+                        .with_pivot(crate::data_config::VectorPivot::Tail)
+                        .with_head_length_px(10.0)
+                        .with_head_width_px(10.0)
+                        .with_min_length_px(0.0)
+                        .with_color_map(None)
+                        .with_auto_scale(false),
+                ),
+            ),
+        )
     }
 
     /// A point vector is picked on the arrow it draws: the shaft (4 px wide,

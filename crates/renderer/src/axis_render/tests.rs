@@ -22,17 +22,16 @@ use crate::tick::{
 
 fn contour_label_fixture() -> (Config, ContourLabelConfig) {
     let config = default_config();
-    let labels = ContourLabelConfig {
-        visible: true,
-        font_size: 12.0,
-        color: Color::BLACK,
-        format: LabelFormat::Decimal,
-        significant_digits: 3,
-        spacing_px: 80.0,
-        anchors: Vec::new(),
-        bg_color: Some(Color::WHITE),
-        bg_padding_px: 0.0,
-    };
+    let labels = ContourLabelConfig::new()
+        .with_visible(true)
+        .with_font_size(12.0)
+        .with_color(Color::BLACK)
+        .with_format(LabelFormat::Decimal)
+        .with_significant_digits(3)
+        .with_spacing_px(80.0)
+        .with_anchors(Vec::new())
+        .with_bg_color(Some(Color::WHITE))
+        .with_bg_padding_px(0.0);
     (config, labels)
 }
 

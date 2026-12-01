@@ -387,30 +387,22 @@ pub fn flat_style() -> CategoryBarStyle {
 }
 
 pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(color)
-                    .with_point_shape(ScatterShape::SquareFilled)
-                    .with_point_size(8.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(color)
+                .with_point_shape(ScatterShape::SquareFilled)
+                .with_point_size(8.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 pub fn picked(mut config: ::renderer::Config, series_id: &str, index: usize) -> ::renderer::Config {

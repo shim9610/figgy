@@ -45,24 +45,16 @@ fn renderer() -> Renderer {
 
 /// A black line across the plot at `y = 5`, four pixels wide.
 fn line() -> SeriesConfig {
-    SeriesConfig {
-        series_id: "line".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_color(Color::BLACK)
-                    .with_line_width(4.0),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        "line",
+        "x",
+        "y",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_color(Color::BLACK)
+                .with_line_width(4.0),
+        )),
+    )
 }
 
 /// Grid, legend and title off, linear axes 0..10 both ways; the annotation

@@ -133,12 +133,8 @@ fn renderer() -> Renderer {
 }
 
 fn half(curve: &str, fill: Color) -> ViolinHalf {
-    ViolinHalf {
-        curve: curve.into(),
-        density: format!("{curve}.density"),
-        density_scale: 1.0,
-        style: ViolinStyle::new().with_fill(Some(fill)).with_outline(false),
-    }
+    ViolinHalf::new(curve, format!("{curve}.density"), 1.0)
+        .with_style(ViolinStyle::new().with_fill(Some(fill)).with_outline(false))
 }
 
 fn flat_style() -> BoxPlotStyle {
@@ -156,40 +152,34 @@ fn flat_style() -> BoxPlotStyle {
 /// A box plot series over the positions and the record with `violin` (and
 /// no points).
 fn violin_series(id: &str, body: ViolinBody, box_width: f32) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: "box.record".into(),
-        z_column: None,
-        render_type: DataRenderType::BoxPlot(BoxSeries {
-            color: CYAN,
-            style: flat_style(),
-            labels: BoxPlotSeriesLabels::default(),
-            outliers: None,
-            overrides: None,
-            violin: Some(Violin { body, box_width }),
-            points: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        "box.record",
+        DataRenderType::BoxPlot(
+            BoxSeries::new(CYAN)
+                .with_style(flat_style())
+                .with_labels(BoxPlotSeriesLabels::default())
+                .with_violin(Some(Violin::new(body).with_box_width(box_width))),
+        ),
+    )
 }
 
 fn with_points(mut series: SeriesConfig, offset: f32, jitter: f32) -> SeriesConfig {
     let DataRenderType::BoxPlot(BoxSeries { points, .. }) = &mut series.render_type else {
         unreachable!()
     };
-    *points = Some(BoxPoints {
-        positions: "pt.cat".into(),
-        values: "pt.value".into(),
-        style: BoxPointsStyle::new()
-            .with_color(ORANGE)
-            .with_size(4.0)
-            .with_shape(BoxOutlierShape::Circle)
-            .with_filled(true)
-            .with_jitter(jitter)
-            .with_offset(offset),
-    });
+    *points = Some(
+        BoxPoints::new("pt.cat", "pt.value").with_style(
+            BoxPointsStyle::new()
+                .with_color(ORANGE)
+                .with_size(4.0)
+                .with_shape(BoxOutlierShape::Circle)
+                .with_filled(true)
+                .with_jitter(jitter)
+                .with_offset(offset),
+        ),
+    );
     series
 }
 
@@ -230,12 +220,13 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction,
-        group_width: 0.8,
-        bar_gap: 0.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(0.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -1170,14 +1161,14 @@ fn long_curves_many_categories_and_a_million_points_draw_and_pick() {
         let DataRenderType::BoxPlot(BoxSeries { points, .. }) = &mut series.render_type else {
             unreachable!()
         };
-        *points = Some(BoxPoints {
-            positions: "big.cat".into(),
-            values: "big.value".into(),
-            style: BoxPointsStyle::new()
-                .with_color(ORANGE)
-                .with_size(2.0)
-                .with_jitter(0.9),
-        });
+        *points = Some(
+            BoxPoints::new("big.cat", "big.value").with_style(
+                BoxPointsStyle::new()
+                    .with_color(ORANGE)
+                    .with_size(2.0)
+                    .with_jitter(0.9),
+            ),
+        );
         let series = [series];
         let started = std::time::Instant::now();
         let img = r

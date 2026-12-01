@@ -5,6 +5,7 @@ use super::*;
 /// Markers, a line and error bars over a series' x and y columns: the
 /// composed form of what were nine render types (#160).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct XySeries {
     /// The markers, or none.
     pub scatter: Option<DataScatterStyleConfig>,
@@ -17,6 +18,53 @@ pub struct XySeries {
     pub stem: Option<Stem>,
 }
 
+impl XySeries {
+    /// Markers (`scatter`), a line (`line`) or both, without error bars or
+    /// stems. [`Self::validate`] needs at least one of the two.
+    pub fn new(scatter: Option<DataScatterStyleConfig>, line: Option<DataLineStyleConfig>) -> Self {
+        Self {
+            scatter,
+            line,
+            errors: None,
+            stem: None,
+        }
+    }
+
+    /// Markers alone, drawn with `style`.
+    pub fn scatter(style: DataScatterStyleConfig) -> Self {
+        Self::new(Some(style), None)
+    }
+
+    /// A line alone, drawn with `style`.
+    pub fn line(style: DataLineStyleConfig) -> Self {
+        Self::new(None, Some(style))
+    }
+
+    /// Sets [`Self::scatter`], for chained construction.
+    pub fn with_scatter(mut self, scatter: Option<DataScatterStyleConfig>) -> Self {
+        self.scatter = scatter;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: Option<DataLineStyleConfig>) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::errors`], for chained construction.
+    pub fn with_errors(mut self, errors: Option<ErrorBars>) -> Self {
+        self.errors = errors;
+        self
+    }
+
+    /// Sets [`Self::stem`], for chained construction.
+    pub fn with_stem(mut self, stem: Option<Stem>) -> Self {
+        self.stem = stem;
+        self
+    }
+}
+
 /// Stems from a baseline to each point: a stem or lollipop plot (#206).
 ///
 /// A stem is drawn exactly where its marker's sample is valid, from the
@@ -24,6 +72,7 @@ pub struct XySeries {
 /// own: the baseline is configuration.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Stem {
     /// Where the stems start, in data units of the value axis (y for
     /// `Vertical`, x for `Horizontal`). Finite. On a logarithmic value
@@ -53,6 +102,45 @@ pub struct Stem {
         )
     )]
     pub line_style: crate::line::LineStylePreset,
+}
+
+impl Stem {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `Stem::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::stem()
+    }
+
+    /// Sets [`Self::baseline`], for chained construction.
+    pub fn with_baseline(mut self, baseline: f64) -> Self {
+        self.baseline = baseline;
+        self
+    }
+
+    /// Sets [`Self::direction`], for chained construction.
+    pub fn with_direction(mut self, direction: CategoryBarDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::line_style`], for chained construction.
+    pub fn with_line_style(mut self, line_style: crate::line::LineStylePreset) -> Self {
+        self.line_style = line_style;
+        self
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -87,12 +175,38 @@ impl Stem {
 
 /// Error bars along x, y or both, with one style.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ErrorBars {
     /// The x error, or none.
     pub x: Option<ErrorRef>,
     /// The y error, or none.
     pub y: Option<ErrorRef>,
     pub style: DataErrorBarStyleConfig,
+}
+
+impl ErrorBars {
+    /// Error bars along `x`, `y` or both, drawn with `style`.
+    pub fn new(x: Option<ErrorRef>, y: Option<ErrorRef>, style: DataErrorBarStyleConfig) -> Self {
+        Self { x, y, style }
+    }
+
+    /// Sets [`Self::x`], for chained construction.
+    pub fn with_x(mut self, x: Option<ErrorRef>) -> Self {
+        self.x = x;
+        self
+    }
+
+    /// Sets [`Self::y`], for chained construction.
+    pub fn with_y(mut self, y: Option<ErrorRef>) -> Self {
+        self.y = y;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: DataErrorBarStyleConfig) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 impl XySeries {
@@ -399,9 +513,25 @@ impl DataScatterStyleConfig {
 /// A value column mapped to point color through the chart's colorbar.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct PointColorMap {
     /// Index-aligned with the series' x/y columns; never length-inferred.
     pub column: ColumnId,
+}
+
+impl PointColorMap {
+    /// Colour points by the value column `column`.
+    pub fn new(column: impl Into<ColumnId>) -> Self {
+        Self {
+            column: column.into(),
+        }
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: ColumnId) -> Self {
+        self.column = column;
+        self
+    }
 }
 
 /// How a size value becomes a marker radius.
@@ -424,6 +554,7 @@ pub enum SizeScale {
 /// from statistics the host already has.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct PointSizeMap {
     /// Index-aligned with the series' x/y columns; never length-inferred.
     pub column: ColumnId,
@@ -438,6 +569,63 @@ pub struct PointSizeMap {
     /// Whether the value is proportional to marker area or radius.
     #[cfg_attr(feature = "serde", serde(default = "crate::defaults::size_scale"))]
     pub scale: SizeScale,
+}
+
+impl PointSizeMap {
+    /// Size points by `column`, mapping `domain_min..domain_max` onto radii
+    /// `min_px..max_px` in proportion to marker area.
+    pub fn new(
+        column: impl Into<ColumnId>,
+        domain_min: f64,
+        domain_max: f64,
+        min_px: f32,
+        max_px: f32,
+    ) -> Self {
+        Self {
+            column: column.into(),
+            domain_min,
+            domain_max,
+            min_px,
+            max_px,
+            scale: crate::defaults::size_scale(),
+        }
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: ColumnId) -> Self {
+        self.column = column;
+        self
+    }
+
+    /// Sets [`Self::domain_min`], for chained construction.
+    pub fn with_domain_min(mut self, domain_min: f64) -> Self {
+        self.domain_min = domain_min;
+        self
+    }
+
+    /// Sets [`Self::domain_max`], for chained construction.
+    pub fn with_domain_max(mut self, domain_max: f64) -> Self {
+        self.domain_max = domain_max;
+        self
+    }
+
+    /// Sets [`Self::min_px`], for chained construction.
+    pub fn with_min_px(mut self, min_px: f32) -> Self {
+        self.min_px = min_px;
+        self
+    }
+
+    /// Sets [`Self::max_px`], for chained construction.
+    pub fn with_max_px(mut self, max_px: f32) -> Self {
+        self.max_px = max_px;
+        self
+    }
+
+    /// Sets [`Self::scale`], for chained construction.
+    pub fn with_scale(mut self, scale: SizeScale) -> Self {
+        self.scale = scale;
+        self
+    }
 }
 
 impl PointSizeMap {

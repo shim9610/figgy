@@ -12,6 +12,7 @@ use crate::layer::{AnnotationLayer, LayerRef, OverlayLayer, Subplot};
 use crate::layout::ChartArea;
 use crate::line::LineStylePreset;
 use crate::material::Material;
+use crate::text::RichText;
 
 /// Every field of [`crate::config::Config`], borrowed.
 #[derive(Clone, Copy, Debug)]
@@ -1058,5 +1059,92 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+    }
+}
+
+/// Every field of [`crate::data_config::SeriesConfig`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct SeriesConfigFields<'a> {
+    pub series_id: &'a String,
+    pub source_id: &'a Option<String>,
+    pub label: &'a Option<RichText>,
+    pub x_column: &'a ColumnId,
+    pub y_column: &'a ColumnId,
+    pub z_column: &'a Option<ColumnId>,
+    pub render_type: &'a DataRenderType,
+}
+
+/// Borrow every field of `value`.
+pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFields<'_> {
+    let crate::data_config::SeriesConfig {
+        series_id,
+        source_id,
+        label,
+        x_column,
+        y_column,
+        z_column,
+        render_type,
+    } = value;
+    SeriesConfigFields {
+        series_id,
+        source_id,
+        label,
+        x_column,
+        y_column,
+        z_column,
+        render_type,
+    }
+}
+
+/// Every field of [`crate::data_config::XySeries`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct XySeriesFields<'a> {
+    pub scatter: &'a Option<DataScatterStyleConfig>,
+    pub line: &'a Option<DataLineStyleConfig>,
+    pub errors: &'a Option<ErrorBars>,
+    pub stem: &'a Option<Stem>,
+}
+
+/// Borrow every field of `value`.
+pub fn xy_series(value: &crate::data_config::XySeries) -> XySeriesFields<'_> {
+    let crate::data_config::XySeries {
+        scatter,
+        line,
+        errors,
+        stem,
+    } = value;
+    XySeriesFields {
+        scatter,
+        line,
+        errors,
+        stem,
+    }
+}
+
+/// Every field of [`crate::data_config::Stem`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct StemFields<'a> {
+    pub baseline: &'a f64,
+    pub direction: &'a CategoryBarDirection,
+    pub color: &'a Color,
+    pub width: &'a f32,
+    pub line_style: &'a LineStylePreset,
+}
+
+/// Borrow every field of `value`.
+pub fn stem(value: &crate::data_config::Stem) -> StemFields<'_> {
+    let crate::data_config::Stem {
+        baseline,
+        direction,
+        color,
+        width,
+        line_style,
+    } = value;
+    StemFields {
+        baseline,
+        direction,
+        color,
+        width,
+        line_style,
     }
 }

@@ -37,39 +37,34 @@ fn canvas() -> HtmlCanvasElement {
 
 fn s_channel() -> SeriesConfig {
     let vertex = |id: &str, role| FeynmanVertex::new(id, role);
-    let mut diagram = FeynmanSeries {
-        vertices: vec![
+    let mut diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("e-", VertexRole::Incoming),
             vertex("e+", VertexRole::Incoming),
             vertex("v1", VertexRole::Internal),
             vertex("v2", VertexRole::Internal),
             vertex("mu-", VertexRole::Outgoing),
             vertex("mu+", VertexRole::Outgoing),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             Propagator::new("p1", "e-", "v1", ParticleLine::Fermion),
             Propagator::new("p2", "v1", "e+", ParticleLine::Fermion),
             Propagator::new("g", "v1", "v2", ParticleLine::Photon),
             Propagator::new("p3", "v2", "mu-", ParticleLine::Fermion),
             Propagator::new("p4", "mu+", "v2", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     diagram.vertices[0].label = Some(renderer::text::RichText::plain(
         "e",
         renderer::Color::BLACK,
         14.0,
         "",
     ));
-    SeriesConfig {
-        series_id: "d".into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::Feynman(diagram),
-    }
+    SeriesConfig::new(
+        "d",
+        String::new(),
+        String::new(),
+        DataRenderType::Feynman(diagram),
+    )
 }
 
 /// A document the size of the canvas, so display pixels are document

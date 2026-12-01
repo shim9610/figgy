@@ -77,20 +77,12 @@ fn line(
 }
 
 fn series(id: &str, x: &str, y: &str, line: DataLineStyleConfig) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(line),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
+    )
 }
 
 fn filled(id: &str, x: &str, y: &str, fill: LineFill, color: Color) -> SeriesConfig {
@@ -1434,11 +1426,12 @@ fn offset_lines_report_unshifted_values() {
     chart.set_x_range(0.0, 10.0);
     chart.set_y_range(0.0, 12.0);
     let plain = chart.config().clone();
-    chart.config_mut().line_offsets = Some(LineOffsets {
-        series: vec!["low".into(), "high".into()],
-        step_y: 5.0,
-        step_x: 0.5,
-    });
+    chart.config_mut().line_offsets = Some(
+        LineOffsets::new()
+            .with_series(vec!["low".into(), "high".into()])
+            .with_step_y(5.0)
+            .with_step_x(0.5),
+    );
     let declared = [
         series("low", "x", "y", line(None, None, LineInterpolation::Linear)),
         series(
@@ -1526,11 +1519,12 @@ fn forty_offset_members_draw_and_pick() {
     chart.set_x_range(0.0, 10.0);
     chart.set_y_range(0.0, 5.0 + STEP * MEMBERS as f64);
     let ids: Vec<String> = (0..MEMBERS).map(|k| format!("m{k}")).collect();
-    chart.config_mut().line_offsets = Some(LineOffsets {
-        series: ids.clone(),
-        step_y: STEP,
-        step_x: 0.0,
-    });
+    chart.config_mut().line_offsets = Some(
+        LineOffsets::new()
+            .with_series(ids.clone())
+            .with_step_y(STEP)
+            .with_step_x(0.0),
+    );
     let declared: Vec<SeriesConfig> = ids
         .iter()
         .map(|id| series(id, "x", "y", line(None, None, LineInterpolation::Linear)))

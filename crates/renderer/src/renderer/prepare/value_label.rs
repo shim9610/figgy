@@ -1002,25 +1002,21 @@ mod tests {
     }
 
     fn bars(placement: CategoryBarLabels, color: Color) -> SeriesConfig {
-        SeriesConfig {
-            series_id: "s".into(),
-            source_id: None,
-            label: None,
-            x_column: "pos".into(),
-            y_column: "v".into(),
-            z_column: None,
-            render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-                color,
-                style: CategoryBarStyle::default(),
-                labels: CategoryBarSeriesLabels {
-                    placement,
-                    text: vec!["1.5".into(), "2".into()],
-                    ..CategoryBarSeriesLabels::default()
-                },
-                label_format: Default::default(),
-                overrides: None,
-            }),
-        }
+        SeriesConfig::new(
+            "s",
+            "pos",
+            "v",
+            DataRenderType::CategoryBars(
+                CategoryBarSeries::new(color)
+                    .with_style(CategoryBarStyle::default())
+                    .with_labels(
+                        CategoryBarSeriesLabels::new()
+                            .with_placement(placement)
+                            .with_text(vec!["1.5".into(), "2".into()]),
+                    )
+                    .with_label_format(Default::default()),
+            ),
+        )
     }
 
     fn text_mut(series: &mut SeriesConfig) -> &mut Vec<String> {

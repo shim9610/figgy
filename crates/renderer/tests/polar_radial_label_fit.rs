@@ -80,16 +80,14 @@ const BANDS: [Color; 4] = [
 
 fn bars(band: usize) -> SeriesConfig {
     let id = format!("band{band}");
-    SeriesConfig {
-        render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-            color: BANDS[band],
-            style: flat_style(),
-            labels: Default::default(),
-            label_format: Default::default(),
-            overrides: None,
-        }),
-        ..SeriesConfig::category_bars(id.as_str(), "directions", id.as_str())
-    }
+    SeriesConfig::category_bars(id.as_str(), "directions", id.as_str()).with_render_type(
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(BANDS[band])
+                .with_style(flat_style())
+                .with_labels(Default::default())
+                .with_label_format(Default::default()),
+        ),
+    )
 }
 
 /// A headless renderer holding the wind rose's columns, and its series.
@@ -129,12 +127,13 @@ fn wind_rose_config(categories: usize) -> Config {
         zero_angle_degrees: 90.0,
         ..PolarOptions::default()
     }));
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Vertical,
-        mode: CategoryBarMode::Stacked,
-        group_width: 0.75,
-        bar_gap: 0.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Stacked)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(0.75)
+            .with_bar_gap(0.0),
+    ));
     config
 }
 

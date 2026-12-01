@@ -1988,7 +1988,7 @@ fn scatter_controls(
     // rejects it otherwise); the size map carries its own domain.
     let current = s.point_color_map.as_ref().map(|m| m.column.as_str());
     if let Some(pick) = column_choice(ui, "colour map column", current, columns) {
-        s.point_color_map = pick.map(|column| PointColorMap { column });
+        s.point_color_map = pick.map(PointColorMap::new);
     }
     let current = s.point_size_map.as_ref().map(|m| m.column.as_str());
     if let Some(pick) = column_choice(ui, "size map column", current, columns) {
@@ -1997,14 +1997,7 @@ fn scatter_controls(
                 map.column = column;
                 map
             }
-            None => PointSizeMap {
-                column,
-                domain_min: 0.0,
-                domain_max: 1.0,
-                min_px: 2.0,
-                max_px: 16.0,
-                scale: SizeScale::Area,
-            },
+            None => PointSizeMap::new(column, 0.0, 1.0, 2.0, 16.0).with_scale(SizeScale::Area),
         });
     }
     if let Some(map) = s.point_size_map.as_mut() {
@@ -2058,6 +2051,7 @@ fn vector_point_columns(t: &DataRenderType) -> Option<(&String, &String, Option<
     let DataRenderType::Vector(VectorSeries {
         components: VectorComponents::Points { u, v, .. },
         style,
+        ..
     }) = t
     else {
         return None;
@@ -2167,12 +2161,13 @@ fn stem_controls(ui: &mut egui::Ui, stem: &mut Option<renderer::data_config::Ste
     use renderer::data_config::{CategoryBarDirection, Stem};
     let mut on = stem.is_some();
     if ui.checkbox(&mut on, "stems").changed() {
-        *stem = on.then(|| Stem {
-            baseline: 0.0,
-            direction: CategoryBarDirection::Vertical,
-            color: renderer::Color::from_rgb8(90, 90, 90),
-            width: 1.5,
-            line_style: renderer::line::LineStylePreset::Solid,
+        *stem = on.then(|| {
+            Stem::new()
+                .with_baseline(0.0)
+                .with_direction(CategoryBarDirection::Vertical)
+                .with_color(renderer::Color::from_rgb8(90, 90, 90))
+                .with_width(1.5)
+                .with_line_style(renderer::line::LineStylePreset::Solid)
         });
     }
     let Some(stem) = stem else {
@@ -2269,7 +2264,7 @@ fn series_controls(
                 line_controls(ui, line);
             }
         }
-        DataRenderType::Histogram(HistogramSeries { bar }) => {
+        DataRenderType::Histogram(HistogramSeries { bar, .. }) => {
             color(ui, "fill", &mut bar.fill_color);
             color(ui, "border", &mut bar.border_color);
             slider(ui, "border width", &mut bar.border_width, 0.0..=4.0);
@@ -2426,7 +2421,9 @@ fn series_controls(
                 ui.add(egui::DragValue::new(&mut range[1]).speed(0.5));
             });
         }
-        DataRenderType::Vector(VectorSeries { components, style }) => {
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) => {
             vector_controls(ui, components, style, columns);
         }
         // The paths are the host's; the look is the line's and the heads'.
@@ -3245,6 +3242,7 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
             fill: Some(_),
             contour: Some(contour),
             surface: _,
+            ..
         }) = &mut scene.series[0].render_type
         {
             contour.levels.retain(|l| *l != 0.0);
@@ -3383,16 +3381,9 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
             std::fs::write(dir.join(format!("{name}.png")), png).map_err(|e| e.to_string())?;
         }
         let mut scatter = scene.series.clone();
-        scatter[0].render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(scenes::scatter_style(
-                renderer::Color::BLACK,
-                ScatterShape::Circle,
-                3.0,
-            )),
-            line: None,
-            errors: None,
-            stem: None,
-        });
+        scatter[0].render_type = DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            scenes::scatter_style(renderer::Color::BLACK, ScatterShape::Circle, 3.0),
+        ));
         if r.chart_mut(id)
             .and_then(|mut chart| chart.set_series(scatter))
             .is_ok()

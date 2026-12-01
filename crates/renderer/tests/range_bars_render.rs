@@ -67,25 +67,17 @@ fn renderer() -> Renderer {
 }
 
 fn ranges(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: "end".into(),
-        z_column: None,
-        render_type: DataRenderType::RangeBars(RangeBarSeries {
-            color,
-            style: flat_style(),
-            start: "start".into(),
-            whiskers: None,
-            color_by: RangeColor::Single,
-            progress: None,
-            connector: None,
-            slot_width: None,
-            labels: CategoryBarSeriesLabels::default(),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        "end",
+        DataRenderType::RangeBars(
+            RangeBarSeries::new(color, "start")
+                .with_style(flat_style())
+                .with_color_by(RangeColor::Single)
+                .with_labels(CategoryBarSeriesLabels::default()),
+        ),
+    )
 }
 
 /// The range bar fields of `series`.
@@ -149,12 +141,13 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -239,24 +232,13 @@ fn bars_float_from_start_to_end_in_both_directions_and_scales() {
 /// direction colours with a flagged total, a connector and progress.
 fn decorated(mut series: SeriesConfig) -> SeriesConfig {
     let (whiskers, color_by, progress, connector, _) = fields(&mut series);
-    *whiskers = Some(RangeWhiskers {
-        low: "low".into(),
-        high: "high".into(),
-        width: 2.0,
-        color: Some(YELLOW),
-    });
+    *whiskers = Some(RangeWhiskers::new("low", "high", 2.0).with_color(Some(YELLOW)));
     *color_by = RangeColor::Direction {
         up: GREEN,
         down: BLUE,
-        total: Some(RangeTotal {
-            column: "total".into(),
-            color: CYAN,
-        }),
+        total: Some(RangeTotal::new("total", CYAN)),
     };
-    *connector = Some(RangeConnector {
-        color: ORANGE,
-        width: 2.0,
-    });
+    *connector = Some(RangeConnector::new().with_color(ORANGE).with_width(2.0));
     *progress = None;
     series
 }
@@ -330,10 +312,7 @@ fn direction_total_and_state_colour_each_bar() {
     let mut states = ranges("one", RED);
     *fields(&mut states).1 = RangeColor::State {
         column: "state".into(),
-        styles: vec![
-            RangeStateStyle { color: GREEN },
-            RangeStateStyle { color: BLUE },
-        ],
+        styles: vec![RangeStateStyle::new(GREEN), RangeStateStyle::new(BLUE)],
     };
     let img = r
         .export_rgba(
@@ -564,10 +543,7 @@ fn progress_fades_the_unfinished_part() {
     let direction = CategoryBarDirection::Horizontal;
     let chart = chart(direction);
     let mut series = ranges("one", RED);
-    *fields(&mut series).2 = Some(RangeProgress {
-        column: "progress".into(),
-        remaining_opacity: 0.3,
-    });
+    *fields(&mut series).2 = Some(RangeProgress::new("progress", 0.3));
     for scale in [1.0f32, 2.0] {
         let img = r
             .export_rgba(
@@ -1499,10 +1475,7 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
     // Across a progress split: white over the finished navy part, dark over
     // its light unfinished part.
     let mut split = series.clone();
-    *fields(&mut split[0]).2 = Some(RangeProgress {
-        column: "progress".into(),
-        remaining_opacity: 0.2,
-    });
+    *fields(&mut split[0]).2 = Some(RangeProgress::new("progress", 0.2));
     fields(&mut split[0]).4.text[0] = "Alpha beta gamma".into();
     let img = r
         .export_rgba(

@@ -163,7 +163,7 @@ pub struct SeriesDrawInfo {
 /// disagree, following `has_line` / `has_scatter`.
 pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::DataBarStyleConfig> {
     match rt {
-        DataRenderType::Histogram(HistogramSeries { bar }) => Some(bar),
+        DataRenderType::Histogram(HistogramSeries { bar, .. }) => Some(bar),
         DataRenderType::Xy(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
@@ -276,7 +276,9 @@ pub(super) fn extract_vector(
     &crate::data_config::VectorStyle,
 )> {
     match rt {
-        DataRenderType::Vector(VectorSeries { components, style }) => Some((components, style)),
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) => Some((components, style)),
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
@@ -507,7 +509,7 @@ pub(super) fn series_draw_info_from_pool(
         }
         // `n` bars need `n + 1` edges. Orientation decides which column is
         // which — never the lengths.
-        DataRenderType::Histogram(HistogramSeries { bar }) => {
+        DataRenderType::Histogram(HistogramSeries { bar, .. }) => {
             let (edges, values) = match bar.orientation {
                 crate::data_config::BarOrientation::Vertical => (x, y),
                 crate::data_config::BarOrientation::Horizontal => (y, x),
@@ -598,7 +600,9 @@ pub(super) fn series_draw_info_from_pool(
         // 3D panel z and w, and the colour column. Grid vectors: one arrow
         // per cell of the smallest common extent of the u, v and colour
         // grids.
-        DataRenderType::Vector(VectorSeries { components, style }) => {
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) => {
             let color_column = match style.color_map.as_ref() {
                 Some(crate::data_config::VectorColorMap::Column(column)) => Some(len(column)),
                 _ => None,

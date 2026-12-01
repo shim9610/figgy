@@ -214,11 +214,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .filled()
         .shading(Shading::Interpolated)
-        .contour_labels(ContourLabelConfig {
-            significant_digits: 1,
-            spacing_px: 180.0,
-            ..Default::default()
-        })];
+        .contour_labels(
+            ContourLabelConfig::new()
+                .with_significant_digits(1)
+                .with_spacing_px(180.0),
+        )];
         {
             let config = chart.config_mut();
             config.set_polar(Some(PolarOptions {
@@ -336,11 +336,11 @@ fn wave_spectrum(r: &mut Renderer, out: &Path) -> gallery::Result {
         vec![-20.0, -10.0, -3.0],
     )
     .filled()
-    .contour_labels(ContourLabelConfig {
-        significant_digits: 2,
-        spacing_px: 260.0,
-        ..Default::default()
-    })];
+    .contour_labels(
+        ContourLabelConfig::new()
+            .with_significant_digits(2)
+            .with_spacing_px(260.0),
+    )];
     chart.set_x_range(0.0, 8.0);
     chart.set_y_range(0.04, 0.25);
     {
@@ -456,11 +456,11 @@ fn wind_rose(r: &mut Renderer, out: &Path) -> gallery::Result {
             hide_first_radius_label: true,
             ..PolarOptions::default()
         }));
-        config.set_bar_groups(Some(BarGroups {
-            mode: CategoryBarMode::Stacked,
-            group_width: 0.86,
-            ..BarGroups::default()
-        }));
+        config.set_bar_groups(Some(
+            BarGroups::new()
+                .with_mode(CategoryBarMode::Stacked)
+                .with_group_width(0.86),
+        ));
         config.left_y.major_spacing = 0.03;
         config.left_y.label_style.format = LabelFormat::Percent;
         config.left_y.label_style.significant_digits = 2;

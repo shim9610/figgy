@@ -7,6 +7,7 @@ use super::*;
 /// candle's wick).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeWhiskers {
     /// The column of the low values.
     pub low: ColumnId,
@@ -20,6 +21,43 @@ pub struct RangeWhiskers {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub color: Option<Color>,
+}
+
+impl RangeWhiskers {
+    /// Whiskers from the `low` to the `high` column, `width` wide, in the
+    /// bar's colour.
+    pub fn new(low: impl Into<ColumnId>, high: impl Into<ColumnId>, width: f32) -> Self {
+        Self {
+            low: low.into(),
+            high: high.into(),
+            width,
+            color: None,
+        }
+    }
+
+    /// Sets [`Self::low`], for chained construction.
+    pub fn with_low(mut self, low: ColumnId) -> Self {
+        self.low = low;
+        self
+    }
+
+    /// Sets [`Self::high`], for chained construction.
+    pub fn with_high(mut self, high: ColumnId) -> Self {
+        self.high = high;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
 }
 
 /// How the bars of a [`DataRenderType::RangeBars`] series are filled.
@@ -71,17 +109,54 @@ impl RangeColor {
 /// total or subtotal bar (any other value is a step), and its colour.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeTotal {
     pub column: ColumnId,
     pub color: Color,
 }
 
+impl RangeTotal {
+    /// A total from `column`, drawn in `color`.
+    pub fn new(column: impl Into<ColumnId>, color: Color) -> Self {
+        Self {
+            column: column.into(),
+            color,
+        }
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: ColumnId) -> Self {
+        self.column = column;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+}
+
 /// The look of one state of [`RangeColor::State`].
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeStateStyle {
     /// The fill colour, opaque.
     pub color: Color,
+}
+
+impl RangeStateStyle {
+    /// A state drawn in `color`.
+    pub fn new(color: Color) -> Self {
+        Self { color }
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
 }
 
 /// The progress of a [`DataRenderType::RangeBars`] series: each bar is drawn
@@ -90,10 +165,33 @@ pub struct RangeStateStyle {
 /// NaN progress draws the bar whole.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeProgress {
     pub column: ColumnId,
     /// The opacity of the unfinished part, `0..=1`.
     pub remaining_opacity: f32,
+}
+
+impl RangeProgress {
+    /// Progress from `column`, the remaining part at `remaining_opacity`.
+    pub fn new(column: impl Into<ColumnId>, remaining_opacity: f32) -> Self {
+        Self {
+            column: column.into(),
+            remaining_opacity,
+        }
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: ColumnId) -> Self {
+        self.column = column;
+        self
+    }
+
+    /// Sets [`Self::remaining_opacity`], for chained construction.
+    pub fn with_remaining_opacity(mut self, remaining_opacity: f32) -> Self {
+        self.remaining_opacity = remaining_opacity;
+        self
+    }
 }
 
 /// The connector of a [`DataRenderType::RangeBars`] series: a line at each
@@ -102,6 +200,7 @@ pub struct RangeProgress {
 /// have none.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeConnector {
     /// The line colour; channels in `0..=1`.
     pub color: Color,
@@ -109,11 +208,33 @@ pub struct RangeConnector {
     pub width: f32,
 }
 
+impl RangeConnector {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `RangeConnector::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::range_connector()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+}
+
 /// One dependency link of a [`RangeLinkSeries`] (#357): from the bar of
 /// row `from` to the bar of row `to` of the series' bars, finish to start.
 /// A row at or past the bars' row count draws and picks nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeLink {
     /// The predecessor's row.
     pub from: u32,
@@ -132,6 +253,26 @@ pub struct RangeLink {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub exit_fraction: Option<f32>,
+}
+
+impl RangeLink {
+    /// Sets [`Self::from`], for chained construction.
+    pub fn with_from(mut self, from: u32) -> Self {
+        self.from = from;
+        self
+    }
+
+    /// Sets [`Self::to`], for chained construction.
+    pub fn with_to(mut self, to: u32) -> Self {
+        self.to = to;
+        self
+    }
+
+    /// Sets [`Self::exit_fraction`], for chained construction.
+    pub fn with_exit_fraction(mut self, exit_fraction: Option<f32>) -> Self {
+        self.exit_fraction = exit_fraction;
+        self
+    }
 }
 
 impl RangeLink {
@@ -158,6 +299,7 @@ pub(crate) const RANGE_LINK_EXIT_SNAP: f32 = 3.0;
 /// (`links`), and it reads no column (`x_column` and `y_column` empty).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeLinkSeries {
     /// The `series_id` of the range bar series whose rows the links join,
     /// in the same layer.
@@ -178,6 +320,57 @@ pub struct RangeLinkSeries {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub links: Vec<RangeLink>,
+}
+
+impl RangeLinkSeries {
+    /// Links between the bars of the series `bars`, drawn in `color`, `width`
+    /// wide with heads of `head` and an `inset`, holding no link yet.
+    pub fn new(bars: impl Into<String>, color: Color, width: f32, head: f32, inset: f32) -> Self {
+        Self {
+            bars: bars.into(),
+            color,
+            width,
+            head,
+            inset,
+            links: Vec::new(),
+        }
+    }
+
+    /// Sets [`Self::bars`], for chained construction.
+    pub fn with_bars(mut self, bars: String) -> Self {
+        self.bars = bars;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::head`], for chained construction.
+    pub fn with_head(mut self, head: f32) -> Self {
+        self.head = head;
+        self
+    }
+
+    /// Sets [`Self::inset`], for chained construction.
+    pub fn with_inset(mut self, inset: f32) -> Self {
+        self.inset = inset;
+        self
+    }
+
+    /// Sets [`Self::links`], for chained construction.
+    pub fn with_links(mut self, links: Vec<RangeLink>) -> Self {
+        self.links = links;
+        self
+    }
 }
 
 impl RangeLinkSeries {
@@ -320,6 +513,7 @@ where
 /// The fields of a [`DataRenderType::RangeBars`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RangeBarSeries {
     /// The fill colour of the series' bars under [`RangeColor::Single`],
     /// opaque; the legend swatch and the whisker colour by default.
@@ -375,6 +569,78 @@ pub struct RangeBarSeries {
         serde(default = "crate::defaults::category_bar_series_labels")
     )]
     pub labels: CategoryBarSeriesLabels,
+}
+
+impl RangeBarSeries {
+    /// Range bars in `color` from the `start` column, with the default style,
+    /// colouring and labels and no whiskers, progress, connector or slot width.
+    pub fn new(color: Color, start: impl Into<ColumnId>) -> Self {
+        Self {
+            color,
+            start: start.into(),
+            style: crate::defaults::category_bar_style(),
+            whiskers: None,
+            color_by: crate::defaults::range_color(),
+            progress: None,
+            connector: None,
+            slot_width: None,
+            labels: crate::defaults::category_bar_series_labels(),
+        }
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: CategoryBarStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::start`], for chained construction.
+    pub fn with_start(mut self, start: ColumnId) -> Self {
+        self.start = start;
+        self
+    }
+
+    /// Sets [`Self::whiskers`], for chained construction.
+    pub fn with_whiskers(mut self, whiskers: Option<RangeWhiskers>) -> Self {
+        self.whiskers = whiskers;
+        self
+    }
+
+    /// Sets [`Self::color_by`], for chained construction.
+    pub fn with_color_by(mut self, color_by: RangeColor) -> Self {
+        self.color_by = color_by;
+        self
+    }
+
+    /// Sets [`Self::progress`], for chained construction.
+    pub fn with_progress(mut self, progress: Option<RangeProgress>) -> Self {
+        self.progress = progress;
+        self
+    }
+
+    /// Sets [`Self::connector`], for chained construction.
+    pub fn with_connector(mut self, connector: Option<RangeConnector>) -> Self {
+        self.connector = connector;
+        self
+    }
+
+    /// Sets [`Self::slot_width`], for chained construction.
+    pub fn with_slot_width(mut self, slot_width: Option<f64>) -> Self {
+        self.slot_width = slot_width;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: CategoryBarSeriesLabels) -> Self {
+        self.labels = labels;
+        self
+    }
 }
 
 impl DataRenderType {

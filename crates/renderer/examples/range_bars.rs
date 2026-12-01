@@ -116,10 +116,7 @@ fn waterfall(r: &mut Renderer, out: &Path) -> Result {
             .map(|&(id, label, _, _)| Category::new(id, label))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        group_width: 0.66,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.66)));
     // Bars by direction, totals flagged by a column, joined step to step;
     // the theme colours them and draws the connectors.
     let mut bars = SeriesConfig::range_bars("bridge", "wf-pos", "wf-start", "wf-end");
@@ -133,15 +130,13 @@ fn waterfall(r: &mut Renderer, out: &Path) -> Result {
         *color_by = RangeColor::Direction {
             up: Color::BLACK,
             down: Color::BLACK,
-            total: Some(RangeTotal {
-                column: "wf-total".into(),
-                color: Color::BLACK,
-            }),
+            total: Some(RangeTotal::new("wf-total", Color::BLACK)),
         };
-        *connector = Some(RangeConnector {
-            color: Color::BLACK,
-            width: 1.,
-        });
+        *connector = Some(
+            RangeConnector::new()
+                .with_color(Color::BLACK)
+                .with_width(1.),
+        );
         labels.placement = CategoryBarLabels::Outside;
         labels.text = text;
     }
@@ -214,12 +209,7 @@ fn candlestick(r: &mut Renderer, out: &Path) -> Result {
         ..
     }) = &mut candles.render_type
     {
-        *whiskers = Some(RangeWhiskers {
-            low: "cd-low".into(),
-            high: "cd-high".into(),
-            width: 1.,
-            color: None,
-        });
+        *whiskers = Some(RangeWhiskers::new("cd-low", "cd-high", 1.));
         *color_by = RangeColor::Direction {
             up: Color::BLACK,
             down: Color::BLACK,
@@ -230,10 +220,7 @@ fn candlestick(r: &mut Renderer, out: &Path) -> Result {
     }
     let trend = SeriesConfig::line("sma", "cd-t", "cd-sma").label("20-day moving average");
     let config = chart.config_mut();
-    config.set_bar_groups(Some(BarGroups {
-        group_width: 0.7,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
     config.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
         label: TimestampLabelMode::Pattern("%m/%d".into()),
         ..TimestampLabelFormat::default()
@@ -308,15 +295,10 @@ fn gantt(r: &mut Renderer, out: &Path) -> Result {
             column: "gt-state".into(),
             styles: states
                 .iter()
-                .map(|_| RangeStateStyle {
-                    color: Color::BLACK,
-                })
+                .map(|_| RangeStateStyle::new(Color::BLACK))
                 .collect(),
         };
-        *progress = Some(RangeProgress {
-            column: "gt-progress".into(),
-            remaining_opacity: 1.,
-        });
+        *progress = Some(RangeProgress::new("gt-progress", 1.));
         labels.placement = CategoryBarLabels::Inside;
         labels.text = tasks.iter().map(|t| t.5.to_string()).collect();
     }
@@ -327,11 +309,11 @@ fn gantt(r: &mut Renderer, out: &Path) -> Result {
             .map(|&(id, label)| Category::new(id, label))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Horizontal,
-        group_width: 0.62,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.62),
+    ));
     config.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
         label: TimestampLabelMode::Pattern("%m/%d".into()),
         ..TimestampLabelFormat::default()

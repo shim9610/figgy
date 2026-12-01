@@ -347,21 +347,14 @@ impl Default for crate::energy_levels::LevelView {
     }
 }
 
-/// The Grotrian look a host-built series starts with (#357); a document
-/// that omits the value reads `crate::defaults::transition_arrow_style`.
-/// Wavelengths in nanometres, a violet-grey for the ultraviolet and a warm
-/// grey for the infrared (#357): muted, so a line outside the visible band
-/// does not read as the deep violet or red at its edges.
 impl Default for crate::energy_levels::SpectralColors {
     fn default() -> Self {
-        Self {
-            unit: crate::energy_levels::WavelengthUnit::Nm,
-            ultraviolet: crate::Color::from_rgb8(118, 104, 164),
-            infrared: crate::Color::from_rgb8(140, 96, 84),
-        }
+        crate::defaults::spectral_colors()
     }
 }
 
+/// The Grotrian look a host-built series starts with (#357); a document
+/// that omits the value reads `crate::defaults::transition_arrow_style`.
 impl Default for crate::energy_levels::TransitionArrowStyle {
     fn default() -> Self {
         crate::defaults::grotrian_transition_arrow_style()
@@ -745,13 +738,7 @@ const INK: crate::color::Color = crate::color::Color::BLACK;
 
 impl Default for crate::data_config::Stem {
     fn default() -> Self {
-        Self {
-            baseline: 0.0,
-            direction: crate::data_config::CategoryBarDirection::Vertical,
-            color: INK,
-            width: 1.0,
-            line_style: crate::line::LineStylePreset::Solid,
-        }
+        crate::defaults::stem()
     }
 }
 
@@ -781,36 +768,19 @@ impl Default for crate::data_config::VectorStyle {
 
 impl Default for crate::data_config::FieldFillConfig {
     fn default() -> Self {
-        Self {
-            mode: crate::data_config::FillMode::Continuous,
-            shading: crate::data_config::Shading::Flat,
-            opacity: 1.0,
-        }
+        crate::defaults::field_fill_config()
     }
 }
 
 impl Default for crate::data_config::ContourLabelConfig {
     fn default() -> Self {
-        Self {
-            visible: true,
-            font_size: 12.0,
-            color: crate::defaults::contour_label_color(),
-            format: crate::format::LabelFormat::Decimal,
-            significant_digits: 2,
-            spacing_px: 120.0,
-            anchors: Vec::new(),
-            bg_color: crate::defaults::contour_label_background(),
-            bg_padding_px: 2.0,
-        }
+        crate::defaults::contour_label_config()
     }
 }
 
 impl Default for crate::data_config::RangeConnector {
     fn default() -> Self {
-        Self {
-            color: INK,
-            width: 1.0,
-        }
+        crate::defaults::range_connector()
     }
 }
 

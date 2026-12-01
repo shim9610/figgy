@@ -304,7 +304,6 @@ pub(crate) fn histogram_bar_width_ratio() -> f32 {
 
 /// [`ContourLabelConfig::color`] where a document omits it, and the host
 /// default label colour (`crate::helpers`).
-#[cfg(any(feature = "serde", feature = "helpers"))]
 pub(crate) fn contour_label_color() -> Color {
     Color::BLACK
 }
@@ -313,25 +312,21 @@ pub(crate) fn contour_label_color() -> Color {
 /// (`crate::helpers`, #357): a translucent white plate, so the black text
 /// reads on the dark end of a map as well as the light. A document that
 /// omits it still reads `None`.
-#[cfg(feature = "helpers")]
 pub(crate) fn contour_label_background() -> Option<Color> {
     Some(Color::new(1.0, 1.0, 1.0, 0.75))
 }
 
 /// An image series' value range where a document omits it.
-#[cfg(feature = "serde")]
 pub(crate) fn image_range() -> [f64; 2] {
     [0.0, 1.0]
 }
 
 /// An image series' shading where a document omits it.
-#[cfg(feature = "serde")]
 pub(crate) fn image_shading() -> Shading {
     Shading::Flat
 }
 
 /// An image series' opacity where a document omits it.
-#[cfg(feature = "serde")]
 pub(crate) fn image_opacity() -> f32 {
     1.0
 }
@@ -403,5 +398,53 @@ pub(crate) fn vector_style() -> VectorStyle {
         // A fit sizes the arrows to their spacing (#357): `|v|` pixels
         // draws a unit field as specks.
         auto_scale: true,
+    }
+}
+
+/// The default of [`Stem`]: what [`Stem::new`] and, with `helpers`,
+/// `Default` give. Stems of 1 px in black from the baseline 0, vertical
+/// and solid.
+pub(crate) fn stem() -> Stem {
+    Stem {
+        baseline: 0.0,
+        direction: CategoryBarDirection::Vertical,
+        color: HOST_INK,
+        width: 1.0,
+        line_style: LineStylePreset::Solid,
+    }
+}
+
+/// The default of [`FieldFillConfig`]: what [`FieldFillConfig::new`] and,
+/// with `helpers`, `Default` give. A continuous, flat, opaque fill.
+pub(crate) fn field_fill_config() -> FieldFillConfig {
+    FieldFillConfig {
+        mode: FillMode::Continuous,
+        shading: Shading::Flat,
+        opacity: 1.0,
+    }
+}
+
+/// The default of [`ContourLabelConfig`]: what [`ContourLabelConfig::new`]
+/// and, with `helpers`, `Default` give.
+pub(crate) fn contour_label_config() -> ContourLabelConfig {
+    ContourLabelConfig {
+        visible: true,
+        font_size: 12.0,
+        color: contour_label_color(),
+        format: crate::format::LabelFormat::Decimal,
+        significant_digits: 2,
+        spacing_px: 120.0,
+        anchors: Vec::new(),
+        bg_color: contour_label_background(),
+        bg_padding_px: 2.0,
+    }
+}
+
+/// The default of [`RangeConnector`]: what [`RangeConnector::new`] and,
+/// with `helpers`, `Default` give. A black line 1 px wide.
+pub(crate) fn range_connector() -> RangeConnector {
+    RangeConnector {
+        color: HOST_INK,
+        width: 1.0,
     }
 }

@@ -169,15 +169,7 @@ pub fn select(chart: &mut FiggyChart, series_id: &str, bin_index: usize) {
 }
 
 pub fn series(id: &str, x: &str, y: &str, render_type: DataRenderType) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type,
-    }
+    SeriesConfig::new(id, x, y, render_type)
 }
 
 pub fn column(data: Vec<f64>) -> Vec<f64> {

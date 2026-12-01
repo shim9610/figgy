@@ -190,18 +190,14 @@ let mut chart = Chart::new(config)
     .with_y_title("sin(x)");
 
 // Series = SeriesConfig (declaration) + ChartStyle (GPU style auto-built from that declaration).
-let mut cfg = SeriesConfig {
-    series_id: "sin".into(), label: None,
-    source_id: None,
-    x_column: "x".into(), y_column: "y".into(), z_column: None,
-    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
-        .with_line_style(LineStylePreset::Solid)
-        .with_line_color(Color::from_rgb8(20, 110, 230))
-        .with_line_width(2.0)
-        .with_fill(None)
-        .with_fill_color(None)
-        .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
-};
+let line = DataLineStyleConfig::new()
+    .with_line_style(LineStylePreset::Solid)
+    .with_line_color(Color::from_rgb8(20, 110, 230))
+    .with_line_width(2.0);
+let mut cfg = SeriesConfig::new(
+    "sin", "x", "y",
+    DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
+);
 // A chart starts at a 0..1 placeholder range: fit every axis the series use
 // to the registered columns (5% padding). For one axis or another padding,
 // use `chart.auto_fit_x(&renderer, "x", 0.02)` and its family.
@@ -640,13 +636,13 @@ whole family series as `&mut` (`renderer::data_config::RangeBarSeries`,
 ```rust
 use renderer::SeriesConfig;
 use renderer::color::Color;
-use renderer::data_config::{BoxPoints, BoxPointsStyle, CategoryBarLabels, RangeProgress};
+use renderer::data_config::{BoxPoints, CategoryBarLabels, RangeProgress};
 
 let tasks = SeriesConfig::range_bars("tasks", "day", "begin", "end")
     .color(Color::from_rgb8(70, 110, 170))
     .bar_labels(CategoryBarLabels::Outside, owners)     // one string per bar
     .style_range_bars(|parts| {
-        parts.progress = Some(RangeProgress { column: "done".into(), remaining_opacity: 0.35 });
+        parts.progress = Some(RangeProgress::new("done", 0.35));
         parts.slot_width = Some(1.0);                   // a numeric (day) position axis
     });
 let commute = SeriesConfig::box_plot("commute", "pos", "record")
@@ -654,11 +650,7 @@ let commute = SeriesConfig::box_plot("commute", "pos", "record")
     .outliers("commute.outliers")
     .style_box_plot(|parts| {
         parts.style.notched = true;
-        parts.points = Some(BoxPoints {                 // a raincloud
-            positions: "commute.cat".into(),
-            values: "commute.value".into(),
-            style: BoxPointsStyle::default(),
-        });
+        parts.points = Some(BoxPoints::new("commute.cat", "commute.value")); // a raincloud
     });
 ```
 
@@ -902,7 +894,7 @@ daq.set_monotonic("daq", &source, MonotonicRange::Autoscale)?;
 // Then only the new samples (an append continues the full call's grid);
 // `sliding` keeps the window's length and moves the x range by their span.
 let fresh = [new0.as_slice(), new1.as_slice()];
-daq.append_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &fresh), MonotonicAppend { sliding: true })?;
+daq.append_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &fresh), MonotonicAppend::sliding())?;
 // A zoom is a full call at the new range.
 daq.set_monotonic("daq", &source, MonotonicRange::X { min: 0.0, max: 2.0 })?;
 // A resize (the chart area, or the plot a plot-area resize proposes) and a
@@ -1573,18 +1565,14 @@ let mut chart = Chart::new(config)
     .with_y_title("sin(x)");
 
 // 시리즈 = SeriesConfig (선언) + ChartStyle (그 선언에서 자동 빌드된 GPU 스타일).
-let mut cfg = SeriesConfig {
-    series_id: "sin".into(), label: None,
-    source_id: None,
-    x_column: "x".into(), y_column: "y".into(), z_column: None,
-    render_type: DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, line: Some(DataLineStyleConfig::new()
-        .with_line_style(LineStylePreset::Solid)
-        .with_line_color(Color::from_rgb8(20, 110, 230))
-        .with_line_width(2.0)
-        .with_fill(None)
-        .with_fill_color(None)
-        .with_interpolation(renderer::data_config::LineInterpolation::Linear)), errors: None, stem: None }),
-};
+let line = DataLineStyleConfig::new()
+    .with_line_style(LineStylePreset::Solid)
+    .with_line_color(Color::from_rgb8(20, 110, 230))
+    .with_line_width(2.0);
+let mut cfg = SeriesConfig::new(
+    "sin", "x", "y",
+    DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
+);
 // 새 차트의 범위는 0..1 자리표시자다. 시리즈가 쓰는 모든 축을 등록된 컬럼에 맞춘다(여백 5%).
 // 축 하나만 맞추거나 여백을 바꾸려면 `chart.auto_fit_x(&renderer, "x", 0.02)` 계열을 쓴다.
 renderer.fit_ranges(&mut chart, std::slice::from_mut(&mut cfg)).unwrap();
@@ -1894,13 +1882,13 @@ let series = [
 ```rust
 use renderer::SeriesConfig;
 use renderer::color::Color;
-use renderer::data_config::{BoxPoints, BoxPointsStyle, CategoryBarLabels, RangeProgress};
+use renderer::data_config::{BoxPoints, CategoryBarLabels, RangeProgress};
 
 let tasks = SeriesConfig::range_bars("tasks", "day", "begin", "end")
     .color(Color::from_rgb8(70, 110, 170))
     .bar_labels(CategoryBarLabels::Outside, owners)     // 막대마다 문자열 하나
     .style_range_bars(|parts| {
-        parts.progress = Some(RangeProgress { column: "done".into(), remaining_opacity: 0.35 });
+        parts.progress = Some(RangeProgress::new("done", 0.35));
         parts.slot_width = Some(1.0);                   // 숫자(날짜) 위치 축
     });
 let commute = SeriesConfig::box_plot("commute", "pos", "record")
@@ -1908,11 +1896,7 @@ let commute = SeriesConfig::box_plot("commute", "pos", "record")
     .outliers("commute.outliers")
     .style_box_plot(|parts| {
         parts.style.notched = true;
-        parts.points = Some(BoxPoints {                 // 레인클라우드
-            positions: "commute.cat".into(),
-            values: "commute.value".into(),
-            style: BoxPointsStyle::default(),
-        });
+        parts.points = Some(BoxPoints::new("commute.cat", "commute.value")); // 레인클라우드
     });
 ```
 
@@ -2111,7 +2095,7 @@ daq.set_monotonic("daq", &source, MonotonicRange::Autoscale)?;
 // 그다음에는 새 샘플만 넘긴다(추가는 전체 호출의 격자를 이어 간다). `sliding`은 창 길이를
 // 유지하고 x 범위를 새 샘플만큼 옮긴다.
 let fresh = [new0.as_slice(), new1.as_slice()];
-daq.append_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &fresh), MonotonicAppend { sliding: true })?;
+daq.append_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &fresh), MonotonicAppend::sliding())?;
 // 확대는 새 범위로 하는 전체 호출이다.
 daq.set_monotonic("daq", &source, MonotonicRange::X { min: 0.0, max: 2.0 })?;
 // 크기 조정(차트 영역, 또는 데이터 영역 크기 조정이 제안한 플롯)과 배치 맞춤도 소스를 받는다.

@@ -1482,21 +1482,15 @@ async fn a_transaction_installs_a_colour_mapped_ternary_subplot_with_its_own_col
         ..renderer::Subplot::default()
     });
     let mut style = renderer::DataScatterStyleConfig::default();
-    style.point_color_map = Some(renderer::data_config::PointColorMap { column: "v".into() });
-    let ternary = SeriesConfig {
-        series_id: "p".into(),
-        source_id: None,
-        label: None,
-        x_column: "a".into(),
-        y_column: "b".into(),
-        z_column: None,
-        render_type: renderer::DataRenderType::Ternary(renderer::TernarySeries {
-            c_column: "c".into(),
-            scatter: Some(style),
-            line: None,
-            region: None,
-        }),
-    };
+    style.point_color_map = Some(renderer::data_config::PointColorMap::new("v"));
+    let ternary = SeriesConfig::new(
+        "p",
+        "a",
+        "b",
+        renderer::DataRenderType::Ternary(
+            renderer::TernarySeries::new("c").with_scatter(Some(style)),
+        ),
+    );
     let series_json = serde_json::to_string(&[root_line, ternary]).unwrap();
 
     // The converse first: a root colourbar alone is refused.

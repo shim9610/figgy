@@ -15,8 +15,8 @@ mod harness;
 mod test_gpu;
 use harness::{col, pixel_at_polar as pixel, renderer_bgra as renderer, save};
 use renderer::data_config::{
-    DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, GridLayout,
-    LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape, Shading,
+    DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, LineInterpolation,
+    MatrixOrientation, MatrixRef, ScatterShape, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
@@ -50,32 +50,28 @@ fn upload_grid(r: &mut Renderer, nx: usize, ny: usize, f: impl Fn(f64, f64) -> f
 }
 
 fn matrix(nx: usize) -> MatrixRef {
-    MatrixRef {
-        columns: (0..nx).map(|i| format!("z{i}")).collect(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Centers,
-    }
+    MatrixRef::new(
+        (0..nx).map(|i| format!("z{i}")).collect(),
+        MatrixOrientation::ColumnsAreX,
+    )
 }
 
 fn surface_series(nx: usize, shading: Shading, surface: Option<SurfaceStyle>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "ridge".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(nx),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface,
-        }),
-    }
+    SeriesConfig::new(
+        "ridge",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(nx))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(shading)
+                        .with_opacity(1.0),
+                ))
+                .with_surface(surface),
+        ),
+    )
 }
 
 /// A 3D chart over the unit box with z in `0..1` and a Viridis colourbar
@@ -270,18 +266,16 @@ fn the_picked_sample_patch_is_highlighted() {
 }
 
 fn contour_config(levels: Vec<f64>) -> renderer::data_config::ContourConfig {
-    renderer::data_config::ContourConfig {
+    renderer::data_config::ContourConfig::new(
         levels,
-        line: renderer::DataLineStyleConfig::new()
+        renderer::DataLineStyleConfig::new()
             .with_line_style(renderer::line::LineStylePreset::Solid)
             .with_line_color(Color::new(1.0, 0.0, 0.0, 1.0))
             .with_line_width(2.5)
             .with_fill(None)
             .with_fill_color(None)
             .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-        per_level_color: None,
-        labels: None,
-    }
+    )
 }
 
 /// A contour on a 3D chart draws its isolines on the box floor, where its
@@ -291,16 +285,14 @@ fn contours_draw_and_pick_on_the_floor() {
     let mut r = renderer();
     upload_grid(&mut r, 21, 17, ridge);
     let config = chart_3d();
-    let series = vec![SeriesConfig {
-        series_id: "floor".into(),
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(21),
-            fill: None,
-            contour: Some(contour_config(vec![0.5])),
-            surface: None,
-        }),
-        ..surface_series(21, Shading::Interpolated, None)
-    }];
+    let series = vec![
+        surface_series(21, Shading::Interpolated, None)
+            .with_series_id("floor".into())
+            .with_render_type(DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(matrix(21))
+                    .with_contour(Some(contour_config(vec![0.5]))),
+            )),
+    ];
     let img = export(&mut r, &config, &series, 1.0);
     save("surface-floor-contour", &img);
     // The 0.5 isoline of the ridge is the circle of radius sqrt(0.05 ln 2)
@@ -375,16 +367,13 @@ fn floor_contours_keep_their_screen_width_in_every_direction() {
     let config = chart_3d();
     let mut contour = contour_config(vec![0.5]);
     contour.line.line_width = 2.0;
-    let series = vec![SeriesConfig {
-        series_id: "floor".into(),
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(41),
-            fill: None,
-            contour: Some(contour),
-            surface: None,
-        }),
-        ..surface_series(41, Shading::Interpolated, None)
-    }];
+    let series = vec![
+        surface_series(41, Shading::Interpolated, None)
+            .with_series_id("floor".into())
+            .with_render_type(DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(matrix(41)).with_contour(Some(contour)),
+            )),
+    ];
     let img = export(&mut r, &config, &series, 1.0);
     save("surface-floor-contour-width", &img);
     let radius = (0.05f64 * std::f64::consts::LN_2).sqrt();
@@ -444,20 +433,20 @@ fn a_translucent_surface_shows_its_floor_contours() {
     upload_grid(&mut r, 21, 17, ridge);
     let config = chart_3d();
     let series = |opacity: f32| {
-        vec![SeriesConfig {
-            series_id: "both".into(),
-            render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix: matrix(21),
-                fill: Some(FieldFillConfig {
-                    mode: FillMode::Continuous,
-                    shading: Shading::Interpolated,
-                    opacity,
-                }),
-                contour: Some(contour_config(vec![0.5])),
-                surface: None,
-            }),
-            ..surface_series(21, Shading::Interpolated, None)
-        }]
+        vec![
+            surface_series(21, Shading::Interpolated, None)
+                .with_series_id("both".into())
+                .with_render_type(DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(21))
+                        .with_fill(Some(
+                            FieldFillConfig::new()
+                                .with_mode(FillMode::Continuous)
+                                .with_shading(Shading::Interpolated)
+                                .with_opacity(opacity),
+                        ))
+                        .with_contour(Some(contour_config(vec![0.5]))),
+                )),
+        ]
     };
     let reds = |img: &RasterImage| {
         img.rgba
@@ -900,15 +889,7 @@ fn red_line(width: f32, line_style: LineStylePreset) -> DataLineStyleConfig {
 }
 
 fn point_series(id: &str, x: &str, y: &str, z: &str, render_type: DataRenderType) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: Some(z.into()),
-        render_type,
-    }
+    SeriesConfig::new(id, x, y, render_type).with_z_column(Some(z.into()))
 }
 
 /// The markers and the stroke of a scatter-line series land where the
@@ -924,12 +905,10 @@ fn scatter_and_line_series_draw_on_a_3d_chart() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: Some(red_line(3.0, LineStylePreset::Solid)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(red_points(5.0)),
+            Some(red_line(3.0, LineStylePreset::Solid)),
+        )),
     )];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -993,12 +972,7 @@ fn markers_are_depth_tested_against_the_surface() {
             "px",
             "py",
             "pz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(red_points(6.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(6.0))),
         ),
     ];
     let img = export(&mut r, &config, &series, 1.0);
@@ -1037,24 +1011,17 @@ fn the_id_pick_answers_markers_and_segment_ends() {
             "tx",
             "ty",
             "tz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(red_line(3.0, LineStylePreset::Solid)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(red_line(
+                3.0,
+                LineStylePreset::Solid,
+            ))),
         ),
         point_series(
             "dots",
             "tx",
             "ty",
             "tz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(red_points(5.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
         ),
     ];
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
@@ -1164,12 +1131,7 @@ fn the_picked_ring_surrounds_the_3d_marker() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     )];
     let plain = export(&mut r, &config, &series, 1.0);
     config.picked_data = Some(DataSelectionsConfig {
@@ -1226,12 +1188,7 @@ fn a_dashed_3d_line_dashes_along_the_projected_chord() {
             "lx",
             "ly",
             "lz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(red_line(3.0, style)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(red_line(3.0, style))),
         )];
         let img = export(r, &config, &series, scale);
         let displayed = config.scaled(scale);
@@ -1277,12 +1234,10 @@ fn the_screen_draws_the_marks() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: Some(red_line(3.0, LineStylePreset::Solid)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(red_points(5.0)),
+            Some(red_line(3.0, LineStylePreset::Solid)),
+        )),
     )];
     let img = paint_screen(&mut r, &config, &series);
     let p = config.project_3d(helix_point(n, 10)).unwrap();
@@ -1308,12 +1263,10 @@ fn a_million_row_trajectory_draws_and_picks() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(3.0)),
-            line: Some(red_line(2.0, LineStylePreset::Solid)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(red_points(3.0)),
+            Some(red_line(2.0, LineStylePreset::Solid)),
+        )),
     )];
     let img = export(&mut r, &config, &series, 1.0);
     save("million_rows", &img);
@@ -1377,12 +1330,7 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
             "tx",
             "ty",
             z,
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(red_points(5.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
         )
     };
     let config = chart_3d();
@@ -1469,12 +1417,7 @@ fn a_3d_point_series_needs_its_height_and_fits_the_z_axis() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     );
     flat.z_column = None;
     let err = r
@@ -1489,12 +1432,7 @@ fn a_3d_point_series_needs_its_height_and_fits_the_z_axis() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     )];
     chart
         .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
@@ -1536,23 +1474,25 @@ fn arrows_3d(
         "vx",
         "vy",
         "vz",
-        DataRenderType::Vector(VectorSeries {
-            components: renderer::data_config::VectorComponents::Points {
+        DataRenderType::Vector(
+            VectorSeries::new(renderer::data_config::VectorComponents::Points {
                 u: "vu".into(),
                 v: "vv".into(),
                 w: Some("vw".into()),
-            },
-            style: renderer::data_config::VectorStyle::new()
-                .with_color(RED)
-                .with_width_px(2.0)
-                .with_scale(scale)
-                .with_pivot(pivot)
-                .with_head_length_px(10.0)
-                .with_head_width_px(8.0)
-                .with_min_length_px(0.0)
-                .with_color_map(None)
-                .with_auto_scale(false),
-        }),
+            })
+            .with_style(
+                renderer::data_config::VectorStyle::new()
+                    .with_color(RED)
+                    .with_width_px(2.0)
+                    .with_scale(scale)
+                    .with_pivot(pivot)
+                    .with_head_length_px(10.0)
+                    .with_head_width_px(8.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(None)
+                    .with_auto_scale(false),
+            ),
+        ),
     )
 }
 
@@ -2357,28 +2297,25 @@ fn mesh_surface_series(
     fill: bool,
     contour: Option<renderer::data_config::ContourConfig>,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "mesh".into(),
-        source_id: None,
-        label: None,
-        x_column: "mx".into(),
-        y_column: "my".into(),
-        z_column: Some("mz".into()),
-        render_type: DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "mtri".into(),
-            values: MeshValues {
-                column: "mz".into(),
-                at: MeshValueLocation::Vertices,
-            },
-            fill: fill.then_some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour,
-            surface,
-        }),
-    }
+    SeriesConfig::new(
+        "mesh",
+        "mx",
+        "my",
+        DataRenderType::TriMesh(
+            TriMeshSeries::new("mtri", MeshValues::new("mz", MeshValueLocation::Vertices))
+                .with_fill(
+                    fill.then_some(
+                        FieldFillConfig::new()
+                            .with_mode(FillMode::Continuous)
+                            .with_shading(Shading::Interpolated)
+                            .with_opacity(1.0),
+                    ),
+                )
+                .with_contour(contour)
+                .with_surface(surface),
+        ),
+    )
+    .with_z_column(Some("mz".into()))
 }
 
 fn pick_request(p: [f64; 2], scale: f32) -> renderer::GpuPickRequest {

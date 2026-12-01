@@ -112,50 +112,40 @@ fn heatmap(
     mode: FillMode,
     levels: Vec<f64>,
 ) -> SeriesConfig {
-    let matrix = MatrixRef {
-        columns: columns.iter().map(|id| (*id).to_string()).collect(),
+    let matrix = MatrixRef::new(
+        columns.iter().map(|id| (*id).to_string()).collect(),
         orientation,
-        grid_layout,
-    };
-    let fill = FieldFillConfig {
-        mode,
-        shading,
-        opacity: 1.0,
-    };
-    SeriesConfig {
-        series_id: "field".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: if levels.is_empty() {
-            DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix,
-                fill: Some(fill),
-                contour: None,
-                surface: None,
-            })
+    )
+    .with_grid_layout(grid_layout);
+    let fill = FieldFillConfig::new()
+        .with_mode(mode)
+        .with_shading(shading)
+        .with_opacity(1.0);
+    SeriesConfig::new(
+        "field",
+        "gx",
+        "gy",
+        if levels.is_empty() {
+            DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(matrix).with_fill(Some(fill)),
+            )
         } else {
-            DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix,
-                fill: Some(fill),
-                contour: Some(ContourConfig {
-                    levels,
-                    line: DataLineStyleConfig::new()
-                        .with_line_style(LineStylePreset::Solid)
-                        .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
-                        .with_line_width(0.0)
-                        .with_fill(None)
-                        .with_fill_color(None)
-                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                    per_level_color: None,
-                    labels: None,
-                }),
-                surface: None,
-            })
+            DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(matrix)
+                    .with_fill(Some(fill))
+                    .with_contour(Some(ContourConfig::new(
+                        levels,
+                        DataLineStyleConfig::new()
+                            .with_line_style(LineStylePreset::Solid)
+                            .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
+                            .with_line_width(0.0)
+                            .with_fill(None)
+                            .with_fill_color(None)
+                            .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                    ))),
+            )
         },
-    }
+    )
 }
 
 /// Data (x, y) → panel pixel, through the same data area and axis range the
@@ -477,10 +467,8 @@ fn columns_are_y_reads_the_grid_transposed() {
     let mut chart = bare_chart(bar.clone());
     chart.set_x_range(0.0, 2.0);
     chart.set_y_range(0.0, 3.0);
-    let series = vec![SeriesConfig {
-        x_column: "gy".into(),
-        y_column: "gx".into(),
-        ..heatmap(
+    let series = vec![
+        heatmap(
             &["z0", "z1", "z2"],
             MatrixOrientation::ColumnsAreY,
             GridLayout::Edges,
@@ -488,7 +476,9 @@ fn columns_are_y_reads_the_grid_transposed() {
             FillMode::Continuous,
             Vec::new(),
         )
-    }];
+        .with_x_column("gy".into())
+        .with_y_column("gx".into()),
+    ];
     let img = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),

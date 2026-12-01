@@ -22,30 +22,22 @@ wasm_bindgen_test_configure!(run_in_browser);
 const POINTS: [(f64, f64); 3] = [(2.0, 0.01), (5.0, 0.5), (8.0, 0.98)];
 
 fn markers() -> SeriesConfig {
-    SeriesConfig {
-        series_id: "plot".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "p".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(Color::from_rgb8(200, 40, 40))
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(8.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        "plot",
+        "x",
+        "p",
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(200, 40, 40))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(8.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 /// Where the chrome of `config` places `(x, p)`, in canvas pixels.

@@ -72,35 +72,19 @@ use renderer::{Color, DataRenderType, RangeBarSeries, SeriesConfig};
 
 // A waterfall: the host's running totals before (`start`) and after
 // (`end`) each step, a total flag column, connectors.
-let waterfall = SeriesConfig {
-    series_id: "balance".into(),
-    source_id: None,
-    label: None,
-    x_column: "positions".into(),
-    y_column: "end".into(),
-    z_column: None,
-    render_type: DataRenderType::RangeBars(RangeBarSeries {
-        color: Color::from_rgb8(90, 110, 130),
-        style: CategoryBarStyle::default(),
-        start: "start".into(),
-        whiskers: None,
-        color_by: RangeColor::Direction {
-            up: Color::from_rgb8(44, 160, 90),
-            down: Color::from_rgb8(214, 72, 64),
-            total: Some(RangeTotal {
-                column: "is_total".into(),
-                color: Color::from_rgb8(65, 110, 180),
-            }),
-        },
-        progress: None,
-        connector: Some(RangeConnector {
-            color: Color::from_rgb8(110, 110, 110),
-            width: 1.5,
-        }),
-        slot_width: None,
-        labels: CategoryBarSeriesLabels::default(),
-    }),
-};
+let bars = RangeBarSeries::new(Color::from_rgb8(90, 110, 130), "start")
+    .with_style(CategoryBarStyle::default())
+    .with_color_by(RangeColor::Direction {
+        up: Color::from_rgb8(44, 160, 90),
+        down: Color::from_rgb8(214, 72, 64),
+        total: Some(RangeTotal::new("is_total", Color::from_rgb8(65, 110, 180))),
+    })
+    .with_connector(Some(
+        RangeConnector::new()
+            .with_color(Color::from_rgb8(110, 110, 110))
+            .with_width(1.5),
+    ));
+let waterfall = SeriesConfig::new("balance", "positions", "end", DataRenderType::RangeBars(bars));
 ```
 
 ## Timelines

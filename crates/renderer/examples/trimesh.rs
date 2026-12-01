@@ -38,20 +38,12 @@ use styled::{background, export, save, scene_chart, themed};
 /// A mesh series over the columns `{id}-x`, `{id}-y`, `{id}-value` and the
 /// triangle column `{id}-tri`, filled and contoured at `levels`.
 fn mesh_series(id: &str, levels: Vec<f64>) -> SeriesConfig {
-    let values = MeshValues {
-        column: format!("{id}-value"),
-        at: MeshValueLocation::Vertices,
-    };
+    let values = MeshValues::new(format!("{id}-value"), MeshValueLocation::Vertices);
     let (x, y, triangles) = (format!("{id}-x"), format!("{id}-y"), format!("{id}-tri"));
     let mut mesh =
         SeriesConfig::tri_mesh(id, x, y, triangles, values).shading(Shading::Interpolated);
     if let DataRenderType::TriMesh(series) = &mut mesh.render_type {
-        series.contour = Some(ContourConfig {
-            levels,
-            line: DataLineStyleConfig::default(),
-            per_level_color: None,
-            labels: None,
-        });
+        series.contour = Some(ContourConfig::new(levels, DataLineStyleConfig::default()));
     }
     mesh
 }

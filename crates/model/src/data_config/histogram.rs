@@ -194,6 +194,23 @@ pub enum BarOrientation {
 /// The fields of a [`DataRenderType::Histogram`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct HistogramSeries {
     pub bar: DataBarStyleConfig,
+}
+
+impl HistogramSeries {
+    /// Bars in the default [`DataBarStyleConfig`].
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self {
+            bar: crate::defaults::data_bar_style_config(),
+        }
+    }
+
+    /// Sets [`Self::bar`], for chained construction.
+    pub fn with_bar(mut self, bar: DataBarStyleConfig) -> Self {
+        self.bar = bar;
+        self
+    }
 }

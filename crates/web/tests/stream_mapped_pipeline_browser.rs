@@ -78,15 +78,12 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
         width: 320,
         height: 240,
     });
-    let series = SeriesConfig {
-        series_id: "browser-mapped".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
+    let series = SeriesConfig::new(
+        "browser-mapped",
+        "x",
+        "y",
+        DataRenderType::Xy(
+            renderer::data_config::XySeries::scatter(
                 DataScatterStyleConfig::new()
                     .with_point_color(Color::BLACK)
                     .with_point_shape(ScatterShape::CircleFilled)
@@ -99,12 +96,11 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
                     }]))
                     .with_point_color_map(None)
                     .with_point_size_map(None),
-            ),
-            line: None,
-            errors: Some(renderer::data_config::ErrorBars {
-                x: Some(ErrorRef::Symmetric { column: "e".into() }),
-                y: None,
-                style: DataErrorBarStyleConfig::new()
+            )
+            .with_errors(Some(renderer::data_config::ErrorBars::new(
+                Some(ErrorRef::Symmetric { column: "e".into() }),
+                None,
+                DataErrorBarStyleConfig::new()
                     .with_error_bar_color(Color::BLACK)
                     .with_error_bar_width(2.0)
                     .with_error_bar_cap_size(5.0)
@@ -115,10 +111,9 @@ async fn dawn_accepts_mapped_scatter_and_errorbar_entries() {
                         index: 2,
                         style: DataErrorBarPointStyleConfig::default(),
                     }])),
-            }),
-            stem: None,
-        }),
-    };
+            ))),
+        ),
+    );
     let chart_id = renderer
         .register_chart(config.clone(), vec![series])
         .expect("mapped chart registration failed");
