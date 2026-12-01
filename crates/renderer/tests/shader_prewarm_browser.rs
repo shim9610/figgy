@@ -5,8 +5,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use renderer::data_config::{
-    ContourConfig, ContourLabelConfig, DataLineStyleConfig, GridLayout, MatrixOrientation,
-    MatrixRef,
+    ContourConfig, ContourLabelConfig, DataLineStyleConfig, MatrixOrientation, MatrixRef,
 };
 use renderer::{Chart, Color, DataRenderType, Renderer, SeriesConfig};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -124,45 +123,41 @@ async fn real_prewarm_reuses_pipelines_and_draws_contour_labels() {
     chart.set_y_range(0., 1.);
     chart.config_mut().bottom_x.major_spacing = 0.25;
     chart.config_mut().left_y.major_spacing = 0.25;
-    let series = SeriesConfig {
-        series_id: "contour".into(),
-        source_id: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: vec!["z0".into(), "z1".into(), "z2".into()],
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            },
-            fill: None,
-            contour: Some(ContourConfig {
-                levels: vec![0.8, 1.6, 2.4],
-                line: DataLineStyleConfig::new()
-                    .with_line_style(renderer::line::LineStylePreset::Solid)
-                    .with_line_color(Color::new(0., 0.2, 0.8, 1.))
-                    .with_line_width(2.)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: None,
-                labels: Some(ContourLabelConfig {
-                    visible: true,
-                    font_size: 18.,
-                    color: Color::BLACK,
-                    format: renderer::format::LabelFormat::Decimal,
-                    significant_digits: 3,
-                    spacing_px: 45.,
-                    anchors: vec![],
-                    bg_color: Some(Color::new(1., 0., 1., 1.)),
-                    bg_padding_px: 2.,
-                }),
-            }),
-            surface: None,
-        }),
-    };
+    let series = SeriesConfig::new(
+        "contour",
+        "x",
+        "y",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(MatrixRef::new(
+                vec!["z0".into(), "z1".into(), "z2".into()],
+                MatrixOrientation::ColumnsAreX,
+            ))
+            .with_contour(Some(
+                ContourConfig::new(
+                    vec![0.8, 1.6, 2.4],
+                    DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(Color::new(0., 0.2, 0.8, 1.))
+                        .with_line_width(2.)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                )
+                .with_labels(Some(
+                    ContourLabelConfig::new()
+                        .with_visible(true)
+                        .with_font_size(18.)
+                        .with_color(Color::BLACK)
+                        .with_format(renderer::format::LabelFormat::Decimal)
+                        .with_significant_digits(3)
+                        .with_spacing_px(45.)
+                        .with_anchors(vec![])
+                        .with_bg_color(Some(Color::new(1., 0., 1., 1.)))
+                        .with_bg_padding_px(2.),
+                )),
+            )),
+        ),
+    );
     let image = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &[series]),
