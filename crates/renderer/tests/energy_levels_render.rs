@@ -186,11 +186,7 @@ fn a_registered_categorical_subplot_beside_a_numeric_root_draws_its_levels() {
         height: HEIGHT,
     });
     let placed = Chart::new(cell.clone());
-    root.subplots.push(renderer::Subplot {
-        config: cell,
-        series: vec!["he".into()],
-        ..renderer::Subplot::default()
-    });
+    root.subplots.push(renderer::Subplot::new(cell, &["he"]));
     let list = vec![series("he", records())];
     let id = r
         .register_chart(root, list)
@@ -678,15 +674,10 @@ fn chart_with_inset() -> Chart {
     inset.left_y.min = 43.0;
     inset.left_y.max = 47.0;
     inset.plot_background = Some(Color::from_rgb8(250, 250, 250));
-    chart.config_mut().subplots.push(renderer::Subplot {
-        config: inset,
-        series: vec!["inset".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    chart
+        .config_mut()
+        .subplots
+        .push(renderer::Subplot::new(inset, &["inset"]).with_text_scale(Default::default()));
     chart
 }
 
@@ -721,24 +712,18 @@ fn an_inset_covers_its_parent_and_takes_the_pointer() {
         let value = parent
             .px_to_value(renderer::AnnotationAxis::Y, probe_y)
             .unwrap();
-        chart
-            .config_mut()
-            .annotations
-            .items
-            .push(renderer::Annotation {
-                id: "through".into(),
-                visible: true,
-                kind: renderer::AnnotationKind::ReferenceLine {
-                    axis: renderer::AnnotationAxis::Y,
-                    value,
-                    style: renderer::AnnotationLineStyle {
-                        color: BLUE,
-                        width: 6.0,
-                        style: renderer::line::LineStylePreset::Solid,
-                    },
-                    label: None,
-                },
-            });
+        chart.config_mut().annotations.items.push(
+            renderer::Annotation::new(renderer::AnnotationKind::ReferenceLine {
+                axis: renderer::AnnotationAxis::Y,
+                value,
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(BLUE)
+                    .with_width(6.0)
+                    .with_style(renderer::line::LineStylePreset::Solid),
+                label: None,
+            })
+            .with_id("through".into()),
+        );
     }
     for scale in [1.0f32, 2.0] {
         let img = r
@@ -836,15 +821,9 @@ fn nested_and_overlapping_insets_draw_and_pick_in_tree_order() {
         let mut inset = a.clone();
         inset.chart_area = ChartArea(area);
         inset.plot_background = Some(fill);
-        renderer::Subplot {
-            config: inset,
-            series: Vec::new(),
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        }
+        renderer::Subplot::new(inset, &[])
+            .with_series(Vec::new())
+            .with_text_scale(Default::default())
     };
     const GREEN: Color = Color::from_rgb8(190, 235, 190);
     const CREAM: Color = Color::from_rgb8(255, 236, 190);
@@ -976,14 +955,14 @@ fn the_inset_marker_is_drawn_and_follows_the_inset() {
     };
     chart.config_mut().subplots[0].config.chart_area =
         ChartArea(place(plot.x + plot.width * 2 / 3 + 8));
-    chart.config_mut().subplots[0].marker = Some(renderer::InsetMarker {
-        line: renderer::AnnotationLineStyle {
-            color: Color::from_rgb8(255, 0, 255),
-            width: 2.0,
-            style: renderer::line::LineStylePreset::Solid,
-        },
-        ..renderer::InsetMarker::default()
-    });
+    chart.config_mut().subplots[0].marker = Some(
+        renderer::InsetMarker::new().with_line(
+            renderer::AnnotationLineStyle::new()
+                .with_color(Color::from_rgb8(255, 0, 255))
+                .with_width(2.0)
+                .with_style(renderer::line::LineStylePreset::Solid),
+        ),
+    );
     let list = [series("he", records()), inset_series()];
     for moved in [false, true] {
         if moved {
@@ -1042,28 +1021,23 @@ fn an_inset_marker_lands_in_its_parent_subplot() {
         width: 220,
         height: 200,
     });
-    let subplot = |config, anchor, marker| renderer::Subplot {
-        config,
-        series: Vec::new(),
-        link_x: None,
-        link_y: None,
-        marker,
-        text_scale: Default::default(),
-        anchor,
+    let subplot = |config, anchor, marker| {
+        renderer::Subplot::new(config, &[])
+            .with_series(Vec::new())
+            .with_marker(marker)
+            .with_text_scale(Default::default())
+            .with_anchor(anchor)
     };
-    let magenta = renderer::InsetMarker {
-        window: Some([[0.1, 0.3], [0.2, 0.4]]),
-        line: renderer::AnnotationLineStyle {
-            color: Color::from_rgb8(255, 0, 255),
-            width: 2.0,
-            style: renderer::line::LineStylePreset::Solid,
-        },
-        ..renderer::InsetMarker::default()
-    };
-    let anchor = renderer::InsetAnchor {
-        parent: renderer::CellRef::Subplot(0),
-        frame: [[0.4, 0.95], [0.0, 0.7]],
-    };
+    let magenta = renderer::InsetMarker::new()
+        .with_window(Some([[0.1, 0.3], [0.2, 0.4]]))
+        .with_line(
+            renderer::AnnotationLineStyle::new()
+                .with_color(Color::from_rgb8(255, 0, 255))
+                .with_width(2.0)
+                .with_style(renderer::line::LineStylePreset::Solid),
+        );
+    let anchor =
+        renderer::InsetAnchor::new(renderer::CellRef::Subplot(0), [[0.4, 0.95], [0.0, 0.7]]);
     let config = chart.config_mut();
     config.subplots.push(subplot(right, None, None));
     config

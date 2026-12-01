@@ -374,43 +374,41 @@ mod shading_tolerance_tests {
         [60, 180, 190],
     ];
     fn donut(values: &[f64], style: RadialStyle) -> RadialChart {
-        let mut c = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.5 },
-            start_angle_degrees: -90.0,
-            labels: RadialLabels::Outside,
-            font_size: 13.0,
-            label_color: crate::Color::new(0.2, 0.4, 0.65, 1.0),
-            background: crate::Color::WHITE,
-            style,
-            slices: values
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let [r, g, b] = PALETTE[i % PALETTE.len()];
-                    RadialSlice::new(format!("{}", i + 1), *v, crate::Color::from_rgb8(r, g, b))
-                })
-                .collect(),
-            ..Default::default()
-        };
+        let mut c = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+            .with_start_angle_degrees(-90.0)
+            .with_labels(RadialLabels::Outside)
+            .with_font_size(13.0)
+            .with_label_color(crate::Color::new(0.2, 0.4, 0.65, 1.0))
+            .with_background(crate::Color::WHITE)
+            .with_style(style)
+            .with_slices(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let [r, g, b] = PALETTE[i % PALETTE.len()];
+                        RadialSlice::new(format!("{}", i + 1), *v, crate::Color::from_rgb8(r, g, b))
+                    })
+                    .collect(),
+            );
         c.format_labels();
         c
     }
     /// The Ceramic donut of the issue (#349).
     fn ceramic() -> RadialStyle {
-        RadialStyle {
-            material: Material::Ceramic,
-            tilt_degrees: 38.0,
-            depth: 0.10,
-            bevel: 0.012,
-            shadow: true,
-            inner_corner: 0.008,
-            outer_corner: 0.008,
-            gloss: 0.3,
-            roughness: 0.48,
-            texture_strength: 0.08,
-            gap_degrees: 1.3,
-            ..RadialStyle::default()
-        }
+        RadialStyle::new()
+            .with_material(Material::Ceramic)
+            .with_tilt_degrees(38.0)
+            .with_depth(0.10)
+            .with_bevel(0.012)
+            .with_shadow(true)
+            .with_inner_corner(0.008)
+            .with_outer_corner(0.008)
+            .with_gloss(0.3)
+            .with_roughness(0.48)
+            .with_texture_strength(0.08)
+            .with_gap_degrees(1.3)
     }
     fn outlined(mut style: RadialStyle) -> RadialStyle {
         style.outline.rim = true;
@@ -421,17 +419,17 @@ mod shading_tolerance_tests {
     }
     /// Eleven slices, one per material.
     fn materials(style: impl Fn(RadialStyle) -> RadialStyle) -> RadialChart {
-        let base = style(RadialStyle {
-            tilt_degrees: 25.0,
-            depth: 0.08,
-            bevel: 0.012,
-            shadow: true,
-            inner_corner: 0.008,
-            outer_corner: 0.008,
-            gap_degrees: 1.3,
-            material: Material::Ceramic,
-            ..RadialStyle::default()
-        });
+        let base = style(
+            RadialStyle::new()
+                .with_tilt_degrees(25.0)
+                .with_depth(0.08)
+                .with_bevel(0.012)
+                .with_shadow(true)
+                .with_inner_corner(0.008)
+                .with_outer_corner(0.008)
+                .with_gap_degrees(1.3)
+                .with_material(Material::Ceramic),
+        );
         let mut c = donut(&[1.0; 11], base.clone());
         let all = [
             Material::Matte,
@@ -447,34 +445,25 @@ mod shading_tolerance_tests {
             Material::Flat,
         ];
         for (slice, material) in c.slices.iter_mut().zip(all) {
-            slice.style = Some(RadialStyle {
-                material,
-                ..base.clone()
-            });
+            slice.style = Some(base.clone().with_material(material));
         }
         c
     }
     fn charts() -> Vec<(&'static str, RadialChart)> {
         const SIX: [f64; 6] = [31.0, 23.0, 20.0, 12.0, 8.0, 6.0];
-        let textured = |material| RadialStyle {
-            material,
-            tilt_degrees: 30.0,
-            depth: 0.12,
-            texture_strength: 0.8,
-            gloss: 0.6,
-            ..RadialStyle::default()
+        let textured = |material| {
+            RadialStyle::new()
+                .with_material(material)
+                .with_tilt_degrees(30.0)
+                .with_depth(0.12)
+                .with_texture_strength(0.8)
+                .with_gloss(0.6)
         };
         let mut v = vec![
             ("flat", donut(&SIX, RadialStyle::default())),
             (
                 "flat shadow",
-                donut(
-                    &SIX,
-                    RadialStyle {
-                        shadow: true,
-                        ..RadialStyle::default()
-                    },
-                ),
+                donut(&SIX, RadialStyle::new().with_shadow(true)),
             ),
             (
                 "flat outlined",
@@ -486,25 +475,10 @@ mod shading_tolerance_tests {
             ("materials outlined", materials(outlined)),
             ("brushed", donut(&SIX, textured(Material::BrushedMetal))),
             ("wood", donut(&SIX, textured(Material::Wood))),
-            (
-                "ceramic depth 0",
-                donut(
-                    &SIX,
-                    RadialStyle {
-                        depth: 0.0,
-                        ..ceramic()
-                    },
-                ),
-            ),
+            ("ceramic depth 0", donut(&SIX, ceramic().with_depth(0.0))),
             (
                 "ceramic tilt 0",
-                donut(
-                    &SIX,
-                    RadialStyle {
-                        tilt_degrees: 0.0,
-                        ..ceramic()
-                    },
-                ),
+                donut(&SIX, ceramic().with_tilt_degrees(0.0)),
             ),
             ("ceramic 3 slices", donut(&[50.0, 30.0, 20.0], ceramic())),
         ];
@@ -525,25 +499,18 @@ mod shading_tolerance_tests {
         c.interaction.hover_progress = 1.0;
         v.push(("ceramic selected, emphasis", c));
         let mut c = donut(&SIX, ceramic());
-        c.split = Some(RadialSplit {
-            slice_index: 1,
-            kind: RadialKind::Pie,
-            children: vec![
+        c.split = Some(RadialSplit::new(
+            1,
+            vec![
                 RadialSlice::new("D", 10.0, crate::Color::from_rgb8(0, 200, 150)),
                 RadialSlice::new("E", 13.0, crate::Color::from_rgb8(220, 180, 80)),
             ],
-        });
+            RadialKind::Pie,
+        ));
         c.format_labels();
         v.push(("ceramic detail", c));
         // A sunburst stays level (`RuleKind::SunburstTilt`).
-        let mut c = donut(
-            &SIX,
-            RadialStyle {
-                tilt_degrees: 0.0,
-                depth: 0.0,
-                ..ceramic()
-            },
-        );
+        let mut c = donut(&SIX, ceramic().with_tilt_degrees(0.0).with_depth(0.0));
         c.kind = RadialKind::Pie;
         c.slices[0].children = vec![
             RadialSlice::new("a", 10.0, crate::Color::from_rgb8(200, 100, 50)),
@@ -761,17 +728,16 @@ mod shading_tolerance_tests {
     /// Flat fast path's own cases.
     fn flat_charts() -> Vec<(&'static str, RadialChart)> {
         let leaf = |label: &str, value: f64| RadialSlice::new(label, value, crate::Color::BLACK);
-        let node = |label: &str, value: f64, children: Vec<RadialSlice>| RadialSlice {
-            children,
-            ..leaf(label, value)
+        let node = |label: &str, value: f64, children: Vec<RadialSlice>| {
+            leaf(label, value).with_children(children)
         };
         let theme = flat_look();
-        let mut sunburst = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.14 },
-            labels: RadialLabels::Outside,
-            label_format: RadialLabelFormat::NamePercent,
-            label_decimals: 0,
-            slices: vec![
+        let mut sunburst = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.14 })
+            .with_labels(RadialLabels::Outside)
+            .with_label_format(RadialLabelFormat::NamePercent)
+            .with_label_decimals(0)
+            .with_slices(vec![
                 node(
                     "Renewables",
                     46.0,
@@ -804,29 +770,31 @@ mod shading_tolerance_tests {
                     ],
                 ),
                 leaf("Nuclear", 16.0),
-            ],
-            ..Default::default()
-        }
-        .with_title("Electricity generation / group, source, technology");
+            ])
+            .with_title("Electricity generation / group, source, technology");
         theme.apply(&mut sunburst);
         sunburst.format_labels();
         // The host default style: Flat, level, every slice outlined in a
         // 1 px white rim and white separators, no gap.
         let six = |kind| {
-            let mut c = RadialChart {
-                kind,
-                labels: RadialLabels::Outside,
-                label_format: RadialLabelFormat::NamePercent,
-                slices: [31.0, 23.0, 20.0, 12.0, 8.0, 6.0]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        let [r, g, b] = PALETTE[i % PALETTE.len()];
-                        RadialSlice::new(format!("{}", i + 1), *v, crate::Color::from_rgb8(r, g, b))
-                    })
-                    .collect(),
-                ..Default::default()
-            };
+            let mut c = RadialChart::new()
+                .with_kind(kind)
+                .with_labels(RadialLabels::Outside)
+                .with_label_format(RadialLabelFormat::NamePercent)
+                .with_slices(
+                    [31.0, 23.0, 20.0, 12.0, 8.0, 6.0]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            let [r, g, b] = PALETTE[i % PALETTE.len()];
+                            RadialSlice::new(
+                                format!("{}", i + 1),
+                                *v,
+                                crate::Color::from_rgb8(r, g, b),
+                            )
+                        })
+                        .collect(),
+                );
             c.format_labels();
             c
         };
@@ -886,14 +854,14 @@ mod shading_tolerance_tests {
         let mut c = plain(2, donut);
         c.slices[0].value = 25.0;
         c.slices[1].value = 75.0;
-        c.split = Some(RadialSplit {
-            slice_index: 1,
-            kind: RadialKind::Pie,
-            children: vec![
+        c.split = Some(RadialSplit::new(
+            1,
+            vec![
                 RadialSlice::new("D", 25.0, crate::Color::from_rgb8(0, 200, 150)),
                 RadialSlice::new("E", 50.0, crate::Color::from_rgb8(220, 180, 80)),
             ],
-        });
+            RadialKind::Pie,
+        ));
         c.format_labels();
         v.push(("detail", c));
         v
@@ -1068,17 +1036,15 @@ mod shading_tolerance_tests {
         // Two black halves of a pie on white, 2 degrees off vertical: a
         // slightly slanted separator.
         let half = |gap: f32, outline: bool| {
-            let mut chart = RadialChart {
-                kind: RadialKind::Pie,
-                labels: RadialLabels::None,
-                start_angle_degrees: -88.0,
-                background: crate::Color::WHITE,
-                slices: vec![
+            let mut chart = RadialChart::new()
+                .with_kind(RadialKind::Pie)
+                .with_labels(RadialLabels::None)
+                .with_start_angle_degrees(-88.0)
+                .with_background(crate::Color::WHITE)
+                .with_slices(vec![
                     RadialSlice::new("a", 1.0, crate::Color::BLACK),
                     RadialSlice::new("b", 1.0, crate::Color::BLACK),
-                ],
-                ..Default::default()
-            };
+                ]);
             chart.style.material = Material::Flat;
             chart.style.gloss = 0.0;
             chart.style.gap_degrees = gap;
@@ -1293,14 +1259,14 @@ mod shading_tolerance_tests {
         let mut split = base(&matte);
         split.labels = RadialLabels::Inside;
         split.label_format = RadialLabelFormat::Percent;
-        split.split = Some(RadialSplit {
-            slice_index: 4,
-            kind: RadialKind::Donut { inner_radius: 0.4 },
-            children: vec![
+        split.split = Some(RadialSplit::new(
+            4,
+            vec![
                 RadialSlice::new("D", 2.0, crate::Color::from_rgb8(72, 176, 205)),
                 RadialSlice::new("E", 6.0, crate::Color::from_rgb8(106, 218, 234)),
             ],
-        });
+            RadialKind::Donut { inner_radius: 0.4 },
+        ));
         v.push(("gallery pie of pie".into(), split));
         let mut hover = base(&ceramic);
         for _ in 0..10 {

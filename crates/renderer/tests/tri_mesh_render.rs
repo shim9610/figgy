@@ -1547,10 +1547,7 @@ fn a_mesh_on_an_overlay_draws_and_picks_by_its_axis() {
     square(&mut renderer, SQUARE_X, vertex_field());
     let bar = colorbar(0.0, 6.0);
     let mut chart = chart(Some(bar.clone()));
-    let mut overlay = renderer::OverlayLayer {
-        series: vec!["mesh".into()],
-        ..Default::default()
-    };
+    let mut overlay = renderer::OverlayLayer::new().with_series(vec!["mesh".into()]);
     overlay.y_axis.min = -2.0;
     overlay.y_axis.max = 2.0;
     overlay.y_axis.out_margin = 60.0;
@@ -1624,15 +1621,9 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
         height: HEIGHT,
     });
     let mut document = parent.config().clone();
-    document.subplots.push(renderer::Subplot {
-        config: cell.clone(),
-        series: vec!["mesh".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    document
+        .subplots
+        .push(renderer::Subplot::new(cell.clone(), &["mesh"]).with_text_scale(Default::default()));
     let doc = Chart::new(document.clone());
     let series = vec![mesh_series(
         MeshValueLocation::Vertices,
@@ -1697,12 +1688,13 @@ fn an_annotation_draws_over_the_mesh() {
     chart.config_mut().annotations.items = vec![Annotation::new(AnnotationKind::Text {
         anchor: Anchor::Data { x: 1.5, y: 0.5 },
         text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
-        box_style: Some(BoxStyle {
-            fill: Color::WHITE,
-            border_color: Color::BLACK,
-            border_width: 1.0,
-            padding: 6.0,
-        }),
+        box_style: Some(
+            BoxStyle::new()
+                .with_fill(Color::WHITE)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_padding(6.0),
+        ),
         align: Default::default(),
     })];
     let series = vec![mesh_series(
@@ -1817,11 +1809,7 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
             width: WIDTH,
             height: HEIGHT,
         });
-        root.subplots.push(renderer::Subplot {
-            config: cell,
-            series: vec!["mesh".into()],
-            ..renderer::Subplot::default()
-        });
+        root.subplots.push(renderer::Subplot::new(cell, &["mesh"]));
         root
     };
     let series = || {

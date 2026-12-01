@@ -152,7 +152,7 @@ impl ChartViewState {
             overlay_x: overlays
                 .iter()
                 .map(|overlay| {
-                    let OverlayLayer {
+                    let model::internal::fields::OverlayLayerFields {
                         y_axis: _,
                         // The links are layer structure, not a range.
                         link_x: _,
@@ -160,7 +160,7 @@ impl ChartViewState {
                         link_y: _,
                         series: _,
                         legend: _,
-                    } = overlay;
+                    } = model::internal::fields::overlay_layer(overlay);
                     AxisViewState::from_axis(x_axis)
                 })
                 .collect(),
@@ -217,19 +217,19 @@ impl ChartViewState {
         left_y.apply_to(config_left_y);
         right_y.apply_to(config_right_y);
         for ((y_state, x_state), overlay) in overlay_y.iter().zip(overlay_x).zip(config_overlays) {
-            let OverlayLayer {
+            let model::internal::fields::OverlayLayerFieldsMut {
                 y_axis,
                 link_x: _,
                 x_axis,
                 link_y: _,
                 series: _,
                 legend: _,
-            } = overlay;
+            } = model::internal::fields::overlay_layer_mut(overlay);
             y_state.apply_to(y_axis);
             x_state.apply_to(x_axis);
         }
         for (state, subplot) in subplots.iter().zip(config_subplots) {
-            let Subplot {
+            let model::internal::fields::SubplotFieldsMut {
                 config,
                 series: _,
                 link_x: _,
@@ -238,7 +238,7 @@ impl ChartViewState {
                 // A mode, not a range or an area.
                 text_scale: _,
                 anchor,
-            } = subplot;
+            } = model::internal::fields::subplot_mut(subplot);
             // A frame the view state places owns the inset's placement
             // again (#392): the next parent move anchors it from there.
             if config.chart_area.0 != state.chart_area {

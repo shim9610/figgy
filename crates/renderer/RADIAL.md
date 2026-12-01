@@ -75,15 +75,13 @@ let mut renderer = Renderer::try_new(
     wgpu::TextureFormat::Rgba8Unorm,
     64 * 1024,
 )?;
-let mut chart = RadialChart {
-    slices: vec![
+let mut chart = RadialChart::new()
+    .with_slices(vec![
         RadialSlice::new("A", 30.0, Color::from_rgb8(28, 179, 155)),
         RadialSlice::new("B", 70.0, Color::from_rgb8(251, 128, 74)),
-    ],
-    kind: RadialKind::Donut { inner_radius: 0.48 },
-    labels: RadialLabels::Outside,
-    ..Default::default()
-};
+    ])
+    .with_kind(RadialKind::Donut { inner_radius: 0.48 })
+    .with_labels(RadialLabels::Outside);
 // A plain-text title uses the current chart font, 1.5 times `font_size`, and `label_color`.
 chart.set_title_text("Regional share");
 chart.style = renderer::RadialStyle::three_dimensional();
@@ -419,20 +417,18 @@ that slice's label.
 ```rust,no_run
 use renderer::{RadialChart, RadialLabelFormat, RadialSlice, RadialStyle, RadialTarget};
 use renderer::{Color, Material};
-let mut chart = RadialChart {
-    slices: vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))],
-    ..Default::default()
-};
+let mut chart = RadialChart::new()
+    .with_slices(vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))]);
 chart.label_format = RadialLabelFormat::NamePercent;
 chart.label_decimals = 1; // 0..6; trailing zero decimals are removed
 chart.value_suffix = " units".into();
 let target = RadialTarget::main(0);
-let override_style = RadialStyle {
-    material: Material::SatinMetal,
-    inner_corner: 0.05,
-    outer_corner: 0.05,
-    ..chart.style.clone()
-};
+let override_style = chart
+    .style
+    .clone()
+    .with_material(Material::SatinMetal)
+    .with_inner_corner(0.05)
+    .with_outer_corner(0.05);
 let slice = chart.slice_mut(target).unwrap();
 slice.color = Color::from_rgb8(195,80,210);
 slice.style = Some(override_style);
@@ -831,15 +827,13 @@ let mut renderer = Renderer::try_new(
     wgpu::TextureFormat::Rgba8Unorm,
     64 * 1024,
 )?;
-let mut chart = RadialChart {
-    slices: vec![
+let mut chart = RadialChart::new()
+    .with_slices(vec![
         RadialSlice::new("A", 30.0, Color::from_rgb8(28, 179, 155)),
         RadialSlice::new("B", 70.0, Color::from_rgb8(251, 128, 74)),
-    ],
-    kind: RadialKind::Donut { inner_radius: 0.48 },
-    labels: RadialLabels::Outside,
-    ..Default::default()
-};
+    ])
+    .with_kind(RadialKind::Donut { inner_radius: 0.48 })
+    .with_labels(RadialLabels::Outside);
 // 일반 텍스트 제목은 지금의 차트 글꼴, `font_size`의 1.5배, `label_color`로 만든다.
 chart.set_title_text("Regional share");
 chart.style = renderer::RadialStyle::three_dimensional();
@@ -1088,20 +1082,18 @@ radius 150 px, and Matte grain cells are 1.67 px.
 ```rust,no_run
 use renderer::{RadialChart, RadialLabelFormat, RadialSlice, RadialStyle, RadialTarget};
 use renderer::{Color, Material};
-let mut chart = RadialChart {
-    slices: vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))],
-    ..Default::default()
-};
+let mut chart = RadialChart::new()
+    .with_slices(vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))]);
 chart.label_format = RadialLabelFormat::NamePercent;
 chart.label_decimals = 1; // 0..6, 불필요한 소수점 0은 제거
 chart.value_suffix = " units".into();
 let target = RadialTarget::main(0);
-let override_style = RadialStyle {
-    material: Material::SatinMetal,
-    inner_corner: 0.05,
-    outer_corner: 0.05,
-    ..chart.style.clone()
-};
+let override_style = chart
+    .style
+    .clone()
+    .with_material(Material::SatinMetal)
+    .with_inner_corner(0.05)
+    .with_outer_corner(0.05);
 let slice = chart.slice_mut(target).unwrap();
 slice.color = Color::from_rgb8(195,80,210);
 slice.style = Some(override_style);

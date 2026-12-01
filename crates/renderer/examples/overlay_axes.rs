@@ -267,25 +267,28 @@ fn shapes(r: &mut Renderer, out: &Path) -> Result {
     }
     themed(&mut chart, &theme, &mut specs)?;
     let data = |(x, y): (f64, f64)| Anchor::Data { x, y };
-    let gate = |color: Color, style: LineStylePreset, fill: bool| ShapeStyle {
-        fill: fill.then(|| Color::from_rgba(color.r, color.g, color.b, 0.08)),
-        border: AnnotationLineStyle {
-            color,
-            width: 2.5,
-            style,
-        },
-        below: false,
+    let gate = |color: Color, style: LineStylePreset, fill: bool| {
+        ShapeStyle::new()
+            .with_fill(fill.then(|| Color::from_rgba(color.r, color.g, color.b, 0.08)))
+            .with_border(
+                AnnotationLineStyle::new()
+                    .with_color(color)
+                    .with_width(2.5)
+                    .with_style(style),
+            )
+            .with_below(false)
     };
     let label = |at: (f64, f64), text: &str, color: Color| {
         Annotation::new(AnnotationKind::Text {
             anchor: data(at),
             text: RichText::plain(text, color, 20., ""),
-            box_style: Some(BoxStyle {
-                fill: Color::from_rgba(bg.r, bg.g, bg.b, 0.9),
-                border_color: Color::from_rgba(color.r, color.g, color.b, 0.6),
-                border_width: 1.5,
-                padding: 7.,
-            }),
+            box_style: Some(
+                BoxStyle::new()
+                    .with_fill(Color::from_rgba(bg.r, bg.g, bg.b, 0.9))
+                    .with_border_color(Color::from_rgba(color.r, color.g, color.b, 0.6))
+                    .with_border_width(1.5)
+                    .with_padding(7.),
+            ),
             align: Default::default(),
         })
     };

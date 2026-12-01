@@ -227,10 +227,7 @@ impl AnnotationMap {
         dy: f32,
         snap: &mut crate::layout::DragSnap,
     ) -> Option<NudgeResult> {
-        let areas = crate::layout::SnapAreas {
-            chart: Some(self.space.panel),
-            plot: Some(self.space.plot),
-        };
+        let areas = crate::layout::SnapAreas::new(Some(self.space.panel), Some(self.space.plot));
         self.map.drag_snapped(
             id,
             layer,
@@ -297,10 +294,8 @@ impl AnnotationMap {
         ) {
             return None;
         }
-        let moved = AnnotationElement {
-            handle: Some(model::annotation::AnnotationHandle::Vertex(vertex)),
-            ..element.clone()
-        };
+        let mut moved = element.clone();
+        moved.handle = Some(model::annotation::AnnotationHandle::Vertex(vertex));
         Some(layer.nudge(moved, &CpuTextMeasure::default(), dx, dy))
     }
 }
@@ -408,15 +403,15 @@ fn measure(
         return None;
     }
     let m = measure_rich_text(&scaled_rich_text(text, scale), policy);
-    Some(MeasuredText {
-        size: [
+    Some(MeasuredText::new(
+        [
             m.width / scale + padding * 2.0,
             m.height() / scale + padding * 2.0,
         ],
-        ascent: m.ascent / scale,
+        m.ascent / scale,
         padding,
-        em: text.font_size,
-    })
+        text.font_size,
+    ))
 }
 
 fn skip_reason(
@@ -740,12 +735,7 @@ fn place_item(
     if geometry(&item.kind, &space, text_size).is_none() {
         return Err(skip_reason(&item.kind, &space, text_size));
     }
-    Ok(AnnotationElement {
-        index,
-        space,
-        text: measured,
-        handle: None,
-    })
+    Ok(AnnotationElement::new(index, space, measured, None))
 }
 
 /// Where an annotation item that is not part of a layer yet would be drawn
@@ -781,13 +771,9 @@ pub fn preview_annotation(
     let element = place_item(0, item, space, scale, policy)?;
     // The element reads its item from a layer: a one-item layer holding a
     // shown copy of this configuration.
-    let layer = AnnotationLayer {
-        visible: true,
-        items: vec![Annotation {
-            visible: true,
-            ..item.clone()
-        }],
-    };
+    let layer = AnnotationLayer::new()
+        .with_visible(true)
+        .with_items(vec![item.clone().with_visible(true)]);
     let geometry = element.geometry(&layer).ok_or(AnnotationSkip::OutOfRange)?;
     let bounds = SelectionGeometry::bounds(&element, &layer, &CpuTextMeasure::default())
         .ok_or(AnnotationSkip::OutOfRange)?;
@@ -1081,11 +1067,11 @@ impl RadialAnnotationCache {
     ) -> RasterKey {
         RasterKey {
             layer: {
-                let AnnotationLayer { visible: _, items } = layer;
-                AnnotationLayer {
-                    visible: false,
-                    items: items.clone(),
-                }
+                let model::internal::fields::AnnotationLayerFields { visible: _, items } =
+                    model::internal::fields::annotation_layer(layer);
+                AnnotationLayer::new()
+                    .with_visible(false)
+                    .with_items(items.clone())
             },
             space,
             origin: [0.0, 0.0],
@@ -1230,15 +1216,15 @@ mod tests {
         let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut layer = AnnotationLayer {
-            visible: true,
-            items: vec![Annotation::new(AnnotationKind::Span {
-                axis: AnnotationAxis::X,
-                from: 2.,
-                to: 4.,
-                fill: Color::from_rgba(1., 0., 0., 0.5),
-            })],
-        };
+        let mut layer =
+            AnnotationLayer::new()
+                .with_visible(true)
+                .with_items(vec![Annotation::new(AnnotationKind::Span {
+                    axis: AnnotationAxis::X,
+                    from: 2.,
+                    to: 4.,
+                    fill: Color::from_rgba(1., 0., 0., 0.5),
+                })]);
         let map = rasterize(&RasterRequest {
             layer: &layer,
             space: space(),
@@ -1291,18 +1277,8 @@ mod tests {
     /// Some id of another map, standing in for the chart's own hit test.
     fn map_below() -> HitId {
         let mut map = HitMap::<AnnotationLayer>::for_state();
-        let _ = map.register(AnnotationElement {
-            index: 0,
-            space: space(),
-            text: None,
-            handle: None,
-        });
-        map.register(AnnotationElement {
-            index: 1,
-            space: space(),
-            text: None,
-            handle: None,
-        })
+        let _ = map.register(AnnotationElement::new(0, space(), None, None));
+        map.register(AnnotationElement::new(1, space(), None, None))
     }
 
     #[test]
@@ -1310,54 +1286,48 @@ mod tests {
         let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
             .lock()
             .unwrap();
-        let layer = AnnotationLayer {
-            visible: true,
-            items: vec![
-                Annotation::new(AnnotationKind::Span {
-                    axis: AnnotationAxis::X,
-                    from: 2.,
-                    to: 4.,
-                    fill: Color::from_rgba(1., 0., 0., 0.5),
-                }),
-                Annotation::new(AnnotationKind::ReferenceLine {
-                    axis: AnnotationAxis::Y,
-                    value: 0.5,
-                    style: AnnotationLineStyle {
-                        color: Color::BLACK,
-                        width: 2.,
-                        style: Default::default(),
-                    },
-                    label: Some(RichText::plain("half", Color::BLACK, 10., "")),
-                }),
-                Annotation::new(AnnotationKind::ReferenceLine {
-                    axis: AnnotationAxis::X,
-                    value: f64::NAN,
-                    style: Default::default(),
-                    label: None,
-                }),
-                Annotation::new(AnnotationKind::Text {
-                    anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
-                    text: RichText::plain("", Color::BLACK, 10., ""),
-                    box_style: None,
-                    align: Default::default(),
-                }),
-                Annotation::new(AnnotationKind::Arrow {
-                    from: Anchor::Data { x: 1., y: 0.1 },
-                    to: Anchor::Data { x: 9., y: 0.9 },
-                    style: Default::default(),
-                    text: None,
-                }),
-                Annotation {
-                    visible: false,
-                    ..Annotation::new(AnnotationKind::Text {
-                        anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
-                        text: RichText::plain("hidden", Color::BLACK, 10., ""),
-                        box_style: None,
-                        align: Default::default(),
-                    })
-                },
-            ],
-        };
+        let layer = AnnotationLayer::new().with_visible(true).with_items(vec![
+            Annotation::new(AnnotationKind::Span {
+                axis: AnnotationAxis::X,
+                from: 2.,
+                to: 4.,
+                fill: Color::from_rgba(1., 0., 0., 0.5),
+            }),
+            Annotation::new(AnnotationKind::ReferenceLine {
+                axis: AnnotationAxis::Y,
+                value: 0.5,
+                style: AnnotationLineStyle::new()
+                    .with_color(Color::BLACK)
+                    .with_width(2.)
+                    .with_style(Default::default()),
+                label: Some(RichText::plain("half", Color::BLACK, 10., "")),
+            }),
+            Annotation::new(AnnotationKind::ReferenceLine {
+                axis: AnnotationAxis::X,
+                value: f64::NAN,
+                style: Default::default(),
+                label: None,
+            }),
+            Annotation::new(AnnotationKind::Text {
+                anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
+                text: RichText::plain("", Color::BLACK, 10., ""),
+                box_style: None,
+                align: Default::default(),
+            }),
+            Annotation::new(AnnotationKind::Arrow {
+                from: Anchor::Data { x: 1., y: 0.1 },
+                to: Anchor::Data { x: 9., y: 0.9 },
+                style: Default::default(),
+                text: None,
+            }),
+            Annotation::new(AnnotationKind::Text {
+                anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
+                text: RichText::plain("hidden", Color::BLACK, 10., ""),
+                box_style: None,
+                align: Default::default(),
+            })
+            .with_visible(false),
+        ]);
         for scale in [1.0f32, 2.0] {
             let (w, h) = ((200. * scale) as u32, (120. * scale) as u32);
             let raster = rasterize(&RasterRequest {
@@ -1437,29 +1407,26 @@ mod tests {
         let mut s = space();
         s.x = AxisSpace::NONE;
         s.y = AxisSpace::NONE;
-        let layer = AnnotationLayer {
-            visible: true,
-            items: vec![
-                Annotation::new(AnnotationKind::Text {
-                    anchor: Anchor::Data { x: 1., y: 1. },
-                    text: RichText::plain("data", Color::BLACK, 10., ""),
-                    box_style: None,
-                    align: Default::default(),
-                }),
-                Annotation::new(AnnotationKind::Text {
-                    anchor: Anchor::Ratio { x: 0.2, y: 0.2 },
-                    text: RichText::plain("ratio", Color::BLACK, 10., ""),
-                    box_style: Some(BoxStyle::default()),
-                    align: Default::default(),
-                }),
-                Annotation::new(AnnotationKind::Span {
-                    axis: AnnotationAxis::X,
-                    from: 0.,
-                    to: 1.,
-                    fill: Color::BLACK,
-                }),
-            ],
-        };
+        let layer = AnnotationLayer::new().with_visible(true).with_items(vec![
+            Annotation::new(AnnotationKind::Text {
+                anchor: Anchor::Data { x: 1., y: 1. },
+                text: RichText::plain("data", Color::BLACK, 10., ""),
+                box_style: None,
+                align: Default::default(),
+            }),
+            Annotation::new(AnnotationKind::Text {
+                anchor: Anchor::Ratio { x: 0.2, y: 0.2 },
+                text: RichText::plain("ratio", Color::BLACK, 10., ""),
+                box_style: Some(BoxStyle::default()),
+                align: Default::default(),
+            }),
+            Annotation::new(AnnotationKind::Span {
+                axis: AnnotationAxis::X,
+                from: 0.,
+                to: 1.,
+                fill: Color::BLACK,
+            }),
+        ]);
         let raster = rasterize(&RasterRequest {
             layer: &layer,
             space: s,
@@ -1524,10 +1491,9 @@ mod tests {
             }),
         ];
         for scale in [1.0f32, 2.0] {
-            let layer = AnnotationLayer {
-                visible: true,
-                items: items.to_vec(),
-            };
+            let layer = AnnotationLayer::new()
+                .with_visible(true)
+                .with_items(items.to_vec());
             let raster = rasterize(&RasterRequest {
                 layer: &layer,
                 space: space(),
@@ -1547,10 +1513,7 @@ mod tests {
                     preview_annotation(item, space(), scale, FontPolicy::Standard).unwrap();
                 assert_eq!(Some(preview.geometry), element.geometry(&layer), "{index}");
                 assert_eq!(Some(preview.bounds), raster.map.bounds(id), "{index}");
-                let hidden = Annotation {
-                    visible: false,
-                    ..item.clone()
-                };
+                let hidden = item.clone().with_visible(false);
                 assert_eq!(
                     preview_annotation(&hidden, space(), scale, FontPolicy::Standard)
                         .unwrap()
@@ -1616,15 +1579,11 @@ mod tests {
         let mut sibling = config.clone();
         let area = config.chart_area.0;
         sibling.chart_area.0.x = area.x + area.width;
-        document.subplots.push(crate::Subplot {
-            config: sibling,
-            series: Vec::new(),
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
+        document.subplots.push(
+            crate::Subplot::new(sibling, &[])
+                .with_series(Vec::new())
+                .with_text_scale(Default::default()),
+        );
         let s = pixel_space_for_config(&document);
         assert_eq!(s.panel, RectF::from_rect(&document.document_area()));
         assert_eq!(s.panel.width, 2.0 * area.width as f32);
@@ -1638,22 +1597,21 @@ mod tests {
     // with that item's selection box, and only there.
     #[test]
     fn annotation_snap_guides_draw_with_the_selection_box() {
-        let layer = AnnotationLayer {
-            visible: true,
-            items: vec![Annotation::new(AnnotationKind::Text {
+        let layer = AnnotationLayer::new()
+            .with_visible(true)
+            .with_items(vec![Annotation::new(AnnotationKind::Text {
                 anchor: Anchor::Ratio { x: 0.2, y: 0.3 },
                 text: RichText::plain("Note", Color::BLACK, 12., ""),
                 box_style: None,
                 align: Default::default(),
-            })],
-        };
-        let guides = crate::layout::SnapGuides {
-            vertical: Some(crate::layout::SnapGuide {
+            })]);
+        let guides = crate::layout::SnapGuides::new(
+            Some(crate::layout::SnapGuide {
                 from: [100.0, 0.0],
                 to: [100.0, 120.0],
             }),
-            horizontal: None,
-        };
+            None,
+        );
         let magenta = |rgba: &[u8]| {
             rgba.chunks_exact(4)
                 .filter(|px| px[3] > 0 && px[0] > 170 && px[1] < 110 && px[2] > 90 && px[2] < px[0])

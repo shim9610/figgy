@@ -921,15 +921,9 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["sub_one".into(), "sub_two".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        renderer::Subplot::new(sub, &["sub_one", "sub_two"]).with_text_scale(Default::default()),
+    );
     let mut sub_one = bars("sub_one", GREEN, direction);
     sub_one.y_column = "one".into();
     let mut sub_two = bars("sub_two", MAGENTA, direction);
@@ -2008,15 +2002,9 @@ fn overlays_and_subplots_fit_their_own_stacks() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["five".into(), "six".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["five", "six"]).with_text_scale(Default::default()));
     let series: Vec<SeriesConfig> = ["one", "two", "three", "four", "five", "six"]
         .into_iter()
         .map(|id| bars(id, RED, direction))

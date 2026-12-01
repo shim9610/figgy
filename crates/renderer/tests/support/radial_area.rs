@@ -13,11 +13,13 @@ pub use selection::assert_selection_with_rerasterized_label;
 
 pub async fn check(gpu: RendererDevice) {
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let mut c = RadialChart {
-        slices: vec![RadialSlice::new("A", 1., Color::from_rgb8(220, 70, 40))],
-        labels: RadialLabels::Inside,
-        ..Default::default()
-    };
+    let mut c = RadialChart::new()
+        .with_slices(vec![RadialSlice::new(
+            "A",
+            1.,
+            Color::from_rgb8(220, 70, 40),
+        )])
+        .with_labels(RadialLabels::Inside);
     c.set_title_text("Resize data area");
     c.format_labels();
     let id = r.register_radial_chart_async(c.clone()).await.unwrap();

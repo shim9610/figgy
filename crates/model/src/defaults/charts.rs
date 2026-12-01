@@ -225,6 +225,16 @@ pub(crate) fn radial_chart() -> RadialChart {
     }
 }
 
+/// A new radial chart as hosts build it: [`radial_chart`] in the host
+/// default style ([`RadialStyle::sunburst`], #357). `RadialChart::new()` and,
+/// with the `helpers` feature, `RadialChart::default()` return it; a document
+/// that omits a field still reads [`radial_chart`].
+pub(crate) fn host_radial_chart() -> RadialChart {
+    let mut chart = radial_chart();
+    chart.style = RadialStyle::sunburst();
+    chart
+}
+
 /// The documented default of [`RadialInteraction`]: the value a document that
 /// omits it takes.
 pub(crate) fn radial_interaction() -> RadialInteraction {

@@ -351,13 +351,13 @@ fn an_overlay_layer_hits_with_its_own_datum() {
             let mut x_axis = AxisOptions::overlay_x("own x", RED);
             x_axis.out_margin = 50.0;
             let mut chart = Chart::new(bare());
-            chart.config_mut().overlays.push(OverlayLayer {
-                y_axis: AxisOptions::overlay_y("own y", RED),
-                link_x: false,
-                x_axis,
-                series: vec!["over".into()],
-                ..OverlayLayer::default()
-            });
+            chart.config_mut().overlays.push(
+                OverlayLayer::new()
+                    .with_y_axis(AxisOptions::overlay_y("own y", RED))
+                    .with_link_x(false)
+                    .with_x_axis(x_axis)
+                    .with_series(vec!["over".into()]),
+            );
             chart.set_overlay_x_range(0, 100.0, 200.0);
             chart.set_overlay_y_range(0, 0.0, 50.0);
             let mut config = chart.config().clone();

@@ -2003,12 +2003,23 @@ pub enum ThemeError {
 /// A subplot index past the chart's subplots (`RuleKind::SubplotIndex`):
 /// refused by the subplot setters and getters and, inside
 /// [`ThemeError::SubplotIndex`], by a theme scope.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubplotIndexError {
     /// The index asked for.
     pub index: usize,
     /// How many subplots the chart has.
     pub count: usize,
+}
+
+impl SubplotIndexError {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(index: usize, count: usize) -> Self {
+        Self { index, count }
+    }
 }
 
 impl SubplotIndexError {

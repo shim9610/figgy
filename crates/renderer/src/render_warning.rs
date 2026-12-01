@@ -305,14 +305,10 @@ impl fmt::Display for RenderWarning {
                 entry,
                 series_id,
                 reason,
-            } => crate::config::LegendWarning {
-                layer: *layer,
-                mismatch: crate::config::LegendSymbolMismatch {
-                    entry: *entry,
-                    series_id: series_id.clone(),
-                    reason: *reason,
-                },
-            }
+            } => crate::config::LegendWarning::new(
+                *layer,
+                crate::config::LegendSymbolMismatch::new(*entry, series_id.clone(), *reason),
+            )
             .fmt(f),
         }
     }

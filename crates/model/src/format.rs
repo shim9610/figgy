@@ -165,6 +165,7 @@ fn is_default_high(value: &i8) -> bool {
 
 /// One tick written by [`AutoNumberFormat`]: the number, or its mantissa
 /// when `exponent` is set (`mantissa × 10^exponent`).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoTickText {
     /// The plain number, or the mantissa of the exponent form.

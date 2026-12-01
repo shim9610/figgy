@@ -16064,15 +16064,9 @@ fn layered_test_config(overlays: usize, members: usize, subplots: usize) -> Conf
                 width: 240,
                 height: 240,
             });
-            crate::Subplot {
-                config,
-                series: vec![format!("p{i}")],
-                link_x: None,
-                link_y: None,
-                marker: None,
-                text_scale: Default::default(),
-                anchor: None,
-            }
+            crate::Subplot::new(config, &[])
+                .with_series(vec![format!("p{i}")])
+                .with_text_scale(Default::default())
         })
         .collect();
     c
@@ -17777,14 +17771,9 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
     }
     // The radial pipelines, through the renderer's own path (#512).
     renderer
-        .register_radial_chart(crate::radial::RadialChart {
-            slices: vec![crate::radial::RadialSlice::new(
-                "A",
-                1.0,
-                crate::Color::BLACK,
-            )],
-            ..Default::default()
-        })
+        .register_radial_chart(crate::radial::RadialChart::new().with_slices(vec![
+            crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
+        ]))
         .unwrap();
     let captured = session.finish();
     assert!(

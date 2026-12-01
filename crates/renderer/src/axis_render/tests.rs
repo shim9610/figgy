@@ -1068,11 +1068,11 @@ fn fitted_numeric_labels_fit_default_title_and_colorbar_bands() {
             Side::Left,
             &config.chart_area,
             &da,
-            TitleBand {
-                out_margin: axis.out_margin,
-                chart_title_margin: config.chart_title.top_margin,
-                edge_inset: config.colorbar_band(&Side::Left),
-            },
+            TitleBand::new(
+                axis.out_margin,
+                config.chart_title.top_margin,
+                config.colorbar_band(&Side::Left),
+            ),
             (0.0, 0.0),
             metrics,
         )

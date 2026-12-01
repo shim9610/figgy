@@ -1419,11 +1419,10 @@ impl CartesianHost {
                         add(AnnotationKind::ReferenceLine {
                             axis: AnnotationAxis::X,
                             value: cx,
-                            style: AnnotationLineStyle {
-                                color: accent,
-                                width: 1.5,
-                                style: renderer::line::LineStylePreset::Solid,
-                            },
+                            style: AnnotationLineStyle::new()
+                                .with_color(accent)
+                                .with_width(1.5)
+                                .with_style(renderer::line::LineStylePreset::Solid),
                             label: Some(RichText::plain("x ref", accent, 13.0, "")),
                         });
                     }
@@ -1431,11 +1430,10 @@ impl CartesianHost {
                         add(AnnotationKind::ReferenceLine {
                             axis: AnnotationAxis::Y,
                             value: cy,
-                            style: AnnotationLineStyle {
-                                color: accent,
-                                width: 1.5,
-                                style: renderer::line::LineStylePreset::Dash,
-                            },
+                            style: AnnotationLineStyle::new()
+                                .with_color(accent)
+                                .with_width(1.5)
+                                .with_style(renderer::line::LineStylePreset::Dash),
                             label: None,
                         });
                     }
@@ -2805,15 +2803,7 @@ fn new_subplot(parent: &Config, n: usize) -> Subplot {
     c.legend.visible = false;
     c.chart_title.text.segments = rich_segments_from_text(&format!("Subplot {n}"));
     c.set_active_layer(LayerRef::Base);
-    Subplot {
-        config: c,
-        series: Vec::new(),
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    }
+    Subplot::new(c, &[])
 }
 
 /// The series joined to `id` by a `LineFill::ToSeries` band, in either

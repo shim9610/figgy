@@ -3470,15 +3470,9 @@ fn a_streamed_source_on_a_probability_axis_is_refused() {
     let mut subplot = base.clone();
     let mut inner = base.clone();
     on(&mut inner.left_y);
-    subplot.subplots.push(renderer::Subplot {
-        config: inner,
-        series: vec!["m".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    subplot
+        .subplots
+        .push(renderer::Subplot::new(inner, &["m"]).with_text_scale(Default::default()));
     let cases = [
         ("x", on_x, vec![points.clone()]),
         ("y", on_y, vec![points.clone()]),

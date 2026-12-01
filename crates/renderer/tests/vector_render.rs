@@ -1258,15 +1258,10 @@ fn vector_series_draw_inside_their_subplot() {
         width: WIDTH,
         height: HEIGHT,
     });
-    chart.config_mut().subplots.push(Subplot {
-        config: sub.config().clone(),
-        series: vec!["arrows".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    chart
+        .config_mut()
+        .subplots
+        .push(Subplot::new(sub.config().clone(), &["arrows"]).with_text_scale(Default::default()));
     let series = [points("arrows", pixels(1.0))];
     let img = renderer
         .export_rgba(
@@ -1921,15 +1916,10 @@ fn streamlines_draw_inside_their_subplot() {
         width: WIDTH,
         height: HEIGHT,
     });
-    chart.config_mut().subplots.push(Subplot {
-        config: sub.config().clone(),
-        series: vec!["flow".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    chart
+        .config_mut()
+        .subplots
+        .push(Subplot::new(sub.config().clone(), &["flow"]).with_text_scale(Default::default()));
     let series = [thin_streamlines(Some(arrows()))];
     let img = renderer
         .export_rgba(
@@ -2005,11 +1995,10 @@ fn colour_mapped_vectors_in_a_subplot_read_its_own_colorbar() {
             height: HEIGHT,
         });
         sub.config_mut().colorbar = sub_bar;
-        chart.config_mut().subplots.push(Subplot {
-            config: sub.config().clone(),
-            series: vec!["arrows".into()],
-            ..Subplot::default()
-        });
+        chart
+            .config_mut()
+            .subplots
+            .push(Subplot::new(sub.config().clone(), &["arrows"]));
         chart.config().clone()
     };
     let mut style = pixels(1.0);
@@ -2102,11 +2091,10 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
                 height: HEIGHT,
             });
             sub.config_mut().colorbar = sub_bar;
-            chart.config_mut().subplots.push(Subplot {
-                config: sub.config().clone(),
-                series: vec![id.into()],
-                ..Subplot::default()
-            });
+            chart
+                .config_mut()
+                .subplots
+                .push(Subplot::new(sub.config().clone(), &[]).with_series(vec![id.into()]));
             chart.config().clone()
         };
     for (series, at, kind) in [

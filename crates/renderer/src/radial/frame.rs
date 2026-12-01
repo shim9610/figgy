@@ -157,10 +157,7 @@ impl RadialFrame {
         dy: f32,
         snap: &mut crate::layout::DragSnap,
     ) -> Option<crate::layout::NudgeResult> {
-        let areas = crate::layout::SnapAreas {
-            chart: Some(self.space.panel),
-            plot: Some(self.space.plot),
-        };
+        let areas = crate::layout::SnapAreas::new(Some(self.space.panel), Some(self.space.plot));
         self.decorations.drag_snapped(
             hit,
             chart,

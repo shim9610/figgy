@@ -18,6 +18,7 @@ pub use math::{
     derive(serde::Serialize, serde::Deserialize),
     serde(try_from = "rich_text_serde::RichTextIn")
 )]
+#[non_exhaustive]
 pub struct RichText {
     pub segments: Vec<RichSegment>,
     pub color: Color,
@@ -40,6 +41,54 @@ pub struct RichText {
         )
     )]
     pub align: TextAlign,
+}
+
+impl RichText {
+    /// Text of `segments` in `color`, `font_size` and `font`, aligned left.
+    pub fn new(
+        segments: Vec<RichSegment>,
+        color: Color,
+        font_size: f32,
+        font: impl Into<String>,
+    ) -> Self {
+        Self {
+            segments,
+            color,
+            font_size,
+            font: font.into(),
+            align: TextAlign::Left,
+        }
+    }
+
+    /// Sets [`Self::segments`], for chained construction.
+    pub fn with_segments(mut self, segments: Vec<RichSegment>) -> Self {
+        self.segments = segments;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::font`], for chained construction.
+    pub fn with_font(mut self, font: String) -> Self {
+        self.font = font;
+        self
+    }
+
+    /// Sets [`Self::align`], for chained construction.
+    pub fn with_align(mut self, align: TextAlign) -> Self {
+        self.align = align;
+        self
+    }
 }
 
 /// Horizontal alignment of the lines of a [`RichText`] inside its block.
@@ -130,6 +179,7 @@ impl CharSet {
     derive(serde::Deserialize),
     serde(try_from = "segment_serde::RichSegmentIn")
 )]
+#[non_exhaustive]
 pub struct RichSegment {
     /// The character. A Unicode superscript or subscript character (`⁻`,
     /// `²`, `₀`, …) is kept as written and draws as its base character at
@@ -185,6 +235,98 @@ pub struct RichSegment {
     /// no entry. `None` on every other segment, and on symbols written
     /// before the field existed.
     pub series_id: Option<String>,
+}
+
+impl RichSegment {
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: char) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::bold`], for chained construction.
+    pub fn with_bold(mut self, bold: bool) -> Self {
+        self.bold = bold;
+        self
+    }
+
+    /// Sets [`Self::italic`], for chained construction.
+    pub fn with_italic(mut self, italic: bool) -> Self {
+        self.italic = italic;
+        self
+    }
+
+    /// Sets [`Self::underline`], for chained construction.
+    pub fn with_underline(mut self, underline: bool) -> Self {
+        self.underline = underline;
+        self
+    }
+
+    /// Sets [`Self::superscript`], for chained construction.
+    pub fn with_superscript(mut self, superscript: bool) -> Self {
+        self.superscript = superscript;
+        self
+    }
+
+    /// Sets [`Self::subscript`], for chained construction.
+    pub fn with_subscript(mut self, subscript: bool) -> Self {
+        self.subscript = subscript;
+        self
+    }
+
+    /// Sets [`Self::char_set`], for chained construction.
+    pub fn with_char_set(mut self, char_set: CharSet) -> Self {
+        self.char_set = char_set;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: Option<f32>) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::field_em`], for chained construction.
+    pub fn with_field_em(mut self, field_em: Option<f32>) -> Self {
+        self.field_em = field_em;
+        self
+    }
+
+    /// Sets [`Self::rule`], for chained construction.
+    pub fn with_rule(mut self, rule: bool) -> Self {
+        self.rule = rule;
+        self
+    }
+
+    /// Sets [`Self::rule_dash`], for chained construction.
+    pub fn with_rule_dash(mut self, rule_dash: Option<Vec<f32>>) -> Self {
+        self.rule_dash = rule_dash;
+        self
+    }
+
+    /// Sets [`Self::math_node`], for chained construction.
+    pub fn with_math_node(mut self, math_node: Option<MathNode>) -> Self {
+        self.math_node = math_node;
+        self
+    }
+
+    /// Sets [`Self::math_parent`], for chained construction.
+    pub fn with_math_parent(mut self, math_parent: Option<MathSlot>) -> Self {
+        self.math_parent = math_parent;
+        self
+    }
+
+    /// Sets [`Self::series_id`], for chained construction.
+    pub fn with_series_id(mut self, series_id: Option<String>) -> Self {
+        self.series_id = series_id;
+        self
+    }
 }
 
 /// The wire form of [`RichSegment`]. `char_set` is two keys on the wire, so

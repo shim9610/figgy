@@ -1194,15 +1194,11 @@ fn probability_paper(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     for axis in [&mut config.left_y, &mut config.right_y] {
         axis.scale = AxisScale::Probability(normal);
     }
-    let mut times = Subplot {
-        config: cell(w, "Time to failure", "Time [h]", "Unreliability"),
-        series: vec!["failures".into(), "weibull_fit".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    };
+    let mut times = Subplot::new(
+        cell(w, "Time to failure", "Time [h]", "Unreliability"),
+        &["failures", "weibull_fit"],
+    )
+    .with_text_scale(Default::default());
     for axis in [&mut times.config.left_y, &mut times.config.right_y] {
         axis.scale = AxisScale::Probability(weibull);
     }
@@ -1308,11 +1304,10 @@ fn lollipop(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.annotations.items = vec![Annotation::new(AnnotationKind::ReferenceLine {
         axis: AnnotationAxis::X,
         value: 0.0,
-        style: AnnotationLineStyle {
-            color: Color::from_rgb8(60, 60, 60),
-            width: 1.2,
-            style: LineStylePreset::Solid,
-        },
+        style: AnnotationLineStyle::new()
+            .with_color(Color::from_rgb8(60, 60, 60))
+            .with_width(1.2)
+            .with_style(LineStylePreset::Solid),
         label: None,
     })];
     // The category names are long beside the axis title: lay the chrome
@@ -2088,10 +2083,7 @@ fn twin_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.right_y.line_visible = false;
     config.right_y.tick = renderer::config::TickVisibility::None;
     let rust = Color::from_rgb8(176, 64, 32);
-    let mut overlay = OverlayLayer {
-        series: vec!["pressure".into()],
-        ..Default::default()
-    };
+    let mut overlay = OverlayLayer::new().with_series(vec!["pressure".into()]);
     overlay.y_axis.out_margin = 110.0;
     overlay.y_axis.title_option.visible = true;
     overlay.y_axis.title_option.text =
@@ -2170,10 +2162,7 @@ fn axis_units(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     config.left_y.unit = Some(AxisUnit::new(5.0 / 32768.0, 0.0));
     let rust = Color::from_rgb8(176, 64, 32);
-    let mut overlay = OverlayLayer {
-        series: vec!["temperature".into()],
-        ..Default::default()
-    };
+    let mut overlay = OverlayLayer::new().with_series(vec!["temperature".into()]);
     overlay.y_axis.unit = Some(AxisUnit::new(1.0, -273.15));
     overlay.y_axis.out_margin = 110.0;
     overlay.y_axis.title_option.visible = true;
@@ -2228,14 +2217,10 @@ fn subplots(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         });
         c
     };
-    let sub = |config: Config, ids: &[&str]| Subplot {
-        config,
-        series: ids.iter().map(|s| s.to_string()).collect(),
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
+    let sub = |config: Config, ids: &[&str]| {
+        Subplot::new(config, &[])
+            .with_series(ids.iter().map(|s| s.to_string()).collect())
+            .with_text_scale(Default::default())
     };
     let rust = Color::from_rgb8(176, 64, 32);
     let green = Color::from_rgb8(40, 140, 90);
@@ -2256,10 +2241,7 @@ fn subplots(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         cell(w, h, "Daytime + twin axis", "Hour", "hPa"),
         &["daytime"],
     );
-    let mut twin = OverlayLayer {
-        series: vec!["daytime_humidity".into()],
-        ..Default::default()
-    };
+    let mut twin = OverlayLayer::new().with_series(vec!["daytime_humidity".into()]);
     twin.y_axis.out_margin = 90.0;
     twin.y_axis.title_option.visible = true;
     twin.y_axis.title_option.text = RichText::plain("%", green, 18.0, "");
@@ -2353,11 +2335,10 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         Annotation::new(AnnotationKind::ReferenceLine {
             axis: AnnotationAxis::Y,
             value: y0 + 0.63 * (y1 - y0),
-            style: AnnotationLineStyle {
-                color: red,
-                width: 1.5,
-                style: LineStylePreset::Dash,
-            },
+            style: AnnotationLineStyle::new()
+                .with_color(red)
+                .with_width(1.5)
+                .with_style(LineStylePreset::Dash),
             label: Some(RichText::plain("63 % (τ)", red, 14.0, "")),
         }),
         Annotation::new(AnnotationKind::Text {
@@ -2393,28 +2374,28 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 x: x0 + 0.45 * (x1 - x0),
                 y: y0 + 0.8 * (y1 - y0),
             },
-            style: ShapeStyle {
-                fill: Some(Color::from_rgba(0.2, 0.5, 0.9, 0.18)),
-                border: AnnotationLineStyle {
-                    color: Color::from_rgb8(40, 90, 180),
-                    width: 1.5,
-                    style: LineStylePreset::Solid,
-                },
-                below: true,
-            },
+            style: ShapeStyle::new()
+                .with_fill(Some(Color::from_rgba(0.2, 0.5, 0.9, 0.18)))
+                .with_border(
+                    AnnotationLineStyle::new()
+                        .with_color(Color::from_rgb8(40, 90, 180))
+                        .with_width(1.5)
+                        .with_style(LineStylePreset::Solid),
+                )
+                .with_below(true),
         }),
         Annotation::new(AnnotationKind::Ellipse {
             from: Anchor::Ratio { x: 0.7, y: 0.08 },
             to: Anchor::Ratio { x: 0.95, y: 0.3 },
-            style: ShapeStyle {
-                fill: Some(Color::from_rgba(0.9, 0.3, 0.2, 0.2)),
-                border: AnnotationLineStyle {
-                    color: red,
-                    width: 1.5,
-                    style: LineStylePreset::Dot,
-                },
-                below: false,
-            },
+            style: ShapeStyle::new()
+                .with_fill(Some(Color::from_rgba(0.9, 0.3, 0.2, 0.2)))
+                .with_border(
+                    AnnotationLineStyle::new()
+                        .with_color(red)
+                        .with_width(1.5)
+                        .with_style(LineStylePreset::Dot),
+                )
+                .with_below(false),
         }),
         Annotation::new(AnnotationKind::Polygon {
             vertices: vec![
@@ -2425,15 +2406,15 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 Anchor::Ratio { x: 0.8, y: 0.92 },
                 Anchor::Ratio { x: 0.7, y: 0.92 },
             ],
-            style: ShapeStyle {
-                fill: Some(Color::from_rgba(0.3, 0.7, 0.3, 0.25)),
-                border: AnnotationLineStyle {
-                    color: Color::from_rgb8(30, 120, 50),
-                    width: 1.5,
-                    style: LineStylePreset::Solid,
-                },
-                below: false,
-            },
+            style: ShapeStyle::new()
+                .with_fill(Some(Color::from_rgba(0.3, 0.7, 0.3, 0.25)))
+                .with_border(
+                    AnnotationLineStyle::new()
+                        .with_color(Color::from_rgb8(30, 120, 50))
+                        .with_width(1.5)
+                        .with_style(LineStylePreset::Solid),
+                )
+                .with_below(false),
         }),
     ];
     let mut config = chart.config().clone();
@@ -2999,16 +2980,15 @@ pub mod radial {
     /// share of its parent's span; two parents keep a remainder. Outside
     /// labels on the projects, inside labels within.
     pub fn sunburst_chart() -> RadialChart {
-        let node =
-            |label: &str, value: f64, rgb: (u8, u8, u8), children: Vec<RadialSlice>| RadialSlice {
-                children,
-                ..RadialSlice::new(label, value, Color::from_rgb8(rgb.0, rgb.1, rgb.2))
-            };
-        let mut chart = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.18 },
-            labels: RadialLabels::Outside,
-            label_format: RadialLabelFormat::NamePercent,
-            slices: vec![
+        let node = |label: &str, value: f64, rgb: (u8, u8, u8), children: Vec<RadialSlice>| {
+            RadialSlice::new(label, value, Color::from_rgb8(rgb.0, rgb.1, rgb.2))
+                .with_children(children)
+        };
+        let mut chart = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.18 })
+            .with_labels(RadialLabels::Outside)
+            .with_label_format(RadialLabelFormat::NamePercent)
+            .with_slices(vec![
                 node(
                     "Engineering",
                     48.0,
@@ -3061,26 +3041,22 @@ pub mod radial {
                         node("People", 10.0, (217, 249, 157), vec![]),
                     ],
                 ),
-            ],
-            ..Default::default()
-        };
+            ]);
         chart.set_title_text("Budget by department, team and project");
         chart.format_labels();
         chart
     }
 
     pub fn radial_chart() -> RadialChart {
-        let mut chart = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.5 },
-            slices: vec![
+        let mut chart = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+            .with_slices(vec![
                 RadialSlice::new("Search", 40.0, Color::from_rgb8(51, 132, 245)),
                 RadialSlice::new("Direct", 25.0, Color::from_rgb8(165, 216, 72)),
                 RadialSlice::new("Email", 15.0, Color::from_rgb8(80, 96, 121)),
                 RadialSlice::new("Social", 12.0, Color::from_rgb8(255, 151, 62)),
                 RadialSlice::new("Video", 8.0, Color::from_rgb8(48, 192, 230)),
-            ],
-            ..Default::default()
-        };
+            ]);
         chart.set_title_text("Traffic sources");
         chart.style = RadialStyle::three_dimensional();
         chart.format_labels();
@@ -4419,15 +4395,7 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     lower.right_y.scale = AxisScale::Logarithmic;
     lower.bottom_x.breaks = cut(AxisBreakStyle::Panels, 12.0, 88.0);
     lower.left_y.breaks = cut(AxisBreakStyle::Panels, 300.0, 1.0e4);
-    config.subplots = vec![Subplot {
-        config: lower,
-        series: vec!["peaks_log".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    }];
+    config.subplots = vec![Subplot::new(lower, &["peaks_log"]).with_text_scale(Default::default())];
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 100.0);
     chart.auto_fit_y(&r, "brk_lin", 0.1)?;
@@ -5128,18 +5096,14 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         axis.tick = renderer::config::TickVisibility::None;
     }
     inset.left_y.major_spacing = 0.000_1;
-    config.subplots.push(renderer::Subplot {
-        config: inset,
-        series: vec!["he-fine".into()],
-        link_x: None,
-        link_y: None,
-        // The window is derived from the inset (#205): the 3P* slot at the
-        // inset's energy range, drawn on every frame so it follows the
-        // inset and the view.
-        marker: Some(renderer::InsetMarker::default()),
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        renderer::Subplot::new(inset, &["he-fine"])
+            // The window is derived from the inset (#205): the 3P* slot at the
+            // inset's energy range, drawn on every frame so it follows the
+            // inset and the view.
+            .with_marker(Some(renderer::InsetMarker::default()))
+            .with_text_scale(Default::default()),
+    );
 
     let mut fine_style = series.style.clone();
     fine_style.label_side = renderer::energy_levels::LevelLabelSide::Above;

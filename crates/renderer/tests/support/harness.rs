@@ -313,11 +313,9 @@ impl RadialHost {
 
     /// The document a radial test's chart is registered with: one slice.
     pub fn placeholder() -> renderer::RadialChart {
-        renderer::RadialChart {
-            labels: renderer::RadialLabels::None,
-            slices: vec![renderer::RadialSlice::new("placeholder", 1.0, RED)],
-            ..Default::default()
-        }
+        renderer::RadialChart::new()
+            .with_labels(renderer::RadialLabels::None)
+            .with_slices(vec![renderer::RadialSlice::new("placeholder", 1.0, RED)])
     }
 
     /// The radial chart's calls.

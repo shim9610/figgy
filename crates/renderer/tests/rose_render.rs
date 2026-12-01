@@ -695,15 +695,9 @@ fn a_polar_subplot_draws_its_own_rose() {
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.subplots.push(Subplot {
-        config: cell,
-        series: vec!["one".into(), "two".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .subplots
+        .push(Subplot::new(cell, &["one", "two"]).with_text_scale(Default::default()));
     let chart = Chart::new(parent);
     let series = [bars("one", RED), bars("two", BLUE)];
     for scale in [1.0, 2.0] {

@@ -42,14 +42,12 @@ validates it. A renderer consumes this same model to prepare pixels and hit maps
 ```rust
 use model::{Color, RadialChart, RadialKind, RadialSlice};
 
-let mut chart = RadialChart {
-    kind: RadialKind::Donut { inner_radius: 0.55 },
-    slices: vec![
+let mut chart = RadialChart::new()
+    .with_kind(RadialKind::Donut { inner_radius: 0.55 })
+    .with_slices(vec![
         RadialSlice::new("Control", 30.0, Color::from_rgb8(40, 140, 200)),
         RadialSlice::new("Treatment", 50.0, Color::from_rgb8(220, 160, 60)),
-    ],
-    ..Default::default()
-};
+    ]);
 chart.slices[1].value = 70.0;
 assert!(chart.validate().is_ok());
 assert_eq!(chart.slices.iter().map(|slice| slice.value).sum::<f64>(), 100.0);

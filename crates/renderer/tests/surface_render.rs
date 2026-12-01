@@ -1944,15 +1944,9 @@ fn a_3d_subplot_draws_arrows_beside_a_flat_panel() {
     let mut arrows_3d_sub = flat_arrows.clone();
     arrows_3d_sub.series_id = "arrows_3d".into();
     let mut parent = Chart::new(flat.clone());
-    parent.config_mut().subplots.push(renderer::Subplot {
-        config: subplot.clone(),
-        series: vec!["arrows_3d".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent.config_mut().subplots.push(
+        renderer::Subplot::new(subplot.clone(), &["arrows_3d"]).with_text_scale(Default::default()),
+    );
     let series = [flat_arrows, arrows_3d_sub];
     for scale in [1.0f32, 2.0] {
         let document = r
@@ -2718,15 +2712,9 @@ fn a_3d_subplot_draws_a_mesh_surface_beside_a_flat_panel() {
     let mut mesh_3d = flat_mesh.clone();
     mesh_3d.series_id = "mesh_3d".into();
     let mut parent = Chart::new(flat.clone());
-    parent.config_mut().subplots.push(renderer::Subplot {
-        config: subplot.clone(),
-        series: vec!["mesh_3d".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent.config_mut().subplots.push(
+        renderer::Subplot::new(subplot.clone(), &["mesh_3d"]).with_text_scale(Default::default()),
+    );
     let series = [flat_mesh, mesh_3d];
     for scale in [1.0f32, 2.0] {
         let document = r

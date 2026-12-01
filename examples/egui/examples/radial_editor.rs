@@ -106,19 +106,17 @@ impl Editor {
             wgpu::TextureFormat::Rgba8Unorm,
             64 * 1024,
         )?;
-        let chart = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.5 },
-            slices: vec![
+        let chart = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+            .with_slices(vec![
                 RadialSlice::new("Search", 40.0, Color::from_rgb8(51, 132, 245)),
                 RadialSlice::new("Direct", 25.0, Color::from_rgb8(165, 216, 72)),
                 RadialSlice::new("Email", 15.0, Color::from_rgb8(80, 96, 121)),
                 RadialSlice::new("Union", 12.0, Color::from_rgb8(255, 151, 62)),
                 RadialSlice::new("Video", 8.0, Color::from_rgb8(48, 192, 230)),
-            ],
-            style: RadialStyle::three_dimensional(),
-            ..Default::default()
-        }
-        .with_title("Select a slice to edit");
+            ])
+            .with_style(RadialStyle::three_dimensional())
+            .with_title("Select a slice to edit");
         let radial = renderer.register_radial_chart(chart)?;
         Ok(Self {
             state,

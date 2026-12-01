@@ -20,14 +20,12 @@ fn renderer() -> RadialCache {
 }
 
 fn chart() -> RadialChart {
-    let mut c = RadialChart {
-        slices: vec![
+    let mut c = RadialChart::new()
+        .with_slices(vec![
             RadialSlice::new("North", 35., crate::Color::from_rgb8(100, 145, 185)),
             RadialSlice::new("South", 65., crate::Color::from_rgb8(90, 170, 110)),
-        ],
-        labels: RadialLabels::Outside,
-        ..Default::default()
-    };
+        ])
+        .with_labels(RadialLabels::Outside);
     c.set_title_text("Snap");
     c.format_labels();
     c

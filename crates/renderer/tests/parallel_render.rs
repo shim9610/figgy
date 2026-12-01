@@ -414,11 +414,8 @@ fn a_registered_parallel_subplot_beside_a_cartesian_root_draws_and_picks() {
         width: WIDTH,
         height: HEIGHT / 2,
     });
-    root.subplots.push(renderer::Subplot {
-        config: cell.clone(),
-        series: vec!["rows".into()],
-        ..renderer::Subplot::default()
-    });
+    root.subplots
+        .push(renderer::Subplot::new(cell.clone(), &["rows"]));
     assert!(root.parallel().is_none(), "the root stays rectangular");
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
@@ -1221,11 +1218,8 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
             height: HEIGHT / 2,
         });
         cell.colorbar = cell_bar;
-        root.subplots.push(renderer::Subplot {
-            config: cell.clone(),
-            series: vec!["rows".into()],
-            ..renderer::Subplot::default()
-        });
+        root.subplots
+            .push(renderer::Subplot::new(cell.clone(), &["rows"]));
         (root, cell)
     };
     let coloured = || vec![series("rows", &columns, RED, Some("rows_class"))];

@@ -161,13 +161,13 @@ fn snap_guides_are_drawn_only_with_the_selection_box() {
     let title = map.find("chart_title").unwrap();
     let selection = map.selection_box(title, &config, &measure).unwrap();
     assert!(selection.snap_guides().is_empty());
-    let guides = SnapGuides {
-        vertical: Some(crate::layout::SnapGuide {
+    let guides = SnapGuides::new(
+        Some(crate::layout::SnapGuide {
             from: [160.0, 0.0],
             to: [160.0, 240.0],
         }),
-        horizontal: None,
-    };
+        None,
+    );
     let raster = |boxes: &[crate::SelectionBox]| {
         crate::axis_render::try_raster_chart_layer_to_rgba_with_selection_at(
             &config,

@@ -95,24 +95,12 @@ fn document() -> Config {
         (0.0, 1.0),
     );
     c.subplots = vec![
-        Subplot {
-            config: first,
-            series: vec!["s1".into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        },
-        Subplot {
-            config: second,
-            series: Vec::new(),
-            link_x: Some(CellRef::Parent),
-            link_y: Some(CellRef::Subplot(0)),
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        },
+        Subplot::new(first, &["s1"]).with_text_scale(Default::default()),
+        Subplot::new(second, &[])
+            .with_series(Vec::new())
+            .with_link_x(CellRef::Parent)
+            .with_link_y(CellRef::Subplot(0))
+            .with_text_scale(Default::default()),
     ];
     c.sync_subplot_links(None);
     c
@@ -503,15 +491,11 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
     }
     inset.plot_background = Some(Color::WHITE);
     let inset_area = inset.chart_area.0;
-    config.subplots.push(Subplot {
-        config: inset,
-        series: Vec::new(),
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        Subplot::new(inset, &[])
+            .with_series(Vec::new())
+            .with_text_scale(Default::default()),
+    );
     let plain = fresh_frame(&config);
     let mut r = renderer();
     let chart = Chart::new(config.clone());
@@ -2004,10 +1988,10 @@ fn a_tiny_inset_holding_an_inset_is_refused_by_name() {
     );
     child.chart_title.visible = false;
     let mut nested = Subplot::new(child, &[]);
-    nested.anchor = Some(crate::InsetAnchor {
-        parent: CellRef::Subplot(2),
-        frame: [[0.5, 0.9], [0.1, 0.5]],
-    });
+    nested.anchor = Some(crate::InsetAnchor::new(
+        CellRef::Subplot(2),
+        [[0.5, 0.9], [0.1, 0.5]],
+    ));
     config.subplots.push(nested);
     let refused = |result: Result<()>| {
         assert!(

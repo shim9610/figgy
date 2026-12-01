@@ -878,15 +878,9 @@ fn overlays_subplots_and_line_offsets_draw_their_pieces() {
         overlay.series = vec!["ov".into()];
         let mut document = base.clone();
         document.overlays.push(overlay);
-        document.subplots.push(renderer::Subplot {
-            config: sub,
-            series: vec!["sub".into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
+        document
+            .subplots
+            .push(renderer::Subplot::new(sub, &["sub"]).with_text_scale(Default::default()));
         document.line_offsets = Some(
             renderer::data_config::LineOffsets::new()
                 .with_series(vec!["lo0".into(), "lo1".into()])
@@ -1032,11 +1026,9 @@ fn annotations_across_a_gap_are_drawn_per_piece() {
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: AnnotationAxis::X,
                 value: 7.0,
-                style: renderer::AnnotationLineStyle {
-                    color: BLUE,
-                    width: 3.0,
-                    ..Default::default()
-                },
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(BLUE)
+                    .with_width(3.0),
                 label: None,
             }),
         ];
@@ -1403,15 +1395,10 @@ fn layered_document_with(layer: &str, feature: Feature) -> (renderer::Config, Ve
     if layer == "subplot" {
         feature.on_chart(&mut sub);
     }
-    document.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["subplot".into(), "subplot overlay".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    document.subplots.push(
+        renderer::Subplot::new(sub, &["subplot", "subplot overlay"])
+            .with_text_scale(Default::default()),
+    );
     let series = vec![
         markers("base", "ax", "ay", RED),
         markers("overlay", "ax", "ay", BLUE),

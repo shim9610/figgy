@@ -329,13 +329,13 @@ impl FiggyChart {
 
     pub(in crate::web) fn label_text(&self, label: &str) -> Result<RichText, JsValue> {
         let content = &self.chart_config()?.legend.content;
-        Ok(RichText {
-            segments: rich_segments_from_label(label),
-            color: content.color,
-            font_size: content.font_size,
-            font: content.font.clone(),
-            align: content.align,
-        })
+        Ok(RichText::new(
+            rich_segments_from_label(label),
+            content.color,
+            content.font_size,
+            content.font.clone(),
+        )
+        .with_align(content.align))
     }
 
     pub(in crate::web) fn request_host_redraw(&mut self) {

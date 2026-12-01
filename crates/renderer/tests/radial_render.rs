@@ -20,18 +20,13 @@ static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// the tests switch one on where they test it. The host default draws
 /// white separators (#357).
 fn chart() -> RadialChart {
-    RadialChart {
-        labels: RadialLabels::None,
-        slices: vec![
+    RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_slices(vec![
             RadialSlice::new("A", 25.0, Color::new(1.0, 0.0, 0.0, 1.0)),
             RadialSlice::new("B", 75.0, Color::new(0.0, 0.0, 1.0, 1.0)),
-        ],
-        style: RadialStyle {
-            outline: RadialOutline::default(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+        ])
+        .with_style(RadialStyle::new().with_outline(RadialOutline::default()))
 }
 /// The GPU pick at `p`, resolved.
 fn pick(frame: &Arc<RadialFrame>, p: [f32; 2]) -> Option<RadialTarget> {
@@ -323,14 +318,14 @@ fn radial_detail_and_all_materials_render_and_change() {
     let mut c = chart();
     c.labels = RadialLabels::Inside;
     c.font_size = 12.0;
-    c.split = Some(RadialSplit {
-        slice_index: 1,
-        kind: RadialKind::Pie,
-        children: vec![
+    c.split = Some(RadialSplit::new(
+        1,
+        vec![
             RadialSlice::new("D", 25.0, Color::from_rgb8(0, 200, 150)),
             RadialSlice::new("E", 50.0, Color::from_rgb8(220, 180, 80)),
         ],
-    });
+        RadialKind::Pie,
+    ));
     c.format_labels();
     let mut r = renderer();
     let mut images = Vec::new();
@@ -422,12 +417,7 @@ fn radial_editing_options_invalidate_pixels_but_hover_reuses_labels() {
         ),
         (
             "individual style",
-            Box::new(|c| {
-                c.slices[0].style = Some(RadialStyle {
-                    material: Material::Toon,
-                    ..c.style.clone()
-                })
-            }),
+            Box::new(|c| c.slices[0].style = Some(c.style.clone().with_material(Material::Toon))),
         ),
         (
             "individual label format",
@@ -632,14 +622,14 @@ fn radial_gpu_pick_agrees_with_the_cpu_twin() {
     let mut split = solid.clone();
     split.interaction = Default::default();
     split.style.tilt_degrees = 30.0;
-    split.split = Some(RadialSplit {
-        slice_index: 1,
-        kind: RadialKind::Pie,
-        children: vec![
+    split.split = Some(RadialSplit::new(
+        1,
+        vec![
             RadialSlice::new("D", 50.0, Color::from_rgb8(200, 120, 20)),
             RadialSlice::new("E", 25.0, Color::from_rgb8(120, 20, 200)),
         ],
-    });
+        RadialKind::Pie,
+    ));
     split.interaction.selected = Some(RadialTarget::detail(0));
     charts.push(split);
     let (mut compared, mut edges) = (0usize, 0usize);
@@ -710,14 +700,14 @@ fn radial_step_selection_moves_the_highlight_to_each_slice() {
         RadialSlice::new("B", 40.0, Color::from_rgb8(40, 80, 220)),
         RadialSlice::new("C", 35.0, Color::from_rgb8(40, 170, 70)),
     ];
-    c.split = Some(RadialSplit {
-        slice_index: 2,
-        kind: RadialKind::Pie,
-        children: vec![
+    c.split = Some(RadialSplit::new(
+        2,
+        vec![
             RadialSlice::new("D", 30.0, Color::from_rgb8(200, 140, 20)),
             RadialSlice::new("E", 10.0, Color::from_rgb8(130, 30, 190)),
         ],
-    });
+        RadialKind::Pie,
+    ));
     let targets = [
         RadialTarget::main(0),
         RadialTarget::main(2),
@@ -826,12 +816,10 @@ fn radial_rounding_changes_geometry_and_outline_is_resolution_independent() {
         colored(&sharp) > colored(&rounded) + 50,
         "rounding must cut real corners"
     );
-    c.style.outline = RadialOutline {
-        rim: true,
-        separators: true,
-        width: 2.0,
-        ..Default::default()
-    };
+    c.style.outline = RadialOutline::new()
+        .with_rim(true)
+        .with_separators(true)
+        .with_width(2.0);
     let one = r
         .radial_with(&c)
         .export_rgba((320, 320), renderer::ExportOptions::document(1.0))
@@ -885,13 +873,11 @@ fn radial_secondary_controls_and_detail_edits_are_not_stale() {
     c.style.tilt_degrees = 35.0;
     c.style.inner_corner = 0.05;
     c.style.outer_corner = 0.05;
-    c.style.outline = RadialOutline {
-        rim: true,
-        separators: true,
-        emphasis: true,
-        width: 1.5,
-        ..Default::default()
-    };
+    c.style.outline = RadialOutline::new()
+        .with_rim(true)
+        .with_separators(true)
+        .with_emphasis(true)
+        .with_width(1.5);
     c.interaction.hovered = Some(RadialTarget::main(0));
     c.interaction.hover_progress = 0.5;
     c.format_labels();
@@ -924,21 +910,11 @@ fn radial_secondary_controls_and_detail_edits_are_not_stale() {
         ),
         (
             "per slice light",
-            Box::new(|c| {
-                c.slices[0].style = Some(RadialStyle {
-                    light: [1.0, 1.0, 0.2],
-                    ..c.style.clone()
-                })
-            }),
+            Box::new(|c| c.slices[0].style = Some(c.style.clone().with_light([1.0, 1.0, 0.2]))),
         ),
         (
             "per slice shadow",
-            Box::new(|c| {
-                c.slices[0].style = Some(RadialStyle {
-                    shadow: true,
-                    ..c.style.clone()
-                })
-            }),
+            Box::new(|c| c.slices[0].style = Some(c.style.clone().with_shadow(true))),
         ),
     ];
     for (name, edit) in edits {
@@ -977,14 +953,14 @@ fn radial_secondary_controls_and_detail_edits_are_not_stale() {
     drain(&mut r);
     c.interaction = RadialInteraction::default();
     c.labels = RadialLabels::None;
-    c.split = Some(RadialSplit {
-        slice_index: 1,
-        kind: RadialKind::Donut { inner_radius: 0.4 },
-        children: vec![
+    c.split = Some(RadialSplit::new(
+        1,
+        vec![
             RadialSlice::new("D", 25.0, Color::from_rgb8(30, 180, 90)),
             RadialSlice::new("E", 50.0, Color::from_rgb8(240, 180, 30)),
         ],
-    });
+        RadialKind::Donut { inner_radius: 0.4 },
+    ));
     let original = r
         .radial_with(&c)
         .export_rgba((640, 360), renderer::ExportOptions::document(1.0))
@@ -1123,7 +1099,7 @@ fn radial_labels_draw_the_slice_text() {
 #[test]
 fn radial_ssot_fields_are_explicit() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let RadialChart {
+    let model::internal::fields::RadialChartFields {
         decorations: _,
         chart_title: _,
         // Layer foundation: `active_layer` only routes interaction and never
@@ -1151,29 +1127,32 @@ fn radial_ssot_fields_are_explicit() {
         // Moves inner-ring labels too small to read outside (#357); part of
         // the frame key, so an edit redraws the frame.
         inner_label_fallback: _,
-    } = RadialChart::default();
+    } = model::internal::fields::radial_chart(&RadialChart::default());
     // Independent title fields are covered by the three CPU layout/pixel tests.
     // `ChartTitleOptions` is sealed (#551): a new field fails to compile in
     // `ssot_invalidation_tests`, whose `internal::fields` view of it is
-    // exhaustive, and the review belongs there. The rich text stays exhaustive.
+    // exhaustive, and the review belongs there. The rich text stays exhaustive
+    // through its own view.
     // The offsets and `top_margin` must be 0 on a radial chart (its
     // position is in `decorations`); validation enforces it.
+    let title =
+        renderer::config::ChartTitleOptions::from_legacy_plain("Title", "", 16., Color::BLACK);
     let renderer::config::ChartTitleOptions {
         visible: _,
         offset_x: _,
         offset_y: _,
         top_margin: _,
-        text:
-            renderer::text::RichText {
-                segments: _,
-                color: _,
-                font_size: _,
-                font: _,
-                align: _,
-            },
+        text,
         ..
-    } = renderer::config::ChartTitleOptions::from_legacy_plain("Title", "", 16., Color::BLACK);
-    let RadialStyle {
+    } = &title;
+    let model::internal::fields::RichTextFields {
+        segments: _,
+        color: _,
+        font_size: _,
+        font: _,
+        align: _,
+    } = model::internal::fields::rich_text(text);
+    let model::internal::fields::RadialStyleFields {
         material: _,
         tilt_degrees: _,
         depth: _,
@@ -1191,8 +1170,8 @@ fn radial_ssot_fields_are_explicit() {
         hover_brightness: _,
         gloss: _,
         texture_angle_degrees: _,
-    } = RadialStyle::default();
-    let RadialSlice {
+    } = model::internal::fields::radial_style(&RadialStyle::default());
+    let model::internal::fields::RadialSliceFields {
         label: _,
         value: _,
         color: _,
@@ -1204,36 +1183,34 @@ fn radial_ssot_fields_are_explicit() {
         text: _,
         text_generated: _,
         children: _,
-    } = RadialSlice::new("A", 1.0, Color::WHITE);
-    let RadialOutline {
+    } = model::internal::fields::radial_slice(&RadialSlice::new("A", 1.0, Color::WHITE));
+    let model::internal::fields::RadialOutlineFields {
         rim: _,
         separators: _,
         emphasis: _,
         width: _,
         color: _,
-    } = RadialOutline::default();
-    let RadialInteraction {
+    } = model::internal::fields::radial_outline(&RadialOutline::default());
+    let model::internal::fields::RadialInteractionFields {
         hovered: _,
         selected: _,
         hover_progress: _,
-    } = RadialInteraction::default();
+    } = model::internal::fields::radial_interaction(&RadialInteraction::default());
 }
 
 #[test]
 fn radial_inside_labels_follow_lift_without_raster_reallocation() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
-    let mut c = RadialChart {
-        background: Color::new(0.0, 0.0, 0.0, 1.0),
-        labels: RadialLabels::Inside,
-        label_format: RadialLabelFormat::Name,
-        slices: vec![RadialSlice::new(
+    let mut c = RadialChart::new()
+        .with_background(Color::new(0.0, 0.0, 0.0, 1.0))
+        .with_labels(RadialLabels::Inside)
+        .with_label_format(RadialLabelFormat::Name)
+        .with_slices(vec![RadialSlice::new(
             "AAA",
             100.0,
             Color::from_rgb8(10, 30, 100),
-        )],
-        ..Default::default()
-    };
+        )]);
     c.style.tilt_degrees = 40.0;
     c.style.depth = 0.1;
     c.style.hover_lift = 0.15;
@@ -1280,26 +1257,22 @@ fn radial_inside_labels_follow_lift_without_raster_reallocation() {
 fn radial_paper_wall_grain_varies_with_height_instead_of_extruding_stripes() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
-    let mut c = RadialChart {
-        labels: RadialLabels::None,
-        kind: RadialKind::Donut { inner_radius: 0.45 },
-        slices: vec![RadialSlice::new(
+    let mut c = RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_kind(RadialKind::Donut { inner_radius: 0.45 })
+        .with_slices(vec![RadialSlice::new(
             "Paper",
             100.0,
             Color::from_rgb8(180, 180, 180),
-        )],
-        ..Default::default()
-    };
-    c.style = RadialStyle {
-        material: Material::Paper,
-        depth: 0.4,
-        tilt_degrees: 55.0,
-        bevel: 0.0,
-        texture_strength: 1.0,
-        shadow: false,
-        hover_lift: 0.0,
-        ..Default::default()
-    };
+        )]);
+    c.style = RadialStyle::new()
+        .with_material(Material::Paper)
+        .with_depth(0.4)
+        .with_tilt_degrees(55.0)
+        .with_bevel(0.0)
+        .with_texture_strength(1.0)
+        .with_shadow(false)
+        .with_hover_lift(0.0);
     let plain = {
         let mut plain = c.clone();
         plain.style.texture_strength = 0.0;
@@ -1367,32 +1340,30 @@ fn radial_raised_rims_include_visible_top_wall_creases() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
     for (hole, bevel, tilt, scale) in [(0.0, 0.0, 35.0, 1.0), (0.45, 0.04, 55.0, 2.0)] {
-        let mut c = RadialChart {
-            labels: RadialLabels::None,
-            kind: if hole == 0.0 {
+        let mut c = RadialChart::new()
+            .with_labels(RadialLabels::None)
+            .with_kind(if hole == 0.0 {
                 RadialKind::Pie
             } else {
                 RadialKind::Donut { inner_radius: hole }
-            },
-            slices: vec![RadialSlice::new(
+            })
+            .with_slices(vec![RadialSlice::new(
                 "Surface",
                 1.0,
                 Color::from_rgb8(180, 180, 180),
-            )],
-            style: RadialStyle {
-                depth: 0.3,
-                tilt_degrees: tilt,
-                bevel,
-                hover_lift: 0.0,
-                outline: RadialOutline {
-                    width: 2.0,
-                    color: Color::BLACK,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+            )])
+            .with_style(
+                RadialStyle::new()
+                    .with_depth(0.3)
+                    .with_tilt_degrees(tilt)
+                    .with_bevel(bevel)
+                    .with_hover_lift(0.0)
+                    .with_outline(
+                        RadialOutline::new()
+                            .with_width(2.0)
+                            .with_color(Color::BLACK),
+                    ),
+            );
         let plain = r
             .radial_with(&c)
             .export_rgba((384, 320), renderer::ExportOptions::document(scale))
@@ -1497,25 +1468,23 @@ fn radial_raised_rims_include_visible_top_wall_creases() {
 fn radial_wood_is_matte_irregular_surface_grain_not_bands_or_wall_stripes() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = renderer();
-    let mut c = RadialChart {
-        labels: RadialLabels::None,
-        slices: vec![RadialSlice::new(
+    let mut c = RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_slices(vec![RadialSlice::new(
             "Plywood",
             1.0,
             Color::from_rgb8(180, 180, 180),
-        )],
-        style: RadialStyle {
-            material: Material::Wood,
-            depth: 0.4,
-            tilt_degrees: 55.0,
-            bevel: 0.0,
-            texture_strength: 0.0,
-            shadow: false,
-            hover_lift: 0.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+        )])
+        .with_style(
+            RadialStyle::new()
+                .with_material(Material::Wood)
+                .with_depth(0.4)
+                .with_tilt_degrees(55.0)
+                .with_bevel(0.0)
+                .with_texture_strength(0.0)
+                .with_shadow(false)
+                .with_hover_lift(0.0),
+        );
     let plain = r
         .radial_with(&c)
         .export_rgba((512, 512), renderer::ExportOptions::document(1.0))
@@ -1589,11 +1558,11 @@ fn a_split_past_the_slices_is_refused_by_prepare_and_every_export() {
     for slice_index in [chart().slices.len(), usize::MAX] {
         let mut c = chart();
         c.labels = RadialLabels::Outside;
-        c.split = Some(RadialSplit {
+        c.split = Some(RadialSplit::new(
             slice_index,
-            kind: RadialKind::Pie,
-            children: vec![RadialSlice::new("D", 25.0, Color::from_rgb8(0, 200, 150))],
-        });
+            vec![RadialSlice::new("D", 25.0, Color::from_rgb8(0, 200, 150))],
+            RadialKind::Pie,
+        ));
         c.format_labels();
         let context = format!("split.slice_index {slice_index}");
         assert!(
@@ -1695,14 +1664,14 @@ fn a_flat_chart_draws_the_same_pixels_as_its_sampled_path() {
     cases.push(c);
     let mut c = chart();
     c.kind = donut;
-    c.split = Some(RadialSplit {
-        slice_index: 1,
-        kind: RadialKind::Pie,
-        children: vec![
+    c.split = Some(RadialSplit::new(
+        1,
+        vec![
             RadialSlice::new("D", 25.0, Color::from_rgb8(0, 200, 150)),
             RadialSlice::new("E", 50.0, Color::from_rgb8(220, 180, 80)),
         ],
-    });
+        RadialKind::Pie,
+    ));
     cases.push(c);
     let mut r = renderer();
     for (index, flat) in cases.iter().enumerate() {

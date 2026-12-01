@@ -157,6 +157,7 @@ pub fn value_in_cut(axis: &AxisOptions, value: f64) -> bool {
 
 /// One cut of a broken axis in `t` space (#200): the raw interval
 /// `from..to` of the cut values is drawn as the gap `start..end`.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BreakKnot {
     pub from: f64,

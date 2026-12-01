@@ -460,6 +460,7 @@ impl ConstellationOptions {
 }
 
 /// UI-facing metadata for one stylized-mode parameter.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StyleParamSpec {

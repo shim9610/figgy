@@ -227,11 +227,9 @@ fn annotations_place_and_round_trip_on_a_probability_axis() {
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: AnnotationAxis::Y,
                 value: 0.9,
-                style: renderer::AnnotationLineStyle {
-                    color: BLUE,
-                    width: 3.0,
-                    ..Default::default()
-                },
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(BLUE)
+                    .with_width(3.0),
                 label: None,
             }),
         ];
@@ -355,10 +353,7 @@ fn an_overlay_on_a_logistic_axis_draws_and_picks_by_its_axis() {
         markers("over", "ox", "oy", RED),
     ];
     let mut config = chart_with_y(AxisScale::Linear, 0.0, 100.0);
-    let mut overlay = renderer::OverlayLayer {
-        series: vec!["over".into()],
-        ..Default::default()
-    };
+    let mut overlay = renderer::OverlayLayer::new().with_series(vec!["over".into()]);
     overlay.y_axis.scale = AxisScale::Probability(ProbabilityScale::Logistic);
     overlay.y_axis.min = 0.01;
     overlay.y_axis.max = 0.99;
@@ -406,15 +401,11 @@ fn a_subplot_linked_to_a_weibull_axis_takes_its_scale() {
     sub_config.left_y.scale = AxisScale::Linear;
     sub_config.left_y.min = 0.0;
     sub_config.left_y.max = 100.0;
-    config.subplots = vec![renderer::Subplot {
-        config: sub_config,
-        series: vec!["sub".into()],
-        link_x: None,
-        link_y: Some(renderer::CellRef::Parent),
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    }];
+    config.subplots = vec![
+        renderer::Subplot::new(sub_config, &["sub"])
+            .with_link_y(renderer::CellRef::Parent)
+            .with_text_scale(Default::default()),
+    ];
     let linked = config.subplot_config(0).expect("the subplot resolves");
     assert_eq!(
         linked.left_y.scale,

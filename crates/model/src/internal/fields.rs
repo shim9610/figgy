@@ -1546,3 +1546,404 @@ pub fn color_bar_options(value: &crate::config::ColorBarOptions) -> ColorBarOpti
         axis,
     }
 }
+
+/// Every field of [`crate::layer::OverlayLayer`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct OverlayLayerFields<'a> {
+    pub y_axis: &'a crate::config::AxisOptions,
+    pub link_x: &'a bool,
+    pub x_axis: &'a crate::config::AxisOptions,
+    pub link_y: &'a bool,
+    pub series: &'a Vec<String>,
+    pub legend: &'a Option<crate::legend::Legend>,
+}
+
+/// Borrow every field of `value`.
+pub fn overlay_layer(value: &crate::layer::OverlayLayer) -> OverlayLayerFields<'_> {
+    let crate::layer::OverlayLayer {
+        y_axis,
+        link_x,
+        x_axis,
+        link_y,
+        series,
+        legend,
+    } = value;
+    OverlayLayerFields {
+        y_axis,
+        link_x,
+        x_axis,
+        link_y,
+        series,
+        legend,
+    }
+}
+
+/// Every field of [`crate::layer::Subplot`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct SubplotFields<'a> {
+    pub config: &'a crate::config::Config,
+    pub series: &'a Vec<String>,
+    pub link_x: &'a Option<crate::layer::CellRef>,
+    pub link_y: &'a Option<crate::layer::CellRef>,
+    pub marker: &'a Option<crate::layer::InsetMarker>,
+    pub text_scale: &'a crate::layer::SubplotTextScale,
+    pub anchor: &'a Option<crate::layer::InsetAnchor>,
+}
+
+/// Borrow every field of `value`.
+pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
+    let crate::layer::Subplot {
+        config,
+        series,
+        link_x,
+        link_y,
+        marker,
+        text_scale,
+        anchor,
+    } = value;
+    SubplotFields {
+        config,
+        series,
+        link_x,
+        link_y,
+        marker,
+        text_scale,
+        anchor,
+    }
+}
+
+/// Every field of [`crate::radial::RadialChart`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct RadialChartFields<'a> {
+    pub decorations: &'a crate::DecorationLayout,
+    pub chart_title: &'a Option<crate::config::ChartTitleOptions>,
+    pub active_layer: &'a crate::LayerRef,
+    pub annotations: &'a crate::AnnotationLayer,
+    pub slices: &'a Vec<crate::radial::RadialSlice>,
+    pub kind: &'a crate::radial::RadialKind,
+    pub start_angle_degrees: &'a f32,
+    pub split: &'a Option<crate::radial::RadialSplit>,
+    pub style: &'a crate::radial::RadialStyle,
+    pub labels: &'a crate::radial::RadialLabels,
+    pub label_format: &'a crate::radial::RadialLabelFormat,
+    pub label_decimals: &'a usize,
+    pub value_suffix: &'a String,
+    pub interaction: &'a crate::radial::RadialInteraction,
+    pub font_family: &'a String,
+    pub font_size: &'a f32,
+    pub label_color: &'a Color,
+    pub background: &'a Color,
+    pub inner_label_fallback: &'a crate::radial::InnerLabelFallback,
+}
+
+/// Borrow every field of `value`.
+pub fn radial_chart(value: &crate::radial::RadialChart) -> RadialChartFields<'_> {
+    let crate::radial::RadialChart {
+        decorations,
+        chart_title,
+        active_layer,
+        annotations,
+        slices,
+        kind,
+        start_angle_degrees,
+        split,
+        style,
+        labels,
+        label_format,
+        label_decimals,
+        value_suffix,
+        interaction,
+        font_family,
+        font_size,
+        label_color,
+        background,
+        inner_label_fallback,
+    } = value;
+    RadialChartFields {
+        decorations,
+        chart_title,
+        active_layer,
+        annotations,
+        slices,
+        kind,
+        start_angle_degrees,
+        split,
+        style,
+        labels,
+        label_format,
+        label_decimals,
+        value_suffix,
+        interaction,
+        font_family,
+        font_size,
+        label_color,
+        background,
+        inner_label_fallback,
+    }
+}
+
+/// Every field of [`crate::layer::OverlayLayer`], mutably borrowed.
+#[derive(Debug)]
+pub struct OverlayLayerFieldsMut<'a> {
+    pub y_axis: &'a mut crate::config::AxisOptions,
+    pub link_x: &'a mut bool,
+    pub x_axis: &'a mut crate::config::AxisOptions,
+    pub link_y: &'a mut bool,
+    pub series: &'a mut Vec<String>,
+    pub legend: &'a mut Option<crate::legend::Legend>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn overlay_layer_mut(value: &mut crate::layer::OverlayLayer) -> OverlayLayerFieldsMut<'_> {
+    let crate::layer::OverlayLayer {
+        y_axis,
+        link_x,
+        x_axis,
+        link_y,
+        series,
+        legend,
+    } = value;
+    OverlayLayerFieldsMut {
+        y_axis,
+        link_x,
+        x_axis,
+        link_y,
+        series,
+        legend,
+    }
+}
+
+/// Every field of [`crate::layer::Subplot`], mutably borrowed.
+#[derive(Debug)]
+pub struct SubplotFieldsMut<'a> {
+    pub config: &'a mut crate::config::Config,
+    pub series: &'a mut Vec<String>,
+    pub link_x: &'a mut Option<crate::layer::CellRef>,
+    pub link_y: &'a mut Option<crate::layer::CellRef>,
+    pub marker: &'a mut Option<crate::layer::InsetMarker>,
+    pub text_scale: &'a mut crate::layer::SubplotTextScale,
+    pub anchor: &'a mut Option<crate::layer::InsetAnchor>,
+}
+
+/// Mutably borrow every field of `value`.
+pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
+    let crate::layer::Subplot {
+        config,
+        series,
+        link_x,
+        link_y,
+        marker,
+        text_scale,
+        anchor,
+    } = value;
+    SubplotFieldsMut {
+        config,
+        series,
+        link_x,
+        link_y,
+        marker,
+        text_scale,
+        anchor,
+    }
+}
+
+/// Every field of [`crate::layer::AnnotationLayer`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct AnnotationLayerFields<'a> {
+    pub visible: &'a bool,
+    pub items: &'a Vec<crate::annotation::Annotation>,
+}
+
+/// Borrow every field of `value`.
+pub fn annotation_layer(value: &crate::layer::AnnotationLayer) -> AnnotationLayerFields<'_> {
+    let crate::layer::AnnotationLayer { visible, items } = value;
+    AnnotationLayerFields { visible, items }
+}
+
+/// Every field of [`crate::text::RichText`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct RichTextFields<'a> {
+    pub segments: &'a Vec<crate::text::RichSegment>,
+    pub color: &'a Color,
+    pub font_size: &'a f32,
+    pub font: &'a String,
+    pub align: &'a crate::text::TextAlign,
+}
+
+/// Borrow every field of `value`.
+pub fn rich_text(value: &crate::text::RichText) -> RichTextFields<'_> {
+    let crate::text::RichText {
+        segments,
+        color,
+        font_size,
+        font,
+        align,
+    } = value;
+    RichTextFields {
+        segments,
+        color,
+        font_size,
+        font,
+        align,
+    }
+}
+
+/// Every field of [`crate::radial::RadialStyle`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct RadialStyleFields<'a> {
+    pub material: &'a Material,
+    pub tilt_degrees: &'a f32,
+    pub depth: &'a f32,
+    pub bevel: &'a f32,
+    pub gap_degrees: &'a f32,
+    pub roughness: &'a f32,
+    pub texture_strength: &'a f32,
+    pub texture_scale: &'a f32,
+    pub light: &'a [f32; 3],
+    pub shadow: &'a bool,
+    pub inner_corner: &'a f32,
+    pub outer_corner: &'a f32,
+    pub outline: &'a crate::radial::RadialOutline,
+    pub hover_lift: &'a f32,
+    pub hover_brightness: &'a f32,
+    pub gloss: &'a f32,
+    pub texture_angle_degrees: &'a f32,
+}
+
+/// Borrow every field of `value`.
+pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_> {
+    let crate::radial::RadialStyle {
+        material,
+        tilt_degrees,
+        depth,
+        bevel,
+        gap_degrees,
+        roughness,
+        texture_strength,
+        texture_scale,
+        light,
+        shadow,
+        inner_corner,
+        outer_corner,
+        outline,
+        hover_lift,
+        hover_brightness,
+        gloss,
+        texture_angle_degrees,
+    } = value;
+    RadialStyleFields {
+        material,
+        tilt_degrees,
+        depth,
+        bevel,
+        gap_degrees,
+        roughness,
+        texture_strength,
+        texture_scale,
+        light,
+        shadow,
+        inner_corner,
+        outer_corner,
+        outline,
+        hover_lift,
+        hover_brightness,
+        gloss,
+        texture_angle_degrees,
+    }
+}
+
+/// Every field of [`crate::radial::RadialSlice`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct RadialSliceFields<'a> {
+    pub label: &'a String,
+    pub value: &'a f64,
+    pub color: &'a Color,
+    pub explode: &'a f32,
+    pub style: &'a Option<crate::radial::RadialStyle>,
+    pub labels: &'a Option<crate::radial::RadialLabels>,
+    pub label_format: &'a Option<crate::radial::RadialLabelFormat>,
+    pub label_color: &'a Option<Color>,
+    pub text: &'a Option<String>,
+    pub text_generated: &'a bool,
+    pub children: &'a Vec<crate::radial::RadialSlice>,
+}
+
+/// Borrow every field of `value`.
+pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_> {
+    let crate::radial::RadialSlice {
+        label,
+        value,
+        color,
+        explode,
+        style,
+        labels,
+        label_format,
+        label_color,
+        text,
+        text_generated,
+        children,
+    } = value;
+    RadialSliceFields {
+        label,
+        value,
+        color,
+        explode,
+        style,
+        labels,
+        label_format,
+        label_color,
+        text,
+        text_generated,
+        children,
+    }
+}
+
+/// Every field of [`crate::radial::RadialOutline`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct RadialOutlineFields<'a> {
+    pub rim: &'a bool,
+    pub separators: &'a bool,
+    pub emphasis: &'a bool,
+    pub width: &'a f32,
+    pub color: &'a Color,
+}
+
+/// Borrow every field of `value`.
+pub fn radial_outline(value: &crate::radial::RadialOutline) -> RadialOutlineFields<'_> {
+    let crate::radial::RadialOutline {
+        rim,
+        separators,
+        emphasis,
+        width,
+        color,
+    } = value;
+    RadialOutlineFields {
+        rim,
+        separators,
+        emphasis,
+        width,
+        color,
+    }
+}
+
+/// Every field of [`crate::radial::RadialInteraction`], borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct RadialInteractionFields<'a> {
+    pub hovered: &'a Option<crate::radial::RadialTarget>,
+    pub selected: &'a Option<crate::radial::RadialTarget>,
+    pub hover_progress: &'a f32,
+}
+
+/// Borrow every field of `value`.
+pub fn radial_interaction(value: &crate::radial::RadialInteraction) -> RadialInteractionFields<'_> {
+    let crate::radial::RadialInteraction {
+        hovered,
+        selected,
+        hover_progress,
+    } = value;
+    RadialInteractionFields {
+        hovered,
+        selected,
+        hover_progress,
+    }
+}
