@@ -27,7 +27,10 @@ Rust 1.99 is the declared support floor (`rust-version`), not a claim that
 earlier toolchains cannot compile the code. CI tests with the toolchain pinned
 in the source repository's `rust-toolchain.toml` (1.99.0). Direct host
 device/queue/render-pass sharing requires wgpu 30; a host on another wgpu major
-must adapt or upgrade its integration.
+must adapt or upgrade its integration. The crate re-exports the wgpu it is
+built against as `renderer::wgpu`, so a host can name figgy's wgpu types
+exactly (`renderer::wgpu::Device`, `renderer::wgpu::TextureFormat`) without
+keeping its own `wgpu` dependency on the same version.
 
 For a complete headless Cartesian program, run the shipped `line` example
 (`cargo run --locked -p figgy-renderer --example line -- line.png` in a source
@@ -1056,7 +1059,11 @@ available. No project file persistence or application event loop is required.
 The enums and result structs that grow are `#[non_exhaustive]` (#497), so a
 new variant or field is not a breaking change; a `match` on one of them
 outside the crate has a wildcard arm, and a result struct is read, not built
-with a literal. Removing or changing fields or variants and changing trait
+with a literal. `RasterImage` is the exception and stays a plain struct: a
+host builds one to pass to `encode_png`. Lists that grow (`ThemeFamily::ALL`,
+`ChartKind::ALL`, `ColorCycle::ALL` and `PRESETS`, `PreparationFeature::ALL`,
+`GpuResourceKind::ALL`) are `&'static` slices, so a new entry does not change
+their type. Removing or changing fields or variants and changing trait
 requirements can break consumers. Incompatible changes require a new 0.x
 minor version and migration notes; patch updates must preserve the supported
 contract. The low-level `gpu` module (device and surface setup) follows the

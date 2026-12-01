@@ -243,6 +243,7 @@ impl NearestDatum {
 /// to the series drawn later). A series the draw places nothing of has no
 /// entry.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct NearestPick {
     pub nearest: Option<NearestDatum>,
     pub per_series: Vec<NearestDatum>,
@@ -419,6 +420,7 @@ pub(crate) struct InkSeries {
 /// The series that owns the drawn ink nearest to a pick's cursor (#381):
 /// the topmost series drawn at that texel, with the layer it is drawn on.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InkOwner {
     pub layer: crate::LayerRef,
     pub source_id: Option<String>,

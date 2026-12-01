@@ -619,6 +619,7 @@ pub trait MeasureText {
     /// the per-call cache of one [`crate::layout::auto_layout`] call
     /// ([`crate::chrome::TickPlanCache`], #465). Every other measure has
     /// none (the default), and each plan is made afresh.
+    #[doc(hidden)]
     fn tick_plans(&self) -> Option<&crate::chrome::TickPlanCache<'_>> {
         None
     }

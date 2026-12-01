@@ -126,7 +126,7 @@ impl Renderer {
         // its fullscreen pipeline, and the creations below would otherwise
         // compile on the main thread (#299).
         #[cfg(target_arch = "wasm32")]
-        for feature in PreparationFeature::ALL {
+        for &feature in PreparationFeature::ALL {
             if feature == PreparationFeature::Picking || self.preparation_ready(feature) {
                 continue;
             }

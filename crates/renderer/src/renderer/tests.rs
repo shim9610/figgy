@@ -15389,7 +15389,7 @@ fn registering_a_pick_series_charges_pick_scratch_and_releases_it() {
     let ledger = Arc::clone(renderer.gpu_ledger());
     drop(renderer);
     let released = ledger.snapshot();
-    for kind in GpuResourceKind::ALL {
+    for &kind in GpuResourceKind::ALL {
         assert_eq!(
             released.live_bytes_of(kind),
             0,
@@ -17372,7 +17372,7 @@ fn a_prewarm_runs_the_same_steps_awaited_and_blocking() {
         .unwrap();
     assert!(!awaited_events.is_empty());
     assert_eq!(blocked_events, awaited_events);
-    for feature in PreparationFeature::ALL {
+    for &feature in PreparationFeature::ALL {
         assert!(awaited.preparation_ready(feature), "{feature:?}");
         assert!(blocked.preparation_ready(feature), "{feature:?}");
     }
@@ -17380,7 +17380,7 @@ fn a_prewarm_runs_the_same_steps_awaited_and_blocking() {
 
 #[test]
 fn a_preparation_compiles_the_same_steps_awaited_and_blocking() {
-    for feature in PreparationFeature::ALL {
+    for &feature in PreparationFeature::ALL {
         let mut awaited = wait_test_renderer(shared_bundle());
         let mut blocked = wait_test_renderer(shared_blocking_bundle());
         let mut awaited_events = Vec::new();

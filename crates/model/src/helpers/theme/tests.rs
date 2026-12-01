@@ -12,7 +12,8 @@ fn themes(kind: ChartKind) -> Vec<Theme> {
     std::iter::once(Theme::documented(kind))
         .chain(
             ThemeFamily::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|family| family.theme(kind)),
         )
         .collect()
@@ -24,7 +25,8 @@ fn radial_themes() -> Vec<(&'static str, RadialTheme)> {
     std::iter::once(("default", RadialTheme::documented()))
         .chain(
             ThemeFamily::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|family| (family.name(), family.radial())),
         )
         .collect()
@@ -160,7 +162,7 @@ fn line_color(series: &SeriesConfig) -> Color {
 // default document changes nothing, at any subplot scope.
 #[test]
 fn default_on_a_default_document_changes_nothing() {
-    for kind in ChartKind::ALL {
+    for &kind in ChartKind::ALL {
         assert_eq!(named(kind, "default"), Theme::documented(kind));
         for scope in [ThemeScope::Base, ThemeScope::All] {
             let mut config = Config::default();
@@ -342,7 +344,7 @@ fn a_theme_refuses_a_chart_of_another_kind() {
     );
 
     let mut empty = Config::default();
-    for kind in ChartKind::ALL {
+    for &kind in ChartKind::ALL {
         assert!(
             named(kind, "default")
                 .apply_chrome(&mut empty, &[], ThemeScope::All)
@@ -512,7 +514,7 @@ fn a_family_with_its_own_frame_keeps_it() {
 // arrowheads.
 #[test]
 fn the_grotrian_members_share_their_weights_and_text_scale() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let theme = family.theme(ChartKind::EnergyLevels);
         let energy = theme.series.energy_levels;
         let name = family.name();
@@ -657,7 +659,7 @@ fn the_radial_chart_takes_its_part() {
 // and any other name is refused with the family names.
 #[test]
 fn the_family_names_are_the_theme_names() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         assert_eq!(ThemeFamily::parse(family.name()), Ok(family));
     }
     for name in ["default", "neon", "editorial", "document", ""] {
@@ -1958,10 +1960,10 @@ fn dashboard() -> (Config, Vec<SeriesConfig>) {
 // each family's member differs from the others'.
 #[test]
 fn every_family_has_a_member_for_every_kind() {
-    for (place, family) in ThemeFamily::ALL.into_iter().enumerate() {
+    for (place, family) in ThemeFamily::ALL.iter().copied().enumerate() {
         assert_eq!(ThemeFamily::NAMES[place], family.name());
         assert_eq!(ThemeFamily::named(family.name()), Some(family));
-        for kind in ChartKind::ALL {
+        for &kind in ChartKind::ALL {
             let member = family.theme(kind);
             assert_eq!(member.kind, kind, "{family} {kind}");
             assert_eq!(
@@ -1972,7 +1974,8 @@ fn every_family_has_a_member_for_every_kind() {
             assert!(!member.series.palette.is_empty(), "{family} {kind}");
             assert_eq!(named(kind, family.name()), member, "{family} {kind}");
             for other in ThemeFamily::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|&other| other != family)
             {
                 assert_ne!(other.theme(kind), member, "{family} {other} {kind}");
@@ -1984,7 +1987,7 @@ fn every_family_has_a_member_for_every_kind() {
     // A family's chrome is one look: every member of a family with a
     // background of its own paints it, the gallery's leave the paper
     // white.
-    for kind in ChartKind::ALL {
+    for &kind in ChartKind::ALL {
         assert_eq!(
             ThemeFamily::Gallery.theme(kind).chrome.background,
             None,
@@ -2074,7 +2077,7 @@ fn a_family_name_applies_its_member_to_every_kind() {
     for (config, series) in cases {
         let kind = ChartKind::of(&config, &series, LayerRef::Base).unwrap();
         seen.push(kind);
-        for family in ThemeFamily::ALL {
+        for &family in ThemeFamily::ALL {
             let (mut by_name, mut named_series) = (config.clone(), series.clone());
             Theme::apply_named(
                 family.name(),
@@ -2101,7 +2104,7 @@ fn a_family_name_applies_its_member_to_every_kind() {
 // without series the line member, and every series its chart's member.
 #[test]
 fn a_family_themes_subplots_of_mixed_kinds_each_in_its_kind_s_member() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let (mut config, mut series) = dashboard();
         Theme::apply_named(family.name(), &mut config, &mut series, ThemeScope::All).unwrap();
         let kinds = [
@@ -2173,7 +2176,7 @@ fn a_family_themes_subplots_of_mixed_kinds_each_in_its_kind_s_member() {
 // map, while the base chart takes the line member's look.
 #[test]
 fn a_family_writes_each_chart_s_colourbar_from_its_member() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let (mut config, mut series) = dashboard();
         Theme::apply_named(family.name(), &mut config, &mut series, ThemeScope::All).unwrap();
         let bar = config.subplots[2].config.colorbar.as_ref().unwrap();
@@ -2253,7 +2256,7 @@ fn an_unknown_name_lists_the_family_names() {
 // A chart that draws no series yet takes a family's line member.
 #[test]
 fn a_chart_without_series_takes_the_line_member() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let mut config = Config::default();
         Theme::apply_named(family.name(), &mut config, &mut [], ThemeScope::All).unwrap();
         let mut expected = Config::default();
@@ -2281,8 +2284,8 @@ fn a_draw_style_refusal_changes_nothing() {
         })
     );
     assert_eq!((&config, &series), (&declared, &declared_series));
-    for family in ThemeFamily::ALL {
-        for kind in ChartKind::ALL {
+    for &family in ThemeFamily::ALL {
+        for &kind in ChartKind::ALL {
             assert_eq!(
                 family.theme(kind).chrome.draw_style,
                 crate::config::DrawStyle::Precise,
@@ -2295,7 +2298,7 @@ fn a_draw_style_refusal_changes_nothing() {
 // Applying a family twice is applying it once.
 #[test]
 fn applying_a_family_again_changes_nothing() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let (mut config, mut series) = dashboard();
         for _ in 0..2 {
             Theme::apply_named(family.name(), &mut config, &mut series, ThemeScope::All).unwrap();
@@ -2312,7 +2315,7 @@ fn applying_a_family_again_changes_nothing() {
 #[cfg(feature = "serde")]
 #[test]
 fn a_family_themed_document_round_trips_through_json() {
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let (mut config, mut series) = dashboard();
         Theme::apply_named(family.name(), &mut config, &mut series, ThemeScope::All).unwrap();
         let json = serde_json::to_string(&config).unwrap();
@@ -2385,7 +2388,7 @@ fn a_radial_chart_takes_a_family_by_name() {
         );
         assert_eq!(chart, before);
     }
-    for family in ThemeFamily::ALL {
+    for &family in ThemeFamily::ALL {
         let mut themed = before.clone();
         themed.apply_theme(family.name()).unwrap();
         let mut expected = before.clone();
@@ -2860,7 +2863,7 @@ fn an_unfilled_contour_takes_the_themes_ink_for_the_paper() {
         ChartKind::TriMesh,
         ChartKind::Surface3d,
     ] {
-        for family in ThemeFamily::ALL {
+        for &family in ThemeFamily::ALL {
             let theme = family.theme(kind);
             assert_eq!(
                 theme.series.fields.contour_label_background, None,
@@ -2885,7 +2888,7 @@ fn an_unfilled_contour_takes_the_themes_ink_for_the_paper() {
 #[cfg(feature = "serde")]
 #[test]
 fn a_theme_round_trips_through_json() {
-    for kind in ChartKind::ALL {
+    for &kind in ChartKind::ALL {
         assert_eq!(
             serde_json::to_string(&kind).unwrap(),
             format!("\"{}\"", kind.name())
@@ -2981,7 +2984,7 @@ fn all_distinct(palette: &[Color]) -> bool {
 fn every_member_palette_has_eight_distinct_colours() {
     // #357: no colour repeats within a chart of up to eight series, states
     // or regions. An empty palette keeps the series' own colours.
-    for kind in ChartKind::ALL {
+    for &kind in ChartKind::ALL {
         for (i, theme) in themes(kind).into_iter().enumerate() {
             for (part, palette) in [
                 ("palette", &theme.series.palette),
@@ -3031,7 +3034,7 @@ fn filled_palettes_keep_the_designed_colours_first() {
 
 #[test]
 fn with_palette_selects_a_preset() {
-    for cycle in crate::preset::ColorCycle::PRESETS {
+    for &cycle in crate::preset::ColorCycle::PRESETS {
         let theme = ThemeFamily::Gallery
             .theme(ChartKind::Line)
             .with_palette(cycle);
@@ -3064,7 +3067,7 @@ fn the_dashboard_family_sets_its_typeface_by_role() {
     assert_eq!(face.text, "Figgy Dashboard Sans");
     assert_eq!(face.tick_labels, "Figgy Dashboard Sans");
     for family in DASHBOARDS {
-        for kind in ChartKind::ALL {
+        for &kind in ChartKind::ALL {
             let member = family.theme(kind);
             assert_eq!(
                 member.chrome.typeface.as_ref(),
@@ -3222,7 +3225,7 @@ fn the_dashboard_presets_are_the_generator_on_their_pages() {
         (ThemeFamily::Dashboard, catalog::DASH_LIGHT_PAGE),
         (ThemeFamily::DashboardDark, catalog::DASH_DARK_PAGE),
     ] {
-        for kind in ChartKind::ALL {
+        for &kind in ChartKind::ALL {
             assert_eq!(
                 Theme::dashboard_on(page, kind),
                 family.theme(kind),
@@ -3318,7 +3321,7 @@ fn the_earlier_families_name_no_typeface() {
         ThemeFamily::Midnight,
         ThemeFamily::WarmPaper,
     ] {
-        for kind in ChartKind::ALL {
+        for &kind in ChartKind::ALL {
             let member = family.theme(kind);
             assert_eq!(member.chrome.typeface, None, "{family} {kind}");
             assert_eq!(member.chrome.font, "", "{family} {kind}");
@@ -3391,7 +3394,8 @@ fn the_earlier_families_keep_their_members() {
         ),
     ] {
         let themes: Vec<Theme> = ChartKind::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|kind| family.theme(kind))
             .collect();
         assert_eq!(fnv1a(&format!("{themes:?}")), members, "{family}");

@@ -398,7 +398,7 @@ fn releasing_the_data_returns_the_pool_to_empty() {
         after.report()
     );
     assert_eq!(after.retired_bytes(), 0, "nothing should still be retired");
-    for kind in GpuResourceKind::ALL {
+    for &kind in GpuResourceKind::ALL {
         assert_eq!(
             after.live_bytes_of(kind),
             baseline.live_bytes_of(kind),

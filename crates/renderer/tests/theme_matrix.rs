@@ -296,7 +296,8 @@ fn sweep_chart(
     // same document as an earlier one draws the same image.
     let mut looks: Vec<(&str, Config, Vec<SeriesConfig>, RasterImage)> = Vec::new();
     let candidates = ThemeFamily::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .map(|family| (family.name(), Some(family), family.theme(chart_kind)))
         .chain(
             custom_themes(chart_kind)
@@ -524,7 +525,8 @@ fn science_scenes_take_their_themes() {
 /// look and the gallery's sunburst look.
 fn radial_themes() -> Vec<(&'static str, RadialTheme)> {
     ThemeFamily::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .map(|family| (family.name(), family.radial()))
         .chain([
             ("documented", RadialTheme::default()),
@@ -622,7 +624,8 @@ fn every_kind_has_a_scene() {
         }
     }
     let missing: Vec<ChartKind> = ChartKind::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|kind| !seen.contains(kind))
         .collect();
     assert_eq!(missing, [], "the kinds no playground scene draws");
@@ -660,9 +663,10 @@ fn contrast(a: Color, b: Color) -> f32 {
 fn theme_colours_stand_off_their_background() {
     let mut failures = Vec::new();
     let mut themes = 0;
-    for kind in ChartKind::ALL {
+    for &kind in ChartKind::ALL {
         let members = ThemeFamily::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|family| (family.name(), family.theme(kind)));
         for (name, theme) in members.chain(custom_themes(kind)) {
             themes += 1;

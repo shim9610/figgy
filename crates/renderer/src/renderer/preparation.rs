@@ -5,6 +5,7 @@ use super::*;
 /// Independently prepared groups for the Cartesian renderer's resident pipelines.
 /// Nonresident matrix/tile streaming has separate runtime pipelines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PreparationFeature {
     Basic,
     Bars,
@@ -15,7 +16,7 @@ pub enum PreparationFeature {
     Picking,
 }
 impl PreparationFeature {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: &'static [Self] = &[
         Self::Basic,
         Self::Bars,
         Self::Fields,
@@ -36,7 +37,7 @@ impl PreparationFeature {
         }
     }
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|f| f.name() == name)
+        Self::ALL.iter().copied().find(|f| f.name() == name)
     }
     pub(super) fn style_key(self) -> Option<StyleKey> {
         match self {
@@ -628,7 +629,7 @@ mod tests {
         let id = r
             .register_chart(crate::default::default_config(), vec![])
             .unwrap();
-        for feature in PreparationFeature::ALL {
+        for &feature in PreparationFeature::ALL {
             let job = r.begin_preparation(feature).unwrap();
             let mut config = r.chart_config(id).unwrap().clone();
             config.bottom_x.max += 1.0;

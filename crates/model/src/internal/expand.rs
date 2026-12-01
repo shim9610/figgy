@@ -547,6 +547,7 @@ impl Config {
     /// ([`LayoutError::InsetHostWithoutDataArea`]), when overlays share a
     /// series id or when the line offsets break
     /// [`Self::validate_line_offset_layout`].
+    #[doc(hidden)]
     pub fn expand(&self) -> Result<Expansion, LayoutError> {
         self.validate_overlays()
             .map_err(|_| LayoutError::Infeasible)?;
