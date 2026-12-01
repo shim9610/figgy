@@ -570,7 +570,7 @@ impl FiggyChart {
         update_json(&update)
     }
 
-    /// Shows a monotonic chart (#271): `config_json` and `series_json`, a
+    /// Shows a monotonic chart (#271): `config` and `series`, a
     /// document and series as `setConfig` and `setSeries` take them,
     /// registered as a monotonic chart, which alone may hold monotonic line
     /// series. Its x range and plot are written only by `setMonotonic`,
@@ -737,7 +737,7 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = fitLayout)]
     pub fn fit_layout(
         &mut self,
-        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: Option<
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyMonotonicSource[]")] sources: Option<
             js_sys::Array,
         >,
     ) -> Result<(), JsValue> {

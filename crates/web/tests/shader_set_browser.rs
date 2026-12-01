@@ -190,7 +190,7 @@ async fn the_full_option_creates_no_basic_module() {
 #[wasm_bindgen_test(async)]
 async fn invalid_create_options_are_refused() {
     js_sys::eval(HOOK).unwrap();
-    let cases: [(JsValue, &str); 6] = [
+    let cases: [(JsValue, &str); 7] = [
         (
             options(&[("shaders", "turbo".into())]),
             "shaders must be \"basic\" or \"full\", got \"turbo\"",
@@ -205,15 +205,20 @@ async fn invalid_create_options_are_refused() {
         ),
         (
             options(&[("shader", "full".into())]),
-            "unknown create option \"shader\": the options are shaders and on_progress",
+            "unknown create option \"shader\": the options are shaders and onProgress",
         ),
         (
+            // The beta spelling is refused like any unknown key.
             options(&[("on_progress", "later".into())]),
-            "on_progress must be a function",
+            "unknown create option \"on_progress\": the options are shaders and onProgress",
+        ),
+        (
+            options(&[("onProgress", "later".into())]),
+            "onProgress must be a function",
         ),
         (
             JsValue::from_str("full"),
-            "create_with_options takes an options object",
+            "createWithOptions takes an options object",
         ),
     ];
     for (given, expected) in cases {
@@ -230,7 +235,7 @@ async fn invalid_create_options_are_refused() {
     );
 }
 
-/// `on_progress` reports the startup stages as `create_with_progress` does.
+/// `onProgress` reports the startup stages as `create_with_progress` does.
 #[wasm_bindgen_test(async)]
 async fn create_with_options_reports_progress() {
     let seen = js_sys::Array::new();
@@ -244,7 +249,7 @@ async fn create_with_options_reports_progress() {
         .clone();
     let chart = FiggyChart::create_with_options(
         canvas(),
-        options(&[("shaders", "full".into()), ("on_progress", function.into())]),
+        options(&[("shaders", "full".into()), ("onProgress", function.into())]),
     )
     .await
     .unwrap();

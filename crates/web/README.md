@@ -36,12 +36,12 @@ Earlier releases opened categorical bar, box plot and radar documents through
   polar chart with a categorical angle axis.
 
 Free functions serve an editor before any chart exists (#314):
-`defaultConfig()`, `defaultConfigForSeries(seriesJson)` (the default
+`defaultConfig()`, `defaultConfigForSeries(series)` (the default
 config in the frame of the series' family: no axes for a Feynman diagram,
 the Grotrian frame for energy levels, the timeline frame for a chart with
 range links, #357),
-`validateConfig(configJson, seriesJson?)` (structured
-errors with field paths), `normalizeConfig(configJson)` and
+`validateConfig(config, series?)` (structured
+errors with field paths), `normalizeConfig(config)` and
 `convertCategoricalDocument` / `convertBoxplotDocument` /
 `convertRadarDocument`, which return the converted config and series, the
 uploads without their values, the series of each column and notes on every
@@ -250,6 +250,18 @@ node --test crates/web/tests/typescript.test.mjs       # they type-check
 After a model or wrapper change, rewrite the samples with
 `FIGGY_BLESS_TYPES=1 cargo test -p figgy --lib typescript_samples` and update
 `figgy-types.d.ts` until they type-check.
+
+The string unions the wrapper hands out (the error `code`,
+`FiggyDataPick.kind`, `FiggyPipelineFailure.kind`, `FiggyTheme.kind`,
+`FiggyDataRenderType` as `getSeries` returns it, `shaderSet()` and the
+init progress event's `scope` and `stage`) describe what this release
+produces and may gain members in minor and patch releases. A host that
+switches on one keeps a default branch instead of an exhaustive `never`
+check ([output unions](../renderer/WASM.md#output-unions)). An optional
+argument is declared optional (`validateConfig(config, series?)`,
+`set*Document(document, options?)`, `inspectDocumentLayout(config?,
+surfaceWidth?, surfaceHeight?)`, `createWithOptions(canvas, options?)`).
+
 A chart starts on the basic shader set, which draws rectangular charts with
 linear and logarithmic axes, and moves itself to the full set when its config
 first has an axis break, a probability axis or polar coordinates
@@ -258,9 +270,11 @@ will show such a chart creates it on the full set, so the basic set is not
 compiled first and discarded:
 `await FiggyChart.createWithOptions(canvas, { shaders: "full" })`, or
 `<figgy-chart shaders="full">`. The options are `shaders` (`"basic"`, the
-default, or `"full"`) and `on_progress` (the callback of
-`createWithProgress`); any other option or value is refused with an `Error`
-that names it. `chart.shaderSet()` and `element.shaders` read the current
+default, or `"full"`) and `onProgress` (the callback of
+`createWithProgress`, a `FiggyInitProgressCallback` that receives
+`{ scope, stage, phase }`); any other option, including the beta spelling
+`on_progress`, or value is refused with an `Error` (`code`
+`"invalid_options"`) that names it. `chart.shaderSet()` and `element.shaders` read the current
 set; `chart.requireShaderSet("full")` and `element.shaders = "full"` move a
 ready chart up early. A chart never goes back to the basic set.
 After installing data/configuration, `await chart.firstFrameReady()` submits
@@ -337,6 +351,38 @@ selected-value reads; wasm-bindgen does not queue competing calls. The
 [async host guide](../renderer/WASM.md#39-async-메서드와-객체-잠금-필독)
 (in Korean) describes the lifecycle contract.
 
+## Dashboard themes and monotonic fills
+
+`applyTheme("dashboard")` and `applyTheme("dashboard-dark")` (and
+`applyThemeTo`, `theme(name)` and `FiggyBoundedChart.applyTheme`) take the
+light and dark dashboard families ([#527](https://github.com/shim9610/figgy/issues/527),
+[#530](https://github.com/shim9610/figgy/issues/530)); `themeNames()` lists
+the six families (`gallery`, `cool-slate`, `midnight`, `warm-paper`,
+`dashboard`, `dashboard-dark`). Both draw their texts in Figgy Dashboard
+Sans through the theme's `typeface` (`FiggyTypeface`: one family for the
+titles, the headings, the other texts and the tick labels). The face is
+bundled only when the wrapper is built with the Cargo feature
+`font-dashboard`, off by default:
+
+```bash
+npx --yes wasm-pack@0.15.0 build crates/web --release --target web --locked -- --features font-dashboard
+```
+
+Without it the families draw every text in the default face (Liberation
+Sans); the colours are the same. A page that registers the font
+files itself with `registerFont(bytes)` gets Regular and Bold under
+`"Figgy Dashboard Sans"`; the Medium and SemiBold faces the titles and
+headings name need the feature, and fall back to the default face without
+it.
+
+A monotonic-x line fills to a baseline through its series' `line.fill`
+([#532](https://github.com/shim9610/figgy/issues/532)):
+`"line": { ..., "fill": { "ToBaseline": 0.0 }, "fill_color": { ... } }` in
+the `MonotonicLine` render type of `setMonotonicDocument(config, series)`.
+The fill follows every `setMonotonic`, `appendMonotonic`, `resizeMonotonic`,
+`fitLayout` and export of the chart as the line does. A fill to another
+series (`ToSeries`) is refused with `code` `"monotonic_fill"`.
+
 ## Linking a live demo from GitHub
 
 GitHub repository READMEs display images and GIFs but do not execute JavaScript,
@@ -388,20 +434,20 @@ Chromium에서 실행한다. 로컬에서도 같은 방식으로 `ci/wasm_browse
 차트를 빌리지 않는다([#315](https://github.com/shim9610/figgy/issues/315)). 이 핸들의 `seriesReady()`와
 `pipelinesReady()`는 같은 컴파일을 기다리되 그리지는 않고, 기다리는 동안에도 `status()`
 (`{ screen, all, disposed }`)를 읽거나 차트의 크기를 바꾸고 그리고 `free()`할 수 있다. 차트를 해제하면
-기다리던 호출이 `"chart disposed"`로 시작하는 `Error`로 거부된다. 주석은 인덱스뿐 아니라 `id`로도
-찾고 다룬다(`annotationIds()`, 그리고 id를 받는 모든 주석 메서드). 생성되는
+기다리던 호출이 `"chart disposed"`로 시작하는 `Error`로 거부된다. 주석은 `id`로 찾고 다루며
+`annotationIds()`가 그 목록을 돌려준다. 모든 주석 메서드는 인덱스가 아닌 id를 받는다. 생성되는
 `.d.ts`는 `figgy-types.d.ts`의 인터페이스(`FiggyConfig`, `FiggyDataPick` 등)로 각 메서드의 인자와 결과를 표시한다.
 `FiggyBoundedChart.supportedFamilies()`는 `["radial"]`을 돌려준다. 범주형 막대·상자 그림·레이더 차트를
 `FiggyChart` 설정 메서드로 옮기는 예제는 [WASM.md](../renderer/WASM.md#bounded-family-migration)에 있다.
 
 차트를 만들기 전에 편집기가 쓸 수 있는 독립 함수가 있다(#314). `defaultConfig()`는 기본 설정을,
-`defaultConfigForSeries(seriesJson)`은 시리즈 계열의 틀을 적용한 기본 설정(파인만 도표는 축 없음,
+`defaultConfigForSeries(series)`는 시리즈 계열의 틀을 적용한 기본 설정(파인만 도표는 축 없음,
 에너지 준위는 그로트리안 틀, 범위 링크가 있는 차트는 타임라인 틀, #357)을,
-`validateConfig(configJson, seriesJson?)`는 거부된 필드의 경로가 담긴 검사 결과를,
-`normalizeConfig(configJson)`은 표준 형태로 다시 쓴 설정을 돌려준다.
+`validateConfig(config, series?)`는 거부된 필드의 경로가 담긴 검사 결과를,
+`normalizeConfig(config)`는 표준 형태로 다시 쓴 설정을 돌려준다.
 `convertCategoricalDocument`, `convertBoxplotDocument`, `convertRadarDocument`는 레거시 문서를
 변환한 설정과 시리즈, 값을 뺀 업로드 목록, 컬럼별 시리즈, 그리고 문서에 있었지만 옮기지 못한
-필드의 목록(`notes`)을 돌려준다. 두 번째 인자로 `{"chart_area": [x, y, w, h]}`(차트의 차트 영역)를 주면 그 차트에서 설정 메서드가 설치하는 것과 같은 변환을 하므로 미리 보기와 열린 차트가 일치한다(#334). `set*Document(json, options?)`는 설치한 변환의 같은 보고서 JSON을 돌려주고, `{"refuse": ["path", ...] | "any"}`를 주면 변환이 나열한 경로(또는 어떤 필드든)를 버리거나 바꿀 때 아무것도 바꾸기 전에 거부된 notes와 함께 `code: "conversion_loss"`를 던진다. 자세한 내용은 [편집기용 모델 API](../renderer/WASM.md#model-api)를 참고한다.
+필드의 목록(`notes`)을 돌려준다. 두 번째 인자로 `{"chart_area": [x, y, w, h]}`(차트의 차트 영역)를 주면 그 차트에서 설정 메서드가 설치하는 것과 같은 변환을 하므로 미리 보기와 열린 차트가 일치한다(#334). `set*Document(document, options?)`는 설치한 변환과 같은 보고서를 객체로 돌려주고, `{"refuse": ["path", ...] | "any"}`를 주면 변환이 나열한 경로(또는 어떤 필드든)를 버리거나 바꿀 때 아무것도 바꾸기 전에 거부된 notes와 함께 `code: "conversion_loss"`를 던진다. 자세한 내용은 [편집기용 모델 API](../renderer/WASM.md#model-api)를 참고한다.
 
 원시 `FiggyChart` 위의 편집기는 문서·선택·래스터를 바꾸지 않고 렌더러에 물어볼 수 있다
 ([#312](https://github.com/shim9610/figgy/issues/312)). `annotationPreview(item)`는 아직 넣지 않은
@@ -447,7 +493,35 @@ Alt(Option)가 눌려 있으면 요소가 스냅 보조 키를 직접 누른 상
 차트는 기본 셰이더 세트로 시작하고, 끊긴 축·확률 축·극좌표가 설정에 처음 들어오면 전체 세트로
 스스로 올라간다([#299](https://github.com/shim9610/figgy/issues/299)). 처음부터 전체 세트가
 필요하면 `FiggyChart.createWithOptions(canvas, { shaders: "full" })`이나
-`<figgy-chart shaders="full">`로 만든다.
+`<figgy-chart shaders="full">`로 만든다. 옵션은 `shaders`(`"basic"`이 기본값, 또는 `"full"`)와
+`onProgress`(`createWithProgress`의 콜백, `{ scope, stage, phase }`를 받는 `FiggyInitProgressCallback`)이고,
+베타의 `on_progress`를 포함한 다른 옵션이나 값은 그 이름을 알려 주는 `Error`(`code` `"invalid_options"`)로 거부한다.
+
+래퍼가 내주는 문자열 합집합(오류 `code`, `FiggyDataPick.kind`, `FiggyPipelineFailure.kind`,
+`FiggyTheme.kind`, `getSeries`가 돌려주는 `FiggyDataRenderType`, `shaderSet()`, 초기화 진행 이벤트의
+`scope`와 `stage`)은 이 릴리스가 내는 값이며, 마이너·패치 릴리스에서 값이 늘어날 수 있다. 이 값으로
+분기하는 호스트는 모든 경우를 다룬다고 `never`로 검사하지 말고 기본 분기를 둔다
+([출력 합집합](../renderer/WASM.md#output-unions)). 생략할 수 있는 인자는 `.d.ts`에서도 선택 인자로
+표시한다(`validateConfig(config, series?)`, `set*Document(document, options?)`,
+`inspectDocumentLayout(config?, surfaceWidth?, surfaceHeight?)`, `createWithOptions(canvas, options?)`).
+
+`applyTheme("dashboard")`와 `applyTheme("dashboard-dark")`(그리고 `applyThemeTo`, `theme(name)`,
+`FiggyBoundedChart.applyTheme`)는 밝은 대시보드 계열과 어두운 대시보드 계열을 적용한다
+([#527](https://github.com/shim9610/figgy/issues/527), [#530](https://github.com/shim9610/figgy/issues/530)).
+`themeNames()`는 여섯 계열(`gallery`, `cool-slate`, `midnight`, `warm-paper`, `dashboard`,
+`dashboard-dark`)을 돌려준다. 두 계열은 테마의 `typeface`(`FiggyTypeface`: 제목, 머리글, 그 밖의 글,
+눈금 라벨마다 글꼴 계열 하나)로 Figgy Dashboard Sans를 쓴다. 이 글꼴은 Cargo 기능 `font-dashboard`
+(기본값은 꺼짐)를 켜고 빌드할 때만 들어간다
+(`npx --yes wasm-pack@0.15.0 build crates/web --release --target web --locked -- --features font-dashboard`).
+기능이 없으면 두 계열의 글은 모두 기본 글꼴(Liberation Sans)로 그려지고, 색은 같다. 페이지가
+`registerFont(bytes)`로 글꼴 파일을 직접 등록하면 `"Figgy Dashboard Sans"` 이름으로 Regular와 Bold만
+얻는다. 제목과 머리글이 쓰는 Medium과 SemiBold는 이 기능이 있어야 하며, 없으면 기본 글꼴로 그린다.
+
+단조 x 선은 시리즈의 `line.fill`로 기준선까지 채운다([#532](https://github.com/shim9610/figgy/issues/532)).
+`setMonotonicDocument(config, series)`에 넘기는 `MonotonicLine` 렌더 타입의
+`"line": { ..., "fill": { "ToBaseline": 0.0 }, "fill_color": { ... } }`가 그 형태다. 채움은 선과 마찬가지로
+`setMonotonic`, `appendMonotonic`, `resizeMonotonic`, `fitLayout`과 내보내기를 따른다. 다른 시리즈까지
+채우는 `ToSeries`는 `code` `"monotonic_fill"`로 거부한다.
 
 위 명령으로 빌드하고 로컬 서버를 열면 히스토그램과 시간축 데모를 조작할 수 있다.
 GitHub README 안에서는 JavaScript와 WASM을 실행할 수 없으므로, 직접 조작하는 데모는

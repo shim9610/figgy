@@ -120,7 +120,7 @@ pub fn default_config_for_series(
 #[wasm_bindgen(js_name = validateConfig, unchecked_return_type = "FiggyValidationReport")]
 pub fn validate_config(
     #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "FiggySeriesConfig[]")] series: Option<JsValue>,
+    #[wasm_bindgen(unchecked_optional_param_type = "FiggySeriesConfig[]")] series: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
     let series = series
         .map(|series| json_text(&series, "series"))
@@ -172,7 +172,7 @@ pub fn normalize_config(
 #[wasm_bindgen(js_name = convertCategoricalDocument, unchecked_return_type = "FiggyConvertedDocument")]
 pub fn convert_categorical_document(
     #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
+    #[wasm_bindgen(unchecked_optional_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
     convert_document::<renderer::CategoricalChart>(&document, options)
 }
@@ -202,7 +202,7 @@ fn convert_document<D: crate::LegacyDocument>(
 #[wasm_bindgen(js_name = convertBoxplotDocument, unchecked_return_type = "FiggyConvertedDocument")]
 pub fn convert_boxplot_document(
     #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
+    #[wasm_bindgen(unchecked_optional_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
     convert_document::<renderer::BoxPlotChart>(&document, options)
 }
@@ -215,7 +215,7 @@ pub fn convert_boxplot_document(
 #[wasm_bindgen(js_name = convertRadarDocument, unchecked_return_type = "FiggyConvertedDocument")]
 pub fn convert_radar_document(
     #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
+    #[wasm_bindgen(unchecked_optional_param_type = "FiggyConvertOptions")] options: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
     convert_document::<renderer::RadarChart>(&document, options)
 }

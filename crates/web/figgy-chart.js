@@ -228,7 +228,7 @@ export class FiggyChartElement extends HTMLElement {
       // rejection fails `ready`.
       kernel = await RawFiggyChart.createWithOptions(this.#canvas, {
         shaders: this.getAttribute("shaders") ?? "basic",
-        on_progress: (event) => {
+        onProgress: (event) => {
           if (this.#isCurrentConnection(generation, readyToken)
               && this.#isCurrentOperation(token)) {
             dispatchFiggyEvent(this, "figgy-init-progress", event);

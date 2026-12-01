@@ -224,7 +224,9 @@ impl FiggyChart {
     pub fn set_categorical_document(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
-        #[wasm_bindgen(unchecked_param_type = "FiggyDocumentOptions")] options: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyDocumentOptions")] options: Option<
+            JsValue,
+        >,
     ) -> Result<JsValue, JsValue> {
         let (json, options) = document_call_text(FAMILY, &document, options)?;
         let json = json.as_str();
@@ -311,7 +313,9 @@ impl FiggyChart {
     pub fn set_boxplot_document(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
-        #[wasm_bindgen(unchecked_param_type = "FiggyDocumentOptions")] options: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyDocumentOptions")] options: Option<
+            JsValue,
+        >,
     ) -> Result<JsValue, JsValue> {
         let (json, options) = document_call_text(FAMILY, &document, options)?;
         let json = json.as_str();
@@ -450,7 +454,9 @@ impl FiggyChart {
     pub fn set_radar_document(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "object")] document: JsValue,
-        #[wasm_bindgen(unchecked_param_type = "FiggyDocumentOptions")] options: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyDocumentOptions")] options: Option<
+            JsValue,
+        >,
     ) -> Result<JsValue, JsValue> {
         let (json, options) = document_call_text(FAMILY, &document, options)?;
         let json = json.as_str();

@@ -5,7 +5,8 @@
 //! child's disposal and a device loss), the export background override at
 //! DPR 1 and 2 and two export scales, the generated slice labels after a
 //! value or format edit with a save and reopen, the decoration position
-//! reset, and the read-only annotation preview at DPR 1 and 2 (#334).
+//! reset, the read-only annotation preview at DPR 1 and 2 (#334), and the
+//! `dashboard-dark` theme drawn and exported (#530).
 
 use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::Color;
@@ -943,4 +944,53 @@ async fn a_radial_document_without_annotation_ids_stays_editable() {
     chart.remove_annotation("annotation-1").unwrap();
     assert_eq!(read(&chart).annotations.items.len(), 1);
     chart.frame().unwrap();
+}
+
+/// The `dashboard-dark` family (#530) on the radial chart: `themeNames()`
+/// lists the six families, `applyTheme("dashboard-dark")` writes the
+/// family's radial member (background, label colour, the Figgy Dashboard
+/// Sans roles of its typeface on the labels and the title), and the chart
+/// draws and exports at 1x and 2x. Without the `font-dashboard` feature the
+/// families' texts draw in the default face, so the export succeeds in
+/// either build.
+#[wasm_bindgen_test(async)]
+async fn the_dashboard_dark_theme_draws_and_exports_a_radial_chart() {
+    use renderer::theme::ThemeFamily;
+    let mut pie = radial(1).await;
+    let names: Vec<String> = pie
+        .theme_names()
+        .iter()
+        .filter_map(|name| name.as_string())
+        .collect();
+    assert_eq!(names, ThemeFamily::NAMES);
+    assert!(names.iter().any(|name| name == "dashboard-dark"));
+
+    pie.apply_theme("dashboard-dark").unwrap();
+    let theme = ThemeFamily::DashboardDark.radial();
+    let face = theme
+        .typeface
+        .clone()
+        .expect("the dashboard families name their faces");
+    let document = read(&pie);
+    assert_eq!(document.background, theme.background);
+    assert_eq!(document.label_color, theme.label_color);
+    assert_eq!(document.font_family, face.text);
+    assert_eq!(
+        document.chart_title.as_ref().map(|title| &title.text.font),
+        Some(&face.title)
+    );
+
+    pie.frame().unwrap();
+    pie.first_frame_ready().await.unwrap();
+    let one = pie.export_png(1.0).await.unwrap();
+    let two = pie.export_png(2.0).await.unwrap();
+    assert!(one.length() > 0 && two.length() > one.length());
+
+    // The light family is another look on the same document.
+    pie.apply_theme("dashboard").unwrap();
+    assert_eq!(
+        read(&pie).background,
+        ThemeFamily::Dashboard.radial().background
+    );
+    assert_ne!(read(&pie).background, document.background);
 }

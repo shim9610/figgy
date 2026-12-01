@@ -259,16 +259,16 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     static async createWithOptions(canvas, options = {}) {
       state.createOptions.push({ ...options });
       for (const key of Object.keys(options)) {
-        if (key !== "shaders" && key !== "on_progress") {
-          throw new Error(`unknown create option "${key}": the options are shaders and on_progress`);
+        if (key !== "shaders" && key !== "onProgress") {
+          throw new Error(`unknown create option "${key}": the options are shaders and onProgress`);
         }
       }
       const shaders = options.shaders ?? "basic";
       if (shaders !== "basic" && shaders !== "full") {
         throw new Error(`shaders must be "basic" or "full", got "${shaders}"`);
       }
-      const kernel = options.on_progress
-        ? await RawFiggyChart.createWithProgress(canvas, options.on_progress)
+      const kernel = options.onProgress
+        ? await RawFiggyChart.createWithProgress(canvas, options.onProgress)
         : await RawFiggyChart.create(canvas);
       if (kernel && typeof kernel === "object") {
         kernel.shaderSetValue = shaders;
@@ -3277,7 +3277,7 @@ test("the shaders attribute reaches the kernel's create options and round-trips"
   await waitForIdle(first);
   assert.equal(plain.state.createOptions.length, 1);
   assert.equal(plain.state.createOptions[0].shaders, "basic");
-  assert.equal(typeof plain.state.createOptions[0].on_progress, "function");
+  assert.equal(typeof plain.state.createOptions[0].onProgress, "function");
   assert.equal(first.shaders, "basic");
 
   // `shaders="full"`: the chart is created on the full set.

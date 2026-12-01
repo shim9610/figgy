@@ -173,7 +173,8 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = prewarmAllWithProgress)]
     pub async fn prewarm_all_with_progress(
         &mut self,
-        #[wasm_bindgen(js_name = onEvent)] on_event: js_sys::Function,
+        #[wasm_bindgen(js_name = onEvent, unchecked_param_type = "FiggyInitProgressCallback")]
+        on_event: js_sys::Function,
     ) -> Result<(), JsValue> {
         let mut failed = None;
         let mut observer = |event| observe_init_progress(Some(&on_event), event, &mut failed);
