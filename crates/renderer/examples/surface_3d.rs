@@ -167,12 +167,12 @@ fn terrain(r: &mut Renderer, out: &Path) -> Result {
     let bar = &chart.config().colorbar.as_ref().ok_or("no colourbar")?.axis;
     let levels = ContourConfig::nice_levels(bar, 12)
         .map_err(|e| format!("terrain contour levels: {e:?}"))?;
-    chart.config_mut().set_view_3d(Some(View3d {
-        azimuth_degrees: -58.,
-        elevation_degrees: 26.,
-        distance: 2.3,
-        ..View3d::default()
-    }));
+    chart.config_mut().set_view_3d(Some(
+        View3d::new()
+            .with_azimuth_degrees(-58.)
+            .with_elevation_degrees(26.)
+            .with_distance(2.3),
+    ));
     let matrix = MatrixRef::columns_are_x(ids);
     let mut specs = [
         // The surface over its contours on the box floor.
@@ -272,13 +272,13 @@ fn vortex(r: &mut Renderer, out: &Path) -> Result {
         0.5,
     );
     let mut chart = chart.with_colorbar_title("Speed (m/s)");
-    chart.config_mut().set_view_3d(Some(View3d {
-        azimuth_degrees: -50.,
-        elevation_degrees: 30.,
-        distance: 2.3,
-        box_aspect: Some([1., 1., 1.05]),
-        ..View3d::default()
-    }));
+    chart.config_mut().set_view_3d(Some(
+        View3d::new()
+            .with_azimuth_degrees(-50.)
+            .with_elevation_degrees(30.)
+            .with_distance(2.3)
+            .with_box_aspect(Some([1., 1., 1.05])),
+    ));
     themed(&mut chart, &theme, &mut specs)?;
     chart.auto_fit_view_3d_z(&r, LayerRef::Base, &specs, 0.)?;
     nice_z(&mut chart, 1.);

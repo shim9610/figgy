@@ -68,21 +68,17 @@ fn renderer(columns: &[(&str, &[f64])]) -> Renderer {
 }
 
 fn bars(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: id.into(),
-        render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-            color,
-            style: flat_style(),
-            labels: Default::default(),
-            label_format: Default::default(),
-            overrides: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        id,
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(color)
+                .with_style(flat_style())
+                .with_labels(Default::default())
+                .with_label_format(Default::default()),
+        ),
+    )
 }
 
 /// A polar chart with `n` categories on the angle axis, the first one up
@@ -110,17 +106,18 @@ fn chart(mode: CategoryBarMode, n: usize, value: (f64, f64)) -> Chart {
         axis.title_option.visible = false;
     }
     config.bottom_x.categories = Some(categories(n).into());
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
-    config.set_bar_groups(Some(BarGroups {
-        mode,
-        direction: CategoryBarDirection::Vertical,
-        group_width: GROUP_WIDTH,
-        bar_gap: BAR_GAP,
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(mode)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(GROUP_WIDTH)
+            .with_bar_gap(BAR_GAP),
+    ));
     let mut chart = Chart::new(config);
     chart.set_y_range(value.0, value.1);
     chart
@@ -484,15 +481,15 @@ fn the_pick_answers_the_wedge_and_the_selection_steps_the_categories() {
         );
     }
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "one".into(),
-            bin_index: 0,
-            half: None,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "one".into(),
+                bin_index: 0,
+                half: None,
+            }]),
+        );
     let len = |_: &str| Some(4usize);
     assert_eq!(stepped.step_selection(&series, 1, 0, len), Ok(true));
     assert!(matches!(
@@ -533,19 +530,20 @@ fn the_picked_highlight_outlines_the_wedge() {
     let series = [bars("one", RED), bars("two", BLUE)];
     let mut chart = chart(CategoryBarMode::Grouped, 4, (0.0, 25.0));
     for scale in [1.0f32, 2.0] {
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            visible: true,
-            refs: vec![PickedDataRef::HistogramBin {
-                source_id: None,
-                series_id: "two".into(),
-                bin_index: 1,
-                half: None,
-            }],
-            highlight_color: MAGENTA,
-            outline_width_px: 3.0,
-            point_radius_extra_px: 0.0,
-            contour_width_extra_px: 0.0,
-        });
+        chart.config_mut().picked_data = Some(
+            DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(vec![PickedDataRef::HistogramBin {
+                    source_id: None,
+                    series_id: "two".into(),
+                    bin_index: 1,
+                    half: None,
+                }])
+                .with_highlight_color(MAGENTA)
+                .with_outline_width_px(3.0)
+                .with_point_radius_extra_px(0.0)
+                .with_contour_width_extra_px(0.0),
+        );
         let img = export(&mut r, &chart, &series, scale);
         save(&format!("rose-highlight-{scale}x"), &img);
         let (centre, _, inner) = geometry(&chart, scale);
@@ -697,15 +695,9 @@ fn a_polar_subplot_draws_its_own_rose() {
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.subplots.push(Subplot {
-        config: cell,
-        series: vec!["one".into(), "two".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .subplots
+        .push(Subplot::new(cell, &["one", "two"]).with_text_scale(Default::default()));
     let chart = Chart::new(parent);
     let series = [bars("one", RED), bars("two", BLUE)];
     for scale in [1.0, 2.0] {

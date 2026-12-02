@@ -251,6 +251,9 @@ impl FiggyChart {
             renderer::LayerRef::Base
             | renderer::LayerRef::Overlay(_)
             | renderer::LayerRef::Annotations => config,
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The chart itself.
+            _ => config,
         };
         // The axes the layer scales by: an overlay's own or, linked,
         // its chart's.
@@ -356,6 +359,9 @@ impl FiggyChart {
                 renderer::LayerRef::Base
                 | renderer::LayerRef::Overlay(_)
                 | renderer::LayerRef::Annotations => config,
+                // #551: a variant this renderer does not know; covered by
+                // `LayerRef::ALL`. The chart itself.
+                _ => config,
             };
             let category = panel
                 .bottom_x
@@ -441,6 +447,9 @@ impl FiggyChart {
             renderer::LayerRef::Base
             | renderer::LayerRef::Overlay(_)
             | renderer::LayerRef::Annotations => config,
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The chart itself.
+            _ => config,
         };
         // The axes the layer scales by: an overlay's own or, linked,
         // its chart's.
@@ -518,6 +527,9 @@ impl FiggyChart {
             }
             RangeColor::State { column, .. } => Some(("state", column.as_str())),
             RangeColor::ByRow { .. } => None,
+            // #551: a variant this renderer does not know; covered by
+            // `RangeColor::ALL`. No colour column.
+            _ => None,
         };
         let roles = [
             Some(("position", series.x_column.as_str())),
@@ -556,6 +568,9 @@ impl FiggyChart {
             renderer::LayerRef::Base
             | renderer::LayerRef::Overlay(_)
             | renderer::LayerRef::Annotations => config,
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The chart itself.
+            _ => config,
         };
         // The axes the layer scales by: an overlay's own or, linked,
         // its chart's.
@@ -604,6 +619,9 @@ impl FiggyChart {
             renderer::LayerRef::Base
             | renderer::LayerRef::Overlay(_)
             | renderer::LayerRef::Annotations => config,
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The chart itself.
+            _ => config,
         };
         // The axes the layer scales by: an overlay's own or, linked,
         // its chart's.
@@ -640,7 +658,7 @@ impl FiggyChart {
         bin_index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue> {
-        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar }) =
+        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar, .. }) =
             &series.render_type
         else {
             return Err(web_error(
@@ -796,6 +814,9 @@ impl FiggyChart {
             LabelPart::Transition => levels.transitions.get(index).map(|r| (&r.id, &r.label)),
             LabelPart::Limit => levels.limits.get(index).map(|r| (&r.id, &r.label)),
             LabelPart::Band => levels.bands.get(index).map(|r| (&r.id, &r.label)),
+            // #551: a variant this renderer does not know; covered by
+            // `LabelPart::ALL`. Reported as stale.
+            _ => None,
         }
         .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
         let offset = levels
@@ -837,6 +858,9 @@ impl FiggyChart {
             renderer::LayerRef::Base
             | renderer::LayerRef::Overlay(_)
             | renderer::LayerRef::Annotations => config,
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The chart itself.
+            _ => config,
         };
         // The axes the layer scales by: an overlay's own or, linked,
         // its chart's.

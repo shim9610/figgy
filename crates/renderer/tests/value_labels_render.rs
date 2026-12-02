@@ -160,12 +160,13 @@ fn bar_chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64
         CategoryBarDirection::Vertical => config.bottom_x.categories = cats,
         CategoryBarDirection::Horizontal => config.left_y.categories = cats,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(mode)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -185,28 +186,26 @@ fn bars(
         CategoryBarDirection::Vertical => ("pos", id),
         CategoryBarDirection::Horizontal => (id, "pos"),
     };
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-            color,
-            style: CategoryBarStyle::new()
-                .with_material(Material::Flat)
-                .with_corner_radius(0.0)
-                .with_outline(false),
-            labels: CategoryBarSeriesLabels {
-                placement,
-                text: text.iter().map(|t| t.to_string()).collect(),
-                ..CategoryBarSeriesLabels::default()
-            },
-            label_format: Default::default(),
-            overrides: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(color)
+                .with_style(
+                    CategoryBarStyle::new()
+                        .with_material(Material::Flat)
+                        .with_corner_radius(0.0)
+                        .with_outline(false),
+                )
+                .with_labels(
+                    CategoryBarSeriesLabels::new()
+                        .with_placement(placement)
+                        .with_text(text.iter().map(|t| t.to_string()).collect()),
+                )
+                .with_label_format(Default::default()),
+        ),
+    )
 }
 
 /// Label ink over a transparent background: magenta at any coverage.
@@ -589,12 +588,13 @@ fn box_chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = cats,
         CategoryBarDirection::Horizontal => config.left_y.categories = cats,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction,
-        group_width: 0.6,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(direction)
+            .with_group_width(0.6)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -608,27 +608,21 @@ fn boxes(direction: CategoryBarDirection, text: &[&str]) -> SeriesConfig {
         .with_material(Material::Flat)
         .with_outline(false);
     let _ = direction;
-    SeriesConfig {
-        series_id: "box".into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: "box".into(),
-        z_column: None,
-        render_type: DataRenderType::BoxPlot(BoxSeries {
-            color: RED,
-            style,
-            labels: BoxPlotSeriesLabels {
-                placement: BoxPlotLabels::Median,
-                text: text.iter().map(|t| t.to_string()).collect(),
-                ..BoxPlotSeriesLabels::default()
-            },
-            outliers: Some("box.outliers".into()),
-            overrides: None,
-            violin: None,
-            points: None,
-        }),
-    }
+    SeriesConfig::new(
+        "box",
+        "pos",
+        "box",
+        DataRenderType::BoxPlot(
+            BoxSeries::new(RED)
+                .with_style(style)
+                .with_labels(
+                    BoxPlotSeriesLabels::new()
+                        .with_placement(BoxPlotLabels::Median)
+                        .with_text(text.iter().map(|t| t.to_string()).collect()),
+                )
+                .with_outliers(Some("box.outliers".into())),
+        ),
+    )
 }
 
 /// A box's label sits beside its median line (#272), `10` px past the side
@@ -728,6 +722,7 @@ fn box_labels_sit_beside_the_median() {
             overrides: _,
             violin: _,
             points: _,
+            ..
         }) = &mut second.render_type
         {
             *color = BLUE;
@@ -767,11 +762,11 @@ fn box_labels_sit_beside_the_median() {
 fn radar_chart() -> Chart {
     let mut config = bare_config();
     config.bottom_x.categories = Some(categories(4).into());
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     let mut chart = Chart::new(config);
     chart.set_y_range(0.0, 1.0);
     chart
@@ -785,31 +780,30 @@ fn radar(placement: RadarLabels) -> SeriesConfig {
 /// an outline 2 px wide with no marker and no fill, labelled with each
 /// value as written.
 fn radar_series(id: &str, column: &str, values: &[f64], placement: RadarLabels) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "cat".into(),
-        y_column: column.into(),
-        z_column: None,
-        render_type: DataRenderType::Radar(RadarPolygonSeries {
-            color: RED,
-            style: RadarSeriesStyle::new()
-                .with_line_width_px(Some(2.0))
-                .with_fill(Some(Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                }))
-                .with_marker(Some(RadarMarker::None)),
-            labels: RadarSeriesLabels {
-                placement,
-                text: values.iter().map(|v| format!("{v}")).collect(),
-                ..RadarSeriesLabels::default()
-            },
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "cat",
+        column,
+        DataRenderType::Radar(
+            RadarPolygonSeries::new(RED)
+                .with_style(
+                    RadarSeriesStyle::new()
+                        .with_line_width_px(Some(2.0))
+                        .with_fill(Some(Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        }))
+                        .with_marker(Some(RadarMarker::None)),
+                )
+                .with_labels(
+                    RadarSeriesLabels::new()
+                        .with_placement(placement)
+                        .with_text(values.iter().map(|v| format!("{v}")).collect()),
+                ),
+        ),
+    )
 }
 
 /// Where radar category `i` at value `v` lands in an export at `scale`.
@@ -940,14 +934,14 @@ fn radar_labels_sit_outside_the_vertex_along_the_spoke() {
         .unwrap();
     assert_eq!(bbox(&img, all, is_label), None);
     let mut selected = Chart::new(chart.config().clone());
-    selected.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "radar".into(),
-            point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    selected.config_mut().picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "radar".into(),
+                point_index: 1,
+            }]),
+        );
     let img = r
         .export_rgba(
             renderer::ExportSource::chart(&selected, &emphasized),
@@ -1130,15 +1124,15 @@ fn a_moved_radar_label_is_outlined_where_it_is_drawn() {
                 )
                 .block_on()
                 .unwrap();
-            chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                refs: vec![PickedDataRef::ValueLabel {
-                    source_id: None,
-                    series_id: id.into(),
-                    category_index: i,
-                    part: None,
-                }],
-                ..DataSelectionsConfig::default()
-            });
+            chart.config_mut().picked_data =
+                Some(
+                    DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                        source_id: None,
+                        series_id: id.into(),
+                        category_index: i,
+                        part: None,
+                    }]),
+                );
             let selected = r
                 .export_rgba(
                     renderer::ExportSource::chart(&chart, &series),
@@ -1222,15 +1216,15 @@ fn the_selected_label_is_outlined_by_its_frame() {
             )
             .block_on()
             .unwrap();
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::ValueLabel {
-                source_id: None,
-                series_id: "two".into(),
-                category_index: 0,
-                part: None,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        chart.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                    source_id: None,
+                    series_id: "two".into(),
+                    category_index: 0,
+                    part: None,
+                }]),
+            );
         let selected = r
             .export_rgba(
                 renderer::ExportSource::chart(&chart, &series),
@@ -1346,15 +1340,9 @@ fn overlay_and_subplot_bar_series_draw_their_labels_in_their_panels() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(Subplot {
-        config: sub,
-        series: vec!["sub".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(Subplot::new(sub, &["sub"]).with_text_scale(Default::default()));
     let mut sub_bars = bars(
         "sub",
         RED,

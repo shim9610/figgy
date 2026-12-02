@@ -1,9 +1,10 @@
 //! Field, vector, 3D, mesh, polar, radar, parallel and ternary themes.
 
-use super::super::{ChartKind, ParallelTheme, Theme, ThemeFamily};
+use super::super::{ChartKind, ParallelTheme, Theme};
+use super::dashboard::{self, BLUE, GREEN, ORANGE, PURPLE, RED, TEAL};
 use super::{
-    GALLERY_INK, alpha, colormap, covered, document, family_chrome, gallery, gridded, inked_scene,
-    mark_colormap, palette, ramp, rgb,
+    Dash, GALLERY_INK, Look, alpha, colormap, covered, document, family_chrome, gallery, gridded,
+    inked_scene, mark_colormap, palette, paper, ramp, rgb,
 };
 use crate::color::Color;
 use crate::colormap::ColorMap;
@@ -13,27 +14,28 @@ use crate::preset::AxisPreset;
 /// `family`'s member for `kind`. The designed field themes choose a
 /// label ink for their maps and draw the labels without the documented
 /// plate behind them (#357).
-pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
+pub(super) fn member(family: Look, kind: ChartKind) -> Theme {
     let mut theme = designed(family, kind);
     theme.series.fields.contour_label_background = None;
     theme
 }
 
 /// `family`'s member for `kind` as designed.
-fn designed(family: ThemeFamily, kind: ChartKind) -> Theme {
+fn designed(family: Look, kind: ChartKind) -> Theme {
     match (kind, family) {
-        (ChartKind::Field, ThemeFamily::Gallery) => field_gallery(),
-        (ChartKind::Field, ThemeFamily::WarmPaper) => field_warm_paper(),
-        (ChartKind::VectorField, ThemeFamily::Gallery) => vector_field_gallery(),
-        (ChartKind::VectorField, ThemeFamily::Midnight) => vector_field_midnight(),
-        (ChartKind::Surface3d, ThemeFamily::Midnight) => surface_3d_midnight(),
-        (ChartKind::TriMesh, ThemeFamily::Midnight) => tri_mesh_midnight(),
-        (ChartKind::Polar, ThemeFamily::Gallery) => polar_gallery(),
-        (ChartKind::Polar, ThemeFamily::CoolSlate) => polar_cool_slate(),
-        (ChartKind::Polar, ThemeFamily::WarmPaper) => polar_warm_paper(),
-        (ChartKind::Radar, ThemeFamily::Gallery) => radar_gallery(),
-        (ChartKind::Parallel, ThemeFamily::Midnight) => parallel_midnight(),
-        (ChartKind::Ternary, ThemeFamily::WarmPaper) => ternary_warm_paper(),
+        (ChartKind::Field, Look::Gallery) => field_gallery(),
+        (ChartKind::Field, Look::WarmPaper) => field_warm_paper(),
+        (ChartKind::VectorField, Look::Gallery) => vector_field_gallery(),
+        (ChartKind::VectorField, Look::Midnight) => vector_field_midnight(),
+        (ChartKind::Surface3d, Look::Midnight) => surface_3d_midnight(),
+        (ChartKind::TriMesh, Look::Midnight) => tri_mesh_midnight(),
+        (ChartKind::Polar, Look::Gallery) => polar_gallery(),
+        (ChartKind::Polar, Look::CoolSlate) => polar_cool_slate(),
+        (ChartKind::Polar, Look::WarmPaper) => polar_warm_paper(),
+        (ChartKind::Radar, Look::Gallery) => radar_gallery(),
+        (ChartKind::Parallel, Look::Midnight) => parallel_midnight(),
+        (ChartKind::Ternary, Look::WarmPaper) => ternary_warm_paper(),
+        (ChartKind::Polar, Look::Dashboard(dash)) => polar_dashboard(&dash),
         (ChartKind::Field, _) => field(family),
         (ChartKind::VectorField, _) => vector_field(family),
         (ChartKind::Surface3d, _) => surface_3d(family),
@@ -351,18 +353,20 @@ fn ternary_warm_paper() -> Theme {
 /// A field ink that stays readable on `family`'s maps: white on the
 /// gallery's and midnight's, which run dark to light, the dark slate of the
 /// cool-slate isolines on its pale to navy map, a deep brown on the warm
-/// one.
-fn isoline_ink(family: ThemeFamily) -> Color {
+/// one and the dashboard's ink on its blue one, which runs from the panel
+/// toward the ink.
+fn isoline_ink(family: Look) -> Color {
     match family {
-        ThemeFamily::Gallery | ThemeFamily::Midnight => Color::WHITE,
-        ThemeFamily::CoolSlate => rgb(20, 28, 48),
-        ThemeFamily::WarmPaper => rgb(60, 30, 30),
+        Look::Gallery | Look::Midnight => Color::WHITE,
+        Look::CoolSlate => rgb(20, 28, 48),
+        Look::WarmPaper => rgb(60, 30, 30),
+        Look::Dashboard(dash) => dash.ink,
     }
 }
 
 /// A family's contour field (cool slate, midnight): the family's map under
 /// isolines with labels in the isoline ink, empty cells unpainted, no grid.
-fn field(family: ThemeFamily) -> Theme {
+fn field(family: Look) -> Theme {
     let mut theme = covered(family_chrome(family, ChartKind::Field));
     theme.chrome.colorbar.title_size = 19.0;
     theme.series.palette = palette(family);
@@ -381,7 +385,7 @@ fn field(family: ThemeFamily) -> Theme {
 /// A family's quiver (cool slate, warm paper): arrows in the family's ink,
 /// coloured through the family's mark map when they carry a value, over a
 /// muted field.
-fn vector_field(family: ThemeFamily) -> Theme {
+fn vector_field(family: Look) -> Theme {
     let mut theme = family_chrome(family, ChartKind::VectorField);
     theme.chrome.colorbar.title_size = 19.0;
     theme.series.palette = vec![theme.chrome.ink];
@@ -397,7 +401,7 @@ fn vector_field(family: ThemeFamily) -> Theme {
 /// A family's 3D charts (gallery, cool slate, warm paper): a matte, finely wireframed
 /// surface in the family's mark map, floor contours in the map's colours
 /// darkened, lines and arrows in the family's colours, a floor grid.
-fn surface_3d(family: ThemeFamily) -> Theme {
+fn surface_3d(family: Look) -> Theme {
     let mut theme = gridded(family_chrome(family, ChartKind::Surface3d));
     theme.chrome.colorbar.title_size = theme.chrome.axis_title_size;
     let ink = theme.chrome.ink;
@@ -424,12 +428,12 @@ fn surface_3d(family: ThemeFamily) -> Theme {
 /// A family's mesh field (gallery, cool slate, warm paper): the family's
 /// map under isolines in the isoline ink, mesh edges as faint hairlines,
 /// no grid.
-fn tri_mesh(family: ThemeFamily) -> Theme {
+fn tri_mesh(family: Look) -> Theme {
     let mut theme = covered(family_chrome(family, ChartKind::TriMesh));
     theme.chrome.colorbar.title_size = 19.0;
     let ink = isoline_ink(family);
     let edges = match family {
-        ThemeFamily::Gallery => GALLERY_INK,
+        Look::Gallery => GALLERY_INK,
         _ => theme.chrome.ink,
     };
     // The isolines, then the mesh edges drawn over them.
@@ -441,7 +445,7 @@ fn tri_mesh(family: ThemeFamily) -> Theme {
     fields.contour_label_color = ink;
     // The gallery's white isolines vanish into its paper without a fill
     // under them (#357).
-    if family == ThemeFamily::Gallery {
+    if family == Look::Gallery {
         fields.unfilled_contour_color = Some(alpha(GALLERY_INK, 0.6));
     }
     theme
@@ -451,9 +455,9 @@ fn tri_mesh(family: ThemeFamily) -> Theme {
 /// light fill and round markers, flat rose bars, the midnight map under
 /// white isolines, spokes and rings on midnight.
 fn polar_midnight() -> Theme {
-    let mut theme = gridded(family_chrome(ThemeFamily::Midnight, ChartKind::Polar));
+    let mut theme = gridded(family_chrome(Look::Midnight, ChartKind::Polar));
     theme.chrome.colorbar.title_size = 19.0;
-    theme.series.palette = palette(ThemeFamily::Midnight);
+    theme.series.palette = palette(Look::Midnight);
     let lines = &mut theme.series.lines;
     lines.line_width = 2.5;
     lines.fill_opacity = Some(0.2);
@@ -463,7 +467,7 @@ fn polar_midnight() -> Theme {
     bars.gloss = 0.0;
     bars.texture_strength = 0.0;
     let fields = &mut theme.series.fields;
-    fields.colormap = colormap(ThemeFamily::Midnight);
+    fields.colormap = colormap(Look::Midnight);
     fields.contour_color = Some(alpha(Color::WHITE, 0.7));
     fields.contour_width = 1.2;
     fields.contour_label_color = Color::WHITE;
@@ -472,16 +476,45 @@ fn polar_midnight() -> Theme {
     theme
 }
 
+/// The dashboard's polar plots (#527, #530): lines in the dashboard
+/// palette with a light fill and round markers, flat bars with small
+/// corners, the dashboard's blue map under isolines in its ink, spokes and
+/// rings on the panel.
+fn polar_dashboard(dash: &Dash) -> Theme {
+    let look = Look::Dashboard(*dash);
+    let mut theme = gridded(family_chrome(look, ChartKind::Polar));
+    theme.chrome.colorbar.title_size = 16.0;
+    theme.series.palette = dash.palette.to_vec();
+    let lines = &mut theme.series.lines;
+    lines.line_width = 1.5;
+    lines.fill_opacity = Some(0.15);
+    lines.marker_size = 7.0;
+    let bars = &mut theme.series.bars;
+    bars.corner_radius = 2.0;
+    bars.gloss = 0.0;
+    bars.texture_strength = 0.0;
+    let fields = &mut theme.series.fields;
+    fields.colormap = colormap(look);
+    fields.nan_color = Color::new(0.0, 0.0, 0.0, 0.0);
+    fields.contour_color = Some(alpha(dash.ink, 0.8));
+    fields.contour_width = 1.2;
+    fields.contour_label_color = dash.ink;
+    fields.contour_label_size = 13.0;
+    fields.contour_label_padding = 3.0;
+    theme
+}
+
 /// A family's radar (cool slate, midnight, warm paper): outlines in the
 /// family's colours with a light fill and round markers, rings in the
 /// family's grid and spokes a shade stronger, no axis lines.
-fn radar(family: ThemeFamily) -> Theme {
+fn radar(family: Look) -> Theme {
     let mut theme = gridded(family_chrome(family, ChartKind::Radar));
     let chrome = &mut theme.chrome;
     chrome.frame_ink = chrome.grid.major_y.color;
     chrome.grid.major_x.color = match family {
-        ThemeFamily::Midnight => rgb(56, 72, 100),
-        ThemeFamily::WarmPaper => rgb(220, 208, 190),
+        Look::Midnight => rgb(56, 72, 100),
+        Look::Dashboard(dash) => dashboard::mix(dash.panel, dash.ink, 0.2),
+        Look::WarmPaper => rgb(220, 208, 190),
         _ => rgb(208, 212, 226),
     };
     theme.series.palette = palette(family);
@@ -496,15 +529,15 @@ fn radar(family: ThemeFamily) -> Theme {
 /// rows in the family's ink or coloured through its mark map, muted axes
 /// with outward ticks and small labels under larger axis names, a slim
 /// colourbar.
-fn parallel(family: ThemeFamily) -> Theme {
+fn parallel(family: Look) -> Theme {
     let mut theme = covered(family_chrome(family, ChartKind::Parallel));
     let ink = theme.chrome.ink;
-    let paper = theme.chrome.background.unwrap_or(Color::WHITE);
+    let paper = paper(&theme.chrome);
     let chrome = &mut theme.chrome;
     chrome.axis_preset = AxisPreset::OpenOutward;
     chrome.frame_ink = match family {
-        ThemeFamily::Gallery => chrome.frame_ink,
-        ThemeFamily::WarmPaper => rgb(160, 146, 132),
+        Look::Gallery | Look::Dashboard(_) => chrome.frame_ink,
+        Look::WarmPaper => rgb(160, 146, 132),
         _ => rgb(150, 156, 174),
     };
     chrome.tick_label_size = 16.0;
@@ -533,23 +566,28 @@ fn parallel_rows(mut part: ParallelTheme, paper: Color) -> ParallelTheme {
 /// A family's ternary chart (gallery, cool slate, midnight): twelve
 /// regions in the family's tints outlined in the paper colour, lines
 /// through their markers in strong colours, muted axes with outward ticks.
-fn ternary(family: ThemeFamily) -> Theme {
+fn ternary(family: Look) -> Theme {
     let mut theme = gridded(family_chrome(family, ChartKind::Ternary));
-    let paper = theme.chrome.background.unwrap_or(Color::WHITE);
+    let paper = paper(&theme.chrome);
     let ink = theme.chrome.ink;
     let chrome = &mut theme.chrome;
     chrome.axis_preset = AxisPreset::OpenOutward;
     chrome.tick_label_size = 16.0;
     chrome.legend_ink = Some(ink);
     let (frame, label) = match family {
-        ThemeFamily::Midnight => (rgb(96, 110, 140), rgb(150, 164, 190)),
-        ThemeFamily::CoolSlate => (rgb(150, 156, 174), rgb(96, 102, 128)),
+        Look::Midnight => (rgb(96, 110, 140), rgb(150, 164, 190)),
+        Look::CoolSlate => (rgb(150, 156, 174), rgb(96, 102, 128)),
+        Look::Dashboard(dash) => (dash.frame, dash.muted),
         _ => (chrome.frame_ink, rgb(70, 80, 98)),
     };
     chrome.frame_ink = frame;
     chrome.label_ink = label;
     let (lines, regions) = match family {
-        ThemeFamily::Midnight => (
+        Look::Dashboard(dash) => (
+            vec![dash.hue(BLUE), dash.hue(RED), dash.hue(TEAL)],
+            dashboard_regions(&dash),
+        ),
+        Look::Midnight => (
             vec![rgb(240, 246, 255), rgb(242, 186, 78), rgb(65, 227, 194)],
             vec![
                 rgb(34, 62, 96),
@@ -566,7 +604,7 @@ fn ternary(family: ThemeFamily) -> Theme {
                 rgb(56, 62, 120),
             ],
         ),
-        ThemeFamily::CoolSlate => (
+        Look::CoolSlate => (
             vec![rgb(40, 60, 130), rgb(190, 60, 60), rgb(20, 120, 120)],
             vec![
                 rgb(190, 214, 236),
@@ -608,4 +646,17 @@ fn ternary(family: ThemeFamily) -> Theme {
     ternary.region_opacity = 0.75;
     ternary.region_outline = Some((paper, 2.0));
     theme
+}
+
+/// The dashboard's twelve ternary regions (#530): its palette as tints of
+/// the panel, then four of its hues as stronger tints.
+fn dashboard_regions(dash: &Dash) -> Vec<Color> {
+    let tint = |color: Color, share: f32| dashboard::mix(dash.panel, color, share);
+    let mut regions: Vec<Color> = dash.palette.iter().map(|&c| tint(c, 0.3)).collect();
+    regions.extend(
+        [BLUE, GREEN, ORANGE, PURPLE]
+            .into_iter()
+            .map(|place| tint(dash.hue(place), 0.5)),
+    );
+    regions
 }

@@ -30,6 +30,11 @@ pub mod demo;
 mod error;
 mod gpu_compile;
 
+/// The wgpu crate figgy is built against. A host that shares its device,
+/// queue or render pass with figgy names these types as `renderer::wgpu::*`,
+/// so they are figgy's wgpu exactly, whatever version the host itself
+/// depends on.
+pub use wgpu;
 /// GPU device and surface setup: the instance, adapter and device a
 /// renderer is built on ([`RendererDevice::new`] takes the device and queue),
 /// and the window surface helpers. A host that already owns a device skips
@@ -76,7 +81,7 @@ pub(crate) mod line_step;
 pub mod pick;
 #[cfg(not(feature = "test-internals"))]
 mod pick;
-/// The radial renderer's vector parts, for the renderer's own tests
+/// The radial chart's module, whose vector parts the renderer's own tests read
 /// (`test-internals` only).
 #[cfg(feature = "test-internals")]
 #[doc(hidden)]
@@ -157,6 +162,9 @@ pub use ::model::{
     bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
     data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
 };
+// The sink types, at the root for the renderer's own modules and tests; hidden
+// like `sink` itself.
+#[doc(hidden)]
 pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 #[cfg(feature = "helpers")]
 mod helpers;
@@ -200,7 +208,7 @@ pub use data_render::{
     MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TriangleSource,
 };
 pub use drag::Draggable;
-pub use error::{FiggyError, Result, SurfaceAcquireKind};
+pub use error::{FiggyError, FontRole, Result, SurfaceAcquireKind};
 pub use gpu_data_pick::{DataPickResult, GpuDataPickTicket};
 pub use gpu_extent::{
     GpuErrorbarExtent, GpuErrorbarExtentEngine, GpuErrorbarExtentTicket, GpuExtentError,
@@ -323,8 +331,13 @@ pub use model::parallel::{ParallelAxis, ParallelOptions};
 pub mod energy_levels {
     pub use model::energy_levels::{
         InsetMarkerParts, LevelBand, LevelBandStyle, LevelHit, LevelLabelSide, LevelLayout,
-        LevelPlacement, LevelStrokeStyle, PickedRow, TransitionArrowStyle, drawn_records,
+        LevelStrokeStyle, PickedRow, TransitionArrowStyle, drawn_records,
     };
+    /// The placement bundle, for the renderer's own tests
+    /// (`test-internals`); it lives in the model's hidden `internal` module.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub use model::internal::energy_levels::LevelPlacement;
 }
 pub use model::energy_levels::{
     EnergyLevel, EnergyLevelSeries, EnergyLevelStyle, IonizationLimit, LabelPart, LevelRole,

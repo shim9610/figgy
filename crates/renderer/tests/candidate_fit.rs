@@ -306,6 +306,7 @@ fn scale_of(series: &SeriesConfig) -> f64 {
         DataRenderType::Vector(VectorSeries { style, .. }) => match style.scale {
             VectorScale::Pixels { px_per_unit } => px_per_unit,
             VectorScale::Data { factor } => factor,
+            _ => unreachable!("a variant this test does not cover (#551)"),
         },
         other => panic!("not a vector field: {other:?}"),
     }
@@ -996,17 +997,18 @@ fn wind_rose() -> (Renderer, Config, Vec<SeriesConfig>) {
             .map(|i| renderer::config::Category::new(format!("row-{i}"), format!("D{i}")))
             .collect(),
     );
-    config.set_polar(Some(renderer::PolarOptions {
-        clockwise: true,
-        zero_angle_degrees: 90.0,
-        ..renderer::PolarOptions::default()
-    }));
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Vertical,
-        mode: CategoryBarMode::Stacked,
-        group_width: 0.75,
-        bar_gap: 0.0,
-    }));
+    config.set_polar(Some(
+        renderer::PolarOptions::new()
+            .with_clockwise(true)
+            .with_zero_angle_degrees(90.0),
+    ));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Stacked)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(0.75)
+            .with_bar_gap(0.0),
+    ));
     config.left_y.label_style.format = renderer::format::LabelFormat::Percent;
     (renderer, config, series)
 }

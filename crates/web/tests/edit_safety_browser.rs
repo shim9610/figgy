@@ -193,14 +193,14 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
     // A data highlight on the first demo series.
     let first = series(&chart)[0].series_id.clone();
     let mut with_pick = config(&chart);
-    with_pick.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: first,
-            point_index: 3,
-        }],
-        ..Default::default()
-    });
+    with_pick.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: first,
+                point_index: 3,
+            }]),
+        );
     chart
         .set_config_json(&serde_json::to_string(&with_pick).unwrap())
         .unwrap();
@@ -1471,32 +1471,22 @@ async fn a_transaction_installs_a_colour_mapped_ternary_subplot_with_its_own_col
         width: 480,
         height: 160,
     });
-    cell.set_ternary(Some(renderer::TernaryOptions {}));
+    cell.set_ternary(Some(renderer::TernaryOptions::new()));
     let mut bar = renderer::default::default_colorbar_options();
     bar.axis.min = 0.0;
     bar.axis.max = 1.0;
     cell.colorbar = Some(bar.clone());
-    root.subplots.push(renderer::Subplot {
-        config: cell,
-        series: vec!["p".into()],
-        ..renderer::Subplot::default()
-    });
+    root.subplots.push(renderer::Subplot::new(cell, &["p"]));
     let mut style = renderer::DataScatterStyleConfig::default();
-    style.point_color_map = Some(renderer::data_config::PointColorMap { column: "v".into() });
-    let ternary = SeriesConfig {
-        series_id: "p".into(),
-        source_id: None,
-        label: None,
-        x_column: "a".into(),
-        y_column: "b".into(),
-        z_column: None,
-        render_type: renderer::DataRenderType::Ternary(renderer::TernarySeries {
-            c_column: "c".into(),
-            scatter: Some(style),
-            line: None,
-            region: None,
-        }),
-    };
+    style.point_color_map = Some(renderer::data_config::PointColorMap::new("v"));
+    let ternary = SeriesConfig::new(
+        "p",
+        "a",
+        "b",
+        renderer::DataRenderType::Ternary(
+            renderer::TernarySeries::new("c").with_scatter(Some(style)),
+        ),
+    );
     let series_json = serde_json::to_string(&[root_line, ternary]).unwrap();
 
     // The converse first: a root colourbar alone is refused.

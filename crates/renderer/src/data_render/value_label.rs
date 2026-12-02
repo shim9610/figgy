@@ -248,6 +248,9 @@ pub(crate) fn value_label_kind(
                 RadarLabels::None => false,
                 RadarLabels::Values => true,
                 RadarLabels::Emphasized => selected,
+                // #551: a variant this renderer does not know; covered by
+                // `RadarLabels::ALL`. No label is drawn.
+                _ => false,
             };
             shown.then_some((VALUE_LABEL_KIND_RADAR, labels.text.as_slice()))
         }
@@ -267,6 +270,9 @@ fn label_placement(render_type: &DataRenderType, category_id: Option<&str>) -> O
         CategoryBarLabels::Outside => Some(VALUE_LABEL_OUTSIDE),
         CategoryBarLabels::Auto => Some(VALUE_LABEL_AUTO),
         CategoryBarLabels::InsideOrBeside => Some(VALUE_LABEL_INSIDE_OR_BESIDE),
+        // #551: a variant this renderer does not know; covered by
+        // `CategoryBarLabels::ALL`. No label is drawn.
+        _ => None,
     };
     match render_type {
         DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => bar_placement(labels.placement),
@@ -388,6 +394,10 @@ pub(crate) fn radar_marker_reach(radar: &crate::data_config::RadarPolygonSeries)
         crate::data_config::RadarMarker::None => 0.0,
         crate::data_config::RadarMarker::Circle => half,
         crate::data_config::RadarMarker::Square => half * std::f32::consts::SQRT_2,
+        // #551: a variant this renderer does not know; covered by
+        // `RadarMarker::ALL`. The widest reach, so a label
+        // still clears the mark.
+        _ => half * std::f32::consts::SQRT_2,
     };
     marker.max(radar.style.line_width() * 0.5)
 }

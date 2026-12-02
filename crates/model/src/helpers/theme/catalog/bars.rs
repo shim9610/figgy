@@ -1,24 +1,28 @@
 //! Histogram, category-bar, distribution and range-bar themes.
 
-use super::super::{ChartKind, Theme, ThemeFamily};
+use super::super::{ChartKind, Theme};
+use super::dashboard::{BLUE, GREEN, ORANGE, RED};
 use super::{
-    NIGHT_BG, NIGHT_GRID, NIGHT_INK, alpha, document, family_chrome, gallery, palette, rgb, scene,
+    Dash, Look, NIGHT_BG, NIGHT_GRID, NIGHT_INK, alpha, document, family_chrome, gallery, palette,
+    rgb, scene,
 };
 use crate::color::Color;
 use crate::material::Material;
 use crate::preset::AxisPreset;
 
 /// `family`'s member for `kind`.
-pub(super) fn member(family: ThemeFamily, kind: ChartKind) -> Theme {
+pub(super) fn member(family: Look, kind: ChartKind) -> Theme {
     match (kind, family) {
-        (ChartKind::Histogram, ThemeFamily::Gallery) => histogram_gallery(),
-        (ChartKind::CategoryBars, ThemeFamily::Gallery) => category_bars_gallery(),
-        (ChartKind::Distribution, ThemeFamily::Gallery) => distribution_gallery(),
-        (ChartKind::Distribution, ThemeFamily::CoolSlate) => distribution_cool_slate(),
-        (ChartKind::Distribution, ThemeFamily::WarmPaper) => distribution_warm_paper(),
-        (ChartKind::RangeBars, ThemeFamily::CoolSlate) => range_bars_cool_slate(),
-        (ChartKind::RangeBars, ThemeFamily::Midnight) => range_bars_midnight(),
-        (ChartKind::RangeBars, ThemeFamily::WarmPaper) => range_bars_warm_paper(),
+        (ChartKind::Histogram, Look::Gallery) => histogram_gallery(),
+        (ChartKind::CategoryBars, Look::Gallery) => category_bars_gallery(),
+        (ChartKind::Distribution, Look::Gallery) => distribution_gallery(),
+        (ChartKind::Distribution, Look::CoolSlate) => distribution_cool_slate(),
+        (ChartKind::Distribution, Look::WarmPaper) => distribution_warm_paper(),
+        (ChartKind::RangeBars, Look::CoolSlate) => range_bars_cool_slate(),
+        (ChartKind::RangeBars, Look::Midnight) => range_bars_midnight(),
+        (ChartKind::RangeBars, Look::WarmPaper) => range_bars_warm_paper(),
+        (ChartKind::Distribution, Look::Dashboard(dash)) => distribution_dashboard(&dash),
+        (ChartKind::RangeBars, Look::Dashboard(dash)) => range_bars_dashboard(&dash),
         (ChartKind::Histogram, _) => histogram(family),
         (ChartKind::CategoryBars, _) => category_bars(family),
         (ChartKind::Distribution, _) => distribution_midnight(),
@@ -186,13 +190,15 @@ fn range_bars_cool_slate() -> Theme {
 
 /// A family's histogram (cool slate, midnight, warm paper): bars in the
 /// family's colours with a border that sets them apart, two pixels apart.
-fn histogram(family: ThemeFamily) -> Theme {
+fn histogram(family: Look) -> Theme {
     let mut theme = family_chrome(family, ChartKind::Histogram);
     theme.series.palette = palette(family);
     let bars = &mut theme.series.bars;
     bars.border_color = match family {
-        ThemeFamily::Midnight => NIGHT_BG,
-        ThemeFamily::CoolSlate => rgb(24, 98, 106),
+        Look::Midnight => NIGHT_BG,
+        Look::CoolSlate => rgb(24, 98, 106),
+        // The panel colour: gaps between the bars.
+        Look::Dashboard(dash) => dash.panel,
         _ => rgb(128, 52, 36),
     };
     bars.border_width = 0.8;
@@ -203,7 +209,7 @@ fn histogram(family: ThemeFamily) -> Theme {
 /// A family's category bars (cool slate, midnight, warm paper): matte bars
 /// in the family's colours with rounded ends and no texture; a single
 /// series takes one colour per category.
-fn category_bars(family: ThemeFamily) -> Theme {
+fn category_bars(family: Look) -> Theme {
     let mut theme = family_chrome(family, ChartKind::CategoryBars);
     theme.series.palette = palette(family);
     let bars = &mut theme.series.bars;
@@ -219,13 +225,56 @@ fn category_bars(family: ThemeFamily) -> Theme {
 /// single series, an amber mean and translucent raw points.
 fn distribution_midnight() -> Theme {
     let mut theme = distribution_scene(NIGHT_BG, NIGHT_INK, NIGHT_GRID);
-    theme.series.palette = palette(ThemeFamily::Midnight);
+    theme.series.palette = palette(Look::Midnight);
     let boxes = &mut theme.series.boxes;
     boxes.ink = rgb(206, 216, 232);
     boxes.mean_color = rgb(255, 214, 120);
     boxes.outlier_color = rgb(206, 216, 232);
     boxes.point_opacity = Some(0.6);
     boxes.color_by_category = true;
+    theme
+}
+
+/// The dashboard's box and violin panels (#527, #530): bodies in the
+/// dashboard palette one colour per category of a single series, outlines,
+/// medians and whiskers in the ink, an orange mean and translucent raw
+/// points, in the dashboard chrome.
+fn distribution_dashboard(dash: &Dash) -> Theme {
+    let mut theme = family_chrome(Look::Dashboard(*dash), ChartKind::Distribution);
+    theme.series.palette = dash.palette.to_vec();
+    let boxes = &mut theme.series.boxes;
+    boxes.ink = dash.ink;
+    boxes.mean_color = dash.hue(ORANGE);
+    boxes.outlier_color = dash.ink;
+    boxes.point_opacity = Some(0.5);
+    boxes.color_by_category = true;
+    theme
+}
+
+/// The dashboard's bridges, candles and timelines (#527, #530): green
+/// rises, red falls and blue totals from the dashboard palette with small
+/// square-ish corners and connectors in the frame colour; task states in
+/// green, blue, orange and the secondary text colour with their unfinished
+/// part faded, on the dashboard's panel.
+fn range_bars_dashboard(dash: &Dash) -> Theme {
+    let mut theme = family_chrome(Look::Dashboard(*dash), ChartKind::RangeBars);
+    theme.series.palette = dash.palette.to_vec();
+    theme.series.bars.corner_radius = 2.0;
+    theme.series.lines.line_width = 1.5;
+    let range = &mut theme.series.range_bars;
+    range.up = Some(dash.hue(GREEN));
+    range.down = Some(dash.hue(RED));
+    range.total = Some(dash.hue(BLUE));
+    range.states = vec![
+        dash.hue(GREEN),
+        dash.hue(BLUE),
+        dash.hue(ORANGE),
+        dash.muted,
+    ];
+    range.whisker_width = 1.5;
+    range.connector_color = dash.frame;
+    range.connector_width = 1.2;
+    range.remaining_opacity = Some(0.35);
     theme
 }
 
@@ -239,7 +288,7 @@ fn range_bars_gallery() -> Theme {
     theme.chrome.axis_preset = AxisPreset::OpenOutward;
     theme.chrome.ticks = false;
     let total = rgb(34, 104, 198);
-    theme.series.palette = palette(ThemeFamily::Gallery);
+    theme.series.palette = palette(Look::Gallery);
     theme.series.bars.corner_radius = 3.0;
     theme.series.lines.line_width = 2.5;
     let range = &mut theme.series.range_bars;

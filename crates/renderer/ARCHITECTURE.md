@@ -38,7 +38,7 @@ JavaScript API for every renderer. [Browser product scope](https://github.com/sh
 - **Data picking (opt-in)**: `pickPoint` retains the point/line compatibility contract, while `pickData` additionally returns tagged histogram-bin, canonical matrix-cell, and contour-level identities. Resident picking evaluates bar rectangles and field/contour geometry on the GPU from the same transform, pool, style, lattice, and level tables used to draw them. A completed chart-local packed view supports GPU point/line picking with original row indices and no source replay; other nonresident streams return `null`. Low-level WASM stream-pick replay entry points reject immediately. Hosts may still feed known stable refs through `Config.picked_data` for bounded selection highlighting.
 - **Per-point style mapping (opt-in)**: precise scatter can bind `point_style_table` / `point_style_index_column` / `point_style_overrides`; precise errorbars can independently bind `error_bar_style_table` / `error_bar_style_index_column` / `error_bar_style_overrides`. Styled modes keep their own visual shaders and ignore these mappings.
 - **Rich-text everywhere**: titles, tick labels, and the legend share one engine — per-segment bold/italic/underline/sub/superscript/greek, per-segment color & size overrides, `'\n'` line breaks, `'\t'` table columns, fixed-width legend symbol fields.
-- **Hand-drawn sketch mode (opt-in)**: `draw_style: { mode: "sketch", amplitude_px, wavelength_px, seed }` renders the chart xkcd-style — axes/ticks/grid/legend wobble on the CPU raster, line wobble/dash phase uses arc-length-scan-driven GPU variants, markers/errorbars use dedicated GPU variants, and chart text automatically switches to the bundled handwritten face (Comic Neue, OFL) with per-character fallback for glyphs it lacks: the configured family, then registered fonts, the bundled Liberation Sans and (native only) installed system fonts, so CJK keeps your registered font. Deterministic (seeded) and composes with dashes; without the field the chart draws in the precise mode. The mode draws line, scatter and errorbar series only: histogram, heatmap, contour and vector series have no sketch primitive and are skipped without an error, and `draw_style_supports(style, render_type)` reports which combinations draw.
+- **Hand-drawn sketch mode (opt-in)**: `draw_style: { mode: "sketch", amplitude_px, wavelength_px, seed }` renders the chart xkcd-style — axes/ticks/grid/legend wobble on the CPU raster, line wobble/dash phase uses arc-length-scan-driven GPU variants, markers/errorbars use dedicated GPU variants, and chart text automatically switches to the bundled handwritten face (Dewdrop Pen, MIT, one face per bold/italic style; without the `font-handwritten` feature the standard chain) with per-character fallback for glyphs it lacks: the configured family, then registered fonts, the bundled Liberation Sans and (native only) installed system fonts, so CJK keeps your registered font. Deterministic (seeded) and composes with dashes; without the field the chart draws in the precise mode. The mode draws line, scatter and errorbar series only: histogram, heatmap, contour and vector series have no sketch primitive and are skipped without an error, and `draw_style_supports(style, render_type)` reports which combinations draw.
 - **Milkyway mode (opt-in)**: `draw_style: { mode: "milkyway", ... }` renders the chart as an astrophotograph — lines become star chains over a series-colored nebula ribbon; scatter markers become ringed planets; errorbars become bipolar jets over a deep-space backdrop. Like sketch mode, it skips histogram, heatmap, contour and vector series without an error.
 - **Constellation mode (opt-in)**: `draw_style: { mode: "constellation", ... }` supports `ScatterLine` series only: PSF-rendered stars sit at scatter data positions and a translucent line connects them. Parameter ranges ship as machine-readable metadata (`drawStyleParamSpecs`).
 - **Single wgpu major (30)**: the renderer and the egui example crate (`examples/egui`) use wgpu 30. The retained iced integration source is not a build target because iced 0.14 still exposes wgpu 27 types.
@@ -57,10 +57,14 @@ Low-level native hosts may still supply `ChartDrawItem` directly. In both paths,
 
 ### Rendering contracts
 
-The overview separates the column-based `Renderer` path from the chart-specific
-radial renderer. The radial renderer's immutable frames do not
-share the `PreparedFrame` or column-pool/streaming contract. The radial chart is
-the DataLess chart: it is defined by its SSOT alone, with no `ColumnSource`,
+The overview image predates 0.19 and still draws the radial chart (with the
+categorical, box plot and radar charts, which the Cartesian `Renderer` now
+draws as series) as separate chart-specific renderers. The radial chart is now
+a chart kind registered on `Renderer` (`register_radial_chart` returns a
+`RadialChartId`, and `radial_chart(id)` reaches it, #512): it shares the
+renderer's frame guard and its device bundle's retirement, while its immutable
+`RadialFrame`s do not share the `PreparedFrame` or column-pool/streaming
+contract. The radial chart is the DataLess chart: it is defined by its SSOT alone, with no `ColumnSource`,
 pool or streaming; its decorations place their parts from the chart into the
 shared sinks, and its slices are picked on the GPU by the draw's own sector
 ray-march from the frame's sector buffer. Inside the column-based
@@ -121,7 +125,8 @@ them all and a batch's host cost does not grow with their count.
 
 The loop shows initial resident upload outside screen updates, conditional CPU
 raster updates and reuse inside them, and chunked data drawing before composition.
-Streaming is a Cartesian `Renderer` contract, not a radial renderer path.
+Streaming is a contract of the Cartesian charts on `Renderer`; the radial chart
+has no streaming path.
 Optional GPU caches and export replay are described below; the export inset
 shows the separate output path. The native host
 owns replayable original data and supplies requested ranges. Browser hosts use
@@ -357,13 +362,13 @@ Web mutation API contracts:
 | API | Contract |
 |---|---|
 | `autoFitColorbar(padding)` | Fits the shared colorbar z axis to the upload-metadata union of every matrix and triangle-mesh value column, xy and ternary scatter `point_color_map` column, vector and streamline colour column and parallel colour column, together with the finite transition values of a `color_by_value` energy-level series. A chart without a colorbar is unchanged. |
-| `setColorbarAxis(json)` | Replaces the existing colorbar's complete `AxisOptions` SSoT, covering tick style/direction/length, inversion, tick-label style/offsets, and title options. |
+| `setColorbarAxis(axis)` | Replaces the existing colorbar's complete `AxisOptions` SSoT, covering tick style/direction/length, inversion, tick-label style/offsets, and title options. |
 | `setColorbarTitle(text)` | Sets the colorbar title and shows it; an empty string hides it. Fails when `Config.colorbar` is absent. |
-| `setContourNiceLevels(series_id, target_count, use_colormap_colors)` | Uses the colorbar axis tick rules to replace one contour series' explicit levels, optionally assigns color-map colors, records the result in series SSoT, and returns the resulting level count. |
-| `seriesDrawInfo(series_id)` | Reports `{ drawn_count, cols, rows, truncated }`. The raw wasm `FiggyChart` returns a JSON string; the `<figgy-chart>` facade parses it and returns the object. |
-| `pickData(x, y, max_distance_px)` | Asynchronously returns a tagged point/bin/cell/contour identity or `null`; raw wasm returns its JSON string or `undefined`, and the facade parses it. |
-| `setPickedData(json)` | Accepts `DataSelectionsConfig` or `null` and replaces only `Config.picked_data`. Refs retain stable indices and provenance; current geometry stays in the GPU-backed chart SSoT. |
-| `setClearColor(r, g, b, a)` | Accepts linear RGBA components, clamps each to `0..1`, and schedules a surface redraw. Clear color is host/surface state and does not modify Config JSON or force an axis-raster refresh. |
+| `setContourNiceLevels(seriesId, targetCount, useColormapColors)` | Uses the colorbar axis tick rules to replace one contour series' explicit levels, optionally assigns color-map colors, records the result in series SSoT, and returns the resulting level count. |
+| `seriesDrawInfo(seriesId)` | Returns the object `{ drawn_count, cols, rows, truncated }`, on the raw wasm `FiggyChart` and the `<figgy-chart>` facade alike. |
+| `pickData(x, y, maxDistancePx)` | Asynchronously returns a tagged point/bin/cell/contour identity as an object; on a miss raw wasm returns `undefined` and the facade `null`. |
+| `setPickedData(picked)` | Accepts `DataSelectionsConfig` or `null` and replaces only `Config.picked_data`. Refs retain stable indices and provenance; current geometry stays in the GPU-backed chart SSoT. |
+| `setClearColor({ r, g, b, a })` | Accepts an object of linear RGBA components, clamps each to `0..1`, and schedules a surface redraw. Clear color is host/surface state and does not modify Config JSON or force an axis-raster refresh. |
 
 ### Dashed-line arc scan (GPU)
 
@@ -568,9 +573,9 @@ Every module that places data is assembled twice from one fragment list (`assemb
 - The rule is enforced where a pipeline is used, not only where a chart arrives: resolving a frame's items (frame and export), the arc scan, the contour label anchors and the two pick entries refuse such a chart on basic shaders with an internal error, so an entry that did not admit its chart fails instead of drawing it without the feature. The basic twins also draw nothing for a transform with a probability code or the polar flag (`prob_in_domain`, `polar_sample_valid` and `polar_fragment_visible` are false there).
 - Streaming is not extended to broken axes, probability axes or polar charts (rule 8), so a streamed chart is placed the same by either set. A break added to a streaming chart is a view change that ends the stream, and its restart is refused with `StreamedBreak`; a probability axis and polar coordinates are refused the same way by their own rules.
 - In a browser the startup warm-up schedules the render pipelines of the renderer's starting set (basic by default) in the background; the vector, 3D surface and ternary region modules and the compute scans compile on demand. The prewarm contract (`shader_pipeline_contract.json`) stores each pipeline once, under the basic source, and a full module finds its descriptors through its twin (`shader_assembly::contract_source`).
-- `ContourLabelPipelines::new` and the public `*_SHADER` constants keep the full module: a host may draw any transform through them. The renderer keeps no other public single-pipeline builder (#341); its pipelines are built from its own shader set.
+- `ContourLabelPipelines::new` and the `*_SHADER` constants keep the full module, so the renderer's own tests may draw any transform through them. Since #497 they are reachable only under the `test-internals` feature and are not public API. The renderer has no public single-pipeline builder (#341); its pipelines are built from its own shader set.
 - Besides the two assemblies, a draw function reads the whole `transform` uniform once (`let tf = transform;`) and passes that to the shared functions: each read of the whole uniform is compiled as its own copy of the struct (SHADER_COMMON §4).
-- A host can choose. `Renderer::require_shader_set(ShaderSet::Full)` makes the move early, before such a chart arrives; it only moves up and is idempotent. To start on the full set, the host gives the device bundle `RendererDevice::with_shader_set(ShaderSet::Full)` (for `Renderer::try_new` and its siblings) or builds a window or canvas renderer with `Renderer::for_window`; such a renderer creates and compiles no module of the basic set.
+- A host can choose. `Renderer::require_shader_set(ShaderSet::Full)` makes the move early, before such a chart arrives; it only moves up and is idempotent. To start on the full set, the host gives the device bundle `RendererDevice::with_shader_set(ShaderSet::Full)` (for `Renderer::try_new` and its siblings) or builds a window or canvas renderer with `Renderer::for_window(.., WindowOptions::new().with_shader_set(ShaderSet::Full))` (`WindowOptions` starts on `ShaderSet::Basic`); such a renderer creates and compiles no module of the basic set.
 - In a browser, a renderer that started the asynchronous compile of its render pipelines when it was built (`for_window`) schedules the full set's render pipelines on its `CompileQueue` at the move; the basic compiles not issued yet end as superseded. At most as many compiles as the browser reports cores are in flight, what the screen needs first. Until a series' pipelines have compiled, a frame leaves that series out (`frame_complete`, `series_ready`) and the chart fills in as they finish.
 
 ### Triangle meshes on the GPU
@@ -804,7 +809,7 @@ lines, split connectors and annotation overlay through the same sink
 - **데이터 피킹**: `pickPoint`는 점·선 선택을, `pickData`는 여기에 히스토그램 구간·행렬 셀·등고선 레벨 선택을 더한다. 상주 데이터는 막대 사각형과 필드·등고선 도형을 그리기와 같은 좌표 변환·풀·스타일·격자·레벨 표로 GPU에서 판정한다. 완료된 차트별 패킹 캐시는 원본을 다시 읽지 않고 점·선을 선택하며 원본 행 인덱스를 반환한다. 그 밖의 비상주 스트림은 `null`을 반환하고 저수준 WASM 스트림 피킹 호출은 즉시 거부한다. 호스트는 이미 알고 있는 안정적인 데이터 참조를 `Config.picked_data`로 넘겨, 개수가 정해진 선택 항목을 강조할 수 있다.
 - **점별 스타일**: 정밀 모드의 산점도는 `point_style_table` / `point_style_index_column` / `point_style_overrides`로, 오차 막대는 별도의 `error_bar_style_table` / `error_bar_style_index_column` / `error_bar_style_overrides`로 스타일을 지정한다. 스케치·은하수·별자리 모드는 전용 셰이더를 사용하므로 이 매핑을 적용하지 않는다.
 - **리치 텍스트**: 제목·눈금 라벨·범례가 같은 텍스트 엔진을 사용한다. 구간별 굵게·기울임·밑줄·위아래 첨자·그리스 문자, 색·크기 지정, `\n` 줄바꿈, `\t` 열 정렬, 고정 너비 범례 기호를 지원한다.
-- **스케치 모드**: `draw_style: { mode: "sketch", amplitude_px, wavelength_px, seed }`로 축·장식과 선·산점도·오차 막대 시리즈를 손그림처럼 표현한다. 축·눈금·격자·범례는 CPU에서, 선의 흔들림과 점선 간격은 경로 길이를 계산한 GPU에서 처리한다. 점과 오차 막대도 전용 GPU 셰이더를 쓴다. 텍스트에는 내장 손글씨 폰트 Comic Neue(OFL)를 사용한다. 이 폰트에 없는 글자는 글자 단위로 설정한 글꼴, 등록된 폰트, 내장 Liberation Sans, 설치된 시스템 폰트(네이티브 전용) 순으로 찾아 그리므로, 한중일 문자는 등록한 폰트로 그린다. 같은 시드와 입력은 같은 결과를 내며 점선과도 함께 사용할 수 있다. 이 옵션을 생략하면 기본 정밀 모드로 그린다. 히스토그램·히트맵·등고선·벡터 시리즈는 스케치용 셰이더가 없어 오류 없이 생략되므로, 그릴 수 있는 조합인지는 `draw_style_supports(style, render_type)`로 확인한다.
+- **스케치 모드**: `draw_style: { mode: "sketch", amplitude_px, wavelength_px, seed }`로 축·장식과 선·산점도·오차 막대 시리즈를 손그림처럼 표현한다. 축·눈금·격자·범례는 CPU에서, 선의 흔들림과 점선 간격은 경로 길이를 계산한 GPU에서 처리한다. 점과 오차 막대도 전용 GPU 셰이더를 쓴다. 텍스트에는 내장 손글씨 폰트 Dewdrop Pen(MIT)을 굵게·기울임 스타일마다 그 스타일의 글꼴로 사용한다(`font-handwritten` 기능을 끄면 일반 글꼴 순서를 따른다). 이 폰트에 없는 글자는 글자 단위로 설정한 글꼴, 등록된 폰트, 내장 Liberation Sans, 설치된 시스템 폰트(네이티브 전용) 순으로 찾아 그리므로, 한중일 문자는 등록한 폰트로 그린다. 같은 시드와 입력은 같은 결과를 내며 점선과도 함께 사용할 수 있다. 이 옵션을 생략하면 기본 정밀 모드로 그린다. 히스토그램·히트맵·등고선·벡터 시리즈는 스케치용 셰이더가 없어 오류 없이 생략되므로, 그릴 수 있는 조합인지는 `draw_style_supports(style, render_type)`로 확인한다.
 - **은하수 모드**: `draw_style: { mode: "milkyway", ... }`로 선·산점도·오차 막대 시리즈에 천체사진 같은 효과를 낸다. 선은 시리즈 색의 성운 띠와 별 무리로, 산점도 기호는 고리가 있는 행성으로, 오차 막대는 양방향으로 뻗는 제트로 표현하며, 모두 깊은 우주 배경 위에 그린다. 스케치 모드와 마찬가지로 히스토그램·히트맵·등고선·벡터 시리즈는 오류 없이 생략한다.
 - **별자리 모드**: `draw_style: { mode: "constellation", ... }`는 `ScatterLine` 시리즈만 지원한다. 데이터 점 위치에 점광원 분포 함수(PSF)로 별을 그리고 반투명 선으로 잇는다. 프로그램에서 옵션 범위를 조회할 수 있도록 `drawStyleParamSpecs` 메타데이터를 제공한다.
 - **wgpu 30 통합**: 렌더러와 egui 예제 크레이트(`examples/egui`)가 같은 wgpu 주 버전을 사용한다. iced 0.14는 wgpu 27을 사용하므로 보관 중인 iced 통합 예제는 빌드 대상에서 제외한다.
@@ -819,7 +824,7 @@ lines, split connectors and annotation overlay through the same sink
 
 ### 렌더링 계약
 
-전체 구조도는 컬럼 기반 `Renderer` 경로와 원형 차트 전용 렌더러 경로를 구분한다. 원형 렌더러의 불변 프레임은 `PreparedFrame`이나 컬럼 풀·스트리밍 계약을 공유하지 않는다. 원형 차트는 DataLess 차트로, 단일 원본(SSOT)만으로 정의되며 `ColumnSource`·풀·스트리밍이 없다. 장식 요소는 차트에서 부품을 배치해 공통 싱크로 보내고, 조각은 프레임의 조각 버퍼를 읽는 그리기 자체의 조각 광선 추적으로 GPU에서 고른다. 직교 좌표 `Renderer` 안에서는 에너지 준위 시리즈(#203)가 DataLess 시리즈 종류다. 모델이 SSOT 레코드를 배치하고, prepare 단계에서 캔버스 싱크로 CPU 래스터를 만들어 스크래치 캐시에 두며, 데이터 슬롯에서 GPU 데이터 위에 합성한다(셰이더가 겉모양을 계산하는 GPU 시리즈와 다르다). 픽도 같은 배치로 CPU에서 한다. 파인만 시리즈(#234)도 DataLess 시리즈다. 위상은 SSOT에 있고, 위치가 없는 꼭짓점은 래스터할 때 결정적인 자동 배치로 놓는다. 그 위치는 명시적인 `place_feynman_vertices` 호출이나 첫 드래그 때만 SSOT에 기록한다(자동 맞춤과 같은 방식). 호·물결선·코일은 3차 곡선 경로(`Sink::path`)로 모든 싱크에 전달된다. 벡터 출력은 두 DataLess 종류를 앞뒤 GPU 단계 사이에 벡터로 기록한다. 부모 데이터 영역 안에 놓인 서브플롯(인셋)은 다른 모든 패널 다음에 합성한다. 화면 표시와 이미지 출력은 별도 경로이며, 이미지는 요청한 크기로 다시 렌더링한다. 아래 표는 그림의 번호 대신 주제별 계약을 요약한다.
+전체 구조도는 0.19 이전 그림이어서 원형 차트를(이제 직교 좌표 `Renderer`가 시리즈로 그리는 범주형 막대·박스플롯·레이더 차트와 함께) 별도의 전용 차트 렌더러로 그린다. 지금 원형 차트는 `Renderer`에 등록하는 차트 종류다(`register_radial_chart`가 `RadialChartId`를 돌려주고 `radial_chart(id)`로 다룬다, #512). 렌더러의 프레임 가드와 장치 묶음의 자원 회수를 함께 쓰지만, 변경할 수 없는 `RadialFrame`은 `PreparedFrame`이나 컬럼 풀·스트리밍 계약을 공유하지 않는다. 원형 차트는 DataLess 차트로, 단일 원본(SSOT)만으로 정의되며 `ColumnSource`·풀·스트리밍이 없다. 장식 요소는 차트에서 부품을 배치해 공통 싱크로 보내고, 조각은 프레임의 조각 버퍼를 읽는 그리기 자체의 조각 광선 추적으로 GPU에서 고른다. 직교 좌표 `Renderer` 안에서는 에너지 준위 시리즈(#203)가 DataLess 시리즈 종류다. 모델이 SSOT 레코드를 배치하고, prepare 단계에서 캔버스 싱크로 CPU 래스터를 만들어 스크래치 캐시에 두며, 데이터 슬롯에서 GPU 데이터 위에 합성한다(셰이더가 겉모양을 계산하는 GPU 시리즈와 다르다). 픽도 같은 배치로 CPU에서 한다. 파인만 시리즈(#234)도 DataLess 시리즈다. 위상은 SSOT에 있고, 위치가 없는 꼭짓점은 래스터할 때 결정적인 자동 배치로 놓는다. 그 위치는 명시적인 `place_feynman_vertices` 호출이나 첫 드래그 때만 SSOT에 기록한다(자동 맞춤과 같은 방식). 호·물결선·코일은 3차 곡선 경로(`Sink::path`)로 모든 싱크에 전달된다. 벡터 출력은 두 DataLess 종류를 앞뒤 GPU 단계 사이에 벡터로 기록한다. 부모 데이터 영역 안에 놓인 서브플롯(인셋)은 다른 모든 패널 다음에 합성한다. 화면 표시와 이미지 출력은 별도 경로이며, 이미지는 요청한 크기로 다시 렌더링한다. 아래 표는 그림의 번호 대신 주제별 계약을 요약한다.
 
 | 주제 | 데이터 흐름과 소유권 |
 |---|---|
@@ -845,7 +850,7 @@ lines, split connectors and annotation overlay through the same sink
 
 ![컬럼 기반 화면 갱신 루프: 조건부 CPU 래스터화, 상주 GPU 데이터와 청크 스트리밍·합성](https://raw.githubusercontent.com/shim9610/figgy/807327081b97d20964cc96ce543dfb93a27499be/crates/renderer/assets/streaming-architecture-kr.png)
 
-루프 그림은 최초 상주 업로드를 화면 갱신 밖에 두고, 필요한 CPU 래스터 갱신과 재사용, 청크별 데이터 그리기와 합성을 갱신 루프 안에 표시한다. 스트리밍은 직교좌표 `Renderer`의 계약이며 전용 차트 렌더러의 경로가 아니다. 선택적인 GPU 캐시와 원본 재공급은 아래 본문에서, 별도 출력 경로는 내보내기 삽화에서 설명한다. 네이티브 호스트는 재공급할 수 있는 원본을 보관하고 요청된 구간을 전달한다. 브라우저에서는 내용이 바뀌지 않는 TypedArray나 `readRange` 공급자를 사용한다. 웹 래퍼는 실행 순서와 구간 요청을 관리하며, 차트 설정·시리즈 순서·소스 리비전·처리 위치·범위 통계·캐시 사용 여부는 렌더러가 관리한다.
+루프 그림은 최초 상주 업로드를 화면 갱신 밖에 두고, 필요한 CPU 래스터 갱신과 재사용, 청크별 데이터 그리기와 합성을 갱신 루프 안에 표시한다. 스트리밍은 `Renderer`의 직교 좌표 차트에 대한 계약이며 원형 차트에는 스트리밍 경로가 없다. 선택적인 GPU 캐시와 원본 재공급은 아래 본문에서, 별도 출력 경로는 내보내기 삽화에서 설명한다. 네이티브 호스트는 재공급할 수 있는 원본을 보관하고 요청된 구간을 전달한다. 브라우저에서는 내용이 바뀌지 않는 TypedArray나 `readRange` 공급자를 사용한다. 웹 래퍼는 실행 순서와 구간 요청을 관리하며, 차트 설정·시리즈 순서·소스 리비전·처리 위치·범위 통계·캐시 사용 여부는 렌더러가 관리한다.
 
 자동 스트리밍은 연결된 컬럼 전체를 `ColumnPool`에 넣지 않는다. 호스트가 상주로 옮기려면 `resident_admission_for_streamed_columns`로 상태를 바꾸지 않고 가능 여부를 확인한 뒤, `promote_streamed_columns_to_resident`로 한 번에 반영한다. 이 반영이 실패하면 기존 상태가 그대로 남는다. 원본을 제한된 청크로 GPU에 올려 화면 밖 렌더 타깃에 누적한다. 지원되는 차트에서는 설정한 작업 집합 예산과 전체 GPU 예산 안에서 현재 화면에 필요한 원본 행만 GPU 캐시에 남긴다. 두 경로 모두 원본 도형을 그리며 LOD·샘플링·데시메이션을 적용하지 않는다. 한 페이지에서 상주 차트와 스트리밍 차트를 함께 사용할 수 있다.
 
@@ -938,13 +943,13 @@ GPU 피킹은 차트 ID를 받는 API로 제공한다. 첫 픽이 피킹을 켠�
 | API | 동작 |
 |---|---|
 | `autoFitColorbar(padding)` | 행렬과 삼각 메시의 값 컬럼, xy·삼각 좌표 산점도의 `point_color_map` 컬럼, 벡터와 유선의 색상 컬럼, 평행 좌표의 색상 컬럼의 업로드 통계와 `color_by_value`인 에너지 준위 시리즈의 유한한 전이 값을 합쳐 공유 Z축 범위를 맞춘다. 색상 막대가 없으면 차트를 바꾸지 않는다. |
-| `setColorbarAxis(json)` | 기존 색상 막대의 전체 `AxisOptions`를 교체한다. 눈금 모양·방향·길이, 축 반전, 라벨 스타일·위치, 제목 옵션을 함께 설정한다. |
+| `setColorbarAxis(axis)` | 기존 색상 막대의 전체 `AxisOptions`를 교체한다. 눈금 모양·방향·길이, 축 반전, 라벨 스타일·위치, 제목 옵션을 함께 설정한다. |
 | `setColorbarTitle(text)` | 제목을 지정하고 표시한다. 빈 문자열이면 숨기며 `Config.colorbar`가 없으면 실패한다. |
-| `setContourNiceLevels(series_id, target_count, use_colormap_colors)` | 색상 막대 눈금 규칙으로 한 시리즈의 등고선 값을 만들고 필요하면 색상표의 색을 지정한다. 시리즈 설정에 반영한 뒤 레벨 수를 반환한다. |
-| `seriesDrawInfo(series_id)` | `{ drawn_count, cols, rows, truncated }`를 반환한다. 저수준 WASM은 JSON 문자열, 웹 래퍼는 객체를 반환한다. |
-| `pickData(x, y, max_distance_px)` | 점·구간·셀·등고선 레벨을 구분하는 식별자를 비동기로 반환한다. 저수준 WASM은 JSON 문자열 또는 `undefined`, 래퍼는 객체 또는 `null`이다. |
-| `setPickedData(json)` | `DataSelectionsConfig` 또는 `null`로 `Config.picked_data`만 교체한다. 참조는 출처와 인덱스만 보관하며 현재 도형은 차트의 GPU 자원에서 계산한다. |
-| `setClearColor(r, g, b, a)` | 선형 RGBA 각 성분을 0~1로 제한하고 다시 그리기를 요청한다. 화면 배경 상태이므로 Config JSON을 바꾸거나 축 이미지를 갱신하지 않는다. |
+| `setContourNiceLevels(seriesId, targetCount, useColormapColors)` | 색상 막대 눈금 규칙으로 한 시리즈의 등고선 값을 만들고 필요하면 색상표의 색을 지정한다. 시리즈 설정에 반영한 뒤 레벨 수를 반환한다. |
+| `seriesDrawInfo(seriesId)` | 객체 `{ drawn_count, cols, rows, truncated }`를 반환한다. 저수준 WASM `FiggyChart`와 `<figgy-chart>` 래퍼가 같다. |
+| `pickData(x, y, maxDistancePx)` | 점·구간·셀·등고선 레벨을 구분하는 식별자를 비동기로 객체로 반환한다. 맞은 것이 없으면 저수준 WASM은 `undefined`, 래퍼는 `null`을 반환한다. |
+| `setPickedData(picked)` | `DataSelectionsConfig` 또는 `null`로 `Config.picked_data`만 교체한다. 참조는 출처와 인덱스만 보관하며 현재 도형은 차트의 GPU 자원에서 계산한다. |
+| `setClearColor({ r, g, b, a })` | 선형 RGBA 성분 객체를 받아 각 성분을 0~1로 제한하고 다시 그리기를 요청한다. 화면 배경 상태이므로 Config JSON을 바꾸거나 축 이미지를 갱신하지 않는다. |
 
 `FiggyChart.loadDemo()`는 데모 상태 전체를 한 번에 교체한다. 컬럼 4개, 최종 `Config`와 시리즈 순서, 피킹 상태, 호스트 메타데이터, 유효한 범위 캐시를 함께 반영한다. 동기 준비 중 오류가 나면 기존 전체 상태를 유지한다. 트랜잭션 중에는 범위 계산 명령을 제출하지 않는다. 무효화된 캐시는 변경을 확정한 뒤 기존의 지연 생성·재시도 경로로 다시 만든다.
 
@@ -1094,9 +1099,9 @@ annotation_selection_dirty = false;
 - 이 규칙은 차트가 들어오는 곳뿐 아니라 파이프라인을 쓰는 곳에서도 확인한다. 프레임 항목을 확정하는 단계(프레임과 이미지 출력), 경로 길이 계산, 등고선 라벨 위치 계산, 두 피킹 진입점은 `Basic` 셰이더에서 이런 차트를 내부 오류로 거부한다. 그래서 차트를 알리지 않은 진입점은 그 기능 없이 그리는 대신 실패한다. 기본 세트의 짝 조각도 확률 눈금 코드나 극좌표 표시가 있는 변환에는 아무것도 그리지 않는다(`prob_in_domain`, `polar_sample_valid`, `polar_fragment_visible`이 거짓이다).
 - 스트리밍은 끊긴 축, 확률 축, 극좌표 차트를 지원하지 않으므로(규칙 8) 스트리밍 차트는 어느 세트로도 같은 자리에 그린다. 스트리밍 중인 차트에 끊김을 넣으면 데이터를 놓는 자리가 바뀌므로 스트림이 끝나고, 다시 시작하려 하면 `StreamedBreak`로 거부한다. 확률 축과 극좌표도 각자의 규칙으로 똑같이 거부한다.
 - 브라우저에서 시작할 때 하는 사전 준비는 렌더러의 시작 세트(기본값은 `Basic`)의 렌더링 파이프라인을 백그라운드 컴파일 일정에 올린다. 벡터·3D 곡면·삼각 좌표 영역 모듈과 컴퓨트 스캔은 필요할 때 컴파일한다. 사전 준비 계약(`shader_pipeline_contract.json`)은 파이프라인마다 `Basic` 소스 아래에 한 번만 저장하고, `Full` 모듈은 짝이 되는 모듈을 통해 디스크립터를 찾는다(`shader_assembly::contract_source`).
-- `ContourLabelPipelines::new`와 공개된 `*_SHADER` 상수는 `Full` 모듈을 그대로 쓴다. 호스트가 이것들로 어떤 변환이든 그릴 수 있기 때문이다. 그 밖의 공개 단일 파이프라인 생성 함수는 두지 않으며(#341), 렌더러의 파이프라인은 자신의 셰이더 세트로 만든다.
+- `ContourLabelPipelines::new`와 `*_SHADER` 상수는 `Full` 모듈을 그대로 쓴다. 렌더러 자체 테스트가 이것들로 어떤 변환이든 그릴 수 있게 하기 위해서다. #497부터는 `test-internals` 기능에서만 쓸 수 있으며 공개 API가 아니다. 공개 단일 파이프라인 생성 함수는 두지 않으며(#341), 렌더러의 파이프라인은 자신의 셰이더 세트로 만든다.
 - 두 세트와 별개로, 그리기 함수는 `transform` 유니폼 전체를 한 번만 읽어(`let tf = transform;`) 공통 함수에 넘긴다. 유니폼 전체를 읽을 때마다 컴파일러가 구조체 사본을 따로 만들기 때문이다(SHADER_COMMON §4).
-- 호스트가 직접 고를 수도 있다. `Renderer::require_shader_set(ShaderSet::Full)`은 그런 차트가 오기 전에 미리 올린다. 올리기만 하고 여러 번 불러도 결과가 같다. 처음부터 전체 세트로 만들려면 장치 묶음에 `RendererDevice::with_shader_set(ShaderSet::Full)`을 주거나(`Renderer::try_new` 계열), 창과 캔버스에는 `Renderer::for_window`를 쓴다. 이렇게 만든 렌더러는 기본 세트의 모듈을 만들지도 컴파일하지도 않는다.
+- 호스트가 직접 고를 수도 있다. `Renderer::require_shader_set(ShaderSet::Full)`은 그런 차트가 오기 전에 미리 올린다. 올리기만 하고 여러 번 불러도 결과가 같다. 처음부터 전체 세트로 만들려면 장치 묶음에 `RendererDevice::with_shader_set(ShaderSet::Full)`을 주거나(`Renderer::try_new` 계열), 창과 캔버스에는 `Renderer::for_window(.., WindowOptions::new().with_shader_set(ShaderSet::Full))`를 쓴다(`WindowOptions`의 기본값은 `ShaderSet::Basic`이다). 이렇게 만든 렌더러는 기본 세트의 모듈을 만들지도 컴파일하지도 않는다.
 - 브라우저에서 만들 때 렌더링 파이프라인의 비동기 컴파일을 시작해 둔 렌더러(`for_window`)는 전체 세트로 올라갈 때 전체 세트의 렌더링 파이프라인을 자신의 `CompileQueue`에 올린다. 아직 보내지 않은 `Basic` 컴파일은 대체됨(superseded)으로 끝난다. 동시에 진행하는 컴파일은 브라우저가 알려 주는 코어 수까지이며, 화면에 필요한 것부터 보낸다. 시리즈의 파이프라인이 컴파일되기 전까지 프레임은 그 시리즈를 빼고 그리며(`frame_complete`, `series_ready`), 컴파일이 끝나는 대로 차트가 채워진다.
 
 ### GPU의 삼각 메시 처리

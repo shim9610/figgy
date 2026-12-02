@@ -26,6 +26,7 @@ pub const MAX_POLAR_ARC_PIECES: u32 = 64;
 /// How the angle column is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AngleUnit {
     /// Degrees, 360 per turn (the default).
     Degrees,
@@ -46,6 +47,7 @@ impl AngleUnit {
 /// How a line segment between two polar samples is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum PolarInterpolation {
     /// A straight segment on screen between the two projected samples.
     Chord,
@@ -60,6 +62,29 @@ pub enum PolarInterpolation {
 }
 
 impl PolarInterpolation {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Chord, Self::Arc { pieces: 1 }];
+}
+
+/// [`PolarInterpolation::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn polar_interpolation_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &PolarInterpolation| match value {
+        PolarInterpolation::Chord => 0,
+        PolarInterpolation::Arc { .. } => 1,
+    };
+    let positions: Vec<usize> = PolarInterpolation::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+impl PolarInterpolation {
     /// Whether segments are straight chords (the default).
     pub fn is_chord(&self) -> bool {
         matches!(self, Self::Chord)
@@ -69,6 +94,7 @@ impl PolarInterpolation {
 /// The shape of a polar chart's rings: the radius grid and the outer ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum GridShape {
     /// Circles (the default).
     Circle,
@@ -81,6 +107,7 @@ pub enum GridShape {
 /// How an angle-axis value maps to a screen angle
 /// ([`PolarOptions::angle_map`]): the one mapping the GPU transform, the
 /// polar grid, the angle labels and the picker share.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AngleMap {
     /// The screen angle of value 0, in radians counter-clockwise from the
@@ -128,6 +155,7 @@ impl AngleMap {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::polar_options"))]
+#[non_exhaustive]
 pub struct PolarOptions {
     /// Where the angle value 0 points, in screen degrees: 0 right, 90 up.
     pub zero_angle_degrees: f64,
@@ -188,11 +216,84 @@ pub struct PolarOptions {
     pub radius_labels_skipped: Option<u32>,
 }
 
+impl PolarOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `PolarOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::polar_options()
+    }
+
+    /// Sets [`Self::zero_angle_degrees`], for chained construction.
+    pub fn with_zero_angle_degrees(mut self, zero_angle_degrees: f64) -> Self {
+        self.zero_angle_degrees = zero_angle_degrees;
+        self
+    }
+
+    /// Sets [`Self::clockwise`], for chained construction.
+    pub fn with_clockwise(mut self, clockwise: bool) -> Self {
+        self.clockwise = clockwise;
+        self
+    }
+
+    /// Sets [`Self::angle_unit`], for chained construction.
+    pub fn with_angle_unit(mut self, angle_unit: AngleUnit) -> Self {
+        self.angle_unit = angle_unit;
+        self
+    }
+
+    /// Sets [`Self::sector`], for chained construction.
+    pub fn with_sector(mut self, sector: Option<[f64; 2]>) -> Self {
+        self.sector = sector;
+        self
+    }
+
+    /// Sets [`Self::inner_radius_fraction`], for chained construction.
+    pub fn with_inner_radius_fraction(mut self, inner_radius_fraction: f32) -> Self {
+        self.inner_radius_fraction = inner_radius_fraction;
+        self
+    }
+
+    /// Sets [`Self::interpolation`], for chained construction.
+    pub fn with_interpolation(mut self, interpolation: PolarInterpolation) -> Self {
+        self.interpolation = interpolation;
+        self
+    }
+
+    /// Sets [`Self::radial_label_angle_degrees`], for chained construction.
+    pub fn with_radial_label_angle_degrees(
+        mut self,
+        radial_label_angle_degrees: Option<f64>,
+    ) -> Self {
+        self.radial_label_angle_degrees = radial_label_angle_degrees;
+        self
+    }
+
+    /// Sets [`Self::grid_shape`], for chained construction.
+    pub fn with_grid_shape(mut self, grid_shape: Option<GridShape>) -> Self {
+        self.grid_shape = grid_shape;
+        self
+    }
+
+    /// Sets [`Self::hide_first_radius_label`], for chained construction.
+    pub fn with_hide_first_radius_label(mut self, hide_first_radius_label: bool) -> Self {
+        self.hide_first_radius_label = hide_first_radius_label;
+        self
+    }
+
+    /// Sets [`Self::radius_labels_skipped`], for chained construction.
+    pub fn with_radius_labels_skipped(mut self, radius_labels_skipped: Option<u32>) -> Self {
+        self.radius_labels_skipped = radius_labels_skipped;
+        self
+    }
+}
+
 /// The ray of the radius labels while
 /// [`PolarOptions::radial_label_angle_degrees`] is `None`: straight up.
 pub const DEFAULT_RADIAL_LABEL_ANGLE_DEGREES: f64 = 90.0;
 
 /// The circle a polar chart draws into, in the chart's pixel space.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PolarGeometry {
     /// The centre of the data area.

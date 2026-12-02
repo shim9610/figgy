@@ -29,28 +29,20 @@ fn demo_columns() -> [Vec<f64>; 4] {
 }
 
 fn line_series(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.to_string(),
-        source_id: None,
-        label: None,
-        x_column: x.to_string(),
-        y_column: y.to_string(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(color)
-                    .with_line_width(2.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id.to_string(),
+        x.to_string(),
+        y.to_string(),
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(color)
+                .with_line_width(2.0)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+        )),
+    )
 }
 
 fn final_series() -> Vec<SeriesConfig> {

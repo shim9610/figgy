@@ -86,25 +86,24 @@ fn histogram(
     gap_px: f32,
     border_width: f32,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "hist".into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig::new()
-                .with_fill_color(FILL)
-                .with_border_color(BORDER)
-                .with_border_width(border_width)
-                .with_baseline(0.0)
-                .with_gap_px(gap_px)
-                .with_width_ratio(1.0)
-                .with_orientation(orientation)
-                .with_bar_style_overrides(None),
-        }),
-    }
+    SeriesConfig::new(
+        "hist",
+        x,
+        y,
+        DataRenderType::Histogram(
+            HistogramSeries::new().with_bar(
+                DataBarStyleConfig::new()
+                    .with_fill_color(FILL)
+                    .with_border_color(BORDER)
+                    .with_border_width(border_width)
+                    .with_baseline(0.0)
+                    .with_gap_px(gap_px)
+                    .with_width_ratio(1.0)
+                    .with_orientation(orientation)
+                    .with_bar_style_overrides(None),
+            ),
+        ),
+    )
 }
 
 fn is_fill(p: &[u8]) -> bool {
@@ -237,19 +236,20 @@ fn selected_bin_outline_uses_the_exact_bar_instance() {
         return;
     };
     let (mut chart, series) = vertical_fixture(&mut renderer);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "hist".into(),
-            bin_index: 1,
-            half: None,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: 4.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "hist".into(),
+                bin_index: 1,
+                half: None,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(4.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
 
     let img = renderer
         .export_rgba(
@@ -301,17 +301,19 @@ fn bars_draw_their_border_in_the_border_colour() {
     // A zero-width border leaves the fill and removes the border ink, so the
     // colour above is the border and not some incidental blue.
     let mut no_border = series.clone();
-    no_border[0].render_type = DataRenderType::Histogram(HistogramSeries {
-        bar: DataBarStyleConfig::new()
-            .with_fill_color(FILL)
-            .with_border_color(BORDER)
-            .with_border_width(0.0)
-            .with_baseline(0.0)
-            .with_gap_px(2.0)
-            .with_width_ratio(1.0)
-            .with_orientation(BarOrientation::Vertical)
-            .with_bar_style_overrides(None),
-    });
+    no_border[0].render_type = DataRenderType::Histogram(
+        HistogramSeries::new().with_bar(
+            DataBarStyleConfig::new()
+                .with_fill_color(FILL)
+                .with_border_color(BORDER)
+                .with_border_width(0.0)
+                .with_baseline(0.0)
+                .with_gap_px(2.0)
+                .with_width_ratio(1.0)
+                .with_orientation(BarOrientation::Vertical)
+                .with_bar_style_overrides(None),
+        ),
+    );
     let plain = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &no_border),
@@ -518,7 +520,8 @@ fn subpixel_envelope_keeps_maxima_without_repeated_alpha_blending() {
                 } else {
                     histogram(edges, counts, orientation, gap, 0.0)
                 };
-                let DataRenderType::Histogram(HistogramSeries { bar }) = &mut series.render_type
+                let DataRenderType::Histogram(HistogramSeries { bar, .. }) =
+                    &mut series.render_type
                 else {
                     unreachable!()
                 };
@@ -590,7 +593,7 @@ fn envelope_uses_winner_style_bar_baseline_and_keeps_tiny_edges() {
         1.0,
         1.0,
     );
-    let DataRenderType::Histogram(HistogramSeries { bar }) = &mut series.render_type else {
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut series.render_type else {
         unreachable!()
     };
     // The subpixel envelope fills from the bar baseline, like a full bar,
@@ -635,7 +638,7 @@ fn width_ratio_centres_a_narrower_bar_inside_each_bin() {
         return;
     };
     let (chart, mut series) = vertical_fixture(&mut renderer);
-    let DataRenderType::Histogram(HistogramSeries { bar }) = &mut series[0].render_type else {
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut series[0].render_type else {
         unreachable!()
     };
     bar.gap_px = 0.0;
@@ -676,7 +679,7 @@ fn one_bin_override_controls_fill_outline_width_and_selection_geometry() {
         return;
     };
     let (mut chart, mut series) = vertical_fixture(&mut renderer);
-    let DataRenderType::Histogram(HistogramSeries { bar }) = &mut series[0].render_type else {
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut series[0].render_type else {
         unreachable!()
     };
     bar.width_ratio = 0.9;
@@ -717,19 +720,20 @@ fn one_bin_override_controls_fill_outline_width_and_selection_geometry() {
     assert!(override_border > 100, "override outline did not render");
     assert_eq!(leaked, 0, "bin override colours leaked to another bin");
 
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "hist".into(),
-            bin_index: 1,
-            half: None,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: 3.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "hist".into(),
+                bin_index: 1,
+                half: None,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let selected = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -824,7 +828,7 @@ fn selected_override_bin_outline_is_exactly_its_painted_bar() {
                     histogram(counts, edges, orientation.clone(), 1.0, 0.0)
                 }
             };
-            let DataRenderType::Histogram(HistogramSeries { bar }) = &mut s.render_type else {
+            let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut s.render_type else {
                 unreachable!()
             };
             bar.width_ratio = 0.95;
@@ -868,19 +872,20 @@ fn selected_override_bin_outline_is_exactly_its_painted_bar() {
                         "{case}: the override did not narrow the bar ({narrow} of {raw} px)"
                     );
                 }
-                chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                    visible: true,
-                    refs: vec![PickedDataRef::HistogramBin {
-                        source_id: None,
-                        series_id: "hist".into(),
-                        bin_index: selected,
-                        half: None,
-                    }],
-                    highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-                    outline_width_px: 3.0,
-                    point_radius_extra_px: 0.0,
-                    contour_width_extra_px: 0.0,
-                });
+                chart.config_mut().picked_data = Some(
+                    DataSelectionsConfig::new()
+                        .with_visible(true)
+                        .with_refs(vec![PickedDataRef::HistogramBin {
+                            source_id: None,
+                            series_id: "hist".into(),
+                            bin_index: selected,
+                            half: None,
+                        }])
+                        .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+                        .with_outline_width_px(3.0)
+                        .with_point_radius_extra_px(0.0)
+                        .with_contour_width_extra_px(0.0),
+                );
                 let outlined = renderer
                     .export_rgba(
                         renderer::ExportSource::chart(&chart, &series),
@@ -1025,7 +1030,7 @@ fn horizontal_signed_bars_keep_bin_override_and_selected_width() {
     chart.set_x_range(-3.0, 5.0);
     chart.set_y_range(0.0, 4.0);
     let mut s = histogram("counts", "edges", BarOrientation::Horizontal, 0.0, 0.0);
-    let DataRenderType::Histogram(HistogramSeries { bar }) = &mut s.render_type else {
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut s.render_type else {
         unreachable!()
     };
     bar.width_ratio = 0.8;
@@ -1062,19 +1067,20 @@ fn horizontal_signed_bars_keep_bin_override_and_selected_width() {
             "gap/zero bin at {y}"
         );
     }
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "hist".into(),
-            bin_index: 1,
-            half: None,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: 3.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "hist".into(),
+                bin_index: 1,
+                half: None,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let selected = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),

@@ -52,14 +52,42 @@ pub enum AnnotationAxis {
 /// the document area, so over sibling subplots too, #418).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Anchor {
     Data { x: f64, y: f64 },
     Ratio { x: f32, y: f32 },
 }
 
+impl Anchor {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Data { x: 0.0, y: 0.0 },
+        Self::Ratio { x: 0.0, y: 0.0 },
+    ];
+}
+
+/// [`Anchor::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn anchor_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &Anchor| match value {
+        Anchor::Data { .. } => 0,
+        Anchor::Ratio { .. } => 1,
+    };
+    let positions: Vec<usize> = Anchor::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// The kind of an [`Anchor`], for conversions that keep the screen position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AnchorKind {
     Data,
     Ratio,
@@ -92,10 +120,38 @@ impl Anchor {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::annotation_line_style")
 )]
+#[non_exhaustive]
 pub struct AnnotationLineStyle {
     pub color: Color,
     pub width: f32,
     pub style: LineStylePreset,
+}
+
+impl AnnotationLineStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AnnotationLineStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::annotation_line_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: LineStylePreset) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 /// The frame drawn behind a text box: fill, border and the padding between
@@ -106,11 +162,45 @@ pub struct AnnotationLineStyle {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::box_style")
 )]
+#[non_exhaustive]
 pub struct BoxStyle {
     pub fill: Color,
     pub border_color: Color,
     pub border_width: f32,
     pub padding: f32,
+}
+
+impl BoxStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `BoxStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::box_style()
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Color) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Color) -> Self {
+        self.border_color = border_color;
+        self
+    }
+
+    /// Sets [`Self::border_width`], for chained construction.
+    pub fn with_border_width(mut self, border_width: f32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Sets [`Self::padding`], for chained construction.
+    pub fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
 }
 
 /// Shaft stroke plus the filled triangular head at the arrow's `to` end, in
@@ -121,10 +211,38 @@ pub struct BoxStyle {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::arrow_style")
 )]
+#[non_exhaustive]
 pub struct ArrowStyle {
     pub line: AnnotationLineStyle,
     pub head_length: f32,
     pub head_width: f32,
+}
+
+impl ArrowStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ArrowStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::arrow_style()
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: AnnotationLineStyle) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::head_length`], for chained construction.
+    pub fn with_head_length(mut self, head_length: f32) -> Self {
+        self.head_length = head_length;
+        self
+    }
+
+    /// Sets [`Self::head_width`], for chained construction.
+    pub fn with_head_width(mut self, head_width: f32) -> Self {
+        self.head_width = head_width;
+        self
+    }
 }
 
 /// The chords an ellipse annotation is drawn with, in the raster and the
@@ -139,6 +257,7 @@ pub const ELLIPSE_SEGMENTS: usize = 64;
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::shape_style")
 )]
+#[non_exhaustive]
 pub struct ShapeStyle {
     /// The fill; `None` draws the outline only.
     pub fill: Option<Color>,
@@ -147,6 +266,33 @@ pub struct ShapeStyle {
     /// Draw the shape below the data (the underlay, as a span is) instead
     /// of above every decoration.
     pub below: bool,
+}
+
+impl ShapeStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ShapeStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::shape_style()
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<Color>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::border`], for chained construction.
+    pub fn with_border(mut self, border: AnnotationLineStyle) -> Self {
+        self.border = border;
+        self
+    }
+
+    /// Sets [`Self::below`], for chained construction.
+    pub fn with_below(mut self, below: bool) -> Self {
+        self.below = below;
+        self
+    }
 }
 
 /// The geometry and content of one annotation.
@@ -305,6 +451,7 @@ impl AnnotationKind {
 /// reordering.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Annotation {
     #[cfg_attr(
         feature = "serde",
@@ -322,6 +469,26 @@ pub struct Annotation {
     )]
     pub visible: bool,
     pub kind: AnnotationKind,
+}
+
+impl Annotation {
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::kind`], for chained construction.
+    pub fn with_kind(mut self, kind: AnnotationKind) -> Self {
+        self.kind = kind;
+        self
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -567,6 +734,7 @@ impl AnnotationLayer {
 
 /// How one document axis maps values to a fraction of the plot area.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AxisMap {
     /// A linear value axis over `min..max`.
     Linear { min: f64, max: f64 },
@@ -889,6 +1057,7 @@ impl AnnotationSpace for PixelSpace {
 /// edges in screen order (left/top and right/bottom), whichever of `from`
 /// and `to` currently sits there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum AnnotationHandle {
     /// A span's edge at the smaller screen coordinate.
     Start,
@@ -913,6 +1082,7 @@ pub enum AnnotationHandle {
 /// padding and the font size the label gaps are relative to. The renderer
 /// measures once when it registers the element, so hit bounds and the raster
 /// use the same metrics.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeasuredText {
     /// `[width, height]` of the block, padding included.
@@ -923,6 +1093,21 @@ pub struct MeasuredText {
     pub padding: f32,
     /// The text's font size: the em the label gaps are measured in.
     pub em: f32,
+}
+
+impl MeasuredText {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(size: [f32; 2], ascent: f32, padding: f32, em: f32) -> Self {
+        Self {
+            size,
+            ascent,
+            padding,
+            em,
+        }
+    }
 }
 
 impl MeasuredText {
@@ -939,6 +1124,7 @@ impl MeasuredText {
 /// A registered annotation: the item index, the frame's anchor space and the
 /// renderer-measured text block of the item ([`MeasuredText`]), so hit
 /// bounds use the same metrics as the raster at every output scale.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnnotationElement {
     pub index: usize,
@@ -950,6 +1136,26 @@ pub struct AnnotationElement {
     pub handle: Option<AnnotationHandle>,
 }
 
+impl AnnotationElement {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        index: usize,
+        space: PixelSpace,
+        text: Option<MeasuredText>,
+        handle: Option<AnnotationHandle>,
+    ) -> Self {
+        Self {
+            index,
+            space,
+            text,
+            handle,
+        }
+    }
+}
+
 /// Gap between an arrow's shaft and its label, in em of the label's font.
 pub(crate) const ARROW_LABEL_GAP_EM: f32 = 0.5;
 /// Inset of a reference-line label from the plot edge and the line, in em
@@ -959,6 +1165,7 @@ pub(crate) const LINE_LABEL_INSET_EM: f32 = 1.0 / 3.0;
 /// Screen-space geometry of one item under a layer state, shared by the
 /// hit bounds and the raster so they cannot disagree.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AnnotationGeometry {
     /// A reference line from `a` to `b` (axis-aligned, clipped to the plot).
     Line { a: [f32; 2], b: [f32; 2] },
@@ -972,6 +1179,54 @@ pub enum AnnotationGeometry {
     /// corners, an ellipse's chords, a polygon's vertices, in drawing
     /// order (one list per rasterized shape).
     Polygon(Vec<[f32; 2]>),
+}
+
+impl AnnotationGeometry {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Line {
+            a: [0.0; 2],
+            b: [0.0; 2],
+        },
+        Self::Span(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
+        Self::Text(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
+        Self::Arrow {
+            from: [0.0; 2],
+            to: [0.0; 2],
+        },
+        Self::Polygon(Vec::new()),
+    ];
+}
+
+/// [`AnnotationGeometry::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn annotation_geometry_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &AnnotationGeometry| match value {
+        AnnotationGeometry::Line { .. } => 0,
+        AnnotationGeometry::Span(_) => 1,
+        AnnotationGeometry::Text(_) => 2,
+        AnnotationGeometry::Arrow { .. } => 3,
+        AnnotationGeometry::Polygon(_) => 4,
+    };
+    let positions: Vec<usize> = AnnotationGeometry::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl AnnotationElement {

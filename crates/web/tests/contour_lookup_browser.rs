@@ -51,71 +51,65 @@ fn chart(x_max: f64, y_max: f64) -> Chart {
 }
 
 fn matrix(columns: &[&str], grid_layout: GridLayout) -> MatrixRef {
-    MatrixRef {
-        columns: columns.iter().map(|id| (*id).to_owned()).collect(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout,
-    }
+    MatrixRef::new(
+        columns.iter().map(|id| (*id).to_owned()).collect(),
+        MatrixOrientation::ColumnsAreX,
+    )
+    .with_grid_layout(grid_layout)
 }
 
 fn contour_series(levels: Vec<f64>, colors: Vec<Color>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "browser-contour".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(&["p0", "p1", "p2"], GridLayout::Centers),
-            fill: None,
-            contour: Some(ContourConfig {
-                levels,
-                line: DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(Color::new(0.0, 0.0, 1.0, 1.0))
-                    .with_line_width(3.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: Some(colors),
-                labels: None,
-            }),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "browser-contour",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(
+                &["p0", "p1", "p2"],
+                GridLayout::Centers,
+            ))
+            .with_contour(Some(
+                ContourConfig::new(
+                    levels,
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::new(0.0, 0.0, 1.0, 1.0))
+                        .with_line_width(3.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                )
+                .with_per_level_color(Some(colors)),
+            )),
+        ),
+    )
 }
 
 fn band_series(levels: Vec<f64>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "browser-bands".into(),
-        source_id: None,
-        label: None,
-        x_column: "bx".into(),
-        y_column: "by".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(&["bz"], GridLayout::Edges),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Bands,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels,
-                line: DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
-                    .with_line_width(0.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: None,
-                labels: None,
-            }),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "browser-bands",
+        "bx",
+        "by",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(&["bz"], GridLayout::Edges))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Bands)
+                        .with_shading(Shading::Flat)
+                        .with_opacity(1.0),
+                ))
+                .with_contour(Some(ContourConfig::new(
+                    levels,
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::new(0.0, 0.0, 0.0, 0.0))
+                        .with_line_width(0.0)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                ))),
+        ),
+    )
 }
 
 fn pixel(image: &RasterImage, x: u32, y: u32) -> &[u8] {

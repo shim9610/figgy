@@ -14,7 +14,7 @@ use super::*;
 use crate::data_config::{
     BarOrientation, BoxSeries, CategoryBarSeries, ContourConfig, ContourLabelConfig,
     DataBarStyleConfig, DataErrorBarStyleConfig, DataLineStyleConfig, ErrorRef, FieldFillConfig,
-    FillMode, GridLayout, LineFill, MatrixOrientation, MatrixRef, PointColorMap, PointSizeMap,
+    FillMode, LineFill, MatrixOrientation, MatrixRef, PointColorMap, PointSizeMap,
     RadarPolygonSeries, Shading, SizeScale, VectorColorMap, VectorComponents, VectorPivot,
     VectorScale, VectorStyle,
 };
@@ -41,7 +41,7 @@ const STRINGS: &[&str] = &[
     "v",
     "m",
     "z1",
-    "Comic Neue",
+    "Dewdrop Pen",
     "rec_b",
 ];
 
@@ -194,11 +194,12 @@ fn overlay_config() -> Config {
 /// its own cached bodies, drawn at its shift.
 fn offset_config() -> Config {
     let mut c = chart_config();
-    c.line_offsets = Some(crate::data_config::LineOffsets {
-        series: vec!["err".into(), "line".into()],
-        step_y: 0.1,
-        step_x: 0.05,
-    });
+    c.line_offsets = Some(
+        crate::data_config::LineOffsets::new()
+            .with_series(vec!["err".into(), "line".into()])
+            .with_step_y(0.1)
+            .with_step_x(0.05),
+    );
     c
 }
 
@@ -216,15 +217,8 @@ fn subplot_config() -> (Config, (u32, u32)) {
     });
     chart.chart_title.text = text("Below");
     chart.legend.visible = false;
-    c.subplots.push(crate::Subplot {
-        config: chart,
-        series: vec!["hist".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    c.subplots
+        .push(crate::Subplot::new(chart, &["hist"]).with_text_scale(Default::default()));
     (c, (SIZE.0, SIZE.1 * 2))
 }
 
@@ -244,12 +238,13 @@ fn category_config() -> Config {
     c.bottom_x.cross_at = Some(0.0);
     c.left_y.min = -1.0;
     c.left_y.max = 2.0;
-    c.set_bar_groups(Some(crate::data_config::BarGroups {
-        mode: crate::data_config::CategoryBarMode::Stacked,
-        direction: crate::data_config::CategoryBarDirection::Vertical,
-        group_width: 0.8,
-        bar_gap: 2.0,
-    }));
+    c.set_bar_groups(Some(
+        crate::data_config::BarGroups::new()
+            .with_mode(crate::data_config::CategoryBarMode::Stacked)
+            .with_direction(crate::data_config::CategoryBarDirection::Vertical)
+            .with_group_width(0.8)
+            .with_bar_gap(2.0),
+    ));
     c
 }
 
@@ -262,13 +257,12 @@ fn category_series() -> Vec<SeriesConfig> {
             id,
             "cpos",
             values,
-            DataRenderType::CategoryBars(CategoryBarSeries {
-                color,
-                style,
-                labels: Default::default(),
-                label_format: Default::default(),
-                overrides: None,
-            }),
+            DataRenderType::CategoryBars(
+                CategoryBarSeries::new(color)
+                    .with_style(style)
+                    .with_labels(Default::default())
+                    .with_label_format(Default::default()),
+            ),
         )
     };
     let mut first = bars(
@@ -292,17 +286,15 @@ fn category_series() -> Vec<SeriesConfig> {
     else {
         unreachable!()
     };
-    *overrides = Some(vec![CategoryBarOverride {
-        target: CategoryBarTarget::new("c", "more"),
-        color: Some(Color::new(0.1, 0.7, 0.3, 1.0)),
-        style: Some(
-            CategoryBarStyle::new()
-                .with_corner_radius(6.0)
-                .with_outline(true),
-        ),
-        labels: None,
-        label_format: None,
-    }]);
+    *overrides = Some(vec![
+        CategoryBarOverride::new(CategoryBarTarget::new("c", "more"))
+            .with_color(Some(Color::new(0.1, 0.7, 0.3, 1.0)))
+            .with_style(Some(
+                CategoryBarStyle::new()
+                    .with_corner_radius(6.0)
+                    .with_outline(true),
+            )),
+    ]);
     let DataRenderType::CategoryBars(CategoryBarSeries { labels, .. }) = &mut first.render_type
     else {
         unreachable!()
@@ -317,12 +309,13 @@ fn box_config() -> Config {
     c.bottom_x.cross_at = None;
     c.left_y.min = -0.2;
     c.left_y.max = 1.4;
-    c.set_bar_groups(Some(crate::data_config::BarGroups {
-        mode: crate::data_config::CategoryBarMode::Grouped,
-        direction: crate::data_config::CategoryBarDirection::Vertical,
-        group_width: 0.8,
-        bar_gap: 2.0,
-    }));
+    c.set_bar_groups(Some(
+        crate::data_config::BarGroups::new()
+            .with_mode(crate::data_config::CategoryBarMode::Grouped)
+            .with_direction(crate::data_config::CategoryBarDirection::Vertical)
+            .with_group_width(0.8)
+            .with_bar_gap(2.0),
+    ));
     c
 }
 
@@ -335,15 +328,11 @@ fn box_series() -> Vec<SeriesConfig> {
             id,
             "cpos",
             record,
-            DataRenderType::BoxPlot(BoxSeries {
-                color,
-                style,
-                labels: Default::default(),
-                outliers: None,
-                overrides: None,
-                violin: None,
-                points: None,
-            }),
+            DataRenderType::BoxPlot(
+                BoxSeries::new(color)
+                    .with_style(style)
+                    .with_labels(Default::default()),
+            ),
         )
     };
     let mut first = boxes(
@@ -374,16 +363,15 @@ fn box_series() -> Vec<SeriesConfig> {
     let DataRenderType::BoxPlot(BoxSeries { overrides, .. }) = &mut second.render_type else {
         unreachable!()
     };
-    *overrides = Some(vec![BoxPlotOverride {
-        target: BoxPlotTarget::new("c", "more"),
-        color: Some(Color::new(0.1, 0.7, 0.3, 1.0)),
-        style: Some(
-            BoxPlotStyle::new()
-                .with_corner_radius(3.0)
-                .with_show_outliers(false),
-        ),
-        labels: None,
-    }]);
+    *overrides = Some(vec![
+        BoxPlotOverride::new(BoxPlotTarget::new("c", "more"))
+            .with_color(Some(Color::new(0.1, 0.7, 0.3, 1.0)))
+            .with_style(Some(
+                BoxPlotStyle::new()
+                    .with_corner_radius(3.0)
+                    .with_show_outliers(false),
+            )),
+    ]);
     vec![first, second]
 }
 
@@ -403,12 +391,12 @@ fn radar_config() -> Config {
     );
     c.left_y.min = 0.0;
     c.left_y.max = 1.0;
-    c.set_polar(Some(crate::PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        grid_shape: Some(crate::GridShape::Polygon),
-        ..Default::default()
-    }));
+    c.set_polar(Some(
+        crate::PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_grid_shape(Some(crate::GridShape::Polygon)),
+    ));
     c
 }
 
@@ -419,34 +407,39 @@ fn radar_series() -> Vec<SeriesConfig> {
         "radar",
         "rcat",
         "rva",
-        DataRenderType::Radar(RadarPolygonSeries {
-            color: Color::new(0.8, 0.2, 0.1, 1.0),
-            style: RadarSeriesStyle::new()
-                .with_line_width_px(Some(2.0))
-                .with_fill(None)
-                .with_marker(Some(RadarMarker::Square))
-                .with_marker_size_px(Some(6.0))
-                .with_fill_opacity(Some(0.4)),
-            labels: RadarSeriesLabels {
-                placement: RadarLabels::Values,
-                decimals: 1,
-                value_suffix: String::new(),
-                text: vec!["0.9".into(), "0.5".into(), "0.7".into(), "0.4".into()],
-                offsets: vec![[1.0, -2.0]; 4],
-            },
-        }),
+        DataRenderType::Radar(
+            RadarPolygonSeries::new(Color::new(0.8, 0.2, 0.1, 1.0))
+                .with_style(
+                    RadarSeriesStyle::new()
+                        .with_line_width_px(Some(2.0))
+                        .with_fill(None)
+                        .with_marker(Some(RadarMarker::Square))
+                        .with_marker_size_px(Some(6.0))
+                        .with_fill_opacity(Some(0.4)),
+                )
+                .with_labels(
+                    RadarSeriesLabels::new()
+                        .with_placement(RadarLabels::Values)
+                        .with_decimals(1)
+                        .with_value_suffix(String::new())
+                        .with_text(vec!["0.9".into(), "0.5".into(), "0.7".into(), "0.4".into()])
+                        .with_offsets(vec![[1.0, -2.0]; 4]),
+                ),
+        ),
     );
     let second = declared(
         "more",
         "rcat",
         "rvb",
-        DataRenderType::Radar(RadarPolygonSeries {
-            color: Color::new(0.1, 0.3, 0.9, 1.0),
-            style: RadarSeriesStyle::new()
-                .with_fill(Some(Color::new(0.0, 0.0, 0.0, 0.0)))
-                .with_marker(Some(RadarMarker::Circle)),
-            labels: RadarSeriesLabels::default(),
-        }),
+        DataRenderType::Radar(
+            RadarPolygonSeries::new(Color::new(0.1, 0.3, 0.9, 1.0))
+                .with_style(
+                    RadarSeriesStyle::new()
+                        .with_fill(Some(Color::new(0.0, 0.0, 0.0, 0.0)))
+                        .with_marker(Some(RadarMarker::Circle)),
+                )
+                .with_labels(RadarSeriesLabels::default()),
+        ),
     );
     vec![first, second]
 }
@@ -457,25 +450,22 @@ fn tri_mesh_series() -> Vec<SeriesConfig> {
         "mesh",
         "tmx",
         "tmy",
-        DataRenderType::TriMesh(crate::TriMeshSeries {
-            triangles: "tmt".into(),
-            values: crate::MeshValues {
-                column: "tmv".into(),
-                at: crate::MeshValueLocation::Vertices,
-            },
-            fill: Some(crate::data_config::FieldFillConfig {
-                mode: crate::data_config::FillMode::Continuous,
-                shading: crate::data_config::Shading::Interpolated,
-                opacity: 0.9,
-            }),
-            contour: Some(ContourConfig {
-                levels: vec![0.3, 0.6],
-                line: line_style(Color::BLACK),
-                per_level_color: None,
-                labels: None,
-            }),
-            surface: None,
-        }),
+        DataRenderType::TriMesh(
+            crate::TriMeshSeries::new(
+                "tmt",
+                crate::MeshValues::new("tmv", crate::MeshValueLocation::Vertices),
+            )
+            .with_fill(Some(
+                crate::data_config::FieldFillConfig::new()
+                    .with_mode(crate::data_config::FillMode::Continuous)
+                    .with_shading(crate::data_config::Shading::Interpolated)
+                    .with_opacity(0.9),
+            ))
+            .with_contour(Some(ContourConfig::new(
+                vec![0.3, 0.6],
+                line_style(Color::BLACK),
+            ))),
+        ),
     )]
 }
 
@@ -494,28 +484,25 @@ fn feynman_series() -> Vec<SeriesConfig> {
         v.at = at;
         v
     };
-    let mut diagram = FeynmanSeries {
-        vertices: vec![
+    let mut diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("in", VertexRole::Incoming, Some([0.1, 0.5])),
             vertex("v1", VertexRole::Internal, None),
             vertex("v2", VertexRole::Internal, Some([0.7, 0.4])),
             vertex("out", VertexRole::Outgoing, Some([0.95, 0.5])),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             Propagator::new("p", "in", "v1", ParticleLine::Fermion),
             Propagator::new("g", "v1", "v2", ParticleLine::Photon),
             Propagator::new("q", "v2", "out", ParticleLine::Gluon),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     diagram.vertices[1].label = Some(text("v"));
     diagram.propagators[1].label = Some(text("γ"));
-    diagram.propagators[1].momentum = Some(MomentumArrow {
-        label: text("k"),
-        side: MomentumSide::Right,
-        reversed: false,
-        label_offset: [1.0, 1.0],
-    });
+    diagram.propagators[1].momentum = Some(
+        MomentumArrow::new(text("k"))
+            .with_side(MomentumSide::Right)
+            .with_label_offset([1.0, 1.0]),
+    );
     let mut feynman = declared("d", "", "", DataRenderType::Feynman(diagram));
     feynman.x_column = String::new();
     feynman.y_column = String::new();
@@ -530,12 +517,12 @@ fn feynman_series() -> Vec<SeriesConfig> {
 /// A polar panel holding the panel's heatmap and its contours (#208).
 fn polar_field_config() -> Config {
     let mut c = chart_config();
-    c.set_polar(Some(crate::PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        inner_radius_fraction: 0.1,
-        ..Default::default()
-    }));
+    c.set_polar(Some(
+        crate::PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_inner_radius_fraction(0.1),
+    ));
     c
 }
 
@@ -570,23 +557,14 @@ fn scatter_style() -> DataScatterStyleConfig {
 }
 
 fn matrix() -> MatrixRef {
-    MatrixRef {
-        columns: (0..GRID).map(|i| format!("z{i}")).collect(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Centers,
-    }
+    MatrixRef::new(
+        (0..GRID).map(|i| format!("z{i}")).collect(),
+        MatrixOrientation::ColumnsAreX,
+    )
 }
 
 fn declared(id: &str, x: &str, y: &str, render_type: DataRenderType) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type,
-    }
+    SeriesConfig::new(id, x, y, render_type)
 }
 
 /// One panel drawing every resident body kind: a filled dashed line, an
@@ -597,57 +575,44 @@ fn chart_series() -> Vec<SeriesConfig> {
     line.fill = Some(LineFill::ToBaseline(0.2));
     line.fill_color = Some(Color::new(0.8, 0.2, 0.1, 0.3));
     let mut scatter = scatter_style();
-    scatter.point_color_map = Some(PointColorMap { column: "m".into() });
-    scatter.point_size_map = Some(PointSizeMap {
-        column: "m".into(),
-        domain_min: 0.0,
-        domain_max: 1.0,
-        min_px: 2.0,
-        max_px: 7.0,
-        scale: SizeScale::Area,
-    });
-    let contour = ContourConfig {
-        levels: vec![0.3, 0.6],
-        line: line_style(Color::BLACK),
-        per_level_color: None,
-        labels: Some(ContourLabelConfig {
-            visible: true,
-            font_size: 9.0,
-            color: Color::BLACK,
-            format: crate::format::LabelFormat::Decimal,
-            significant_digits: 2,
-            spacing_px: 40.0,
-            anchors: Vec::new(),
-            bg_color: Some(Color::new(1.0, 1.0, 0.8, 1.0)),
-            bg_padding_px: 1.0,
-        }),
-    };
+    scatter.point_color_map = Some(PointColorMap::new("m"));
+    scatter.point_size_map =
+        Some(PointSizeMap::new("m", 0.0, 1.0, 2.0, 7.0).with_scale(SizeScale::Area));
+    let contour = ContourConfig::new(vec![0.3, 0.6], line_style(Color::BLACK)).with_labels(Some(
+        ContourLabelConfig::new()
+            .with_visible(true)
+            .with_font_size(9.0)
+            .with_color(Color::BLACK)
+            .with_format(crate::format::LabelFormat::Decimal)
+            .with_significant_digits(2)
+            .with_spacing_px(40.0)
+            .with_anchors(Vec::new())
+            .with_bg_color(Some(Color::new(1.0, 1.0, 0.8, 1.0)))
+            .with_bg_padding_px(1.0),
+    ));
     vec![
         declared(
             "line",
             "x",
             "a",
-            DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: None,
-                line: Some(line),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(crate::data_config::XySeries::line(line)),
         ),
         declared(
             "err",
             "x",
             "c",
-            DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(scatter),
-                line: Some(line_style(Color::new(0.1, 0.6, 0.2, 1.0))),
-                errors: Some(crate::data_config::ErrorBars {
-                    x: Some(ErrorRef::Symmetric { column: "e".into() }),
-                    y: Some(ErrorRef::Asymmetric {
+            DataRenderType::Xy(
+                crate::data_config::XySeries::new(
+                    Some(scatter),
+                    Some(line_style(Color::new(0.1, 0.6, 0.2, 1.0))),
+                )
+                .with_errors(Some(crate::data_config::ErrorBars::new(
+                    Some(ErrorRef::Symmetric { column: "e".into() }),
+                    Some(ErrorRef::Asymmetric {
                         lower: "e".into(),
                         upper: "m".into(),
                     }),
-                    style: DataErrorBarStyleConfig::new()
+                    DataErrorBarStyleConfig::new()
                         .with_error_bar_color(Color::new(0.3, 0.3, 0.3, 1.0))
                         .with_error_bar_width(1.0)
                         .with_error_bar_cap_size(3.0)
@@ -655,72 +620,75 @@ fn chart_series() -> Vec<SeriesConfig> {
                         .with_error_bar_style_table(None)
                         .with_error_bar_style_index_column(None)
                         .with_error_bar_style_overrides(None),
-                }),
-                stem: None,
-            }),
+                ))),
+            ),
         ),
         declared(
             "hist",
             "he",
             "hc",
-            DataRenderType::Histogram(HistogramSeries {
-                bar: DataBarStyleConfig::new()
-                    .with_fill_color(Color::new(0.5, 0.5, 0.9, 0.4))
-                    .with_border_color(Color::BLACK)
-                    .with_border_width(1.0)
-                    .with_baseline(0.0)
-                    .with_gap_px(1.0)
-                    .with_width_ratio(0.8)
-                    .with_orientation(BarOrientation::Vertical)
-                    .with_bar_style_overrides(None),
-            }),
+            DataRenderType::Histogram(
+                HistogramSeries::new().with_bar(
+                    DataBarStyleConfig::new()
+                        .with_fill_color(Color::new(0.5, 0.5, 0.9, 0.4))
+                        .with_border_color(Color::BLACK)
+                        .with_border_width(1.0)
+                        .with_baseline(0.0)
+                        .with_gap_px(1.0)
+                        .with_width_ratio(0.8)
+                        .with_orientation(BarOrientation::Vertical)
+                        .with_bar_style_overrides(None),
+                ),
+            ),
         ),
         declared(
             "field",
             "gx",
             "gy",
-            DataRenderType::Field(crate::data_config::FieldSeries {
-                matrix: matrix(),
-                fill: Some(FieldFillConfig {
-                    mode: FillMode::Continuous,
-                    shading: Shading::Flat,
-                    opacity: 0.5,
-                }),
-                contour: Some(contour),
-                surface: None,
-            }),
+            DataRenderType::Field(
+                crate::data_config::FieldSeries::new(matrix())
+                    .with_fill(Some(
+                        FieldFillConfig::new()
+                            .with_mode(FillMode::Continuous)
+                            .with_shading(Shading::Flat)
+                            .with_opacity(0.5),
+                    ))
+                    .with_contour(Some(contour)),
+            ),
         ),
         declared(
             "vec",
             "x",
             "b",
-            DataRenderType::Vector(VectorSeries {
-                components: VectorComponents::Points {
+            DataRenderType::Vector(
+                VectorSeries::new(VectorComponents::Points {
                     u: "u".into(),
                     v: "v".into(),
                     w: None,
-                },
-                style: VectorStyle::new()
-                    .with_color(Color::new(0.6, 0.1, 0.6, 1.0))
-                    .with_width_px(1.5)
-                    .with_scale(VectorScale::Data { factor: 1.0 })
-                    .with_pivot(VectorPivot::Tail)
-                    .with_head_length_px(4.0)
-                    .with_head_width_px(4.0)
-                    .with_min_length_px(0.0)
-                    .with_color_map(Some(VectorColorMap::Column("m".into())))
-                    .with_auto_scale(false),
-            }),
+                })
+                .with_style(
+                    VectorStyle::new()
+                        .with_color(Color::new(0.6, 0.1, 0.6, 1.0))
+                        .with_width_px(1.5)
+                        .with_scale(VectorScale::Data { factor: 1.0 })
+                        .with_pivot(VectorPivot::Tail)
+                        .with_head_length_px(4.0)
+                        .with_head_width_px(4.0)
+                        .with_min_length_px(0.0)
+                        .with_color_map(Some(VectorColorMap::Column("m".into())))
+                        .with_auto_scale(false),
+                ),
+            ),
         ),
     ]
 }
 
 /// Make the bundled handwritten face resolvable by family name, so a
-/// `label_font` edit to "Comic Neue" draws different glyphs on every host.
+/// `label_font` edit to "Dewdrop Pen" draws different glyphs on every host.
 /// Other tests register the same bytes; registration is idempotent.
-fn register_comic_neue() {
+fn register_dewdrop_pen() {
     crate::text_render::register_font_bytes(
-        include_bytes!("../../fonts/ComicNeue-Regular.ttf").to_vec(),
+        include_bytes!("../../fonts/DewdropPen-Regular.otf").to_vec(),
     )
     .unwrap();
 }
@@ -903,7 +871,7 @@ fn run_suite(name: &str, config: Config, series: Vec<SeriesConfig>, size: (u32, 
 #[test]
 fn every_leaf_that_changes_the_resident_bodies_changes_the_key() {
     let _fonts = font_lock();
-    register_comic_neue();
+    register_dewdrop_pen();
     let mut tally = run_suite("panel", chart_config(), chart_series(), SIZE);
     tally.absorb(run_suite("overlay", overlay_config(), chart_series(), SIZE));
     tally.absorb(run_suite("offsets", offset_config(), chart_series(), SIZE));

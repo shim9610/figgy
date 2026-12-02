@@ -926,11 +926,12 @@ fn offset_series(host_shifted: bool) -> Vec<SeriesConfig> {
 /// `base_config` with `m0`, `m1`, `m2` stacked `OFFSET_STEP` apart.
 fn offset_config() -> Config {
     let mut config = base_config();
-    config.line_offsets = Some(crate::data_config::LineOffsets {
-        series: vec!["m0".into(), "m1".into(), "m2".into()],
-        step_y: OFFSET_STEP,
-        step_x: 0.0,
-    });
+    config.line_offsets = Some(
+        crate::data_config::LineOffsets::new()
+            .with_series(vec!["m0".into(), "m1".into(), "m2".into()])
+            .with_step_y(OFFSET_STEP)
+            .with_step_x(0.0),
+    );
     config
 }
 
@@ -1109,11 +1110,12 @@ fn offset_members_shift_on_their_overlay_axis() {
         config.overlays.push(overlay(0.0, 80.0, "s1", 40.0));
         config.overlays[0].series.push("t1".into());
         if members {
-            config.line_offsets = Some(crate::data_config::LineOffsets {
-                series: vec!["s1".into(), "t1".into()],
-                step_y: 10.0,
-                step_x: 0.0,
-            });
+            config.line_offsets = Some(
+                crate::data_config::LineOffsets::new()
+                    .with_series(vec!["s1".into(), "t1".into()])
+                    .with_step_y(10.0)
+                    .with_step_x(0.0),
+            );
         }
         config
     };
@@ -1178,15 +1180,15 @@ fn offset_line_ring_sits_on_the_shifted_point() {
         .unwrap();
     let mut r = offset_renderer();
     let select = |mut config: Config| {
-        config.picked_data = Some(crate::config::DataSelectionsConfig {
-            visible: true,
-            refs: vec![crate::config::PickedDataRef::Point {
-                source_id: None,
-                series_id: "m2".into(),
-                point_index: 2,
-            }],
-            ..Default::default()
-        });
+        config.picked_data = Some(
+            crate::config::DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(vec![crate::config::PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "m2".into(),
+                    point_index: 2,
+                }]),
+        );
         config
     };
     let drawn = r
@@ -1355,11 +1357,12 @@ fn streamed_series_reject_line_offsets() {
     r.register_streamed_columns(vec![source("sx", 1), source("sy", 1)])
         .unwrap();
     let mut config = base_config();
-    config.line_offsets = Some(crate::data_config::LineOffsets {
-        series: vec!["streamed".into()],
-        step_y: 0.1,
-        step_x: 0.0,
-    });
+    config.line_offsets = Some(
+        crate::data_config::LineOffsets::new()
+            .with_series(vec!["streamed".into()])
+            .with_step_y(0.1)
+            .with_step_x(0.0),
+    );
     let series = vec![declaration("streamed", "sx", "sy")];
     assert!(matches!(
         r.register_chart(config.clone(), series.clone()),
@@ -1432,22 +1435,17 @@ fn polar_rejects_line_offsets() {
         c.line_offsets.as_mut().unwrap().step_x = f64::NAN
     }));
     assert!(rejected(&mut r, |_, s| {
-        s[1].render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(Color::BLACK)
-                    .with_point_shape(ScatterShape::Circle)
-                    .with_point_size(4.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        })
+        s[1].render_type = DataRenderType::Xy(crate::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::BLACK)
+                .with_point_shape(ScatterShape::Circle)
+                .with_point_size(4.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        ))
     }));
     assert!(rejected(&mut r, |_, s| {
         if let DataRenderType::Xy(crate::data_config::XySeries {
@@ -1484,11 +1482,12 @@ fn layer_pick_members_trail_the_layer_series() {
             ids.push("ghost".into());
         }
         if !ids.is_empty() {
-            config.line_offsets = Some(crate::data_config::LineOffsets {
-                series: ids,
-                step_y: 0.0005,
-                step_x: 0.0,
-            });
+            config.line_offsets = Some(
+                crate::data_config::LineOffsets::new()
+                    .with_series(ids)
+                    .with_step_y(0.0005)
+                    .with_step_x(0.0),
+            );
         }
         config
     };

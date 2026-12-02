@@ -15,9 +15,8 @@ pub(in crate::renderer) fn pick_energy_levels(
     request: &GpuPickRequest,
 ) -> Result<Option<crate::gpu_data_pick::RankedPickedData>> {
     use crate::pick::PickedData;
-    use crate::{
-        energy_levels::LevelHit, energy_levels::LevelPlacement, energy_levels::drawn_records,
-    };
+    use crate::{energy_levels::LevelHit, energy_levels::drawn_records};
+    use model::internal::energy_levels::LevelPlacement;
     let scale = if request.display_scale.is_finite() && request.display_scale > 0.0 {
         request.display_scale
     } else {
@@ -74,6 +73,9 @@ pub(in crate::renderer) fn pick_energy_levels(
                     index,
                     distance_px,
                 },
+                // #551: a variant this renderer does not know; covered by
+                // `FeynmanHit::ALL`. Nothing is picked.
+                _ => continue,
             };
             let candidate = crate::gpu_data_pick::RankedPickedData { picked };
             if best
@@ -131,6 +133,9 @@ pub(in crate::renderer) fn pick_energy_levels(
                 part: Some(part),
                 distance_px,
             },
+            // #551: a variant this renderer does not know; covered by
+            // `LevelHit::ALL`. Nothing is picked.
+            _ => continue,
         };
         let candidate = crate::gpu_data_pick::RankedPickedData { picked };
         if best

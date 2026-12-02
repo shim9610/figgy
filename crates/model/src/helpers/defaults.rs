@@ -347,21 +347,14 @@ impl Default for crate::energy_levels::LevelView {
     }
 }
 
-/// The Grotrian look a host-built series starts with (#357); a document
-/// that omits the value reads `crate::defaults::transition_arrow_style`.
-/// Wavelengths in nanometres, a violet-grey for the ultraviolet and a warm
-/// grey for the infrared (#357): muted, so a line outside the visible band
-/// does not read as the deep violet or red at its edges.
 impl Default for crate::energy_levels::SpectralColors {
     fn default() -> Self {
-        Self {
-            unit: crate::energy_levels::WavelengthUnit::Nm,
-            ultraviolet: crate::Color::from_rgb8(118, 104, 164),
-            infrared: crate::Color::from_rgb8(140, 96, 84),
-        }
+        crate::defaults::spectral_colors()
     }
 }
 
+/// The Grotrian look a host-built series starts with (#357); a document
+/// that omits the value reads `crate::defaults::transition_arrow_style`.
 impl Default for crate::energy_levels::TransitionArrowStyle {
     fn default() -> Self {
         crate::defaults::grotrian_transition_arrow_style()
@@ -573,48 +566,7 @@ impl Default for crate::legacy::RadarStyle {
 /// [`RadialStyle::default`]: crate::radial::RadialStyle
 impl Default for crate::radial::RadialChart {
     fn default() -> Self {
-        let crate::radial::RadialChart {
-            decorations,
-            chart_title,
-            active_layer,
-            annotations,
-            slices,
-            kind,
-            start_angle_degrees,
-            split,
-            style: _,
-            labels,
-            label_format,
-            label_decimals,
-            value_suffix,
-            interaction,
-            font_family,
-            font_size,
-            label_color,
-            background,
-            inner_label_fallback,
-        } = crate::defaults::radial_chart();
-        Self {
-            decorations,
-            chart_title,
-            active_layer,
-            annotations,
-            slices,
-            kind,
-            start_angle_degrees,
-            split,
-            style: crate::radial::RadialStyle::default(),
-            labels,
-            label_format,
-            label_decimals,
-            value_suffix,
-            interaction,
-            font_family,
-            font_size,
-            label_color,
-            background,
-            inner_label_fallback,
-        }
+        crate::defaults::host_radial_chart()
     }
 }
 
@@ -734,24 +686,12 @@ impl Default for crate::layout::ChartArea {
     }
 }
 
-// Series styles a document always spells out (#265). They have no
-// `defaults/` source because no document omits them: these values exist for
-// hosts only. Strokes take the ink of the documented line default (black,
-// 1 px); a bar fills with the first colour of the balanced palette. A theme
-// recolours them.
-
-/// Ink for the stroke-only host defaults below.
-const INK: crate::color::Color = crate::color::Color::BLACK;
+// Series styles a document always spells out (#265): no document omits
+// them, so their `defaults/` sources exist for hosts (`new` and `Default`).
 
 impl Default for crate::data_config::Stem {
     fn default() -> Self {
-        Self {
-            baseline: 0.0,
-            direction: crate::data_config::CategoryBarDirection::Vertical,
-            color: INK,
-            width: 1.0,
-            line_style: crate::line::LineStylePreset::Solid,
-        }
+        crate::defaults::stem()
     }
 }
 
@@ -781,45 +721,25 @@ impl Default for crate::data_config::VectorStyle {
 
 impl Default for crate::data_config::FieldFillConfig {
     fn default() -> Self {
-        Self {
-            mode: crate::data_config::FillMode::Continuous,
-            shading: crate::data_config::Shading::Flat,
-            opacity: 1.0,
-        }
+        crate::defaults::field_fill_config()
     }
 }
 
 impl Default for crate::data_config::ContourLabelConfig {
     fn default() -> Self {
-        Self {
-            visible: true,
-            font_size: 12.0,
-            color: crate::defaults::contour_label_color(),
-            format: crate::format::LabelFormat::Decimal,
-            significant_digits: 2,
-            spacing_px: 120.0,
-            anchors: Vec::new(),
-            bg_color: crate::defaults::contour_label_background(),
-            bg_padding_px: 2.0,
-        }
+        crate::defaults::contour_label_config()
     }
 }
 
 impl Default for crate::data_config::RangeConnector {
     fn default() -> Self {
-        Self {
-            color: INK,
-            width: 1.0,
-        }
+        crate::defaults::range_connector()
     }
 }
 
 impl Default for crate::view3d::SurfaceWireframe {
     fn default() -> Self {
-        Self {
-            color: INK,
-            width: 1.0,
-        }
+        crate::defaults::surface_wireframe()
     }
 }
 

@@ -17,31 +17,24 @@ use support::{canvas_480x320 as canvas, details};
 wasm_bindgen_test_configure!(run_in_browser);
 
 fn mesh(at: MeshValueLocation, values: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "mesh".into(),
-        source_id: Some("solver".into()),
-        label: None,
-        x_column: "mx".into(),
-        y_column: "my".into(),
-        z_column: None,
-        render_type: DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "tris".into(),
-            values: MeshValues {
-                column: values.into(),
-                at,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: match at {
-                    MeshValueLocation::Vertices => Shading::Interpolated,
-                    MeshValueLocation::Faces => Shading::Flat,
-                },
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "mesh",
+        "mx",
+        "my",
+        DataRenderType::TriMesh(
+            TriMeshSeries::new("tris", MeshValues::new(values, at)).with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(match at {
+                        MeshValueLocation::Vertices => Shading::Interpolated,
+                        MeshValueLocation::Faces => Shading::Flat,
+                        _ => unreachable!("a variant this test does not cover (#551)"),
+                    })
+                    .with_opacity(1.0),
+            )),
+        ),
+    )
+    .with_source_id(Some("solver".into()))
 }
 
 /// Where the chrome of `config` places `(x, y)`, in canvas pixels.
@@ -113,14 +106,14 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     // The details read the triangle's indices and their samples back from
     // the GPU columns the draw used.
     let mut selected = config.clone();
-    selected.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MeshTriangle {
-            source_id: Some("solver".into()),
-            series_id: "mesh".into(),
-            triangle_index: 0,
-        }],
-        ..Default::default()
-    });
+    selected.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MeshTriangle {
+                source_id: Some("solver".into()),
+                series_id: "mesh".into(),
+                triangle_index: 0,
+            }]),
+        );
     chart
         .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();

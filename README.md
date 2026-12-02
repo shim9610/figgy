@@ -201,21 +201,40 @@ range bars and radar series. Pies and donuts keep their values in their own mode
 
 Use **Rust 1.99 or later** and a working GPU driver. The repository pins Rust 1.99.0.
 
-This README and the guides describe figgy 0.19, which is not on crates.io yet.
-The latest crates.io release is [figgy-renderer](https://crates.io/crates/figgy-renderer)
-0.18.1 with figgy-model 0.12.1. The code below does not build against it: 0.18.1
-has no `Renderer::headless_blocking`, `Chart::sized`, `Renderer::fit_ranges` or
-`save_blocking`. Until 0.19.0 is published, depend on this repository. Add this
-to your application's `Cargo.toml`:
+This README and the guides describe figgy 0.19:
+[figgy-renderer](https://crates.io/crates/figgy-renderer) 0.19 with
+figgy-model 0.13. Add this to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
-This uses the default branch, `master`, which carries the current 0.19 beta.
-With a local checkout, use `path = "../figgy/crates/renderer"` (relative to your
-application) instead of `git`. Code written for 0.18 needs the changes listed in
+The default features bundle three fonts, about 3 MB in all: Liberation Sans for
+text (`font-sans`), New Computer Modern Math for formulas (`font-math`) and
+Dewdrop Pen for sketch charts (`font-handwritten`). A host that ships its own
+fonts turns them off and registers its faces with `register_font_bytes`; text
+no face can draw then fails with `FiggyError::NoFont` instead of drawing
+boxes. Keep `helpers` for the `Default` impls the examples use:
+
+```toml
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
+```
+
+One more font is optional and off by default: `font-dashboard` bundles Figgy
+Dashboard Sans (four weights, about 350 KB, tabular figures), the face of the
+`dashboard` and `dashboard-dark` theme families. Text names it by family: `"Figgy Dashboard Sans"`
+(Regular, Bold for a bold segment), `"Figgy Dashboard Sans Medium"` and
+`"Figgy Dashboard Sans SemiBold"`. Without the feature those names fall back
+to the default face, as any unknown family does:
+
+```toml
+renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
+```
+
+To build against the repository's default branch, `master`, replace `version`
+with `git = "https://github.com/shim9610/figgy"`; with a local checkout, use
+`path = "../figgy/crates/renderer"` (relative to your application). Code written for 0.18 needs the changes listed in
 the 0.19 entry of the [changelog](CHANGELOG.md); each breaking change there
 names its migration.
 
@@ -370,7 +389,7 @@ animations and interactive examples.
 | Embed in egui | [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
 | Edit pies or donuts | [Native editors](crates/renderer/examples/README.md#interactive-examples) |
 | Connect picking, dragging and plot-area resizing | [Interaction guide](crates/renderer/INTERACTION.md) |
-| Fit margins, title offsets and label formats so labels and titles do not overlap | `layout::auto_layout` in the [convenience helpers](crates/renderer/API.md#direct-ssot-edits-and-convenience-helpers); `autoLayout(configJson)` in the browser |
+| Fit margins, title offsets and label formats so labels and titles do not overlap | `layout::auto_layout` in the [convenience helpers](crates/renderer/API.md#direct-ssot-edits-and-convenience-helpers); `autoLayout(config)` in the browser |
 | Render data that does not fit in GPU memory | [Streaming and residency](crates/renderer/ARCHITECTURE.md#exact-streaming-and-residency) |
 
 The Rust renderer can share a device with a **wgpu 30** host. It has no GUI
@@ -423,10 +442,12 @@ requests. Report suspected vulnerabilities privately using [SECURITY.md](SECURIT
 ## License
 
 Code: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
-Bundled fonts retain their OFL and GUST notices: [Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt)
-and [Comic Neue](crates/renderer/fonts/LICENSE-ComicNeue.txt) (SIL OFL 1.1), and
+Bundled fonts retain their own notices: [Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt)
+(SIL OFL 1.1), [Dewdrop Pen](crates/renderer/fonts/LICENSE-DewdropPen.txt) (MIT), the
+handwritten face of sketch charts, and
 [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt) (GUST Font License),
-the face used for formulas in rich text.
+the face used for formulas in rich text, and, with the optional `font-dashboard`
+feature, [Figgy Dashboard Sans](crates/renderer/fonts/LICENSE-FiggyDashboardSans.txt) (MIT).
 The palette presets ([`ColorCycle`](crates/renderer/USAGE.md#palette-presets)) keep their
 sources' terms: ColorBrewer Set2 and Dark2 (Apache-2.0; this product includes color
 specifications and designs developed by Cynthia Brewer, http://colorbrewer.org/),

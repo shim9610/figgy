@@ -20,6 +20,7 @@ fn edit_radial(frame: &RadialFrame, chart: &mut RadialChart, key: DecorationId) 
                 _ => None,
             }),
             renderer::SelectionOutline::Rect => None,
+            _ => unreachable!("a variant this test does not cover (#551)"),
         })
         .unwrap_or(b);
     assert_eq!(
@@ -49,14 +50,12 @@ async fn all_radial_decorations_select_drag_rerender_and_export_on_webgpu() {
     assert!(device.as_webgpu().is_some());
     let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
     let mut r = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024).unwrap();
-    let mut c = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.5 },
-        slices: vec![
+    let mut c = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+        .with_slices(vec![
             RadialSlice::new("High", 35., Color::from_rgb8(110, 90, 170)),
             RadialSlice::new("Low", 65., Color::from_rgb8(75, 155, 170)),
-        ],
-        ..Default::default()
-    };
+        ]);
     c.set_title_text("Radial");
     c.format_labels();
     let id = r.register_radial_chart_async(c.clone()).await.unwrap();

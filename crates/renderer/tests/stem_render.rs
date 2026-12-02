@@ -58,30 +58,21 @@ fn blue_points(size: f32) -> DataScatterStyleConfig {
 }
 
 fn red_stem(baseline: f64, direction: CategoryBarDirection, width: f32) -> Stem {
-    Stem {
-        baseline,
-        direction,
-        color: RED,
-        width,
-        line_style: LineStylePreset::Solid,
-    }
+    Stem::new()
+        .with_baseline(baseline)
+        .with_direction(direction)
+        .with_color(RED)
+        .with_width(width)
+        .with_line_style(LineStylePreset::Solid)
 }
 
 fn stem_series(id: &str, x: &str, y: &str, stem: Stem) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(blue_points(3.0)),
-            line: None,
-            errors: None,
-            stem: Some(stem),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::scatter(blue_points(3.0)).with_stem(Some(stem))),
+    )
 }
 
 /// The whole document: overlays, subplots and line offset members are
@@ -117,6 +108,7 @@ fn data_x_to_px(chart: &Chart, value: f64) -> f32 {
                 / (cfg.bottom_x.max.log10() - cfg.bottom_x.min.log10())
         }
         AxisScale::Probability(_) => unreachable!("these charts are linear or logarithmic"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     da.x as f32 + t as f32 * da.width as f32
 }
@@ -588,15 +580,9 @@ fn stems_draw_on_overlays_subplots_and_broken_axes() {
         width: 300,
         height: 300,
     });
-    doc.config_mut().subplots.push(renderer::Subplot {
-        config: sub.clone(),
-        series: vec!["ov".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    doc.config_mut()
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["ov"]).with_text_scale(Default::default()));
     let img = export_document(&mut r, &doc, &series);
     save("subplot_stems", &img);
     let sda = sub.data_area().unwrap();
@@ -613,14 +599,15 @@ fn stems_draw_on_overlays_subplots_and_broken_axes() {
     let mut broken = bare_chart(300, 300);
     broken.set_x_range(0.0, 4.0);
     broken.set_y_range(0.0, 100.0);
-    broken.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(40.0, 60.0)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 24.0,
-        mark: BreakMark::None,
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    broken.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(40.0, 60.0)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(24.0)
+            .with_mark(BreakMark::None)
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let img = export(&mut r, &broken, &series, 1.0);
     save("broken_stems", &img);
     let da = broken.config().data_area().unwrap();
@@ -658,11 +645,12 @@ fn a_line_offset_member_shifts_its_stems_and_baseline() {
     let mut chart = bare_chart(300, 300);
     chart.set_x_range(0.0, 4.0);
     chart.set_y_range(0.0, 10.0);
-    chart.config_mut().line_offsets = Some(renderer::data_config::LineOffsets {
-        series: vec!["lo0".into(), "lo1".into()],
-        step_y: 5.0,
-        step_x: 0.0,
-    });
+    chart.config_mut().line_offsets = Some(
+        renderer::data_config::LineOffsets::new()
+            .with_series(vec!["lo0".into(), "lo1".into()])
+            .with_step_y(5.0)
+            .with_step_x(0.0),
+    );
     let img = export_document(&mut r, &chart, &series);
     save("line_offset_stems", &img);
     expect(&img, &chart, 1.0, 1.0, is_red, "member 0's stem from 0");

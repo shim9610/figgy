@@ -121,11 +121,7 @@ fn upload(
 }
 
 fn matrix(columns: &[String], orientation: MatrixOrientation) -> MatrixRef {
-    MatrixRef {
-        columns: columns.to_vec(),
-        orientation,
-        grid_layout: GridLayout::Centers,
-    }
+    MatrixRef::new(columns.to_vec(), orientation)
 }
 
 /// The image series over `{prefix}_x`, `{prefix}_y`.
@@ -136,22 +132,21 @@ fn image(
     range: [f64; 2],
     shading: Shading,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "img".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: format!("{prefix}_x"),
-        y_column: format!("{prefix}_y"),
-        render_type: DataRenderType::RgbImage(RgbImageSeries {
-            red: matrix(&ids[0], orientation.clone()),
-            green: matrix(&ids[1], orientation.clone()),
-            blue: matrix(&ids[2], orientation),
-            range,
-            shading,
-            opacity: 1.0,
-        }),
-    }
+    SeriesConfig::new(
+        "img",
+        format!("{prefix}_x"),
+        format!("{prefix}_y"),
+        DataRenderType::RgbImage(
+            RgbImageSeries::new(
+                matrix(&ids[0], orientation.clone()),
+                matrix(&ids[1], orientation.clone()),
+                matrix(&ids[2], orientation),
+            )
+            .with_range(range)
+            .with_shading(shading)
+            .with_opacity(1.0),
+        ),
+    )
 }
 
 fn flat(prefix: &str, ids: &ChannelIds) -> SeriesConfig {
@@ -639,15 +634,15 @@ fn the_pick_answers_the_cell_and_the_selection_steps_the_grid() {
     );
     // The picked cell steps over the grid.
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "img".into(),
-            x_index: 1,
-            y_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "img".into(),
+                x_index: 1,
+                y_index: 1,
+            }]),
+        );
     let series = vec![flat("img", &ids)];
     let len = |id: &str| match id {
         "img_x" => Some(COLS),
@@ -673,19 +668,20 @@ fn the_picked_highlight_outlines_the_cell() {
     let ids = upload(&mut r, "img", &MatrixOrientation::ColumnsAreX, 1.0);
     let mut chart = chart();
     let width_px = 3.0f32;
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "img".into(),
-            x_index: 1,
-            y_index: 1,
-        }],
-        highlight_color: HIGHLIGHT,
-        outline_width_px: width_px,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "img".into(),
+                x_index: 1,
+                y_index: 1,
+            }])
+            .with_highlight_color(HIGHLIGHT)
+            .with_outline_width_px(width_px)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let series = [flat("img", &ids)];
     let img = r
         .export_rgba(
@@ -857,19 +853,15 @@ fn registration_names_what_an_image_cannot_read() {
     r.chart_mut(id).unwrap().remove().unwrap();
     // No colourbar is needed: the chart has none and the image registers
     // and exports, where a heatmap over the same grid asks for one.
-    let heatmap = SeriesConfig {
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(&ids[0], MatrixOrientation::ColumnsAreX),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-        ..flat("img", &ids)
-    };
+    let heatmap = flat("img", &ids).with_render_type(DataRenderType::Field(
+        renderer::data_config::FieldSeries::new(matrix(&ids[0], MatrixOrientation::ColumnsAreX))
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+    ));
     assert!(
         reason(&mut r, chart.config(), heatmap)
             .to_string()

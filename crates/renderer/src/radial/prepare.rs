@@ -321,7 +321,7 @@ fn frame_selection(selected: &Option<model::DecorationId>) -> Option<&model::Dec
 }
 impl FrameKey {
     fn of(chart: &RadialChart) -> Self {
-        let RadialChart {
+        let model::internal::fields::RadialChartFields {
             decorations,
             chart_title,
             // Routes pointer interaction only; no pixel depends on it.
@@ -345,12 +345,12 @@ impl FrameKey {
             label_color,
             background,
             inner_label_fallback,
-        } = chart;
-        let model::DecorationLayout {
+        } = model::internal::fields::radial_chart(chart);
+        let model::internal::fields::DecorationLayoutFields {
             data_area,
             offsets,
             selected,
-        } = decorations;
+        } = model::internal::fields::decoration_layout(decorations);
         Self {
             data_area: *data_area,
             offsets: offsets.clone(),
@@ -373,7 +373,7 @@ impl FrameKey {
     /// `*self == Self::of(chart)` without building the key: the per-frame
     /// cache check.
     fn matches(&self, chart: &RadialChart) -> bool {
-        let RadialChart {
+        let model::internal::fields::RadialChartFields {
             decorations,
             chart_title,
             active_layer: _,
@@ -393,12 +393,12 @@ impl FrameKey {
             label_color,
             background,
             inner_label_fallback,
-        } = chart;
-        let model::DecorationLayout {
+        } = model::internal::fields::radial_chart(chart);
+        let model::internal::fields::DecorationLayoutFields {
             data_area,
             offsets,
             selected,
-        } = decorations;
+        } = model::internal::fields::decoration_layout(decorations);
         self.data_area == *data_area
             && self.offsets == *offsets
             && self.selected.as_ref() == frame_selection(selected)
@@ -449,13 +449,10 @@ mod frame_key_tests {
     use super::*;
     use model::{DecorationId, DecorationOffset, LayerRef};
     fn base() -> RadialChart {
-        let mut chart = RadialChart {
-            slices: vec![
-                RadialSlice::new("a", 1., crate::Color::WHITE),
-                RadialSlice::new("b", 2., crate::Color::BLACK),
-            ],
-            ..Default::default()
-        };
+        let mut chart = RadialChart::new().with_slices(vec![
+            RadialSlice::new("a", 1., crate::Color::WHITE),
+            RadialSlice::new("b", 2., crate::Color::BLACK),
+        ]);
         chart.format_labels();
         chart
     }
@@ -464,7 +461,7 @@ mod frame_key_tests {
     #[test]
     fn every_chart_field_is_in_the_frame_key_or_named_out_of_it() {
         // Exhaustive, like `FrameKey::of`: a new field must get a row here.
-        let RadialChart {
+        let model::internal::fields::RadialChartFields {
             decorations: _,
             chart_title: _,
             active_layer: _,
@@ -484,7 +481,7 @@ mod frame_key_tests {
             label_color: _,
             background: _,
             inner_label_fallback: _,
-        } = base();
+        } = model::internal::fields::radial_chart(&base());
         type Edit = fn(&mut RadialChart);
         let reaching: &[(&str, Edit)] = &[
             ("decorations.data_area", |c| {
@@ -510,18 +507,18 @@ mod frame_key_tests {
             ("kind", |c| c.kind = RadialKind::Donut { inner_radius: 0.5 }),
             ("start_angle_degrees", |c| c.start_angle_degrees = 0.),
             ("split", |c| {
-                c.split = Some(RadialSplit {
-                    slice_index: 1,
-                    kind: RadialKind::Pie,
-                    children: vec![RadialSlice::new("c", 2., crate::Color::WHITE)],
-                })
+                c.split = Some(RadialSplit::new(
+                    1,
+                    vec![RadialSlice::new("c", 2., crate::Color::WHITE)],
+                    RadialKind::Pie,
+                ))
             }),
             ("style", |c| c.style.depth = 0.2),
             ("labels", |c| c.labels = RadialLabels::Inside),
             ("interaction", |c| {
                 c.interaction.selected = Some(RadialTarget::main(0))
             }),
-            ("font_family", |c| c.font_family = "Comic Neue".into()),
+            ("font_family", |c| c.font_family = "Dewdrop Pen".into()),
             ("font_size", |c| c.font_size = 20.),
             ("label_color", |c| c.label_color = crate::Color::BLACK),
             ("background", |c| c.background = crate::Color::BLACK),
@@ -586,10 +583,8 @@ mod layer_cache_key_tests {
     use super::*;
     #[test]
     fn frame_and_annotation_keys_ignore_layer_fields_only() {
-        let base = RadialChart {
-            slices: vec![RadialSlice::new("a", 1., crate::Color::WHITE)],
-            ..Default::default()
-        };
+        let base =
+            RadialChart::new().with_slices(vec![RadialSlice::new("a", 1., crate::Color::WHITE)]);
         let mut layered = base.clone();
         layered.active_layer = model::LayerRef::Annotations;
         layered.annotations.visible = false;

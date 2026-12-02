@@ -72,69 +72,50 @@ fn bare_chart(width: u32, height: u32) -> Chart {
 }
 
 fn line_series(id: &str, x: &str, y: &str, color: Color, style: LineStylePreset) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(style)
-                    .with_line_color(color)
-                    .with_line_width(2.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(style)
+                .with_line_color(color)
+                .with_line_width(2.0)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+        )),
+    )
 }
 
 fn scatter_series(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(color)
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(7.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(color)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(7.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 /// Y-errorbar series whose anchor markers are fully transparent — the bars
 /// (and caps) are the only ink, so `color` isolates the errorbar pipeline.
 fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(
+            renderer::data_config::XySeries::scatter(
                 DataScatterStyleConfig::new()
                     .with_point_color(Color {
                         r: 0.0,
@@ -149,12 +130,11 @@ fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> Serie
                     .with_point_style_overrides(None)
                     .with_point_color_map(None)
                     .with_point_size_map(None),
-            ),
-            line: None,
-            errors: Some(renderer::data_config::ErrorBars {
-                x: None,
-                y: Some(ErrorRef::Symmetric { column: err.into() }),
-                style: DataErrorBarStyleConfig::new()
+            )
+            .with_errors(Some(renderer::data_config::ErrorBars::new(
+                None,
+                Some(ErrorRef::Symmetric { column: err.into() }),
+                DataErrorBarStyleConfig::new()
                     .with_error_bar_color(color)
                     .with_error_bar_width(2.0)
                     .with_error_bar_cap_size(4.0)
@@ -162,10 +142,9 @@ fn errorbar_series(id: &str, x: &str, y: &str, err: &str, color: Color) -> Serie
                     .with_error_bar_style_table(None)
                     .with_error_bar_style_index_column(None)
                     .with_error_bar_style_overrides(None),
-            }),
-            stem: None,
-        }),
-    }
+            ))),
+        ),
+    )
 }
 
 /// Registers all combined-fixture columns on `r` and returns a 640×480 chart
@@ -440,10 +419,7 @@ fn sketch_seed_separates() {
     let Some(mut r) = try_renderer() else { return };
     let (mut chart, series) = build_combined(&mut r);
 
-    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions {
-        seed: 0,
-        ..SketchOptions::default()
-    });
+    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions::new().with_seed(0));
     let s0 = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -451,10 +427,7 @@ fn sketch_seed_separates() {
         )
         .block_on()
         .unwrap();
-    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions {
-        seed: 1,
-        ..SketchOptions::default()
-    });
+    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions::new().with_seed(1));
     let s1 = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -530,10 +503,7 @@ fn sketch_amplitude_is_bounded() {
     let (pmin, pmax) = red_rows(&img_p).expect("precise horizontal line drew no ink");
 
     const AMP: f32 = 3.0;
-    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions {
-        amplitude_px: AMP,
-        ..SketchOptions::default()
-    });
+    chart.config_mut().draw_style = DrawStyle::Sketch(SketchOptions::new().with_amplitude_px(AMP));
     let img_s = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -733,12 +703,9 @@ fn logarithmic_lines_mask_nonpositive_samples_in_every_draw_style() {
                         else {
                             unreachable!()
                         };
-                        series.render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-                            scatter: Some(scatter),
-                            line: Some(line),
-                            errors: None,
-                            stem: None,
-                        });
+                        series.render_type = DataRenderType::Xy(
+                            renderer::data_config::XySeries::new(Some(scatter), Some(line)),
+                        );
                     }
                     series
                 };
@@ -833,12 +800,10 @@ fn logarithmic_scatter_masks_nonpositive_samples_below_old_clamp_floor() {
                     else {
                         unreachable!()
                     };
-                    series.render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-                        scatter: Some(scatter),
-                        line: Some(line),
-                        errors: None,
-                        stem: None,
-                    });
+                    series.render_type = DataRenderType::Xy(renderer::data_config::XySeries::new(
+                        Some(scatter),
+                        Some(line),
+                    ));
                 }
                 series
             };
@@ -870,5 +835,71 @@ fn logarithmic_scatter_masks_nonpositive_samples_below_old_clamp_floor() {
                 actual.rgba.chunks_exact(4).filter(|p| p[3] > 0).count()
             );
         }
+    }
+}
+
+/// The sketch chart's text in the four styles (#525): each (bold, italic)
+/// RichText style draws with its own Dewdrop Pen face, an italic segment
+/// included, and a title mixing all four exports as PNG at 1x and 2x.
+#[test]
+fn sketch_text_draws_each_style_in_its_own_handwritten_face() {
+    let Some(mut r) = try_renderer() else { return };
+    const STYLES: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+    let titled = |styles: &[(bool, bool)], draw_style: DrawStyle| {
+        let mut chart = bare_chart(480, 240);
+        let mut segments = Vec::new();
+        for &(bold, italic) in styles {
+            let mut run = renderer::text::rich_segments_from_text("Agile 42 ");
+            for segment in &mut run {
+                segment.bold = bold;
+                segment.italic = italic;
+            }
+            segments.extend(run);
+        }
+        let config = chart.config_mut();
+        config.chart_title.text.segments = segments;
+        config.chart_title.text.font_size = 22.0;
+        config.draw_style = draw_style;
+        chart
+    };
+    let sketch = || DrawStyle::Sketch(SketchOptions::default());
+    for scale in [1.0f32, 2.0] {
+        let export = |r: &mut Renderer, chart: &Chart| {
+            r.export_rgba(
+                renderer::ExportSource::chart(chart, &[]),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap()
+        };
+        let images: Vec<RasterImage> = STYLES
+            .iter()
+            .map(|style| export(&mut r, &titled(&[*style], sketch())))
+            .collect();
+        for (i, a) in images.iter().enumerate() {
+            for (j, b) in images.iter().enumerate().skip(i + 1) {
+                assert!(
+                    a.rgba != b.rgba,
+                    "{scale}x: styles {:?} and {:?} draw alike",
+                    STYLES[i],
+                    STYLES[j]
+                );
+            }
+        }
+        let mixed = titled(&STYLES, sketch());
+        let png = r
+            .export_png(
+                renderer::ExportSource::chart(&mixed, &[]),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{scale}x");
+        let rgba = export(&mut r, &mixed);
+        assert_eq!(
+            (rgba.width, rgba.height),
+            ((480.0 * scale) as u32, (240.0 * scale) as u32)
+        );
+        assert!(images.iter().all(|one| one.rgba != rgba.rgba));
     }
 }

@@ -20,15 +20,12 @@ The Cargo package is **`figgy-model`**; its Rust import is **`model`**.
 
 ```toml
 [dependencies]
-model = { package = "figgy-model", git = "https://github.com/shim9610/figgy" }
+model = { package = "figgy-model", version = "0.13" }
 ```
 
-This README describes 0.13.0-beta.4, which is not on crates.io: the latest
-release there is [figgy-model](https://crates.io/crates/figgy-model) 0.12.1,
-which lacks types listed below, such as the monotonic-x line types. Until
-0.13.0 is published, depend on the repository's default branch, `master`, as
-above, or, for a local checkout, replace `git` with
-`path = "../figgy/crates/model"`. Code written for 0.12, the release that
+This README describes 0.13.0. To build against the repository's default
+branch, `master`, replace `version` with `git = "https://github.com/shim9610/figgy"`,
+or, for a local checkout, with `path = "../figgy/crates/model"`. Code written for 0.12, the release that
 shipped with figgy-renderer 0.18, needs the changes listed in the 0.19 entry
 of the [changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md).
 
@@ -45,14 +42,12 @@ validates it. A renderer consumes this same model to prepare pixels and hit maps
 ```rust
 use model::{Color, RadialChart, RadialKind, RadialSlice};
 
-let mut chart = RadialChart {
-    kind: RadialKind::Donut { inner_radius: 0.55 },
-    slices: vec![
+let mut chart = RadialChart::new()
+    .with_kind(RadialKind::Donut { inner_radius: 0.55 })
+    .with_slices(vec![
         RadialSlice::new("Control", 30.0, Color::from_rgb8(40, 140, 200)),
         RadialSlice::new("Treatment", 50.0, Color::from_rgb8(220, 160, 60)),
-    ],
-    ..Default::default()
-};
+    ]);
 chart.slices[1].value = 70.0;
 assert!(chart.validate().is_ok());
 assert_eq!(chart.slices.iter().map(|slice| slice.value).sum::<f64>(), 100.0);

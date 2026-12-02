@@ -95,24 +95,12 @@ fn document() -> Config {
         (0.0, 1.0),
     );
     c.subplots = vec![
-        Subplot {
-            config: first,
-            series: vec!["s1".into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        },
-        Subplot {
-            config: second,
-            series: Vec::new(),
-            link_x: Some(CellRef::Parent),
-            link_y: Some(CellRef::Subplot(0)),
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        },
+        Subplot::new(first, &["s1"]).with_text_scale(Default::default()),
+        Subplot::new(second, &[])
+            .with_series(Vec::new())
+            .with_link_x(CellRef::Parent)
+            .with_link_y(CellRef::Subplot(0))
+            .with_text_scale(Default::default()),
     ];
     c.sync_subplot_links(None);
     c
@@ -503,15 +491,11 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
     }
     inset.plot_background = Some(Color::WHITE);
     let inset_area = inset.chart_area.0;
-    config.subplots.push(Subplot {
-        config: inset,
-        series: Vec::new(),
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        Subplot::new(inset, &[])
+            .with_series(Vec::new())
+            .with_text_scale(Default::default()),
+    );
     let plain = fresh_frame(&config);
     let mut r = renderer();
     let chart = Chart::new(config.clone());
@@ -1323,14 +1307,13 @@ fn picks_are_highlighted_in_the_panel_of_their_series() {
             .block_on()
             .unwrap();
         let mut picked = plain.clone();
-        picked.picked_data = Some(crate::config::DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
+        picked.picked_data = Some(crate::config::DataSelectionsConfig::new().with_refs(vec![
+            PickedDataRef::Point {
                 source_id: None,
                 series_id: series_id.into(),
                 point_index: 3,
-            }],
-            ..Default::default()
-        });
+            },
+        ]));
         let image = r
             .export_rgba(
                 crate::ExportSource::chart(&Chart::new(picked), &series()),
@@ -1372,10 +1355,11 @@ fn subplot_members_draw_shifted_in_their_own_area() {
         .unwrap();
     r.add_column("a3", &column(vec![0.5, 0.9, 0.6, 1.1, 0.7]))
         .unwrap();
-    let group = |ids: &[&str], step_y: f64| crate::data_config::LineOffsets {
-        series: ids.iter().map(|id| (*id).into()).collect(),
-        step_y,
-        step_x: 0.0,
+    let group = |ids: &[&str], step_y: f64| {
+        crate::data_config::LineOffsets::new()
+            .with_series(ids.iter().map(|id| (*id).into()).collect())
+            .with_step_y(step_y)
+            .with_step_x(0.0)
     };
     let host = |shifted: bool| {
         let mut list = series();
@@ -1504,11 +1488,12 @@ fn shaped(overlays: usize, members: usize) -> Config {
         })
         .collect();
     if members > 0 {
-        c.line_offsets = Some(crate::data_config::LineOffsets {
-            series: (0..members).map(|k| format!("m{k}")).collect(),
-            step_y: 0.002,
-            step_x: 0.0,
-        });
+        c.line_offsets = Some(
+            crate::data_config::LineOffsets::new()
+                .with_series((0..members).map(|k| format!("m{k}")).collect())
+                .with_step_y(0.002)
+                .with_step_x(0.0),
+        );
     }
     c
 }
@@ -1535,11 +1520,12 @@ fn rendered_panels_match_the_panel_layers_through_every_edit() {
 
     let mut members_in_subplot = document();
     members_in_subplot.subplots[0].series.push("t1".into());
-    members_in_subplot.subplots[0].config.line_offsets = Some(crate::data_config::LineOffsets {
-        series: vec!["s1".into(), "t1".into()],
-        step_y: 5.0,
-        step_x: 0.0,
-    });
+    members_in_subplot.subplots[0].config.line_offsets = Some(
+        crate::data_config::LineOffsets::new()
+            .with_series(vec!["s1".into(), "t1".into()])
+            .with_step_y(5.0)
+            .with_step_x(0.0),
+    );
     let mut squeezed = shaped(3, 5);
     squeezed.chart_area = ChartArea(Rect {
         x: 0,
@@ -2002,10 +1988,10 @@ fn a_tiny_inset_holding_an_inset_is_refused_by_name() {
     );
     child.chart_title.visible = false;
     let mut nested = Subplot::new(child, &[]);
-    nested.anchor = Some(crate::InsetAnchor {
-        parent: CellRef::Subplot(2),
-        frame: [[0.5, 0.9], [0.1, 0.5]],
-    });
+    nested.anchor = Some(crate::InsetAnchor::new(
+        CellRef::Subplot(2),
+        [[0.5, 0.9], [0.1, 0.5]],
+    ));
     config.subplots.push(nested);
     let refused = |result: Result<()>| {
         assert!(

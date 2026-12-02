@@ -40,6 +40,7 @@ const fn rgb8(r: u8, g: u8, b: u8) -> Color {
 /// continuous `left_y` break a thin lowest piece (#205, #357).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AxisPreset {
     /// Closed box frame with ticks pointing **inward** on all four sides —
     /// the classic lab-instrument / scientific-plotting default.
@@ -246,6 +247,7 @@ impl Config {
 /// host does not colour it. `Classic`, `Vivid` and `Monochrome` are figgy's
 /// own rotations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ColorCycle {
     /// Strong primary rotation starting at black — the classic
     /// lab-instrument increment list.
@@ -441,7 +443,7 @@ impl ColorCycle {
     pub const DEFAULT: Self = Self::Balanced;
 
     /// Every cycle, in declaration order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: &'static [Self] = &[
         Self::Classic,
         Self::Vivid,
         Self::Balanced,
@@ -456,7 +458,7 @@ impl ColorCycle {
 
     /// The categorical presets from public palettes (#357), each with eight
     /// or more distinct colours.
-    pub const PRESETS: [Self; 7] = [
+    pub const PRESETS: &'static [Self] = &[
         Self::Balanced,
         Self::ColorblindSafe,
         Self::Tableau10,
@@ -484,7 +486,7 @@ impl ColorCycle {
 
     /// The cycle named `name` ([`Self::name`]), or `None`.
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|cycle| cycle.name() == name)
+        Self::ALL.iter().copied().find(|cycle| cycle.name() == name)
     }
 
     /// The full palette in rotation order.
@@ -885,7 +887,7 @@ mod tests {
     fn presets_have_eight_distinct_colours_and_names() {
         // #357: every categorical preset has eight or more colours, no two
         // alike, and a name that reads back.
-        for cycle in ColorCycle::PRESETS {
+        for &cycle in ColorCycle::PRESETS {
             let colors = cycle.colors();
             assert!(colors.len() >= 8, "{cycle:?} has {}", colors.len());
             for (i, a) in colors.iter().enumerate() {
@@ -896,7 +898,7 @@ mod tests {
                 assert_eq!(a.a, 1.0);
             }
         }
-        for cycle in ColorCycle::ALL {
+        for &cycle in ColorCycle::ALL {
             assert_eq!(ColorCycle::from_name(cycle.name()), Some(cycle));
         }
         assert_eq!(ColorCycle::from_name("nope"), None);
@@ -920,7 +922,7 @@ mod tests {
 
     #[test]
     fn cycle_color_wraps_around() {
-        for cycle in ColorCycle::ALL {
+        for &cycle in ColorCycle::ALL {
             let n = cycle.len();
             assert!(n >= 4, "{cycle:?} palette too small");
             assert_eq!(cycle.color(0), cycle.color(n));

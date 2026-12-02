@@ -888,15 +888,16 @@ impl CartesianHost {
 
     fn apply_picks(&mut self, r: &mut Renderer) {
         let mut config = self.config(r);
-        config.picked_data = (!self.picks.is_empty()).then(|| DataSelectionsConfig {
-            visible: true,
-            refs: self.picks.iter().map(PickedData::to_ref).collect(),
-            // The default (3 px ring, gold) nearly vanishes on a 2 px line;
-            // a test bench wants the hit obvious.
-            highlight_color: Color::from_rgb8(230, 20, 120),
-            outline_width_px: 3.0,
-            point_radius_extra_px: 8.0,
-            contour_width_extra_px: 4.0,
+        config.picked_data = (!self.picks.is_empty()).then(|| {
+            DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(self.picks.iter().map(PickedData::to_ref).collect())
+                // The default (3 px ring, gold) nearly vanishes on a 2 px line;
+                // a test bench wants the hit obvious.
+                .with_highlight_color(Color::from_rgb8(230, 20, 120))
+                .with_outline_width_px(3.0)
+                .with_point_radius_extra_px(8.0)
+                .with_contour_width_extra_px(4.0)
         });
         self.commit(r, config);
     }
@@ -1418,11 +1419,10 @@ impl CartesianHost {
                         add(AnnotationKind::ReferenceLine {
                             axis: AnnotationAxis::X,
                             value: cx,
-                            style: AnnotationLineStyle {
-                                color: accent,
-                                width: 1.5,
-                                style: renderer::line::LineStylePreset::Solid,
-                            },
+                            style: AnnotationLineStyle::new()
+                                .with_color(accent)
+                                .with_width(1.5)
+                                .with_style(renderer::line::LineStylePreset::Solid),
                             label: Some(RichText::plain("x ref", accent, 13.0, "")),
                         });
                     }
@@ -1430,11 +1430,10 @@ impl CartesianHost {
                         add(AnnotationKind::ReferenceLine {
                             axis: AnnotationAxis::Y,
                             value: cy,
-                            style: AnnotationLineStyle {
-                                color: accent,
-                                width: 1.5,
-                                style: renderer::line::LineStylePreset::Dash,
-                            },
+                            style: AnnotationLineStyle::new()
+                                .with_color(accent)
+                                .with_width(1.5)
+                                .with_style(renderer::line::LineStylePreset::Dash),
                             label: None,
                         });
                     }
@@ -1776,6 +1775,8 @@ fn to_space(axis: &AxisOptions, v: f64) -> f64 {
         AxisScale::Linear => v,
         // The model's scale map (#209); a value off the paper stays put.
         AxisScale::Probability(_) => axis.scale.forward(v).unwrap_or(v),
+        // #551: a scale this playground does not know stays linear.
+        _ => v,
     }
 }
 
@@ -1784,6 +1785,8 @@ fn from_space(axis: &AxisOptions, v: f64) -> f64 {
         AxisScale::Logarithmic => 10f64.powf(v),
         AxisScale::Linear => v,
         AxisScale::Probability(_) => axis.scale.inverse(v).unwrap_or(v),
+        // #551: a scale this playground does not know stays linear.
+        _ => v,
     }
 }
 
@@ -1988,7 +1991,7 @@ fn scatter_controls(
     // rejects it otherwise); the size map carries its own domain.
     let current = s.point_color_map.as_ref().map(|m| m.column.as_str());
     if let Some(pick) = column_choice(ui, "colour map column", current, columns) {
-        s.point_color_map = pick.map(|column| PointColorMap { column });
+        s.point_color_map = pick.map(PointColorMap::new);
     }
     let current = s.point_size_map.as_ref().map(|m| m.column.as_str());
     if let Some(pick) = column_choice(ui, "size map column", current, columns) {
@@ -1997,14 +2000,7 @@ fn scatter_controls(
                 map.column = column;
                 map
             }
-            None => PointSizeMap {
-                column,
-                domain_min: 0.0,
-                domain_max: 1.0,
-                min_px: 2.0,
-                max_px: 16.0,
-                scale: SizeScale::Area,
-            },
+            None => PointSizeMap::new(column, 0.0, 1.0, 2.0, 16.0).with_scale(SizeScale::Area),
         });
     }
     if let Some(map) = s.point_size_map.as_mut() {
@@ -2058,6 +2054,7 @@ fn vector_point_columns(t: &DataRenderType) -> Option<(&String, &String, Option<
     let DataRenderType::Vector(VectorSeries {
         components: VectorComponents::Points { u, v, .. },
         style,
+        ..
     }) = t
     else {
         return None;
@@ -2167,12 +2164,13 @@ fn stem_controls(ui: &mut egui::Ui, stem: &mut Option<renderer::data_config::Ste
     use renderer::data_config::{CategoryBarDirection, Stem};
     let mut on = stem.is_some();
     if ui.checkbox(&mut on, "stems").changed() {
-        *stem = on.then(|| Stem {
-            baseline: 0.0,
-            direction: CategoryBarDirection::Vertical,
-            color: renderer::Color::from_rgb8(90, 90, 90),
-            width: 1.5,
-            line_style: renderer::line::LineStylePreset::Solid,
+        *stem = on.then(|| {
+            Stem::new()
+                .with_baseline(0.0)
+                .with_direction(CategoryBarDirection::Vertical)
+                .with_color(renderer::Color::from_rgb8(90, 90, 90))
+                .with_width(1.5)
+                .with_line_style(renderer::line::LineStylePreset::Solid)
         });
     }
     let Some(stem) = stem else {
@@ -2269,7 +2267,7 @@ fn series_controls(
                 line_controls(ui, line);
             }
         }
-        DataRenderType::Histogram(HistogramSeries { bar }) => {
+        DataRenderType::Histogram(HistogramSeries { bar, .. }) => {
             color(ui, "fill", &mut bar.fill_color);
             color(ui, "border", &mut bar.border_color);
             slider(ui, "border width", &mut bar.border_width, 0.0..=4.0);
@@ -2426,7 +2424,9 @@ fn series_controls(
                 ui.add(egui::DragValue::new(&mut range[1]).speed(0.5));
             });
         }
-        DataRenderType::Vector(VectorSeries { components, style }) => {
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) => {
             vector_controls(ui, components, style, columns);
         }
         // The paths are the host's; the look is the line's and the heads'.
@@ -2485,6 +2485,8 @@ fn vector_controls(
     let mut mode = match style.scale {
         VectorScale::Pixels { .. } => "Pixels",
         VectorScale::Data { .. } => "Data",
+        // #551: a mode this playground does not know offers no control.
+        _ => return,
     };
     if choice(ui, "scale", &mut mode, &["Pixels", "Data"]) {
         style.scale = match mode {
@@ -2505,6 +2507,8 @@ fn vector_controls(
                 *factor = value as f64;
             }
         }
+        // #551: a mode this playground does not know offers no control.
+        _ => {}
     }
     match components {
         VectorComponents::Points { .. } => {
@@ -2523,6 +2527,8 @@ fn vector_controls(
                 egui::Checkbox::new(&mut mapped, "colour map grid (set by the scene)"),
             );
         }
+        // #551: components this playground does not know offer no control.
+        _ => {}
     }
 }
 
@@ -2807,15 +2813,7 @@ fn new_subplot(parent: &Config, n: usize) -> Subplot {
     c.legend.visible = false;
     c.chart_title.text.segments = rich_segments_from_text(&format!("Subplot {n}"));
     c.set_active_layer(LayerRef::Base);
-    Subplot {
-        config: c,
-        series: Vec::new(),
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    }
+    Subplot::new(c, &[])
 }
 
 /// The series joined to `id` by a `LineFill::ToSeries` band, in either
@@ -3245,6 +3243,7 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
             fill: Some(_),
             contour: Some(contour),
             surface: _,
+            ..
         }) = &mut scene.series[0].render_type
         {
             contour.levels.retain(|l| *l != 0.0);
@@ -3383,16 +3382,9 @@ pub fn selftest(r: &mut Renderer) -> Result<(), String> {
             std::fs::write(dir.join(format!("{name}.png")), png).map_err(|e| e.to_string())?;
         }
         let mut scatter = scene.series.clone();
-        scatter[0].render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(scenes::scatter_style(
-                renderer::Color::BLACK,
-                ScatterShape::Circle,
-                3.0,
-            )),
-            line: None,
-            errors: None,
-            stem: None,
-        });
+        scatter[0].render_type = DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            scenes::scatter_style(renderer::Color::BLACK, ScatterShape::Circle, 3.0),
+        ));
         if r.chart_mut(id)
             .and_then(|mut chart| chart.set_series(scatter))
             .is_ok()

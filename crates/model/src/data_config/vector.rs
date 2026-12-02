@@ -7,6 +7,7 @@ use super::*;
 /// like `point_size`; an export at a larger scale scales them with it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct StreamlineArrows {
     /// The arc length between two arrowheads along the drawn path. The
     /// first sits half a spacing from the start of the series.
@@ -15,6 +16,33 @@ pub struct StreamlineArrows {
     pub head_length_px: f32,
     /// Full head width across the path.
     pub head_width_px: f32,
+}
+
+impl StreamlineArrows {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `StreamlineArrows::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::streamline_arrows()
+    }
+
+    /// Sets [`Self::spacing_px`], for chained construction.
+    pub fn with_spacing_px(mut self, spacing_px: f32) -> Self {
+        self.spacing_px = spacing_px;
+        self
+    }
+
+    /// Sets [`Self::head_length_px`], for chained construction.
+    pub fn with_head_length_px(mut self, head_length_px: f32) -> Self {
+        self.head_length_px = head_length_px;
+        self
+    }
+
+    /// Sets [`Self::head_width_px`], for chained construction.
+    pub fn with_head_width_px(mut self, head_width_px: f32) -> Self {
+        self.head_width_px = head_width_px;
+        self
+    }
 }
 
 impl StreamlineArrows {
@@ -46,6 +74,7 @@ impl StreamlineArrows {
 /// The fields of a [`DataRenderType::Streamlines`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct StreamlineSeries {
     /// The line the streamlines are drawn with. `interpolation` must
     /// be `Linear` and `fill` `None`.
@@ -63,6 +92,35 @@ pub struct StreamlineSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub color_map: Option<PointColorMap>,
+}
+
+impl StreamlineSeries {
+    /// Streamlines drawn with `line`, without arrowheads or a colour map.
+    pub fn new(line: DataLineStyleConfig) -> Self {
+        Self {
+            line,
+            arrows: None,
+            color_map: None,
+        }
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::arrows`], for chained construction.
+    pub fn with_arrows(mut self, arrows: Option<StreamlineArrows>) -> Self {
+        self.arrows = arrows;
+        self
+    }
+
+    /// Sets [`Self::color_map`], for chained construction.
+    pub fn with_color_map(mut self, color_map: Option<PointColorMap>) -> Self {
+        self.color_map = color_map;
+        self
+    }
 }
 
 impl DataRenderType {
@@ -120,6 +178,7 @@ pub(crate) fn validate_streamline_series_rule(
 /// arrows over a field are one more series naming the same columns.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VectorComponents {
     /// `u` and `v` are index-aligned with the anchor columns. The draw count
     /// is the shortest of the four columns, or of five with a
@@ -152,6 +211,47 @@ pub enum VectorComponents {
 }
 
 impl VectorComponents {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Points {
+            u: String::new(),
+            v: String::new(),
+            w: None,
+        },
+        Self::Grid {
+            u: crate::data_config::MatrixRef {
+                columns: Vec::new(),
+                orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
+                grid_layout: crate::data_config::GridLayout::Edges,
+            },
+            v: crate::data_config::MatrixRef {
+                columns: Vec::new(),
+                orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
+                grid_layout: crate::data_config::GridLayout::Edges,
+            },
+        },
+    ];
+}
+
+/// [`VectorComponents::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn vector_components_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &VectorComponents| match value {
+        VectorComponents::Points { .. } => 0,
+        VectorComponents::Grid { .. } => 1,
+    };
+    let positions: Vec<usize> = VectorComponents::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+impl VectorComponents {
     /// The grid declarations of the grid form.
     pub fn grid(&self) -> Option<(&MatrixRef, &MatrixRef)> {
         match self {
@@ -164,6 +264,7 @@ impl VectorComponents {
 /// How an arrow's length is scaled.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VectorScale {
     /// The tip is `origin + factor * vector` in data units. Meaningful when
     /// both axes share a unit; the arrows zoom with the data.
@@ -178,6 +279,32 @@ pub enum VectorScale {
         /// Logical pixels of arrow length per unit of vector magnitude.
         px_per_unit: f64,
     },
+}
+
+impl VectorScale {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Data { factor: 1.0 },
+        Self::Pixels { px_per_unit: 1.0 },
+    ];
+}
+
+/// [`VectorScale::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn vector_scale_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &VectorScale| match value {
+        VectorScale::Data { .. } => 0,
+        VectorScale::Pixels { .. } => 1,
+    };
+    let positions: Vec<usize> = VectorScale::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// Which point of the arrow sits on the anchor.
@@ -197,6 +324,7 @@ pub enum VectorPivot {
 /// [`VectorComponents::Grid`].
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VectorColorMap {
     /// A value column index-aligned with the anchors.
     Column(ColumnId),
@@ -454,7 +582,30 @@ impl VectorStyle {
 /// The fields of a [`DataRenderType::Vector`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct VectorSeries {
     pub components: VectorComponents,
     pub style: VectorStyle,
+}
+
+impl VectorSeries {
+    /// Vectors of `components` in the default [`VectorStyle`].
+    pub fn new(components: VectorComponents) -> Self {
+        Self {
+            components,
+            style: crate::defaults::vector_style(),
+        }
+    }
+
+    /// Sets [`Self::components`], for chained construction.
+    pub fn with_components(mut self, components: VectorComponents) -> Self {
+        self.components = components;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: VectorStyle) -> Self {
+        self.style = style;
+        self
+    }
 }

@@ -28,15 +28,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .find(|s| s.text == '2')
         .unwrap()
         .subscript = true;
-    let mut pie = RadialChart {
-        chart_title: Some(title),
-        font_size: 12.,
-        slices: vec![
+    let mut pie = RadialChart::new()
+        .with_chart_title(Some(title))
+        .with_font_size(12.)
+        .with_slices(vec![
             RadialSlice::new("A", 30., color),
             RadialSlice::new("B", 70., Color::from_rgb8(180, 100, 90)),
-        ],
-        ..Default::default()
-    };
+        ]);
     pie.format_labels();
     let mut renderer = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
     let pie_chart = renderer.register_radial_chart(pie)?;

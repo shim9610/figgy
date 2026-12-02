@@ -7,9 +7,34 @@
 //! is built from are its sources, and `From` conversions let `?` propagate
 //! them: [`AllocError`] from the column pool, `GpuPickError` from the
 //! picker, `GpuExtentError` from the fit reductions and `RadialError` from
-//! the radial renderer.
+//! the radial chart's refusals (`FiggyError::Radial`).
 
 use crate::data_render::AllocError;
+
+/// The role of the face a text draws with, which
+/// [`FiggyError::NoFont`] names (#525).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum FontRole {
+    /// The standard text face: Liberation Sans when bundled (`font-sans`).
+    Sans,
+    /// The math face of formulas: New Computer Modern Math when bundled
+    /// (`font-math`), or a registered face with an OpenType MATH table.
+    Math,
+    /// The text of a sketch chart, whose handwritten face is Dewdrop Pen
+    /// when bundled (`font-handwritten`) and the standard chain otherwise.
+    Handwritten,
+}
+
+impl std::fmt::Display for FontRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Sans => "sans",
+            Self::Math => "math",
+            Self::Handwritten => "handwritten",
+        })
+    }
+}
 
 /// Public error type returned across the figgy API.
 #[derive(Debug)]
@@ -212,6 +237,19 @@ pub enum FiggyError {
         reason: &'static str,
     },
 
+    /// No face can draw text of `role` (#525): the bundled face of that
+    /// role is compiled out (the `font-sans`, `font-math` or
+    /// `font-handwritten` Cargo feature is off), no font was registered with
+    /// [`register_font_bytes`](crate::text_render::register_font_bytes), and
+    /// on native no system font resolves. A math formula needs a face with
+    /// an OpenType MATH table. The call that would draw the text returns it
+    /// instead of drawing `.notdef` boxes; measurement lays the text out
+    /// empty. A sketch chart without the handwritten face draws with the
+    /// standard chain, which is not this error.
+    NoFont {
+        role: FontRole,
+    },
+
     /// The wgpu device was lost. Every later GPU call on this renderer
     /// returns this error; the host recreates the device and the renderer.
     DeviceLost {
@@ -359,6 +397,10 @@ impl std::fmt::Display for FiggyError {
                 write!(f, "stale prepared frame: {reason}")
             }
             Self::InvalidFont { reason } => write!(f, "invalid font: {reason}"),
+            Self::NoFont { role } => write!(
+                f,
+                "no font can draw {role} text: enable the bundled font feature or register a font"
+            ),
             Self::Internal { invariant } => {
                 write!(f, "internal invariant failed (figgy bug): {invariant}")
             }

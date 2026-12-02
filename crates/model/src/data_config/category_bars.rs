@@ -7,6 +7,7 @@ use super::*;
 /// How the bars of one bar group share a category slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBarMode {
     /// Side by side, one bar per series in series order.
     Grouped,
@@ -18,6 +19,30 @@ pub enum CategoryBarMode {
     /// whose value column's minimum is below 0 when it draws or picks the
     /// group (`InvalidSeriesConfig`, naming the series and the mode).
     PercentStacked,
+}
+
+impl CategoryBarMode {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Grouped, Self::Stacked, Self::PercentStacked];
+}
+
+/// [`CategoryBarMode::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn category_bar_mode_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &CategoryBarMode| match value {
+        CategoryBarMode::Grouped => 0,
+        CategoryBarMode::Stacked => 1,
+        CategoryBarMode::PercentStacked => 2,
+    };
+    let positions: Vec<usize> = CategoryBarMode::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The direction bars grow in.
@@ -33,6 +58,7 @@ pub enum CategoryBarDirection {
 /// Where a bar's value label goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBarLabels {
     None,
     Inside,
@@ -46,9 +72,42 @@ pub enum CategoryBarLabels {
     InsideOrBeside,
 }
 
+impl CategoryBarLabels {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::None,
+        Self::Inside,
+        Self::Outside,
+        Self::Auto,
+        Self::InsideOrBeside,
+    ];
+}
+
+/// [`CategoryBarLabels::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn category_bar_labels_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &CategoryBarLabels| match value {
+        CategoryBarLabels::None => 0,
+        CategoryBarLabels::Inside => 1,
+        CategoryBarLabels::Outside => 2,
+        CategoryBarLabels::Auto => 3,
+        CategoryBarLabels::InsideOrBeside => 4,
+    };
+    let positions: Vec<usize> = CategoryBarLabels::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// What a bar's value label says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CategoryBarLabelFormat {
     Value,
     /// The bar's share of its category total.
@@ -337,12 +396,45 @@ impl CategoryBarTarget {
 /// replaces the series' style whole.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct CategoryBarOverride {
     pub target: CategoryBarTarget,
     pub color: Option<Color>,
     pub style: Option<CategoryBarStyle>,
     pub labels: Option<CategoryBarLabels>,
     pub label_format: Option<CategoryBarLabelFormat>,
+}
+
+impl CategoryBarOverride {
+    /// Sets [`Self::target`], for chained construction.
+    pub fn with_target(mut self, target: CategoryBarTarget) -> Self {
+        self.target = target;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: Option<CategoryBarStyle>) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: Option<CategoryBarLabels>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::label_format`], for chained construction.
+    pub fn with_label_format(mut self, label_format: Option<CategoryBarLabelFormat>) -> Self {
+        self.label_format = label_format;
+        self
+    }
 }
 
 impl CategoryBarOverride {
@@ -374,6 +466,7 @@ pub(crate) const MAX_CATEGORY_BAR_LABEL_CHARS: usize = 160;
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::category_bar_series_labels")
 )]
+#[non_exhaustive]
 pub struct CategoryBarSeriesLabels {
     pub placement: CategoryBarLabels,
     /// Fixed decimals of a written value, `0..=6`; trailing zeros are
@@ -406,6 +499,51 @@ pub struct CategoryBarSeriesLabels {
     pub contrast_ink: Option<[Color; 2]>,
 }
 
+impl CategoryBarSeriesLabels {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `CategoryBarSeriesLabels::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::category_bar_series_labels()
+    }
+
+    /// Sets [`Self::placement`], for chained construction.
+    pub fn with_placement(mut self, placement: CategoryBarLabels) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// Sets [`Self::decimals`], for chained construction.
+    pub fn with_decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self
+    }
+
+    /// Sets [`Self::value_suffix`], for chained construction.
+    pub fn with_value_suffix(mut self, value_suffix: String) -> Self {
+        self.value_suffix = value_suffix;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: Vec<String>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::offsets`], for chained construction.
+    pub fn with_offsets(mut self, offsets: Vec<[f32; 2]>) -> Self {
+        self.offsets = offsets;
+        self
+    }
+
+    /// Sets [`Self::contrast_ink`], for chained construction.
+    pub fn with_contrast_ink(mut self, contrast_ink: Option<[Color; 2]>) -> Self {
+        self.contrast_ink = contrast_ink;
+        self
+    }
+}
+
 /// How the [`DataRenderType::CategoryBars`] series of one layer share their
 /// categorical axis: `Config::bar_groups`. The property of the set of bar
 /// series, not of one series. `None` there reads as the default (grouped,
@@ -418,6 +556,7 @@ pub struct CategoryBarSeriesLabels {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::bar_groups")
 )]
+#[non_exhaustive]
 pub struct BarGroups {
     pub mode: CategoryBarMode,
     pub direction: CategoryBarDirection,
@@ -425,6 +564,39 @@ pub struct BarGroups {
     pub group_width: f32,
     /// Logical pixels between grouped bars, `0..=24`.
     pub bar_gap: f32,
+}
+
+impl BarGroups {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `BarGroups::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::bar_groups()
+    }
+
+    /// Sets [`Self::mode`], for chained construction.
+    pub fn with_mode(mut self, mode: CategoryBarMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets [`Self::direction`], for chained construction.
+    pub fn with_direction(mut self, direction: CategoryBarDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    /// Sets [`Self::group_width`], for chained construction.
+    pub fn with_group_width(mut self, group_width: f32) -> Self {
+        self.group_width = group_width;
+        self
+    }
+
+    /// Sets [`Self::bar_gap`], for chained construction.
+    pub fn with_bar_gap(mut self, bar_gap: f32) -> Self {
+        self.bar_gap = bar_gap;
+        self
+    }
 }
 
 impl BarGroups {
@@ -446,6 +618,7 @@ impl BarGroups {
 /// The fields of a [`DataRenderType::CategoryBars`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct CategoryBarSeries {
     /// The fill colour of the series' bars, opaque.
     pub color: Color,
@@ -477,6 +650,49 @@ pub struct CategoryBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub overrides: Option<Vec<CategoryBarOverride>>,
+}
+
+impl CategoryBarSeries {
+    /// Bars in `color` with the default style, labels and label format.
+    pub fn new(color: Color) -> Self {
+        Self {
+            color,
+            style: crate::defaults::category_bar_style(),
+            labels: crate::defaults::category_bar_series_labels(),
+            label_format: crate::defaults::category_bar_label_format(),
+            overrides: None,
+        }
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: CategoryBarStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: CategoryBarSeriesLabels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::label_format`], for chained construction.
+    pub fn with_label_format(mut self, label_format: CategoryBarLabelFormat) -> Self {
+        self.label_format = label_format;
+        self
+    }
+
+    /// Sets [`Self::overrides`], for chained construction.
+    pub fn with_overrides(mut self, overrides: Option<Vec<CategoryBarOverride>>) -> Self {
+        self.overrides = overrides;
+        self
+    }
 }
 
 impl DataRenderType {

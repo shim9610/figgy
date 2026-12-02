@@ -37,6 +37,9 @@ pub(crate) fn step_mode(interpolation: LineInterpolation) -> u32 {
         LineInterpolation::StepPre => 1,
         LineInterpolation::StepPost => 2,
         LineInterpolation::StepMid => 3,
+        // #551: a variant this renderer does not know; covered by
+        // `LineInterpolation::ALL`. Drawn linear.
+        _ => 0,
     }
 }
 
@@ -51,6 +54,9 @@ pub(crate) fn arc_pieces(polar: Option<&PolarOptions>) -> u32 {
     match polar.map(|polar| polar.interpolation) {
         Some(PolarInterpolation::Arc { pieces }) => pieces.max(1),
         Some(PolarInterpolation::Chord) | None => 0,
+        // #551: a variant this renderer does not know; covered by
+        // `PolarInterpolation::ALL`. Drawn as chords.
+        Some(_) => 0,
     }
 }
 
@@ -205,10 +211,7 @@ mod tests {
         for pair in out[..4].windows(2) {
             assert_eq!(pair[0].b, pair[1].a);
         }
-        let polar = PolarOptions {
-            interpolation: PolarInterpolation::Arc { pieces: 12 },
-            ..Default::default()
-        };
+        let polar = PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 12 });
         assert_eq!(arc_pieces(Some(&polar)), 12);
         assert_eq!(arc_pieces(Some(&PolarOptions::default())), 0);
         assert_eq!(arc_pieces(None), 0);
@@ -234,6 +237,7 @@ mod tests {
                 LineInterpolation::Linear => 1,
                 LineInterpolation::StepPre | LineInterpolation::StepPost => 2,
                 LineInterpolation::StepMid => 3,
+                _ => unreachable!("a variant this test does not cover (#551)"),
             };
             assert_eq!(count, expected, "{mode:?}");
             assert_eq!(pieces[0].a, a);

@@ -5,6 +5,7 @@ use super::{
 use crate::layer::{CellRef, InsetAnchor};
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum FitStrategy {
     /// Keep the chart title, tick marks and colourbar where they are; each
     /// side's axis `out_margin` takes the change.

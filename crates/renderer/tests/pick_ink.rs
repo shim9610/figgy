@@ -73,28 +73,20 @@ fn bare() -> Config {
 
 /// A 1 px line through `x` and `y`.
 fn thin_line(id: &str, x: &str, y: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(BLUE)
-                    .with_line_width(1.0)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(BLUE)
+                .with_line_width(1.0)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(LineInterpolation::Linear),
+        )),
+    )
 }
 
 /// Register `config` with `series`, shown at `scale` (letterboxed onto a
@@ -359,13 +351,13 @@ fn an_overlay_layer_hits_with_its_own_datum() {
             let mut x_axis = AxisOptions::overlay_x("own x", RED);
             x_axis.out_margin = 50.0;
             let mut chart = Chart::new(bare());
-            chart.config_mut().overlays.push(OverlayLayer {
-                y_axis: AxisOptions::overlay_y("own y", RED),
-                link_x: false,
-                x_axis,
-                series: vec!["over".into()],
-                ..OverlayLayer::default()
-            });
+            chart.config_mut().overlays.push(
+                OverlayLayer::new()
+                    .with_y_axis(AxisOptions::overlay_y("own y", RED))
+                    .with_link_x(false)
+                    .with_x_axis(x_axis)
+                    .with_series(vec!["over".into()]),
+            );
             chart.set_overlay_x_range(0, 100.0, 200.0);
             chart.set_overlay_y_range(0, 0.0, 50.0);
             let mut config = chart.config().clone();

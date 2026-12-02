@@ -32,6 +32,7 @@ use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LegendCorner {
     TopLeft,
     TopRight,
@@ -42,6 +43,7 @@ pub enum LegendCorner {
 /// Sample kinds for the convenience builders (mirrors what a series draws).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LegendEntryKind {
     /// Line sample only.
     Line,
@@ -528,11 +530,12 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(diagram.style.width),
         ),
-        // A monotonic channel reads as its line (#271).
+        // A monotonic channel reads as its line (#271), with the band of
+        // its fill to a baseline under it (#532).
         DataRenderType::MonotonicLine(series) => line_symbol(
             series.line.line_color,
             series.line.line_style,
-            None,
+            line_fill_band(&series.line),
             Some(series.line.line_width),
         ),
         // An arrow: a rule for the shaft and the right-pointing head glyph,
@@ -935,6 +938,7 @@ pub enum LegendMismatch {
 }
 
 /// One legend entry whose symbol does not match the series it names.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendSymbolMismatch {
     /// The entry's index, as [`legend_entry_count`] counts entries.
@@ -943,6 +947,20 @@ pub struct LegendSymbolMismatch {
     pub series_id: String,
     /// How it differs.
     pub reason: LegendMismatch,
+}
+
+impl LegendSymbolMismatch {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(entry: usize, series_id: String, reason: LegendMismatch) -> Self {
+        Self {
+            entry,
+            series_id,
+            reason,
+        }
+    }
 }
 
 /// The colours a symbol draws: each segment's ink and rule band.
@@ -1016,6 +1034,7 @@ pub fn legend_symbol_mismatches(
 
 /// A legend entry of a chart whose symbol does not match the series it
 /// names ([`crate::config::Config::legend_warnings`], #483).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendWarning {
     /// The layer whose legend it is: [`crate::LayerRef::Base`] for
@@ -1025,6 +1044,16 @@ pub struct LegendWarning {
     pub layer: crate::LayerRef,
     /// The entry and how its symbol differs.
     pub mismatch: LegendSymbolMismatch,
+}
+
+impl LegendWarning {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(layer: crate::LayerRef, mismatch: LegendSymbolMismatch) -> Self {
+        Self { layer, mismatch }
+    }
 }
 
 impl LegendWarning {
@@ -1119,6 +1148,7 @@ fn push_legend_warnings(
 /// Legend box rendered in one corner of the chart's data area.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Legend {
     pub visible: bool,
     /// The whole legend as one rich document. `'\n'` segments break lines;
@@ -1137,6 +1167,63 @@ pub struct Legend {
     /// Box background and border.
     pub bg_color: Color,
     pub border_color: Color,
+}
+
+impl Legend {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `Legend::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::legend()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::content`], for chained construction.
+    pub fn with_content(mut self, content: RichText) -> Self {
+        self.content = content;
+        self
+    }
+
+    /// Sets [`Self::corner`], for chained construction.
+    pub fn with_corner(mut self, corner: LegendCorner) -> Self {
+        self.corner = corner;
+        self
+    }
+
+    /// Sets [`Self::offset_x`], for chained construction.
+    pub fn with_offset_x(mut self, offset_x: f32) -> Self {
+        self.offset_x = offset_x;
+        self
+    }
+
+    /// Sets [`Self::offset_y`], for chained construction.
+    pub fn with_offset_y(mut self, offset_y: f32) -> Self {
+        self.offset_y = offset_y;
+        self
+    }
+
+    /// Sets [`Self::padding`], for chained construction.
+    pub fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// Sets [`Self::bg_color`], for chained construction.
+    pub fn with_bg_color(mut self, bg_color: Color) -> Self {
+        self.bg_color = bg_color;
+        self
+    }
+
+    /// Sets [`Self::border_color`], for chained construction.
+    pub fn with_border_color(mut self, border_color: Color) -> Self {
+        self.border_color = border_color;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -1226,6 +1313,22 @@ mod tests {
         assert_eq!(segs[0].text, '—');
         assert_eq!(segs[0].color, Some(red));
         assert_eq!(segs[0].font_size, None); // size stays live via the document
+    }
+
+    // A monotonic line filled to a baseline carries the band of its fill as
+    // an x-y line does (#532); unfilled, it carries none.
+    #[cfg(feature = "helpers")]
+    #[test]
+    fn a_filled_monotonic_line_carries_the_fill_band() {
+        let red = Color::new(1.0, 0.0, 0.0, 1.0);
+        let blue = Color::new(0.0, 0.0, 1.0, 0.5);
+        let plain = SeriesConfig::monotonic_line("m", "g", 0).color(red);
+        assert_eq!(series_symbol_segments(&plain, None)[0].rule_band, None);
+        let filled = plain.clone().fill_to(0.0).fill_color(blue);
+        let segs = series_symbol_segments(&filled, None);
+        assert!(segs[0].rule);
+        assert_eq!(segs[0].color, Some(red));
+        assert_eq!(segs[0].rule_band, Some(blue));
     }
 
     // A filled line carries its fill colour as a band under the rule, and a

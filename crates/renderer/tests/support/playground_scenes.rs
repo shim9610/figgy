@@ -583,15 +583,7 @@ pub fn scatter_style(color: Color, shape: ScatterShape, size: f32) -> DataScatte
 }
 
 pub fn series(id: &str, x: &str, y: &str, render_type: DataRenderType) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type,
-    }
+    SeriesConfig::new(id, x, y, render_type)
 }
 
 pub fn base_config(title: &str, x_title: &str, y_title: &str) -> Config {
@@ -804,56 +796,33 @@ fn lines(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "sin_area",
             "ln_x",
             "ln_sin",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(area),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(area)),
         ),
         series(
             "cos_dashed",
             "ln_x",
             "ln_cos",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(dashed),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(dashed)),
         ),
         series(
             "band_hi",
             "ln_x",
             "ln_hi",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(band),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(band)),
         ),
         series(
             "band_lo",
             "ln_x",
             "ln_lo",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(green, 1.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                green, 1.5,
+            ))),
         ),
         series(
             "step_mid",
             "ln_step_x",
             "ln_step_y",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(step),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(step)),
         ),
     ];
     let mut config = with_math_title(
@@ -929,46 +898,38 @@ fn scatter(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "cloud",
             "sc_cx",
             "sc_cy",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(
-                    Color::from_rgba(0.09, 0.75, 0.81, 0.55),
-                    ScatterShape::DiamondFilled,
-                    5.0,
-                )),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style(
+                Color::from_rgba(0.09, 0.75, 0.81, 0.55),
+                ScatterShape::DiamondFilled,
+                5.0,
+            ))),
         ),
         series(
             "fit",
             "sc_x",
             "sc_fit",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(fit),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(fit)),
         ),
         series(
             "measured",
             "sc_x",
             "sc_y",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(red, ScatterShape::CircleFilled, 7.0)),
-                line: None,
-                errors: Some(renderer::data_config::ErrorBars {
-                    x: Some(ErrorRef::Symmetric {
+            DataRenderType::Xy(
+                renderer::data_config::XySeries::scatter(scatter_style(
+                    red,
+                    ScatterShape::CircleFilled,
+                    7.0,
+                ))
+                .with_errors(Some(renderer::data_config::ErrorBars::new(
+                    Some(ErrorRef::Symmetric {
                         column: "sc_ex".into(),
                     }),
-                    y: Some(ErrorRef::Symmetric {
+                    Some(ErrorRef::Symmetric {
                         column: "sc_ey".into(),
                     }),
-                    style: err,
-                }),
-                stem: None,
-            }),
+                    err,
+                ))),
+            ),
         ),
     ];
     let _ = teal;
@@ -999,18 +960,21 @@ fn stem(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "h",
         "stem_n",
         "stem_h",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(scatter_style(blue, ScatterShape::CircleFilled, 7.0)),
-            line: None,
-            errors: None,
-            stem: Some(renderer::data_config::Stem {
-                baseline: 0.0,
-                direction: renderer::data_config::CategoryBarDirection::Vertical,
-                color: Color::from_rgb8(90, 90, 90),
-                width: 1.5,
-                line_style: LineStylePreset::Dash,
-            }),
-        }),
+        DataRenderType::Xy(
+            renderer::data_config::XySeries::scatter(scatter_style(
+                blue,
+                ScatterShape::CircleFilled,
+                7.0,
+            ))
+            .with_stem(Some(
+                renderer::data_config::Stem::new()
+                    .with_baseline(0.0)
+                    .with_direction(renderer::data_config::CategoryBarDirection::Vertical)
+                    .with_color(Color::from_rgb8(90, 90, 90))
+                    .with_width(1.5)
+                    .with_line_style(LineStylePreset::Dash),
+            )),
+        ),
     )];
     let mut chart = Chart::new(base_config("Impulse response", "n", "h[n]"));
     chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.08)?;
@@ -1230,15 +1194,11 @@ fn probability_paper(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     for axis in [&mut config.left_y, &mut config.right_y] {
         axis.scale = AxisScale::Probability(normal);
     }
-    let mut times = Subplot {
-        config: cell(w, "Time to failure", "Time [h]", "Unreliability"),
-        series: vec!["failures".into(), "weibull_fit".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    };
+    let mut times = Subplot::new(
+        cell(w, "Time to failure", "Time [h]", "Unreliability"),
+        &["failures", "weibull_fit"],
+    )
+    .with_text_scale(Default::default());
     for axis in [&mut times.config.left_y, &mut times.config.right_y] {
         axis.scale = AxisScale::Probability(weibull);
     }
@@ -1255,12 +1215,9 @@ fn probability_paper(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             id,
             x,
             "pp_p",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(color, shape, 7.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style(
+                color, shape, 7.0,
+            ))),
         )
     };
     let fit = |id: &str, x: &str, color: Color| {
@@ -1268,12 +1225,9 @@ fn probability_paper(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             id,
             x,
             "pp_fit_p",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(color, 1.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                color, 1.5,
+            ))),
         )
     };
     let series = vec![
@@ -1328,18 +1282,21 @@ fn lollipop(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "share",
         "lol_score",
         "lol_row",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(scatter_style(orange, ScatterShape::CircleFilled, 11.0)),
-            line: None,
-            errors: None,
-            stem: Some(renderer::data_config::Stem {
-                baseline: 0.0,
-                direction: renderer::data_config::CategoryBarDirection::Horizontal,
-                color: orange,
-                width: 3.0,
-                line_style: LineStylePreset::Solid,
-            }),
-        }),
+        DataRenderType::Xy(
+            renderer::data_config::XySeries::scatter(scatter_style(
+                orange,
+                ScatterShape::CircleFilled,
+                11.0,
+            ))
+            .with_stem(Some(
+                renderer::data_config::Stem::new()
+                    .with_baseline(0.0)
+                    .with_direction(renderer::data_config::CategoryBarDirection::Horizontal)
+                    .with_color(orange)
+                    .with_width(3.0)
+                    .with_line_style(LineStylePreset::Solid),
+            )),
+        ),
     )];
     let mut chart = Chart::new(config);
     chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.1)?;
@@ -1347,11 +1304,10 @@ fn lollipop(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.annotations.items = vec![Annotation::new(AnnotationKind::ReferenceLine {
         axis: AnnotationAxis::X,
         value: 0.0,
-        style: AnnotationLineStyle {
-            color: Color::from_rgb8(60, 60, 60),
-            width: 1.2,
-            style: LineStylePreset::Solid,
-        },
+        style: AnnotationLineStyle::new()
+            .with_color(Color::from_rgb8(60, 60, 60))
+            .with_width(1.2)
+            .with_style(LineStylePreset::Solid),
         label: None,
     })];
     // The category names are long beside the axis title: lay the chrome
@@ -1413,25 +1369,14 @@ fn value_maps(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         ScatterShape::CircleFilled,
         7.0,
     );
-    coloured.point_color_map = Some(PointColorMap {
-        column: "vm_depth1".into(),
-    });
+    coloured.point_color_map = Some(PointColorMap::new("vm_depth1"));
     let mut bubbles = scatter_style(
         Color::from_rgba(0.13, 0.41, 0.78, 0.6),
         ScatterShape::CircleFilled,
         6.0,
     );
-    bubbles.point_color_map = Some(PointColorMap {
-        column: "vm_depth2".into(),
-    });
-    let mut size_map = PointSizeMap {
-        column: "vm_amp".into(),
-        domain_min: 0.0,
-        domain_max: 1.0,
-        min_px: 2.0,
-        max_px: 16.0,
-        scale: SizeScale::Area,
-    };
+    bubbles.point_color_map = Some(PointColorMap::new("vm_depth2"));
+    let mut size_map = PointSizeMap::new("vm_amp", 0.0, 1.0, 2.0, 16.0).with_scale(SizeScale::Area);
     size_map.fit_domain(amp_min, amp_max);
     bubbles.point_size_map = Some(size_map);
     let series = vec![
@@ -1439,23 +1384,13 @@ fn value_maps(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "depth",
             "vm_x1",
             "vm_y1",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(coloured),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(coloured)),
         ),
         series(
             "bubbles",
             "vm_x2",
             "vm_y2",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(bubbles),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(bubbles)),
         ),
     ];
     let mut config = base_config("Scatter: colour and size value maps", "x", "y");
@@ -1500,7 +1435,7 @@ fn histogram(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "samples",
         "hist_edges",
         "hist_counts",
-        DataRenderType::Histogram(HistogramSeries { bar }),
+        DataRenderType::Histogram(HistogramSeries::new().with_bar(bar)),
     )];
     let mut chart = Chart::new(base_config("Histogram of 5000 samples", "value", "count"));
     chart.set_x_range(-3.0, 3.0);
@@ -1556,35 +1491,33 @@ fn field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "field",
         "fld_x",
         "fld_y",
-        DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels: vec![0.0, 0.2, 0.4, 0.6, 0.8],
-                line: line_style(ink, 1.2),
-                per_level_color: None,
-                labels: Some(ContourLabelConfig {
-                    visible: true,
-                    font_size: 11.0,
-                    color: ink,
-                    format: LabelFormat::Decimal,
-                    significant_digits: 1,
-                    spacing_px: 140.0,
-                    anchors: Vec::new(),
-                    bg_color: None,
-                    bg_padding_px: 2.0,
-                }),
-            }),
-            surface: None,
-        }),
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(MatrixRef::new(
+                ids,
+                MatrixOrientation::ColumnsAreX,
+            ))
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Interpolated)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(
+                ContourConfig::new(vec![0.0, 0.2, 0.4, 0.6, 0.8], line_style(ink, 1.2))
+                    .with_labels(Some(
+                        ContourLabelConfig::new()
+                            .with_visible(true)
+                            .with_font_size(11.0)
+                            .with_color(ink)
+                            .with_format(LabelFormat::Decimal)
+                            .with_significant_digits(1)
+                            .with_spacing_px(140.0)
+                            .with_anchors(Vec::new())
+                            .with_bg_color(None)
+                            .with_bg_padding_px(2.0),
+                    )),
+            )),
+        ),
     )];
     Ok(CartesianScene {
         monotonic: Vec::new(),
@@ -1624,23 +1557,16 @@ fn polar(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "pattern",
             "polar_deg",
             "polar_pattern",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(filled),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(filled)),
         ),
         series(
             "rose",
             "polar_rose_deg",
             "polar_rose",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(red, ScatterShape::CircleFilled, 6.0)),
-                line: Some(line_style(red, 1.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::new(
+                Some(scatter_style(red, ScatterShape::CircleFilled, 6.0)),
+                Some(line_style(red, 1.5)),
+            )),
         ),
     ];
     let mut config = base_config("Polar: pattern and rose", "Angle", "Radius");
@@ -1651,11 +1577,11 @@ fn polar(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.left_y.min = 0.0;
     config.left_y.max = 3.0;
     config.left_y.major_spacing = 0.5;
-    config.set_polar(Some(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 6 },
-        radial_label_angle_degrees: Some(90.0),
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_interpolation(PolarInterpolation::Arc { pieces: 6 })
+            .with_radial_label_angle_degrees(Some(90.0)),
+    ));
     rebuild_legends(&mut config, &series);
     Ok(CartesianScene {
         config,
@@ -1726,25 +1652,19 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         }
         r.add_columns(&batch)?;
     }
-    let grid = |ids: &[String]| MatrixRef {
-        columns: ids.to_vec(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Centers,
-    };
+    let grid = |ids: &[String]| MatrixRef::new(ids.to_vec(), MatrixOrientation::ColumnsAreX);
     let speed = series(
         "speed",
         "vf_x",
         "vf_y",
-        DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: grid(&s_ids),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 0.3,
-            }),
-            contour: None,
-            surface: None,
-        }),
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(grid(&s_ids)).with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Interpolated)
+                    .with_opacity(0.3),
+            )),
+        ),
     );
     // The gradient grid: data-scaled, so the tips follow the axes when the
     // view pans or zooms, and coloured by the speed grid.
@@ -1752,22 +1672,24 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "quiver",
         "vf_x",
         "vf_y",
-        DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Grid {
+        DataRenderType::Vector(
+            VectorSeries::new(VectorComponents::Grid {
                 u: grid(&u_ids),
                 v: grid(&v_ids),
-            },
-            style: VectorStyle::new()
-                .with_color(Color::from_rgb8(20, 20, 20))
-                .with_width_px(1.6)
-                .with_scale(VectorScale::Data { factor: 0.3 })
-                .with_pivot(VectorPivot::Tail)
-                .with_head_length_px(7.0)
-                .with_head_width_px(6.0)
-                .with_min_length_px(2.0)
-                .with_color_map(Some(VectorColorMap::Grid(grid(&s_ids))))
-                .with_auto_scale(false),
-        }),
+            })
+            .with_style(
+                VectorStyle::new()
+                    .with_color(Color::from_rgb8(20, 20, 20))
+                    .with_width_px(1.6)
+                    .with_scale(VectorScale::Data { factor: 0.3 })
+                    .with_pivot(VectorPivot::Tail)
+                    .with_head_length_px(7.0)
+                    .with_head_width_px(6.0)
+                    .with_min_length_px(2.0)
+                    .with_color_map(Some(VectorColorMap::Grid(grid(&s_ids))))
+                    .with_auto_scale(false),
+            ),
+        ),
     );
     // Probe arrows: pixel-scaled, so they keep their size under zoom.
     let mut probe_style = VectorStyle::new()
@@ -1785,14 +1707,14 @@ fn vector_field(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "probes",
         "vf_px",
         "vf_py",
-        DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Points {
+        DataRenderType::Vector(
+            VectorSeries::new(VectorComponents::Points {
                 u: "vf_pu".into(),
                 v: "vf_pv".into(),
                 w: None,
-            },
-            style: probe_style,
-        }),
+            })
+            .with_style(probe_style),
+        ),
     );
     let series = vec![speed, quiver, probes];
     let mut config = base_config("Vector field: vortex flow", "x", "y");
@@ -1872,17 +1794,16 @@ fn streamlines(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "field lines",
         "sl_x",
         "sl_y",
-        DataRenderType::Streamlines(StreamlineSeries {
-            line: line_style(Color::from_rgb8(40, 40, 40), 1.4),
-            arrows: Some(StreamlineArrows {
-                spacing_px: 70.0,
-                head_length_px: 9.0,
-                head_width_px: 8.0,
-            }),
-            color_map: Some(PointColorMap {
-                column: "sl_speed".into(),
-            }),
-        }),
+        DataRenderType::Streamlines(
+            StreamlineSeries::new(line_style(Color::from_rgb8(40, 40, 40), 1.4))
+                .with_arrows(Some(
+                    StreamlineArrows::new()
+                        .with_spacing_px(70.0)
+                        .with_head_length_px(9.0)
+                        .with_head_width_px(8.0),
+                ))
+                .with_color_map(Some(PointColorMap::new("sl_speed"))),
+        ),
     );
     let series = vec![field_lines];
     let mut config = base_config("Electric dipole: field lines", "x", "y");
@@ -1933,12 +1854,10 @@ fn log_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "sigma",
         "log_e",
         "log_sigma",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(line_style(Color::from_rgb8(60, 160, 90), 2.5)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+            Color::from_rgb8(60, 160, 90),
+            2.5,
+        ))),
     )];
     Ok(CartesianScene {
         monotonic: Vec::new(),
@@ -1994,23 +1913,20 @@ fn category_axis(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "budget",
             "cat_x",
             "cat_budget",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(blue, ScatterShape::CircleFilled, 9.0)),
-                line: Some(line_style(blue, 2.0)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::new(
+                Some(scatter_style(blue, ScatterShape::CircleFilled, 9.0)),
+                Some(line_style(blue, 2.0)),
+            )),
         ),
         series(
             "spent",
             "cat_x",
             "cat_spent",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(orange, ScatterShape::Diamond, 11.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style(
+                orange,
+                ScatterShape::Diamond,
+                11.0,
+            ))),
         ),
     ];
     // The crowded labels take two rows (#205): fit the bands to them, as a
@@ -2054,19 +1970,15 @@ fn long_labels(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 
     let blue = Color::from_rgb8(31, 119, 180);
     let mut points = scatter_style(blue, ScatterShape::CircleFilled, 7.0);
-    points.point_color_map = Some(PointColorMap {
-        column: "ll_albedo".into(),
-    });
+    points.point_color_map = Some(PointColorMap::new("ll_albedo"));
     let series = vec![series(
         "optical_depth",
         "ll_t",
         "ll_tau",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(points),
-            line: Some(line_style(blue, 1.5)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(points),
+            Some(line_style(blue, 1.5)),
+        )),
     )];
 
     let mut config = base_config("Aerosol optical depth over three days", "Time (UTC)", "");
@@ -2171,10 +2083,7 @@ fn twin_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.right_y.line_visible = false;
     config.right_y.tick = renderer::config::TickVisibility::None;
     let rust = Color::from_rgb8(176, 64, 32);
-    let mut overlay = OverlayLayer {
-        series: vec!["pressure".into()],
-        ..Default::default()
-    };
+    let mut overlay = OverlayLayer::new().with_series(vec!["pressure".into()]);
     overlay.y_axis.out_margin = 110.0;
     overlay.y_axis.title_option.visible = true;
     overlay.y_axis.title_option.text =
@@ -2192,23 +2101,19 @@ fn twin_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "temperature",
             "day_hour",
             "day_temp",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(Color::from_rgb8(34, 104, 198), 2.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                Color::from_rgb8(34, 104, 198),
+                2.5,
+            ))),
         ),
         series(
             "pressure",
             "day_hour",
             "day_press",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(rust, ScatterShape::Circle, 5.0)),
-                line: Some(line_style(rust, 1.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::new(
+                Some(scatter_style(rust, ScatterShape::Circle, 5.0)),
+                Some(line_style(rust, 1.5)),
+            )),
         ),
     ];
     Ok(CartesianScene {
@@ -2257,10 +2162,7 @@ fn axis_units(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     config.left_y.unit = Some(AxisUnit::new(5.0 / 32768.0, 0.0));
     let rust = Color::from_rgb8(176, 64, 32);
-    let mut overlay = OverlayLayer {
-        series: vec!["temperature".into()],
-        ..Default::default()
-    };
+    let mut overlay = OverlayLayer::new().with_series(vec!["temperature".into()]);
     overlay.y_axis.unit = Some(AxisUnit::new(1.0, -273.15));
     overlay.y_axis.out_margin = 110.0;
     overlay.y_axis.title_option.visible = true;
@@ -2279,23 +2181,20 @@ fn axis_units(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "voltage",
             "au_sample",
             "au_counts",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(Color::from_rgb8(34, 104, 198), 1.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                Color::from_rgb8(34, 104, 198),
+                1.5,
+            ))),
         ),
         series(
             "temperature",
             "au_sample",
             "au_kelvin",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(rust, ScatterShape::Circle, 3.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style(
+                rust,
+                ScatterShape::Circle,
+                3.0,
+            ))),
         ),
     ];
     Ok(CartesianScene {
@@ -2318,14 +2217,10 @@ fn subplots(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         });
         c
     };
-    let sub = |config: Config, ids: &[&str]| Subplot {
-        config,
-        series: ids.iter().map(|s| s.to_string()).collect(),
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
+    let sub = |config: Config, ids: &[&str]| {
+        Subplot::new(config, &[])
+            .with_series(ids.iter().map(|s| s.to_string()).collect())
+            .with_text_scale(Default::default())
     };
     let rust = Color::from_rgb8(176, 64, 32);
     let green = Color::from_rgb8(40, 140, 90);
@@ -2346,10 +2241,7 @@ fn subplots(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         cell(w, h, "Daytime + twin axis", "Hour", "hPa"),
         &["daytime"],
     );
-    let mut twin = OverlayLayer {
-        series: vec!["daytime_humidity".into()],
-        ..Default::default()
-    };
+    let mut twin = OverlayLayer::new().with_series(vec!["daytime_humidity".into()]);
     twin.y_axis.out_margin = 90.0;
     twin.y_axis.title_option.visible = true;
     twin.y_axis.title_option.text = RichText::plain("%", green, 18.0, "");
@@ -2376,56 +2268,40 @@ fn subplots(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "temperature",
             "day_hour",
             "day_temp",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(Color::from_rgb8(34, 104, 198), 2.5)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                Color::from_rgb8(34, 104, 198),
+                2.5,
+            ))),
         ),
         series(
             "pressure",
             "day_hour",
             "day_press",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(rust, 2.0)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(rust, 2.0))),
         ),
         series(
             "humidity_t",
             "day_temp",
             "day_hum",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(green, ScatterShape::TriangleFilled, 6.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style(
+                green,
+                ScatterShape::TriangleFilled,
+                6.0,
+            ))),
         ),
         series(
             "daytime",
             "day_hour",
             "day_press",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(rust, 2.0)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(rust, 2.0))),
         ),
         series(
             "daytime_humidity",
             "day_hour",
             "day_hum",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(green, 2.0)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                green, 2.0,
+            ))),
         ),
     ];
     Ok(CartesianScene {
@@ -2459,11 +2335,10 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         Annotation::new(AnnotationKind::ReferenceLine {
             axis: AnnotationAxis::Y,
             value: y0 + 0.63 * (y1 - y0),
-            style: AnnotationLineStyle {
-                color: red,
-                width: 1.5,
-                style: LineStylePreset::Dash,
-            },
+            style: AnnotationLineStyle::new()
+                .with_color(red)
+                .with_width(1.5)
+                .with_style(LineStylePreset::Dash),
             label: Some(RichText::plain("63 % (τ)", red, 14.0, "")),
         }),
         Annotation::new(AnnotationKind::Text {
@@ -2499,28 +2374,28 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 x: x0 + 0.45 * (x1 - x0),
                 y: y0 + 0.8 * (y1 - y0),
             },
-            style: ShapeStyle {
-                fill: Some(Color::from_rgba(0.2, 0.5, 0.9, 0.18)),
-                border: AnnotationLineStyle {
-                    color: Color::from_rgb8(40, 90, 180),
-                    width: 1.5,
-                    style: LineStylePreset::Solid,
-                },
-                below: true,
-            },
+            style: ShapeStyle::new()
+                .with_fill(Some(Color::from_rgba(0.2, 0.5, 0.9, 0.18)))
+                .with_border(
+                    AnnotationLineStyle::new()
+                        .with_color(Color::from_rgb8(40, 90, 180))
+                        .with_width(1.5)
+                        .with_style(LineStylePreset::Solid),
+                )
+                .with_below(true),
         }),
         Annotation::new(AnnotationKind::Ellipse {
             from: Anchor::Ratio { x: 0.7, y: 0.08 },
             to: Anchor::Ratio { x: 0.95, y: 0.3 },
-            style: ShapeStyle {
-                fill: Some(Color::from_rgba(0.9, 0.3, 0.2, 0.2)),
-                border: AnnotationLineStyle {
-                    color: red,
-                    width: 1.5,
-                    style: LineStylePreset::Dot,
-                },
-                below: false,
-            },
+            style: ShapeStyle::new()
+                .with_fill(Some(Color::from_rgba(0.9, 0.3, 0.2, 0.2)))
+                .with_border(
+                    AnnotationLineStyle::new()
+                        .with_color(red)
+                        .with_width(1.5)
+                        .with_style(LineStylePreset::Dot),
+                )
+                .with_below(false),
         }),
         Annotation::new(AnnotationKind::Polygon {
             vertices: vec![
@@ -2531,15 +2406,15 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 Anchor::Ratio { x: 0.8, y: 0.92 },
                 Anchor::Ratio { x: 0.7, y: 0.92 },
             ],
-            style: ShapeStyle {
-                fill: Some(Color::from_rgba(0.3, 0.7, 0.3, 0.25)),
-                border: AnnotationLineStyle {
-                    color: Color::from_rgb8(30, 120, 50),
-                    width: 1.5,
-                    style: LineStylePreset::Solid,
-                },
-                below: false,
-            },
+            style: ShapeStyle::new()
+                .with_fill(Some(Color::from_rgba(0.3, 0.7, 0.3, 0.25)))
+                .with_border(
+                    AnnotationLineStyle::new()
+                        .with_color(Color::from_rgb8(30, 120, 50))
+                        .with_width(1.5)
+                        .with_style(LineStylePreset::Solid),
+                )
+                .with_below(false),
         }),
     ];
     let mut config = chart.config().clone();
@@ -2549,12 +2424,10 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "charge",
         "ann_t",
         "ann_v",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(line_style(Color::from_rgb8(220, 90, 60), 2.0)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+            Color::from_rgb8(220, 90, 60),
+            2.0,
+        ))),
     )];
     Ok(CartesianScene {
         monotonic: Vec::new(),
@@ -2610,12 +2483,7 @@ fn offset_spectra(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             &id,
             "os_x",
             &column,
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
         ));
     }
     let mut config = base_config(
@@ -2623,11 +2491,12 @@ fn offset_spectra(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "Raman shift (cm$^{-1}$)",
         "Intensity (offset)",
     );
-    config.line_offsets = Some(renderer::data_config::LineOffsets {
-        series: members,
-        step_y: STEP_Y,
-        step_x: STEP_X,
-    });
+    config.line_offsets = Some(
+        renderer::data_config::LineOffsets::new()
+            .with_series(members)
+            .with_step_y(STEP_Y)
+            .with_step_x(STEP_X),
+    );
     let mut chart = Chart::new(config);
     chart.auto_fit_layer_union(&r, LayerRef::Base, &traces, 0.04)?;
     let mut config = chart.config().clone();
@@ -2768,24 +2637,12 @@ pub mod big_data {
         let scatter =
             super::scatter_style(Color::from_rgb8(214, 39, 40), ScatterShape::Circle, 2.0);
         let render_type = match mode {
-            Mode::Line => DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line),
-                errors: None,
-                stem: None,
-            }),
-            Mode::Scatter => DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
-            Mode::Both => DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter),
-                line: Some(line),
-                errors: None,
-                stem: None,
-            }),
+            Mode::Line => DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
+            Mode::Scatter => DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter)),
+            Mode::Both => DataRenderType::Xy(renderer::data_config::XySeries::new(
+                Some(scatter),
+                Some(line),
+            )),
         };
         vec![super::series("samples", X_ID, Y_ID, render_type)]
     }
@@ -3123,16 +2980,15 @@ pub mod radial {
     /// share of its parent's span; two parents keep a remainder. Outside
     /// labels on the projects, inside labels within.
     pub fn sunburst_chart() -> RadialChart {
-        let node =
-            |label: &str, value: f64, rgb: (u8, u8, u8), children: Vec<RadialSlice>| RadialSlice {
-                children,
-                ..RadialSlice::new(label, value, Color::from_rgb8(rgb.0, rgb.1, rgb.2))
-            };
-        let mut chart = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.18 },
-            labels: RadialLabels::Outside,
-            label_format: RadialLabelFormat::NamePercent,
-            slices: vec![
+        let node = |label: &str, value: f64, rgb: (u8, u8, u8), children: Vec<RadialSlice>| {
+            RadialSlice::new(label, value, Color::from_rgb8(rgb.0, rgb.1, rgb.2))
+                .with_children(children)
+        };
+        let mut chart = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.18 })
+            .with_labels(RadialLabels::Outside)
+            .with_label_format(RadialLabelFormat::NamePercent)
+            .with_slices(vec![
                 node(
                     "Engineering",
                     48.0,
@@ -3185,26 +3041,22 @@ pub mod radial {
                         node("People", 10.0, (217, 249, 157), vec![]),
                     ],
                 ),
-            ],
-            ..Default::default()
-        };
+            ]);
         chart.set_title_text("Budget by department, team and project");
         chart.format_labels();
         chart
     }
 
     pub fn radial_chart() -> RadialChart {
-        let mut chart = RadialChart {
-            kind: RadialKind::Donut { inner_radius: 0.5 },
-            slices: vec![
+        let mut chart = RadialChart::new()
+            .with_kind(RadialKind::Donut { inner_radius: 0.5 })
+            .with_slices(vec![
                 RadialSlice::new("Search", 40.0, Color::from_rgb8(51, 132, 245)),
                 RadialSlice::new("Direct", 25.0, Color::from_rgb8(165, 216, 72)),
                 RadialSlice::new("Email", 15.0, Color::from_rgb8(80, 96, 121)),
                 RadialSlice::new("Social", 12.0, Color::from_rgb8(255, 151, 62)),
                 RadialSlice::new("Video", 8.0, Color::from_rgb8(48, 192, 230)),
-            ],
-            ..Default::default()
-        };
+            ]);
         chart.set_title_text("Traffic sources");
         chart.style = RadialStyle::three_dimensional();
         chart.format_labels();
@@ -3341,20 +3193,16 @@ fn violin_box(
         id,
         "vl_pos",
         &format!("{id}.record"),
-        DataRenderType::BoxPlot(BoxSeries {
-            color,
-            style: BoxPlotStyle::new()
-                .with_caps(false)
-                .with_show_outliers(false),
-            labels: BoxPlotSeriesLabels::default(),
-            outliers: None,
-            overrides: None,
-            violin: Some(Violin {
-                body,
-                box_width: 0.18,
-            }),
-            points: None,
-        }),
+        DataRenderType::BoxPlot(
+            BoxSeries::new(color)
+                .with_style(
+                    BoxPlotStyle::new()
+                        .with_caps(false)
+                        .with_show_outliers(false),
+                )
+                .with_labels(BoxPlotSeriesLabels::default())
+                .with_violin(Some(Violin::new(body).with_box_width(0.18))),
+        ),
     );
     // The legend names a series by its id.
     item.series_id = label.into();
@@ -3363,16 +3211,13 @@ fn violin_box(
 
 fn violin_half(id: &str, scale: f64, fill: Option<Color>) -> renderer::data_config::ViolinHalf {
     use renderer::data_config::{ViolinHalf, ViolinStyle};
-    let mut half = ViolinHalf {
-        curve: format!("{id}.curve"),
-        density: format!("{id}.density"),
-        density_scale: 1.0,
-        style: ViolinStyle::new()
+    let mut half = ViolinHalf::new(format!("{id}.curve"), format!("{id}.density"), 1.0).with_style(
+        ViolinStyle::new()
             .with_fill(fill)
             .with_outline(true)
             .with_outline_width(1.0)
             .with_outline_color(Color::from_rgb8(40, 52, 64)),
-    };
+    );
     half.fit_density_scale(scale);
     half
 }
@@ -3409,10 +3254,7 @@ fn violins(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|d| Category::new(d.replace(' ', ""), *d))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        group_width: 0.85,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.85)));
     // One series carries both conditions as the halves of its violins,
     // with no box (no record): a box would summarise one condition only.
     let mut control_series = violin_box(
@@ -3472,10 +3314,7 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|g| Category::new(g.to_lowercase(), *g))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        group_width: 0.9,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.9)));
     let mut cloud = violin_box(
         "rc",
         "Rainfall",
@@ -3490,15 +3329,15 @@ fn raincloud(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         if let Some(violin) = violin {
             violin.box_width = 0.12;
         }
-        *points = Some(BoxPoints {
-            positions: "rc.cat".into(),
-            values: "rc.value".into(),
-            style: BoxPointsStyle::new()
-                .with_color(Color::from_rgb8(40, 80, 120))
-                .with_size(4.0)
-                .with_jitter(0.35)
-                .with_offset(-0.5),
-        });
+        *points = Some(
+            BoxPoints::new("rc.cat", "rc.value").with_style(
+                BoxPointsStyle::new()
+                    .with_color(Color::from_rgb8(40, 80, 120))
+                    .with_size(4.0)
+                    .with_jitter(0.35)
+                    .with_offset(-0.5),
+            ),
+        );
     }
     let series = vec![cloud];
     let config = with_legend(config, &series);
@@ -3563,9 +3402,7 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         ScatterShape::CircleFilled,
         4.5,
     );
-    markers.point_color_map = Some(PointColorMap {
-        column: "tn_hv".into(),
-    });
+    markers.point_color_map = Some(PointColorMap::new("tn_hv"));
     let mut tie = line_style(Color::from_rgb8(60, 60, 60), 1.6);
     tie.line_style = LineStylePreset::Dash;
     let series = vec![
@@ -3573,41 +3410,35 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "Cr-rich field",
             "tn_field_fe",
             "tn_field_ni",
-            DataRenderType::Ternary(TernarySeries {
-                c_column: "tn_field_cr".into(),
-                scatter: None,
-                line: Some(line_style(Color::from_rgb8(214, 96, 40), 1.2)),
-                region: Some(renderer::TernaryRegionStyle {
-                    color: Color::from_rgb8(244, 160, 90),
-                    opacity: 0.3,
-                }),
-            }),
+            DataRenderType::Ternary(
+                TernarySeries::new("tn_field_cr")
+                    .with_line(Some(line_style(Color::from_rgb8(214, 96, 40), 1.2)))
+                    .with_region(Some(
+                        renderer::TernaryRegionStyle::new()
+                            .with_color(Color::from_rgb8(244, 160, 90))
+                            .with_opacity(0.3),
+                    )),
+            ),
         ),
         series(
             "alloys",
             "tn_fe",
             "tn_ni",
-            DataRenderType::Ternary(TernarySeries {
-                c_column: "tn_cr".into(),
-                scatter: Some(markers),
-                line: None,
-                region: None,
-            }),
+            DataRenderType::Ternary(TernarySeries::new("tn_cr").with_scatter(Some(markers))),
         ),
         series(
             "tie-line",
             "tn_tie_fe",
             "tn_tie_ni",
-            DataRenderType::Ternary(TernarySeries {
-                c_column: "tn_tie_cr".into(),
-                scatter: Some(scatter_style(
-                    Color::from_rgb8(60, 60, 60),
-                    ScatterShape::Diamond,
-                    5.0,
-                )),
-                line: Some(tie),
-                region: None,
-            }),
+            DataRenderType::Ternary(
+                TernarySeries::new("tn_tie_cr")
+                    .with_scatter(Some(scatter_style(
+                        Color::from_rgb8(60, 60, 60),
+                        ScatterShape::Diamond,
+                        5.0,
+                    )))
+                    .with_line(Some(tie)),
+            ),
         ),
     ];
     let mut config = base_config("Alloy compositions", "Fe %", "Ni %");
@@ -3621,7 +3452,7 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         right.title_option.text.font.clone(),
     );
     config.right_y = right;
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     for axis in [
         &mut config.bottom_x,
         &mut config.left_y,
@@ -3646,7 +3477,7 @@ fn ternary(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 
 fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::data_config::{
-        ContourConfig, FieldFillConfig, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+        ContourConfig, FieldFillConfig, FillMode, MatrixOrientation, MatrixRef, Shading,
     };
     use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     let (nx, ny) = (48, 40);
@@ -3665,12 +3496,7 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         upload(r, &id, ys.iter().map(|y| height(*x, *y)).collect())?;
         columns.push(id);
     }
-    let mut contour = ContourConfig {
-        levels: vec![],
-        line: line_style(Color::from_rgb8(40, 40, 40), 1.0),
-        per_level_color: None,
-        labels: None,
-    };
+    let mut contour = ContourConfig::new(vec![], line_style(Color::from_rgb8(40, 40, 40), 1.0));
     // A trajectory over the surface (#132): a scatter-line series with a
     // height column, drawn through the 3D point entries.
     let steps = 120;
@@ -3690,8 +3516,8 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "trajectory",
         "sf_tx",
         "sf_ty",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(
                 renderer::data_config::DataScatterStyleConfig::new()
                     .with_point_color(Color::from_rgb8(220, 60, 40))
                     .with_point_shape(renderer::ScatterShape::CircleFilled)
@@ -3702,10 +3528,8 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                     .with_point_color_map(None)
                     .with_point_size_map(None),
             ),
-            line: Some(line_style(Color::from_rgb8(220, 60, 40), 1.5)),
-            errors: None,
-            stem: None,
-        }),
+            Some(line_style(Color::from_rgb8(220, 60, 40), 1.5)),
+        )),
     );
     trajectory.z_column = Some("sf_tz".into());
     let series = vec![
@@ -3713,18 +3537,18 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "surface",
             "sf_x",
             "sf_y",
-            DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix: MatrixRef {
-                    columns: columns.iter().map(|c| c.as_str().into()).collect(),
-                    orientation: MatrixOrientation::ColumnsAreX,
-                    grid_layout: GridLayout::Centers,
-                },
-                fill: Some(FieldFillConfig {
-                    mode: FillMode::Continuous,
-                    shading: Shading::Interpolated,
-                    opacity: 1.0,
-                }),
-                contour: Some({
+            DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(MatrixRef::new(
+                    columns.iter().map(|c| c.as_str().into()).collect(),
+                    MatrixOrientation::ColumnsAreX,
+                ))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Interpolated)
+                        .with_opacity(1.0),
+                ))
+                .with_contour(Some({
                     let mut bar = default::default_colorbar_options();
                     bar.axis.min = -0.8;
                     bar.axis.max = 1.3;
@@ -3732,16 +3556,17 @@ fn surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                         .set_nice_levels(&bar.axis, 8)
                         .expect("the surface scene's colourbar range gives nice levels");
                     contour
-                }),
-                surface: Some(SurfaceStyle {
-                    wireframe: Some(SurfaceWireframe {
-                        color: Color::new(0.1, 0.1, 0.1, 0.35),
-                        width: 0.8,
-                    }),
-                    material: renderer::Material::Matte,
-                    ..SurfaceStyle::default()
-                }),
-            }),
+                }))
+                .with_surface(Some(
+                    SurfaceStyle::new()
+                        .with_wireframe(Some(
+                            SurfaceWireframe::new()
+                                .with_color(Color::new(0.1, 0.1, 0.1, 0.35))
+                                .with_width(0.8),
+                        ))
+                        .with_material(renderer::Material::Matte),
+                )),
+            ),
         ),
         trajectory,
     ];
@@ -3843,12 +3668,7 @@ fn cylinder_colorbar() -> renderer::ColorBarOptions {
 /// `surface` the look on a 3D chart.
 fn cylinder_series(surface: Option<renderer::SurfaceStyle>) -> SeriesConfig {
     use renderer::{MeshValueLocation, MeshValues, TriMeshSeries};
-    let mut contour = ContourConfig {
-        levels: vec![],
-        line: line_style(Color::from_rgb8(30, 30, 30), 1.0),
-        per_level_color: None,
-        labels: None,
-    };
+    let mut contour = ContourConfig::new(vec![], line_style(Color::from_rgb8(30, 30, 30), 1.0));
     contour
         .set_nice_levels(&cylinder_colorbar().axis, 12)
         .expect("the mesh scenes' pressure range gives nice levels");
@@ -3856,20 +3676,20 @@ fn cylinder_series(surface: Option<renderer::SurfaceStyle>) -> SeriesConfig {
         "pressure",
         "tm_x",
         "tm_y",
-        DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "tm_tri".into(),
-            values: MeshValues {
-                column: "tm_cp".into(),
-                at: MeshValueLocation::Vertices,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour: Some(contour),
-            surface,
-        }),
+        DataRenderType::TriMesh(
+            TriMeshSeries::new(
+                "tm_tri",
+                MeshValues::new("tm_cp", MeshValueLocation::Vertices),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Interpolated)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(contour))
+            .with_surface(surface),
+        ),
     )
 }
 
@@ -3907,14 +3727,15 @@ fn tri_mesh(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
 fn tri_surface(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     use renderer::{SurfaceStyle, View3d, view3d::SurfaceWireframe};
     cylinder_mesh(r)?;
-    let mut pressure = cylinder_series(Some(SurfaceStyle {
-        wireframe: Some(SurfaceWireframe {
-            color: Color::new(0.1, 0.1, 0.1, 0.3),
-            width: 0.6,
-        }),
-        material: renderer::Material::Matte,
-        ..SurfaceStyle::default()
-    }));
+    let mut pressure = cylinder_series(Some(
+        SurfaceStyle::new()
+            .with_wireframe(Some(
+                SurfaceWireframe::new()
+                    .with_color(Color::new(0.1, 0.1, 0.1, 0.3))
+                    .with_width(0.6),
+            ))
+            .with_material(renderer::Material::Matte),
+    ));
     pressure.z_column = Some("tm_cp".into());
     let series = vec![pressure];
     // Short axis titles and five x labels: a box edge is foreshortened, so a
@@ -4006,14 +3827,14 @@ fn quiver_3d(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "flow",
         "q3_x",
         "q3_y",
-        DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Points {
+        DataRenderType::Vector(
+            VectorSeries::new(VectorComponents::Points {
                 u: "q3_u".into(),
                 v: "q3_v".into(),
                 w: Some("q3_w".into()),
-            },
-            style,
-        }),
+            })
+            .with_style(style),
+        ),
     );
     arrows.z_column = Some("q3_z".into());
     let series = vec![arrows];
@@ -4053,17 +3874,12 @@ fn range_series(id: &str, positions: &str, start: &str, end: &str, color: Color)
         id,
         positions,
         end,
-        DataRenderType::RangeBars(RangeBarSeries {
-            color,
-            style: CategoryBarStyle::new().with_corner_radius(2.0),
-            start: start.into(),
-            whiskers: None,
-            color_by: RangeColor::Single,
-            progress: None,
-            connector: None,
-            slot_width: None,
-            labels: CategoryBarSeriesLabels::default(),
-        }),
+        DataRenderType::RangeBars(
+            RangeBarSeries::new(color, start)
+                .with_style(CategoryBarStyle::new().with_corner_radius(2.0))
+                .with_color_by(RangeColor::Single)
+                .with_labels(CategoryBarSeriesLabels::default()),
+        ),
     )
 }
 
@@ -4114,10 +3930,7 @@ fn waterfall(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|&(id, label, _, _)| Category::new(id, label))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        group_width: 0.7,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
     let mut bars = range_series(
         "balance",
         "wf_pos",
@@ -4135,15 +3948,13 @@ fn waterfall(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         *color_by = RangeColor::Direction {
             up: Color::from_rgb8(44, 160, 90),
             down: Color::from_rgb8(214, 72, 64),
-            total: Some(RangeTotal {
-                column: "wf_total".into(),
-                color: Color::from_rgb8(65, 110, 180),
-            }),
+            total: Some(RangeTotal::new("wf_total", Color::from_rgb8(65, 110, 180))),
         };
-        *connector = Some(RangeConnector {
-            color: Color::from_rgb8(110, 110, 110),
-            width: 1.5,
-        });
+        *connector = Some(
+            RangeConnector::new()
+                .with_color(Color::from_rgb8(110, 110, 110))
+                .with_width(1.5),
+        );
         labels.placement = CategoryBarLabels::Outside;
         labels.text = text;
     }
@@ -4208,12 +4019,10 @@ fn candles(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }) = &mut candles.render_type
     {
         style.corner_radius = 0.0;
-        *whiskers = Some(RangeWhiskers {
-            low: "cd_low".into(),
-            high: "cd_high".into(),
-            width: 1.5,
-            color: Some(Color::from_rgb8(70, 70, 70)),
-        });
+        *whiskers = Some(
+            RangeWhiskers::new("cd_low", "cd_high", 1.5)
+                .with_color(Some(Color::from_rgb8(70, 70, 70))),
+        );
         *color_by = RangeColor::Direction {
             up: Color::from_rgb8(38, 166, 154),
             down: Color::from_rgb8(239, 83, 80),
@@ -4278,12 +4087,12 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     );
     config.bottom_x.label_style.format =
         LabelFormat::Timestamp(renderer::format::TimestampLabelFormat::default());
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Horizontal,
-        group_width: 0.75,
-        bar_gap: 2.0,
-        ..BarGroups::default()
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.75)
+            .with_bar_gap(2.0),
+    ));
     let planned = range_series(
         "planned",
         "gt_row",
@@ -4308,21 +4117,12 @@ fn gantt(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         *color_by = RangeColor::State {
             column: "gt_state".into(),
             styles: vec![
-                RangeStateStyle {
-                    color: Color::from_rgb8(120, 144, 156),
-                },
-                RangeStateStyle {
-                    color: Color::from_rgb8(66, 133, 244),
-                },
-                RangeStateStyle {
-                    color: Color::from_rgb8(52, 168, 83),
-                },
+                RangeStateStyle::new(Color::from_rgb8(120, 144, 156)),
+                RangeStateStyle::new(Color::from_rgb8(66, 133, 244)),
+                RangeStateStyle::new(Color::from_rgb8(52, 168, 83)),
             ],
         };
-        *progress = Some(RangeProgress {
-            column: "gt_progress".into(),
-            remaining_opacity: 0.4,
-        });
+        *progress = Some(RangeProgress::new("gt_progress", 0.4));
         labels.placement = CategoryBarLabels::Inside;
         labels.text = tasks.iter().map(|t| t.7.to_string()).collect();
     }
@@ -4384,13 +4184,12 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 id,
                 "rose_pos",
                 id,
-                DataRenderType::CategoryBars(CategoryBarSeries {
-                    color,
-                    style: CategoryBarStyle::new().with_corner_radius(0.0),
-                    labels: Default::default(),
-                    label_format: Default::default(),
-                    overrides: None,
-                }),
+                DataRenderType::CategoryBars(
+                    CategoryBarSeries::new(color)
+                        .with_style(CategoryBarStyle::new().with_corner_radius(0.0))
+                        .with_labels(Default::default())
+                        .with_label_format(Default::default()),
+                ),
             );
             s.label = Some(RichText::plain(label, Color::BLACK, 12.0, ""));
             s
@@ -4407,17 +4206,17 @@ fn rose(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .map(|d| Category::new(d.to_lowercase(), *d))
             .collect(),
     );
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        radial_label_angle_degrees: Some(90.0),
-        ..PolarOptions::default()
-    }));
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Stacked,
-        group_width: 0.9,
-        ..BarGroups::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_radial_label_angle_degrees(Some(90.0)),
+    ));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Stacked)
+            .with_group_width(0.9),
+    ));
     let config = with_legend(config, &series);
     let mut chart = Chart::new(config);
     chart.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.05)?;
@@ -4509,20 +4308,18 @@ fn hexbin(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "hexbin",
         "hexbin_x",
         "hexbin_y",
-        DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Hexagonal,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
     )];
     Ok(CartesianScene {
         monotonic: Vec::new(),
@@ -4563,12 +4360,12 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .collect(),
     )?;
     let cut = |style, from, to| {
-        Some(AxisBreaks {
-            ranges: vec![AxisBreak::new(from, to)],
-            style,
-            gap_px: 12.0,
-            ..AxisBreaks::default()
-        })
+        Some(
+            AxisBreaks::new()
+                .with_ranges(vec![AxisBreak::new(from, to)])
+                .with_style(style)
+                .with_gap_px(12.0),
+        )
     };
     let (w, h) = (DOC_W, DOC_H / 2);
     let mut config = base_config(
@@ -4598,15 +4395,7 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     lower.right_y.scale = AxisScale::Logarithmic;
     lower.bottom_x.breaks = cut(AxisBreakStyle::Panels, 12.0, 88.0);
     lower.left_y.breaks = cut(AxisBreakStyle::Panels, 300.0, 1.0e4);
-    config.subplots = vec![Subplot {
-        config: lower,
-        series: vec!["peaks_log".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    }];
+    config.subplots = vec![Subplot::new(lower, &["peaks_log"]).with_text_scale(Default::default())];
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 100.0);
     chart.auto_fit_y(&r, "brk_lin", 0.1)?;
@@ -4633,23 +4422,19 @@ fn broken_axes(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             "peaks",
             "brk_x",
             "brk_lin",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(Color::from_rgb8(34, 104, 198), 2.0)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                Color::from_rgb8(34, 104, 198),
+                2.0,
+            ))),
         ),
         series(
             "peaks_log",
             "brk_x",
             "brk_log",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style(Color::from_rgb8(176, 64, 32), 2.0)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style(
+                Color::from_rgb8(176, 64, 32),
+                2.0,
+            ))),
         ),
     ];
     Ok(CartesianScene {
@@ -4701,11 +4486,13 @@ fn parallel(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "flowers",
         names[0],
         names[1],
-        DataRenderType::Parallel(ParallelSeries {
-            columns: names.iter().map(|n| (*n).to_owned()).collect(),
-            line: line_style(Color::from_rgb8(31, 119, 180), 1.2),
-            color_column: Some("pc_species".into()),
-        }),
+        DataRenderType::Parallel(
+            ParallelSeries::new(
+                names.iter().map(|n| (*n).to_owned()).collect(),
+                line_style(Color::from_rgb8(31, 119, 180), 1.2),
+            )
+            .with_color_column(Some("pc_species".into())),
+        ),
     )];
     let mut config = base_config("Iris measurements", "", "");
     config.bottom_x.categories = Some(
@@ -4730,19 +4517,22 @@ fn parallel(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     config.grid.show_minor_x = false;
     config.grid.show_minor_y = false;
     // Each axis spans its measurement with a little room past the data.
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: ranges
-            .iter()
-            .map(|(lo, hi)| {
-                let pad = (hi - lo) * 0.05;
-                let lo = ((lo - pad) * 10.0).floor() / 10.0;
-                let hi = ((hi + pad) * 10.0).ceil() / 10.0;
-                ParallelAxis::new(lo, hi)
-            })
-            .collect(),
-    }));
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes(
+                ranges
+                    .iter()
+                    .map(|(lo, hi)| {
+                        let pad = (hi - lo) * 0.05;
+                        let lo = ((lo - pad) * 10.0).floor() / 10.0;
+                        let hi = ((hi + pad) * 10.0).ceil() / 10.0;
+                        ParallelAxis::new(lo, hi)
+                    })
+                    .collect(),
+            )
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
     let mut bar = default::default_colorbar_options();
     bar.colormap = ColorMap::Viridis;
     bar.axis.min = 0.0;
@@ -4837,39 +4627,31 @@ fn image(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, W as f64);
     chart.set_y_range(0.0, H as f64);
-    let lattice = |columns: &[String]| MatrixRef {
-        columns: columns.to_vec(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Edges,
+    let lattice = |columns: &[String]| {
+        MatrixRef::new(columns.to_vec(), MatrixOrientation::ColumnsAreX)
+            .with_grid_layout(GridLayout::Edges)
     };
     let series = vec![
         series(
             "image",
             "img_x",
             "img_y",
-            DataRenderType::RgbImage(RgbImageSeries {
-                red: lattice(&ids[0]),
-                green: lattice(&ids[1]),
-                blue: lattice(&ids[2]),
-                range: [0.0, 255.0],
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
+            DataRenderType::RgbImage(
+                RgbImageSeries::new(lattice(&ids[0]), lattice(&ids[1]), lattice(&ids[2]))
+                    .with_range([0.0, 255.0])
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            ),
         ),
         series(
             "marks",
             "img_mx",
             "img_my",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style(
-                    Color::from_rgb8(20, 20, 20),
-                    ScatterShape::DiamondFilled,
-                    6.0,
-                )),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style(
+                Color::from_rgb8(20, 20, 20),
+                ScatterShape::DiamondFilled,
+                6.0,
+            ))),
         ),
     ];
     Ok(CartesianScene {
@@ -4921,84 +4703,74 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     // Labels at the size of the text they sit beside in a paper: larger
     // than tick labels.
     let tex = |text: &str, size: f32| RichText::from_tex(text, ink, size, "").expect("valid TeX");
-    let vertex = |id: &str, role: VertexRole, at: Option<[f64; 2]>, label: &str| FeynmanVertex {
-        at,
-        label: (!label.is_empty()).then(|| tex(label, 22.0)),
-        ..FeynmanVertex::new(id, role)
+    let vertex = |id: &str, role: VertexRole, at: Option<[f64; 2]>, label: &str| {
+        FeynmanVertex::new(id, role)
+            .with_at(at)
+            .with_label((!label.is_empty()).then(|| tex(label, 22.0)))
     };
-    let line = |id: &str, from: &str, to: &str, particle: ParticleLine, label: &str| Propagator {
-        label: (!label.is_empty()).then(|| tex(label, 20.0)),
-        ..Propagator::new(id, from, to, particle)
+    let line = |id: &str, from: &str, to: &str, particle: ParticleLine, label: &str| {
+        Propagator::new(id, from, to, particle)
+            .with_label((!label.is_empty()).then(|| tex(label, 20.0)))
     };
     // Higgs production by gluon fusion through a top-quark loop.
-    let higgs = FeynmanSeries {
-        vertices: vec![
+    let higgs = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("g1", Incoming, Some([0.08, 1.82]), "$g$"),
             vertex("g2", Incoming, Some([0.08, 1.12]), "$g$"),
             vertex("t1", Internal, None, ""),
             vertex("t2", Internal, None, ""),
             vertex("t3", Internal, None, ""),
             vertex("H", Outgoing, Some([1.0, 1.47]), "$H$"),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             line("ga", "g1", "t1", Gluon, ""),
             line("gb", "g2", "t2", Gluon, ""),
             line("ta", "t1", "t2", Fermion, "$t$"),
             line("tb", "t2", "t3", Fermion, ""),
             line("tc", "t3", "t1", Fermion, ""),
             line("h", "t3", "H", Scalar, ""),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     // The electron's one-loop vertex correction (Schwinger's g - 2).
-    let mut vertex_loop = FeynmanSeries {
-        vertices: vec![
+    let mut vertex_loop = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("in", Incoming, Some([1.22, 1.18]), "$e^-$"),
             vertex("a", Internal, None, ""),
             vertex("c", Internal, None, ""),
             vertex("b", Internal, None, ""),
             vertex("out", Outgoing, Some([2.12, 1.18]), "$e^-$"),
             vertex("field", Incoming, Some([1.67, 1.9]), r"$\gamma$"),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             line("e1", "in", "a", Fermion, ""),
             line("e2", "a", "c", Fermion, ""),
             line("e3", "c", "b", Fermion, ""),
             line("e4", "b", "out", Fermion, ""),
             line("loop", "a", "b", Photon, ""),
             line("ext", "field", "c", Photon, ""),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     vertex_loop.propagators[4].bend = Some(-50.0);
-    vertex_loop.propagators[4].momentum = Some(MomentumArrow {
-        label: tex("$k$", 20.0),
-        side: MomentumSide::Right,
-        reversed: false,
-        label_offset: [0.0; 2],
-    });
+    vertex_loop.propagators[4].momentum =
+        Some(MomentumArrow::new(tex("$k$", 20.0)).with_side(MomentumSide::Right));
     // Beta decay at the quark level: d -> u W-, W- -> e- anti-nu.
-    let beta = FeynmanSeries {
-        vertices: vec![
+    let beta = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("d", Incoming, Some([0.08, 0.2]), "$d$"),
             vertex("w1", Internal, None, ""),
             vertex("w2", Internal, None, ""),
             vertex("u", Outgoing, Some([1.0, 0.2]), "$u$"),
             vertex("nu", Outgoing, Some([1.0, 0.52]), r"$\bar\nu_e$"),
             vertex("e", Outgoing, Some([1.0, 0.86]), "$e^-$"),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             line("q1", "d", "w1", Fermion, ""),
             line("q2", "w1", "u", Fermion, ""),
             line("w", "w1", "w2", ChargedBoson, "$W^-$"),
             line("l1", "w2", "e", Fermion, ""),
             line("l2", "nu", "w2", Fermion, ""),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     // A three-jet event: e+ e- -> q qbar g, the gluon radiated by the quark.
-    let jets = FeynmanSeries {
-        vertices: vec![
+    let jets = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("e-", Incoming, Some([1.22, 0.8]), "$e^-$"),
             vertex("e+", Incoming, Some([1.22, 0.24]), "$e^+$"),
             vertex("v1", Internal, None, ""),
@@ -5007,8 +4779,8 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             vertex("q", Outgoing, Some([2.12, 0.88]), "$q$"),
             vertex("g", Outgoing, Some([2.12, 0.56]), "$g$"),
             vertex("qb", Outgoing, Some([2.12, 0.16]), r"$\bar q$"),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             line("a", "e-", "v1", Fermion, ""),
             line("b", "v1", "e+", Fermion, ""),
             line("gamma", "v1", "v2", Photon, r"$\gamma^*$"),
@@ -5016,17 +4788,15 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             line("d", "v3", "q", Fermion, ""),
             line("e", "qb", "v2", Fermion, ""),
             line("glue", "v3", "g", Gluon, ""),
-        ],
-        ..FeynmanSeries::default()
-    };
-    let series = |id: &str, diagram: FeynmanSeries| SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: Some(RichText::plain(id, ink, 12.0, "")),
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::Feynman(diagram),
+        ]);
+    let series = |id: &str, diagram: FeynmanSeries| {
+        SeriesConfig::new(
+            id,
+            String::new(),
+            String::new(),
+            DataRenderType::Feynman(diagram),
+        )
+        .with_label(Some(RichText::plain(id, ink, 12.0, "")))
     };
     let mut config = renderer::default::default_config();
     config.chart_area = ChartArea(Rect {
@@ -5091,33 +4861,23 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     // `$…$` spans are TeX: scripts are written as script segments, not as
     // Unicode script characters (#357).
     let label = |text: &str| Some(RichText::from_label(text, ink, 11.0, ""));
-    let level = |id: &str, column: &str, energy: f64, text: Option<&str>| EnergyLevel {
-        id: id.into(),
-        column: column.into(),
-        configuration: String::new(),
-        term: column.into(),
-        j: String::new(),
-        g: None,
-        prefix: String::new(),
-        energy,
-        suffix: String::new(),
-        uncertainty: None,
-        reference: String::new(),
-        role: LevelRole::Level,
-        label: text.and_then(label),
-        label_offset: [0.0; 2],
+    let level = |id: &str, column: &str, energy: f64, text: Option<&str>| {
+        EnergyLevel::new(id, column, energy)
+            .with_term(column.into())
+            .with_role(LevelRole::Level)
+            .with_label(text.and_then(label))
     };
     // J = 2 and J = 1 lie 9.5 µeV apart: their labels sit above and below
     // the pair.
-    let component = |id: &str, j: &str, g: f64, energy: f64, dy: f32| EnergyLevel {
-        j: j.into(),
-        g: Some(g),
-        role: LevelRole::Component {
-            multiplet: "2p3P".into(),
-        },
-        label: label(&format!("J = {j}")),
-        label_offset: [0.0, dy],
-        ..level(id, "3P*", energy, None)
+    let component = |id: &str, j: &str, g: f64, energy: f64, dy: f32| {
+        level(id, "3P*", energy, None)
+            .with_j(j.into())
+            .with_g(Some(g))
+            .with_role(LevelRole::Component {
+                multiplet: "2p3P".into(),
+            })
+            .with_label(label(&format!("J = {j}")))
+            .with_label_offset([0.0, dy])
     };
     let levels = vec![
         level("1s2", "1S", 0.0, Some("1s$^{2}$")),
@@ -5133,11 +4893,9 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         level("2s3S", "3S", 19.819_614_525, Some("2s")),
         level("3s3S", "3S", 22.718_466_419, Some("3s")),
         level("4s3S", "3S", 23.593_958_713, Some("4s")),
-        EnergyLevel {
-            role: LevelRole::Centroid,
-            g: Some(9.0),
-            ..level("2p3P", "3P*", 20.964_098_42, Some("2p"))
-        },
+        level("2p3P", "3P*", 20.964_098_42, Some("2p"))
+            .with_role(LevelRole::Centroid)
+            .with_g(Some(9.0)),
         component("2p3P2", "2", 5.0, 20.964_086_889_08, 18.0),
         component("2p3P1", "1", 3.0, 20.964_096_364_64, -3.0),
         component("2p3P0", "0", 1.0, 20.964_218_850_51, 0.0),
@@ -5153,24 +4911,22 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .with_x_offset(x_offset)
             .with_wavelength(Some(nm))
     };
-    let mut series = EnergyLevelSeries {
-        levels,
-        limits: vec![IonizationLimit {
-            id: "He II".into(),
-            energy: 24.587_389_011,
-            label: Some(RichText::from_label(
-                "He II 1s $^{2}$S  24.587 eV",
-                Color::from_rgb8(40, 50, 120),
-                11.0,
-                "",
-            )),
-            label_offset: [0.0; 2],
-            uncertainty: Some(0.000_000_025),
-            reference: "L17714".into(),
-        }],
+    let mut series = EnergyLevelSeries::new()
+        .with_levels(levels)
+        .with_limits(vec![
+            IonizationLimit::new("He II", 24.587_389_011)
+                .with_label(Some(RichText::from_label(
+                    "He II 1s $^{2}$S  24.587 eV",
+                    Color::from_rgb8(40, 50, 120),
+                    11.0,
+                    "",
+                )))
+                .with_uncertainty(Some(0.000_000_025))
+                .with_reference("L17714".into()),
+        ])
         // The arrivals at 2p from 3s, to the left, take the left ends by
         // themselves (#413); their `x_offset` only spreads them further.
-        transitions: vec![
+        .with_transitions(vec![
             line(501.6, "2s1S", "3p1P", 0.0),
             line(667.8, "2p1P", "3d1D", 0.0),
             line(728.1, "2p1P", "3s1S", -0.15),
@@ -5179,9 +4935,7 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             line(587.6, "2p3P", "3d3D", 0.0),
             line(706.5, "2p3P", "3s3S", -0.15),
             line(447.1, "2p3P", "4d3D", 0.0),
-        ],
-        ..EnergyLevelSeries::default()
-    };
+        ]);
     // 388.9 nm leaves 3p ³P° across the inset window's edge: its label
     // sits on the other side of the arrow.
     if let Some(t) = series.transitions.iter_mut().find(|t| t.id == "388.9") {
@@ -5192,14 +4946,16 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     series.style.transition.color = Color::from_rgb8(214, 120, 20);
     // The wavelengths labelled to one decimal, the unit once in a note
     // (#258).
-    series.style.wavelength_labels = Some(renderer::WavelengthLabels {
-        format: renderer::format::PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: false,
-        },
-        unit: None,
-        text: RichText::plain("", Color::from_rgb8(150, 90, 0), 10.0, ""),
-    });
+    series.style.wavelength_labels = Some(
+        renderer::WavelengthLabels::new()
+            .with_format(
+                renderer::format::PlainNumberFormat::new()
+                    .with_decimals(Some(1))
+                    .with_trim_zeros(false),
+            )
+            .with_unit(None)
+            .with_text(RichText::plain("", Color::from_rgb8(150, 90, 0), 10.0, "")),
+    );
 
     let mut config = base_config("He I energy levels (NIST ASD)", "", "Energy (eV)");
     config.legend.visible = false;
@@ -5241,38 +4997,26 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     }
     config.bottom_x.categories = Some(categories.into());
     let header = |text: &str| RichText::plain(text, Color::from_rgb8(24, 39, 63), 14.0, "");
-    config.bottom_x.category_groups = Some(renderer::config::CategoryGroups {
-        groups: vec![
-            CategoryGroup {
-                label: header("Singlets (S = 0)"),
-                first: "1S".into(),
-                last: "1F*".into(),
-                bracket: true,
-            },
-            CategoryGroup {
-                label: header("Triplets (S = 1)"),
-                first: "3S".into(),
-                last: "3F*".into(),
-                bracket: true,
-            },
-        ],
-        offset: [0.0; 2],
-    });
+    config.bottom_x.category_groups = Some(renderer::config::CategoryGroups::new(vec![
+        CategoryGroup::new(header("Singlets (S = 0)"), "1S", "1F*").with_bracket(true),
+        CategoryGroup::new(header("Triplets (S = 1)"), "3S", "3F*").with_bracket(true),
+    ]));
     config.bottom_x.out_margin = 72.0;
     // The ground state keeps a thin strip below the break.
     config.left_y.min = -0.15;
     config.left_y.max = 25.2;
     config.left_y.minor_count = 1;
-    config.left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.25, 19.6)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 12.0,
-        mark: renderer::config::BreakMark::default(),
-        // Framed pieces: the frames snap to whole logical pixels (#205).
-        frame_each_panel: true,
-        // Sized by the Grotrian preset below.
-        sizing: renderer::config::PieceSizing::ByValue,
-    });
+    config.left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.25, 19.6)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(12.0)
+            .with_mark(renderer::config::BreakMark::default())
+            // Framed pieces: the frames snap to whole logical pixels (#205).
+            .with_frame_each_panel(true)
+            // Sized by the Grotrian preset below.
+            .with_sizing(renderer::config::PieceSizing::ByValue),
+    );
     // A Grotrian diagram reads by its levels: no grid, no mirrored ticks,
     // and the ground-state strip thin at a scale of its own (#205).
     config.apply_axis_preset(renderer::AxisPreset::Grotrian);
@@ -5352,36 +5096,29 @@ fn energy_levels(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         axis.tick = renderer::config::TickVisibility::None;
     }
     inset.left_y.major_spacing = 0.000_1;
-    config.subplots.push(renderer::Subplot {
-        config: inset,
-        series: vec!["he-fine".into()],
-        link_x: None,
-        link_y: None,
-        // The window is derived from the inset (#205): the 3P* slot at the
-        // inset's energy range, drawn on every frame so it follows the
-        // inset and the view.
-        marker: Some(renderer::InsetMarker::default()),
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        renderer::Subplot::new(inset, &["he-fine"])
+            // The window is derived from the inset (#205): the 3P* slot at the
+            // inset's energy range, drawn on every frame so it follows the
+            // inset and the view.
+            .with_marker(Some(renderer::InsetMarker::default()))
+            .with_text_scale(Default::default()),
+    );
 
     let mut fine_style = series.style.clone();
     fine_style.label_side = renderer::energy_levels::LevelLabelSide::Above;
     fine_style.level.slot_fraction = 0.5;
-    let fine = EnergyLevelSeries {
-        source: Some("he".into()),
-        show: LevelView::Components,
-        style: fine_style,
-        ..EnergyLevelSeries::default()
-    };
-    let data = |id: &str, levels: EnergyLevelSeries| SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::EnergyLevels(levels),
+    let fine = EnergyLevelSeries::new()
+        .with_source(Some("he".into()))
+        .with_show(LevelView::Components)
+        .with_style(fine_style);
+    let data = |id: &str, levels: EnergyLevelSeries| {
+        SeriesConfig::new(
+            id,
+            String::new(),
+            String::new(),
+            DataRenderType::EnergyLevels(levels),
+        )
     };
     Ok(CartesianScene {
         monotonic: Vec::new(),
@@ -5454,14 +5191,14 @@ fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
     bar.axis.title_option.text = RichText::plain("dBZ", Color::BLACK, 12.0, "");
     bar.axis.title_option.visible = true;
     config.colorbar = Some(bar);
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        inner_radius_fraction: 0.06,
-        // Between the 0° and 45° spokes, clear of the top angle label.
-        radial_label_angle_degrees: Some(67.5),
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true)
+            .with_inner_radius_fraction(0.06)
+            // Between the 0° and 45° spokes, clear of the top angle label.
+            .with_radial_label_angle_degrees(Some(67.5)),
+    ));
     let mut chart = Chart::new(config);
     chart.set_x_range(0.0, 360.0);
     chart.set_y_range(0.0, 150.0);
@@ -5474,35 +5211,32 @@ fn polar_heatmap(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
         "radar",
         "radar_az",
         "radar_range",
-        DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Edges,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels: vec![30.0, 45.0],
-                line: line_style(ink, 1.0),
-                per_level_color: None,
-                labels: Some(ContourLabelConfig {
-                    visible: true,
-                    font_size: 10.0,
-                    color: ink,
-                    format: LabelFormat::Decimal,
-                    significant_digits: 2,
-                    spacing_px: 120.0,
-                    anchors: Vec::new(),
-                    bg_color: None,
-                    bg_padding_px: 2.0,
-                }),
-            }),
-            surface: None,
-        }),
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Edges),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(
+                ContourConfig::new(vec![30.0, 45.0], line_style(ink, 1.0)).with_labels(Some(
+                    ContourLabelConfig::new()
+                        .with_visible(true)
+                        .with_font_size(10.0)
+                        .with_color(ink)
+                        .with_format(LabelFormat::Decimal)
+                        .with_significant_digits(2)
+                        .with_spacing_px(120.0)
+                        .with_anchors(Vec::new())
+                        .with_bg_color(None)
+                        .with_bg_padding_px(2.0),
+                )),
+            )),
+        ),
     )];
     Ok(CartesianScene {
         monotonic: Vec::new(),

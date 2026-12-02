@@ -38,20 +38,12 @@ use styled::{background, export, save, scene_chart, themed};
 /// A mesh series over the columns `{id}-x`, `{id}-y`, `{id}-value` and the
 /// triangle column `{id}-tri`, filled and contoured at `levels`.
 fn mesh_series(id: &str, levels: Vec<f64>) -> SeriesConfig {
-    let values = MeshValues {
-        column: format!("{id}-value"),
-        at: MeshValueLocation::Vertices,
-    };
+    let values = MeshValues::new(format!("{id}-value"), MeshValueLocation::Vertices);
     let (x, y, triangles) = (format!("{id}-x"), format!("{id}-y"), format!("{id}-tri"));
     let mut mesh =
         SeriesConfig::tri_mesh(id, x, y, triangles, values).shading(Shading::Interpolated);
     if let DataRenderType::TriMesh(series) = &mut mesh.render_type {
-        series.contour = Some(ContourConfig {
-            levels,
-            line: DataLineStyleConfig::default(),
-            per_level_color: None,
-            labels: None,
-        });
+        series.contour = Some(ContourConfig::new(levels, DataLineStyleConfig::default()));
     }
     mesh
 }
@@ -280,13 +272,13 @@ fn drum(r: &mut Renderer, out: &Path) -> Result {
     // The zero level runs along the nodal lines and the rim, where the
     // displacement is zero to rounding; leave it out.
     levels.retain(|level| level.abs() > 1e-9);
-    chart.config_mut().set_view_3d(Some(View3d {
-        azimuth_degrees: -55.,
-        elevation_degrees: 32.,
-        distance: 2.4,
-        box_aspect: Some([1., 1., 0.6]),
-        ..View3d::default()
-    }));
+    chart.config_mut().set_view_3d(Some(
+        View3d::new()
+            .with_azimuth_degrees(-55.)
+            .with_elevation_degrees(32.)
+            .with_distance(2.4)
+            .with_box_aspect(Some([1., 1., 0.6])),
+    ));
     // The theme draws the mesh as a wireframed surface and colours each
     // floor contour from the ramp at its level.
     let mut specs = [mesh_series("drum", levels).z("drum-value")];

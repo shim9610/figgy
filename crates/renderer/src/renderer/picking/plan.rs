@@ -479,11 +479,14 @@ pub(super) fn pick_errorbar(
         return None;
     }
     let columns = |error: &ErrorRef| match error {
-        ErrorRef::Symmetric { column } => [column.clone(), column.clone()],
-        ErrorRef::Asymmetric { lower, upper } => [lower.clone(), upper.clone()],
+        ErrorRef::Symmetric { column } => Some([column.clone(), column.clone()]),
+        ErrorRef::Asymmetric { lower, upper } => Some([lower.clone(), upper.clone()]),
+        // #551: a variant this renderer does not know; covered by
+        // `ErrorRef::ALL`. No error bar is picked.
+        _ => None,
     };
-    let y = extract_err_y(render_type).map(columns);
-    let x = extract_err_x(render_type).map(columns);
+    let y = extract_err_y(render_type).and_then(columns);
+    let x = extract_err_x(render_type).and_then(columns);
     if y.is_none() && x.is_none() {
         return None;
     }
@@ -604,6 +607,9 @@ pub(super) fn pick_area(
                 closed,
             })
         }
+        // #551: a variant this renderer does not know; covered by
+        // `LineFill::ALL`. No fill is picked.
+        _ => None,
     }
 }
 

@@ -60,42 +60,35 @@ fn config(y_min: f64, y_max: f64, cuts: &[(f64, f64)]) -> renderer::Config {
     config.bottom_x.max = 10.0;
     config.left_y.min = y_min;
     config.left_y.max = y_max;
-    config.left_y.breaks = Some(AxisBreaks {
-        ranges: cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect(),
-        style: AxisBreakStyle::Continuous,
-        // 0.1 of this chart's 190 px y axis, the gap these cases were
-        // written for (#249).
-        gap_px: 19.0,
-        mark: BreakMark::None,
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    config.left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect())
+            .with_style(AxisBreakStyle::Continuous)
+            // 0.1 of this chart's 190 px y axis, the gap these cases were
+            // written for (#249).
+            .with_gap_px(19.0)
+            .with_mark(BreakMark::None)
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     config
 }
 
 fn line(id: &str, x: &str, y: &str, color: Color, fill: Option<LineFill>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(color)
-                    .with_line_width(2.0)
-                    .with_fill_color(fill.as_ref().map(|_| GREEN))
-                    .with_fill(fill)
-                    .with_interpolation(LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(color)
+                .with_line_width(2.0)
+                .with_fill_color(fill.as_ref().map(|_| GREEN))
+                .with_fill(fill)
+                .with_interpolation(LineInterpolation::Linear),
+        )),
+    )
 }
 
 fn export(
@@ -447,9 +440,8 @@ fn panels(mut config: renderer::Config) -> renderer::Config {
 
 /// `config` with `bottom_x` cut by `cuts` as well.
 fn with_x_cuts(mut config: renderer::Config, cuts: &[(f64, f64)]) -> renderer::Config {
-    config.bottom_x.breaks = config.left_y.breaks.clone().map(|breaks| AxisBreaks {
-        ranges: cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect(),
-        ..breaks
+    config.bottom_x.breaks = config.left_y.breaks.clone().map(|breaks| {
+        breaks.with_ranges(cuts.iter().map(|&(a, b)| AxisBreak::new(a, b)).collect())
     });
     config
 }
@@ -878,29 +870,25 @@ fn overlays_subplots_and_line_offsets_draw_their_pieces() {
         let mut overlay = renderer::OverlayLayer::default();
         overlay.y_axis.min = 0.0;
         overlay.y_axis.max = 200.0;
-        overlay.y_axis.breaks = base.left_y.breaks.clone().map(|breaks| AxisBreaks {
-            ranges: vec![AxisBreak::new(20.0, 180.0)],
-            ..breaks
-        });
+        overlay.y_axis.breaks = base
+            .left_y
+            .breaks
+            .clone()
+            .map(|breaks| breaks.with_ranges(vec![AxisBreak::new(20.0, 180.0)]));
         overlay.series = vec!["ov".into()];
         let mut document = base.clone();
         document.overlays.push(overlay);
-        document.subplots.push(renderer::Subplot {
-            config: sub,
-            series: vec!["sub".into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
-        document.line_offsets = Some(renderer::data_config::LineOffsets {
-            series: vec!["lo0".into(), "lo1".into()],
-            // Far enough apart that no member's line covers the other's
-            // markers.
-            step_y: 3.0,
-            step_x: -0.6,
-        });
+        document
+            .subplots
+            .push(renderer::Subplot::new(sub, &["sub"]).with_text_scale(Default::default()));
+        document.line_offsets = Some(
+            renderer::data_config::LineOffsets::new()
+                .with_series(vec!["lo0".into(), "lo1".into()])
+                // Far enough apart that no member's line covers the other's
+                // markers.
+                .with_step_y(3.0)
+                .with_step_x(-0.6),
+        );
         let series = [
             markers("m", "mx", "my", RED),
             markers("ov", "mx", "oy", BLUE),
@@ -983,14 +971,13 @@ fn the_picked_highlight_rings_the_mark_on_its_piece() {
         }
         for (index, &(x, y)) in points.iter().enumerate() {
             let mut picked = plain.clone();
-            picked.picked_data = Some(renderer::DataSelectionsConfig {
-                refs: vec![renderer::PickedDataRef::Point {
+            picked.picked_data = Some(renderer::DataSelectionsConfig::new().with_refs(vec![
+                renderer::PickedDataRef::Point {
                     source_id: None,
                     series_id: "m".into(),
                     point_index: index,
-                }],
-                ..Default::default()
-            });
+                },
+            ]));
             let mut images = vec![(1.0, screen(&mut r, &picked, &series))];
             for scale in [1.0f32, 2.0] {
                 images.push((scale, export(&mut r, &picked, &series, scale)));
@@ -1039,11 +1026,9 @@ fn annotations_across_a_gap_are_drawn_per_piece() {
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: AnnotationAxis::X,
                 value: 7.0,
-                style: renderer::AnnotationLineStyle {
-                    color: BLUE,
-                    width: 3.0,
-                    ..Default::default()
-                },
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(BLUE)
+                    .with_width(3.0),
                 label: None,
             }),
         ];
@@ -1180,14 +1165,15 @@ fn category_bars_cross_a_value_axis_cut() {
                 ]
                 .into(),
             );
-            let cut = Some(AxisBreaks {
-                ranges: vec![AxisBreak::new(30.0, 85.0)],
-                style,
-                gap_px: 24.0,
-                mark: BreakMark::None,
-                frame_each_panel: false,
-                sizing: Default::default(),
-            });
+            let cut = Some(
+                AxisBreaks::new()
+                    .with_ranges(vec![AxisBreak::new(30.0, 85.0)])
+                    .with_style(style)
+                    .with_gap_px(24.0)
+                    .with_mark(BreakMark::None)
+                    .with_frame_each_panel(false)
+                    .with_sizing(Default::default()),
+            );
             let (x, y) = match direction {
                 CategoryBarDirection::Vertical => {
                     config.bottom_x.categories = categories;
@@ -1202,30 +1188,29 @@ fn category_bars_cross_a_value_axis_cut() {
                     ("val", "pos")
                 }
             };
-            config.set_bar_groups(Some(BarGroups {
-                mode: CategoryBarMode::Grouped,
-                direction,
-                group_width: 0.8,
-                bar_gap: 4.0,
-            }));
-            let series = [SeriesConfig {
-                series_id: "bars".into(),
-                source_id: None,
-                label: None,
-                x_column: x.into(),
-                y_column: y.into(),
-                z_column: None,
-                render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-                    color: RED,
-                    style: CategoryBarStyle::new()
-                        .with_material(renderer::Material::Flat)
-                        .with_corner_radius(0.0)
-                        .with_outline(false),
-                    labels: Default::default(),
-                    label_format: Default::default(),
-                    overrides: None,
-                }),
-            }];
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(direction)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            let series = [SeriesConfig::new(
+                "bars",
+                x,
+                y,
+                DataRenderType::CategoryBars(
+                    CategoryBarSeries::new(RED)
+                        .with_style(
+                            CategoryBarStyle::new()
+                                .with_material(renderer::Material::Flat)
+                                .with_corner_radius(0.0)
+                                .with_outline(false),
+                        )
+                        .with_labels(Default::default())
+                        .with_label_format(Default::default()),
+                ),
+            )];
             for scale in [1.0f32, 2.0] {
                 let img = export(&mut r, &config, &series, scale);
                 if let Ok(dir) = std::env::var("FIGGY_BREAK_DUMP") {
@@ -1410,15 +1395,10 @@ fn layered_document_with(layer: &str, feature: Feature) -> (renderer::Config, Ve
     if layer == "subplot" {
         feature.on_chart(&mut sub);
     }
-    document.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["subplot".into(), "subplot overlay".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    document.subplots.push(
+        renderer::Subplot::new(sub, &["subplot", "subplot overlay"])
+            .with_text_scale(Default::default()),
+    );
     let series = vec![
         markers("base", "ax", "ay", RED),
         markers("overlay", "ax", "ay", BLUE),

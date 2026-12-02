@@ -126,11 +126,11 @@ fn chart(radius: (f64, f64), bar: ColorBarOptions) -> Chart {
         axis.title_option.visible = false;
     }
     config.colorbar = Some(bar);
-    config.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    config.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     let mut chart = Chart::new(config);
     chart.set_y_range(radius.0, radius.1);
     chart
@@ -147,43 +147,40 @@ fn field(
     contour: Option<ContourConfig>,
     fill: bool,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "field".into(),
-        source_id: None,
-        label: None,
-        x_column: "ga".into(),
-        y_column: "gr".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.to_vec(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: layout,
-            },
-            fill: fill.then_some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading,
-                opacity: 1.0,
-            }),
-            contour,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "field",
+        "ga",
+        "gr",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids.to_vec(), MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(layout),
+            )
+            .with_fill(
+                fill.then_some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(shading)
+                        .with_opacity(1.0),
+                ),
+            )
+            .with_contour(contour),
+        ),
+    )
 }
 
 fn contour(levels: Vec<f64>, width: f32, labels: Option<ContourLabelConfig>) -> ContourConfig {
-    ContourConfig {
+    ContourConfig::new(
         levels,
-        line: DataLineStyleConfig::new()
+        DataLineStyleConfig::new()
             .with_line_style(LineStylePreset::Solid)
             .with_line_color(LINE)
             .with_line_width(width)
             .with_fill(None)
             .with_fill_color(None)
             .with_interpolation(LineInterpolation::Linear),
-        per_level_color: None,
-        labels,
-    }
+    )
+    .with_labels(labels)
 }
 
 /// The radius in export pixels of value `v` on the radius axis, linear or
@@ -667,15 +664,15 @@ fn the_pick_answers_the_annular_cell_and_the_selection_steps() {
         "past the ring"
     );
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "field".into(),
-            x_index: 0,
-            y_index: 0,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "field".into(),
+                x_index: 0,
+                y_index: 0,
+            }]),
+        );
     let len = |id: &str| match id {
         "ga" => Some(ANGLES + 1),
         "gr" => Some(RINGS + 1),
@@ -730,19 +727,20 @@ fn the_picked_highlight_outlines_the_annular_cell() {
     let series = [field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
     let (ci, cj) = (2usize, 1usize);
     for scale in [1.0f32, 2.0] {
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            visible: true,
-            refs: vec![PickedDataRef::MatrixCell {
-                source_id: None,
-                series_id: "field".into(),
-                x_index: ci,
-                y_index: cj,
-            }],
-            highlight_color: MAGENTA,
-            outline_width_px: 3.0,
-            point_radius_extra_px: 0.0,
-            contour_width_extra_px: 0.0,
-        });
+        chart.config_mut().picked_data = Some(
+            DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(vec![PickedDataRef::MatrixCell {
+                    source_id: None,
+                    series_id: "field".into(),
+                    x_index: ci,
+                    y_index: cj,
+                }])
+                .with_highlight_color(MAGENTA)
+                .with_outline_width_px(3.0)
+                .with_point_radius_extra_px(0.0)
+                .with_contour_width_extra_px(0.0),
+        );
         let img = export(&mut r, &chart, &series, scale);
         save(&format!("polar-heatmap-highlight-{scale}x"), &img);
         let (centre, _, _) = geometry(&chart, scale);
@@ -1012,17 +1010,16 @@ fn ring_contour_labels_sit_on_their_circles() {
     let mut r = renderer();
     let ids = ring_field(&mut r);
     let chart = chart((0.0, 4.0), colorbar(0.0, 4.0));
-    let labels = ContourLabelConfig {
-        visible: true,
-        font_size: 14.0,
-        color: Color::WHITE,
-        format: LabelFormat::Decimal,
-        significant_digits: 2,
-        spacing_px: 90.0,
-        anchors: Vec::new(),
-        bg_color: Some(LABEL_BG),
-        bg_padding_px: 2.0,
-    };
+    let labels = ContourLabelConfig::new()
+        .with_visible(true)
+        .with_font_size(14.0)
+        .with_color(Color::WHITE)
+        .with_format(LabelFormat::Decimal)
+        .with_significant_digits(2)
+        .with_spacing_px(90.0)
+        .with_anchors(Vec::new())
+        .with_bg_color(Some(LABEL_BG))
+        .with_bg_padding_px(2.0);
     let series = [field(
         &ids,
         GridLayout::Centers,
@@ -1087,20 +1084,21 @@ fn a_ring_contour_picks_and_highlights_its_level() {
             );
         }
     }
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::ContourLevel {
-            source_id: None,
-            series_id: "field".into(),
-            level_index: 1,
-            x_index: 0,
-            y_index: 0,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 2.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 2.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::ContourLevel {
+                source_id: None,
+                series_id: "field".into(),
+                level_index: 1,
+                x_index: 0,
+                y_index: 0,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(2.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(2.0),
+    );
     let img = export(&mut r, &chart, &series, 1.0);
     save("polar-heatmap-contour-highlight", &img);
     let ring = radius_px(&chart, 1.0, 2.5);
@@ -1137,15 +1135,9 @@ fn a_polar_heatmap_subplot_draws_its_cells() {
         height: HEIGHT,
     });
     let sub_chart = Chart::new(cell.clone());
-    parent.subplots.push(Subplot {
-        config: cell,
-        series: vec!["field".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .subplots
+        .push(Subplot::new(cell, &["field"]).with_text_scale(Default::default()));
     let doc = Chart::new(parent);
     let series = [field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
     for scale in [1.0f32, 2.0] {
@@ -1183,12 +1175,13 @@ fn annotations_on_a_polar_heatmap() {
         Annotation::new(AnnotationKind::Text {
             anchor,
             text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
-            box_style: Some(BoxStyle {
-                fill: Color::WHITE,
-                border_color: Color::BLACK,
-                border_width: 1.0,
-                padding: 6.0,
-            }),
+            box_style: Some(
+                BoxStyle::new()
+                    .with_fill(Color::WHITE)
+                    .with_border_color(Color::BLACK)
+                    .with_border_width(1.0)
+                    .with_padding(6.0),
+            ),
             align: Default::default(),
         })
     };

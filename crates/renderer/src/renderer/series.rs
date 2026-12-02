@@ -163,7 +163,7 @@ pub struct SeriesDrawInfo {
 /// disagree, following `has_line` / `has_scatter`.
 pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::DataBarStyleConfig> {
     match rt {
-        DataRenderType::Histogram(HistogramSeries { bar }) => Some(bar),
+        DataRenderType::Histogram(HistogramSeries { bar, .. }) => Some(bar),
         DataRenderType::Xy(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
@@ -276,7 +276,9 @@ pub(super) fn extract_vector(
     &crate::data_config::VectorStyle,
 )> {
     match rt {
-        DataRenderType::Vector(VectorSeries { components, style }) => Some((components, style)),
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) => Some((components, style)),
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
@@ -495,6 +497,12 @@ pub(super) fn series_draw_info_from_pool(
                         lengths[used + 1] = len(upper);
                         used += 2;
                     }
+                    // #551: a variant this renderer does not know; covered by
+                    // `ErrorRef::ALL`. Nothing is drawn.
+                    _ => {
+                        lengths[used] = 0;
+                        used += 1;
+                    }
                 }
             }
             let (count, truncated) = paired(&lengths[..used]);
@@ -507,7 +515,7 @@ pub(super) fn series_draw_info_from_pool(
         }
         // `n` bars need `n + 1` edges. Orientation decides which column is
         // which — never the lengths.
-        DataRenderType::Histogram(HistogramSeries { bar }) => {
+        DataRenderType::Histogram(HistogramSeries { bar, .. }) => {
             let (edges, values) = match bar.orientation {
                 crate::data_config::BarOrientation::Vertical => (x, y),
                 crate::data_config::BarOrientation::Horizontal => (y, x),
@@ -598,7 +606,9 @@ pub(super) fn series_draw_info_from_pool(
         // 3D panel z and w, and the colour column. Grid vectors: one arrow
         // per cell of the smallest common extent of the u, v and colour
         // grids.
-        DataRenderType::Vector(VectorSeries { components, style }) => {
+        DataRenderType::Vector(VectorSeries {
+            components, style, ..
+        }) => {
             let color_column = match style.color_map.as_ref() {
                 Some(crate::data_config::VectorColorMap::Column(column)) => Some(len(column)),
                 _ => None,
@@ -637,6 +647,14 @@ pub(super) fn series_draw_info_from_pool(
                         truncated: extent.truncated,
                     }
                 }
+                // #551: a variant this renderer does not know; covered by
+                // `VectorComponents::ALL`. Nothing is drawn.
+                _ => SeriesDrawInfo {
+                    drawn_count: 0,
+                    cols: None,
+                    rows: None,
+                    truncated: false,
+                },
             }
         }
         // A kind this renderer does not know draws nothing.
@@ -1060,6 +1078,13 @@ pub(super) fn category_bar_params<'c>(
         CategoryBarMode::Grouped => data_render::CATEGORY_BAR_MODE_GROUPED,
         CategoryBarMode::Stacked => data_render::CATEGORY_BAR_MODE_STACKED,
         CategoryBarMode::PercentStacked => data_render::CATEGORY_BAR_MODE_PERCENT,
+        // #551: a variant this renderer does not know; covered by
+        // `CategoryBarMode::ALL`.
+        _ => {
+            return Err(FiggyError::internal(
+                "a category bar mode this renderer does not know",
+            ));
+        }
     };
     params.horizontal = u32::from(groups.direction == CategoryBarDirection::Horizontal);
     params.gap_px = groups.bar_gap.max(0.0);
@@ -1575,6 +1600,13 @@ pub(super) fn range_bar_params<'c>(
             (RANGE_COLOR_STATE, Some(column.as_str()), styles.len())
         }
         RangeColor::ByRow { colors } => (RANGE_COLOR_ROW, None, colors.len()),
+        // #551: a variant this renderer does not know; covered by
+        // `RangeColor::ALL`.
+        _ => {
+            return Err(FiggyError::internal(
+                "a range bar colouring this renderer does not know",
+            ));
+        }
     };
     if let Some(id) = colour {
         lanes[RANGE_LANE_COLOR as usize] = lane(id)?;

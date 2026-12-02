@@ -1069,3 +1069,74 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
     let [x2, y2, _, _] = canvas_rect(&chart);
     assert!((x2, y2) != (x, y), "the plot area moved: {x2},{y2}");
 }
+
+/// The `dashboard-dark` family (#530) on `FiggyChart`: `themeNames()` lists
+/// the six families, `theme("dashboard-dark")` hands out the line member
+/// with its `typeface`, and `applyTheme("dashboard-dark")` writes the
+/// member's look (the background and the Figgy Dashboard Sans title face)
+/// while the chart draws and exports at 1x and 2x. Without the
+/// `font-dashboard` feature the texts draw in the default face, so the
+/// frame and the exports succeed in either build.
+#[wasm_bindgen_test(async)]
+async fn the_dashboard_dark_theme_draws_and_exports() {
+    use renderer::theme::{ChartKind, ThemeFamily};
+    let mut chart = FiggyChart::create(canvas())
+        .await
+        .expect("FiggyChart.create");
+    chart
+        .register_column_f32("x", &[0.0, 1.0, 2.0, 3.0])
+        .expect("register x");
+    chart
+        .register_column_f32("y", &[0.0, 1.0, 4.0, 9.0])
+        .expect("register y");
+    support::add_line(&mut chart, "line", "x", "y", 2.0, "squares").expect("add a line");
+    chart.set_title("Dashboard").expect("set title");
+    let names: Vec<String> = chart
+        .theme_names()
+        .iter()
+        .filter_map(|name| name.as_string())
+        .collect();
+    assert_eq!(names, ThemeFamily::NAMES);
+    assert!(names.iter().any(|name| name == "dashboard-dark"));
+
+    let member = ThemeFamily::DashboardDark.theme(ChartKind::Line);
+    let face = member
+        .chrome
+        .typeface
+        .clone()
+        .expect("the dashboard families name their faces");
+    let handed: serde_json::Value = support::value(&chart.theme("dashboard-dark").unwrap());
+    assert_eq!(handed["chrome"]["typeface"]["title"], face.title.as_str());
+    assert_eq!(
+        handed["chrome"]["typeface"]["tick_labels"],
+        face.tick_labels.as_str()
+    );
+
+    chart
+        .apply_theme("dashboard-dark")
+        .expect("the dark dashboard family");
+    let themed = chart_config(&chart);
+    assert_eq!(themed.background, member.chrome.background);
+    assert_eq!(themed.chart_title.text.font, face.title);
+    assert_eq!(themed.chart_title.text.color, member.chrome.ink);
+
+    chart.frame().expect("draw");
+    chart
+        .first_frame_ready()
+        .await
+        .expect("the frame completes");
+    let one = chart.export_png(1.0).await.expect("export at 1x");
+    let two = chart.export_png(2.0).await.expect("export at 2x");
+    assert!(one.length() > 0 && two.length() > one.length());
+
+    // The light family is another look on the same chart.
+    chart.apply_theme("dashboard").expect("the light family");
+    assert_eq!(
+        chart_config(&chart).background,
+        ThemeFamily::Dashboard
+            .theme(ChartKind::Line)
+            .chrome
+            .background
+    );
+    assert_ne!(chart_config(&chart).background, themed.background);
+}

@@ -179,19 +179,15 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
     chart
         .register_column_f32("sl-y", &[1.0, 1.0, 1.0, f32::NAN, 0.2, 0.2])
         .expect("y-column registration failed");
-    let series = vec![SeriesConfig {
-        series_id: "flow".into(),
-        source_id: None,
-        label: None,
-        x_column: "sl-x".into(),
-        y_column: "sl-y".into(),
-        z_column: None,
-        render_type: DataRenderType::Streamlines(StreamlineSeries {
-            line: renderer::DataLineStyleConfig::default().with_line_width(2.0),
-            arrows: Some(renderer::StreamlineArrows::default()),
-            color_map: None,
-        }),
-    }];
+    let series = vec![SeriesConfig::new(
+        "flow",
+        "sl-x",
+        "sl-y",
+        DataRenderType::Streamlines(
+            StreamlineSeries::new(renderer::DataLineStyleConfig::default().with_line_width(2.0))
+                .with_arrows(Some(renderer::StreamlineArrows::default())),
+        ),
+    )];
     let json = serde_json::to_string(&series).expect("series serialization failed");
     chart
         .set_series_json(&json)
@@ -293,34 +289,20 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
             .with_point_size_map(None)
     };
     let series = vec![
-        SeriesConfig {
-            source_id: Some("browser-direct-source".into()),
-            series_id: "browser-direct-series".into(),
-            label: None,
-            x_column: "browser-direct-x".into(),
-            y_column: "browser-direct-y".into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter()),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
-        },
-        SeriesConfig {
-            source_id: Some("browser-source".into()),
-            series_id: "browser-series".into(),
-            label: None,
-            x_column: "browser-pick-x".into(),
-            y_column: "browser-pick-y".into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter()),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
-        },
+        SeriesConfig::new(
+            "browser-direct-series",
+            "browser-direct-x",
+            "browser-direct-y",
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter())),
+        )
+        .with_source_id(Some("browser-direct-source".into())),
+        SeriesConfig::new(
+            "browser-series",
+            "browser-pick-x",
+            "browser-pick-y",
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter())),
+        )
+        .with_source_id(Some("browser-source".into())),
     ];
 
     let mut config = default::default_config();

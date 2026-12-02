@@ -172,17 +172,19 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
                 "bars",
                 "edges",
                 "heights",
-                DataRenderType::Histogram(HistogramSeries {
-                    bar: DataBarStyleConfig::new()
-                        .with_fill_color(Color::BLACK)
-                        .with_border_color(Color::BLACK)
-                        .with_border_width(0.0)
-                        .with_baseline(0.0)
-                        .with_gap_px(0.0)
-                        .with_width_ratio(1.0)
-                        .with_orientation(BarOrientation::Vertical)
-                        .with_bar_style_overrides(None),
-                }),
+                DataRenderType::Histogram(
+                    HistogramSeries::new().with_bar(
+                        DataBarStyleConfig::new()
+                            .with_fill_color(Color::BLACK)
+                            .with_border_color(Color::BLACK)
+                            .with_border_width(0.0)
+                            .with_baseline(0.0)
+                            .with_gap_px(0.0)
+                            .with_width_ratio(1.0)
+                            .with_orientation(BarOrientation::Vertical)
+                            .with_bar_style_overrides(None),
+                    ),
+                ),
             );
             chart
                 .set_series_json(&serde_json::to_string(&vec![bars]).unwrap())
@@ -217,20 +219,21 @@ fn show(chart: &mut figgy::FiggyChart, kind: &str) {
                 "field",
                 "fx",
                 "fy",
-                DataRenderType::Field(FieldSeries {
-                    matrix: MatrixRef {
-                        columns: (0..3).map(|i| format!("z{i}")).collect(),
-                        orientation: MatrixOrientation::ColumnsAreX,
-                        grid_layout: GridLayout::Edges,
-                    },
-                    fill: Some(FieldFillConfig {
-                        mode: FillMode::Continuous,
-                        shading: Shading::Flat,
-                        opacity: 1.0,
-                    }),
-                    contour: None,
-                    surface: None,
-                }),
+                DataRenderType::Field(
+                    FieldSeries::new(
+                        MatrixRef::new(
+                            (0..3).map(|i| format!("z{i}")).collect(),
+                            MatrixOrientation::ColumnsAreX,
+                        )
+                        .with_grid_layout(GridLayout::Edges),
+                    )
+                    .with_fill(Some(
+                        FieldFillConfig::new()
+                            .with_mode(FillMode::Continuous)
+                            .with_shading(Shading::Flat)
+                            .with_opacity(1.0),
+                    )),
+                ),
             );
             chart
                 .set_series_json(&serde_json::to_string(&vec![field]).unwrap())

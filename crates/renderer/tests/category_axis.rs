@@ -60,10 +60,11 @@ fn numeric_twin(axis: &mut AxisOptions, n: usize) {
     axis.max = n as f64 - 0.5;
     axis.major_spacing = 1.0;
     axis.minor_count = 0;
-    axis.label_style.format = LabelFormat::Plain(PlainNumberFormat {
-        decimals: Some(0),
-        trim_zeros: true,
-    });
+    axis.label_style.format = LabelFormat::Plain(
+        PlainNumberFormat::new()
+            .with_decimals(Some(0))
+            .with_trim_zeros(true),
+    );
 }
 
 fn base_config() -> Config {
@@ -169,30 +170,22 @@ fn a_categorical_axis_rasterizes_like_its_numeric_twin() {
 }
 
 fn markers(id: &str, x: &str, y: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(Color::from_rgb8(31, 119, 180))
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(12.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(31, 119, 180))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(12.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 /// Seven categories on X, values on a numeric Y, markers at the category
@@ -305,14 +298,14 @@ fn data_on_a_categorical_axis_picks_and_highlights_at_its_category() {
         .block_on()
         .unwrap();
     let mut selected = cfg.clone();
-    selected.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            series_id: "m".into(),
-            source_id: None,
-            point_index: 3,
-        }],
-        ..Default::default()
-    });
+    selected.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                series_id: "m".into(),
+                source_id: None,
+                point_index: 3,
+            }]),
+        );
     let highlighted = r
         .export_rgba(
             renderer::ExportSource::chart(&Chart::new(selected), &series),
@@ -458,10 +451,8 @@ fn category_labels_are_the_tick_label_element_of_their_side() {
 fn an_overlay_axis_may_be_categorical() {
     let mut cfg = base_config();
     cfg.right_y.label_style.label_visible = false;
-    cfg.overlays.push(OverlayLayer {
-        series: vec!["level".into()],
-        ..Default::default()
-    });
+    cfg.overlays
+        .push(OverlayLayer::new().with_series(vec!["level".into()]));
     cfg.overlays[0].y_axis.categories = categories(&DAYS);
     cfg.overlays[0].y_axis.label_style.label_visible = true;
     cfg.set_active_layer(LayerRef::Overlay(0));

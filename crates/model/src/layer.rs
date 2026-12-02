@@ -20,6 +20,7 @@
 /// without the field routes the pointer to the chart's own elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LayerRef {
     /// The chart's own series, axes and decorations.
     Base,
@@ -36,6 +37,38 @@ pub enum LayerRef {
     /// subplot, with its own or linked X and Y axes). An overlay index past the subplot's list reads as the
     /// subplot itself; a subplot index past the list reads as `Base`.
     SubplotOverlay(usize, usize),
+}
+
+impl LayerRef {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Base,
+        Self::Overlay(0),
+        Self::Annotations,
+        Self::Subplot(0),
+        Self::SubplotOverlay(0, 0),
+    ];
+}
+
+/// [`LayerRef::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn layer_ref_all_lists_every_variant() {
+    const ARMS: usize = 5;
+    let position = |value: &LayerRef| match value {
+        LayerRef::Base => 0,
+        LayerRef::Overlay(_) => 1,
+        LayerRef::Annotations => 2,
+        LayerRef::Subplot(_) => 3,
+        LayerRef::SubplotOverlay(..) => 4,
+    };
+    let positions: Vec<usize> = LayerRef::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl LayerRef {
@@ -86,12 +119,34 @@ pub(crate) fn set_bounded_active_layer(
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::annotation_layer")
 )]
+#[non_exhaustive]
 pub struct AnnotationLayer {
     /// Skips the layer's composite draws without re-rasterizing anything.
     pub visible: bool,
     /// The annotations in draw order. Omitted from JSON when empty.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub items: Vec<crate::annotation::Annotation>,
+}
+
+impl AnnotationLayer {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AnnotationLayer::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::annotation_layer()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::items`], for chained construction.
+    pub fn with_items(mut self, items: Vec<crate::annotation::Annotation>) -> Self {
+        self.items = items;
+        self
+    }
 }
 
 impl AnnotationLayer {
@@ -136,6 +191,7 @@ impl AnnotationLayer {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::overlay_layer")
 )]
+#[non_exhaustive]
 pub struct OverlayLayer {
     /// The overlay's own Y axis, drawn on the right side of the data area.
     /// Its `min` / `max` / `scale` / `inverted` are the data-to-pixel mapping
@@ -169,6 +225,51 @@ pub struct OverlayLayer {
     /// means the parent's single merged legend lists every layer's series.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub legend: Option<crate::legend::Legend>,
+}
+
+impl OverlayLayer {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `OverlayLayer::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::overlay_layer()
+    }
+
+    /// Sets [`Self::y_axis`], for chained construction.
+    pub fn with_y_axis(mut self, y_axis: crate::config::AxisOptions) -> Self {
+        self.y_axis = y_axis;
+        self
+    }
+
+    /// Sets [`Self::link_x`], for chained construction.
+    pub fn with_link_x(mut self, link_x: bool) -> Self {
+        self.link_x = link_x;
+        self
+    }
+
+    /// Sets [`Self::x_axis`], for chained construction.
+    pub fn with_x_axis(mut self, x_axis: crate::config::AxisOptions) -> Self {
+        self.x_axis = x_axis;
+        self
+    }
+
+    /// Sets [`Self::link_y`], for chained construction.
+    pub fn with_link_y(mut self, link_y: bool) -> Self {
+        self.link_y = link_y;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<String>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: Option<crate::legend::Legend>) -> Self {
+        self.legend = legend;
+        self
+    }
 }
 
 impl OverlayLayer {
@@ -209,11 +310,35 @@ fn is_false(value: &bool) -> bool {
 /// document's own `Config`) or one of its subplots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CellRef {
     /// The document's own chart.
     Parent,
     /// `subplots[index]`.
     Subplot(usize),
+}
+
+impl CellRef {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Parent, Self::Subplot(0)];
+}
+
+/// [`CellRef::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn cell_ref_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &CellRef| match value {
+        CellRef::Parent => 0,
+        CellRef::Subplot(_) => 1,
+    };
+    let positions: Vec<usize> = CellRef::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// One more chart drawn in the same document: a subplot.
@@ -237,6 +362,7 @@ pub enum CellRef {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::subplot")
 )]
+#[non_exhaustive]
 pub struct Subplot {
     /// The subplot's chart. Its own `subplots` must be empty (one level of
     /// nesting), its `annotations` default (the document has one annotation
@@ -296,15 +422,62 @@ pub struct Subplot {
     pub anchor: Option<InsetAnchor>,
 }
 
+impl Subplot {
+    /// Sets [`Self::config`], for chained construction.
+    pub fn with_config(mut self, config: crate::config::Config) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<String>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::marker`], for chained construction.
+    pub fn with_marker(mut self, marker: Option<InsetMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// Sets [`Self::anchor`], for chained construction.
+    pub fn with_anchor(mut self, anchor: Option<InsetAnchor>) -> Self {
+        self.anchor = anchor;
+        self
+    }
+}
+
 /// An inset's placement in its parent's plot ([`Subplot::anchor`], #392).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct InsetAnchor {
     /// The panel whose data area holds the inset.
     pub parent: CellRef,
     /// The frame's edges as fractions of the parent's data area,
     /// `[[left, right], [top, bottom]]`.
     pub frame: [[f64; 2]; 2],
+}
+
+impl InsetAnchor {
+    /// An inset over panel `parent` with its frame's edges at `frame`:
+    /// fractions of the parent's data area, `[[left, right], [top, bottom]]`.
+    pub fn new(parent: CellRef, frame: [[f64; 2]; 2]) -> Self {
+        Self { parent, frame }
+    }
+
+    /// Sets [`Self::parent`], for chained construction.
+    pub fn with_parent(mut self, parent: CellRef) -> Self {
+        self.parent = parent;
+        self
+    }
+
+    /// Sets [`Self::frame`], for chained construction.
+    pub fn with_frame(mut self, frame: [[f64; 2]; 2]) -> Self {
+        self.frame = frame;
+        self
+    }
 }
 
 /// How a subplot's text follows the size of its cell
@@ -322,12 +495,36 @@ pub struct InsetAnchor {
 /// never stored, so the document keeps the sizes it was written with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum SubplotTextScale {
     /// Draw the text at the stored sizes times the cell's factor.
     #[default]
     Auto,
     /// Draw the text at the stored sizes.
     Fixed,
+}
+
+impl SubplotTextScale {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Auto, Self::Fixed];
+}
+
+/// [`SubplotTextScale::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn subplot_text_scale_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &SubplotTextScale| match value {
+        SubplotTextScale::Auto => 0,
+        SubplotTextScale::Fixed => 1,
+    };
+    let positions: Vec<usize> = SubplotTextScale::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl SubplotTextScale {
@@ -347,6 +544,7 @@ impl SubplotTextScale {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::inset_marker")
 )]
+#[non_exhaustive]
 pub struct InsetMarker {
     /// The window in the parent's data coordinates, `[[x0, x1], [y0, y1]]`.
     /// `None` (default, omitted) derives it from the inset
@@ -359,7 +557,64 @@ pub struct InsetMarker {
     pub connectors: bool,
 }
 
+impl InsetMarker {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `InsetMarker::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::inset_marker()
+    }
+
+    /// Sets [`Self::window`], for chained construction.
+    pub fn with_window(mut self, window: Option<[[f64; 2]; 2]>) -> Self {
+        self.window = window;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: crate::annotation::AnnotationLineStyle) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::connectors`], for chained construction.
+    pub fn with_connectors(mut self, connectors: bool) -> Self {
+        self.connectors = connectors;
+        self
+    }
+}
+
 impl Subplot {
+    /// A subplot drawing `config` with the series `series` names, its axes
+    /// its own and no inset marker.
+    pub fn new(config: crate::config::Config, series: &[&str]) -> Self {
+        let mut subplot = crate::defaults::subplot();
+        subplot.config = config;
+        subplot.series = series.iter().map(|id| (*id).to_owned()).collect();
+        subplot
+    }
+
+    /// The subplot with its x axis following `target`'s `bottom_x` range,
+    /// scale and ticks.
+    pub fn with_link_x(mut self, target: CellRef) -> Self {
+        self.link_x = Some(target);
+        self
+    }
+
+    /// The subplot with its y axis following `target`'s `left_y` range,
+    /// scale and ticks.
+    pub fn with_link_y(mut self, target: CellRef) -> Self {
+        self.link_y = Some(target);
+        self
+    }
+
+    /// The subplot with its text following its cell (`Auto`, the default)
+    /// or drawn at its stored sizes (`Fixed`) (#292).
+    pub fn with_text_scale(mut self, text_scale: SubplotTextScale) -> Self {
+        self.text_scale = text_scale;
+        self
+    }
+
     /// `true` when this subplot draws `series_id`, on its base layer or on
     /// one of its overlays.
     pub fn owns_series(&self, series_id: &str) -> bool {

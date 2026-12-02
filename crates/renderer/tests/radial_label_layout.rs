@@ -56,12 +56,11 @@ fn assert_pixels(image: &RasterImage) {
 fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
     let mut renderer =
         harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let mut chart = RadialChart {
-        slices: (0..16)
+    let mut chart = RadialChart::new().with_slices(
+        (0..16)
             .map(|i| RadialSlice::new(format!("Group {i}"), 1., Color::from_rgb8(30, 110, 210)))
             .collect(),
-        ..Default::default()
-    };
+    );
     chart.format_labels();
     // Too small for its slices, an inside label moves outside with a
     // leader (#357), never shrunk below the readable minimum: the crowded
@@ -192,14 +191,13 @@ fn crowded_radial_labels_prepare_and_remain_in_the_hit_map() {
 fn inner_sunburst_labels_read_upright_or_hide() {
     let mut renderer =
         harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let node = |label: &str, value: f64, children: Vec<RadialSlice>| RadialSlice {
-        children,
-        ..RadialSlice::new(label, value, Color::from_rgb8(44, 160, 44))
+    let node = |label: &str, value: f64, children: Vec<RadialSlice>| {
+        RadialSlice::new(label, value, Color::from_rgb8(44, 160, 44)).with_children(children)
     };
-    let mut chart = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.14 },
-        labels: RadialLabels::Inside,
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.14 })
+        .with_labels(RadialLabels::Inside)
+        .with_slices(vec![
             node(
                 "Renewables",
                 46.0,
@@ -213,9 +211,7 @@ fn inner_sunburst_labels_read_upright_or_hide() {
                 54.0,
                 vec![node("All", 54.0, vec![node("Leaf", 54.0, vec![])])],
             ),
-        ],
-        ..Default::default()
-    };
+        ]);
     chart.format_labels();
     for scale in [1., 2.] {
         let frame = renderer
@@ -248,14 +244,13 @@ fn inner_sunburst_labels_read_upright_or_hide() {
 fn pulled_out_inner_labels_are_full_outside_labels() {
     let mut renderer =
         harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let node = |label: &str, value: f64, children: Vec<RadialSlice>| RadialSlice {
-        children,
-        ..RadialSlice::new(label, value, Color::from_rgb8(44, 160, 44))
+    let node = |label: &str, value: f64, children: Vec<RadialSlice>| {
+        RadialSlice::new(label, value, Color::from_rgb8(44, 160, 44)).with_children(children)
     };
-    let mut chart = RadialChart {
-        kind: RadialKind::Donut { inner_radius: 0.14 },
-        labels: RadialLabels::Outside,
-        slices: vec![
+    let mut chart = RadialChart::new()
+        .with_kind(RadialKind::Donut { inner_radius: 0.14 })
+        .with_labels(RadialLabels::Outside)
+        .with_slices(vec![
             node(
                 "Renewables",
                 46.0,
@@ -269,10 +264,8 @@ fn pulled_out_inner_labels_are_full_outside_labels() {
                 54.0,
                 vec![node("All", 54.0, vec![node("Leaf", 54.0, vec![])])],
             ),
-        ],
-        inner_label_fallback: InnerLabelFallback::Outside,
-        ..Default::default()
-    };
+        ])
+        .with_inner_label_fallback(InnerLabelFallback::Outside);
     chart.format_labels();
     let tiny = DecorationId::RadialLabel(RadialTarget { group: 1, index: 1 });
     for scale in [1., 2.] {

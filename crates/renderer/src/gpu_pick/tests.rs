@@ -180,20 +180,13 @@ fn scatter_series(
     y_column: &str,
     scatter: DataScatterStyleConfig,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: series_id.to_owned(),
-        source_id: source_id.map(str::to_owned),
-        label: None,
-        x_column: x_column.to_owned(),
-        y_column: y_column.to_owned(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(scatter),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        series_id.to_owned(),
+        x_column.to_owned(),
+        y_column.to_owned(),
+        DataRenderType::Xy(crate::data_config::XySeries::scatter(scatter)),
+    )
+    .with_source_id(source_id.map(str::to_owned))
 }
 
 #[cfg(feature = "test-internals")]
@@ -204,28 +197,21 @@ fn line_series(
     y_column: &str,
     line_width: f32,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: series_id.to_owned(),
-        source_id: source_id.map(str::to_owned),
-        label: None,
-        x_column: x_column.to_owned(),
-        y_column: y_column.to_owned(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(Color::BLACK)
-                    .with_line_width(line_width)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(crate::data_config::LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        series_id.to_owned(),
+        x_column.to_owned(),
+        y_column.to_owned(),
+        DataRenderType::Xy(crate::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(Color::BLACK)
+                .with_line_width(line_width)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(crate::data_config::LineInterpolation::Linear),
+        )),
+    )
+    .with_source_id(source_id.map(str::to_owned))
 }
 
 fn scatter_descriptor(
@@ -1340,14 +1326,8 @@ fn size_map_radius_parity_between_cpu_and_gpu_pickers() {
         .unwrap();
     }
 
-    let size_map = crate::data_config::PointSizeMap {
-        column: "size-s".into(),
-        domain_min: 0.0,
-        domain_max: 10.0,
-        min_px: 1.0,
-        max_px: 5.0,
-        scale: crate::data_config::SizeScale::Radius,
-    };
+    let size_map = crate::data_config::PointSizeMap::new("size-s", 0.0, 10.0, 1.0, 5.0)
+        .with_scale(crate::data_config::SizeScale::Radius);
     let scatter = DataScatterStyleConfig::new()
         .with_point_color(Color::BLACK)
         .with_point_shape(ScatterShape::CircleFilled)
@@ -2353,6 +2333,7 @@ fn exact_gpu_step_lines_match_cpu_picker_on_runs_risers_and_corners() {
                             "mid: nothing at y_b before the midpoint"
                         );
                     }
+                    _ => unreachable!("a variant this test does not cover (#551)"),
                 }
             }
         }
@@ -2393,20 +2374,13 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
         .with_fill(None)
         .with_fill_color(None)
         .with_interpolation(crate::data_config::LineInterpolation::Linear);
-    let first_series = SeriesConfig {
-        series_id: "first".into(),
-        source_id: Some("first-source".into()),
-        label: None,
-        x_column: "parity-tie-x0".into(),
-        y_column: "parity-tie-y0".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(scatter),
-            line: Some(line),
-            errors: None,
-            stem: None,
-        }),
-    };
+    let first_series = SeriesConfig::new(
+        "first",
+        "parity-tie-x0",
+        "parity-tie-y0",
+        DataRenderType::Xy(crate::data_config::XySeries::new(Some(scatter), Some(line))),
+    )
+    .with_source_id(Some("first-source".into()));
     let later_series = scatter_series(
         "later",
         Some("later-source"),

@@ -73,30 +73,22 @@ fn bare_chart(polar: PolarOptions) -> Chart {
 }
 
 fn scatter(id: &str, size: f32) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "theta".into(),
-        y_column: "r".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(RED)
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(size)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "theta",
+        "r",
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(RED)
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(size)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 fn line_style(width: f32) -> DataLineStyleConfig {
@@ -110,20 +102,12 @@ fn line_style(width: f32) -> DataLineStyleConfig {
 }
 
 fn line(id: &str, line: DataLineStyleConfig) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "theta".into(),
-        y_column: "r".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(line),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "theta",
+        "r",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line)),
+    )
 }
 
 fn upload(renderer: &mut Renderer, theta: Vec<f64>, r: Vec<f64>) {
@@ -145,6 +129,7 @@ fn polar_px(config: &Config, theta: f64, r: f64) -> (f64, f64) {
         AxisScale::Logarithmic => (r.ln() - axis.min.ln()) / (axis.max.ln() - axis.min.ln()),
         AxisScale::Linear => (r - axis.min) / (axis.max - axis.min),
         AxisScale::Probability(_) => unreachable!("a polar radius is linear or logarithmic"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     let t = if axis.inverted { 1.0 - t } else { t };
     let inner = f64::from(polar.inner_radius_fraction);
@@ -194,11 +179,9 @@ fn markers_land_on_the_ring_at_their_angle_in_both_directions() {
     for (polar, name) in [
         (PolarOptions::default(), "counter-clockwise from the right"),
         (
-            PolarOptions {
-                zero_angle_degrees: 90.0,
-                clockwise: true,
-                ..PolarOptions::default()
-            },
+            PolarOptions::new()
+                .with_zero_angle_degrees(90.0)
+                .with_clockwise(true),
             "clockwise from the top",
         ),
     ] {
@@ -254,10 +237,8 @@ fn chords_are_straight_and_arcs_follow_the_ring() {
     let mut renderer = renderer();
     upload(&mut renderer, vec![0.0, 90.0], vec![1.0, 1.0]);
     let chord = bare_chart(PolarOptions::default());
-    let arc = bare_chart(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 16 },
-        ..PolarOptions::default()
-    });
+    let arc =
+        bare_chart(PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 16 }));
     let series = [line("segment", line_style(4.0))];
     let img_chord = export(&mut renderer, &chord, &series);
     let img_arc = export(&mut renderer, &arc, &series);
@@ -293,10 +274,8 @@ fn area_fills_to_the_centre_and_sectors_clip_samples_outside() {
     style.fill = Some(LineFill::ToBaseline(0.0));
     style.fill_color = Some(Color::new(1.0, 0.0, 0.0, 0.5));
     let series = [line("filled", style)];
-    let full = bare_chart(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 8 },
-        ..PolarOptions::default()
-    });
+    let full =
+        bare_chart(PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 8 }));
     let img = export(&mut renderer, &full, &series);
     save("polar-fill-full", &img);
     let config = full.config();
@@ -311,11 +290,11 @@ fn area_fills_to_the_centre_and_sectors_clip_samples_outside() {
         is_tinted(at(&img, polar_px(config, 135.0, 0.5))),
         "fill between 90 and 180"
     );
-    let sector = bare_chart(PolarOptions {
-        sector: Some([0.0, 90.0]),
-        interpolation: PolarInterpolation::Arc { pieces: 8 },
-        ..PolarOptions::default()
-    });
+    let sector = bare_chart(
+        PolarOptions::new()
+            .with_sector(Some([0.0, 90.0]))
+            .with_interpolation(PolarInterpolation::Arc { pieces: 8 }),
+    );
     let img = export(&mut renderer, &sector, &series);
     let config = sector.config();
     assert!(
@@ -349,10 +328,8 @@ fn primitives_are_cut_at_the_outer_ring_the_hole_and_the_sector_edges() {
         vec![0.0, 90.0, 180.0],
         vec![0.4, 2.0, 2.0],
     );
-    let chart = bare_chart(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 16 },
-        ..PolarOptions::default()
-    });
+    let chart =
+        bare_chart(PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 16 }));
     let series = [line("path", line_style(4.0)), scatter("points", 10.0)];
     let img = export(&mut ring_renderer, &chart, &series);
     save("polar-clip-ring", &img);
@@ -378,10 +355,8 @@ fn primitives_are_cut_at_the_outer_ring_the_hole_and_the_sector_edges() {
         "ring edge"
     );
     let whole = count(&img, is_red);
-    let mut unclipped = bare_chart(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 16 },
-        ..PolarOptions::default()
-    });
+    let mut unclipped =
+        bare_chart(PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 16 }));
     unclipped.set_y_range(0.0, 2.0);
     let unclipped = export(&mut ring_renderer, &unclipped, &series);
     assert!(
@@ -392,10 +367,7 @@ fn primitives_are_cut_at_the_outer_ring_the_hole_and_the_sector_edges() {
     // A hole: a chord between opposite samples does not cross it.
     let mut hole_renderer = renderer();
     upload(&mut hole_renderer, vec![0.0, 180.0], vec![1.0, 1.0]);
-    let hole = bare_chart(PolarOptions {
-        inner_radius_fraction: 0.4,
-        ..PolarOptions::default()
-    });
+    let hole = bare_chart(PolarOptions::new().with_inner_radius_fraction(0.4));
     let img = export(&mut hole_renderer, &hole, &[line("path", line_style(4.0))]);
     let config = hole.config();
     let centre = (f64::from(geometry.center[0]), f64::from(geometry.center[1]));
@@ -413,11 +385,11 @@ fn primitives_are_cut_at_the_outer_ring_the_hole_and_the_sector_edges() {
     // A sector: an arc from 45 to 135 degrees is cut at 90.
     let mut sector_renderer = renderer();
     upload(&mut sector_renderer, vec![45.0, 135.0], vec![1.0, 1.0]);
-    let sector = bare_chart(PolarOptions {
-        sector: Some([0.0, 90.0]),
-        interpolation: PolarInterpolation::Arc { pieces: 16 },
-        ..PolarOptions::default()
-    });
+    let sector = bare_chart(
+        PolarOptions::new()
+            .with_sector(Some([0.0, 90.0]))
+            .with_interpolation(PolarInterpolation::Arc { pieces: 16 }),
+    );
     let img = export(
         &mut sector_renderer,
         &sector,
@@ -442,10 +414,7 @@ fn inner_radius_log_radius_and_below_range_samples() {
         vec![0.0, 90.0, 180.0, 270.0],
         vec![10.0, 1.0, 0.0, 0.01],
     );
-    let mut chart = bare_chart(PolarOptions {
-        inner_radius_fraction: 0.3,
-        ..PolarOptions::default()
-    });
+    let mut chart = bare_chart(PolarOptions::new().with_inner_radius_fraction(0.3));
     chart.config_mut().left_y.scale = AxisScale::Logarithmic;
     chart.set_y_range(0.1, 10.0);
     let img = export(&mut renderer, &chart, &[scatter("points", 8.0)]);
@@ -515,10 +484,7 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
     for (polar, on_arc) in [
         (PolarOptions::default(), false),
         (
-            PolarOptions {
-                interpolation: PolarInterpolation::Arc { pieces: 16 },
-                ..PolarOptions::default()
-            },
+            PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 16 }),
             true,
         ),
     ] {
@@ -527,10 +493,7 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         style.interpolation = LineInterpolation::Linear;
         let series = vec![
             scatter("points", 10.0),
-            SeriesConfig {
-                series_id: "path".into(),
-                ..line("path", style)
-            },
+            line("path", style).with_series_id("path".into()),
         ];
         let id = renderer
             .register_chart(chart.config().clone(), series.clone())
@@ -601,10 +564,7 @@ fn gpu_and_cpu_picking_agree_on_markers_chords_and_arcs() {
         // A sample inside a sector picks; one outside no longer exists.
         renderer.chart_mut(id).unwrap().remove().unwrap();
     }
-    let chart = bare_chart(PolarOptions {
-        sector: Some([0.0, 100.0]),
-        ..PolarOptions::default()
-    });
+    let chart = bare_chart(PolarOptions::new().with_sector(Some([0.0, 100.0])));
     let series = vec![scatter("points", 10.0)];
     let id = renderer
         .register_chart(chart.config().clone(), series.clone())
@@ -653,25 +613,24 @@ fn unsupported_series_and_overlays_are_explicit_errors() {
     let mut renderer = renderer();
     upload(&mut renderer, vec![0.0, 90.0, 180.0], vec![0.2, 0.6, 1.0]);
     let chart = bare_chart(PolarOptions::default());
-    let histogram = SeriesConfig {
-        series_id: "bins".into(),
-        source_id: None,
-        label: None,
-        x_column: "theta".into(),
-        y_column: "r".into(),
-        z_column: None,
-        render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig::new()
-                .with_fill_color(RED)
-                .with_border_color(Color::BLACK)
-                .with_border_width(1.0)
-                .with_baseline(0.0)
-                .with_gap_px(2.0)
-                .with_width_ratio(0.75)
-                .with_orientation(BarOrientation::Vertical)
-                .with_bar_style_overrides(None),
-        }),
-    };
+    let histogram = SeriesConfig::new(
+        "bins",
+        "theta",
+        "r",
+        DataRenderType::Histogram(
+            HistogramSeries::new().with_bar(
+                DataBarStyleConfig::new()
+                    .with_fill_color(RED)
+                    .with_border_color(Color::BLACK)
+                    .with_border_width(1.0)
+                    .with_baseline(0.0)
+                    .with_gap_px(2.0)
+                    .with_width_ratio(0.75)
+                    .with_orientation(BarOrientation::Vertical)
+                    .with_bar_style_overrides(None),
+            ),
+        ),
+    );
     match renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &[histogram]),
@@ -691,10 +650,8 @@ fn unsupported_series_and_overlays_are_explicit_errors() {
     }
     let mut stepped = line_style(2.0);
     stepped.interpolation = LineInterpolation::StepPost;
-    let arc = bare_chart(PolarOptions {
-        interpolation: PolarInterpolation::Arc { pieces: 4 },
-        ..PolarOptions::default()
-    });
+    let arc =
+        bare_chart(PolarOptions::new().with_interpolation(PolarInterpolation::Arc { pieces: 4 }));
     assert!(matches!(
         renderer
             .export_rgba(
@@ -758,15 +715,10 @@ fn polar_and_cartesian_subplots_share_a_document_and_cartesian_pixels_are_unchan
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.config_mut().subplots.push(Subplot {
-        config: subplot.clone(),
-        series: vec!["polar_points".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .config_mut()
+        .subplots
+        .push(Subplot::new(subplot.clone(), &["polar_points"]).with_text_scale(Default::default()));
     let mut polar_points = scatter("polar_points", 8.0);
     polar_points.series_id = "polar_points".into();
     let series = [scatter("points", 8.0), polar_points];
@@ -798,10 +750,7 @@ fn polar_and_cartesian_subplots_share_a_document_and_cartesian_pixels_are_unchan
 fn grid_axes_and_labels_draw_rings_spokes_and_angle_formats_at_both_scales() {
     let mut renderer = renderer();
     upload(&mut renderer, vec![0.0], vec![0.5]);
-    let mut chart = bare_chart(PolarOptions {
-        angle_unit: AngleUnit::Radians,
-        ..PolarOptions::default()
-    });
+    let mut chart = bare_chart(PolarOptions::new().with_angle_unit(AngleUnit::Radians));
     chart.set_x_range(0.0, std::f64::consts::TAU);
     {
         let config = chart.config_mut();
@@ -898,10 +847,8 @@ fn label_offsets_move_labels_along_spokes_and_in_the_ray_frame() {
     let mut renderer = renderer();
     upload(&mut renderer, vec![0.0], vec![0.5]);
     let chart_with = |angle: f64, bottom: [f32; 2], left: [f32; 2], radius_labels: bool| {
-        let mut chart = bare_chart(PolarOptions {
-            radial_label_angle_degrees: Some(angle),
-            ..PolarOptions::default()
-        });
+        let mut chart =
+            bare_chart(PolarOptions::new().with_radial_label_angle_degrees(Some(angle)));
         chart.set_x_range(0.0, 360.0);
         let config = chart.config_mut();
         config.bottom_x.major_spacing = 90.0;
@@ -1082,10 +1029,8 @@ fn radius_labels_survive_rotating_the_ray() {
     use renderer::CpuTextMeasure;
     use renderer::layout::{DrawnPart, Element, RectF, Side};
     let labels = |angle: f64, max: f64, font_size: f32| {
-        let mut chart = bare_chart(PolarOptions {
-            radial_label_angle_degrees: Some(angle),
-            ..PolarOptions::default()
-        });
+        let mut chart =
+            bare_chart(PolarOptions::new().with_radial_label_angle_degrees(Some(angle)));
         chart.set_y_range(0.0, max);
         let config = chart.config_mut();
         config.left_y.major_spacing = 0.5;
@@ -1244,22 +1189,10 @@ fn polar_geometry_edits_refresh_the_dash_phase() {
     let series = [line("spiral", dashed)];
     let base = PolarOptions::default();
     let edits = [
-        PolarOptions {
-            inner_radius_fraction: 0.35,
-            ..base.clone()
-        },
-        PolarOptions {
-            sector: Some([0.0, 270.0]),
-            ..base.clone()
-        },
-        PolarOptions {
-            zero_angle_degrees: 90.0,
-            ..base.clone()
-        },
-        PolarOptions {
-            clockwise: true,
-            ..base.clone()
-        },
+        base.clone().with_inner_radius_fraction(0.35),
+        base.clone().with_sector(Some([0.0, 270.0])),
+        base.clone().with_zero_angle_degrees(90.0),
+        base.clone().with_clockwise(true),
     ];
     for edited in edits {
         let mut reused = renderer();

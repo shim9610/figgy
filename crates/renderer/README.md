@@ -21,14 +21,26 @@ Add this dependency to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
+```
+
+The default features bundle three fonts (about 3 MB): Liberation Sans for text
+(`font-sans`), New Computer Modern Math for formulas (`font-math`) and Dewdrop
+Pen for sketch charts (`font-handwritten`); `bundled-fonts` enables all three.
+A host that ships its own fonts sets `default-features = false`, enables the
+features it keeps (`helpers` for the `Default` impls the examples use) and
+registers its faces with `renderer::register_font_bytes`. Text that no face can
+draw then fails with `FiggyError::NoFont { role }` instead of drawing boxes; see
+[fonts](https://github.com/shim9610/figgy/blob/master/crates/renderer/API.md#fonts).
+
+```toml
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
 ```
 
 The Cargo package is **`figgy-renderer`**; the Rust import is **`renderer`**.
-This README describes 0.19.0-beta.4, which is not on crates.io: the latest
-release there is 0.18.1 (with figgy-model 0.12.1), whose API differs. Until
-0.19.0 is published, depend on the repository's default branch, `master`, as
-above, or, for a local checkout, replace `git` with
+This README describes 0.19.0 (with figgy-model 0.13.0). To build against the
+repository's default branch, `master`, replace `version` with
+`git = "https://github.com/shim9610/figgy"`, or, for a local checkout, with
 `path = "../figgy/crates/renderer"`. Code written for 0.18
 needs the changes listed in the 0.19 entry of the
 [changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md).
@@ -86,8 +98,9 @@ sources or streamed data. Categorical bars and box plots are `Renderer`
 series over a categorical axis, and radar series over the categorical angle
 axis of a polar chart; the legacy `CategoricalChart`, `BoxPlotChart` and
 `RadarChart` documents are kept as readers for documents written before 0.13.
-Both renderers can share a
-`RendererDevice`; each maintains its own resource budget. Vector fields, point
+A radial chart is a chart kind of the same `Renderer`
+(`register_radial_chart`, reached through its `RadialChartId`), so it shares
+the renderer's device, resource budget and frames. Vector fields, point
 colour and size maps, area fills, step lines, overlay axes and subplots are
 `Renderer` features declared in `SeriesConfig` and `Config`; see the
 [configuration reference](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md). Budgets apply to checked
@@ -98,8 +111,8 @@ allocation paths, not total device VRAM; see the
 
 Prepare and draw the current model, pick against the displayed frame, then edit
 the model. For Cartesian charts, refresh changed axes/decorations and recreate
-affected caller-owned `ChartStyle` values before preparing again. The radial
-renderer updates its derived resources in `prepare`.
+affected caller-owned `ChartStyle` values before preparing again. A radial
+chart updates its derived resources in `radial_chart(id)?.prepare`.
 Export that same model to preserve selection, moved
 labels and the drawing area. Data picking and decoration hit maps are separate;
 use the renderer's measured bounds when selecting titles, labels, axes or handles.
@@ -130,6 +143,11 @@ it returns the same encoded values for the same source revision; see the
 | Feature | Purpose |
 | --- | --- |
 | `helpers` (default) | Host conveniences: `Default` on the document types, the `default` builders and series constructors, `theme`, `Renderer::headless`/`headless_blocking` and `save_blocking`. The library itself builds without it. |
+| `bundled-fonts` (default) | The three bundled fonts, `font-sans`, `font-math` and `font-handwritten` together. |
+| `font-sans` | Liberation Sans, four styles (SIL OFL 1.1): the default text face. |
+| `font-math` | New Computer Modern Math (GUST Font License): the math face of formulas. |
+| `font-handwritten` | Dewdrop Pen, four styles (MIT): the handwritten face of sketch charts. |
+| `font-dashboard` | Optional, off by default and not in `bundled-fonts`: Figgy Dashboard Sans, four weights (MIT, about 350 KB, tabular figures), the face of the `dashboard` and `dashboard-dark` theme families. `RichText.font` names it as `"Figgy Dashboard Sans"` (Regular, Bold for a bold segment), `"Figgy Dashboard Sans Medium"` and `"Figgy Dashboard Sans SemiBold"`; without the feature those names fall back like any unknown family. |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 
@@ -154,9 +172,11 @@ full native integration examples.
 ## License and verification
 
 Code is licensed under MIT OR Apache-2.0. Bundled fonts retain their respective
-OFL and GUST notices in `fonts/`: Liberation Sans and Comic Neue under the SIL
-OFL 1.1, and New Computer Modern Math, the math face, under the GUST Font
-License (shipped unmodified). The package includes source, shaders, fonts, guides,
+notices in `fonts/`: Liberation Sans under the SIL OFL 1.1, Dewdrop Pen, the
+handwritten face, under the MIT License, New Computer Modern Math, the math
+face, under the GUST Font License (shipped unmodified), and Figgy Dashboard
+Sans, embedded only with the optional `font-dashboard` feature, under the MIT
+License. The package includes source, shaders, fonts, guides,
 runnable examples, tests and test fixtures. Gallery PNG/GIF assets and the egui
 examples (a separate crate) stay in the Git repository and are not installed
 with the crate. Architecture illustrations link to a fixed public source revision.

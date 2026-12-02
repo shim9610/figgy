@@ -82,13 +82,13 @@ fn with_overlay() -> Config {
     let mut x_axis = AxisOptions::overlay_x("own x", RED);
     x_axis.out_margin = 50.0;
     let mut chart = Chart::new(bare_at(0));
-    chart.config_mut().overlays.push(OverlayLayer {
-        y_axis: AxisOptions::overlay_y("own y", RED),
-        link_x: false,
-        x_axis,
-        series: vec!["over".into()],
-        ..OverlayLayer::default()
-    });
+    chart.config_mut().overlays.push(
+        OverlayLayer::new()
+            .with_y_axis(AxisOptions::overlay_y("own y", RED))
+            .with_link_x(false)
+            .with_x_axis(x_axis)
+            .with_series(vec!["over".into()]),
+    );
     chart.set_overlay_x_range(0, 100.0, 200.0);
     chart.set_overlay_y_range(0, 0.0, 50.0);
     chart.config().clone()
@@ -246,11 +246,11 @@ fn an_exact_tie_between_layers_goes_to_the_active_layer() {
         markers("twin", "tx", "ty", RED),
     ];
     let mut chart = Chart::new(bare_at(0));
-    chart.config_mut().overlays.push(OverlayLayer {
-        y_axis: AxisOptions::overlay_y("twin y", RED),
-        series: vec!["twin".into()],
-        ..OverlayLayer::default()
-    });
+    chart.config_mut().overlays.push(
+        OverlayLayer::new()
+            .with_y_axis(AxisOptions::overlay_y("twin y", RED))
+            .with_series(vec!["twin".into()]),
+    );
     chart.set_overlay_y_range(0, 0.0, 100.0);
     let config = chart.config().clone();
     for scale in [1.0f32, 2.0] {
@@ -316,11 +316,9 @@ fn a_subplot_under_the_cursor_is_picked_on_its_own_axes() {
         markers("sub", "sx", "sy", RED),
     ];
     let mut config = bare_at(0);
-    config.subplots.push(renderer::Subplot {
-        config: bare_at(WIDTH),
-        series: vec!["sub".into()],
-        ..Default::default()
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(bare_at(WIDTH), &["sub"]));
     for scale in [1.0f32, 2.0] {
         for (index, (x, y)) in [(3.0, 30.0), (7.0, 70.0)].into_iter().enumerate() {
             let sub = config.subplots[0].config.clone();

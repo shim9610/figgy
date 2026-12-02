@@ -53,11 +53,11 @@ fn config() -> Config {
             .map(|i| Category::new(format!("c{i}"), format!("Label {i}")))
             .collect(),
     );
-    cfg.set_polar(Some(PolarOptions {
-        zero_angle_degrees: 90.0,
-        clockwise: true,
-        ..PolarOptions::default()
-    }));
+    cfg.set_polar(Some(
+        PolarOptions::new()
+            .with_zero_angle_degrees(90.0)
+            .with_clockwise(true),
+    ));
     cfg
 }
 
@@ -371,15 +371,9 @@ fn a_polar_subplot_has_its_own_category_labels_and_ring() {
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.subplots.push(renderer::Subplot {
-        config: inner,
-        series: vec![],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .subplots
+        .push(renderer::Subplot::new(inner, &[]).with_text_scale(Default::default()));
     let chart = parent.subplot_config(0).unwrap();
     let (x, y) = centre(label_box(&chart, 2));
     assert_eq!(
@@ -572,15 +566,11 @@ fn linked_polar_charts_keep_their_own_label_offsets() {
         width: WIDTH,
         height: HEIGHT,
     });
-    parent.subplots.push(renderer::Subplot {
-        config: inner,
-        series: vec![],
-        link_x: Some(renderer::CellRef::Parent),
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent.subplots.push(
+        renderer::Subplot::new(inner, &[])
+            .with_link_x(renderer::CellRef::Parent)
+            .with_text_scale(Default::default()),
+    );
     let m = measure(&parent);
     // Drag the subplot's label 1.
     let chart = parent.subplot_config(0).unwrap();

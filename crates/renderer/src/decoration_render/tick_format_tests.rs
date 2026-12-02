@@ -3,25 +3,23 @@
 
 use super::*;
 use crate::raster::Canvas;
-use crate::text::{MathKind, RichSegment, RichText};
+use crate::text::{MathKind, RichText};
 use crate::text_render::{FontPolicy, draw_rich_text, measure_rich_text};
 
 /// The label as the superscript flags wrote it before D3: the node
 /// dropped, its exponent slot flagged.
 fn as_flags(rt: &RichText) -> RichText {
-    RichText {
-        segments: rt
-            .segments
+    rt.clone().with_segments(
+        rt.segments
             .iter()
             .filter(|s| s.math_node.is_none())
-            .map(|s| RichSegment {
-                superscript: s.math_parent.is_some_and(|p| p.slot == 1),
-                math_parent: None,
-                ..s.clone()
+            .map(|s| {
+                s.clone()
+                    .with_superscript(s.math_parent.is_some_and(|p| p.slot == 1))
+                    .with_math_parent(None)
             })
             .collect(),
-        ..rt.clone()
-    }
+    )
 }
 
 fn pixels(rt: &RichText, policy: FontPolicy) -> Vec<u8> {

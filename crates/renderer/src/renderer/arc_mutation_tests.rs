@@ -120,7 +120,7 @@ fn every_config_leaf_the_arc_key_leaves_out_keeps_the_arc_prefix() {
         let tally = run(
             &format!("{name}: "),
             &config,
-            &["Comic Neue"],
+            &["Dewdrop Pen"],
             |label, next| {
                 if crate::chart::validate_renderer_config(&next).is_err() {
                     return Outcome::Rejected;
@@ -208,10 +208,9 @@ fn a_break_edit_rescans_the_arc_prefix() {
     .unwrap();
     let config = baseline(DrawStyle::Precise);
     let mut cut = config.clone();
-    cut.left_y.breaks = Some(crate::config::AxisBreaks {
-        ranges: vec![crate::config::AxisBreak::new(0.4, 0.6)],
-        ..Default::default()
-    });
+    cut.left_y.breaks = Some(
+        crate::config::AxisBreaks::new().with_ranges(vec![crate::config::AxisBreak::new(0.4, 0.6)]),
+    );
     let (before, len) = arc(&mut r, "arc-break", &config).expect("the baseline scans");
     let (after, after_len) = arc(&mut r, "arc-break", &cut).expect("the cut chart scans");
     assert!(after != before, "the break edit reused the unbroken prefix");
@@ -247,11 +246,11 @@ fn a_transform_that_needs_the_full_shaders_is_refused_on_basic_shaders() {
     let config = baseline(DrawStyle::Precise);
     let with = |ranges: Vec<crate::config::AxisBreak>, style| {
         let mut cut = config.clone();
-        cut.left_y.breaks = Some(crate::config::AxisBreaks {
-            ranges,
-            style,
-            ..Default::default()
-        });
+        cut.left_y.breaks = Some(
+            crate::config::AxisBreaks::new()
+                .with_ranges(ranges)
+                .with_style(style),
+        );
         cut
     };
     let continuous = crate::config::AxisBreakStyle::Continuous;

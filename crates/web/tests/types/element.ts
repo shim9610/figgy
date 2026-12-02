@@ -2,7 +2,13 @@
 // real outputs of `samples.ts` as arguments: `tsc --strict` must accept
 // every call and refuse the forms the API removed.
 import type { FiggyChartElement } from "../../figgy-chart";
-import type { FiggyConfig, FiggyDataPick, FiggySeriesConfig } from "../../figgy-types";
+import type {
+  FiggyConfig,
+  FiggyCreateOptions,
+  FiggyDataPick,
+  FiggyInitProgressCallback,
+  FiggySeriesConfig,
+} from "../../figgy-types";
 import {
   annotation_0,
   default_config,
@@ -30,6 +36,11 @@ export async function host(): Promise<void> {
   chart.dragAnnotation(id, 4, 2);
   chart.selectAnnotation(id);
   chart.removeAnnotation(id);
+  chart.removeAnnotation(chart.addCornerNote(rich_text_from_tex, "Bottom"));
+  chart.setAnnotation(id, chart.convertAnnotationAnchor(annotation_0, "Data"));
+  chart.addEventListener("figgy-init-progress", (event) => {
+    if (event.detail.phase === "finished") console.info(event.detail.scope, event.detail.stage);
+  });
 
   chart.setClearColor({ r: 1, g: 1, b: 1, a: 1 });
   chart.setBackground(null);
@@ -74,4 +85,13 @@ export async function host(): Promise<void> {
   chart.setSubplotArea(0, 10, 10, 200, 120);
   // @ts-expect-error A preset is a name, not a number.
   chart.applyAxisPreset(0);
+  const onProgress: FiggyInitProgressCallback = (event) => console.info(event.scope, event.stage, event.phase);
+  const created: FiggyCreateOptions = { shaders: "full", onProgress };
+  // @ts-expect-error The create options are camelCase: `onProgress`.
+  const snake: FiggyCreateOptions = { shaders: "full", on_progress: onProgress };
+  console.info(created, snake);
+  // @ts-expect-error A corner note takes a note alignment name.
+  chart.addCornerNote(rich_text_from_tex, "Middle");
+  // @ts-expect-error An anchor kind is "Data" or "Ratio".
+  chart.convertAnnotationAnchor(annotation_0, "Pixel");
 }

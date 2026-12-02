@@ -59,20 +59,18 @@ fn test_config(style: DrawStyle) -> Config {
 
 fn styles() -> [DrawStyle; 3] {
     [
-        DrawStyle::Sketch(SketchOptions {
-            amplitude_px: 2.4,
-            wavelength_px: 43.0,
-            seed: 73,
-        }),
-        DrawStyle::Milkyway(MilkywayOptions {
-            seed: 291,
-            planet_rim: 0.67,
-            ..Default::default()
-        }),
-        DrawStyle::Constellation(ConstellationOptions {
-            star_opacity: 0.79,
-            line_opacity: 0.37,
-        }),
+        DrawStyle::Sketch(
+            SketchOptions::new()
+                .with_amplitude_px(2.4)
+                .with_wavelength_px(43.0)
+                .with_seed(73),
+        ),
+        DrawStyle::Milkyway(MilkywayOptions::new().with_seed(291).with_planet_rim(0.67)),
+        DrawStyle::Constellation(
+            ConstellationOptions::new()
+                .with_star_opacity(0.79)
+                .with_line_opacity(0.37),
+        ),
     ]
 }
 
@@ -139,6 +137,7 @@ fn remap_resident(series: &mut SeriesConfig, remove_maps: bool) {
                     x: Some(err_x),
                     y: Some(err_y),
                     style: err_style,
+                    ..
                 }),
             ..
         }) => {
@@ -765,22 +764,21 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
                 error.cap_width = 0.0;
             }
             let mut cfg = declaration(id, "x", "y");
-            cfg.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(point),
-                line: None,
-                errors: Some(crate::data_config::ErrorBars {
-                    x: Some(ErrorRef::Asymmetric {
-                        lower: "ex_lo".into(),
-                        upper: "ex_hi".into(),
-                    }),
-                    y: Some(ErrorRef::Asymmetric {
-                        lower: "ey_lo".into(),
-                        upper: "ey_hi".into(),
-                    }),
-                    style: error,
-                }),
-                stem: None,
-            });
+            cfg.render_type = DataRenderType::Xy(
+                crate::data_config::XySeries::scatter(point).with_errors(Some(
+                    crate::data_config::ErrorBars::new(
+                        Some(ErrorRef::Asymmetric {
+                            lower: "ex_lo".into(),
+                            upper: "ex_hi".into(),
+                        }),
+                        Some(ErrorRef::Asymmetric {
+                            lower: "ey_lo".into(),
+                            upper: "ey_hi".into(),
+                        }),
+                        error,
+                    ),
+                )),
+            );
             cfg
         })
         .collect();
@@ -1188,9 +1186,9 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                         };
                         let mut series = declaration(id, "x", "y");
                         series.render_type = if mode == 2 {
-                            DataRenderType::Xy(crate::data_config::XySeries {
-                                scatter: Some(scatter(color)),
-                                line: Some(
+                            DataRenderType::Xy(crate::data_config::XySeries::new(
+                                Some(scatter(color)),
+                                Some(
                                     DataLineStyleConfig::new()
                                         .with_line_color(color)
                                         .with_line_width(2.5)
@@ -1201,33 +1199,27 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
                                             crate::data_config::LineInterpolation::Linear,
                                         ),
                                 ),
-                                errors: None,
-                                stem: None,
-                            })
+                            ))
                         } else if errorbars {
-                            DataRenderType::Xy(crate::data_config::XySeries {
-                                scatter: Some(scatter(color)),
-                                line: None,
-                                errors: Some(crate::data_config::ErrorBars {
-                                    x: Some(ErrorRef::Asymmetric {
-                                        lower: "ex_lo".into(),
-                                        upper: "ex_hi".into(),
-                                    }),
-                                    y: Some(ErrorRef::Asymmetric {
-                                        lower: "ey_lo".into(),
-                                        upper: "ey_hi".into(),
-                                    }),
-                                    style: error_style(color),
-                                }),
-                                stem: None,
-                            })
+                            DataRenderType::Xy(
+                                crate::data_config::XySeries::scatter(scatter(color)).with_errors(
+                                    Some(crate::data_config::ErrorBars::new(
+                                        Some(ErrorRef::Asymmetric {
+                                            lower: "ex_lo".into(),
+                                            upper: "ex_hi".into(),
+                                        }),
+                                        Some(ErrorRef::Asymmetric {
+                                            lower: "ey_lo".into(),
+                                            upper: "ey_hi".into(),
+                                        }),
+                                        error_style(color),
+                                    )),
+                                ),
+                            )
                         } else {
-                            DataRenderType::Xy(crate::data_config::XySeries {
-                                scatter: Some(scatter(color)),
-                                line: None,
-                                errors: None,
-                                stem: None,
-                            })
+                            DataRenderType::Xy(crate::data_config::XySeries::scatter(scatter(
+                                color,
+                            )))
                         };
                         series
                     })
@@ -1381,48 +1373,35 @@ fn styled_stream_suppressed_fields_are_exact_noops() {
             let empty = r.register_chart(config.clone(), Vec::new()).unwrap();
             let blank = draw_registered(&mut r, empty, &mut view, samples);
             for kind in 1..4 {
-                let matrix = MatrixRef {
-                    columns: vec!["z".into()],
-                    orientation: MatrixOrientation::ColumnsAreX,
-                    grid_layout: GridLayout::Edges,
-                };
-                let fill = FieldFillConfig {
-                    mode: FillMode::Continuous,
-                    shading: Shading::Flat,
-                    opacity: 0.7,
-                };
-                let contour = ContourConfig {
-                    levels: vec![0.5],
-                    line: DataLineStyleConfig::new()
+                let matrix = MatrixRef::new(vec!["z".into()], MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Edges);
+                let fill = FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(0.7);
+                let contour = ContourConfig::new(
+                    vec![0.5],
+                    DataLineStyleConfig::new()
                         .with_line_color(Color::BLACK)
                         .with_line_width(2.0)
                         .with_line_style(LineStylePreset::Solid)
                         .with_fill(None)
                         .with_fill_color(None)
                         .with_interpolation(crate::data_config::LineInterpolation::Linear),
-                    per_level_color: None,
-                    labels: None,
-                };
+                );
                 let mut stream = declaration("suppressed", "x", "y");
                 stream.render_type = match kind {
-                    1 => DataRenderType::Field(crate::data_config::FieldSeries {
-                        matrix,
-                        fill: Some(fill),
-                        contour: None,
-                        surface: None,
-                    }),
-                    2 => DataRenderType::Field(crate::data_config::FieldSeries {
-                        matrix,
-                        fill: None,
-                        contour: Some(contour),
-                        surface: None,
-                    }),
-                    3 => DataRenderType::Field(crate::data_config::FieldSeries {
-                        matrix,
-                        fill: Some(fill),
-                        contour: Some(contour),
-                        surface: None,
-                    }),
+                    1 => DataRenderType::Field(
+                        crate::data_config::FieldSeries::new(matrix).with_fill(Some(fill)),
+                    ),
+                    2 => DataRenderType::Field(
+                        crate::data_config::FieldSeries::new(matrix).with_contour(Some(contour)),
+                    ),
+                    3 => DataRenderType::Field(
+                        crate::data_config::FieldSeries::new(matrix)
+                            .with_fill(Some(fill))
+                            .with_contour(Some(contour)),
+                    ),
                     _ => unreachable!(),
                 };
                 let mut resident = stream.clone();
@@ -1519,15 +1498,15 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
                 )
                 .unwrap();
             let mut series = declaration("arc-gated", "x", "a");
-            series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some({
+            series.render_type = DataRenderType::Xy(crate::data_config::XySeries::new(
+                Some({
                     let mut point = scatter(Color::BLACK);
                     point.point_style_index_column = None;
                     point.point_style_table = None;
                     point.point_style_overrides = None;
                     point
                 }),
-                line: Some(
+                Some(
                     DataLineStyleConfig::new()
                         .with_line_color(Color::BLACK)
                         .with_line_width(2.0)
@@ -1536,9 +1515,7 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
                         .with_fill_color(None)
                         .with_interpolation(crate::data_config::LineInterpolation::Linear),
                 ),
-                errors: None,
-                stem: None,
-            });
+            ));
             let id = r.register_chart(config, vec![series]).unwrap();
             let result = r.begin_streaming_chart(
                 id,
@@ -1566,20 +1543,18 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
         }
     }
     let mut series = declaration("precise-field", "x", "a");
-    series.render_type = DataRenderType::Field(crate::data_config::FieldSeries {
-        matrix: MatrixRef {
-            columns: vec!["a".into()],
-            orientation: MatrixOrientation::ColumnsAreX,
-            grid_layout: GridLayout::Edges,
-        },
-        fill: Some(FieldFillConfig {
-            mode: FillMode::Continuous,
-            shading: Shading::Flat,
-            opacity: 1.0,
-        }),
-        contour: None,
-        surface: None,
-    });
+    series.render_type = DataRenderType::Field(
+        crate::data_config::FieldSeries::new(
+            MatrixRef::new(vec!["a".into()], MatrixOrientation::ColumnsAreX)
+                .with_grid_layout(GridLayout::Edges),
+        )
+        .with_fill(Some(
+            FieldFillConfig::new()
+                .with_mode(FillMode::Continuous)
+                .with_shading(Shading::Flat)
+                .with_opacity(1.0),
+        )),
+    );
     assert!(
         PrepareContext::validate_stream_series(&crate::default::default_config(), &series).is_ok()
     );

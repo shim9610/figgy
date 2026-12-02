@@ -196,6 +196,7 @@ fn the_axes_frame_the_data_area_and_the_legend_sits_in_its_corner() {
             LegendCorner::TopRight => (false, true),
             LegendCorner::BottomLeft => (true, false),
             LegendCorner::BottomRight => (false, false),
+            _ => unreachable!("a variant this test does not cover (#551)"),
         };
         assert_eq!(
             (cx < mid_x, cy < mid_y),

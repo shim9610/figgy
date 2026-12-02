@@ -22,17 +22,16 @@ use crate::tick::{
 
 fn contour_label_fixture() -> (Config, ContourLabelConfig) {
     let config = default_config();
-    let labels = ContourLabelConfig {
-        visible: true,
-        font_size: 12.0,
-        color: Color::BLACK,
-        format: LabelFormat::Decimal,
-        significant_digits: 3,
-        spacing_px: 80.0,
-        anchors: Vec::new(),
-        bg_color: Some(Color::WHITE),
-        bg_padding_px: 0.0,
-    };
+    let labels = ContourLabelConfig::new()
+        .with_visible(true)
+        .with_font_size(12.0)
+        .with_color(Color::BLACK)
+        .with_format(LabelFormat::Decimal)
+        .with_significant_digits(3)
+        .with_spacing_px(80.0)
+        .with_anchors(Vec::new())
+        .with_bg_color(Some(Color::WHITE))
+        .with_bg_padding_px(0.0);
     (config, labels)
 }
 
@@ -570,10 +569,9 @@ fn calendar_ticks_walk_no_spacing_and_raise_no_warning() {
     assert!(tick_warnings(&cfg).is_empty(), "{:?}", tick_warnings(&cfg));
 
     // The numeric policy walks both settings, so both are reported.
-    cfg.bottom_x.label_style.format = LabelFormat::Timestamp(TimestampLabelFormat {
-        tick_policy: TimestampTickPolicy::NumericSpacing,
-        ..TimestampLabelFormat::default()
-    });
+    cfg.bottom_x.label_style.format = LabelFormat::Timestamp(
+        TimestampLabelFormat::new().with_tick_policy(TimestampTickPolicy::NumericSpacing),
+    );
     let warned: Vec<_> = tick_warnings(&cfg)
         .iter()
         .filter_map(RenderWarning::axis)
@@ -1018,14 +1016,12 @@ fn logarithmic_labels_respect_precision_without_losing_tiny_values() {
 fn plain_labels_ignore_scale_spacing_and_digits() {
     for plain in [
         crate::format::PlainNumberFormat::AUTO,
-        crate::format::PlainNumberFormat {
-            decimals: Some(2),
-            trim_zeros: false,
-        },
-        crate::format::PlainNumberFormat {
-            decimals: Some(2),
-            trim_zeros: true,
-        },
+        crate::format::PlainNumberFormat::new()
+            .with_decimals(Some(2))
+            .with_trim_zeros(false),
+        crate::format::PlainNumberFormat::new()
+            .with_decimals(Some(2))
+            .with_trim_zeros(true),
     ] {
         let format = LabelFormat::Plain(plain);
         for value in [0.0, 2.5, 1000.0, 1.5e7, 3e-4, -12.25] {
@@ -1072,11 +1068,11 @@ fn fitted_numeric_labels_fit_default_title_and_colorbar_bands() {
             Side::Left,
             &config.chart_area,
             &da,
-            TitleBand {
-                out_margin: axis.out_margin,
-                chart_title_margin: config.chart_title.top_margin,
-                edge_inset: config.colorbar_band(&Side::Left),
-            },
+            TitleBand::new(
+                axis.out_margin,
+                config.chart_title.top_margin,
+                config.colorbar_band(&Side::Left),
+            ),
             (0.0, 0.0),
             metrics,
         )
@@ -1247,10 +1243,7 @@ fn sketch_test_config(seed: u32) -> Config {
     cfg.legend.content = RichText::plain("series A", Color::BLACK, 14.0, "");
     cfg.grid.show_minor_x = true;
     cfg.grid.show_minor_y = true;
-    cfg.draw_style = DrawStyle::Sketch(SketchOptions {
-        seed,
-        ..SketchOptions::default()
-    });
+    cfg.draw_style = DrawStyle::Sketch(SketchOptions::new().with_seed(seed));
     cfg
 }
 

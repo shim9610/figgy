@@ -452,3 +452,12 @@ pub(crate) fn config_with_host_label_format(mut config: Config) -> Config {
 pub(crate) fn host_config() -> Config {
     config_with_host_label_format(config())
 }
+
+/// A new chart's colour bar ([`ColorBarOptions::new`],
+/// `default_colorbar_options`): the documented default with the host tick
+/// label format.
+pub(crate) fn host_color_bar_options() -> ColorBarOptions {
+    let mut bar = color_bar_options();
+    bar.axis.label_style.format = host_label_format();
+    bar
+}

@@ -225,6 +225,7 @@ pub(crate) fn index_lane(hi: f32, lo: f32) -> u32 {
 /// published. Existing full-column adapters remain source-compatible and
 /// report `Unsupported` until they implement the range method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ColumnRangeWriteError {
     Unsupported,
     InvalidRange,

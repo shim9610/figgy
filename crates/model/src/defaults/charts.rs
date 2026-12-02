@@ -225,6 +225,16 @@ pub(crate) fn radial_chart() -> RadialChart {
     }
 }
 
+/// A new radial chart as hosts build it: [`radial_chart`] in the host
+/// default style ([`RadialStyle::sunburst`], #357). `RadialChart::new()` and,
+/// with the `helpers` feature, `RadialChart::default()` return it; a document
+/// that omits a field still reads [`radial_chart`].
+pub(crate) fn host_radial_chart() -> RadialChart {
+    let mut chart = radial_chart();
+    chart.style = RadialStyle::sunburst();
+    chart
+}
+
 /// The documented default of [`RadialInteraction`]: the value a document that
 /// omits it takes.
 pub(crate) fn radial_interaction() -> RadialInteraction {
@@ -328,4 +338,13 @@ pub(crate) fn radial_label_decimals() -> usize {
 #[cfg(feature = "serde")]
 pub(crate) fn parallel_axis_scale() -> crate::config::AxisScale {
     crate::config::AxisScale::Linear
+}
+
+/// The default of [`SurfaceWireframe`]: what [`SurfaceWireframe::new`] and,
+/// with `helpers`, `Default` give. A black wireframe 1 px wide.
+pub(crate) fn surface_wireframe() -> SurfaceWireframe {
+    SurfaceWireframe {
+        color: Color::BLACK,
+        width: 1.0,
+    }
 }

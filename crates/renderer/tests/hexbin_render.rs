@@ -155,28 +155,22 @@ fn chart() -> Chart {
 }
 
 fn hexbin(ids: &[String], orientation: MatrixOrientation) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "hex".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "hx".into(),
-        y_column: "hy".into(),
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.to_vec(),
-                orientation,
-                grid_layout: GridLayout::Hexagonal,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(
+                MatrixRef::new(ids.to_vec(), orientation).with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    )
 }
 
 /// The pixel is the colour the CPU ramp gives `want`, within the two
@@ -541,15 +535,15 @@ fn the_pick_answers_the_painted_cell() {
     );
     // The picked cell steps over the lattice as any matrix cell.
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "hex".into(),
-            x_index: 2,
-            y_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "hex".into(),
+                x_index: 2,
+                y_index: 1,
+            }]),
+        );
     let series = vec![hexbin(&ids, MatrixOrientation::ColumnsAreX)];
     let len = |id: &str| match id {
         "hx" => Some(COLS),
@@ -591,19 +585,20 @@ fn the_selected_hexagon_outlines_its_six_edges() {
     let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
     let mut chart = chart();
     let width_px = 3.0f32;
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "hex".into(),
-            x_index: 2,
-            y_index: 1,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        outline_width_px: width_px,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "hex".into(),
+                x_index: 2,
+                y_index: 1,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(width_px)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let series = [hexbin(&ids, MatrixOrientation::ColumnsAreX)];
     let img = r
         .export_rgba(
@@ -721,6 +716,7 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
         fill: Some(fill),
         contour: None,
         surface: _,
+        ..
     }) = &mut interpolated.render_type
     {
         fill.shading = Shading::Interpolated;
@@ -729,34 +725,29 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
         reason(&mut r, chart.config(), interpolated),
         renderer::RuleKind::HexagonalShading
     );
-    let contour = SeriesConfig {
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.clone(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Hexagonal,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels: vec![5.0],
-                line: DataLineStyleConfig::new()
+    let contour =
+        hexbin(&ids, MatrixOrientation::ColumnsAreX).with_render_type(DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(
+                MatrixRef::new(ids.clone(), MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(ContourConfig::new(
+                vec![5.0],
+                DataLineStyleConfig::new()
                     .with_line_style(LineStylePreset::Solid)
                     .with_line_color(Color::BLACK)
                     .with_line_width(1.0)
                     .with_fill(None)
                     .with_fill_color(None)
                     .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: None,
-                labels: None,
-            }),
-            surface: None,
-        }),
-        ..hexbin(&ids, MatrixOrientation::ColumnsAreX)
-    };
+            ))),
+        ));
     assert_eq!(
         reason(&mut r, chart.config(), contour),
         renderer::RuleKind::HexagonalContours

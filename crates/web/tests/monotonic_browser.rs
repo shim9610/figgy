@@ -7,7 +7,8 @@
 //! set by `set_monotonic`, the resize and the layout fit applied with the
 //! group's source (`resize_monotonic`, `fit_layout`); a plot-area resize
 //! gesture that proposes a rect the host applies; a theme without one; a
-//! pick over the kept points; and an export at 2x with the group's source.
+//! pick over the kept points; an export at 2x with the group's source;
+//! and a fill to the baseline drawn and exported at 1x and 2x (#532).
 
 mod support;
 
@@ -277,6 +278,75 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
         .await
         .unwrap();
     assert!(png.length() > 0);
+}
+
+/// A monotonic line filled to a baseline through its `line.fill` (#532):
+/// the document reads back with the fill, the chart draws and exports it at
+/// 1x and 2x with the group's source, the filled export differs from the
+/// unfilled one, and a fill to another series is refused with
+/// `code` `"monotonic_fill"`, changing nothing.
+#[wasm_bindgen_test(async)]
+async fn a_fill_to_the_baseline_draws_and_exports() {
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let a: Vec<f64> = (0..N).map(value).collect();
+    let b: Vec<f64> = (0..N).map(|i| -value(i)).collect();
+    let plain = vec![
+        SeriesConfig::monotonic_line("a", "daq", 0),
+        SeriesConfig::monotonic_line("b", "daq", 1),
+    ];
+    let filled = vec![
+        SeriesConfig::monotonic_line("a", "daq", 0)
+            .fill_to(0.0)
+            .fill_color(renderer::Color::new(0.2, 0.4, 0.9, 0.5)),
+        SeriesConfig::monotonic_line("b", "daq", 1),
+    ];
+
+    let mut export = async |series: &[SeriesConfig], scale: f32| {
+        chart
+            .set_monotonic_document(support::js(&config()), support::js(&series))
+            .unwrap();
+        chart
+            .set_monotonic(
+                support::mono_source("daq", 0.0, 1.0, channel_list(&a, &b).into(), None, None),
+                "autoscale".into(),
+            )
+            .unwrap();
+        chart.frame().unwrap();
+        chart
+            .export_png_monotonic(scale, sources(&a, &b))
+            .await
+            .unwrap()
+            .to_vec()
+    };
+    let unfilled = export(&plain, 1.0).await;
+    let one = export(&filled, 1.0).await;
+    let two = export(&filled, 2.0).await;
+    assert!(!one.is_empty() && two.len() > one.len());
+    assert_ne!(one, unfilled, "the fill draws");
+
+    // The fill is the line's own `fill`: it reads back as it was set.
+    let series: serde_json::Value =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
+    let line = &series[0]["render_type"]["MonotonicLine"]["line"];
+    assert_eq!(line["fill"], serde_json::json!({ "ToBaseline": 0.0 }));
+    assert!(line["fill_color"].is_object());
+    assert!(
+        series[1]["render_type"]["MonotonicLine"]["line"]
+            .get("fill")
+            .is_none()
+    );
+    chart.first_frame_ready().await.unwrap();
+
+    // A fill to another series is refused and the chart keeps its document.
+    let before = chart.get_series_json().unwrap();
+    let mut to_series = serde_json::to_value(&filled).unwrap();
+    to_series[0]["render_type"]["MonotonicLine"]["line"]["fill"] =
+        serde_json::json!({ "ToSeries": "b" });
+    let refused = chart
+        .set_monotonic_document(support::js(&config()), support::js(&to_series))
+        .unwrap_err();
+    assert_eq!(support::code(&refused).as_deref(), Some("monotonic_fill"));
+    assert_eq!(chart.get_series_json().unwrap(), before);
 }
 
 fn x_range(min: f64, max: f64) -> JsValue {

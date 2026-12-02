@@ -19,7 +19,8 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = createWithProgress)]
     pub async fn create_with_progress(
         canvas: HtmlCanvasElement,
-        #[wasm_bindgen(js_name = onEvent)] on_event: js_sys::Function,
+        #[wasm_bindgen(js_name = onEvent, unchecked_param_type = "FiggyInitProgressCallback")]
+        on_event: js_sys::Function,
     ) -> Result<FiggyChart, JsValue> {
         create_chart_kernel(canvas, Some(on_event), renderer::ShaderSet::Basic).await
     }
@@ -32,7 +33,7 @@ impl FiggyChart {
     ///   config first has an axis break, a probability axis or polar
     ///   coordinates. A host that knows it will show such a chart passes
     ///   `"full"`, so the basic set is never compiled and discarded.
-    /// - `on_progress`: the callback of [`Self::create_with_progress`].
+    /// - `onProgress`: the callback of [`Self::create_with_progress`].
     ///
     /// An unknown option, or a `shaders` value other than those two,
     /// rejects the promise with an `Error` that names it; nothing is
@@ -41,7 +42,7 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = createWithOptions)]
     pub async fn create_with_options(
         canvas: HtmlCanvasElement,
-        #[wasm_bindgen(unchecked_param_type = "FiggyCreateOptions")] options: JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyCreateOptions")] options: JsValue,
     ) -> Result<FiggyChart, JsValue> {
         let (set, on_progress) = create_options(&options)?;
         create_chart_kernel(canvas, on_progress, set).await
@@ -132,7 +133,8 @@ impl FiggyChart {
             .collect();
         sources.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
         let resources: Vec<_> = GpuResourceKind::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|kind| {
                 serde_json::json!({
                     "kind": kind.label(),

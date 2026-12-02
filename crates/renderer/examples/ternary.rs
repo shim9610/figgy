@@ -193,7 +193,7 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
     config.right_y = config.left_y.clone();
     config.right_y.title_option.text.segments =
         renderer::text::rich_segments_from_label("Silt (%)");
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     for axis in [
         &mut config.bottom_x,
         &mut config.left_y,
@@ -219,12 +219,11 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
             *name,
             format!("class-{k}-sand"),
             format!("class-{k}-clay"),
-            DataRenderType::Ternary(TernarySeries {
-                c_column: format!("class-{k}-silt").into(),
-                scatter: None,
-                line: Some(DataLineStyleConfig::default()),
-                region: Some(TernaryRegionStyle::default()),
-            }),
+            DataRenderType::Ternary(
+                TernarySeries::new(format!("class-{k}-silt"))
+                    .with_line(Some(DataLineStyleConfig::default()))
+                    .with_region(Some(TernaryRegionStyle::default())),
+            ),
         ));
     }
 

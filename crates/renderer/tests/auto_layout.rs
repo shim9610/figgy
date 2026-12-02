@@ -148,11 +148,10 @@ fn gallery_subplot_documents() -> [(&'static str, Config, Vec<renderer::SeriesCo
         .into_iter()
         .zip(sensors)
         .enumerate()
-        .map(|(k, ((x, y), (id, title, unit, ..)))| Subplot {
-            config: cell(x, y, title, "Hour", unit).config().clone(),
-            series: vec![id.to_string()],
-            link_x: (k > 0).then_some(CellRef::Subplot(0)),
-            ..Default::default()
+        .map(|(k, ((x, y), (id, title, unit, ..)))| {
+            let mut subplot = Subplot::new(cell(x, y, title, "Hour", unit).config().clone(), &[id]);
+            subplot.link_x = (k > 0).then_some(CellRef::Subplot(0));
+            subplot
         })
         .collect();
     let mut small = Chart::new(small);
@@ -188,10 +187,9 @@ fn gallery_subplot_documents() -> [(&'static str, Config, Vec<renderer::SeriesCo
             .with_x_title(x_title)
             .with_y_title(y_title)
     };
-    let subplot = |chart: Chart, series: &[&str]| Subplot {
-        config: chart.config().clone(),
-        series: series.iter().map(|id| id.to_string()).collect(),
-        ..Default::default()
+    let subplot = |chart: Chart, series: &[&str]| {
+        Subplot::new(chart.config().clone(), &[])
+            .with_series(series.iter().map(|id| id.to_string()).collect())
     };
     let mut mixed = cell(0, 0, "Temperature", "Hour", "°C").config().clone();
     let mut pressure = subplot(cell(480, 0, "Pressure", "Hour", "hPa"), &["pressure"]);
@@ -261,7 +259,7 @@ fn auto_layout_is_a_fixed_point_on_every_themed_scene_at_1x_and_2x() {
     let mut checked = 0;
     for (name, config, series) in &documents {
         let mut inputs = vec![("as built", config.clone())];
-        for family in ThemeFamily::ALL {
+        for &family in ThemeFamily::ALL {
             let mut themed = config.clone();
             let mut series = series.clone();
             Theme::apply_named(family.name(), &mut themed, &mut series, ThemeScope::All)
@@ -382,12 +380,13 @@ fn layout_changes(before: &Config, after: &Config) -> Vec<String> {
 //   padding), puts each axis title beside its labels in a band set to
 //   labels, the 9 px gap, title and padding (10 px past the 20 px bottom
 //   title, 11 px past the 22 px left one; the bottom title moves 8 px
-//   outward, the left one 26 px), holds the last x label's overhang past
+//   outward, the left one 25 px), holds the last x label's overhang past
 //   the 8 px right tick, shrinks the bottom colourbar's band to its labels,
 //   its 16 px title (half the 18 px label font past them) and 8 px of
 //   padding, and pads its two-line 30 px title by 0.3 em above and below;
 //   above its first baseline the band holds the font's line ascent, which
-//   rises past the ink of "Released".
+//   rises past the ink of "Released". The document is a sketch, so its text
+//   is drawn in the handwritten face (Dewdrop Pen since #525).
 #[cfg(feature = "serde")]
 #[test]
 fn auto_layout_sets_the_default_and_the_released_config_documents_to_exact_bands() {
@@ -435,14 +434,14 @@ fn auto_layout_sets_the_default_and_the_released_config_documents_to_exact_bands
             (
                 "edited",
                 &[
-                    "top_x.out_margin 8 -> 20",
-                    "bottom_x.out_margin 80 -> 54",
+                    "top_x.out_margin 8 -> 21",
+                    "bottom_x.out_margin 80 -> 51",
                     "bottom_x.title_option.offset_y 0 -> 8",
-                    "left_y.out_margin 120 -> 97",
-                    "left_y.title_option.offset_y 0 -> -26",
-                    "right_y.out_margin 8 -> 15",
-                    "colorbar.axis.out_margin 60 -> 48",
-                    "chart_title.top_margin 48 -> 80",
+                    "left_y.out_margin 120 -> 94",
+                    "left_y.title_option.offset_y 0 -> -25",
+                    "right_y.out_margin 8 -> 14",
+                    "colorbar.axis.out_margin 60 -> 49",
+                    "chart_title.top_margin 48 -> 82",
                 ][..],
             ),
             (

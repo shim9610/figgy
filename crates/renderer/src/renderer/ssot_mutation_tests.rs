@@ -27,7 +27,7 @@ use crate::renderer::config_mutation::{Outcome, Tally, run};
 /// The series id, the column ids and a bundled font family other than the
 /// default: valid replacements for the string leaves of these documents.
 /// The first is also the value a synthesized string takes.
-const STRINGS: &[&str] = &["s", "x", "a", "Comic Neue"];
+const STRINGS: &[&str] = &["s", "x", "a", "Dewdrop Pen"];
 
 fn cache_revisions(r: &Renderer, id: ChartId) -> [RenderRevision; 5] {
     let revisions = r.chart_states[&id].revisions;
@@ -151,20 +151,19 @@ fn stream_prefix(oracle: &mut Renderer, config: &Config) -> Option<Vec<u8>> {
 fn picked_suite() -> (Config, Vec<SeriesConfig>) {
     use crate::config::{DataSelectionsConfig, PickedDataRef};
     let mut c = baseline();
-    c.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    c.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "s".into(),
             point_index: 2,
-        }],
-        ..Default::default()
-    });
+        }]),
+    );
     let mut series = declaration("s", "x", "a");
     let line = super::super::super::extract_line(&series.render_type)
         .unwrap()
         .into_owned();
-    series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(
+    series.render_type = DataRenderType::Xy(crate::data_config::XySeries::new(
+        Some(
             DataScatterStyleConfig::new()
                 .with_point_color(Color::BLACK)
                 .with_point_size(4.0)
@@ -175,10 +174,8 @@ fn picked_suite() -> (Config, Vec<SeriesConfig>) {
                 .with_point_color_map(None)
                 .with_point_size_map(None),
         ),
-        line: Some(line),
-        errors: None,
-        stem: None,
-    });
+        Some(line),
+    ));
     (c, vec![series])
 }
 

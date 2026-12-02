@@ -209,20 +209,21 @@ fn show_heatmap(chart: &mut FiggyChart) {
         "field",
         "fx",
         "fy",
-        DataRenderType::Field(FieldSeries {
-            matrix: MatrixRef {
-                columns: (0..3).map(|i| format!("z{i}")).collect(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Edges,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(
+                    (0..3).map(|i| format!("z{i}")).collect(),
+                    MatrixOrientation::ColumnsAreX,
+                )
+                .with_grid_layout(GridLayout::Edges),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
     );
     chart
         .set_series_json(&serde_json::to_string(&vec![field]).unwrap())
@@ -470,23 +471,25 @@ async fn a_vector_series_waits_for_its_module() {
         "arrows",
         "vx",
         "vy",
-        DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Points {
+        DataRenderType::Vector(
+            VectorSeries::new(VectorComponents::Points {
                 u: "vu".into(),
                 v: "vv".into(),
                 w: None,
-            },
-            style: VectorStyle::new()
-                .with_color(Color::BLACK)
-                .with_width_px(2.0)
-                .with_scale(VectorScale::Data { factor: 1.0 })
-                .with_pivot(VectorPivot::Tail)
-                .with_head_length_px(8.0)
-                .with_head_width_px(8.0)
-                .with_min_length_px(0.0)
-                .with_color_map(None)
-                .with_auto_scale(false),
-        }),
+            })
+            .with_style(
+                VectorStyle::new()
+                    .with_color(Color::BLACK)
+                    .with_width_px(2.0)
+                    .with_scale(VectorScale::Data { factor: 1.0 })
+                    .with_pivot(VectorPivot::Tail)
+                    .with_head_length_px(8.0)
+                    .with_head_width_px(8.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(None)
+                    .with_auto_scale(false),
+            ),
+        ),
     );
     chart
         .set_series_json(&serde_json::to_string(&vec![arrows]).unwrap())
@@ -528,7 +531,7 @@ async fn a_ternary_region_waits_for_its_module() {
     }
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.set_ternary(Some(renderer::TernaryOptions {}));
+    config.set_ternary(Some(renderer::TernaryOptions::new()));
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
@@ -536,15 +539,13 @@ async fn a_ternary_region_waits_for_its_module() {
         "region",
         "ta",
         "tb",
-        DataRenderType::Ternary(TernarySeries {
-            c_column: "tc".into(),
-            scatter: None,
-            line: None,
-            region: Some(renderer::TernaryRegionStyle {
-                color: renderer::Color::BLACK,
-                opacity: 0.5,
-            }),
-        }),
+        DataRenderType::Ternary(
+            TernarySeries::new("tc").with_region(Some(
+                renderer::TernaryRegionStyle::new()
+                    .with_color(renderer::Color::BLACK)
+                    .with_opacity(0.5),
+            )),
+        ),
     );
     chart
         .set_series_json(&serde_json::to_string(&vec![region]).unwrap())
@@ -732,17 +733,19 @@ async fn a_histogram_waits_for_its_envelope_scan() {
         "bars",
         "edges",
         "heights",
-        DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig::new()
-                .with_fill_color(renderer::Color::BLACK)
-                .with_border_color(renderer::Color::BLACK)
-                .with_border_width(0.0)
-                .with_baseline(0.0)
-                .with_gap_px(0.0)
-                .with_width_ratio(1.0)
-                .with_orientation(BarOrientation::Vertical)
-                .with_bar_style_overrides(None),
-        }),
+        DataRenderType::Histogram(
+            HistogramSeries::new().with_bar(
+                DataBarStyleConfig::new()
+                    .with_fill_color(renderer::Color::BLACK)
+                    .with_border_color(renderer::Color::BLACK)
+                    .with_border_width(0.0)
+                    .with_baseline(0.0)
+                    .with_gap_px(0.0)
+                    .with_width_ratio(1.0)
+                    .with_orientation(BarOrientation::Vertical)
+                    .with_bar_style_overrides(None),
+            ),
+        ),
     );
     chart
         .set_series_json(&serde_json::to_string(&vec![bars]).unwrap())

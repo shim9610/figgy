@@ -61,21 +61,17 @@ fn bars(id: &str, color: Color, direction: CategoryBarDirection) -> SeriesConfig
         CategoryBarDirection::Vertical => ("pos", id),
         CategoryBarDirection::Horizontal => (id, "pos"),
     };
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::CategoryBars(CategoryBarSeries {
-            color,
-            style: flat_style(),
-            labels: Default::default(),
-            label_format: Default::default(),
-            overrides: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(color)
+                .with_style(flat_style())
+                .with_labels(Default::default())
+                .with_label_format(Default::default()),
+        ),
+    )
 }
 
 /// Grid, legend and title off; three categories on the direction's
@@ -106,12 +102,13 @@ fn chart(mode: CategoryBarMode, direction: CategoryBarDirection, value: (f64, f6
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(mode)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(value.0, value.1),
@@ -210,6 +207,7 @@ fn bars_span_their_values_in_every_mode_direction_and_scale() {
                 CategoryBarMode::Grouped => (0.0, 25.0),
                 CategoryBarMode::Stacked => (0.0, 40.0),
                 CategoryBarMode::PercentStacked => (0.0, 100.0),
+                _ => unreachable!("a variant this test does not cover (#551)"),
             };
             let chart = chart(mode, direction, range);
             let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
@@ -243,6 +241,7 @@ fn bars_span_their_values_in_every_mode_direction_and_scale() {
                             let share = one / (one + two) * 100.0;
                             ((0.0, share), (share, 100.0))
                         }
+                        _ => unreachable!("a variant this test does not cover (#551)"),
                     };
                     let slack = 2.0 * scale;
                     for (name, b, (from, to)) in [("one", red, red_span), ("two", blue, blue_span)]
@@ -343,13 +342,7 @@ fn overrides_and_materials_restyle_only_their_bars() {
     let mut overridden = plain.clone();
     overridden[0] = with_overrides(
         plain[0].clone(),
-        vec![CategoryBarOverride {
-            target: CategoryBarTarget::new("b", "one"),
-            color: Some(GREEN),
-            style: None,
-            labels: None,
-            label_format: None,
-        }],
+        vec![CategoryBarOverride::new(CategoryBarTarget::new("b", "one")).with_color(Some(GREEN))],
     );
     for scale in [1.0f32, 2.0] {
         let before = r
@@ -440,17 +433,13 @@ fn overrides_and_materials_restyle_only_their_bars() {
     let mut styled = plain.clone();
     styled[1] = with_overrides(
         plain[1].clone(),
-        vec![CategoryBarOverride {
-            target: CategoryBarTarget::new("a", "two"),
-            color: None,
-            style: Some(
+        vec![
+            CategoryBarOverride::new(CategoryBarTarget::new("a", "two")).with_style(Some(
                 flat_style()
                     .with_material(Material::Paper)
                     .with_corner_radius(8.0),
-            ),
-            labels: None,
-            label_format: None,
-        }],
+            )),
+        ],
     );
     let restyled = r
         .export_rgba(
@@ -487,13 +476,11 @@ fn the_selection_outline_traces_an_overridden_bar() {
         let mut series = [bars("one", RED, direction), bars("two", BLUE, direction)];
         series[1] = with_overrides(
             series[1].clone(),
-            vec![CategoryBarOverride {
-                target: CategoryBarTarget::new("b", "two"),
-                color: Some(GREEN),
-                style: Some(flat_style().with_corner_radius(10.0)),
-                labels: None,
-                label_format: None,
-            }],
+            vec![
+                CategoryBarOverride::new(CategoryBarTarget::new("b", "two"))
+                    .with_color(Some(GREEN))
+                    .with_style(Some(flat_style().with_corner_radius(10.0))),
+            ],
         );
         for scale in [1.0f32, 2.0] {
             let case = format!("{direction:?} {scale}x");
@@ -507,19 +494,20 @@ fn the_selection_outline_traces_an_overridden_bar() {
                 .unwrap();
             let region = slot(&chart, direction, 1, scale);
             let bar = bbox(&painted, region, is_green).expect("the overridden bar paints");
-            chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "two".into(),
-                    bin_index: 1,
-                    half: None,
-                }],
-                highlight_color: MAGENTA,
-                outline_width_px: 3.0,
-                point_radius_extra_px: 0.0,
-                contour_width_extra_px: 0.0,
-            });
+            chart.config_mut().picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "two".into(),
+                        bin_index: 1,
+                        half: None,
+                    }])
+                    .with_highlight_color(MAGENTA)
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(0.0)
+                    .with_contour_width_extra_px(0.0),
+            );
             let outlined = r
                 .export_rgba(
                     renderer::ExportSource::chart(&chart, &series),
@@ -935,15 +923,9 @@ fn overlays_and_subplots_draw_their_own_bar_groups() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["sub_one".into(), "sub_two".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        renderer::Subplot::new(sub, &["sub_one", "sub_two"]).with_text_scale(Default::default()),
+    );
     let mut sub_one = bars("sub_one", GREEN, direction);
     sub_one.y_column = "one".into();
     let mut sub_two = bars("sub_two", MAGENTA, direction);
@@ -1099,19 +1081,20 @@ fn an_inverted_category_axis_puts_the_first_category_at_the_top() {
         assert!((end - want).abs() <= 2.0 * scale && start < end, "{scale}x");
     }
     // The selected first bar is outlined in the top slot.
-    inverted.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "one".into(),
-            bin_index: 0,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    inverted.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "one".into(),
+                bin_index: 0,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&inverted, &series),
@@ -1303,19 +1286,20 @@ fn six_hundred_bars_over_three_hundred_categories_draw_pick_and_highlight() {
         }
     }
     // The picked highlight outlines the last bar and no other.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "one".into(),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "one".into(),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     // At 2x, where a bar is wide enough for a solid outline.
     let outlined = r
         .export_rgba(
@@ -1518,19 +1502,20 @@ fn a_forty_series_group_over_fifty_categories_draws_and_picks() {
         ),
         "stacked pick: {hit:?}"
     );
-    stacked.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "s39".into(),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    stacked.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "s39".into(),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&stacked, &series),
@@ -1657,17 +1642,12 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
         .unwrap();
     let direction = CategoryBarDirection::Vertical;
     let mut ranges = bars("one", BLUE, direction);
-    ranges.render_type = DataRenderType::RangeBars(renderer::RangeBarSeries {
-        color: BLUE,
-        style: flat_style(),
-        start: "two".into(),
-        whiskers: None,
-        color_by: renderer::data_config::RangeColor::Single,
-        progress: None,
-        connector: None,
-        slot_width: None,
-        labels: Default::default(),
-    });
+    ranges.render_type = DataRenderType::RangeBars(
+        renderer::RangeBarSeries::new(BLUE, "two")
+            .with_style(flat_style())
+            .with_color_by(renderer::data_config::RangeColor::Single)
+            .with_labels(Default::default()),
+    );
     for series in [vec![bars("one", RED, direction)], vec![ranges]] {
         let mut chart = chart(CategoryBarMode::Grouped, direction, (0.0, 8.0));
         {
@@ -1678,19 +1658,20 @@ fn categorical_frames_are_unchanged_by_interactions_and_shared_categories() {
                     .map(|k| Category::new(format!("c{k}"), format!("C{k}")))
                     .collect(),
             );
-            config.picked_data = Some(DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "one".into(),
-                    bin_index: 5,
-                    half: None,
-                }],
-                highlight_color: MAGENTA,
-                outline_width_px: 2.0,
-                point_radius_extra_px: 0.0,
-                contour_width_extra_px: 0.0,
-            });
+            config.picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "one".into(),
+                        bin_index: 5,
+                        half: None,
+                    }])
+                    .with_highlight_color(MAGENTA)
+                    .with_outline_width_px(2.0)
+                    .with_point_radius_extra_px(0.0)
+                    .with_contour_width_extra_px(0.0),
+            );
         }
         let export = |r: &mut Renderer, config: &renderer::Config| {
             [1.0f32, 2.0].map(|scale| {
@@ -2023,15 +2004,9 @@ fn overlays_and_subplots_fit_their_own_stacks() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["five".into(), "six".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["five", "six"]).with_text_scale(Default::default()));
     let series: Vec<SeriesConfig> = ["one", "two", "three", "four", "five", "six"]
         .into_iter()
         .map(|id| bars(id, RED, direction))

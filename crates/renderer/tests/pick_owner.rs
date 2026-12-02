@@ -71,50 +71,41 @@ fn bare(width: u32, height: u32) -> Config {
 }
 
 fn line(id: &str, x: &str, y: &str, width: f32) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(BLUE)
-                    .with_line_width(width)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(LineInterpolation::Linear),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(LineStylePreset::Solid)
+                .with_line_color(BLUE)
+                .with_line_width(width)
+                .with_fill(None)
+                .with_fill_color(None)
+                .with_interpolation(LineInterpolation::Linear),
+        )),
+    )
 }
 
 fn bars(id: &str, edges: &str, heights: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: edges.into(),
-        y_column: heights.into(),
-        z_column: None,
-        render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig::new()
-                .with_fill_color(RED)
-                .with_border_color(RED)
-                .with_border_width(0.0)
-                .with_baseline(0.0)
-                .with_gap_px(0.0)
-                .with_width_ratio(1.0)
-                .with_orientation(BarOrientation::Vertical)
-                .with_bar_style_overrides(None),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        edges,
+        heights,
+        DataRenderType::Histogram(
+            HistogramSeries::new().with_bar(
+                DataBarStyleConfig::new()
+                    .with_fill_color(RED)
+                    .with_border_color(RED)
+                    .with_border_width(0.0)
+                    .with_baseline(0.0)
+                    .with_gap_px(0.0)
+                    .with_width_ratio(1.0)
+                    .with_orientation(BarOrientation::Vertical)
+                    .with_bar_style_overrides(None),
+            ),
+        ),
+    )
 }
 
 /// Register `config` with `series`, shown at `scale`.
@@ -244,13 +235,13 @@ fn a_bar_under_a_line_picks_the_bar_and_the_line_picks_its_point() {
             bars_and_line(&mut r);
             let mut config = bare(480, 360);
             if overlay {
-                config.overlays.push(OverlayLayer {
-                    y_axis: AxisOptions::overlay_y("line", BLUE),
-                    link_x: true,
-                    link_y: true,
-                    series: vec!["line".into()],
-                    ..OverlayLayer::default()
-                });
+                config.overlays.push(
+                    OverlayLayer::new()
+                        .with_y_axis(AxisOptions::overlay_y("line", BLUE))
+                        .with_link_x(true)
+                        .with_link_y(true)
+                        .with_series(vec!["line".into()]),
+                );
             }
             let series = [
                 bars("hist", "edges", "heights"),

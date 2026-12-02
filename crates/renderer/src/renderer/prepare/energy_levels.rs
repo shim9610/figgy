@@ -1,6 +1,6 @@
 //! DataLess preparation (#203, #234): each energy-level or Feynman series is
 //! drawn on the CPU through the model's emit
-//! ([`crate::energy_levels::LevelPlacement`],
+//! (`LevelPlacement`,
 //! [`crate::FeynmanSeries::emit`]) into one panel-sized raster,
 //! cached by everything the raster reads, and composited in the data slot
 //! after every GPU body and picked highlight of its panel
@@ -9,7 +9,8 @@
 //! appearance is computed at raster time from the SSOT and never stored.
 
 use super::*;
-use crate::{EnergyLevelSeries, energy_levels::LevelPlacement, energy_levels::PickedRow};
+use crate::{EnergyLevelSeries, energy_levels::PickedRow};
+use model::internal::energy_levels::LevelPlacement;
 
 /// One energy-level series' raster in the scratch cache
 /// ([`ScratchEntry::EnergyLevels`]), keyed by what the raster reads: the

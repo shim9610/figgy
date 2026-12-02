@@ -884,28 +884,23 @@ fn without_a_state_the_kept_series_must_hold_against_the_new_columns() {
     }
     let mut config = renderer::default::default_config();
     config.colorbar = Some(renderer::default::default_colorbar_options());
-    let hex = SeriesConfig {
-        series_id: "hex".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "hx".into(),
-        y_column: "hy".into(),
-        render_type: renderer::DataRenderType::Field(FieldSeries {
-            matrix: MatrixRef {
-                columns: ids,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Hexagonal,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
-    };
+    let hex = SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        renderer::DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
     let chart = renderer.register_chart(config, vec![hex]).unwrap();
     let revision = renderer.column_revision("hx");
     let series = renderer.chart(chart).unwrap().series().to_vec();

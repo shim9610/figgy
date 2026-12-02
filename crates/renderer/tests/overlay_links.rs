@@ -85,13 +85,13 @@ fn with_own_x() -> renderer::Config {
     x_axis.out_margin = 50.0;
     let y_axis = AxisOptions::overlay_y("own y", RED);
     let mut chart = Chart::new(config.clone());
-    chart.config_mut().overlays.push(OverlayLayer {
-        y_axis,
-        link_x: false,
-        x_axis,
-        series: vec!["over".into()],
-        ..OverlayLayer::default()
-    });
+    chart.config_mut().overlays.push(
+        OverlayLayer::new()
+            .with_y_axis(y_axis)
+            .with_link_x(false)
+            .with_x_axis(x_axis)
+            .with_series(vec!["over".into()]),
+    );
     chart.set_overlay_x_range(0, 100.0, 200.0);
     chart.set_overlay_y_range(0, 0.0, 50.0);
     config = chart.config().clone();
@@ -261,12 +261,12 @@ fn an_overlay_that_follows_the_parent_y_draws_and_picks_by_it() {
     let mut y_axis = AxisOptions::overlay_y("unused", RED);
     y_axis.min = -1000.0;
     y_axis.max = 1000.0;
-    config.overlays.push(OverlayLayer {
-        y_axis,
-        link_y: true,
-        series: vec!["over".into()],
-        ..OverlayLayer::default()
-    });
+    config.overlays.push(
+        OverlayLayer::new()
+            .with_y_axis(y_axis)
+            .with_link_y(true)
+            .with_series(vec!["over".into()]),
+    );
     // The overlay's points fall inside the parent's 0..10 x 0..100.
     let points = [(3.0, 30.0), (6.0, 60.0)];
     upload(&mut r, "lx", points.iter().map(|p| p.0).collect());
@@ -429,11 +429,7 @@ fn a_subplot_overlay_draws_by_its_own_x() {
     let mut config = bare();
     let mut sub = with_own_x();
     sub.chart_area.0.y = HEIGHT;
-    config.subplots = vec![renderer::Subplot {
-        config: sub,
-        series: vec!["over".into()],
-        ..renderer::Subplot::default()
-    }];
+    config.subplots = vec![renderer::Subplot::new(sub, &["over"])];
     let resolved = config.subplot_config(0).unwrap();
     let img = export(&mut r, &config, &series, 1.0);
     for &(x, y) in &OVERLAY_POINTS {
@@ -453,11 +449,11 @@ fn autoscale_with_a_linked_y_fits_the_parent_y_axis() {
     upload(&mut r, "hy", vec![150.0, 300.0, 250.0]);
     let series = [series[0].clone(), markers("over", "ox", "hy", RED)];
     let mut config = bare();
-    config.overlays.push(OverlayLayer {
-        link_y: true,
-        series: vec!["over".into()],
-        ..OverlayLayer::default()
-    });
+    config.overlays.push(
+        OverlayLayer::new()
+            .with_link_y(true)
+            .with_series(vec!["over".into()]),
+    );
     let stored = config.overlays[0].y_axis.clone();
     for layer in [LayerRef::Base, LayerRef::Overlay(0)] {
         let mut chart = Chart::new(config.clone());
@@ -523,11 +519,7 @@ fn a_subplot_overlay_fit_follows_its_links() {
     let mut sub = with_own_x();
     sub.chart_area.0.y = HEIGHT;
     sub.overlays[0].link_y = true;
-    config.subplots = vec![renderer::Subplot {
-        config: sub,
-        series: vec!["over".into()],
-        ..renderer::Subplot::default()
-    }];
+    config.subplots = vec![renderer::Subplot::new(sub, &["over"])];
     let mut chart = Chart::new(config);
     chart
         .auto_fit_layer_union(&r, LayerRef::SubplotOverlay(0, 0), &series, 0.0)

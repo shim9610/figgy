@@ -37,7 +37,17 @@ use crate::text::TextExtents;
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::ternary_options"))]
+#[non_exhaustive]
 pub struct TernaryOptions {}
+
+impl TernaryOptions {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `TernaryOptions::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::ternary_options()
+    }
+}
 
 /// The fill of the closed regions a ternary series outlines: phase fields,
 /// soil-texture classes, rock classification areas. The host gives each
@@ -55,11 +65,33 @@ pub struct TernaryOptions {}
     feature = "serde",
     serde(default = "crate::defaults::ternary_region_style")
 )]
+#[non_exhaustive]
 pub struct TernaryRegionStyle {
     /// The fill colour; its alpha multiplies `opacity`.
     pub color: Color,
     /// `0..=1`.
     pub opacity: f32,
+}
+
+impl TernaryRegionStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `TernaryRegionStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::ternary_region_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::opacity`], for chained construction.
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
 }
 
 impl TernaryRegionStyle {
@@ -73,6 +105,7 @@ impl TernaryRegionStyle {
 
 /// The triangle a ternary chart draws into, in the chart's pixel space
 /// (y down).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TernaryGeometry {
     /// The corners L (bottom-left, x's 100 %), T (top, y's 100 %) and R

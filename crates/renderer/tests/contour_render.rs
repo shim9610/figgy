@@ -20,7 +20,7 @@ use harness::{col as col_f64, pixel, probe_dir, try_renderer};
 use renderer::config::AxisScale;
 use renderer::data_config::{
     ContourConfig, ContourLabelAnchor, ContourLabelConfig, DataLineStyleConfig, FieldFillConfig,
-    FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+    FillMode, MatrixOrientation, MatrixRef, Shading,
 };
 use renderer::format::LabelFormat;
 use renderer::layout::{ChartArea, Rect};
@@ -91,64 +91,54 @@ fn bare_chart(bar: ColorBarOptions) -> Chart {
 }
 
 fn matrix(columns: &[&str]) -> MatrixRef {
-    MatrixRef {
-        columns: columns.iter().map(|id| (*id).to_string()).collect(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Centers,
-    }
+    MatrixRef::new(
+        columns.iter().map(|id| (*id).to_string()).collect(),
+        MatrixOrientation::ColumnsAreX,
+    )
 }
 
 fn contour_config(levels: Vec<f64>, per_level_color: Option<Vec<Color>>) -> ContourConfig {
-    ContourConfig {
+    ContourConfig::new(
         levels,
-        line: DataLineStyleConfig::new()
+        DataLineStyleConfig::new()
             .with_line_style(LineStylePreset::Solid)
             .with_line_color(LINE_A)
             .with_line_width(3.0)
             .with_fill(None)
             .with_fill_color(None)
             .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-        per_level_color,
-        labels: None,
-    }
+    )
+    .with_per_level_color(per_level_color)
 }
 
 fn contour_only(columns: &[&str], levels: Vec<f64>, colors: Option<Vec<Color>>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "iso".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(columns),
-            fill: None,
-            contour: Some(contour_config(levels, colors)),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "iso",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(columns))
+                .with_contour(Some(contour_config(levels, colors))),
+        ),
+    )
 }
 
 fn heatmap_contour(columns: &[&str], levels: Vec<f64>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "iso".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(columns),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour: Some(contour_config(levels, None)),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "iso",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(columns))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Interpolated)
+                        .with_opacity(1.0),
+                ))
+                .with_contour(Some(contour_config(levels, None))),
+        ),
+    )
 }
 
 fn data_to_px(chart: &Chart, x: f64, y: f64) -> (u32, u32) {
@@ -803,20 +793,15 @@ fn flat_y_fixture(renderer: &mut Renderer) {
 fn flat_y_series(levels: Vec<f64>, line_width: f32) -> SeriesConfig {
     let mut contour = contour_config(levels, None);
     contour.line.line_width = line_width;
-    SeriesConfig {
-        series_id: "flat".into(),
-        source_id: None,
-        label: None,
-        x_column: "hx".into(),
-        y_column: "hy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(&["h0", "h1", "h2"]),
-            fill: None,
-            contour: Some(contour),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "flat",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(&["h0", "h1", "h2"]))
+                .with_contour(Some(contour)),
+        ),
+    )
 }
 
 /// The stroke is `line_width` pixels wide, and a wider declaration is wider ink.
@@ -886,24 +871,18 @@ fn a_dense_grid_draws_an_unbroken_isoline() {
     renderer.add_columns(&batch).expect("dense grid upload");
 
     let chart = bare_chart(colorbar(0.0, 4.0));
-    let series = vec![SeriesConfig {
-        series_id: "dense".into(),
-        source_id: None,
-        label: None,
-        x_column: "dx".into(),
-        y_column: "dy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            },
-            fill: None,
-            contour: Some(contour_config(vec![2.0], None)),
-            surface: None,
-        }),
-    }];
+    let series = vec![SeriesConfig::new(
+        "dense",
+        "dx",
+        "dy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(MatrixRef::new(
+                ids,
+                MatrixOrientation::ColumnsAreX,
+            ))
+            .with_contour(Some(contour_config(vec![2.0], None))),
+        ),
+    )];
     let img = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -958,20 +937,15 @@ fn a_saddle_needs_no_tie_break() {
     renderer.add_columns(&batch).expect("saddle grid upload");
 
     let chart = bare_chart(colorbar(-1.0, 1.0));
-    let series = vec![SeriesConfig {
-        series_id: "saddle".into(),
-        source_id: None,
-        label: None,
-        x_column: "qx".into(),
-        y_column: "qy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(&ids),
-            fill: None,
-            contour: Some(contour_config(vec![0.0], None)),
-            surface: None,
-        }),
-    }];
+    let series = vec![SeriesConfig::new(
+        "saddle",
+        "qx",
+        "qy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(&ids))
+                .with_contour(Some(contour_config(vec![0.0], None))),
+        ),
+    )];
     let img = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -1089,24 +1063,18 @@ fn the_isoline_lands_on_its_level_at_tight_curvature() {
     for level in [0.25f64, 4.0e-3, 8.0e-4] {
         let mut contour = contour_config(vec![level], None);
         contour.line.line_width = 1.5;
-        let series = vec![SeriesConfig {
-            series_id: "hyp".into(),
-            source_id: None,
-            label: None,
-            x_column: "hyx".into(),
-            y_column: "hyy".into(),
-            z_column: None,
-            render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix: MatrixRef {
-                    columns: ids.clone(),
-                    orientation: MatrixOrientation::ColumnsAreX,
-                    grid_layout: GridLayout::Centers,
-                },
-                fill: None,
-                contour: Some(contour),
-                surface: None,
-            }),
-        }];
+        let series = vec![SeriesConfig::new(
+            "hyp",
+            "hyx",
+            "hyy",
+            DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(MatrixRef::new(
+                    ids.clone(),
+                    MatrixOrientation::ColumnsAreX,
+                ))
+                .with_contour(Some(contour)),
+            ),
+        )];
         let img = renderer
             .export_rgba(
                 renderer::ExportSource::chart(&chart, &series),
@@ -1162,32 +1130,30 @@ fn the_isoline_lands_on_its_level_at_tight_curvature() {
 // is already on the panel before a label is placed.
 
 fn label_config(anchors: Vec<ContourLabelAnchor>, visible: bool) -> ContourLabelConfig {
-    ContourLabelConfig {
-        visible,
-        font_size: 24.0,
-        color: LINE_A,
-        format: LabelFormat::Decimal,
-        significant_digits: 0,
-        spacing_px: 80.0,
-        anchors,
-        bg_color: None,
-        bg_padding_px: 0.0,
-    }
+    ContourLabelConfig::new()
+        .with_visible(visible)
+        .with_font_size(24.0)
+        .with_color(LINE_A)
+        .with_format(LabelFormat::Decimal)
+        .with_significant_digits(0)
+        .with_spacing_px(80.0)
+        .with_anchors(anchors)
+        .with_bg_color(None)
+        .with_bg_padding_px(0.0)
 }
 
 /// Labels the GPU places, found by their magenta background box.
 fn auto_label_config(spacing_px: f32) -> ContourLabelConfig {
-    ContourLabelConfig {
-        visible: true,
-        font_size: 24.0,
-        color: LINE_A,
-        format: LabelFormat::Decimal,
-        significant_digits: 0,
-        spacing_px,
-        anchors: Vec::new(),
-        bg_color: Some(LABEL_BG),
-        bg_padding_px: 3.0,
-    }
+    ContourLabelConfig::new()
+        .with_visible(true)
+        .with_font_size(24.0)
+        .with_color(LINE_A)
+        .with_format(LabelFormat::Decimal)
+        .with_significant_digits(0)
+        .with_spacing_px(spacing_px)
+        .with_anchors(Vec::new())
+        .with_bg_color(Some(LABEL_BG))
+        .with_bg_padding_px(3.0)
 }
 
 /// The label background. Nothing else in these charts is magenta: the ramp runs
@@ -1664,24 +1630,18 @@ fn fine_plane_fixture(renderer: &mut Renderer) -> Vec<String> {
 fn fine_labelled(ids: &[String], levels: Vec<f64>, labels: ContourLabelConfig) -> SeriesConfig {
     let mut contour = contour_config(levels, None);
     contour.labels = Some(labels);
-    SeriesConfig {
-        series_id: "fine".into(),
-        source_id: None,
-        label: None,
-        x_column: "fx".into(),
-        y_column: "fy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids.to_vec(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            },
-            fill: None,
-            contour: Some(contour),
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "fine",
+        "fx",
+        "fy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(MatrixRef::new(
+                ids.to_vec(),
+                MatrixOrientation::ColumnsAreX,
+            ))
+            .with_contour(Some(contour)),
+        ),
+    )
 }
 
 /// Pixel-weighted centroids of the magenta labels.
@@ -2238,49 +2198,47 @@ fn the_demo_field_panel_uploads_once_and_draws_fill_contours_and_labels() {
     // fixture's. The earlier version of this probe inverted the Gaussian to place
     // them, which only worked because it knew the closed form of its own data.
     let levels = vec![0.2f64, 0.4, 0.6, 0.8];
-    let series = vec![SeriesConfig {
-        series_id: "bump".into(),
-        source_id: None,
-        label: None,
-        x_column: "bx".into(),
-        y_column: "by".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: MatrixRef {
-                columns: ids,
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout: GridLayout::Centers,
-            },
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour: Some(ContourConfig {
-                levels: levels.clone(),
-                line: DataLineStyleConfig::new()
-                    .with_line_style(LineStylePreset::Solid)
-                    .with_line_color(Color::new(0.08, 0.08, 0.08, 1.0))
-                    .with_line_width(1.5)
-                    .with_fill(None)
-                    .with_fill_color(None)
-                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                per_level_color: None,
-                labels: Some(ContourLabelConfig {
-                    visible: true,
-                    font_size: 13.0,
-                    color: Color::BLACK,
-                    format: LabelFormat::Decimal,
-                    significant_digits: 1,
-                    spacing_px: 120.0,
-                    anchors: Vec::new(),
-                    bg_color: Some(Color::new(0.98, 0.98, 0.98, 1.0)),
-                    bg_padding_px: 2.0,
-                }),
-            }),
-            surface: None,
-        }),
-    }];
+    let series = vec![SeriesConfig::new(
+        "bump",
+        "bx",
+        "by",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(MatrixRef::new(
+                ids,
+                MatrixOrientation::ColumnsAreX,
+            ))
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Interpolated)
+                    .with_opacity(1.0),
+            ))
+            .with_contour(Some(
+                ContourConfig::new(
+                    levels.clone(),
+                    DataLineStyleConfig::new()
+                        .with_line_style(LineStylePreset::Solid)
+                        .with_line_color(Color::new(0.08, 0.08, 0.08, 1.0))
+                        .with_line_width(1.5)
+                        .with_fill(None)
+                        .with_fill_color(None)
+                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+                )
+                .with_labels(Some(
+                    ContourLabelConfig::new()
+                        .with_visible(true)
+                        .with_font_size(13.0)
+                        .with_color(Color::BLACK)
+                        .with_format(LabelFormat::Decimal)
+                        .with_significant_digits(1)
+                        .with_spacing_px(120.0)
+                        .with_anchors(Vec::new())
+                        .with_bg_color(Some(Color::new(0.98, 0.98, 0.98, 1.0)))
+                        .with_bg_padding_px(2.0),
+                )),
+            )),
+        ),
+    )];
     let img = renderer
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -2340,6 +2298,7 @@ fn the_demo_field_panel_uploads_once_and_draws_fill_contours_and_labels() {
         fill: Some(_),
         contour: Some(contour),
         surface: _,
+        ..
     }) = &mut unlabelled[0].render_type
     else {
         unreachable!()

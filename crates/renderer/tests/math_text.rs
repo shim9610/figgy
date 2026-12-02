@@ -344,14 +344,13 @@ fn any_math_segment_list_measures_and_draws() {
     use renderer::text::math::{FracStyle, MathKind, MathNode, MathSlot, MathStyle};
     const Z: char = '\u{200B}';
     let depth = renderer::text::math::MAX_MATH_DEPTH;
-    let node = |id: u32, kind: MathKind, parent: Option<(u32, u8)>| RichSegment {
-        math_node: Some(MathNode { id, kind }),
-        math_parent: parent.map(|(id, slot)| MathSlot { id, slot }),
-        ..RichSegment::plain(Z)
+    let node = |id: u32, kind: MathKind, parent: Option<(u32, u8)>| {
+        RichSegment::plain(Z)
+            .with_math_node(Some(MathNode { id, kind }))
+            .with_math_parent(parent.map(|(id, slot)| MathSlot { id, slot }))
     };
-    let leaf = |text: char, id: u32, slot: u8| RichSegment {
-        math_parent: Some(MathSlot { id, slot }),
-        ..RichSegment::plain(text)
+    let leaf = |text: char, id: u32, slot: u8| {
+        RichSegment::plain(text).with_math_parent(Some(MathSlot { id, slot }))
     };
     let math = || node(0, MathKind::Math(MathStyle::Text), None);
     let sqrt = MathKind::Sqrt;

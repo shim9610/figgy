@@ -59,7 +59,7 @@ fn bare_config() -> Config {
         axis.tick = TickVisibility::None;
         axis.title_option.visible = false;
     }
-    config.set_ternary(Some(TernaryOptions {}));
+    config.set_ternary(Some(TernaryOptions::new()));
     config
 }
 
@@ -114,20 +114,16 @@ fn ternary(
     scatter: Option<DataScatterStyleConfig>,
     line: Option<DataLineStyleConfig>,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "a".into(),
-        y_column: "b".into(),
-        z_column: None,
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "c".into(),
-            scatter,
-            line,
-            region: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "a",
+        "b",
+        DataRenderType::Ternary(
+            TernarySeries::new("c")
+                .with_scatter(scatter)
+                .with_line(line),
+        ),
+    )
 }
 
 fn upload(renderer: &mut Renderer, rows: &[[f64; 3]]) {
@@ -482,17 +478,17 @@ fn the_picked_point_ring_is_on_its_marker() {
     let rows = [[70.0, 10.0, 20.0], [10.0, 70.0, 20.0], [20.0, 20.0, 60.0]];
     upload(&mut r, &rows);
     let mut config = bare_config();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "points".into(),
-            point_index: 1,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 3.0,
-        ..DataSelectionsConfig::default()
-    });
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "points".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0),
+    );
     let series = [ternary("points", Some(marker_style(10.0)), None)];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -595,15 +591,9 @@ fn registration_rejects_what_ternary_does_not_draw() {
         upload(&mut r, &[[1.0, 1.0, 1.0]]);
         r.register_chart(config, series).err()
     };
-    let plain = SeriesConfig {
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(marker_style(4.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-        ..ok.clone()
-    };
+    let plain = ok.clone().with_render_type(DataRenderType::Xy(
+        renderer::data_config::XySeries::scatter(marker_style(4.0)),
+    ));
     let refused = err(bare_config(), vec![plain]);
     assert!(
         matches!(
@@ -639,15 +629,9 @@ fn registration_rejects_what_ternary_does_not_draw() {
         "{:?}",
         drawn.map(|_| ())
     );
-    let missing = SeriesConfig {
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "missing".into(),
-            scatter: Some(marker_style(4.0)),
-            line: None,
-            region: None,
-        }),
-        ..ok
-    };
+    let missing = ok.with_render_type(DataRenderType::Ternary(
+        TernarySeries::new("missing").with_scatter(Some(marker_style(4.0))),
+    ));
     let refused = err(bare_config(), vec![missing]);
     assert!(
         matches!(&refused, Some(FiggyError::UnknownColumn { id }) if id == "missing"),
@@ -677,11 +661,7 @@ fn a_ternary_subplot_draws_in_its_own_cell() {
         height: HEIGHT / 2,
     });
     let cell = inner.clone();
-    parent.subplots.push(Subplot {
-        config: inner,
-        series: vec!["p".into()],
-        ..Subplot::default()
-    });
+    parent.subplots.push(Subplot::new(inner, &["p"]));
     let series = [ternary("p", Some(marker_style(8.0)), None)];
     let img = r
         .export_rgba(
@@ -722,11 +702,7 @@ fn a_registered_ternary_subplot_beside_a_cartesian_root_draws_and_picks() {
         height: HEIGHT / 2,
     });
     let cell = inner.clone();
-    parent.subplots.push(Subplot {
-        config: inner,
-        series: vec!["p".into()],
-        ..Subplot::default()
-    });
+    parent.subplots.push(Subplot::new(inner, &["p"]));
     assert!(parent.ternary().is_none(), "the root stays rectangular");
     let series = [ternary("p", Some(marker_style(8.0)), None)];
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
@@ -959,21 +935,17 @@ fn a_replaced_c_column_redraws() {
 // ───── region fills (#49, #55) ─────
 
 fn region(color: Color, opacity: f32) -> renderer::TernaryRegionStyle {
-    renderer::TernaryRegionStyle { color, opacity }
+    renderer::TernaryRegionStyle::new()
+        .with_color(color)
+        .with_opacity(opacity)
 }
 
 /// A region series over `rows` (polygons separated by NaN rows) with no
 /// markers and no line.
 fn region_series(id: &str, style: renderer::TernaryRegionStyle) -> SeriesConfig {
-    SeriesConfig {
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "c".into(),
-            scatter: None,
-            line: None,
-            region: Some(style),
-        }),
-        ..ternary(id, None, None)
-    }
+    ternary(id, None, None).with_render_type(DataRenderType::Ternary(
+        TernarySeries::new("c").with_region(Some(style)),
+    ))
 }
 
 const NAN_ROW: [f64; 3] = [f64::NAN, f64::NAN, f64::NAN];
@@ -1149,17 +1121,12 @@ fn a_region_picks_inside_and_loses_ties_to_marks() {
     let mut both = renderer();
     let marker_rows = vec![body];
     upload(&mut both, &rows);
-    let mark = SeriesConfig {
-        x_column: "ma".into(),
-        y_column: "mb".into(),
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "mc".into(),
-            scatter: Some(marker_style(8.0)),
-            line: None,
-            region: None,
-        }),
-        ..ternary("mark", None, None)
-    };
+    let mark = ternary("mark", None, None)
+        .with_x_column("ma".into())
+        .with_y_column("mb".into())
+        .with_render_type(DataRenderType::Ternary(
+            TernarySeries::new("mc").with_scatter(Some(marker_style(8.0))),
+        ));
     for (id, k) in [("ma", 0), ("mb", 1), ("mc", 2)] {
         both.add_column(id, &col(marker_rows.iter().map(|r| r[k]).collect()))
             .unwrap();
@@ -1222,17 +1189,12 @@ fn overlapping_polygons_cancel_within_a_series_and_stack_across_series() {
             .unwrap();
     }
     upload(&mut r, &left);
-    let second = SeriesConfig {
-        x_column: "ra".into(),
-        y_column: "rb".into(),
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "rc".into(),
-            scatter: None,
-            line: None,
-            region: Some(region(RED, 1.0)),
-        }),
-        ..ternary("right", None, None)
-    };
+    let second = ternary("right", None, None)
+        .with_x_column("ra".into())
+        .with_y_column("rb".into())
+        .with_render_type(DataRenderType::Ternary(
+            TernarySeries::new("rc").with_region(Some(region(RED, 1.0))),
+        ));
     let two = [single[0].clone(), second];
     let img = export(&mut r, &config, &two, 1.0);
     save("ternary-region-two", &img);
@@ -1328,15 +1290,12 @@ fn a_region_with_marks_draws_on_the_export_and_screen_paths() {
     let rows = concave_with_hole();
     upload(&mut r, &rows);
     let config = bare_config();
-    let dressed = SeriesConfig {
-        render_type: DataRenderType::Ternary(TernarySeries {
-            c_column: "c".into(),
-            scatter: Some(marker_style(6.0)),
-            line: Some(line_style(2.0, LineStylePreset::Solid)),
-            region: Some(region(MAGENTA, 1.0)),
-        }),
-        ..ternary("field", None, None)
-    };
+    let dressed = ternary("field", None, None).with_render_type(DataRenderType::Ternary(
+        TernarySeries::new("c")
+            .with_scatter(Some(marker_style(6.0)))
+            .with_line(Some(line_style(2.0, LineStylePreset::Solid)))
+            .with_region(Some(region(MAGENTA, 1.0))),
+    ));
     let series = [dressed];
     let body = ternary_px(&config, [55.0, 20.0, 25.0], 1.0);
     let hole = ternary_px(&config, [33.3, 33.3, 33.4], 1.0);
@@ -1521,13 +1480,9 @@ fn colour_mapped_subplot_document(
         height: HEIGHT / 2,
     });
     inner.colorbar = subplot_bar;
-    parent.subplots.push(Subplot {
-        config: inner,
-        series: vec!["p".into()],
-        ..Subplot::default()
-    });
+    parent.subplots.push(Subplot::new(inner, &["p"]));
     let mut style = marker_style(10.0);
-    style.point_color_map = Some(renderer::data_config::PointColorMap { column: "v".into() });
+    style.point_color_map = Some(renderer::data_config::PointColorMap::new("v"));
     let series = vec![
         SeriesConfig::line("root", "a", "b"),
         ternary("p", Some(style), None),
@@ -1591,17 +1546,17 @@ fn a_colour_mapped_ternary_subplot_reads_its_own_colorbar_beside_a_root_without_
         None,
         Some(flat_colorbar(renderer::Color::from_rgb8(0, 0, 255))),
     );
-    parent.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "p".into(),
-            point_index: 1,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 3.0,
-        ..DataSelectionsConfig::default()
-    });
+    parent.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "p".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0),
+    );
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r

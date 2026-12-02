@@ -21,34 +21,31 @@ fn histogram(id: &str, edges: &str, values: &str, orientation: BarOrientation) -
     } else {
         (edges, values)
     };
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: Some(format!("source-{id}")),
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Histogram(HistogramSeries {
-            bar: DataBarStyleConfig::new()
-                .with_fill_color(Color::BLACK)
-                .with_border_color(Color::BLACK)
-                .with_border_width(0.0)
-                .with_baseline(0.0)
-                .with_gap_px(0.0)
-                .with_width_ratio(1.0)
-                .with_orientation(orientation)
-                .with_bar_style_overrides(None),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Histogram(
+            HistogramSeries::new().with_bar(
+                DataBarStyleConfig::new()
+                    .with_fill_color(Color::BLACK)
+                    .with_border_color(Color::BLACK)
+                    .with_border_width(0.0)
+                    .with_baseline(0.0)
+                    .with_gap_px(0.0)
+                    .with_width_ratio(1.0)
+                    .with_orientation(orientation)
+                    .with_bar_style_overrides(None),
+            ),
+        ),
+    )
+    .with_source_id(Some(format!("source-{id}")))
 }
 
 fn select(chart: &mut FiggyChart, reference: PickedDataRef) {
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![reference],
-        ..Default::default()
-    });
+    config.picked_data = Some(DataSelectionsConfig::new().with_refs(vec![reference]));
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
@@ -149,31 +146,33 @@ async fn point_vector_selection_steps_along_its_anchors() {
     chart
         .register_column_f32("vv", &[0.0, 0.5, 1.0, 1.5])
         .unwrap();
-    let series = vec![SeriesConfig {
-        series_id: "arrows".into(),
-        source_id: Some("source-arrows".into()),
-        label: None,
-        x_column: "vx".into(),
-        y_column: "vy".into(),
-        z_column: None,
-        render_type: DataRenderType::Vector(VectorSeries {
-            components: VectorComponents::Points {
-                u: "vu".into(),
-                v: "vv".into(),
-                w: None,
-            },
-            style: VectorStyle::new()
-                .with_color(Color::BLACK)
-                .with_width_px(2.0)
-                .with_scale(VectorScale::Data { factor: 1.0 })
-                .with_pivot(VectorPivot::Tail)
-                .with_head_length_px(8.0)
-                .with_head_width_px(8.0)
-                .with_min_length_px(0.0)
-                .with_color_map(None)
-                .with_auto_scale(false),
-        }),
-    }];
+    let series = vec![
+        SeriesConfig::new(
+            "arrows",
+            "vx",
+            "vy",
+            DataRenderType::Vector(
+                VectorSeries::new(VectorComponents::Points {
+                    u: "vu".into(),
+                    v: "vv".into(),
+                    w: None,
+                })
+                .with_style(
+                    VectorStyle::new()
+                        .with_color(Color::BLACK)
+                        .with_width_px(2.0)
+                        .with_scale(VectorScale::Data { factor: 1.0 })
+                        .with_pivot(VectorPivot::Tail)
+                        .with_head_length_px(8.0)
+                        .with_head_width_px(8.0)
+                        .with_min_length_px(0.0)
+                        .with_color_map(None)
+                        .with_auto_scale(false),
+                ),
+            ),
+        )
+        .with_source_id(Some("source-arrows".into())),
+    ];
     chart
         .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
@@ -202,20 +201,15 @@ async fn point_vector_selection_steps_along_its_anchors() {
 }
 
 fn trace(id: &str) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: Some(format!("source-{id}")),
-        label: None,
-        x_column: "ox".into(),
-        y_column: "oy".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(renderer::DataLineStyleConfig::new().with_line_width(2.0)),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "ox",
+        "oy",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            renderer::DataLineStyleConfig::new().with_line_width(2.0),
+        )),
+    )
+    .with_source_id(Some(format!("source-{id}")))
 }
 
 /// Offset spectra (#50) through the wrapper: `line_offsets` round-trips
@@ -242,11 +236,12 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
         axis.min = 0.0;
         axis.max = max;
     }
-    config.line_offsets = Some(LineOffsets {
-        series: vec!["low".into(), "high".into()],
-        step_y: 5.0,
-        step_x: 0.5,
-    });
+    config.line_offsets = Some(
+        LineOffsets::new()
+            .with_series(vec!["low".into(), "high".into()])
+            .with_step_y(5.0)
+            .with_step_x(0.5),
+    );
     let json = serde_json::to_string(&config).unwrap();
     chart.set_config_json(&json).unwrap();
     let back: serde_json::Value = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();

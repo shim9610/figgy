@@ -78,22 +78,19 @@ pub(super) fn fixture_data(case: Fixture) -> SourceFixture {
         .collect::<Vec<_>>();
     sources.push(Vec::new());
     declarations.push(sources.len() - 1); // surplus empty column cannot clip rows
-    let matrix = MatrixRef {
-        columns: declarations
+    let matrix = MatrixRef::new(declarations
             .iter()
             .map(|id| format!("z-{id}").into())
-            .collect(),
-        orientation: if case.columns_are_y {
+            .collect(), if case.columns_are_y {
             MatrixOrientation::ColumnsAreY
         } else {
             MatrixOrientation::ColumnsAreX
-        },
-        grid_layout: if case.centers {
+        })
+.with_grid_layout(if case.centers {
             GridLayout::Centers
         } else {
             GridLayout::Edges
-        },
-    };
+        });
     let usable = matrix
         .coordinate_cells(axes[0].len(), axes[1].len())
         .0

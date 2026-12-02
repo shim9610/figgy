@@ -40,20 +40,15 @@ struct Card {
 
 impl Card {
     fn leg(&self, id: &str, role: VertexRole, [x, y]: [f64; 2], label: &str) -> FeynmanVertex {
-        FeynmanVertex {
-            at: Some([self.origin[0] + x, self.origin[1] + y]),
-            label: (!label.is_empty()).then(|| tex(label)),
-            ..FeynmanVertex::new(id, role)
-        }
+        FeynmanVertex::new(id, role)
+            .with_at(Some([self.origin[0] + x, self.origin[1] + y]))
+            .with_label((!label.is_empty()).then(|| tex(label)))
     }
 
     /// An internal vertex pinned where the free layout would draw it too
     /// small or too short.
     fn pinned(&self, id: &str, [x, y]: [f64; 2]) -> FeynmanVertex {
-        FeynmanVertex {
-            at: Some([self.origin[0] + x, self.origin[1] + y]),
-            ..FeynmanVertex::new(id, Internal)
-        }
+        FeynmanVertex::new(id, Internal).with_at(Some([self.origin[0] + x, self.origin[1] + y]))
     }
 }
 
@@ -63,18 +58,13 @@ fn vertex(id: &str) -> FeynmanVertex {
 
 /// A propagator; the theme colours it by its particle.
 fn line(id: &str, from: &str, to: &str, particle: ParticleLine, label: &str) -> Propagator {
-    Propagator {
-        label: (!label.is_empty()).then(|| tex(label)),
-        ..Propagator::new(id, from, to, particle)
-    }
+    Propagator::new(id, from, to, particle).with_label((!label.is_empty()).then(|| tex(label)))
 }
 
 fn diagram(vertices: Vec<FeynmanVertex>, propagators: Vec<Propagator>) -> FeynmanSeries {
-    FeynmanSeries {
-        vertices,
-        propagators,
-        ..FeynmanSeries::default()
-    }
+    FeynmanSeries::new()
+        .with_vertices(vertices)
+        .with_propagators(propagators)
 }
 
 /// The six diagrams with their captions, top row first.
@@ -179,12 +169,11 @@ fn diagrams() -> [(&'static str, FeynmanSeries); 6] {
         ],
     );
     vertex_loop.propagators[4].bend = Some(-50.);
-    vertex_loop.propagators[4].momentum = Some(MomentumArrow {
-        label: tex("$k$"),
-        side: MomentumSide::Right,
-        reversed: false,
-        label_offset: [0.; 2],
-    });
+    vertex_loop.propagators[4].momentum = Some(
+        MomentumArrow::new(tex("$k$"))
+            .with_side(MomentumSide::Right)
+            .with_label_offset([0.; 2]),
+    );
     // A three-jet event: e+ e- -> q qbar g, the gluon radiated by the quark.
     let c = Card { origin: [2., 0.] };
     let jets = diagram(
@@ -251,15 +240,14 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
                     x: x + 0.975,
                     y: y + 0.97,
                 },
-                style: ShapeStyle {
-                    fill: Some(chrome.legend_fill),
-                    border: AnnotationLineStyle {
-                        color: chrome.legend_border,
-                        width: 1.,
-                        ..Default::default()
-                    },
-                    below: true,
-                },
+                style: ShapeStyle::new()
+                    .with_fill(Some(chrome.legend_fill))
+                    .with_border(
+                        AnnotationLineStyle::new()
+                            .with_color(chrome.legend_border)
+                            .with_width(1.),
+                    )
+                    .with_below(true),
             }));
         config
             .annotations
@@ -269,11 +257,9 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
                     x: x + 0.07,
                     y: y + 0.93,
                 },
-                text: RichText {
-                    color: chrome.ink,
-                    font_size: chrome.legend_size,
-                    ..tex(caption)
-                },
+                text: tex(caption)
+                    .with_color(chrome.ink)
+                    .with_font_size(chrome.legend_size),
                 box_style: None,
                 align: Default::default(),
             }));

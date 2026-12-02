@@ -23,22 +23,7 @@ use renderer::{EnergyLevel, EnergyLevelSeries, IonizationLimit, LevelRole, Level
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
 fn level(id: &str, column: &str, energy: f64) -> EnergyLevel {
-    EnergyLevel {
-        id: id.into(),
-        column: column.into(),
-        configuration: String::new(),
-        term: String::new(),
-        j: String::new(),
-        g: None,
-        prefix: String::new(),
-        energy,
-        suffix: String::new(),
-        uncertainty: None,
-        reference: String::new(),
-        role: LevelRole::Level,
-        label: None,
-        label_offset: [0.0; 2],
-    }
+    EnergyLevel::new(id, column, energy).with_role(LevelRole::Level)
 }
 
 fn transition(id: &str, lower: &str, upper: &str) -> Transition {
@@ -48,32 +33,17 @@ fn transition(id: &str, lower: &str, upper: &str) -> Transition {
 /// Levels at 20, 40 and 60 in columns a, b and c (b's has a hidden
 /// component), a limit at 90 and a transition from 60 down to 20.
 fn records() -> EnergyLevelSeries {
-    let mut levels = EnergyLevelSeries {
-        levels: vec![
+    let mut levels = EnergyLevelSeries::new()
+        .with_levels(vec![
             level("low", "a", 20.0),
-            EnergyLevel {
-                role: LevelRole::Centroid,
-                ..level("mid", "b", 40.0)
-            },
-            EnergyLevel {
-                role: LevelRole::Component {
-                    multiplet: "mid".into(),
-                },
-                ..level("mid1", "b", 45.0)
-            },
+            level("mid", "b", 40.0).with_role(LevelRole::Centroid),
+            level("mid1", "b", 45.0).with_role(LevelRole::Component {
+                multiplet: "mid".into(),
+            }),
             level("high", "c", 60.0),
-        ],
-        limits: vec![IonizationLimit {
-            id: "ion".into(),
-            energy: 90.0,
-            label: None,
-            label_offset: [0.0; 2],
-            uncertainty: None,
-            reference: String::new(),
-        }],
-        transitions: vec![transition("t", "low", "high")],
-        ..EnergyLevelSeries::default()
-    };
+        ])
+        .with_limits(vec![IonizationLimit::new("ion", 90.0)])
+        .with_transitions(vec![transition("t", "low", "high")]);
     levels.style.level.color = RED;
     levels.style.level.width = 4.0;
     levels.style.limit.color = BLUE;
@@ -85,15 +55,12 @@ fn records() -> EnergyLevelSeries {
 }
 
 fn series(id: &str, levels: EnergyLevelSeries) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::EnergyLevels(levels),
-    }
+    SeriesConfig::new(
+        id,
+        String::new(),
+        String::new(),
+        DataRenderType::EnergyLevels(levels),
+    )
 }
 
 fn chart() -> Chart {
@@ -219,11 +186,7 @@ fn a_registered_categorical_subplot_beside_a_numeric_root_draws_its_levels() {
         height: HEIGHT,
     });
     let placed = Chart::new(cell.clone());
-    root.subplots.push(renderer::Subplot {
-        config: cell,
-        series: vec!["he".into()],
-        ..renderer::Subplot::default()
-    });
+    root.subplots.push(renderer::Subplot::new(cell, &["he"]));
     let list = vec![series("he", records())];
     let id = r
         .register_chart(root, list)
@@ -260,15 +223,15 @@ fn the_picked_level_is_drawn_wider() {
     };
     let plain = export(&mut r, &chart, &list, 1.0);
     let before = thickness(&plain, 1.0);
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "he".into(),
-            bin_index: 0,
-            half: None,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    chart.config_mut().picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "he".into(),
+                bin_index: 0,
+                half: None,
+            }]),
+        );
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &chart, &list, scale);
         let after = thickness(&img, scale);
@@ -283,14 +246,15 @@ fn the_picked_level_is_drawn_wider() {
 fn a_continuous_break_moves_the_levels_with_the_axis_and_draws_none_in_the_gap() {
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(25.0, 35.0)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 24.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(25.0, 35.0)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(24.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let mut levels = records();
     // A level inside the cut is not placed.
     levels.levels.push(level("cut", "a", 30.0));
@@ -317,12 +281,10 @@ fn a_continuous_break_moves_the_levels_with_the_axis_and_draws_none_in_the_gap()
 fn a_components_view_draws_the_source_records_without_a_copy() {
     let mut r = renderer();
     let chart = chart();
-    let view = EnergyLevelSeries {
-        source: Some("he".into()),
-        show: LevelView::Components,
-        style: records().style,
-        ..EnergyLevelSeries::default()
-    };
+    let view = EnergyLevelSeries::new()
+        .with_source(Some("he".into()))
+        .with_show(LevelView::Components)
+        .with_style(records().style);
     let list = [
         series("inset", view),
         series("he", EnergyLevelSeries::default()),
@@ -507,14 +469,15 @@ fn levels_transitions_and_labels_pick_with_their_rows() {
 fn a_pick_inside_a_break_gap_answers_nothing() {
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(25.0, 35.0)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 40.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(25.0, 35.0)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(40.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let list = [series("he", records())];
     for scale in [1.0f32, 2.0] {
         let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
@@ -711,27 +674,20 @@ fn chart_with_inset() -> Chart {
     inset.left_y.min = 43.0;
     inset.left_y.max = 47.0;
     inset.plot_background = Some(Color::from_rgb8(250, 250, 250));
-    chart.config_mut().subplots.push(renderer::Subplot {
-        config: inset,
-        series: vec!["inset".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    chart
+        .config_mut()
+        .subplots
+        .push(renderer::Subplot::new(inset, &["inset"]).with_text_scale(Default::default()));
     chart
 }
 
 fn inset_series() -> SeriesConfig {
     series(
         "inset",
-        EnergyLevelSeries {
-            source: Some("he".into()),
-            show: LevelView::Components,
-            style: records().style,
-            ..EnergyLevelSeries::default()
-        },
+        EnergyLevelSeries::new()
+            .with_source(Some("he".into()))
+            .with_show(LevelView::Components)
+            .with_style(records().style),
     )
 }
 
@@ -756,24 +712,18 @@ fn an_inset_covers_its_parent_and_takes_the_pointer() {
         let value = parent
             .px_to_value(renderer::AnnotationAxis::Y, probe_y)
             .unwrap();
-        chart
-            .config_mut()
-            .annotations
-            .items
-            .push(renderer::Annotation {
-                id: "through".into(),
-                visible: true,
-                kind: renderer::AnnotationKind::ReferenceLine {
-                    axis: renderer::AnnotationAxis::Y,
-                    value,
-                    style: renderer::AnnotationLineStyle {
-                        color: BLUE,
-                        width: 6.0,
-                        style: renderer::line::LineStylePreset::Solid,
-                    },
-                    label: None,
-                },
-            });
+        chart.config_mut().annotations.items.push(
+            renderer::Annotation::new(renderer::AnnotationKind::ReferenceLine {
+                axis: renderer::AnnotationAxis::Y,
+                value,
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(BLUE)
+                    .with_width(6.0)
+                    .with_style(renderer::line::LineStylePreset::Solid),
+                label: None,
+            })
+            .with_id("through".into()),
+        );
     }
     for scale in [1.0f32, 2.0] {
         let img = r
@@ -871,15 +821,9 @@ fn nested_and_overlapping_insets_draw_and_pick_in_tree_order() {
         let mut inset = a.clone();
         inset.chart_area = ChartArea(area);
         inset.plot_background = Some(fill);
-        renderer::Subplot {
-            config: inset,
-            series: Vec::new(),
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        }
+        renderer::Subplot::new(inset, &[])
+            .with_series(Vec::new())
+            .with_text_scale(Default::default())
     };
     const GREEN: Color = Color::from_rgb8(190, 235, 190);
     const CREAM: Color = Color::from_rgb8(255, 236, 190);
@@ -1011,14 +955,14 @@ fn the_inset_marker_is_drawn_and_follows_the_inset() {
     };
     chart.config_mut().subplots[0].config.chart_area =
         ChartArea(place(plot.x + plot.width * 2 / 3 + 8));
-    chart.config_mut().subplots[0].marker = Some(renderer::InsetMarker {
-        line: renderer::AnnotationLineStyle {
-            color: Color::from_rgb8(255, 0, 255),
-            width: 2.0,
-            style: renderer::line::LineStylePreset::Solid,
-        },
-        ..renderer::InsetMarker::default()
-    });
+    chart.config_mut().subplots[0].marker = Some(
+        renderer::InsetMarker::new().with_line(
+            renderer::AnnotationLineStyle::new()
+                .with_color(Color::from_rgb8(255, 0, 255))
+                .with_width(2.0)
+                .with_style(renderer::line::LineStylePreset::Solid),
+        ),
+    );
     let list = [series("he", records()), inset_series()];
     for moved in [false, true] {
         if moved {
@@ -1077,28 +1021,23 @@ fn an_inset_marker_lands_in_its_parent_subplot() {
         width: 220,
         height: 200,
     });
-    let subplot = |config, anchor, marker| renderer::Subplot {
-        config,
-        series: Vec::new(),
-        link_x: None,
-        link_y: None,
-        marker,
-        text_scale: Default::default(),
-        anchor,
+    let subplot = |config, anchor, marker| {
+        renderer::Subplot::new(config, &[])
+            .with_series(Vec::new())
+            .with_marker(marker)
+            .with_text_scale(Default::default())
+            .with_anchor(anchor)
     };
-    let magenta = renderer::InsetMarker {
-        window: Some([[0.1, 0.3], [0.2, 0.4]]),
-        line: renderer::AnnotationLineStyle {
-            color: Color::from_rgb8(255, 0, 255),
-            width: 2.0,
-            style: renderer::line::LineStylePreset::Solid,
-        },
-        ..renderer::InsetMarker::default()
-    };
-    let anchor = renderer::InsetAnchor {
-        parent: renderer::CellRef::Subplot(0),
-        frame: [[0.4, 0.95], [0.0, 0.7]],
-    };
+    let magenta = renderer::InsetMarker::new()
+        .with_window(Some([[0.1, 0.3], [0.2, 0.4]]))
+        .with_line(
+            renderer::AnnotationLineStyle::new()
+                .with_color(Color::from_rgb8(255, 0, 255))
+                .with_width(2.0)
+                .with_style(renderer::line::LineStylePreset::Solid),
+        );
+    let anchor =
+        renderer::InsetAnchor::new(renderer::CellRef::Subplot(0), [[0.4, 0.95], [0.0, 0.7]]);
     let config = chart.config_mut();
     config.subplots.push(subplot(right, None, None));
     config
@@ -1166,10 +1105,12 @@ fn layout_of(
 }
 
 fn labelled(id: &str, column: &str, energy: f64) -> EnergyLevel {
-    EnergyLevel {
-        label: Some(renderer::text::RichText::plain(id, Color::BLACK, 12.0, "")),
-        ..level(id, column, energy)
-    }
+    level(id, column, energy).with_label(Some(renderer::text::RichText::plain(
+        id,
+        Color::BLACK,
+        12.0,
+        "",
+    )))
 }
 
 // #205: a crowd that a stack would push far from its strokes collapses
@@ -1303,19 +1244,11 @@ fn a_band_fills_its_run_and_answers_picks() {
     for (k, e) in [50.0, 52.0, 54.0, 56.0, 58.0].into_iter().enumerate() {
         levels.levels.push(level(&format!("n{k}"), "b", e));
     }
-    levels.bands.push(renderer::energy_levels::LevelBand {
-        id: "run".into(),
-        column: "b".into(),
-        first: "n0".into(),
-        last: "n4".into(),
-        label: Some(renderer::text::RichText::plain(
-            "n ≥ 5",
-            Color::BLACK,
-            14.0,
-            "",
+    levels.bands.push(
+        renderer::energy_levels::LevelBand::new("run", "b", "n0", "n4").with_label(Some(
+            renderer::text::RichText::plain("n ≥ 5", Color::BLACK, 14.0, ""),
         )),
-        label_offset: [0.0; 2],
-    });
+    );
     levels.style.band.fill = Color::from_rgb8(0, 200, 200);
     levels.validate().unwrap();
     let list = [series("he", levels.clone())];
@@ -1571,15 +1504,15 @@ fn a_subplot_moved_out_of_its_parent_draws_picks_and_exports_there() {
     // The base-layer pick's selection steps over the subplot's drawn rows
     // as any energy-level selection does: the series list is the chart's.
     let mut stepped = chart.config().clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: "inset".into(),
-            bin_index: 2,
-            half: None,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    stepped.picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "inset".into(),
+                bin_index: 2,
+                half: None,
+            }]),
+        );
     assert_eq!(stepped.step_selection(&list, 1, 0, |_| None), Ok(true));
     assert!(
         matches!(
@@ -1905,14 +1838,13 @@ fn each_level_panel(
 fn a_label_on_the_next_column_moves_to_its_other_side() {
     use renderer::{LabelPart, energy_levels::LevelBand};
     let chart = chart();
-    let long = |id: &str, column: &str, energy: f64| EnergyLevel {
-        label: Some(renderer::text::RichText::plain(
+    let long = |id: &str, column: &str, energy: f64| {
+        level(id, column, energy).with_label(Some(renderer::text::RichText::plain(
             "wide label",
             Color::BLACK,
             12.0,
             "",
-        )),
-        ..level(id, column, energy)
+        )))
     };
     let mut levels = EnergyLevelSeries::default();
     levels.levels.push(long("x", "b", 50.0));
@@ -1921,14 +1853,7 @@ fn a_label_on_the_next_column_moves_to_its_other_side() {
             .levels
             .push(level(&format!("c{k}"), "c", 40.0 + 4.0 * k as f64));
     }
-    levels.bands.push(LevelBand {
-        id: "c-band".into(),
-        column: "c".into(),
-        first: "c0".into(),
-        last: "c5".into(),
-        label: None,
-        label_offset: [0.0; 2],
-    });
+    levels.bands.push(LevelBand::new("c-band", "c", "c0", "c5"));
     let (space, measure) = layout_of(&chart, &levels);
     let placement = renderer::energy_levels::LevelPlacement {
         space: &space,
@@ -2099,15 +2024,13 @@ fn arrivals_at_one_level_take_the_side_they_come_from_in_any_order() {
         if right_first {
             transitions.reverse();
         }
-        EnergyLevelSeries {
-            levels: vec![
+        EnergyLevelSeries::new()
+            .with_levels(vec![
                 level("upper_a", "a", 60.0),
                 level("lower", "b", 20.0),
                 level("upper_c", "c", 60.0),
-            ],
-            transitions,
-            ..EnergyLevelSeries::default()
-        }
+            ])
+            .with_transitions(transitions)
     };
     let mut r = renderer();
     let mut drawn = Vec::new();
@@ -2248,19 +2171,19 @@ fn assert_arrivals_in_order(name: &str, arrows: &[([f32; 2], [f32; 2])], head: f
 fn a_left_arrival_takes_the_left_end_beside_a_right_bundle_in_any_order() {
     let ids = ["left", "right-high", "right-low"];
     let records = |order: &[&str]| {
-        let mut levels = EnergyLevelSeries {
-            levels: vec![
+        let mut levels = EnergyLevelSeries::new()
+            .with_levels(vec![
                 level("left", "A", 22.72),
                 level("lower", "B", 20.96),
                 level("right-low", "C", 23.07),
                 level("right-high", "C", 23.74),
-            ],
-            transitions: order
-                .iter()
-                .map(|upper| transition(upper, "lower", upper))
-                .collect(),
-            ..EnergyLevelSeries::default()
-        };
+            ])
+            .with_transitions(
+                order
+                    .iter()
+                    .map(|upper| transition(upper, "lower", upper))
+                    .collect(),
+            );
         levels.style.transition.width = 2.0;
         levels
     };
@@ -2330,19 +2253,21 @@ fn a_left_arrival_takes_the_left_end_beside_a_right_bundle_in_any_order() {
 #[test]
 fn bundles_from_both_sides_take_their_own_sides_in_any_order() {
     let ids = ["left-low", "left-high", "right-high", "right-low"];
-    let records = |order: &[&str]| EnergyLevelSeries {
-        levels: vec![
-            level("left-low", "A", 22.72),
-            level("left-high", "A", 23.52),
-            level("lower", "B", 20.96),
-            level("right-low", "C", 23.07),
-            level("right-high", "C", 23.74),
-        ],
-        transitions: order
-            .iter()
-            .map(|upper| transition(upper, "lower", upper))
-            .collect(),
-        ..EnergyLevelSeries::default()
+    let records = |order: &[&str]| {
+        EnergyLevelSeries::new()
+            .with_levels(vec![
+                level("left-low", "A", 22.72),
+                level("left-high", "A", 23.52),
+                level("lower", "B", 20.96),
+                level("right-low", "C", 23.07),
+                level("right-high", "C", 23.74),
+            ])
+            .with_transitions(
+                order
+                    .iter()
+                    .map(|upper| transition(upper, "lower", upper))
+                    .collect(),
+            )
     };
     let mut r = renderer();
     let mut first: Option<(Vec<_>, Vec<RasterImage>)> = None;
@@ -2640,14 +2565,14 @@ fn centre_px(rect: renderer::layout::RectF, scale: f32) -> (u32, u32) {
 /// Labels written from the wavelengths: one decimal and the labels' own
 /// unit, `nm`, in magenta.
 fn wavelength_labels() -> renderer::WavelengthLabels {
-    renderer::WavelengthLabels {
-        format: renderer::format::PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: false,
-        },
-        unit: Some("nm".into()),
-        text: renderer::text::RichText::plain("", MAGENTA, 14.0, ""),
-    }
+    renderer::WavelengthLabels::new()
+        .with_format(
+            renderer::format::PlainNumberFormat::new()
+                .with_decimals(Some(1))
+                .with_trim_zeros(false),
+        )
+        .with_unit(Some("nm".into()))
+        .with_text(renderer::text::RichText::plain("", MAGENTA, 14.0, ""))
 }
 
 /// `records()` with its line at 587.56 nm, labelled by the renderer.
@@ -3118,14 +3043,14 @@ fn transition_colours_follow_their_precedence_and_labels_knock_out_shafts() {
         }
         // The picked highlight draws the same gap.
         let mut picked = Chart::new(chart.config().clone());
-        picked.config_mut().picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "he".into(),
-                point_index: 0,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        picked.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "he".into(),
+                    point_index: 0,
+                }]),
+            );
         let lit = export(&mut r, &picked, &[series("he", knocked.clone())], scale);
         assert!(
             under.iter().all(|p| !green_at(&lit, *p, scale)),
@@ -3148,10 +3073,8 @@ fn transition_colours_follow_their_precedence_and_labels_knock_out_shafts() {
 
     // The fields round-trip and are omitted while unset.
     let mut all = knocked.clone();
-    all.style.transition.color_by_wavelength = Some(SpectralColors {
-        unit: renderer::WavelengthUnit::Angstrom,
-        ..spectral
-    });
+    all.style.transition.color_by_wavelength =
+        Some(spectral.with_unit(renderer::WavelengthUnit::Angstrom));
     all.transitions[0].color = Some(BLUE);
     let json = serde_json::to_string(&all).unwrap();
     assert!(json.contains("label_knockout") && json.contains("color_by_wavelength"));
@@ -3189,10 +3112,8 @@ fn formatted_labels_follow_the_selection_and_the_inset_view() {
     let (_, rect) = transition_label(&chart, &levels).unwrap();
     let list = [series("he", levels.clone())];
     let select = |chart: &mut Chart, reference: Option<PickedDataRef>| {
-        chart.config_mut().picked_data = reference.map(|reference| DataSelectionsConfig {
-            refs: vec![reference],
-            ..DataSelectionsConfig::default()
-        });
+        chart.config_mut().picked_data =
+            reference.map(|reference| DataSelectionsConfig::new().with_refs(vec![reference]));
     };
     for scale in [1.0f32, 2.0] {
         select(&mut chart, None);
@@ -3240,12 +3161,11 @@ fn formatted_labels_follow_the_selection_and_the_inset_view() {
     // labelled from the source's records.
     let chart = chart_with_inset();
     let mut levels = labelled_records();
-    levels.levels.push(EnergyLevel {
-        role: LevelRole::Component {
+    levels
+        .levels
+        .push(level("mid2", "b", 46.0).with_role(LevelRole::Component {
             multiplet: "mid".into(),
-        },
-        ..level("mid2", "b", 46.0)
-    });
+        }));
     levels
         .transitions
         .push(transition("fine", "mid1", "mid2").with_wavelength(Some(1083.33)));
@@ -4225,12 +4145,11 @@ fn every_fit_covers_the_drawn_levels_and_keeps_the_break() {
 fn an_inset_fit_covers_only_its_window() {
     let r = renderer();
     let mut parent = records();
-    parent.levels.push(EnergyLevel {
-        role: LevelRole::Component {
+    parent
+        .levels
+        .push(level("mid2", "b", 47.0).with_role(LevelRole::Component {
             multiplet: "mid".into(),
-        },
-        ..level("mid2", "b", 47.0)
-    });
+        }));
     let list = vec![series("he", parent), inset_series()];
     let mut config = chart_with_inset().config().clone();
     config.left_y.min = -100.0;
@@ -4259,8 +4178,8 @@ fn an_inset_fit_covers_only_its_window() {
 /// ones in columns b and c (rows 1 and 2) widened to 2.5 px by their own
 /// `width_px`; rows 0 and 3 share column a. No labels, no limit.
 fn widths_records(overridden: bool) -> EnergyLevelSeries {
-    let mut levels = EnergyLevelSeries {
-        levels: vec![
+    let mut levels = EnergyLevelSeries::new()
+        .with_levels(vec![
             level("a0", "a", 5.0),
             level("a1", "a", 25.0),
             level("a2", "a", 55.0),
@@ -4269,15 +4188,13 @@ fn widths_records(overridden: bool) -> EnergyLevelSeries {
             level("b1", "b", 60.0),
             level("c0", "c", 30.0),
             level("c1", "c", 70.0),
-        ],
-        transitions: vec![
+        ])
+        .with_transitions(vec![
             transition("t0", "a0", "a1"),
             transition("t1", "b0", "b1"),
             transition("t2", "c0", "c1"),
             transition("t3", "a2", "a3"),
-        ],
-        ..EnergyLevelSeries::default()
-    };
+        ]);
     levels.style.level.color = RED;
     levels.style.transition.color = GREEN;
     levels.style.transition.width = 1.0;
@@ -4388,14 +4305,14 @@ fn a_transition_width_override_widens_only_its_shaft() {
     }
     // The picked highlight widens the effective width.
     let mut picked = crate::chart();
-    picked.config_mut().picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "he".into(),
-            point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+    picked.config_mut().picked_data =
+        Some(
+            DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "he".into(),
+                point_index: 1,
+            }]),
+        );
     let scale_by = wide.style.picked_width_scale;
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &picked, &[series("he", wide.clone())], scale);

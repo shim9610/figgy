@@ -367,6 +367,9 @@ pub fn draw_selection_box(canvas: &mut Canvas, b: &SelectionBox, origin: [f32; 2
                 canvas.draw_polyline(&pts, &outline);
             }
         }
+        // #551: a variant this renderer does not know; covered by
+        // `SelectionOutline::ALL`. No outline is drawn.
+        _ => {}
     }
 
     // A polar category label's ring of angle labels (#309): a faint dashed

@@ -11,7 +11,7 @@
 //! stroke either to plain [`Canvas`] calls (`Precise`) or through the wobble
 //! functions above (`Sketch`).
 
-use crate::config::{DrawStyle, SketchOptions};
+use crate::config::DrawStyle;
 use crate::raster::{Canvas, Paint};
 
 /// Maximum spacing between adjacent subdivision points, in pixels.
@@ -315,15 +315,18 @@ impl DecoStroker {
     /// parameters, every other style strokes precisely.
     pub(crate) fn from_style(style: &DrawStyle) -> Self {
         match style {
-            DrawStyle::Sketch(SketchOptions {
-                amplitude_px,
-                wavelength_px,
-                seed,
-            }) => DecoStroker::Sketch {
-                amplitude_px: *amplitude_px,
-                wavelength_px: *wavelength_px,
-                seed: *seed,
-            },
+            DrawStyle::Sketch(sketch) => {
+                let model::internal::fields::SketchOptionsFields {
+                    amplitude_px,
+                    wavelength_px,
+                    seed,
+                } = model::internal::fields::sketch_options(sketch);
+                DecoStroker::Sketch {
+                    amplitude_px: *amplitude_px,
+                    wavelength_px: *wavelength_px,
+                    seed: *seed,
+                }
+            }
             DrawStyle::Precise | DrawStyle::Milkyway(_) | DrawStyle::Constellation(_) => {
                 DecoStroker::Precise
             }

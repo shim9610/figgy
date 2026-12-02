@@ -116,18 +116,18 @@ fn edits() -> Vec<Edit> {
     edit!(bottom_x.label_style.significant_digits, 5, Prefix);
     edit!(
         bottom_x.label_style.format,
-        crate::format::LabelFormat::Auto(crate::format::AutoNumberFormat {
-            uniform_decimals: false,
-            ..crate::format::AutoNumberFormat::DEFAULT
-        }),
+        crate::format::LabelFormat::Auto(
+            crate::format::AutoNumberFormat::DEFAULT.with_uniform_decimals(false)
+        ),
         Prefix
     );
     edit!(
         bottom_x.label_style.format,
-        crate::format::LabelFormat::Plain(crate::format::PlainNumberFormat {
-            decimals: Some(1),
-            trim_zeros: true,
-        }),
+        crate::format::LabelFormat::Plain(
+            crate::format::PlainNumberFormat::new()
+                .with_decimals(Some(1))
+                .with_trim_zeros(true)
+        ),
         Prefix
     );
     macro_rules! grid {
@@ -491,11 +491,12 @@ fn edits() -> Vec<Edit> {
     cases.push(Edit {
         name: "line_offsets (None -> Some)",
         apply: |c| {
-            c.line_offsets = Some(crate::data_config::LineOffsets {
-                series: vec!["s".into()],
-                step_y: 0.5,
-                step_x: 0.25,
-            })
+            c.line_offsets = Some(
+                crate::data_config::LineOffsets::new()
+                    .with_series(vec!["s".into()])
+                    .with_step_y(0.5)
+                    .with_step_x(0.25),
+            )
         },
         work: Work::Packed,
         differs: true,
@@ -612,10 +613,10 @@ fn category_edits() -> Vec<Edit> {
     category!(
         "bottom_x.category_bands",
         |c| {
-            c.bottom_x.category_bands = Some(crate::config::CategoryBands {
-                fill: crate::Color::from_rgb8(200, 210, 230),
-                every: crate::config::CategoryBandEvery::Alternate,
-            })
+            c.bottom_x.category_bands = Some(
+                crate::config::CategoryBands::new(crate::Color::from_rgb8(200, 210, 230))
+                    .with_every(crate::config::CategoryBandEvery::Alternate),
+            )
         },
         Prefix,
         Changed
@@ -623,10 +624,10 @@ fn category_edits() -> Vec<Edit> {
     category!(
         "top_x.category_bands",
         |c| {
-            c.top_x.category_bands = Some(crate::config::CategoryBands {
-                fill: crate::Color::from_rgb8(200, 210, 230),
-                every: crate::config::CategoryBandEvery::Alternate,
-            })
+            c.top_x.category_bands = Some(
+                crate::config::CategoryBands::new(crate::Color::from_rgb8(200, 210, 230))
+                    .with_every(crate::config::CategoryBandEvery::Alternate),
+            )
         },
         Prefix,
         Unchanged
@@ -685,15 +686,14 @@ fn category_edits() -> Vec<Edit> {
     );
     category!(
         "bottom_x.category_groups (None -> Some)",
-        |c| c.bottom_x.category_groups = Some(crate::config::CategoryGroups {
-            groups: vec![crate::config::CategoryGroup {
-                label: crate::text::RichText::plain("Group", crate::Color::BLACK, 12.0, ""),
-                first: "a".into(),
-                last: "b".into(),
-                bracket: true,
-            }],
-            offset: [0.0; 2],
-        }),
+        |c| c.bottom_x.category_groups = Some(crate::config::CategoryGroups::new(vec![
+            crate::config::CategoryGroup::new(
+                crate::text::RichText::plain("Group", crate::Color::BLACK, 12.0, ""),
+                "a",
+                "b"
+            )
+            .with_bracket(true)
+        ])),
         Prefix,
         Changed
     );
@@ -834,10 +834,7 @@ fn baseline_with_log_axes() -> Config {
 /// A break cutting `from..to` out of an axis, `Continuous` with the default
 /// gap and mark (#200).
 fn cut(from: f64, to: f64) -> crate::config::AxisBreaks {
-    crate::config::AxisBreaks {
-        ranges: vec![crate::config::AxisBreak::new(from, to)],
-        ..Default::default()
-    }
+    crate::config::AxisBreaks::new().with_ranges(vec![crate::config::AxisBreak::new(from, to)])
 }
 
 /// The baseline with `bottom_x` cut `Continuous` and `left_y` cut `Panels`,
@@ -845,10 +842,7 @@ fn cut(from: f64, to: f64) -> crate::config::AxisBreaks {
 fn baseline_with_breaks() -> Config {
     let mut c = baseline();
     c.bottom_x.breaks = Some(cut(0.4, 0.55));
-    c.left_y.breaks = Some(crate::config::AxisBreaks {
-        style: crate::config::AxisBreakStyle::Panels,
-        ..cut(0.45, 0.6)
-    });
+    c.left_y.breaks = Some(cut(0.45, 0.6).with_style(crate::config::AxisBreakStyle::Panels));
     c
 }
 
@@ -965,11 +959,11 @@ fn baseline_with_crowded_corner() -> Config {
     for (a, font) in [(&mut c.bottom_x, 24.0), (&mut c.left_y, 40.0)] {
         a.min = 0.0;
         a.label_style.font_size = font;
-        a.label_style.format =
-            crate::format::LabelFormat::Plain(crate::format::PlainNumberFormat {
-                decimals: Some(2),
-                trim_zeros: false,
-            });
+        a.label_style.format = crate::format::LabelFormat::Plain(
+            crate::format::PlainNumberFormat::new()
+                .with_decimals(Some(2))
+                .with_trim_zeros(false),
+        );
     }
     // The corner drops a label as drawn, and `Keep` draws it.
     let left = |c: &Config| {
@@ -1548,15 +1542,8 @@ fn baseline_with_subplot() -> Config {
     chart.left_y.min = 0.0;
     chart.left_y.max = 2.0;
     chart.left_y.major_spacing = 0.5;
-    c.subplots.push(crate::Subplot {
-        config: chart,
-        series: vec!["s".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    c.subplots
+        .push(crate::Subplot::new(chart, &["s"]).with_text_scale(Default::default()));
     c
 }
 
@@ -2111,9 +2098,6 @@ fn matrix(resident: bool, cache: bool) {
 // against this same catalogue.
 #[test]
 fn config_fields_are_classified() {
-    use crate::config::{
-        AxisTitleOptions, ChartTitleOptions, ColorBarOptions, GridOptions, LabelStyle,
-    };
     let with_colorbar = baseline_with_colorbar();
     let model::internal::fields::ConfigFields {
         chart_area: _,  // chart_area.x/y/width/height: Packed
@@ -2169,7 +2153,7 @@ fn config_fields_are_classified() {
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
     } = model::internal::fields::axis_options(top_x);
-    let LabelStyle {
+    let model::internal::fields::LabelStyleFields {
         visible: _,
         color: _,
         font_size: _,
@@ -2180,21 +2164,21 @@ fn config_fields_are_classified() {
         format: _,
         significant_digits: _,
         clearance: _, // axis!(...).label_style.clearance + label_clearance_edits(): Prefix
-    } = label_style;
-    let AxisTitleOptions {
+    } = model::internal::fields::label_style(label_style);
+    let model::internal::fields::AxisTitleOptionsFields {
         text: _,
         visible: _,
         offset_x: _,
         offset_y: _,
-    } = title_option;
-    let ChartTitleOptions {
+    } = model::internal::fields::axis_title_options(title_option);
+    let model::internal::fields::ChartTitleOptionsFields {
         text: _,
         visible: _,
         offset_x: _,
         offset_y: _,
         top_margin: _,
-    } = chart_title;
-    let GridOptions {
+    } = model::internal::fields::chart_title_options(chart_title);
+    let model::internal::fields::GridOptionsFields {
         show_major_x: _,
         major_x_color: _,
         major_x_width: _,
@@ -2211,8 +2195,8 @@ fn config_fields_are_classified() {
         minor_y_color: _,
         minor_y_width: _,
         minor_y_style: _,
-    } = grid;
-    let crate::legend::Legend {
+    } = model::internal::fields::grid_options(grid);
+    let model::internal::fields::LegendFields {
         visible: _,
         content: _,
         corner: _,
@@ -2221,8 +2205,8 @@ fn config_fields_are_classified() {
         padding: _,
         bg_color: _,
         border_color: _,
-    } = baseline().legend;
-    let ColorBarOptions {
+    } = model::internal::fields::legend(&baseline().legend);
+    let model::internal::fields::ColorBarOptionsFields {
         visible: _,
         side: _,
         thickness_px: _,
@@ -2236,29 +2220,31 @@ fn config_fields_are_classified() {
         border_color: _,
         border_width: _,
         axis: _,
-    } = colorbar
-        .as_ref()
-        .expect("the colourbar baseline has a colourbar");
+    } = model::internal::fields::color_bar_options(
+        colorbar
+            .as_ref()
+            .expect("the colourbar baseline has a colourbar"),
+    );
     // The annotation layer: `visible` skips the composite only (no raster,
     // no annotation raster); `items` redo the annotation rasters only
     // (`annotation_edits`, the annotation revision), never the axis raster.
-    let crate::AnnotationLayer {
+    let model::internal::fields::AnnotationLayerFields {
         visible: _,
         items: _,
-    } = crate::AnnotationLayer::default();
-    let crate::OverlayLayer {
+    } = model::internal::fields::annotation_layer(&crate::AnnotationLayer::default());
+    let model::internal::fields::OverlayLayerFields {
         y_axis: _, // every AxisOptions field, as overlay!(y_axis.*)
         link_x: _, // overlays[0].link_x, both ways (overlay_x_edits)
         x_axis: _, // overlay_x_edits(): x_axis.* as y_axis.* (own x)
         link_y: _, // overlays[0].link_y
         series: _, // overlays[0].series
         legend: _, // overlays[0].legend (None -> Some)
-    } = overlays.first().cloned().unwrap_or_default();
+    } = model::internal::fields::overlay_layer(&overlays.first().cloned().unwrap_or_default());
     let _ = baseline_with_overlay();
     // A subplot's chart is a `Config` classified by the same catalogue (its
     // geometry and its chrome, `subplot_edits`); its series list and links
     // decide what it draws and against which range.
-    let crate::Subplot {
+    let model::internal::fields::SubplotFields {
         config: _, // subplots[0].config.* (geometry Packed, chrome Prefix)
         series: _, // subplots[0].series
         link_x: _, // same rule as link_y
@@ -2268,7 +2254,7 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
-    } = subplots.first().cloned().unwrap_or_default();
+    } = model::internal::fields::subplot(&subplots.first().cloned().unwrap_or_default());
     let _ = baseline_with_subplot();
 }
 
@@ -2290,17 +2276,19 @@ fn histogram_orientation_round_trip_refreshes_first_frame_without_reupload() {
     config.left_y.max = 1.0;
     config.legend.visible = false;
     let mut series = declaration("hist", "x", "a");
-    series.render_type = DataRenderType::Histogram(HistogramSeries {
-        bar: DataBarStyleConfig::new()
-            .with_fill_color(Color::new(0.1, 0.5, 0.8, 1.0))
-            .with_border_color(Color::BLACK)
-            .with_border_width(1.0)
-            .with_baseline(0.0)
-            .with_gap_px(2.0)
-            .with_width_ratio(0.75)
-            .with_orientation(BarOrientation::Vertical)
-            .with_bar_style_overrides(None),
-    });
+    series.render_type = DataRenderType::Histogram(
+        HistogramSeries::new().with_bar(
+            DataBarStyleConfig::new()
+                .with_fill_color(Color::new(0.1, 0.5, 0.8, 1.0))
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_baseline(0.0)
+                .with_gap_px(2.0)
+                .with_width_ratio(0.75)
+                .with_orientation(BarOrientation::Vertical)
+                .with_bar_style_overrides(None),
+        ),
+    );
     let (mut r, id) = fixture(&config, true, false);
     r.set_chart_series(id, vec![series.clone()]).unwrap();
     let (vertical, _) = frame(&mut r, id, true);
@@ -2317,7 +2305,7 @@ fn histogram_orientation_round_trip_refreshes_first_frame_without_reupload() {
             series.x_column = "x".into();
             series.y_column = "a".into();
         }
-        let DataRenderType::Histogram(HistogramSeries { bar }) = &mut series.render_type else {
+        let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut series.render_type else {
             unreachable!()
         };
         bar.orientation = if horizontal {
@@ -2364,7 +2352,7 @@ fn histogram_orientation_round_trip_refreshes_first_frame_without_reupload() {
     }
     // Repeating a changed declaration before its first prepare must not mark
     // the previous, now-stale styles as valid for the new declaration.
-    let DataRenderType::Histogram(HistogramSeries { bar }) = &mut series.render_type else {
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut series.render_type else {
         unreachable!()
     };
     bar.fill_color = Color::new(0.8, 0.2, 0.1, 1.0);
@@ -2550,22 +2538,17 @@ fn stem_family() -> EditFamily {
     let mut config = baseline();
     config.legend.visible = false;
     let mut series = declaration("s", "x", "a");
-    series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-        scatter: Some(
-            DataScatterStyleConfig::new()
-                .with_point_color(Color::new(0.1, 0.3, 0.8, 1.0))
-                .with_point_shape(ScatterShape::CircleFilled)
-                .with_point_size(5.0)
-                .with_point_style_table(None)
-                .with_point_style_index_column(None)
-                .with_point_style_overrides(None)
-                .with_point_color_map(None)
-                .with_point_size_map(None),
-        ),
-        line: None,
-        errors: None,
-        stem: None,
-    });
+    series.render_type = DataRenderType::Xy(crate::data_config::XySeries::scatter(
+        DataScatterStyleConfig::new()
+            .with_point_color(Color::new(0.1, 0.3, 0.8, 1.0))
+            .with_point_shape(ScatterShape::CircleFilled)
+            .with_point_size(5.0)
+            .with_point_style_table(None)
+            .with_point_style_index_column(None)
+            .with_point_style_overrides(None)
+            .with_point_color_map(None)
+            .with_point_size_map(None),
+    ));
     EditFamily {
         family: "stem",
         config,
@@ -2573,13 +2556,14 @@ fn stem_family() -> EditFamily {
         columns: no_columns,
         series_edits: vec![
             ("add stems", |s| {
-                *edited_stem(s) = Some(Stem {
-                    baseline: 0.0,
-                    direction: CategoryBarDirection::Vertical,
-                    color: Color::new(0.8, 0.1, 0.1, 1.0),
-                    width: 2.0,
-                    line_style: crate::line::LineStylePreset::Solid,
-                });
+                *edited_stem(s) = Some(
+                    Stem::new()
+                        .with_baseline(0.0)
+                        .with_direction(CategoryBarDirection::Vertical)
+                        .with_color(Color::new(0.8, 0.1, 0.1, 1.0))
+                        .with_width(2.0)
+                        .with_line_style(crate::line::LineStylePreset::Solid),
+                );
             }),
             ("baseline", |s| {
                 edited_stem(s).as_mut().unwrap().baseline = 0.4
@@ -2623,25 +2607,25 @@ fn polar_heatmap_family() -> EditFamily {
     config.left_y.max = 3.0;
     config.set_polar(Some(crate::PolarOptions::default()));
     let mut series = declaration("field", "gx", "gy");
-    series.render_type = DataRenderType::Field(FieldSeries {
-        matrix: MatrixRef {
-            columns: vec!["z0".into(), "z1".into(), "z2".into(), "z3".into()],
-            orientation: MatrixOrientation::ColumnsAreX,
-            grid_layout: GridLayout::Edges,
-        },
-        fill: Some(FieldFillConfig {
-            mode: FillMode::Continuous,
-            shading: Shading::Flat,
-            opacity: 1.0,
-        }),
-        contour: Some(ContourConfig {
-            levels: vec![0.5],
-            line: DataLineStyleConfig::default(),
-            per_level_color: None,
-            labels: None,
-        }),
-        surface: None,
-    });
+    series.render_type = DataRenderType::Field(
+        FieldSeries::new(
+            MatrixRef::new(
+                vec!["z0".into(), "z1".into(), "z2".into(), "z3".into()],
+                MatrixOrientation::ColumnsAreX,
+            )
+            .with_grid_layout(GridLayout::Edges),
+        )
+        .with_fill(Some(
+            FieldFillConfig::new()
+                .with_mode(FillMode::Continuous)
+                .with_shading(Shading::Flat)
+                .with_opacity(1.0),
+        ))
+        .with_contour(Some(ContourConfig::new(
+            vec![0.5],
+            DataLineStyleConfig::default(),
+        ))),
+    );
     let mut config_edits: Vec<(&'static str, fn(&mut Config))> = vec![
         ("zero_angle_degrees", |c| {
             c.polar_mut().unwrap().zero_angle_degrees = 90.0;
@@ -2707,20 +2691,16 @@ fn tri_mesh_family() -> EditFamily {
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
     let mut series = declaration("mesh", "mx", "my");
-    series.render_type = DataRenderType::TriMesh(TriMeshSeries {
-        triangles: "tris".into(),
-        values: MeshValues {
-            column: "mv".into(),
-            at: MeshValueLocation::Vertices,
-        },
-        fill: Some(FieldFillConfig {
-            mode: FillMode::Continuous,
-            shading: Shading::Interpolated,
-            opacity: 1.0,
-        }),
-        contour: None,
-        surface: None,
-    });
+    series.render_type = DataRenderType::TriMesh(
+        TriMeshSeries::new("tris", MeshValues::new("mv", MeshValueLocation::Vertices)).with_fill(
+            Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Interpolated)
+                    .with_opacity(1.0),
+            ),
+        ),
+    );
     let mut config_edits: Vec<(&'static str, fn(&mut Config))> = family_colormap_edits().to_vec();
     config_edits.push(("x range", |c| c.bottom_x.max = 2.0));
     EditFamily {
@@ -2750,12 +2730,10 @@ fn tri_mesh_family() -> EditFamily {
                 edited_mesh(s).fill.as_mut().unwrap().opacity = 0.5
             }),
             ("contours", |s| {
-                edited_mesh(s).contour = Some(ContourConfig {
-                    levels: vec![0.25, 0.5, 0.75],
-                    line: DataLineStyleConfig::new().with_line_width(2.0),
-                    per_level_color: None,
-                    labels: None,
-                })
+                edited_mesh(s).contour = Some(ContourConfig::new(
+                    vec![0.25, 0.5, 0.75],
+                    DataLineStyleConfig::new().with_line_width(2.0),
+                ))
             }),
             ("contour width", |s| {
                 edited_mesh(s).contour.as_mut().unwrap().line.line_width = 4.0
@@ -2767,15 +2745,13 @@ fn tri_mesh_family() -> EditFamily {
             ("face values", |s| {
                 let m = edited_mesh(s);
                 m.contour = None;
-                m.fill = Some(FieldFillConfig {
-                    mode: FillMode::Continuous,
-                    shading: Shading::Flat,
-                    opacity: 1.0,
-                });
-                m.values = MeshValues {
-                    column: "faces".into(),
-                    at: MeshValueLocation::Faces,
-                };
+                m.fill = Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Flat)
+                        .with_opacity(1.0),
+                );
+                m.values = MeshValues::new("faces", MeshValueLocation::Faces);
             }),
         ],
         config_edits,
@@ -2793,11 +2769,9 @@ fn streamline_family() -> EditFamily {
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
     let mut series = declaration("s", "x", "a");
-    series.render_type = DataRenderType::Streamlines(StreamlineSeries {
-        line: DataLineStyleConfig::new().with_line_width(1.5),
-        arrows: None,
-        color_map: None,
-    });
+    series.render_type = DataRenderType::Streamlines(StreamlineSeries::new(
+        DataLineStyleConfig::new().with_line_width(1.5),
+    ));
     EditFamily {
         family: "streamlines",
         config,
@@ -2805,11 +2779,12 @@ fn streamline_family() -> EditFamily {
         columns: no_columns,
         series_edits: vec![
             ("arrows", |s| {
-                edited_streamlines(s).arrows = Some(StreamlineArrows {
-                    spacing_px: 40.0,
-                    head_length_px: 9.0,
-                    head_width_px: 8.0,
-                });
+                edited_streamlines(s).arrows = Some(
+                    StreamlineArrows::new()
+                        .with_spacing_px(40.0)
+                        .with_head_length_px(9.0)
+                        .with_head_width_px(8.0),
+                );
             }),
             ("arrow spacing", |s| {
                 if let Some(arrows) = &mut edited_streamlines(s).arrows {
@@ -2822,7 +2797,7 @@ fn streamline_family() -> EditFamily {
                 }
             }),
             ("colour map", |s| {
-                edited_streamlines(s).color_map = Some(PointColorMap { column: "a".into() });
+                edited_streamlines(s).color_map = Some(PointColorMap::new("a"));
             }),
             ("no arrows", |s| edited_streamlines(s).arrows = None),
             ("no colour map", |s| edited_streamlines(s).color_map = None),
@@ -2850,20 +2825,20 @@ fn feynman_family() -> EditFamily {
     let mut series = declaration("d", "", "");
     series.x_column = String::new();
     series.y_column = String::new();
-    series.render_type = DataRenderType::Feynman(FeynmanSeries {
-        vertices: vec![
-            vertex("in", VertexRole::Incoming, [0.15, 0.6]),
-            vertex("a", VertexRole::Internal, [0.4, 0.55]),
-            vertex("b", VertexRole::Internal, [0.7, 0.55]),
-            vertex("out", VertexRole::Outgoing, [0.95, 0.6]),
-        ],
-        propagators: vec![
-            Propagator::new("p", "in", "a", ParticleLine::Fermion),
-            Propagator::new("g", "a", "b", ParticleLine::Photon),
-            Propagator::new("q", "b", "out", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    });
+    series.render_type = DataRenderType::Feynman(
+        FeynmanSeries::new()
+            .with_vertices(vec![
+                vertex("in", VertexRole::Incoming, [0.15, 0.6]),
+                vertex("a", VertexRole::Internal, [0.4, 0.55]),
+                vertex("b", VertexRole::Internal, [0.7, 0.55]),
+                vertex("out", VertexRole::Outgoing, [0.95, 0.6]),
+            ])
+            .with_propagators(vec![
+                Propagator::new("p", "in", "a", ParticleLine::Fermion),
+                Propagator::new("g", "a", "b", ParticleLine::Photon),
+                Propagator::new("q", "b", "out", ParticleLine::Fermion),
+            ]),
+    );
     EditFamily {
         family: "Feynman diagram",
         config,
@@ -2900,25 +2875,23 @@ fn feynman_family() -> EditFamily {
             ("x range", |c| c.bottom_x.max = 1.4),
             ("y range", |c| c.left_y.min = -0.2),
             ("a picked vertex", |c| {
-                c.picked_data = Some(crate::config::DataSelectionsConfig {
-                    refs: vec![crate::config::PickedDataRef::FeynmanVertex {
+                c.picked_data = Some(crate::config::DataSelectionsConfig::new().with_refs(vec![
+                    crate::config::PickedDataRef::FeynmanVertex {
                         source_id: None,
                         series_id: "d".into(),
                         vertex_index: 1,
-                    }],
-                    ..Default::default()
-                })
+                    },
+                ]))
             }),
             ("a picked label", |c| {
-                c.picked_data = Some(crate::config::DataSelectionsConfig {
-                    refs: vec![crate::config::PickedDataRef::FeynmanLabel {
+                c.picked_data = Some(crate::config::DataSelectionsConfig::new().with_refs(vec![
+                    crate::config::PickedDataRef::FeynmanLabel {
                         source_id: None,
                         series_id: "d".into(),
                         part: crate::FeynmanLabelPart::Propagator,
                         index: 1,
-                    }],
-                    ..Default::default()
-                })
+                    },
+                ]))
             }),
             ("a narrower plot", |c| c.left_y.out_margin = 60.0),
         ],
@@ -3033,23 +3006,25 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
     config.set_view_3d(Some(crate::View3d::default()));
     let mut series = declaration("s", "x", "a");
     series.z_column = Some("zc".into());
-    series.render_type = DataRenderType::Vector(VectorSeries {
-        components: VectorComponents::Points {
+    series.render_type = DataRenderType::Vector(
+        VectorSeries::new(VectorComponents::Points {
             u: "u".into(),
             v: "v".into(),
             w: Some("w".into()),
-        },
-        style: VectorStyle::new()
-            .with_color(Color::new(0.8, 0.1, 0.1, 1.0))
-            .with_width_px(2.0)
-            .with_scale(VectorScale::Data { factor: 0.15 })
-            .with_pivot(VectorPivot::Tail)
-            .with_head_length_px(8.0)
-            .with_head_width_px(7.0)
-            .with_min_length_px(0.0)
-            .with_color_map(None)
-            .with_auto_scale(false),
-    });
+        })
+        .with_style(
+            VectorStyle::new()
+                .with_color(Color::new(0.8, 0.1, 0.1, 1.0))
+                .with_width_px(2.0)
+                .with_scale(VectorScale::Data { factor: 0.15 })
+                .with_pivot(VectorPivot::Tail)
+                .with_head_length_px(8.0)
+                .with_head_width_px(7.0)
+                .with_min_length_px(0.0)
+                .with_color_map(None)
+                .with_auto_scale(false),
+        ),
+    );
     let add_columns = |r: &mut Renderer| {
         let column = |v: [f32; 8]| v.to_vec();
         for (id, data) in [
@@ -3161,14 +3136,13 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
             c.right_y.scale = AxisScale::Logarithmic;
         }),
         ("picked_data", |c| {
-            c.picked_data = Some(crate::DataSelectionsConfig {
-                refs: vec![crate::PickedDataRef::Point {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::Point {
                     source_id: None,
                     series_id: "s".into(),
                     point_index: 2,
-                }],
-                ..crate::DataSelectionsConfig::default()
-            });
+                },
+            ]));
         }),
     ];
     for (name, apply) in config_edits {
@@ -3230,14 +3204,13 @@ fn ssot_selection_edits_replace_only_the_overlay() {
         ("refs.clear", |s| s.refs.clear()),
     ];
     let mut base = baseline();
-    base.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    base.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "s".into(),
             point_index: 2,
-        }],
-        ..Default::default()
-    });
+        }]),
+    );
     let edited = |name: &str, edit: fn(&mut DataSelectionsConfig)| {
         let mut c = base.clone();
         edit(c.picked_data.as_mut().unwrap());
@@ -3249,8 +3222,8 @@ fn ssot_selection_edits_replace_only_the_overlay() {
         let line = super::super::extract_line(&series.render_type)
             .unwrap()
             .into_owned();
-        series.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(
+        series.render_type = DataRenderType::Xy(crate::data_config::XySeries::new(
+            Some(
                 DataScatterStyleConfig::new()
                     .with_point_color(Color::BLACK)
                     .with_point_size(4.0)
@@ -3261,10 +3234,8 @@ fn ssot_selection_edits_replace_only_the_overlay() {
                     .with_point_color_map(None)
                     .with_point_size_map(None),
             ),
-            line: Some(line),
-            errors: None,
-            stem: None,
-        });
+            Some(line),
+        ));
         series
     };
     let setup = |c: &Config, resident: bool, cache: bool| {

@@ -90,6 +90,9 @@ pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
         AxisScale::Probability(ProbabilityScale::Normal) => 1.0,
         AxisScale::Probability(ProbabilityScale::Weibull) => 2.0,
         AxisScale::Probability(ProbabilityScale::Logistic) => 3.0,
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. No probability transform.
+        _ => 0.0,
     }
 }
 

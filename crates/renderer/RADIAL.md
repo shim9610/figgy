@@ -20,7 +20,7 @@ and PNG output
 
 The radial chart API is in `figgy-renderer` on crates.io from 0.16.1. Up to
 0.18 it was drawn by a separate `RadialRenderer`; from 0.19.0 the radial
-chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0-beta.4
+chart is registered on a `Renderer`, and the CHANGELOG's 0.19.0
 section maps each `RadialRenderer` call to its new form. The
 [annotation layer](#annotation-layer) and the chart's `chart_title` and
 `active_layer` fields are available from 0.18.0.
@@ -75,15 +75,13 @@ let mut renderer = Renderer::try_new(
     wgpu::TextureFormat::Rgba8Unorm,
     64 * 1024,
 )?;
-let mut chart = RadialChart {
-    slices: vec![
+let mut chart = RadialChart::new()
+    .with_slices(vec![
         RadialSlice::new("A", 30.0, Color::from_rgb8(28, 179, 155)),
         RadialSlice::new("B", 70.0, Color::from_rgb8(251, 128, 74)),
-    ],
-    kind: RadialKind::Donut { inner_radius: 0.48 },
-    labels: RadialLabels::Outside,
-    ..Default::default()
-};
+    ])
+    .with_kind(RadialKind::Donut { inner_radius: 0.48 })
+    .with_labels(RadialLabels::Outside);
 // A plain-text title uses the current chart font, 1.5 times `font_size`, and `label_color`.
 chart.set_title_text("Regional share");
 chart.style = renderer::RadialStyle::three_dimensional();
@@ -419,20 +417,18 @@ that slice's label.
 ```rust,no_run
 use renderer::{RadialChart, RadialLabelFormat, RadialSlice, RadialStyle, RadialTarget};
 use renderer::{Color, Material};
-let mut chart = RadialChart {
-    slices: vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))],
-    ..Default::default()
-};
+let mut chart = RadialChart::new()
+    .with_slices(vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))]);
 chart.label_format = RadialLabelFormat::NamePercent;
 chart.label_decimals = 1; // 0..6; trailing zero decimals are removed
 chart.value_suffix = " units".into();
 let target = RadialTarget::main(0);
-let override_style = RadialStyle {
-    material: Material::SatinMetal,
-    inner_corner: 0.05,
-    outer_corner: 0.05,
-    ..chart.style.clone()
-};
+let override_style = chart
+    .style
+    .clone()
+    .with_material(Material::SatinMetal)
+    .with_inner_corner(0.05)
+    .with_outer_corner(0.05);
 let slice = chart.slice_mut(target).unwrap();
 slice.color = Color::from_rgb8(195,80,210);
 slice.style = Some(override_style);
@@ -527,9 +523,10 @@ let png = renderer::encode_png(&image)?;
 
 With hover alone, the lift can be released when the pointer moves to an
 export button. To keep a clicked slice raised, keep
-`interaction.selected = Some(target)`. To keep a shape from the middle of an
-animation, copy the model at the moment you want, and do not reset
-`interaction` or set `hover_progress` to 0 before exporting.
+`interaction.selected = Some(target)`. An export draws the document the
+renderer stores (#512), so to keep a shape from the middle of an animation,
+export at the moment you want, before an `edit_chart` resets `interaction`
+or sets `hover_progress` to 0.
 
 A raster export reuses the frame `prepare` cached when it was prepared for
 the same chart, size and scale. At another size or scale it builds a frame
@@ -537,9 +534,9 @@ for that export alone and drops it afterwards: the frame drawn on screen,
 its label texture and its annotation layer stay cached, so the next
 `prepare` at the screen's size and scale returns the same frame (#469).
 
-`export_rgba_with_background(&chart, size, options, background)` and
-`export_png_with_background` (native synchronous version
-`export_rgba_with_background_blocking`) export with only the background
+`RadialChartMut::export_rgba_with_background(size, options, background)` and
+`export_png_with_background(size, options, background)` (native synchronous
+version `export_rgba_with_background_blocking`) export with only the background
 changed (#313). `RadialExportBackground::Document` is the same as
 `export_rgba`; `Transparent` draws only the slices with their shadows, the
 labels and the annotations over transparent pixels; and `Color(c)` paints
@@ -551,8 +548,8 @@ frame's slice table and label texture are used as they are, and a separate
 of the export. A color with a component outside 0 to 1 is rejected with
 `FiggyError::Radial(RadialError::Invalid(_))`.
 
-`export_svg(&chart, size, options)` and `export_pdf` (native synchronous
-versions `export_svg_blocking` / `export_pdf_blocking`) export the same
+`RadialChartMut::export_svg(size, options)` and `export_pdf(size, options)`
+(native synchronous versions `export_svg_blocking` / `export_pdf_blocking`) export the same
 snapshot as SVG and PDF documents. Size and scale are checked by the same
 rules as `prepare`. The slices and background go in as one raster image. The
 title, the labels and their leader lines, the lines joining the split circle,
@@ -649,9 +646,9 @@ is not saved when it is `false`.
 JSON compatibility for missing fields differs from Rust source
 compatibility. Older `RadialSlice` struct literals need the new fields, so
 prefer `RadialSlice::new`. For charts and styles, use `..Default::default()`
-or a copy of an existing value. `Material` is not `#[non_exhaustive]`, so
-when materials are added an exhaustive `match` no longer compiles. Add the
-new materials to the match when upgrading.
+or a copy of an existing value. `Material` is `#[non_exhaustive]` (#551):
+materials are added in patch releases, so a `match` on it takes a wildcard
+arm.
 
 ## Native editor example
 
@@ -761,7 +758,7 @@ The `BoundedAnnotationFrame` returned by
 `annotations()`. Bands are skipped, so there is no layer drawn below the
 slices. Editing annotations and selecting with
 `decorations.selected = Annotation(i)` do not rebuild the frame or the label
-raster. In the browser, `FiggyBoundedChart.annotationPreview(json)` reports
+raster. In the browser, `FiggyBoundedChart.annotationPreview(item)` reports
 where an item that is not added yet would be drawn, or why it would be
 skipped, without changing the document or the selection
 ([#334](https://github.com/shim9610/figgy/issues/334)). For the full contract, see the
@@ -781,7 +778,7 @@ skipped, without changing the document or the selection
 
 원형 차트 API는 crates.io의 `figgy-renderer` 0.16.1부터 들어 있다. 0.18까지는 별도의
 `RadialRenderer`가 그렸고, 0.19.0부터는 `Renderer`에 원형 차트를 등록한다. CHANGELOG의
-0.19.0-beta.4 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
+0.19.0 절에 `RadialRenderer` 호출마다 새 호출이 정리되어 있다.
 [주석 층](#주석-층)과 차트의 `chart_title`·`active_layer` 필드는 0.18.0부터 쓸 수 있다.
 
 ### API 구성
@@ -830,15 +827,13 @@ let mut renderer = Renderer::try_new(
     wgpu::TextureFormat::Rgba8Unorm,
     64 * 1024,
 )?;
-let mut chart = RadialChart {
-    slices: vec![
+let mut chart = RadialChart::new()
+    .with_slices(vec![
         RadialSlice::new("A", 30.0, Color::from_rgb8(28, 179, 155)),
         RadialSlice::new("B", 70.0, Color::from_rgb8(251, 128, 74)),
-    ],
-    kind: RadialKind::Donut { inner_radius: 0.48 },
-    labels: RadialLabels::Outside,
-    ..Default::default()
-};
+    ])
+    .with_kind(RadialKind::Donut { inner_radius: 0.48 })
+    .with_labels(RadialLabels::Outside);
 // 일반 텍스트 제목은 지금의 차트 글꼴, `font_size`의 1.5배, `label_color`로 만든다.
 chart.set_title_text("Regional share");
 chart.style = renderer::RadialStyle::three_dimensional();
@@ -1087,20 +1082,18 @@ radius 150 px, and Matte grain cells are 1.67 px.
 ```rust,no_run
 use renderer::{RadialChart, RadialLabelFormat, RadialSlice, RadialStyle, RadialTarget};
 use renderer::{Color, Material};
-let mut chart = RadialChart {
-    slices: vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))],
-    ..Default::default()
-};
+let mut chart = RadialChart::new()
+    .with_slices(vec![RadialSlice::new("Search", 40.0, Color::from_rgb8(51,132,245))]);
 chart.label_format = RadialLabelFormat::NamePercent;
 chart.label_decimals = 1; // 0..6, 불필요한 소수점 0은 제거
 chart.value_suffix = " units".into();
 let target = RadialTarget::main(0);
-let override_style = RadialStyle {
-    material: Material::SatinMetal,
-    inner_corner: 0.05,
-    outer_corner: 0.05,
-    ..chart.style.clone()
-};
+let override_style = chart
+    .style
+    .clone()
+    .with_material(Material::SatinMetal)
+    .with_inner_corner(0.05)
+    .with_outer_corner(0.05);
 let slice = chart.slice_mut(target).unwrap();
 slice.color = Color::from_rgb8(195,80,210);
 slice.style = Some(override_style);
@@ -1168,17 +1161,17 @@ let png = renderer::encode_png(&image)?;
 ```
 
 호버만 사용하면 내보내기 버튼으로 포인터가 이동할 때 들림이 해제될 수 있다. 클릭해서
-고른 조각을 계속 띄우려면 `interaction.selected = Some(target)`를 유지한다. 애니메이션 중간
-모양까지 남기려면 원하는 시점에 모델을 복사하고, 내보내기 전에 `interaction`을 초기화하거나
-`hover_progress`를 0으로 바꾸지 않는다.
+고른 조각을 계속 띄우려면 `interaction.selected = Some(target)`를 유지한다. 내보내기는
+renderer가 보관한 문서를 그리므로(#512), 애니메이션 중간 모양까지 남기려면 원하는 시점에
+내보내고, 그 전에 `edit_chart`로 `interaction`을 초기화하거나 `hover_progress`를 0으로 바꾸지 않는다.
 
 래스터 내보내기는 같은 차트, 크기, 배율로 준비해 둔 `prepare`의 캐시 프레임을 그대로 쓴다. 크기나
 배율이 다르면 그 내보내기만을 위한 프레임을 만들고 끝나면 버린다. 화면에 그리는 프레임과 그 라벨
 텍스처, 주석 레이어는 캐시에 그대로 남으므로, 화면 크기와 배율로 다시 부르는 `prepare`는 같은
 프레임을 돌려준다(#469).
 
-`export_rgba_with_background(&chart, size, options, background)`와
-`export_png_with_background`(네이티브 동기 버전 `export_rgba_with_background_blocking`)는
+`RadialChartMut::export_rgba_with_background(size, options, background)`와
+`export_png_with_background(size, options, background)`(네이티브 동기 버전 `export_rgba_with_background_blocking`)는
 배경만 바꿔 내보낸다(#313). `RadialExportBackground::Document`는 `export_rgba`와 같고,
 `Transparent`는 배경 없이 조각과 조각의 그림자, 라벨, 주석만 투명한 픽셀 위에 그리며, `Color(c)`는
 문서 배경 자리에 `c`(각 성분 0~1)를 칠한다. 이 선택은 내보내기 하나에만 적용된다. 모델을 고치지 않고,
@@ -1186,7 +1179,7 @@ let png = renderer::encode_png(&image)?;
 배경만 바꾼 112바이트 uniform을 내보내기 동안 따로 만든다. 성분이 0~1을 벗어난 색은
 `FiggyError::Radial(RadialError::Invalid(_))`로 거부한다.
 
-`export_svg(&chart, size, options)`와 `export_pdf`(네이티브 동기 버전 `export_svg_blocking` /
+`RadialChartMut::export_svg(size, options)`와 `export_pdf(size, options)`(네이티브 동기 버전 `export_svg_blocking` /
 `export_pdf_blocking`)는 같은 스냅샷을 SVG와 PDF 문서로 내보낸다.
 크기와 배율은 `prepare`와 같은 규칙으로 검사한다. 조각과 배경은 래스터 이미지 한 장으로 들어간다.
 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 들어가며 글자는 글리프
@@ -1265,8 +1258,8 @@ async fn update_hover(
 
 JSON의 누락 필드 호환과 Rust 소스 호환은 다르다. 이전 `RadialSlice` 구조체 리터럴은 새 필드가
 필요하므로 `RadialSlice::new`를 사용하는 편이 좋다. 차트·스타일은 `..Default::default()`나
-기존 값의 복사본을 사용한다. `Material`은 `#[non_exhaustive]`가 아니므로 재질이 늘어나면
-빠짐없이 분기하는 `match`는 컴파일되지 않는다. 버전을 올릴 때 새 재질을 분기에 추가한다.
+기존 값의 복사본을 사용한다. `Material`은 `#[non_exhaustive]`이다(#551). 패치
+릴리스에서 재질이 늘어날 수 있으므로 `match`에는 와일드카드 갈래를 둔다.
 
 ### 네이티브 편집 예제
 
@@ -1347,5 +1340,5 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 `renderer.radial_chart(id)?.prepare_annotations(size, scale)`가 돌려주는 `BoundedAnnotationFrame`은
 `frame.draw` 다음에 `draw_overlay`로 그리고, 히트 맵은 `annotations()`로 얻는다. 구간은
 건너뛰므로 조각 아래에 그리는 층은 없다. 주석 편집과 `decorations.selected = Annotation(i)` 선택은 프레임과 라벨 래스터를 다시 만들지
-않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(json)`가 아직 넣지 않은 항목이 그려질 자리나
+않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(item)`가 아직 넣지 않은 항목이 그려질 자리나
 건너뛸 이유를 문서와 선택을 바꾸지 않고 알려 준다(#334). 자세한 계약은 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md#annotation-layer)를 참고한다.

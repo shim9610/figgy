@@ -45,24 +45,16 @@ fn renderer() -> Renderer {
 
 /// A black line across the plot at `y = 5`, four pixels wide.
 fn line() -> SeriesConfig {
-    SeriesConfig {
-        series_id: "line".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(
-                DataLineStyleConfig::new()
-                    .with_line_color(Color::BLACK)
-                    .with_line_width(4.0),
-            ),
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        "line",
+        "x",
+        "y",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_color(Color::BLACK)
+                .with_line_width(4.0),
+        )),
+    )
 }
 
 /// Grid, legend and title off, linear axes 0..10 both ways; the annotation
@@ -91,14 +83,10 @@ fn chart(items: Vec<Annotation>) -> Chart {
 }
 
 fn filled(color: Color) -> ShapeStyle {
-    ShapeStyle {
-        fill: Some(color),
-        border: AnnotationLineStyle {
-            width: 0.0,
-            ..Default::default()
-        },
-        below: false,
-    }
+    ShapeStyle::new()
+        .with_fill(Some(color))
+        .with_border(AnnotationLineStyle::new().with_width(0.0))
+        .with_below(false)
 }
 
 fn rect(from: (f32, f32), to: (f32, f32), style: ShapeStyle) -> Annotation {
@@ -292,10 +280,7 @@ fn a_below_shape_sits_under_the_data_and_an_above_one_over_it() {
         let chart = chart(vec![rect(
             (0.2, 0.2),
             (0.8, 0.8),
-            ShapeStyle {
-                below,
-                ..filled(RED)
-            },
+            filled(RED).with_below(below),
         )]);
         let img = export(&mut r, &chart, &series, 1.0);
         save(&format!("shapes-below-{below}"), &img);

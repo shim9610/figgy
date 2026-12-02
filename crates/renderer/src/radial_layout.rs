@@ -1157,6 +1157,9 @@ pub(super) fn emit_decoration(
                     }
                 }
                 RadialLabels::None => {}
+                // #551: a variant this renderer does not know; covered by
+                // `RadialLabels::ALL`. No label is drawn.
+                _ => {}
             }
         }
         _ => {}
@@ -1213,11 +1216,7 @@ impl RadialDecoration {
                 shown.translated(-offset[0], -offset[1])
             }
         };
-        Some(DecorationElement {
-            id: self.id.clone(),
-            base_bounds: base,
-            canvas_size: self.size,
-        })
+        Some(DecorationElement::new(self.id.clone(), base, self.size))
     }
 }
 /// The overlap of two rectangles, `None` when they do not overlap.
@@ -1268,11 +1267,7 @@ impl Draggable<RadialChart> for RadialDecoration {
     /// The element without measured bounds: [`Self::drag_by`] measures them
     /// on the chart it moves.
     fn nudge_element(&self) -> DecorationElement {
-        DecorationElement {
-            id: self.id.clone(),
-            base_bounds: self.automatic,
-            canvas_size: self.size,
-        }
+        DecorationElement::new(self.id.clone(), self.automatic, self.size)
     }
     fn drag_by(
         &self,
@@ -1643,16 +1638,14 @@ mod title_tests {
 
         // Drawn: a pale label colour on pastel slices paints dark glyphs,
         // and a slice's own label colour still wins.
-        let mut c = RadialChart {
-            labels: RadialLabels::Inside,
-            background: Color::new(0.07, 0.09, 0.15, 1.0),
-            label_color: pale_ink,
-            slices: vec![
+        let mut c = RadialChart::new()
+            .with_labels(RadialLabels::Inside)
+            .with_background(Color::new(0.07, 0.09, 0.15, 1.0))
+            .with_label_color(pale_ink)
+            .with_slices(vec![
                 RadialSlice::new("A", 50., Color::new(0.57, 0.62, 0.96, 1.0)),
                 RadialSlice::new("B", 50., Color::new(0.93, 0.65, 0.73, 1.0)),
-            ],
-            ..Default::default()
-        };
+            ]);
         c.format_labels();
         let glyphs = |c: &RadialChart, scale: f32| {
             let l = layout(
@@ -1689,13 +1682,10 @@ mod title_tests {
 
     #[test]
     fn title_and_label_styles_render_independently() {
-        let mut c = RadialChart {
-            slices: vec![
-                RadialSlice::new("A", 30., Color::BLACK),
-                RadialSlice::new("B", 70., Color::BLACK),
-            ],
-            ..Default::default()
-        };
+        let mut c = RadialChart::new().with_slices(vec![
+            RadialSlice::new("A", 30., Color::BLACK),
+            RadialSlice::new("B", 70., Color::BLACK),
+        ]);
         c.set_title_text("Independent title");
         c.format_labels();
         for scale in [1., 2.] {

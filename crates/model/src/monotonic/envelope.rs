@@ -15,6 +15,7 @@ use super::{MappingChange, MonotonicError, MonotonicMapping};
 
 /// The options of [`MonotonicEnvelope::append_monotonic`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MonotonicAppend {
     /// Keep the window's length: the x range moves by exactly
     /// `new samples × interval`, and the columns that fully leave it on the
@@ -22,8 +23,32 @@ pub struct MonotonicAppend {
     pub sliding: bool,
 }
 
+impl MonotonicAppend {
+    /// Append with [`Self::sliding`] as given.
+    pub fn new(sliding: bool) -> Self {
+        Self { sliding }
+    }
+
+    /// A sliding append: the window keeps its length.
+    pub fn sliding() -> Self {
+        Self::new(true)
+    }
+
+    /// A growing append: the window keeps its start.
+    pub fn growing() -> Self {
+        Self::new(false)
+    }
+
+    /// Sets [`Self::sliding`], for chained construction.
+    pub fn with_sliding(mut self, sliding: bool) -> Self {
+        self.sliding = sliding;
+        self
+    }
+}
+
 /// The result of a call.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MonotonicUpdate {
     /// The samples the group holds after the call (its logical length).
     pub len: usize,

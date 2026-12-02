@@ -95,35 +95,28 @@ fn fixture_with_display(
             max_in_flight_gpu_bytes: 1024,
         })
         .unwrap();
-    let point = SeriesConfig {
-        source_id: Some("source".into()),
-        series_id: "point".into(),
-        label: None,
-        x_column: "x".into(),
-        y_column: "y".into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(Color::new(0.0, 0.2, 0.7, 0.4))
-                    .with_point_shape(ScatterShape::CircleFilled)
-                    .with_point_size(0.0)
-                    .with_point_style_index_column(Some("index".into()))
-                    .with_point_style_table(Some(vec![
-                        DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
-                    ]))
-                    .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
-                        index: 10,
-                        style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
-                    }]))
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    };
+    let point = SeriesConfig::new(
+        "point",
+        "x",
+        "y",
+        DataRenderType::Xy(crate::data_config::XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.0, 0.2, 0.7, 0.4))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(0.0)
+                .with_point_style_index_column(Some("index".into()))
+                .with_point_style_table(Some(vec![
+                    DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
+                ]))
+                .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                    index: 10,
+                    style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
+                }]))
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
+    .with_source_id(Some("source".into()));
     let series = vec![point];
     let mut config = crate::default::default_config();
     config.chart_area = crate::layout::ChartArea(Rect {
@@ -166,20 +159,22 @@ fn fixture_with_display(
 }
 
 fn select(config: &mut Config, indices: &[usize]) {
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: indices
-            .iter()
-            .map(|index| PickedDataRef::Point {
-                source_id: Some("source".into()),
-                series_id: "point".into(),
-                point_index: *index,
-            })
-            .collect(),
-        highlight_color: Color::new(0.0, 1.0, 0.0, 0.5),
-        outline_width_px: 2.0,
-        point_radius_extra_px: 7.0,
-        ..Default::default()
-    });
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(
+                indices
+                    .iter()
+                    .map(|index| PickedDataRef::Point {
+                        source_id: Some("source".into()),
+                        series_id: "point".into(),
+                        point_index: *index,
+                    })
+                    .collect(),
+            )
+            .with_highlight_color(Color::new(0.0, 1.0, 0.0, 0.5))
+            .with_outline_width_px(2.0)
+            .with_point_radius_extra_px(7.0),
+    );
 }
 
 fn supply(
@@ -838,27 +833,27 @@ fn a_selection_column_plan_names_one_to_three_distinct_columns() {
     same.y_column = "x".into();
     check(columns_for(&precise, &same, entry(None)), &[("x", 1)]);
 
-    let heatmap = |x: &str, y: &str| SeriesConfig {
-        source_id: None,
-        series_id: "field".into(),
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Field(crate::data_config::FieldSeries {
-            matrix: crate::data_config::MatrixRef {
-                columns: vec!["z0".into(), "z1".into(), "z2".into(), "z3".into()],
-                orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
-                grid_layout: crate::data_config::GridLayout::Edges,
-            },
-            fill: Some(crate::data_config::FieldFillConfig {
-                mode: crate::data_config::FillMode::Continuous,
-                shading: crate::data_config::Shading::Flat,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface: None,
-        }),
+    let heatmap = |x: &str, y: &str| {
+        SeriesConfig::new(
+            "field",
+            x,
+            y,
+            DataRenderType::Field(
+                crate::data_config::FieldSeries::new(
+                    crate::data_config::MatrixRef::new(
+                        vec!["z0".into(), "z1".into(), "z2".into(), "z3".into()],
+                        crate::data_config::MatrixOrientation::ColumnsAreX,
+                    )
+                    .with_grid_layout(crate::data_config::GridLayout::Edges),
+                )
+                .with_fill(Some(
+                    crate::data_config::FieldFillConfig::new()
+                        .with_mode(crate::data_config::FillMode::Continuous)
+                        .with_shading(crate::data_config::Shading::Flat)
+                        .with_opacity(1.0),
+                )),
+            ),
+        )
     };
     let len = |_: &str| Some(5u64);
     for (x, y, count) in [("fx", "fy", 2), ("fx", "fx", 1)] {

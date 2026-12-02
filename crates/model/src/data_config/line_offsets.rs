@@ -27,6 +27,7 @@ use super::*;
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::line_offsets")
 )]
+#[non_exhaustive]
 pub struct LineOffsets {
     /// The member series ids in stacking order: member `k` is shifted by
     /// `k` steps. Line kinds only (`Line`, `ScatterLine` and the
@@ -43,6 +44,33 @@ pub struct LineOffsets {
     /// `step_y`. Omitted from JSON at `0.0`.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_zero_step"))]
     pub step_x: f64,
+}
+
+impl LineOffsets {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `LineOffsets::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::line_offsets()
+    }
+
+    /// Sets [`Self::series`], for chained construction.
+    pub fn with_series(mut self, series: Vec<SeriesRef>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Sets [`Self::step_y`], for chained construction.
+    pub fn with_step_y(mut self, step_y: f64) -> Self {
+        self.step_y = step_y;
+        self
+    }
+
+    /// Sets [`Self::step_x`], for chained construction.
+    pub fn with_step_x(mut self, step_x: f64) -> Self {
+        self.step_x = step_x;
+        self
+    }
 }
 
 #[cfg(feature = "serde")]

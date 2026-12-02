@@ -1256,6 +1256,7 @@ fn layer_name(layer: LayerRef) -> String {
         LayerRef::Subplot(i) => format!("subplot_{i}"),
         LayerRef::SubplotOverlay(i, j) => format!("subplot_{i}/overlay_{j}"),
         LayerRef::Annotations => "annotations".into(),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     }
 }
 
@@ -1385,6 +1386,7 @@ fn expected_names(layer: LayerRef, cfg: &Config) -> Vec<String> {
             names.extend(overlay_names(&prefix, j, overlay));
             names
         }
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     let parallel = match layer {
         LayerRef::Base => cfg.parallel().map(|p| (String::new(), p.axes.len())),
@@ -2355,6 +2357,7 @@ impl Mask {
         let outlines: Vec<PartOutline> = match sb.outline() {
             SelectionOutline::Rect => Vec::new(),
             SelectionOutline::Parts(parts) => parts.iter().map(part_outline).collect(),
+            _ => unreachable!("a variant this test does not cover (#551)"),
         };
         let r = sb.rect();
         let (mut x0, mut y0, mut x1, mut y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
@@ -2553,6 +2556,7 @@ fn check_i2<C: DragConfig>(
             SelectionOutline::Parts(parts) => {
                 check_parts_near_ink(report, at, &m.name, parts, code, ink);
             }
+            _ => unreachable!("a variant this test does not cover (#551)"),
         }
         // The element the hit test names at each strong pixel has ink
         // there (#272). Where no other region holds the pixel, or only
@@ -2691,6 +2695,7 @@ fn check_parts_near_ink(
                     }
                 }
             }
+            _ => unreachable!("a variant this test does not cover (#551)"),
         }
     }
     report.check(at, name, Inv::I2, empty == 0, || {
@@ -3071,6 +3076,7 @@ fn outline_edges(sb: &SelectionBox) -> Vec<([f32; 2], [f32; 2])> {
                     .collect::<Vec<_>>()
             })
             .collect(),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     }
 }
 
@@ -3650,7 +3656,7 @@ const STRONG_DIFF: u8 = 128;
 /// [`SCALE_DIFF`] at this share of its pixels (`scale_consistency`).
 const RADIAL_SCALE_SHARE: f64 = 0.004;
 
-/// The radial renderer of the sweep, at the scene's canvas. Its frame
+/// The renderer and radial chart of the sweep, at the scene's canvas. Its frame
 /// answers the decoration queries of `radial_decorations::Decorations`
 /// through its `HitMap<RadialChart>`.
 struct Radial(Renderer, RadialChartId);
@@ -3738,6 +3744,7 @@ fn outlined(sb: &SelectionBox, x: f32, y: f32) -> bool {
     match sb.outline() {
         SelectionOutline::Rect => sb.rect().contains(x, y),
         SelectionOutline::Parts(parts) => parts.iter().any(|p| part_outline(p).contains(x, y)),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     }
 }
 
@@ -3751,6 +3758,7 @@ fn outlined_near(sb: &SelectionBox, x: f32, y: f32, pad: f32) -> bool {
                     .iter()
                     .any(|(a, b)| segment_distance((x, y), *a, *b) <= pad)
         }
+        _ => unreachable!("a variant this test does not cover (#551)"),
     }
 }
 
@@ -4151,6 +4159,7 @@ fn radial_ink(
                     }
                 }
             }
+            _ => unreachable!("a variant this test does not cover (#551)"),
         }
         report.count(at, "ink pixels", old_ink.len());
         inked[index] = mask;

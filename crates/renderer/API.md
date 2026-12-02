@@ -8,11 +8,11 @@ library names are `renderer` and `model`: code imports `renderer::...` and
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", version = "0.18.1" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
 A crate that uses the model types without the renderer depends on
-`model = { package = "figgy-model", version = "0.12.1" }`. To build against a
+`model = { package = "figgy-model", version = "0.13" }`. To build against a
 local checkout, replace `version` with a `path` to `crates/renderer` or
 `crates/model`.
 
@@ -27,7 +27,10 @@ Rust 1.99 is the declared support floor (`rust-version`), not a claim that
 earlier toolchains cannot compile the code. CI tests with the toolchain pinned
 in the source repository's `rust-toolchain.toml` (1.99.0). Direct host
 device/queue/render-pass sharing requires wgpu 30; a host on another wgpu major
-must adapt or upgrade its integration.
+must adapt or upgrade its integration. The crate re-exports the wgpu it is
+built against as `renderer::wgpu`, so a host can name figgy's wgpu types
+exactly (`renderer::wgpu::Device`, `renderer::wgpu::TextureFormat`) without
+keeping its own `wgpu` dependency on the same version.
 
 For a complete headless Cartesian program, run the shipped `line` example
 (`cargo run --locked -p figgy-renderer --example line -- line.png` in a source
@@ -41,6 +44,93 @@ probe is not a Cargo feature, does not change the default renderer and is not a
 precision guarantee; applications need no dependency patch or precompiled shader.
 Tested revisions and results are in the
 [backend status](https://github.com/shim9610/figgy/blob/master/ci/STATUS.md).
+
+## Fonts
+
+Text resolves its face in this order: the `RichText.font` family among the
+fonts registered with `renderer::register_font_bytes` (TTF, OTF
+or TTC bytes; every target), then among the installed system fonts (native
+only; WASM has none), then the default face. A character the face cannot
+draw falls back per character to the registered faces, the bundled
+Liberation Sans and, on native, the system faces. `font_family_available(name)`
+says whether a name resolves.
+
+Three fonts are bundled through Cargo features, all on by default
+([#525](https://github.com/shim9610/figgy/issues/525)):
+
+| Feature | Face | Role | Size |
+| --- | --- | --- | --- |
+| `font-sans` | Liberation Sans, four styles (SIL OFL 1.1) | The default face of every text | about 1.65 MB |
+| `font-math` | New Computer Modern Math (GUST Font License) | Formulas (`RichText::from_tex`, `$…$` labels) | about 1.3 MB |
+| `font-handwritten` | Dewdrop Pen v0.105, four styles (MIT) | The text of sketch charts (`DrawStyle::Sketch`) | about 390 KB |
+
+`bundled-fonts` enables all three and is part of `default`. The features are
+additive, so a dependency that keeps the defaults keeps the fonts. A host
+that ships its own fonts turns them off and enables the subset it wants:
+
+```toml
+[dependencies]
+renderer = { package = "figgy-renderer", version = "0.19", default-features = false, features = ["helpers", "font-math"] }
+```
+
+and registers its faces before it draws:
+
+```rust,ignore
+renderer::register_font_bytes(std::fs::read("Inter-Regular.ttf")?)?;
+```
+
+Without `font-sans`, an empty or unresolvable family draws with the first
+registered family, then, on native, the system's sans-serif face. Without
+`font-math`, a formula draws from the family's face when it has an OpenType
+MATH table, otherwise from the first registered face that has one. Without
+`font-handwritten`, a sketch chart draws its text with the standard chain;
+that is not an error.
+
+In sketch charts each (bold, italic) style of a segment draws with its own
+Dewdrop Pen face, italic included; a character Dewdrop Pen lacks (Hangul,
+CJK, Cyrillic) falls back per character to the standard chain.
+
+One more font is optional, off by default and not part of `bundled-fonts`
+([#527](https://github.com/shim9610/figgy/issues/527)):
+
+| Feature | Face | Role | Size |
+| --- | --- | --- | --- |
+| `font-dashboard` | Figgy Dashboard Sans v0.102, four weights (MIT) | The texts of the `dashboard` and `dashboard-dark` theme families; any text that names it | about 350 KB |
+
+With it, the family lookup resolves `"Figgy Dashboard Sans"` to Regular
+(Bold for a bold segment), and `"Figgy Dashboard Sans Medium"` and
+`"Figgy Dashboard Sans SemiBold"` to those weights, after the registered
+fonts and before the system fonts. The font has no italic, so an italic
+segment draws upright. Its figures are tabular: every digit, `+` and `−`
+advances 620/1000 em in every weight, so tick labels line up. Without the
+feature the three names fall back like any unknown family, which is not an
+error. Registering the font files instead (`register_font_bytes`) gives
+`"Figgy Dashboard Sans"` Regular and Bold; the registry names a face by its
+typographic family, so the Medium and SemiBold names resolve only with the
+feature.
+
+```toml
+renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
+```
+
+A theme names its faces through `ChromeTheme::typeface` (and
+`RadialTheme::typeface`), a `theme::Typeface` with one family per role: the
+chart's and the panels' titles, the headings inside a chart (an energy-level
+chart's term columns and group headers), the other texts (axis titles, the
+colourbar title, legend entries, series labels) and the tick labels. A theme
+without one writes `ChromeTheme::font` into every chrome text.
+`Typeface::dashboard_sans()` is the `dashboard` and `dashboard-dark`
+families': SemiBold titles, Medium headings, Regular otherwise. The other
+families name no typeface.
+
+When no face can draw a text at all (no bundled face of its role, no
+registered font and, on native, no system font) or a formula has no math
+face, the call that draws it returns `FiggyError::NoFont { role }`, with
+`role` a `FontRole` (`Sans`, `Math` or `Handwritten`, the text of a sketch
+chart), instead of drawing `.notdef` boxes: exports, frames and the
+decoration rasters. Measurement (`measure_rich_text`, `CpuTextMeasure`)
+never fails; it lays such text out empty. The browser wrapper keeps the
+default features; its error code for this variant is `no_font`.
 
 ## Entry points and input contracts
 
@@ -144,7 +234,7 @@ A monotonic chart takes no Feynman series: `register_monotonic_chart` and
 | `MonotonicChart::` | Contract |
 | --- | --- |
 | `set_monotonic(group, &source, range)` | The full call: supplies the source of every series naming `group` and reduces it at the mapping each series is drawn at. Reads only the visible samples and one on each side. The only call that sets the x range: `MonotonicRange::X { min, max }` writes it to the x axis the series are drawn against (the rest of the axis stays; not finite and increasing: `FiggyError::InvalidConfig { kind: RuleKind::MonotonicRange, .. }`); `MonotonicRange::Autoscale` fits it to `start ..= start + (len - 1) × interval` and each y axis the group draws on, padded by 5 %, to the values every monotonic series on that axis keeps (this group's and any other's). |
-| `append_monotonic(group, &new, MonotonicAppend { sliding })` | Takes only the new samples; samples past the x range are counted but not kept. They continue the full call's grid: `new`'s `start` and `interval` are not read. A slide moves the x range in the document by exactly the new samples' span and never reads old samples. |
+| `append_monotonic(group, &new, MonotonicAppend::new(sliding))` | Takes only the new samples; samples past the x range are counted but not kept. They continue the full call's grid: `new`'s `start` and `interval` are not read. A slide moves the x range in the document by exactly the new samples' span and never reads old samples. |
 | `resize(chart_area, plot_area, surface, &[MonotonicGroupRef])` | The resize: the chart area, the plot (data area) a plot-area resize proposes (`None` keeps the margins), the display surface (`None`: no display). A group whose series move to other device pixels is reduced again from its source in the same call. Atomic: without a source a moved group needs, refused with `FiggyError::MonotonicSourceRequired`, and nothing changes; a plot rect the margins cannot place: `RuleKind::NoFeasibleLayout`. |
 | `fit_layout(&[MonotonicGroupRef])` | Applies `layout::auto_layout`, measured with the chart's font. It can move the plot's edges, so it takes the sources of the groups it moves, refused as `resize` is without them. |
 | `edit_config(\|editor\| ..) -> R` | Edits the document through a `MonotonicConfig` (read access to the whole `Config`; editors for the legend, titles, grid, annotations, selection, active layer, backgrounds, axes' titles, labels, ticks and lines, y ranges, overlays and subplots; `nudge` and `drag` for decorations; `assign` for a whole document). No setter writes the x range, x scale, breaks, direction or the chart or plot area; an edit that would move them (`monotonic::same_mapping` is false) is refused with `FiggyError::InvalidConfig { kind: RuleKind::MonotonicMappingEdit, .. }` and changes nothing. |
@@ -223,7 +313,7 @@ field setters:
 | `with_title(...)` | Replace the title text and grow its band when the measured text is taller than the current band. The band never shrinks. `$…$` spans are TeX ([math in labels](USAGE.md#math-in-labels)). |
 | `with_x_title(...)` / `with_y_title(...)` | Replace the bottom/left axis title text, `$…$` spans as TeX; these helpers do not fit margins. |
 | `FeynmanSeries::place_vertices()` / `chart_mut(chart).place_feynman_vertices(series_id)` | Write the automatic layout's place into the `at` of every vertex without one (#234), as an auto-fit writes a range into the config; the host reads it back through `ChartRef::series`. Placed vertices are untouched. Returns an error when the layout's solver stops converging or its working memory cannot be allocated. `drag_vertex` (`ChartMut::drag_feynman` with `FeynmanHit::Vertex`) commits the layout on the first drag, `drag_bend` sets a line's `bend`, and `drag_label` moves a label's offset in logical pixels, the value-label drag. See [Feynman diagrams](FEYNMAN.md). |
-| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(configJson)` is the same call. |
+| `layout::auto_layout(&config, &measure)` | Returns a copy of the config, the input untouched, whose `out_margin`s, axis title `offset_y`s, label formats, chart title band, legend corner and colourbar band are chosen so labels, titles, legend and colourbar do not overlap as `measure` (for example `CpuTextMeasure::for_style(&config.draw_style)`) lays them out. Every band is set to exactly what it holds, smaller or larger: the labels (with the category group headers and the end labels of the perpendicular axes that run past the plot), a title gap of half the labels' font (at least `LABEL_GAP`), the title and an edge padding of half the font of what sits at the band's edge (at least 8 px), or the padding alone on a side without text (half the axis' label font beside a drawn frame, 8 px where nothing is drawn); the chart title band is the title's line (its font's line ascent and descent, or its ink where that reaches further) with 0.3 em of its font (at least the padding) above and below, 0 without a title, and the titles of a grid row share one band and one baseline. A title that does not clear its labels gets the offset that puts it beside them, and a long `Decimal` or `Plain` axis becomes `Power`. Ranges, ticks, series and annotations are never written. Apply the result with `ChartMut::set_config`; call it again after an auto-fit or a zoom. The browser wrapper's `autoLayout(config)` is the same call, taking and returning the config as an object. |
 
 Fit padding is an explicit caller argument: `0.05` adds 5% on each side of a
 linear range, while `0.0` adds no padding. The renderer does not impose a global
@@ -442,11 +532,15 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    For a resize that may fail layout validation, prepare a trial model before
    replacing the displayed model. The host requests frames and advances animations.
 5. Export the same model state to RGBA/PNG. Selection and hover emphasis are model
-   state; clearing them or exporting another copy changes the output. For the
-   radial chart, hide only decoration handles by clearing `decorations.selected` in an
-   export clone while preserving data selection, offsets and `data_area`.
-   Cartesian exports never draw decoration selection boxes. The caller stores
-   PNG bytes.
+   state; clearing them or exporting another copy changes the output. A
+   radial raster export reads the document the renderer stores and draws the
+   selected decoration's selection box (and a selected annotation's handles)
+   as the screen does; its SVG and PDF exports never draw them. To hide only
+   the handles in a raster export, take `decorations.selected` with
+   `radial_chart(id)?.edit_chart(|c| c.decorations.selected.take())?`, export,
+   then put it back with `edit_chart`; data selection, offsets and `data_area`
+   stay as they are. Cartesian exports never draw decoration selection boxes.
+   The caller stores PNG bytes.
 6. Release obsolete frame references. Custom render-pass hosts prepare inside
    `Renderer::begin_frame()` and drop the `FrameGuard` after submitting or
    discarding their commands (or call `end_gpu_frame`). A
@@ -554,13 +648,10 @@ async fn edit_and_export(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     // The column pool holds Cartesian data; a radial chart uses none.
     let mut renderer = Renderer::try_new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64 * 1024)?;
-    let mut chart = RadialChart {
-        slices: vec![
-            RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
-            RadialSlice::new("B", 70.0, Color::from_rgb8(220, 160, 60)),
-        ],
-        ..Default::default()
-    };
+    let mut chart = RadialChart::new().with_slices(vec![
+        RadialSlice::new("A", 30.0, Color::from_rgb8(40, 140, 200)),
+        RadialSlice::new("B", 70.0, Color::from_rgb8(220, 160, 60)),
+    ]);
     // The drawn label strings are written at edit time.
     chart.format_labels();
     // The renderer stores the document (#512).
@@ -641,8 +732,11 @@ A lost device is one typed variant on every call
 ticket's `try_resolve`, `resolve` and `resolve_blocking`. A pick error
 converted into a `FiggyError` (`From<GpuPickError>`) is
 `FiggyError::DeviceLost` again, so a host handles the loss in one place: it
-recreates the device and the renderer. `RadialError` keeps reporting the
-loss as `RadialError::Gpu` (its message reads `wgpu device lost: ...`).
+recreates the device and the renderer. The radial chart's calls report the
+loss the same way ([#512](https://github.com/shim9610/figgy/issues/512)):
+each checks the device health first, and a radial pick or export readback
+that finds the device lost returns `FiggyError::DeviceLost`, not
+`RadialError::Gpu`.
 
 `WindowedRenderer::draw` and its siblings return
 `FiggyError::SurfaceAcquireFailed { kind, reason }` when no surface texture
@@ -693,8 +787,11 @@ still involve driver compilation work during construction.
 
 Full prewarm does not prepare future chart data, views, series styles, label
 atlases or result buffers, and is not a guarantee of allocation-free or
-compilation-free first drawing. The separate radial
-renderer and nonresident matrix/tile streaming pipelines are outside this prewarm scope.
+compilation-free first drawing. The radial pipelines are outside this prewarm
+scope: the renderer creates them with its first `register_radial_chart` (or
+`register_radial_chart_async`, which compiles them through the browser's
+asynchronous compiler). The nonresident matrix/tile streaming pipelines are
+outside it too.
 
 ## Async calls and their blocking twins
 
@@ -840,9 +937,8 @@ if let (Some(k), Some(bytes)) = (key, gpu.pipeline_cache_data()) {
   Mesa's own disk cache), so lavapipe gains nothing from it.
 - **Not cached:** streaming pipelines (rule 8), the exact pick pipelines that
   only streamed screens use, the standalone column pool's expansion kernel
-  (`GpuAllocCtx` carries no cache), and the standalone public constructors that
-  take a bare `wgpu::Device` (`ContourLabelPipelines::new`,
-  `GpuErrorbarExtentEngine::new_observed_async`).
+  (`GpuAllocCtx` carries no cache), and the standalone public constructor that
+  takes a bare `wgpu::Device` (`GpuErrorbarExtentEngine::new_observed_async`).
 
 ## Ownership and frame validity
 
@@ -960,10 +1056,33 @@ available. No project file persistence or application event loop is required.
 The enums and result structs that grow are `#[non_exhaustive]` (#497), so a
 new variant or field is not a breaking change; a `match` on one of them
 outside the crate has a wildcard arm, and a result struct is read, not built
-with a literal. Removing or changing fields or variants and changing trait
+with a literal. `RasterImage` is the exception and stays a plain struct: a
+host builds one to pass to `encode_png`. Lists that grow (`ThemeFamily::ALL`,
+`ChartKind::ALL`, `ColorCycle::ALL` and `PRESETS`, `PreparationFeature::ALL`,
+`GpuResourceKind::ALL`) are `&'static` slices, so a new entry does not change
+their type. Removing or changing fields or variants and changing trait
 requirements can break consumers. Incompatible changes require a new 0.x
 minor version and migration notes; patch updates must preserve the supported
-contract. The low-level `gpu` module (device and surface setup) follows the
+contract.
+
+After #551 the document types are sealed for growth as well. The document
+structs (`Config`, `SeriesConfig`, the series kinds such as `XySeries`, the
+axis, legend, title and annotation options, the layers and subplots,
+`RadialChart`, `RichText`) are `#[non_exhaustive]` and built with `new` and
+`with_*` setters, and the enums that may grow (`Material`, `LayerRef`,
+`AxisScale`, `LineInterpolation`, `DecorationId`, …) are `#[non_exhaustive]`,
+so a `match` on one outside the crate has a wildcard arm. A patch release
+(0.19.x) may therefore add a field to a sealed document type and a variant to
+a `#[non_exhaustive]` enum, besides bug fixes, new items, new theme families
+and new Cargo features. Only the open value types (`Color`, `Rect`, `RectF`,
+`TextExtents`, `RadialTarget` and the other plain values hosts build with
+literals) and the closed enums, whose variants are complete by nature
+(`Side`, `CategoryBarDirection`, `BarOrientation`, `MatrixOrientation`,
+`AnnotationAxis`, `MathClass`, `VectorPivot`, `ViolinSide`, `Limits`,
+`AccentKind`, `NudgeResult`, `UnicodeScript`, `BarAlign`,
+`FractionalSecondDigits`, `MomentumSide`, `NoteAlign`, `ResizeHandle`,
+`TickVisibility`, `VertexRole`, `Weekday`), stay fixed: a change to them ships
+in a new 0.x minor. The low-level `gpu` module (device and surface setup) follows the
 same policy. `axis_render` carries no compatibility promise: it holds the
 chrome layer kinds and the snap guide colour, and its CPU raster entry points
 are test support. The `test-internals` feature, which makes the renderer's
@@ -977,7 +1096,7 @@ ships in a new 0.x minor.
 
 The crates.io releases are figgy-renderer / figgy-model 0.16.1 / 0.10.0 (the
 first, 2026-10-13), 0.17.0 / 0.11.0 (2026-10-16), 0.18.0 / 0.12.0
-(2026-10-20) and 0.18.1 / 0.12.1 (2026-10-21).
+(2026-10-20), 0.18.1 / 0.12.1 (2026-10-21) and 0.19.0 / 0.13.0.
 Published registry artifacts are immutable.
 
 Version 0.16.0 / model 0.10.0 added plot-area decoration state and targets:
@@ -995,7 +1114,10 @@ and some low-level `data_render` signatures change.
 [Migrating from 0.17.0](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#migrating-from-0170)
 lists every change and the value to write for each new field. Version 0.18.1 /
 model 0.12.1 is a patch: it adds items without changing a signature or a
-serialized field.
+serialized field. Version 0.19.0 / model 0.13.0 is an incompatible minor with
+the public API overhaul; the
+[0.19.0 entry of the changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md#release-0190)
+gives the migration for each breaking change.
 
 The optional serde representation is not an application file-format version.
 Serialized fields added since the first crates.io release (0.16.1 / 0.10.0) are

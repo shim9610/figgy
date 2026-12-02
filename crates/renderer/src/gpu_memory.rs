@@ -152,6 +152,7 @@ pub enum ResidentAdmissionStatus {
 /// still fail. The committing transition must repeat the same checks at its
 /// allocation boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ResidentAdmission {
     pub status: ResidentAdmissionStatus,
     /// ALIGN-padded bytes occupied by the requested columns in ColumnPool.
@@ -232,7 +233,7 @@ pub enum GpuResourceKind {
 
 impl GpuResourceKind {
     /// Every kind, in report order.
-    pub const ALL: [GpuResourceKind; GPU_RESOURCE_KIND_COUNT] = [
+    pub const ALL: &'static [GpuResourceKind] = &[
         GpuResourceKind::ColumnPool,
         GpuResourceKind::PanelTexture,
         GpuResourceKind::MsaaTarget,
@@ -296,8 +297,12 @@ impl GpuResourceKind {
 // the rows (#152).
 const _: () = assert!(kinds_are_listed_in_row_order());
 
-/// Whether `GpuResourceKind::ALL[i].index() == i` for every `i`.
+/// Whether `ALL` has one entry per row and `GpuResourceKind::ALL[i].index() == i`
+/// for every `i`.
 const fn kinds_are_listed_in_row_order() -> bool {
+    if GpuResourceKind::ALL.len() != GPU_RESOURCE_KIND_COUNT {
+        return false;
+    }
     let mut i = 0;
     while i < GpuResourceKind::ALL.len() {
         if GpuResourceKind::ALL[i].index() != i {
@@ -790,7 +795,7 @@ impl GpuMemoryUsage {
     pub fn report(&self) -> String {
         // host-alloc: W1-c
         let mut out = String::new();
-        for kind in GpuResourceKind::ALL {
+        for &kind in GpuResourceKind::ALL {
             let live = self.live_bytes_of(kind);
             let retired = self.retired_bytes_of(kind);
             let creations = self.creations_of(kind);
@@ -1290,7 +1295,7 @@ mod tests {
     #[test]
     fn kind_indices_are_unique_and_cover_every_row() {
         let mut seen = [false; GPU_RESOURCE_KIND_COUNT];
-        for kind in GpuResourceKind::ALL {
+        for &kind in GpuResourceKind::ALL {
             let i = kind.index();
             assert!(!seen[i], "duplicate index for {}", kind.label());
             seen[i] = true;

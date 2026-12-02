@@ -60,14 +60,15 @@ impl Chart {
     /// The chart with an overlay layer: a secondary y axis on the right
     /// that scales the series `series` names.
     pub fn with_overlay(mut self, y_axis: crate::config::AxisOptions, series: &[&str]) -> Self {
-        self.config_mut().overlays.push(crate::OverlayLayer {
-            y_axis,
-            link_x: true,
-            x_axis: crate::default::default_axis_options_x(),
-            link_y: false,
-            series: series.iter().map(|id| (*id).to_owned()).collect(),
-            legend: None,
-        });
+        self.config_mut().overlays.push(
+            crate::OverlayLayer::new()
+                .with_y_axis(y_axis)
+                .with_link_x(true)
+                .with_x_axis(crate::default::default_axis_options_x())
+                .with_link_y(false)
+                .with_series(series.iter().map(|id| (*id).to_owned()).collect())
+                .with_legend(None),
+        );
         self.refit_kept_layout();
         self
     }
@@ -81,14 +82,15 @@ impl Chart {
         y_axis: crate::config::AxisOptions,
         series: &[&str],
     ) -> Self {
-        self.config_mut().overlays.push(crate::OverlayLayer {
-            y_axis,
-            link_x: false,
-            x_axis,
-            link_y: false,
-            series: series.iter().map(|id| (*id).to_owned()).collect(),
-            legend: None,
-        });
+        self.config_mut().overlays.push(
+            crate::OverlayLayer::new()
+                .with_y_axis(y_axis)
+                .with_link_x(false)
+                .with_x_axis(x_axis)
+                .with_link_y(false)
+                .with_series(series.iter().map(|id| (*id).to_owned()).collect())
+                .with_legend(None),
+        );
         self.refit_kept_layout();
         self
     }
@@ -255,8 +257,9 @@ impl Chart {
         self
     }
 
-    /// Apply the theme family `name` (`gallery`, `cool-slate`, `midnight`
-    /// or `warm-paper`, [`Self::theme_names`]) to the whole document: the
+    /// Apply the theme family `name` (`gallery`, `cool-slate`, `midnight`,
+    /// `warm-paper`, `dashboard` or `dashboard-dark`, [`Self::theme_names`]) to the
+    /// whole document: the
     /// chart, its overlays, every subplot and every series
     /// ([`Self::apply_theme_to`] with [`ThemeScope::All`]). The base chart
     /// and every subplot take the family's member for their own kind, so a

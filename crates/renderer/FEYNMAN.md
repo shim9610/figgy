@@ -19,33 +19,24 @@ use renderer::{
 };
 
 fn draw(renderer: &mut Renderer) -> Result<(), Box<dyn std::error::Error>> {
-    let diagram = FeynmanSeries {
-        vertices: vec![
+    let diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             FeynmanVertex::new("e-", VertexRole::Incoming),
             FeynmanVertex::new("e+", VertexRole::Incoming),
             FeynmanVertex::new("v1", VertexRole::Internal),
             FeynmanVertex::new("v2", VertexRole::Internal),
             FeynmanVertex::new("mu-", VertexRole::Outgoing),
             FeynmanVertex::new("mu+", VertexRole::Outgoing),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             Propagator::new("a", "e-", "v1", ParticleLine::Fermion),
             Propagator::new("b", "v1", "e+", ParticleLine::Fermion),
             Propagator::new("g", "v1", "v2", ParticleLine::Photon),
             Propagator::new("c", "v2", "mu-", ParticleLine::Fermion),
             Propagator::new("d", "mu+", "v2", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    };
-    let mut series = SeriesConfig {
-        series_id: "s-channel".into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::Feynman(diagram),
-    };
+        ]);
+    // DataLess: no columns are registered.
+    let mut series = SeriesConfig::new("s-channel", "", "", DataRenderType::Feynman(diagram));
     // The default config without axes, the frame of a Feynman chart.
     let mut chart = Chart::new(default::config_for_series(std::slice::from_mut(&mut series)));
     chart.set_x_range(0.0, 1.0);
@@ -107,7 +98,7 @@ series draw a Feynman diagram ([#357](https://github.com/shim9610/figgy/issues/3
 The frame is chosen there, once, never at draw time, so axes the host turns
 back on (`Config::apply_axis_preset`, then the grid flags) stay on. A theme
 sets the same frame (`FeynmanTheme::axis_preset`). In the browser,
-`defaultConfigForSeries(seriesJson)` returns the same config as JSON.
+`defaultConfigForSeries(series)` returns the same config as an object.
 
 An axis fit (`Renderer::fit_ranges`, the candidate fits and the whole-chart
 auto-fit) fits a diagram to its vertices' positions, then widens the axes

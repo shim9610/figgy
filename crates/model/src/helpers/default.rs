@@ -63,9 +63,7 @@ pub fn default_axis_options_y() -> AxisOptions {
 /// `axis.max` carry user (or data) intent and the placeholder range is only
 /// meaningful as a starting point a caller replaces.
 pub fn default_colorbar_options() -> ColorBarOptions {
-    let mut bar = crate::defaults::color_bar_options();
-    bar.axis.label_style.format = default_label_format();
-    bar
+    crate::defaults::host_color_bar_options()
 }
 
 /// Legend defaults — hidden, top-right corner, standard padding. Content

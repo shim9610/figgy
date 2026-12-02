@@ -349,6 +349,7 @@ pub type DynMonotonicSource<'a, T> = dyn MonotonicSource<Element = T> + 'a;
 /// call (#271): what a call that takes sources of several element types at
 /// once (an export) passes. It holds a reference, never the samples.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub enum MonotonicSourceRef<'a> {
     F64(&'a DynMonotonicSource<'a, f64>),
     F32(&'a DynMonotonicSource<'a, f32>),

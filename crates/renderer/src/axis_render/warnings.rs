@@ -117,5 +117,9 @@ pub(super) fn push_walker_warnings(
         // The probability walk plans its majors from the range (#209): no
         // spacing, count or step is read, so none is substituted.
         AxisScale::Probability(_) => {}
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. Nothing is substituted, so
+        // there is nothing to report.
+        _ => {}
     }
 }

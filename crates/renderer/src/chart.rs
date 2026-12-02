@@ -79,6 +79,10 @@ pub(crate) fn apply_axis_range(
                 _ => {}
             }
         }
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. The axis keeps its tick and
+        // label settings.
+        _ => {}
     }
     // After the label format, which decides whether the unit applies.
     let (shown_min, shown_max) = axis.shown_range();
@@ -397,6 +401,9 @@ fn fitted_axis_range(
             probability_padded(&axis.scale, min, max, padding_ratio)
         }
         AxisScale::Linear => Chart::padded(ext.min, ext.max, padding_ratio),
+        // #551: a variant this renderer does not know; covered by
+        // `AxisScale::ALL`. Not fitted.
+        _ => return None,
     };
     (range.0.is_finite() && range.1.is_finite() && range.1 > range.0).then_some(range)
 }
@@ -616,6 +623,10 @@ pub(crate) fn category_bar_value_extent_measured(
             max: 100.0,
             min_positive: Some(100.0),
         }),
+        // #551: a variant this renderer does not know; covered by
+        // `CategoryBarMode::ALL`. Its bars add nothing to the
+        // extent.
+        _ => {}
     }
     Ok((extent, groups.direction))
 }
@@ -1466,6 +1477,9 @@ impl Chart {
             match root {
                 crate::CellRef::Parent => pair(config),
                 crate::CellRef::Subplot(root) => pair(&mut config.subplots[root].config),
+                // #551: a variant this renderer does not know; covered by
+                // `CellRef::ALL`. No root range moves.
+                _ => {}
             }
             if root != crate::CellRef::Subplot(index) {
                 pair(&mut config.subplots[index].config);
@@ -1775,6 +1789,9 @@ impl Chart {
                     target.y_axis = y_axis;
                 });
             }
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. Nothing is fitted.
+            _ => {}
         }
     }
 
@@ -1971,7 +1988,7 @@ impl Chart {
                     y.union(&member_y);
                 }
             }
-            if let DataRenderType::Histogram(HistogramSeries { bar }) = &cfg.render_type {
+            if let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &cfg.render_type {
                 let baseline = FitExtent {
                     min: bar.baseline,
                     max: bar.baseline,
@@ -2330,6 +2347,7 @@ impl Chart {
         let DataRenderType::Vector(VectorSeries {
             components: VectorComponents::Points { w: Some(w), .. },
             style,
+            ..
         }) = &cfg.render_type
         else {
             return Ok(None);
@@ -2375,6 +2393,9 @@ impl Chart {
             }
             LayerRef::Overlay(overlay) => (config, Some(overlay)),
             LayerRef::Base | LayerRef::Annotations => (config, None),
+            // #551: a variant this renderer does not know; covered by
+            // `LayerRef::ALL`. The offset is not applied.
+            _ => return (x, y),
         };
         let (x_axis, y_axis) = chart.scaling_axes(overlay);
         (x.shifted(dx, &x_axis.scale), y.shifted(dy, &y_axis.scale))
@@ -2401,15 +2422,9 @@ mod tests {
         let mut subplot = base.clone();
         let mut inner = base.clone();
         on(&mut inner.bottom_x);
-        subplot.subplots.push(crate::Subplot {
-            config: inner,
-            series: vec![],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
+        subplot
+            .subplots
+            .push(crate::Subplot::new(inner, &[]).with_text_scale(Default::default()));
         for config in [left, subplot] {
             validate_renderer_config(&config).expect("a probability axis draws");
         }
@@ -2496,10 +2511,9 @@ mod tests {
             );
             assert_eq!(axis.label_style.significant_digits, 3);
         }
-        let engineering = LabelFormat::Auto(AutoNumberFormat {
-            notation: ExponentNotation::Engineering,
-            ..AutoNumberFormat::DEFAULT
-        });
+        let engineering = LabelFormat::Auto(
+            AutoNumberFormat::DEFAULT.with_notation(ExponentNotation::Engineering),
+        );
         axis.label_style.format = engineering.clone();
         apply_axis_range(&mut axis, 0.0, 2.0, &AxisScale::Linear);
         assert_eq!(axis.label_style.format, engineering);
@@ -2709,6 +2723,7 @@ mod tests {
             ),
             AxisScale::Logarithmic => (1.0, 8, LabelFormat::Power),
             AxisScale::Probability(_) => unreachable!("a linear and log sweep"),
+            _ => unreachable!("a variant this test does not cover (#551)"),
         };
         for view_3d in [false, true] {
             for (main, partner) in [
@@ -2760,10 +2775,7 @@ mod tests {
                 check(&fitted, "apply_auto_fit_all");
 
                 let mut parent = dummy_config();
-                parent.subplots = vec![Subplot {
-                    config: base.clone(),
-                    ..Default::default()
-                }];
+                parent.subplots = vec![Subplot::new(base.clone(), &[])];
                 let mut c = Chart::new(parent);
                 c.set_subplot_x_range(0, 1.0, 1000.0);
                 c.set_subplot_y_range(0, 1.0, 1000.0);
@@ -2859,24 +2871,16 @@ mod tests {
         use crate::text::{MathKind, MathNode, MathSlot, RichSegment};
         let mut cfg = dummy_config();
         cfg.colorbar = Some(crate::default::default_colorbar_options());
-        cfg.overlays.push(crate::OverlayLayer {
-            legend: Some(cfg.legend.clone()),
-            ..Default::default()
-        });
+        cfg.overlays
+            .push(crate::OverlayLayer::new().with_legend(Some(cfg.legend.clone())));
         assert!(validate_renderer_config(&cfg).is_ok());
         // A slot child of a node that is not open.
         let broken = vec![
-            RichSegment {
-                math_node: Some(MathNode {
-                    id: 0,
-                    kind: MathKind::Math(crate::text::MathStyle::Text),
-                }),
-                ..RichSegment::plain('\u{200B}')
-            },
-            RichSegment {
-                math_parent: Some(MathSlot { id: 3, slot: 0 }),
-                ..RichSegment::plain('x')
-            },
+            RichSegment::plain('\u{200B}').with_math_node(Some(MathNode {
+                id: 0,
+                kind: MathKind::Math(crate::text::MathStyle::Text),
+            })),
+            RichSegment::plain('x').with_math_parent(Some(MathSlot { id: 3, slot: 0 })),
         ];
         type Pick = fn(&mut Config) -> &mut crate::text::RichText;
         let fields: [(&str, Pick); 9] = [
@@ -2917,10 +2921,8 @@ mod tests {
         c.annotations.items.push(crate::annotation::Annotation::new(
             crate::annotation::AnnotationKind::Text {
                 anchor: crate::annotation::Anchor::Ratio { x: 0.5, y: 0.5 },
-                text: crate::text::RichText {
-                    segments: broken,
-                    ..crate::text::RichText::plain("", Color::BLACK, 12.0, "")
-                },
+                text: crate::text::RichText::plain("", Color::BLACK, 12.0, "")
+                    .with_segments(broken),
                 box_style: None,
                 align: Default::default(),
             },
@@ -3177,10 +3179,11 @@ mod tests {
                 let y = patterns[(k + 3) % patterns.len()];
                 let mut cfg = dummy_config();
                 cfg.subplots = (0..n)
-                    .map(|i| Subplot {
-                        link_x: x(i),
-                        link_y: y(i),
-                        ..Default::default()
+                    .map(|i| {
+                        let mut subplot = Subplot::default();
+                        subplot.link_x = x(i);
+                        subplot.link_y = y(i);
+                        subplot
                     })
                     .collect();
                 let mut c = Chart::new(cfg);

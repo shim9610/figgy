@@ -5,6 +5,7 @@ use super::*;
 /// A field over a matrix: the composed form of what were the heatmap,
 /// contour and heatmap-contour render types (#160).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct FieldSeries {
     /// The columns that make up z; `x_column` / `y_column` are the grid
     /// coordinates.
@@ -18,6 +19,43 @@ pub struct FieldSeries {
     /// (`Config.view_3d`); kept and unused on a flat chart. `None` draws the
     /// surface with [`SurfaceStyle::default`].
     pub surface: Option<SurfaceStyle>,
+}
+
+impl FieldSeries {
+    /// A field over `matrix` with no fill, contours or surface style yet: set
+    /// a fill or contours ([`Self::validate`]).
+    pub fn new(matrix: MatrixRef) -> Self {
+        Self {
+            matrix,
+            fill: None,
+            contour: None,
+            surface: None,
+        }
+    }
+
+    /// Sets [`Self::matrix`], for chained construction.
+    pub fn with_matrix(mut self, matrix: MatrixRef) -> Self {
+        self.matrix = matrix;
+        self
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Option<FieldFillConfig>) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::contour`], for chained construction.
+    pub fn with_contour(mut self, contour: Option<ContourConfig>) -> Self {
+        self.contour = contour;
+        self
+    }
+
+    /// Sets [`Self::surface`], for chained construction.
+    pub fn with_surface(mut self, surface: Option<SurfaceStyle>) -> Self {
+        self.surface = surface;
+        self
+    }
 }
 
 impl FieldSeries {
@@ -52,6 +90,7 @@ impl FieldSeries {
 /// `min_positive`, combined. No GPU round trip, no second extent engine.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct MatrixRef {
     /// The grid's constituent columns, in grid order.
     pub columns: Vec<ColumnId>,
@@ -60,6 +99,36 @@ pub struct MatrixRef {
     /// Whether the coordinate columns hold cell boundaries (n + 1 values) or
     /// cell centres (n). Never inferred from the lengths.
     pub grid_layout: GridLayout,
+}
+
+impl MatrixRef {
+    /// A matrix of `columns` in `orientation`, on cell centers
+    /// ([`GridLayout::Centers`]).
+    pub fn new(columns: Vec<ColumnId>, orientation: MatrixOrientation) -> Self {
+        Self {
+            columns,
+            orientation,
+            grid_layout: GridLayout::Centers,
+        }
+    }
+
+    /// Sets [`Self::columns`], for chained construction.
+    pub fn with_columns(mut self, columns: Vec<ColumnId>) -> Self {
+        self.columns = columns;
+        self
+    }
+
+    /// Sets [`Self::orientation`], for chained construction.
+    pub fn with_orientation(mut self, orientation: MatrixOrientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+
+    /// Sets [`Self::grid_layout`], for chained construction.
+    pub fn with_grid_layout(mut self, grid_layout: GridLayout) -> Self {
+        self.grid_layout = grid_layout;
+        self
+    }
 }
 
 /// Which axis a constituent column runs along.
@@ -76,6 +145,7 @@ pub enum MatrixOrientation {
 /// of a hexagonal lattice.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum GridLayout {
     /// `n + 1` coordinates bounding `n` cells.
     Edges,
@@ -93,6 +163,30 @@ pub enum GridLayout {
     /// view read a rectangular lattice and are rejected
     /// (`Config::validate_hexagonal_series`).
     Hexagonal,
+}
+
+impl GridLayout {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Edges, Self::Centers, Self::Hexagonal];
+}
+
+/// [`GridLayout::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn grid_layout_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &GridLayout| match value {
+        GridLayout::Edges => 0,
+        GridLayout::Centers => 1,
+        GridLayout::Hexagonal => 2,
+    };
+    let positions: Vec<usize> = GridLayout::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl MatrixRef {
@@ -139,6 +233,7 @@ impl MatrixRef {
 /// How a field's cells are painted.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct FieldFillConfig {
     pub mode: FillMode,
     pub shading: Shading,
@@ -147,9 +242,37 @@ pub struct FieldFillConfig {
     pub opacity: f32,
 }
 
+impl FieldFillConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `FieldFillConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::field_fill_config()
+    }
+
+    /// Sets [`Self::mode`], for chained construction.
+    pub fn with_mode(mut self, mode: FillMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets [`Self::shading`], for chained construction.
+    pub fn with_shading(mut self, shading: Shading) -> Self {
+        self.shading = shading;
+        self
+    }
+
+    /// Sets [`Self::opacity`], for chained construction.
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
+}
+
 /// Continuous ramp, or quantized into the contour levels' bands.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum FillMode {
     Continuous,
     /// One flat colour per interval between contour levels. With no levels this
@@ -175,6 +298,7 @@ pub(super) fn is_default_image_opacity(opacity: &f32) -> bool {
 /// Whether a cell is one colour or interpolated across its corners.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Shading {
     /// One colour per cell, from that cell's own z.
     Flat,
@@ -210,6 +334,7 @@ pub(super) fn push_contour_level(levels: &mut Vec<f64>, value: f64) -> Result<()
 /// Contour lines over a field.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ContourConfig {
     /// The levels to draw, in data units, with at most
     /// [`MAX_CONTOUR_LEVELS`] entries. An explicit list only — there is no
@@ -230,6 +355,43 @@ pub struct ContourConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub labels: Option<ContourLabelConfig>,
+}
+
+impl ContourConfig {
+    /// Contour lines at `levels`, drawn with `line`, without per-level colours
+    /// or labels.
+    pub fn new(levels: Vec<f64>, line: DataLineStyleConfig) -> Self {
+        Self {
+            levels,
+            line,
+            per_level_color: None,
+            labels: None,
+        }
+    }
+
+    /// Sets [`Self::levels`], for chained construction.
+    pub fn with_levels(mut self, levels: Vec<f64>) -> Self {
+        self.levels = levels;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Sets [`Self::per_level_color`], for chained construction.
+    pub fn with_per_level_color(mut self, per_level_color: Option<Vec<Color>>) -> Self {
+        self.per_level_color = per_level_color;
+        self
+    }
+
+    /// Sets [`Self::labels`], for chained construction.
+    pub fn with_labels(mut self, labels: Option<ContourLabelConfig>) -> Self {
+        self.labels = labels;
+        self
+    }
 }
 
 impl ContourConfig {
@@ -362,6 +524,7 @@ impl ContourConfig {
 /// Inline level labels on contour lines.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ContourLabelConfig {
     pub visible: bool,
     pub font_size: f32,
@@ -416,6 +579,69 @@ pub struct ContourLabelConfig {
     /// also the contour-line gap around a transparent label.
     #[cfg_attr(feature = "serde", serde(default))]
     pub bg_padding_px: f32,
+}
+
+impl ContourLabelConfig {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `ContourLabelConfig::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::contour_label_config()
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::format`], for chained construction.
+    pub fn with_format(mut self, format: LabelFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Sets [`Self::significant_digits`], for chained construction.
+    pub fn with_significant_digits(mut self, significant_digits: u8) -> Self {
+        self.significant_digits = significant_digits;
+        self
+    }
+
+    /// Sets [`Self::spacing_px`], for chained construction.
+    pub fn with_spacing_px(mut self, spacing_px: f32) -> Self {
+        self.spacing_px = spacing_px;
+        self
+    }
+
+    /// Sets [`Self::anchors`], for chained construction.
+    pub fn with_anchors(mut self, anchors: Vec<ContourLabelAnchor>) -> Self {
+        self.anchors = anchors;
+        self
+    }
+
+    /// Sets [`Self::bg_color`], for chained construction.
+    pub fn with_bg_color(mut self, bg_color: Option<Color>) -> Self {
+        self.bg_color = bg_color;
+        self
+    }
+
+    /// Sets [`Self::bg_padding_px`], for chained construction.
+    pub fn with_bg_padding_px(mut self, bg_padding_px: f32) -> Self {
+        self.bg_padding_px = bg_padding_px;
+        self
+    }
 }
 
 impl ContourLabelConfig {
@@ -477,6 +703,7 @@ pub struct ContourLabelAnchor {
 /// The fields of a [`DataRenderType::RgbImage`] series.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RgbImageSeries {
     pub red: MatrixRef,
     pub green: MatrixRef,
@@ -507,4 +734,55 @@ pub struct RgbImageSeries {
         )
     )]
     pub opacity: f32,
+}
+
+impl RgbImageSeries {
+    /// An image of the `red`, `green` and `blue` matrices with the documented
+    /// range, shading and opacity.
+    pub fn new(red: MatrixRef, green: MatrixRef, blue: MatrixRef) -> Self {
+        Self {
+            red,
+            green,
+            blue,
+            range: crate::defaults::image_range(),
+            shading: crate::defaults::image_shading(),
+            opacity: crate::defaults::image_opacity(),
+        }
+    }
+
+    /// Sets [`Self::red`], for chained construction.
+    pub fn with_red(mut self, red: MatrixRef) -> Self {
+        self.red = red;
+        self
+    }
+
+    /// Sets [`Self::green`], for chained construction.
+    pub fn with_green(mut self, green: MatrixRef) -> Self {
+        self.green = green;
+        self
+    }
+
+    /// Sets [`Self::blue`], for chained construction.
+    pub fn with_blue(mut self, blue: MatrixRef) -> Self {
+        self.blue = blue;
+        self
+    }
+
+    /// Sets [`Self::range`], for chained construction.
+    pub fn with_range(mut self, range: [f64; 2]) -> Self {
+        self.range = range;
+        self
+    }
+
+    /// Sets [`Self::shading`], for chained construction.
+    pub fn with_shading(mut self, shading: Shading) -> Self {
+        self.shading = shading;
+        self
+    }
+
+    /// Sets [`Self::opacity`], for chained construction.
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
 }

@@ -431,28 +431,20 @@ fn prepare_cost_is_independent_of_series_length() {
 
     let mut counts = Vec::new();
     for (x, y, len) in [("sx", "sy", short), ("x", "y", long)] {
-        let series_config = renderer::SeriesConfig {
-            series_id: format!("series-{len}"),
-            source_id: None,
-            label: None,
-            x_column: x.to_string(),
-            y_column: y.to_string(),
-            z_column: None,
-            render_type: renderer::DataRenderType::Xy(renderer::XySeries {
-                scatter: None,
-                line: Some(
-                    renderer::DataLineStyleConfig::new()
-                        .with_line_style(renderer::line::LineStylePreset::Solid)
-                        .with_line_color(renderer::Color::new(0.1, 0.2, 0.3, 1.0))
-                        .with_line_width(1.0)
-                        .with_fill(None)
-                        .with_fill_color(None)
-                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                ),
-                errors: None,
-                stem: None,
-            }),
-        };
+        let series_config = renderer::SeriesConfig::new(
+            format!("series-{len}"),
+            x.to_string(),
+            y.to_string(),
+            renderer::DataRenderType::Xy(renderer::XySeries::line(
+                renderer::DataLineStyleConfig::new()
+                    .with_line_style(renderer::line::LineStylePreset::Solid)
+                    .with_line_color(renderer::Color::new(0.1, 0.2, 0.3, 1.0))
+                    .with_line_width(1.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+            )),
+        );
         let style = renderer
             .create_style_for_series(&series_config, renderer::StyleOptions::new())
             .unwrap();
@@ -551,28 +543,26 @@ fn polar_field_prepare_cost_is_independent_of_its_rows() {
                 renderer::ViewOptions::new(),
             )
             .unwrap();
-        let series_config = renderer::SeriesConfig {
-            series_id: format!("field-{rows}"),
-            source_id: None,
-            label: None,
-            x_column: format!("{prefix}a"),
-            y_column: format!("{prefix}r"),
-            z_column: None,
-            render_type: renderer::DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix: renderer::data_config::MatrixRef {
-                    columns: (0..columns).map(|i| format!("{prefix}z{i}")).collect(),
-                    orientation: renderer::data_config::MatrixOrientation::ColumnsAreX,
-                    grid_layout: renderer::data_config::GridLayout::Edges,
-                },
-                fill: Some(renderer::data_config::FieldFillConfig {
-                    mode: renderer::data_config::FillMode::Continuous,
-                    shading: renderer::data_config::Shading::Flat,
-                    opacity: 1.0,
-                }),
-                contour: None,
-                surface: None,
-            }),
-        };
+        let series_config = renderer::SeriesConfig::new(
+            format!("field-{rows}"),
+            format!("{prefix}a"),
+            format!("{prefix}r"),
+            renderer::DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(
+                    renderer::data_config::MatrixRef::new(
+                        (0..columns).map(|i| format!("{prefix}z{i}")).collect(),
+                        renderer::data_config::MatrixOrientation::ColumnsAreX,
+                    )
+                    .with_grid_layout(renderer::data_config::GridLayout::Edges),
+                )
+                .with_fill(Some(
+                    renderer::data_config::FieldFillConfig::new()
+                        .with_mode(renderer::data_config::FillMode::Continuous)
+                        .with_shading(renderer::data_config::Shading::Flat)
+                        .with_opacity(1.0),
+                )),
+            ),
+        );
         let style = renderer
             .create_style_for_series(&series_config, renderer::StyleOptions::new())
             .unwrap();
@@ -783,43 +773,33 @@ fn categorical_chart(
             .map(|k| Category::new(format!("category-{k}"), format!("Category {k}")))
             .collect(),
     );
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction: CategoryBarDirection::Vertical,
-        group_width: 0.8,
-        bar_gap: 0.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(0.8)
+            .with_bar_gap(0.0),
+    ));
     let render_type = match kind {
-        CategoricalKind::Bars => {
-            renderer::DataRenderType::CategoryBars(renderer::CategoryBarSeries {
-                color: renderer::Color::from_rgb8(200, 40, 40),
-                style: renderer::data_config::CategoryBarStyle::default(),
-                labels: Default::default(),
-                label_format: Default::default(),
-                overrides: None,
-            })
-        }
-        CategoricalKind::Ranges => renderer::DataRenderType::RangeBars(renderer::RangeBarSeries {
-            color: renderer::Color::from_rgb8(40, 40, 200),
-            style: renderer::data_config::CategoryBarStyle::default(),
-            start: "start".into(),
-            whiskers: None,
-            color_by: renderer::data_config::RangeColor::Single,
-            progress: None,
-            connector: None,
-            slot_width: None,
-            labels: Default::default(),
-        }),
+        CategoricalKind::Bars => renderer::DataRenderType::CategoryBars(
+            renderer::CategoryBarSeries::new(renderer::Color::from_rgb8(200, 40, 40))
+                .with_style(renderer::data_config::CategoryBarStyle::default())
+                .with_labels(Default::default())
+                .with_label_format(Default::default()),
+        ),
+        CategoricalKind::Ranges => renderer::DataRenderType::RangeBars(
+            renderer::RangeBarSeries::new(renderer::Color::from_rgb8(40, 40, 200), "start")
+                .with_style(renderer::data_config::CategoryBarStyle::default())
+                .with_color_by(renderer::data_config::RangeColor::Single)
+                .with_labels(Default::default()),
+        ),
     };
-    let series = vec![renderer::SeriesConfig {
-        series_id: "s".into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: "value".into(),
-        z_column: None,
+    let series = vec![renderer::SeriesConfig::new(
+        "s",
+        "pos",
+        "value",
         render_type,
-    }];
+    )];
     (config, series)
 }
 
@@ -1061,29 +1041,22 @@ fn labelled_candles(n: usize) -> (Renderer, renderer::ChartId, renderer::ChartVi
     config.bottom_x.max = n as f64;
     config.left_y.min = 0.0;
     config.left_y.max = 100.0;
-    let series = renderer::SeriesConfig {
-        series_id: "candles".into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: "close".into(),
-        z_column: None,
-        render_type: renderer::DataRenderType::RangeBars(renderer::RangeBarSeries {
-            color: renderer::Color::new(0.2, 0.3, 0.8, 1.0),
-            style: Default::default(),
-            start: "open".into(),
-            whiskers: None,
-            color_by: Default::default(),
-            progress: None,
-            connector: None,
-            slot_width: Some(0.8),
-            labels: renderer::data_config::CategoryBarSeriesLabels {
-                placement: renderer::data_config::CategoryBarLabels::Outside,
-                text: (0..n).map(|i| (i % 1000).to_string()).collect(),
-                ..Default::default()
-            },
-        }),
-    };
+    let series = renderer::SeriesConfig::new(
+        "candles",
+        "pos",
+        "close",
+        renderer::DataRenderType::RangeBars(
+            renderer::RangeBarSeries::new(renderer::Color::new(0.2, 0.3, 0.8, 1.0), "open")
+                .with_style(Default::default())
+                .with_color_by(Default::default())
+                .with_slot_width(Some(0.8))
+                .with_labels(
+                    renderer::data_config::CategoryBarSeriesLabels::new()
+                        .with_placement(renderer::data_config::CategoryBarLabels::Outside)
+                        .with_text((0..n).map(|i| (i % 1000).to_string()).collect()),
+                ),
+        ),
+    );
     let id = renderer
         .register_chart(config.clone(), vec![series])
         .unwrap();

@@ -21,19 +21,17 @@
 **Rust 1.99 이상**과 정상 동작하는 GPU 드라이버가 필요합니다. 저장소의 툴체인은 1.99.0으로
 고정했습니다.
 
-이 문서와 안내 문서는 아직 crates.io에 올라가지 않은 figgy 0.19를 설명합니다.
-crates.io의 최신 배포는 figgy-renderer 0.18.1(figgy-model 0.12.1)이며, 아래 예제는 0.18.1로
-빌드되지 않습니다(`Renderer::headless_blocking`, `Chart::sized`, `Renderer::fit_ranges`,
-`save_blocking`이 없습니다). 0.19.0이 배포되기 전까지는 이 저장소를 의존성으로 씁니다.
+이 문서와 안내 문서는 figgy 0.19(crates.io의 figgy-renderer 0.19, figgy-model 0.13)를 설명합니다.
 애플리케이션의 `Cargo.toml`에 다음 의존성을 추가합니다.
 
 ```toml
 [dependencies]
-renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figgy" }
+renderer = { package = "figgy-renderer", version = "0.19" }
 ```
 
-기본 브랜치 `master`에는 현재 0.19 베타가 있습니다. 로컬에 받은 저장소를 쓰려면 `git` 대신
-애플리케이션 기준 경로인 `path = "../figgy/crates/renderer"`를 지정합니다.
+저장소의 기본 브랜치 `master`로 빌드하려면 `version` 대신
+`git = "https://github.com/shim9610/figgy"`를, 로컬에 받은 저장소를 쓰려면 애플리케이션 기준 경로인
+`path = "../figgy/crates/renderer"`를 지정합니다.
 0.18용 코드에서 바꿔야 할 부분은 [변경 이력](CHANGELOG.md)의 0.19 항목에 있습니다.
 
 [영문 README의 빠른 시작](README.md#quick-start) 코드를 `src/main.rs`에 복사하고
@@ -61,9 +59,15 @@ renderer = { package = "figgy-renderer", git = "https://github.com/shim9610/figg
 cargo run --locked -p figgy-renderer --example line
 ```
 
-한글을 그리려면 시스템에 한글 글꼴이 있거나 `renderer::text_render::register_font_bytes`로
-글꼴을 등록해야 합니다. 내장 글꼴(Liberation Sans, Comic Neue)에는 한글이 없고,
+한글을 그리려면 시스템에 한글 글꼴이 있거나 `renderer::register_font_bytes`로
+글꼴을 등록해야 합니다. 내장 글꼴(Liberation Sans, Dewdrop Pen)에는 한글이 없고,
 WebAssembly에서는 시스템 글꼴을 찾지 않습니다.
+
+내장 글꼴은 기본 기능(`font-sans`, `font-math`, `font-handwritten`)으로 들어가며 모두 합쳐 약 3 MB입니다.
+직접 글꼴을 등록하는 프로그램은 `default-features = false`로 끄고 필요한 기능만 켤 수 있습니다.
+어떤 글꼴로도 그릴 수 없는 텍스트는 빈 상자 대신 `FiggyError::NoFont` 오류가 됩니다.
+대시보드용 글꼴 Figgy Dashboard Sans는 선택 기능 `font-dashboard`로 켜며 기본값은 꺼져 있습니다.
+`dashboard`와 `dashboard-dark` 테마가 이 글꼴을 쓰고, 기능을 켜지 않으면 기본 글꼴로 대신 그립니다.
 
 기존 프로그램과 GPU 장치를 공유할 때는 **wgpu 30**을 사용합니다.
 렌더러는 GUI 프레임워크에 의존하지 않습니다. egui 예제는 자체 `Cargo.lock`을 가진 별도 크레이트
@@ -105,5 +109,5 @@ Linux/Vulkan과 Windows/DX12에서 네이티브 렌더링·픽셀 검사를 수�
 ## 라이선스
 
 코드: [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE).
-내장 글꼴에는 각 OFL·GUST 고지가 적용됩니다.
-[Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt) · [Comic Neue](crates/renderer/fonts/LICENSE-ComicNeue.txt)(SIL OFL 1.1) · [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt)(GUST Font License, 수식용 글꼴).
+내장 글꼴에는 각자의 고지가 적용됩니다.
+[Liberation Sans](crates/renderer/fonts/LICENSE-LiberationSans.txt)(SIL OFL 1.1) · [Dewdrop Pen](crates/renderer/fonts/LICENSE-DewdropPen.txt)(MIT, 스케치 차트용 손글씨 글꼴) · [New Computer Modern Math](crates/renderer/fonts/LICENSE-NewCMMath.txt)(GUST Font License, 수식용 글꼴) · [Figgy Dashboard Sans](crates/renderer/fonts/LICENSE-FiggyDashboardSans.txt)(MIT, 선택 기능 `font-dashboard`).

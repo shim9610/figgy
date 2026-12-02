@@ -78,6 +78,7 @@ const _: [(); 64] = [(); std::mem::size_of::<ParamsGpu>()];
 
 /// Scalar fit extent reconstructed from the GPU-reduced `(hi, lo)` bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GpuErrorbarExtent {
     pub min: f64,
     pub max: f64,
@@ -86,6 +87,7 @@ pub struct GpuErrorbarExtent {
 
 /// Exact paired x/y result for one drawable series.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GpuSeriesExtent {
     pub x: GpuErrorbarExtent,
     pub y: GpuErrorbarExtent,
@@ -154,7 +156,7 @@ impl GpuSeriesFitMode {
                 matrix,
                 fill: Some(fill),
                 contour: None,
-                surface: _,
+                ..
             }) => (matrix, matches!(fill.shading, Shading::Interpolated)),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix, fill: None, ..
@@ -167,7 +169,7 @@ impl GpuSeriesFitMode {
                 matrix,
                 fill: Some(fill),
                 contour: Some(_),
-                surface: _,
+                ..
             }) => {
                 // The fit covers the union of fill and isolines. A flat fill
                 // reaches cell edges; an interpolated fill and the contour both
@@ -224,6 +226,9 @@ impl GpuSeriesFitMode {
             // A hexagonal grid's centres reach half a pitch out as centres
             // cells do; the ticket adds the hexagons' overhang (#134).
             (GridLayout::Hexagonal, _) => GpuFieldExtentMode::CentersCells,
+            // #551: a variant this renderer does not know; covered by
+            // `GridLayout::ALL`. Not measured.
+            _ => return None,
         };
         Some(Self::Field(mode))
     }
@@ -273,9 +278,13 @@ impl GpuSeriesExtentMode {
             DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Points { .. },
                 style,
+                ..
             }) => Some(match style.scale {
                 crate::data_config::VectorScale::Data { .. } => Self::VectorTips,
                 crate::data_config::VectorScale::Pixels { .. } => Self::Points,
+                // #551: a variant this renderer does not know; covered by
+                // `VectorScale::ALL`. The anchors alone.
+                _ => Self::Points,
             }),
             DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Grid { .. },

@@ -17,15 +17,12 @@ const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
 
 fn series(id: &str, diagram: FeynmanSeries) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: DataRenderType::Feynman(diagram),
-    }
+    SeriesConfig::new(
+        id,
+        String::new(),
+        String::new(),
+        DataRenderType::Feynman(diagram),
+    )
 }
 
 /// A plain chart over 0..1 on both axes, no grid, title, legend or axis
@@ -59,32 +56,27 @@ fn chart() -> Chart {
 }
 
 fn vertex(id: &str, role: VertexRole, at: Option<[f64; 2]>) -> FeynmanVertex {
-    FeynmanVertex {
-        at,
-        ..FeynmanVertex::new(id, role)
-    }
+    FeynmanVertex::new(id, role).with_at(at)
 }
 
 /// Bhabha's s channel, unplaced.
 fn s_channel() -> FeynmanSeries {
-    FeynmanSeries {
-        vertices: vec![
+    FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("e-", VertexRole::Incoming, None),
             vertex("e+", VertexRole::Incoming, None),
             vertex("v1", VertexRole::Internal, None),
             vertex("v2", VertexRole::Internal, None),
             vertex("mu-", VertexRole::Outgoing, None),
             vertex("mu+", VertexRole::Outgoing, None),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             Propagator::new("p1", "e-", "v1", ParticleLine::Fermion),
             Propagator::new("p2", "v1", "e+", ParticleLine::Fermion),
             Propagator::new("g", "v1", "v2", ParticleLine::Photon),
             Propagator::new("p3", "v2", "mu-", ParticleLine::Fermion),
             Propagator::new("p4", "mu+", "v2", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    }
+        ])
 }
 
 /// The export pixel of data point `(x, y)`.
@@ -134,10 +126,10 @@ fn rows() -> FeynmanSeries {
     for (k, particle) in PARTICLES.iter().enumerate() {
         let y = 0.06 + k as f64 * 0.08;
         for (end, x) in [("a", 0.25), ("b", 0.75)] {
-            diagram.vertices.push(FeynmanVertex {
-                marker: Some(VertexMarker::Hidden),
-                ..vertex(&format!("{k}{end}"), VertexRole::Internal, Some([x, y]))
-            });
+            diagram.vertices.push(
+                vertex(&format!("{k}{end}"), VertexRole::Internal, Some([x, y]))
+                    .with_marker(Some(VertexMarker::Hidden)),
+            );
         }
         diagram.propagators.push(Propagator::new(
             format!("{k}"),
@@ -637,12 +629,10 @@ fn around((x, y): (u32, u32), r: u32) -> (u32, u32, u32, u32) {
 fn every_label() -> FeynmanSeries {
     let mut diagram = labelled();
     diagram.vertices[2].label = Some(renderer::text::RichText::plain("v", Color::BLACK, 16.0, ""));
-    diagram.propagators[2].momentum = Some(renderer::MomentumArrow {
-        label: renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""),
-        side: renderer::MomentumSide::Right,
-        reversed: false,
-        label_offset: [0.0; 2],
-    });
+    diagram.propagators[2].momentum = Some(
+        renderer::MomentumArrow::new(renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""))
+            .with_side(renderer::MomentumSide::Right),
+    );
     diagram
 }
 
@@ -738,10 +728,8 @@ fn every_picked_part_is_drawn_in_the_picked_style() {
         let plain = export(&mut r, &chart, &list, scale);
         for (name, reference, place) in cases {
             assert!(!gold_in(&plain, place), "{scale}x {name}: unpicked");
-            chart.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-                refs: vec![reference],
-                ..Default::default()
-            });
+            chart.config_mut().picked_data =
+                Some(renderer::DataSelectionsConfig::new().with_refs(vec![reference]));
             let picked = export(&mut r, &chart, &list, scale);
             assert!(gold_in(&picked, place), "{scale}x {name}: picked");
             chart.config_mut().picked_data = None;
@@ -956,23 +944,22 @@ fn a_pick_inside_a_break_gap_answers_nothing() {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().left_y.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.55, 0.62)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 40.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().left_y.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.55, 0.62)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(40.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     // A vertical photon from (0.5, 0.2) to (0.5, 0.9) crosses the cut.
-    let diagram = FeynmanSeries {
-        vertices: vec![
+    let diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("a", VertexRole::Internal, Some([0.5, 0.2])),
             vertex("b", VertexRole::Internal, Some([0.5, 0.9])),
-        ],
-        propagators: vec![Propagator::new("g", "a", "b", ParticleLine::Plain)],
-        ..FeynmanSeries::default()
-    };
+        ])
+        .with_propagators(vec![Propagator::new("g", "a", "b", ParticleLine::Plain)]);
     let list = [series("d", diagram)];
     for scale in [1.0f32, 2.0] {
         let space = renderer::pixel_space_for_config(&chart.config().scaled(scale));
@@ -1014,11 +1001,10 @@ fn a_diagram_draws_under_the_annotation_layer() {
             renderer::AnnotationKind::ReferenceLine {
                 axis: renderer::AnnotationAxis::Y,
                 value: 0.2,
-                style: renderer::AnnotationLineStyle {
-                    color: Color::from_rgb8(0, 0, 255),
-                    width: 3.0,
-                    style: renderer::line::LineStylePreset::Solid,
-                },
+                style: renderer::AnnotationLineStyle::new()
+                    .with_color(Color::from_rgb8(0, 0, 255))
+                    .with_width(3.0)
+                    .with_style(renderer::line::LineStylePreset::Solid),
                 label: None,
             },
         ));
@@ -1048,12 +1034,10 @@ fn vertex_and_momentum_labels_pick_with_their_part() {
     let chart = chart();
     let mut diagram = labelled();
     diagram.vertices[2].label = Some(renderer::text::RichText::plain("v", Color::BLACK, 16.0, ""));
-    diagram.propagators[2].momentum = Some(renderer::MomentumArrow {
-        label: renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""),
-        side: renderer::MomentumSide::Right,
-        reversed: false,
-        label_offset: [0.0; 2],
-    });
+    diagram.propagators[2].momentum = Some(
+        renderer::MomentumArrow::new(renderer::text::RichText::plain("q", Color::BLACK, 16.0, ""))
+            .with_side(renderer::MomentumSide::Right),
+    );
     let list = [series("d", diagram.clone())];
     let config = chart.config();
     let space = renderer::pixel_space_for_config(config);
@@ -1121,22 +1105,16 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
     overlay.series = vec!["over".into()];
     let config = chart.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
-    let pair = |a: [f64; 2], b: [f64; 2]| FeynmanSeries {
-        vertices: vec![
-            vertex("a", VertexRole::Internal, Some(a)),
-            vertex("b", VertexRole::Internal, Some(b)),
-        ],
-        propagators: vec![Propagator::new("l", "a", "b", ParticleLine::Plain)],
-        ..FeynmanSeries::default()
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
+    let pair = |a: [f64; 2], b: [f64; 2]| {
+        FeynmanSeries::new()
+            .with_vertices(vec![
+                vertex("a", VertexRole::Internal, Some(a)),
+                vertex("b", VertexRole::Internal, Some(b)),
+            ])
+            .with_propagators(vec![Propagator::new("l", "a", "b", ParticleLine::Plain)])
     };
     let list = vec![
         series("over", pair([0.2, 1.0], [0.4, 1.0])),
@@ -1225,14 +1203,12 @@ fn a_diagram_draws_and_drags_in_a_subplot_and_an_overlay() {
 
 /// A scalar between two vertices, bent 60 degrees: a dashed arc.
 fn bent_scalar() -> FeynmanSeries {
-    let mut diagram = FeynmanSeries {
-        vertices: vec![
+    let mut diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             vertex("a", VertexRole::Internal, Some([0.2, 0.4])),
             vertex("b", VertexRole::Internal, Some([0.8, 0.4])),
-        ],
-        propagators: vec![Propagator::new("s", "a", "b", ParticleLine::Scalar)],
-        ..FeynmanSeries::default()
-    };
+        ])
+        .with_propagators(vec![Propagator::new("s", "a", "b", ParticleLine::Scalar)]);
     diagram.propagators[0].bend = Some(60.0);
     diagram.propagators[0].color = Some(Color::from_rgb8(255, 0, 0));
     diagram
@@ -1337,14 +1313,15 @@ fn the_vector_parts_are_clipped_to_each_break_piece() {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
     let mut r = renderer();
     let mut chart = chart();
-    chart.config_mut().bottom_x.breaks = Some(AxisBreaks {
-        ranges: vec![AxisBreak::new(0.45, 0.55)],
-        style: AxisBreakStyle::Continuous,
-        gap_px: 24.0,
-        mark: BreakMark::default(),
-        frame_each_panel: false,
-        sizing: Default::default(),
-    });
+    chart.config_mut().bottom_x.breaks = Some(
+        AxisBreaks::new()
+            .with_ranges(vec![AxisBreak::new(0.45, 0.55)])
+            .with_style(AxisBreakStyle::Continuous)
+            .with_gap_px(24.0)
+            .with_mark(BreakMark::default())
+            .with_frame_each_panel(false)
+            .with_sizing(Default::default()),
+    );
     let mut diagram = bent_scalar();
     diagram.propagators[0].bend = None;
     diagram.propagators[0].particle = ParticleLine::Photon;
@@ -1655,10 +1632,8 @@ fn labels_draw_pick_drag_and_export_at_the_label_scale() {
         );
         // The picked highlight boxes the scaled block.
         let mut picked = Chart::new(chart.config().clone());
-        picked.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-            refs: vec![label.clone()],
-            ..Default::default()
-        });
+        picked.config_mut().picked_data =
+            Some(renderer::DataSelectionsConfig::new().with_refs(vec![label.clone()]));
         assert!(gold_in(
             &export(&mut r, &picked, &large_list, scale),
             edge(scale)
@@ -1734,10 +1709,8 @@ fn charged(sign: fn(char) -> Vec<renderer::text::RichSegment>) -> FeynmanSeries 
     ] {
         let mut segments = vec![RichSegment::plain(letter)];
         segments.extend(sign(charge));
-        diagram.vertices[k].label = Some(RichText {
-            segments,
-            ..RichText::plain("", Color::BLACK, 16.0, "")
-        });
+        diagram.vertices[k].label =
+            Some(RichText::plain("", Color::BLACK, 16.0, "").with_segments(segments));
     }
     diagram
 }
@@ -1847,17 +1820,15 @@ fn annihilation(labelled: bool) -> (Chart, FeynmanSeries) {
         }
     }
     let line = |id: &str, from: &str, to: &str, particle| Propagator::new(id, from, to, particle);
-    let diagram = FeynmanSeries {
-        vertices,
-        propagators: vec![
+    let diagram = FeynmanSeries::new()
+        .with_vertices(vertices)
+        .with_propagators(vec![
             line("p0", "e+", "v1", ParticleLine::AntiFermion),
             line("p1", "e-", "v1", ParticleLine::Fermion),
             line("p2", "v1", "v2", ParticleLine::Photon),
             line("p3", "v2", "mu+", ParticleLine::AntiFermion),
             line("p4", "v2", "mu-", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     (chart, diagram)
 }
 
@@ -2006,28 +1977,24 @@ fn electron_muon() -> (Chart, FeynmanSeries) {
         RichText::plain("Electron–muon scattering", Color::BLACK, 16.0, "");
     chart.fit_layout();
     let label = |text: &str| Some(RichText::plain(text, Color::BLACK, 12.0, ""));
-    let labelled = |id: &str, role, text: &str| FeynmanVertex {
-        label: label(text),
-        ..FeynmanVertex::new(id, role)
-    };
-    let mut diagram = FeynmanSeries {
-        vertices: vec![
+    let labelled =
+        |id: &str, role, text: &str| FeynmanVertex::new(id, role).with_label(label(text));
+    let mut diagram = FeynmanSeries::new()
+        .with_vertices(vec![
             labelled("e_in", VertexRole::Incoming, "e⁻  p₁"),
             labelled("mu_in", VertexRole::Incoming, "μ⁻  p₂"),
             FeynmanVertex::new("e", VertexRole::Internal),
             FeynmanVertex::new("mu", VertexRole::Internal),
             labelled("e_out", VertexRole::Outgoing, "e⁻  p₃"),
             labelled("mu_out", VertexRole::Outgoing, "μ⁻  p₄"),
-        ],
-        propagators: vec![
+        ])
+        .with_propagators(vec![
             Propagator::new("electron_in", "e_in", "e", ParticleLine::Fermion),
             Propagator::new("muon_in", "mu_in", "mu", ParticleLine::Fermion),
             Propagator::new("exchange", "e", "mu", ParticleLine::Photon),
             Propagator::new("electron_out", "e", "e_out", ParticleLine::Fermion),
             Propagator::new("muon_out", "mu", "mu_out", ParticleLine::Fermion),
-        ],
-        ..FeynmanSeries::default()
-    };
+        ]);
     diagram.place_vertices().unwrap();
     diagram.vertices[4].at = Some([1.15, 0.68]);
     (chart, diagram)

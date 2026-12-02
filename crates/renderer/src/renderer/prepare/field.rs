@@ -617,11 +617,10 @@ impl PrepareContext<'_> {
                     shading, opacity, ..
                 }),
             ) => {
-                image_fill = crate::data_config::FieldFillConfig {
-                    mode: crate::data_config::FillMode::Continuous,
-                    shading: shading.clone(),
-                    opacity: *opacity,
-                };
+                image_fill = crate::data_config::FieldFillConfig::new()
+                    .with_mode(crate::data_config::FillMode::Continuous)
+                    .with_shading(shading.clone())
+                    .with_opacity(*opacity);
                 &image_fill
             }
             (None, _) => return Err(FiggyError::internal("a field series has a fill config")),

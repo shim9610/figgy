@@ -21,12 +21,15 @@ use super::*;
 /// (the helper `SeriesConfig::monotonic_line` names them after the series
 /// id, [`SeriesConfig::monotonic_column_ids`]).
 ///
-/// The line is linear and has no fill: `line.interpolation` must be
-/// `Linear` and `line.fill` `None`. The chart's x axis must be linear,
+/// The line is linear: `line.interpolation` must be `Linear`. It may fill
+/// to a baseline (`line.fill` is `None` or `LineFill::ToBaseline`, #532),
+/// drawn under the envelope by the ordinary line fill; a fill to another
+/// series (`LineFill::ToSeries`) is refused. The chart's x axis must be linear,
 /// numeric and unbroken (#271); the series is refused on polar, ternary,
 /// parallel and 3D charts.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct MonotonicLineSeries {
     /// The group the series reads: the name its calls supply the source
     /// under.
@@ -38,8 +41,37 @@ pub struct MonotonicLineSeries {
 }
 
 impl MonotonicLineSeries {
+    /// Channel `channel` of the monotonic group `group`, drawn with `line`.
+    pub fn new(group: impl Into<String>, channel: usize, line: DataLineStyleConfig) -> Self {
+        Self {
+            group: group.into(),
+            channel,
+            line,
+        }
+    }
+
+    /// Sets [`Self::group`], for chained construction.
+    pub fn with_group(mut self, group: String) -> Self {
+        self.group = group;
+        self
+    }
+
+    /// Sets [`Self::channel`], for chained construction.
+    pub fn with_channel(mut self, channel: usize) -> Self {
+        self.channel = channel;
+        self
+    }
+
+    /// Sets [`Self::line`], for chained construction.
+    pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
+        self.line = line;
+        self
+    }
+}
+
+impl MonotonicLineSeries {
     /// The rules one monotonic series is held to on its own: a named group,
-    /// a linear line without a fill, and two distinct, named envelope
+    /// a linear line with no fill or a fill to a baseline, and two distinct, named envelope
     /// columns. The chart rules (the x axis, the chart kind) are checked
     /// with the chart (`crate::config::Config::validate_monotonic_series`).
     pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::ConfigError> {
@@ -55,7 +87,10 @@ impl MonotonicLineSeries {
         if !self.line.interpolation.is_linear() {
             return Err(crate::RuleKind::MonotonicInterpolation);
         }
-        if self.line.fill.is_some() {
+        // A fill to a baseline is drawn under the envelope (#532). A fill to
+        // another series would pair two envelopes row by row, and their kept
+        // points need not share x.
+        if matches!(self.line.fill, Some(LineFill::ToSeries(_))) {
             return Err(crate::RuleKind::MonotonicFill);
         }
         if series.x_column.is_empty()
@@ -190,7 +225,7 @@ mod tests {
     fn a_series_is_refused_without_a_group_a_linear_line_or_its_columns() {
         let empty = with(|m| m.group.clear());
         let step = with(|m| m.line.interpolation = LineInterpolation::StepPre);
-        let fill = with(|m| m.line.fill = Some(LineFill::ToBaseline(0.0)));
+        let fill = with(|m| m.line.fill = Some(LineFill::ToSeries("b".into())));
         let check = |item: &SeriesConfig| item.monotonic().expect("monotonic").validate_rule(item);
         assert_eq!(check(&empty), Err(RuleKind::MonotonicGroupEmpty));
         assert_eq!(check(&step), Err(RuleKind::MonotonicInterpolation));
@@ -198,6 +233,26 @@ mod tests {
         let mut same = series();
         same.y_column = same.x_column.clone();
         assert_eq!(check(&same), Err(RuleKind::MonotonicColumns));
+    }
+
+    /// A fill to a baseline is accepted (#532), below, inside or above the
+    /// data; a fill to another series is still refused.
+    #[test]
+    fn a_fill_to_a_baseline_is_accepted_and_to_a_series_refused() {
+        let check = |item: &SeriesConfig| item.monotonic().expect("monotonic").validate_rule(item);
+        for baseline in [-1e9, 0.0, 2.5] {
+            let item = with(|m| m.line.fill = Some(LineFill::ToBaseline(baseline)));
+            assert_eq!(check(&item), Ok(()));
+            let config = crate::default::default_config();
+            assert_eq!(config.validate_monotonic_series(&[item]), Ok(()));
+        }
+        let to_series = with(|m| m.line.fill = Some(LineFill::ToSeries("b".into())));
+        assert_eq!(check(&to_series), Err(RuleKind::MonotonicFill));
+        let error = to_series
+            .monotonic()
+            .expect("monotonic")
+            .validate(&to_series);
+        assert_eq!(error.expect_err("to series").kind, RuleKind::MonotonicFill);
     }
 
     #[test]
@@ -232,6 +287,15 @@ mod tests {
         assert!(json.contains("\"group\":\"daq\""), "{json}");
         let back: SeriesConfig = serde_json::from_str(&json).expect("parse");
         assert_eq!(back, item);
+        assert_eq!(serde_json::to_string(&back).expect("serialize"), json);
+        // A fill to a baseline (#532) round-trips in the line's own form.
+        let filled = series()
+            .fill_to(-0.5)
+            .fill_color(Color::new(0.2, 0.4, 0.6, 0.3));
+        let json = serde_json::to_string(&filled).expect("serialize");
+        assert!(json.contains("\"ToBaseline\":-0.5"), "{json}");
+        let back: SeriesConfig = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back, filled);
         assert_eq!(serde_json::to_string(&back).expect("serialize"), json);
     }
 }

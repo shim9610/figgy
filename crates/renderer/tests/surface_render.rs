@@ -15,8 +15,8 @@ mod harness;
 mod test_gpu;
 use harness::{col, pixel_at_polar as pixel, renderer_bgra as renderer, save};
 use renderer::data_config::{
-    DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, GridLayout,
-    LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape, Shading,
+    DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FillMode, LineInterpolation,
+    MatrixOrientation, MatrixRef, ScatterShape, Shading,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
@@ -50,32 +50,28 @@ fn upload_grid(r: &mut Renderer, nx: usize, ny: usize, f: impl Fn(f64, f64) -> f
 }
 
 fn matrix(nx: usize) -> MatrixRef {
-    MatrixRef {
-        columns: (0..nx).map(|i| format!("z{i}")).collect(),
-        orientation: MatrixOrientation::ColumnsAreX,
-        grid_layout: GridLayout::Centers,
-    }
+    MatrixRef::new(
+        (0..nx).map(|i| format!("z{i}")).collect(),
+        MatrixOrientation::ColumnsAreX,
+    )
 }
 
 fn surface_series(nx: usize, shading: Shading, surface: Option<SurfaceStyle>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "ridge".into(),
-        source_id: None,
-        label: None,
-        x_column: "gx".into(),
-        y_column: "gy".into(),
-        z_column: None,
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(nx),
-            fill: Some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading,
-                opacity: 1.0,
-            }),
-            contour: None,
-            surface,
-        }),
-    }
+    SeriesConfig::new(
+        "ridge",
+        "gx",
+        "gy",
+        DataRenderType::Field(
+            renderer::data_config::FieldSeries::new(matrix(nx))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(shading)
+                        .with_opacity(1.0),
+                ))
+                .with_surface(surface),
+        ),
+    )
 }
 
 /// A 3D chart over the unit box with z in `0..1` and a Viridis colourbar
@@ -125,13 +121,11 @@ fn a_heatmap_on_a_3d_chart_draws_as_a_surface() {
     let mut r = renderer();
     upload_grid(&mut r, 40, 32, ridge);
     let config = chart_3d();
-    let style = SurfaceStyle {
-        wireframe: Some(SurfaceWireframe {
-            color: Color::new(0.1, 0.1, 0.1, 0.6),
-            width: 1.0,
-        }),
-        ..SurfaceStyle::default()
-    };
+    let style = SurfaceStyle::new().with_wireframe(Some(
+        SurfaceWireframe::new()
+            .with_color(Color::new(0.1, 0.1, 0.1, 0.6))
+            .with_width(1.0),
+    ));
     let series = [surface_series(40, Shading::Interpolated, Some(style))];
     let img = export(&mut r, &config, &series, 1.0);
     save("surface-ridge", &img);
@@ -233,16 +227,16 @@ fn the_picked_sample_patch_is_highlighted() {
     let mut r = renderer();
     upload_grid(&mut r, 21, 17, ridge);
     let mut config = chart_3d();
-    config.picked_data = Some(renderer::DataSelectionsConfig {
-        refs: vec![renderer::PickedDataRef::MatrixCell {
-            source_id: None,
-            series_id: "ridge".into(),
-            x_index: 10,
-            y_index: 3,
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        ..renderer::DataSelectionsConfig::default()
-    });
+    config.picked_data = Some(
+        renderer::DataSelectionsConfig::new()
+            .with_refs(vec![renderer::PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id: "ridge".into(),
+                x_index: 10,
+                y_index: 3,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0)),
+    );
     let series = [surface_series(21, Shading::Interpolated, None)];
     let (x, y) = (0.5, 3.0 / 16.0);
     for scale in [1.0f32, 2.0] {
@@ -270,18 +264,16 @@ fn the_picked_sample_patch_is_highlighted() {
 }
 
 fn contour_config(levels: Vec<f64>) -> renderer::data_config::ContourConfig {
-    renderer::data_config::ContourConfig {
+    renderer::data_config::ContourConfig::new(
         levels,
-        line: renderer::DataLineStyleConfig::new()
+        renderer::DataLineStyleConfig::new()
             .with_line_style(renderer::line::LineStylePreset::Solid)
             .with_line_color(Color::new(1.0, 0.0, 0.0, 1.0))
             .with_line_width(2.5)
             .with_fill(None)
             .with_fill_color(None)
             .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-        per_level_color: None,
-        labels: None,
-    }
+    )
 }
 
 /// A contour on a 3D chart draws its isolines on the box floor, where its
@@ -291,16 +283,14 @@ fn contours_draw_and_pick_on_the_floor() {
     let mut r = renderer();
     upload_grid(&mut r, 21, 17, ridge);
     let config = chart_3d();
-    let series = vec![SeriesConfig {
-        series_id: "floor".into(),
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(21),
-            fill: None,
-            contour: Some(contour_config(vec![0.5])),
-            surface: None,
-        }),
-        ..surface_series(21, Shading::Interpolated, None)
-    }];
+    let series = vec![
+        surface_series(21, Shading::Interpolated, None)
+            .with_series_id("floor".into())
+            .with_render_type(DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(matrix(21))
+                    .with_contour(Some(contour_config(vec![0.5]))),
+            )),
+    ];
     let img = export(&mut r, &config, &series, 1.0);
     save("surface-floor-contour", &img);
     // The 0.5 isoline of the ridge is the circle of radius sqrt(0.05 ln 2)
@@ -375,16 +365,13 @@ fn floor_contours_keep_their_screen_width_in_every_direction() {
     let config = chart_3d();
     let mut contour = contour_config(vec![0.5]);
     contour.line.line_width = 2.0;
-    let series = vec![SeriesConfig {
-        series_id: "floor".into(),
-        render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-            matrix: matrix(41),
-            fill: None,
-            contour: Some(contour),
-            surface: None,
-        }),
-        ..surface_series(41, Shading::Interpolated, None)
-    }];
+    let series = vec![
+        surface_series(41, Shading::Interpolated, None)
+            .with_series_id("floor".into())
+            .with_render_type(DataRenderType::Field(
+                renderer::data_config::FieldSeries::new(matrix(41)).with_contour(Some(contour)),
+            )),
+    ];
     let img = export(&mut r, &config, &series, 1.0);
     save("surface-floor-contour-width", &img);
     let radius = (0.05f64 * std::f64::consts::LN_2).sqrt();
@@ -444,20 +431,20 @@ fn a_translucent_surface_shows_its_floor_contours() {
     upload_grid(&mut r, 21, 17, ridge);
     let config = chart_3d();
     let series = |opacity: f32| {
-        vec![SeriesConfig {
-            series_id: "both".into(),
-            render_type: DataRenderType::Field(renderer::data_config::FieldSeries {
-                matrix: matrix(21),
-                fill: Some(FieldFillConfig {
-                    mode: FillMode::Continuous,
-                    shading: Shading::Interpolated,
-                    opacity,
-                }),
-                contour: Some(contour_config(vec![0.5])),
-                surface: None,
-            }),
-            ..surface_series(21, Shading::Interpolated, None)
-        }]
+        vec![
+            surface_series(21, Shading::Interpolated, None)
+                .with_series_id("both".into())
+                .with_render_type(DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(21))
+                        .with_fill(Some(
+                            FieldFillConfig::new()
+                                .with_mode(FillMode::Continuous)
+                                .with_shading(Shading::Interpolated)
+                                .with_opacity(opacity),
+                        ))
+                        .with_contour(Some(contour_config(vec![0.5]))),
+                )),
+        ]
     };
     let reds = |img: &RasterImage| {
         img.rgba
@@ -734,10 +721,7 @@ fn a_lit_material_shades_the_surface() {
         &[surface_series(21, Shading::Interpolated, None)],
         1.0,
     );
-    let lit_style = SurfaceStyle {
-        material: renderer::Material::Matte,
-        ..SurfaceStyle::default()
-    };
+    let lit_style = SurfaceStyle::new().with_material(renderer::Material::Matte);
     let lit = export(
         &mut r,
         &config,
@@ -900,15 +884,7 @@ fn red_line(width: f32, line_style: LineStylePreset) -> DataLineStyleConfig {
 }
 
 fn point_series(id: &str, x: &str, y: &str, z: &str, render_type: DataRenderType) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: Some(z.into()),
-        render_type,
-    }
+    SeriesConfig::new(id, x, y, render_type).with_z_column(Some(z.into()))
 }
 
 /// The markers and the stroke of a scatter-line series land where the
@@ -924,12 +900,10 @@ fn scatter_and_line_series_draw_on_a_3d_chart() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: Some(red_line(3.0, LineStylePreset::Solid)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(red_points(5.0)),
+            Some(red_line(3.0, LineStylePreset::Solid)),
+        )),
     )];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -993,12 +967,7 @@ fn markers_are_depth_tested_against_the_surface() {
             "px",
             "py",
             "pz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(red_points(6.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(6.0))),
         ),
     ];
     let img = export(&mut r, &config, &series, 1.0);
@@ -1037,24 +1006,17 @@ fn the_id_pick_answers_markers_and_segment_ends() {
             "tx",
             "ty",
             "tz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(red_line(3.0, LineStylePreset::Solid)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(red_line(
+                3.0,
+                LineStylePreset::Solid,
+            ))),
         ),
         point_series(
             "dots",
             "tx",
             "ty",
             "tz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(red_points(5.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
         ),
     ];
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
@@ -1133,14 +1095,13 @@ fn the_id_pick_answers_markers_and_segment_ends() {
     }
     // `step_selection` walks the picked series' samples.
     let mut stepped = config.clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    stepped.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "dots".into(),
             point_index: 25,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let len = |id: &str| (id == "tx" || id == "ty" || id == "tz").then_some(n);
     assert_eq!(stepped.step_selection(&series, 1, 0, len), Ok(true));
     assert!(matches!(
@@ -1164,22 +1125,16 @@ fn the_picked_ring_surrounds_the_3d_marker() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     )];
     let plain = export(&mut r, &config, &series, 1.0);
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "dots".into(),
             point_index: 12,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let selection = config.picked_data.clone().unwrap();
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -1226,12 +1181,7 @@ fn a_dashed_3d_line_dashes_along_the_projected_chord() {
             "lx",
             "ly",
             "lz",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(red_line(3.0, style)),
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(red_line(3.0, style))),
         )];
         let img = export(r, &config, &series, scale);
         let displayed = config.scaled(scale);
@@ -1277,12 +1227,10 @@ fn the_screen_draws_the_marks() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: Some(red_line(3.0, LineStylePreset::Solid)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(red_points(5.0)),
+            Some(red_line(3.0, LineStylePreset::Solid)),
+        )),
     )];
     let img = paint_screen(&mut r, &config, &series);
     let p = config.project_3d(helix_point(n, 10)).unwrap();
@@ -1308,12 +1256,10 @@ fn a_million_row_trajectory_draws_and_picks() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(3.0)),
-            line: Some(red_line(2.0, LineStylePreset::Solid)),
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::new(
+            Some(red_points(3.0)),
+            Some(red_line(2.0, LineStylePreset::Solid)),
+        )),
     )];
     let img = export(&mut r, &config, &series, 1.0);
     save("million_rows", &img);
@@ -1377,12 +1323,7 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
             "tx",
             "ty",
             z,
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(red_points(5.0)),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
         )
     };
     let config = chart_3d();
@@ -1410,14 +1351,14 @@ fn a_3d_series_height_column_is_enumerated_with_its_columns() {
     };
     for (chart, last) in [(&config, 11), (&flat, 19)] {
         let mut stepped = chart.clone();
-        stepped.picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "dots".into(),
-                point_index: 5,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        stepped.picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "dots".into(),
+                    point_index: 5,
+                }]),
+            );
         assert_eq!(stepped.step_selection(&series, 100, 0, len), Ok(true));
         assert!(
             matches!(
@@ -1469,12 +1410,7 @@ fn a_3d_point_series_needs_its_height_and_fits_the_z_axis() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     );
     flat.z_column = None;
     let err = r
@@ -1489,12 +1425,7 @@ fn a_3d_point_series_needs_its_height_and_fits_the_z_axis() {
         "tx",
         "ty",
         "tz",
-        DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: Some(red_points(5.0)),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
     )];
     chart
         .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
@@ -1536,23 +1467,25 @@ fn arrows_3d(
         "vx",
         "vy",
         "vz",
-        DataRenderType::Vector(VectorSeries {
-            components: renderer::data_config::VectorComponents::Points {
+        DataRenderType::Vector(
+            VectorSeries::new(renderer::data_config::VectorComponents::Points {
                 u: "vu".into(),
                 v: "vv".into(),
                 w: Some("vw".into()),
-            },
-            style: renderer::data_config::VectorStyle::new()
-                .with_color(RED)
-                .with_width_px(2.0)
-                .with_scale(scale)
-                .with_pivot(pivot)
-                .with_head_length_px(10.0)
-                .with_head_width_px(8.0)
-                .with_min_length_px(0.0)
-                .with_color_map(None)
-                .with_auto_scale(false),
-        }),
+            })
+            .with_style(
+                renderer::data_config::VectorStyle::new()
+                    .with_color(RED)
+                    .with_width_px(2.0)
+                    .with_scale(scale)
+                    .with_pivot(pivot)
+                    .with_head_length_px(10.0)
+                    .with_head_width_px(8.0)
+                    .with_min_length_px(0.0)
+                    .with_color_map(None)
+                    .with_auto_scale(false),
+            ),
+        ),
     )
 }
 
@@ -1956,14 +1889,13 @@ fn the_picked_ring_surrounds_the_3d_arrow_anchor() {
         VectorPivot::Tail,
     )];
     let unpicked = config.clone();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "arrows".into(),
             point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let selection = config.picked_data.clone().unwrap();
     for scale in [1.0f32, 2.0] {
         let plain = export(&mut r, &unpicked, &series, scale);
@@ -2012,15 +1944,9 @@ fn a_3d_subplot_draws_arrows_beside_a_flat_panel() {
     let mut arrows_3d_sub = flat_arrows.clone();
     arrows_3d_sub.series_id = "arrows_3d".into();
     let mut parent = Chart::new(flat.clone());
-    parent.config_mut().subplots.push(renderer::Subplot {
-        config: subplot.clone(),
-        series: vec!["arrows_3d".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent.config_mut().subplots.push(
+        renderer::Subplot::new(subplot.clone(), &["arrows_3d"]).with_text_scale(Default::default()),
+    );
     let series = [flat_arrows, arrows_3d_sub];
     for scale in [1.0f32, 2.0] {
         let document = r
@@ -2132,14 +2058,13 @@ fn a_million_arrows_draw_pick_and_step() {
         other => panic!("{other:?}"),
     }
     let mut stepped = config.clone();
-    stepped.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    stepped.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "arrows".into(),
             point_index: n - 2,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let len = |_: &str| Some(n);
     assert_eq!(stepped.step_selection(&series, 5, 0, len), Ok(true));
     assert!(matches!(
@@ -2200,14 +2125,14 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
     };
     for (chart, last) in [(&config, 11), (&flat, 19)] {
         let mut stepped = chart.clone();
-        stepped.picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "arrows".into(),
-                point_index: 5,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        stepped.picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "arrows".into(),
+                    point_index: 5,
+                }]),
+            );
         assert_eq!(stepped.step_selection(&series, 100, 0, len), Ok(true));
         assert!(
             matches!(
@@ -2357,28 +2282,25 @@ fn mesh_surface_series(
     fill: bool,
     contour: Option<renderer::data_config::ContourConfig>,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "mesh".into(),
-        source_id: None,
-        label: None,
-        x_column: "mx".into(),
-        y_column: "my".into(),
-        z_column: Some("mz".into()),
-        render_type: DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "mtri".into(),
-            values: MeshValues {
-                column: "mz".into(),
-                at: MeshValueLocation::Vertices,
-            },
-            fill: fill.then_some(FieldFillConfig {
-                mode: FillMode::Continuous,
-                shading: Shading::Interpolated,
-                opacity: 1.0,
-            }),
-            contour,
-            surface,
-        }),
-    }
+    SeriesConfig::new(
+        "mesh",
+        "mx",
+        "my",
+        DataRenderType::TriMesh(
+            TriMeshSeries::new("mtri", MeshValues::new("mz", MeshValueLocation::Vertices))
+                .with_fill(
+                    fill.then_some(
+                        FieldFillConfig::new()
+                            .with_mode(FillMode::Continuous)
+                            .with_shading(Shading::Interpolated)
+                            .with_opacity(1.0),
+                    ),
+                )
+                .with_contour(contour)
+                .with_surface(surface),
+        ),
+    )
+    .with_z_column(Some("mz".into()))
 }
 
 fn pick_request(p: [f64; 2], scale: f32) -> renderer::GpuPickRequest {
@@ -2513,15 +2435,15 @@ fn the_picked_triangle_is_highlighted() {
     let mut r = renderer();
     upload_mesh(&mut r, N, ridge);
     let mut config = chart_3d();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::MeshTriangle {
-            source_id: None,
-            series_id: "mesh".into(),
-            triangle_index: lower_triangle(5, 1, N),
-        }],
-        highlight_color: Color::new(1.0, 0.0, 1.0, 1.0),
-        ..DataSelectionsConfig::default()
-    });
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::MeshTriangle {
+                source_id: None,
+                series_id: "mesh".into(),
+                triangle_index: lower_triangle(5, 1, N),
+            }])
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0)),
+    );
     let series = [mesh_surface_series(None, true, None)];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut r, &config, &series, scale);
@@ -2669,10 +2591,7 @@ fn a_lit_wireframed_mesh_surface_shades_and_outlines_its_triangles() {
         &mut r,
         &config,
         &[mesh_surface_series(
-            Some(SurfaceStyle {
-                material: renderer::Material::Matte,
-                ..SurfaceStyle::default()
-            }),
+            Some(SurfaceStyle::new().with_material(renderer::Material::Matte)),
             true,
             None,
         )],
@@ -2690,13 +2609,13 @@ fn a_lit_wireframed_mesh_surface_shades_and_outlines_its_triangles() {
         &mut r,
         &config,
         &[mesh_surface_series(
-            Some(SurfaceStyle {
-                wireframe: Some(SurfaceWireframe {
-                    color: Color::new(0.0, 0.0, 0.0, 1.0),
-                    width: 1.0,
-                }),
-                ..SurfaceStyle::default()
-            }),
+            Some(
+                SurfaceStyle::new().with_wireframe(Some(
+                    SurfaceWireframe::new()
+                        .with_color(Color::new(0.0, 0.0, 0.0, 1.0))
+                        .with_width(1.0),
+                )),
+            ),
             true,
             None,
         )],
@@ -2793,15 +2712,9 @@ fn a_3d_subplot_draws_a_mesh_surface_beside_a_flat_panel() {
     let mut mesh_3d = flat_mesh.clone();
     mesh_3d.series_id = "mesh_3d".into();
     let mut parent = Chart::new(flat.clone());
-    parent.config_mut().subplots.push(renderer::Subplot {
-        config: subplot.clone(),
-        series: vec!["mesh_3d".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent.config_mut().subplots.push(
+        renderer::Subplot::new(subplot.clone(), &["mesh_3d"]).with_text_scale(Default::default()),
+    );
     let series = [flat_mesh, mesh_3d];
     for scale in [1.0f32, 2.0] {
         let document = r
@@ -2926,17 +2839,17 @@ fn temperature_chart(az: f64, el: f64, distance: f64, perspective: bool) -> Conf
     bar.axis.out_margin = 72.0;
     bar.axis.line_visible = false;
     config.colorbar = Some(bar);
-    config.set_view_3d(Some(View3d {
-        azimuth_degrees: az,
-        elevation_degrees: el,
-        distance,
-        projection: if perspective {
-            renderer::view3d::Projection3d::Perspective
-        } else {
-            renderer::view3d::Projection3d::Orthographic
-        },
-        ..View3d::default()
-    }));
+    config.set_view_3d(Some(
+        View3d::new()
+            .with_azimuth_degrees(az)
+            .with_elevation_degrees(el)
+            .with_distance(distance)
+            .with_projection(if perspective {
+                renderer::view3d::Projection3d::Perspective
+            } else {
+                renderer::view3d::Projection3d::Orthographic
+            }),
+    ));
     config
 }
 

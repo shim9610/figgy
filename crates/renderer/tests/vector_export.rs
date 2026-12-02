@@ -312,11 +312,12 @@ fn the_sketch_and_milkyway_styles_read_back() {
     let mut r = renderer(&gpu);
     let scene = scenes::build(&mut r, SceneKind::Lines, BIG_DATA_POINTS).unwrap();
     let mut sketch = scene.config.clone();
-    sketch.draw_style = DrawStyle::Sketch(SketchOptions {
-        amplitude_px: 1.5,
-        wavelength_px: 60.0,
-        seed: 7,
-    });
+    sketch.draw_style = DrawStyle::Sketch(
+        SketchOptions::new()
+            .with_amplitude_px(1.5)
+            .with_wavelength_px(60.0)
+            .with_seed(7),
+    );
     for scale in SCALES {
         let chart = Chart::new(sketch.clone());
         check_document(
@@ -515,36 +516,17 @@ fn reach(scale: f32) -> u32 {
 /// 7 px wide: the only stroke of that width in its file.
 fn mid_level() -> SeriesConfig {
     use renderer::{EnergyLevel, EnergyLevelSeries, LevelRole};
-    let mut levels = EnergyLevelSeries {
-        levels: vec![EnergyLevel {
-            id: "mid".into(),
-            column: "Mid".into(),
-            configuration: String::new(),
-            term: String::new(),
-            j: String::new(),
-            g: None,
-            prefix: String::new(),
-            energy: 40.0,
-            suffix: String::new(),
-            uncertainty: None,
-            reference: String::new(),
-            role: LevelRole::Level,
-            label: None,
-            label_offset: [0.0; 2],
-        }],
-        ..EnergyLevelSeries::default()
-    };
+    let mut levels = EnergyLevelSeries::new().with_levels(vec![
+        EnergyLevel::new("mid", "Mid", 40.0).with_role(LevelRole::Level),
+    ]);
     levels.style.level.color = Color::from_rgb8(255, 0, 255);
     levels.style.level.width = LEVEL_WIDTH;
-    SeriesConfig {
-        series_id: "levels".into(),
-        source_id: None,
-        label: None,
-        x_column: String::new(),
-        y_column: String::new(),
-        z_column: None,
-        render_type: renderer::DataRenderType::EnergyLevels(levels),
-    }
+    SeriesConfig::new(
+        "levels",
+        String::new(),
+        String::new(),
+        renderer::DataRenderType::EnergyLevels(levels),
+    )
 }
 
 const LEVEL_WIDTH: f32 = 7.0;
@@ -960,12 +942,9 @@ fn a_streamed_source_is_rejected() {
         "streamed",
         "st_x",
         "st_y",
-        renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries {
-            scatter: None,
-            line: Some(scenes::line_style(Color::BLACK, 1.0)),
-            errors: None,
-            stem: None,
-        }),
+        renderer::data_config::DataRenderType::Xy(renderer::data_config::XySeries::line(
+            scenes::line_style(Color::BLACK, 1.0),
+        )),
     ));
     let chart = Chart::new(scene.config.clone());
     let rejected = |result: Result<(), FiggyError>| {
@@ -1004,14 +983,14 @@ fn a_streamed_source_is_rejected() {
 fn radial_cases() -> Vec<(&'static str, RadialChart)> {
     let plain = scenes::radial::radial_chart();
     let mut split = scenes::radial::radial_chart();
-    split.split = Some(RadialSplit {
-        slice_index: 1,
-        children: vec![
+    split.split = Some(RadialSplit::new(
+        1,
+        vec![
             RadialSlice::new("A", 15.0, Color::from_rgb8(200, 40, 40)),
             RadialSlice::new("B", 10.0, Color::from_rgb8(40, 200, 40)),
         ],
-        kind: RadialKind::Pie,
-    });
+        RadialKind::Pie,
+    ));
     split.format_labels();
     let mut annotated = scenes::radial::radial_chart();
     annotated
@@ -1090,7 +1069,7 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
             );
             // Retire this case's frame and export buffers before the next:
             // four documents at two scales would otherwise outgrow the
-            // radial renderer's default budget.
+            // radial test renderer's default budget.
             rr.end_gpu_frame();
             gpu.device()
                 .poll(wgpu::PollType::Wait {
@@ -1117,11 +1096,11 @@ fn the_radial_chart_reads_back_as_its_emitted_parts() {
 fn the_radial_vector_parts_refuse_a_chart_that_does_not_validate() {
     for slice_index in [scenes::radial::radial_chart().slices.len(), usize::MAX] {
         let mut chart = scenes::radial::radial_chart();
-        chart.split = Some(RadialSplit {
+        chart.split = Some(RadialSplit::new(
             slice_index,
-            children: vec![RadialSlice::new("A", 1.0, Color::BLACK)],
-            kind: RadialKind::Pie,
-        });
+            vec![RadialSlice::new("A", 1.0, Color::BLACK)],
+            RadialKind::Pie,
+        ));
         let mut written = 0usize;
         let result = written_vector_parts(&chart, (800, 520), 1.0, &mut |_| written += 1);
         assert!(

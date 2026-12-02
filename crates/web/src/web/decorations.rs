@@ -398,9 +398,9 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// Fit a candidate config without installing it (#312): `config_json`
+    /// Fit a candidate config without installing it (#312): `config`
     /// is a whole `Config` (what `getConfig` returns, edited); the result
-    /// is that config as JSON with the ranges of every layer, link and
+    /// is that config object with the ranges of every layer, link and
     /// subplot fitted from the resident columns' statistics by the same
     /// code as `fitRanges` (`Renderer::fit_config`), with `padding` (the
     /// fraction of the data span left on each side, finite and at least 0)
@@ -408,14 +408,14 @@ impl FiggyChart {
     /// series. The installed chart, its view and its columns are
     /// untouched; install the result with `setConfig`.
     ///
-    /// Refused (an exception, nothing changes): JSON that is not a
+    /// Refused (an exception, nothing changes): a value that is not a
     /// `Config`, a negative or non-finite padding, a candidate whose
     /// overlays, subplots or line offsets name a series this chart has not
     /// registered (`LayerSeriesUnknown`) or break their rules, a series
     /// whose column is not registered or is streamed (rule 8), and a
     /// monotonic chart. The call is synchronous, so the columns and series
     /// it reads cannot change while it runs.
-    /// JS: `const fitted = JSON.parse(chart.fitConfig(JSON.stringify(cfg), 0.05));`
+    /// JS: `const fitted = chart.fitConfig(cfg, 0.05);`
     #[wasm_bindgen(js_name = fitConfig, unchecked_return_type = "FiggyConfig")]
     pub fn fit_config(
         &self,
@@ -439,7 +439,7 @@ impl FiggyChart {
     /// fit moves (categorical, ternary) keeps its range. The config has no
     /// "manual range" flag: a host that holds a Y range by hand restores it
     /// in the result. Same refusals as `fitConfig`.
-    /// JS: `chart.fitYAxesConfig(JSON.stringify(cfg), 0.05)`
+    /// JS: `chart.fitYAxesConfig(cfg, 0.05)`
     #[wasm_bindgen(js_name = fitYAxesConfig, unchecked_return_type = "FiggyConfig")]
     pub fn fit_y_axes_config(
         &self,
@@ -457,8 +457,8 @@ impl FiggyChart {
 
     /// `fitConfig` for one layer's chosen axes (#334,
     /// `Renderer::fit_config_scoped`): the candidate comes back with only
-    /// the axes `scope_json` selects fitted, every other axis exactly as
-    /// given. `scope_json` is `{ "layer": <layer>, "axes": ["x", "y",
+    /// the axes `scope` selects fitted, every other axis exactly as
+    /// given. `scope` is `{ "layer": <layer>, "axes": ["x", "y",
     /// "z"], "linked": "group" | "target", "keep": [{ "layer": <layer>,
     /// "axis": "x" | "y" | "z" }] }`, a layer written as for
     /// `setActiveLayer` (`"Base"`, `{"Overlay":0}`, `{"Subplot":1}`,
@@ -479,7 +479,7 @@ impl FiggyChart {
     /// name or `linked` value), and a `layer` or `keep` layer naming an
     /// overlay or subplot the candidate does not have (code
     /// `FitScopeLayer`).
-    /// JS: `chart.fitConfigScoped(JSON.stringify(cfg), JSON.stringify({ layer: "Base", axes: ["x"], linked: "target" }), 0.05)`
+    /// JS: `chart.fitConfigScoped(cfg, { layer: "Base", axes: ["x"], linked: "target" }, 0.05)`
     #[wasm_bindgen(js_name = fitConfigScoped, unchecked_return_type = "FiggyConfig")]
     pub fn fit_config_scoped(
         &self,
@@ -1115,7 +1115,7 @@ impl FiggyChart {
     pub fn add_corner_note(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "FiggyRichText")] text: JsValue,
-        corner: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyNoteAlign")] corner: &str,
     ) -> Result<String, JsValue> {
         let text: renderer::text::RichText = from_js(&text, "text")?;
         let corner: renderer::NoteAlign =
@@ -1349,8 +1349,10 @@ impl FiggyChart {
         self.replace_chart_config(config)
     }
 
-    /// Apply the theme family `name` (#291, #295: `gallery`, `cool-slate`,
-    /// `midnight` or `warm-paper`, as [`Self::theme_names`] lists them) to
+    /// Apply the theme family `name` (#291, #295, #527, #530: `gallery`,
+    /// `cool-slate`, `midnight`, `warm-paper`, `dashboard` or
+    /// `dashboard-dark`, as
+    /// [`Self::theme_names`] lists them) to
     /// the whole document: the chart, its overlays, every subplot and the
     /// series drawn there, then fit the layout to the theme's text sizes,
     /// as Rust's `Chart::apply_theme` does. The chart and every subplot
@@ -1521,8 +1523,9 @@ impl FiggyChart {
         self.replace_chart_state(config, series)
     }
 
-    /// The theme names (#291, #295), as an array of strings: the four
-    /// families, `gallery`, `cool-slate`, `midnight` and `warm-paper`.
+    /// The theme names (#291, #295, #527, #530), as an array of strings:
+    /// the six families, `gallery`, `cool-slate`, `midnight`, `warm-paper`,
+    /// `dashboard` and `dashboard-dark`.
     ///
     /// Returns an array of strings, not a JSON string.
     #[wasm_bindgen(js_name = themeNames, unchecked_return_type = "string[]")]
@@ -1593,6 +1596,14 @@ impl FiggyChart {
         Ok(match subplot.text_scale {
             renderer::SubplotTextScale::Auto => "Auto",
             renderer::SubplotTextScale::Fixed => "Fixed",
+            // #551: a variant this renderer does not know; covered by
+            // `SubplotTextScale::ALL`.
+            _ => {
+                return Err(web_error(
+                    "internal",
+                    "a subplot text scale this build does not know",
+                ));
+            }
         }
         .to_owned())
     }
@@ -1721,7 +1732,8 @@ impl FiggyChart {
     pub fn convert_annotation_anchor(
         &self,
         #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
-        #[wasm_bindgen(js_name = anchorKind)] anchor_kind: &str,
+        #[wasm_bindgen(js_name = anchorKind, unchecked_param_type = "\"Data\" | \"Ratio\"")]
+        anchor_kind: &str,
     ) -> Result<JsValue, JsValue> {
         let json = json_text(&item, "annotation")?;
         let kind = match anchor_kind {
@@ -1783,9 +1795,11 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = inspectDocumentLayout, unchecked_return_type = "FiggyDocumentLayout")]
     pub fn inspect_document_layout(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "FiggyConfig")] config: Option<JsValue>,
-        #[wasm_bindgen(js_name = surfaceWidth)] surface_width: Option<f64>,
-        #[wasm_bindgen(js_name = surfaceHeight)] surface_height: Option<f64>,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyConfig")] config: Option<JsValue>,
+        #[wasm_bindgen(js_name = surfaceWidth, unchecked_optional_param_type = "number")]
+        surface_width: Option<f64>,
+        #[wasm_bindgen(js_name = surfaceHeight, unchecked_optional_param_type = "number")]
+        surface_height: Option<f64>,
     ) -> Result<JsValue, JsValue> {
         let config_json = config
             .map(|config| json_text(&config, "config"))

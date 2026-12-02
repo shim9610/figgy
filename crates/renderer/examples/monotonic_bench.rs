@@ -365,7 +365,7 @@ fn slide<T: MonotonicElement>(data: &[T], o: &Options) {
                 chart.append_monotonic(
                     "g",
                     &MonotonicSlices::new(0.0, 1.0, &new),
-                    MonotonicAppend { sliding: true },
+                    MonotonicAppend::new(true),
                 )
             })
             .expect("append_monotonic");

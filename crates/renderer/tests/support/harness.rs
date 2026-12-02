@@ -313,11 +313,9 @@ impl RadialHost {
 
     /// The document a radial test's chart is registered with: one slice.
     pub fn placeholder() -> renderer::RadialChart {
-        renderer::RadialChart {
-            labels: renderer::RadialLabels::None,
-            slices: vec![renderer::RadialSlice::new("placeholder", 1.0, RED)],
-            ..Default::default()
-        }
+        renderer::RadialChart::new()
+            .with_labels(renderer::RadialLabels::None)
+            .with_slices(vec![renderer::RadialSlice::new("placeholder", 1.0, RED)])
     }
 
     /// The radial chart's calls.
@@ -387,41 +385,32 @@ pub fn flat_style() -> CategoryBarStyle {
 }
 
 pub fn markers(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: x.into(),
-        y_column: y.into(),
-        z_column: None,
-        render_type: DataRenderType::Xy(XySeries {
-            scatter: Some(
-                DataScatterStyleConfig::new()
-                    .with_point_color(color)
-                    .with_point_shape(ScatterShape::SquareFilled)
-                    .with_point_size(8.0)
-                    .with_point_style_table(None)
-                    .with_point_style_index_column(None)
-                    .with_point_style_overrides(None)
-                    .with_point_color_map(None)
-                    .with_point_size_map(None),
-            ),
-            line: None,
-            errors: None,
-            stem: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(color)
+                .with_point_shape(ScatterShape::SquareFilled)
+                .with_point_size(8.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )
 }
 
 pub fn picked(mut config: ::renderer::Config, series_id: &str, index: usize) -> ::renderer::Config {
-    config.picked_data = Some(::renderer::DataSelectionsConfig {
-        refs: vec![::renderer::PickedDataRef::Point {
+    config.picked_data = Some(::renderer::DataSelectionsConfig::new().with_refs(vec![
+        ::renderer::PickedDataRef::Point {
             source_id: None,
             series_id: series_id.into(),
             point_index: index,
-        }],
-        ..Default::default()
-    });
+        },
+    ]));
     config
 }
 
@@ -744,6 +733,7 @@ pub fn data_y_to_px(chart: &Chart, value: f64) -> f32 {
                 / (cfg.left_y.max.log10() - cfg.left_y.min.log10())
         }
         AxisScale::Probability(_) => unreachable!("these charts are linear or logarithmic"),
+        _ => unreachable!("a variant this test does not cover (#551)"),
     };
     (da.y + da.height) as f32 - t as f32 * da.height as f32
 }

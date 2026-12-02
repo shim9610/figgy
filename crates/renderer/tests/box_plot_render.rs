@@ -152,23 +152,17 @@ fn flat_style() -> BoxPlotStyle {
 }
 
 fn boxes(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: format!("{id}.record"),
-        z_column: None,
-        render_type: DataRenderType::BoxPlot(BoxSeries {
-            color,
-            style: flat_style(),
-            labels: BoxPlotSeriesLabels::default(),
-            outliers: (id == "one").then(|| "one.outliers".into()),
-            overrides: None,
-            violin: None,
-            points: None,
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        format!("{id}.record"),
+        DataRenderType::BoxPlot(
+            BoxSeries::new(color)
+                .with_style(flat_style())
+                .with_labels(BoxPlotSeriesLabels::default())
+                .with_outliers((id == "one").then(|| "one.outliers".into())),
+        ),
+    )
 }
 
 fn style(series: &mut SeriesConfig) -> &mut BoxPlotStyle {
@@ -221,12 +215,13 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -631,19 +626,20 @@ fn the_selection_outline_traces_an_overridden_box() {
                 .unwrap();
             let region = slot(&chart, direction, 1, scale);
             let body = bbox(&painted, region, is_green).expect("the overridden box paints");
-            chart.config_mut().picked_data = Some(DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "two".into(),
-                    bin_index: 1,
-                    half: None,
-                }],
-                highlight_color: MAGENTA,
-                outline_width_px: 3.0,
-                point_radius_extra_px: 0.0,
-                contour_width_extra_px: 0.0,
-            });
+            chart.config_mut().picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "two".into(),
+                        bin_index: 1,
+                        half: None,
+                    }])
+                    .with_highlight_color(MAGENTA)
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(0.0)
+                    .with_contour_width_extra_px(0.0),
+            );
             let outlined = r
                 .export_rgba(
                     renderer::ExportSource::chart(&chart, &series),
@@ -808,10 +804,7 @@ fn a_replaced_record_redraws_and_mismatched_sources_are_errors() {
     );
     upload_outliers(&mut r, "one.outliers", &ONE_OUTLIERS);
     // A record that is not uploaded.
-    let missing = SeriesConfig {
-        y_column: "nowhere".into(),
-        ..boxes("two", BLUE)
-    };
+    let missing = boxes("two", BLUE).with_y_column("nowhere".into());
     let error = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &[missing]),
@@ -847,15 +840,9 @@ fn overlays_and_subplots_draw_their_own_box_groups() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     let mut below = boxes("below", GREEN);
     below.y_column = "one.record".into();
     style(&mut below).median_color = MAGENTA;
@@ -1067,11 +1054,9 @@ fn the_annotation_layer_maps_categories_and_values() {
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: value_axis,
                 value: 90.0,
-                style: AnnotationLineStyle {
-                    color: Color::from_rgb8(0, 0, 0),
-                    width: 2.0,
-                    ..AnnotationLineStyle::default()
-                },
+                style: AnnotationLineStyle::new()
+                    .with_color(Color::from_rgb8(0, 0, 0))
+                    .with_width(2.0),
                 label: None,
             }),
         ];
@@ -1245,19 +1230,20 @@ fn six_hundred_boxes_draw_pick_and_highlight() {
         }
     }
     // The picked highlight outlines the last box and no other.
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: format!("s{}", M - 1),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: format!("s{}", M - 1),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),
@@ -1339,10 +1325,10 @@ fn overrides_on_a_hundred_boxes_all_apply() {
     style(&mut series).show_mean = false;
     let restyled = flat_style().with_median_color(YELLOW).with_show_mean(false);
     *overrides(&mut series) = (0..N)
-        .map(|k| BoxPlotOverride {
-            color: Some(BLUE),
-            style: Some(restyled.clone()),
-            ..BoxPlotOverride::new(BoxPlotTarget::new(format!("c{k}"), "s"))
+        .map(|k| {
+            BoxPlotOverride::new(BoxPlotTarget::new(format!("c{k}"), "s"))
+                .with_color(Some(BLUE))
+                .with_style(Some(restyled.clone()))
         })
         .collect();
     let mut chart = chart(CategoryBarDirection::Vertical);
@@ -1485,19 +1471,20 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
             assert!(across_span(blue, direction).1 < across_span(red, direction).0);
         }
     }
-    chart.config_mut().picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
-            source_id: None,
-            series_id: format!("s{}", M - 1),
-            bin_index: N - 1,
-            half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 1.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: format!("s{}", M - 1),
+                bin_index: N - 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(1.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let outlined = r
         .export_rgba(
             renderer::ExportSource::chart(&chart, &series),

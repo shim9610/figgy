@@ -4,7 +4,7 @@
 # `figgy_bg.wasm`, `figgy.d.ts`.
 [package]
 name = "figgy"
-version = "0.16.0-beta.4"
+version = "0.16.0"
 edition = "2024"
 description = "figgy for the browser: the wasm-bindgen wrapper and <figgy-chart> element for the figgy Rust renderer."
 license = "MIT OR Apache-2.0"
@@ -22,6 +22,10 @@ default = []
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.
 debug-api = []
+# Bundle Figgy Dashboard Sans (#527), the face of the `dashboard` theme
+# family: off by default, as in the renderer. Without it the family's texts
+# draw in the default face unless the page registers the font files.
+font-dashboard = ["renderer/font-dashboard"]
 
 # wasm-pack's bundled wasm-opt crashes on wasm features emitted by current
 # rustc (binaryen Precompute UNREACHABLE). Rust's own release optimization
@@ -30,7 +34,7 @@ debug-api = []
 wasm-opt = false
 
 [dependencies]
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.0-beta.4", features = ["serde"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.0", features = ["serde"] }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 wgpu = "30"
@@ -53,7 +57,7 @@ console_error_panic_hook = "0.1"
 [dev-dependencies]
 # The wrapper's unit tests build a standalone column pool and ledger, which
 # the renderer exposes only to tests (`test-internals`, #497).
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.0-beta.4", features = ["serde", "test-internals"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.0", features = ["serde", "test-internals"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

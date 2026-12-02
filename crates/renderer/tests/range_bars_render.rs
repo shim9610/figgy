@@ -67,25 +67,17 @@ fn renderer() -> Renderer {
 }
 
 fn ranges(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        label: None,
-        x_column: "pos".into(),
-        y_column: "end".into(),
-        z_column: None,
-        render_type: DataRenderType::RangeBars(RangeBarSeries {
-            color,
-            style: flat_style(),
-            start: "start".into(),
-            whiskers: None,
-            color_by: RangeColor::Single,
-            progress: None,
-            connector: None,
-            slot_width: None,
-            labels: CategoryBarSeriesLabels::default(),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        "pos",
+        "end",
+        DataRenderType::RangeBars(
+            RangeBarSeries::new(color, "start")
+                .with_style(flat_style())
+                .with_color_by(RangeColor::Single)
+                .with_labels(CategoryBarSeriesLabels::default()),
+        ),
+    )
 }
 
 /// The range bar fields of `series`.
@@ -149,12 +141,13 @@ fn chart(direction: CategoryBarDirection) -> Chart {
         CategoryBarDirection::Vertical => config.bottom_x.categories = categories,
         CategoryBarDirection::Horizontal => config.left_y.categories = categories,
     }
-    config.set_bar_groups(Some(BarGroups {
-        mode: CategoryBarMode::Grouped,
-        direction,
-        group_width: 0.8,
-        bar_gap: 4.0,
-    }));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(direction)
+            .with_group_width(0.8)
+            .with_bar_gap(4.0),
+    ));
     let mut chart = Chart::new(config);
     match direction {
         CategoryBarDirection::Vertical => chart.set_y_range(0.0, 100.0),
@@ -173,19 +166,18 @@ fn value_span(b: Region, direction: CategoryBarDirection) -> (f32, f32) {
 }
 
 fn selection(series_id: &str, row: usize) -> DataSelectionsConfig {
-    DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::HistogramBin {
+    DataSelectionsConfig::new()
+        .with_visible(true)
+        .with_refs(vec![PickedDataRef::HistogramBin {
             source_id: None,
             series_id: series_id.into(),
             bin_index: row,
             half: None,
-        }],
-        highlight_color: MAGENTA,
-        outline_width_px: 3.0,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    }
+        }])
+        .with_highlight_color(MAGENTA)
+        .with_outline_width_px(3.0)
+        .with_point_radius_extra_px(0.0)
+        .with_contour_width_extra_px(0.0)
 }
 
 /// Every bar floats from its start to its end value, whichever is larger,
@@ -239,24 +231,13 @@ fn bars_float_from_start_to_end_in_both_directions_and_scales() {
 /// direction colours with a flagged total, a connector and progress.
 fn decorated(mut series: SeriesConfig) -> SeriesConfig {
     let (whiskers, color_by, progress, connector, _) = fields(&mut series);
-    *whiskers = Some(RangeWhiskers {
-        low: "low".into(),
-        high: "high".into(),
-        width: 2.0,
-        color: Some(YELLOW),
-    });
+    *whiskers = Some(RangeWhiskers::new("low", "high", 2.0).with_color(Some(YELLOW)));
     *color_by = RangeColor::Direction {
         up: GREEN,
         down: BLUE,
-        total: Some(RangeTotal {
-            column: "total".into(),
-            color: CYAN,
-        }),
+        total: Some(RangeTotal::new("total", CYAN)),
     };
-    *connector = Some(RangeConnector {
-        color: ORANGE,
-        width: 2.0,
-    });
+    *connector = Some(RangeConnector::new().with_color(ORANGE).with_width(2.0));
     *progress = None;
     series
 }
@@ -330,10 +311,7 @@ fn direction_total_and_state_colour_each_bar() {
     let mut states = ranges("one", RED);
     *fields(&mut states).1 = RangeColor::State {
         column: "state".into(),
-        styles: vec![
-            RangeStateStyle { color: GREEN },
-            RangeStateStyle { color: BLUE },
-        ],
+        styles: vec![RangeStateStyle::new(GREEN), RangeStateStyle::new(BLUE)],
     };
     let img = r
         .export_rgba(
@@ -564,10 +542,7 @@ fn progress_fades_the_unfinished_part() {
     let direction = CategoryBarDirection::Horizontal;
     let chart = chart(direction);
     let mut series = ranges("one", RED);
-    *fields(&mut series).2 = Some(RangeProgress {
-        column: "progress".into(),
-        remaining_opacity: 0.3,
-    });
+    *fields(&mut series).2 = Some(RangeProgress::new("progress", 0.3));
     for scale in [1.0f32, 2.0] {
         let img = r
             .export_rgba(
@@ -1007,15 +982,9 @@ fn overlays_and_subplots_draw_their_own_range_groups() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     // The overlay and the subplot colour their bars by row (#357), each
     // over a series colour of its own that must not show.
     let by_row = |id: &str, color: Color| {
@@ -1429,15 +1398,15 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
         r.chart_mut(id).unwrap().remove().unwrap();
 
         // The selected label is outlined around where it is drawn.
-        chart.config_mut().picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::ValueLabel {
-                source_id: None,
-                series_id: "one".into(),
-                category_index: 1,
-                part: None,
-            }],
-            ..DataSelectionsConfig::default()
-        });
+        chart.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                    source_id: None,
+                    series_id: "one".into(),
+                    category_index: 1,
+                    part: None,
+                }]),
+            );
         let selected = r
             .export_rgba(
                 renderer::ExportSource::chart(&mut chart, &series),
@@ -1499,10 +1468,7 @@ fn inside_or_beside_labels_take_contrast_ink_and_keep_every_interaction() {
     // Across a progress split: white over the finished navy part, dark over
     // its light unfinished part.
     let mut split = series.clone();
-    *fields(&mut split[0]).2 = Some(RangeProgress {
-        column: "progress".into(),
-        remaining_opacity: 0.2,
-    });
+    *fields(&mut split[0]).2 = Some(RangeProgress::new("progress", 0.2));
     fields(&mut split[0]).4.text[0] = "Alpha beta gamma".into();
     let img = r
         .export_rgba(
@@ -1691,15 +1657,10 @@ fn the_timeline_look_bands_every_other_row_under_the_bars() {
     // A subplot of the same look draws its own bands.
     let mut parent = timeline(0);
     let sub = timeline(HEIGHT).config().clone();
-    parent.config_mut().subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    parent
+        .config_mut()
+        .subplots
+        .push(renderer::Subplot::new(sub, &["below"]).with_text_scale(Default::default()));
     let both = [
         SeriesConfig::timeline_bars("one", "pos", "start", "end"),
         SeriesConfig::timeline_bars("below", "pos", "start", "end"),
@@ -1951,15 +1912,9 @@ fn range_links_draw_on_overlays_and_subplots() {
     });
     let config = parent.config_mut();
     config.overlays.push(overlay);
-    config.subplots.push(renderer::Subplot {
-        config: sub,
-        series: vec!["below".into(), "below-links".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    config.subplots.push(
+        renderer::Subplot::new(sub, &["below", "below-links"]).with_text_scale(Default::default()),
+    );
     let links = links_series();
     let named = |id: &str, bars: &str| {
         let mut l = links.clone();

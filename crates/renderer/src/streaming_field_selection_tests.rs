@@ -81,21 +81,23 @@ fn heatmap_selection_matches_resident_with_bounded_axis_neighbours() {
         // Completed data remains unchanged while a new selected-cell suffix is supplied.
         let original_job = f.renderer.active_stream_job(f.id);
         let mut config = f.chart.config().clone();
-        config.picked_data = Some(crate::config::DataSelectionsConfig {
-            visible: true,
-            refs: [0, 1, if interpolated { 1 } else { 2 }]
-                .into_iter()
-                .map(|index| PickedDataRef::MatrixCell {
-                    source_id: Some("matrix".into()),
-                    series_id: "heat".into(),
-                    x_index: index,
-                    y_index: 0,
-                })
-                .collect(),
-            highlight_color: Color::new(0.9, 0.1, 0.6, 0.65),
-            outline_width_px: 3.0,
-            ..Default::default()
-        });
+        config.picked_data = Some(
+            crate::config::DataSelectionsConfig::new()
+                .with_visible(true)
+                .with_refs(
+                    [0, 1, if interpolated { 1 } else { 2 }]
+                        .into_iter()
+                        .map(|index| PickedDataRef::MatrixCell {
+                            source_id: Some("matrix".into()),
+                            series_id: "heat".into(),
+                            x_index: index,
+                            y_index: 0,
+                        })
+                        .collect(),
+                )
+                .with_highlight_color(Color::new(0.9, 0.1, 0.6, 0.65))
+                .with_outline_width_px(3.0),
+        );
         // Selection uses two axis ranges, independently of the draw's one-column tickets.
         f.renderer.set_chart_config(f.id, config.clone()).unwrap();
         f.chart = Chart::new(config);

@@ -1,9 +1,12 @@
 //! Pure text rendering onto the CPU raster `Canvas`.
 //!
 //! No window or event-loop dependency — the caller passes in a canvas and we
-//! draw into it. Liberation Sans (SIL OFL 1.1) is bundled in four styles, so
-//! rendering always succeeds even on systems without the requested font: if
-//! `RichText.font` is empty or unresolvable, the bundled font is used. A
+//! draw into it. With the default `font-sans` feature, Liberation Sans (SIL
+//! OFL 1.1) is bundled in four styles, so text draws even on systems without
+//! the requested font: if `RichText.font` is empty or unresolvable, the
+//! bundled font is used. Without it, the first registered family, then a
+//! system face on native, takes its place, and text no face can draw fails
+//! with [`FiggyError::NoFont`](crate::FiggyError::NoFont) (#525). A
 //! character the resolved face cannot draw falls back per character to a face
 //! that can (registered faces, the bundled face, then system faces on native),
 //! so it does not render as a `.notdef` box.
@@ -45,8 +48,9 @@ type FaceBacking = FontRef<'static>;
 
 struct ResolvedFontCache {
     generation: u64,
-    /// Resolved face per family name, one slot per (bold, italic) style.
-    fonts: HashMap<String, [Option<FontRef<'static>>; 4]>,
+    /// Resolved face per family name, one slot per (bold, italic) style;
+    /// the inner `None` records that no face resolves.
+    fonts: HashMap<String, [Option<Option<FontRef<'static>>>; 4]>,
     /// Face drawing each character its primary face cannot draw; `None`
     /// records that no face can, so the chain is not walked again.
     fallbacks: HashMap<FallbackKey, Option<FontRef<'static>>>,
@@ -73,24 +77,62 @@ impl ResolvedFontCache {
     }
 }
 
-// Bundled fonts (SIL OFL 1.1):
-//   - Liberation Sans — the default face (fonts/LICENSE-LiberationSans.txt).
-//   - Comic Neue — the handwritten face forced by the sketch draw style
-//     (fonts/LICENSE-ComicNeue.txt).
+// Bundled fonts, each behind its own Cargo feature (#525); `bundled-fonts`,
+// on by default, enables them all:
+//   - `font-sans`: Liberation Sans, the default face, four styles (SIL OFL
+//     1.1, fonts/LICENSE-LiberationSans.txt).
+//   - `font-handwritten`: Dewdrop Pen v0.105, the handwritten face the sketch
+//     draw style selects, four styles (MIT, fonts/LICENSE-DewdropPen.txt).
+//   - `font-math`: New Computer Modern Math, in `math_font`.
+// One more is optional and off by default, outside `bundled-fonts`:
+//   - `font-dashboard`: Figgy Dashboard Sans v0.102, four weights (MIT,
+//     fonts/LICENSE-FiggyDashboardSans.txt), which `RichText.font` names
+//     by family ([`dashboard_font`]); the dashboard theme family uses it
+//     (#527).
 
+#[cfg(feature = "font-sans")]
 static EMBEDDED_REGULAR: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
+#[cfg(feature = "font-sans")]
 static EMBEDDED_BOLD: &[u8] = include_bytes!("../fonts/LiberationSans-Bold.ttf");
+#[cfg(feature = "font-sans")]
 static EMBEDDED_ITALIC: &[u8] = include_bytes!("../fonts/LiberationSans-Italic.ttf");
+#[cfg(feature = "font-sans")]
 static EMBEDDED_BOLD_ITALIC: &[u8] = include_bytes!("../fonts/LiberationSans-BoldItalic.ttf");
-static HANDWRITTEN_REGULAR: &[u8] = include_bytes!("../fonts/ComicNeue-Regular.ttf");
-static HANDWRITTEN_BOLD: &[u8] = include_bytes!("../fonts/ComicNeue-Bold.ttf");
+#[cfg(feature = "font-handwritten")]
+static HANDWRITTEN_REGULAR: &[u8] = include_bytes!("../fonts/DewdropPen-Regular.otf");
+#[cfg(feature = "font-handwritten")]
+static HANDWRITTEN_BOLD: &[u8] = include_bytes!("../fonts/DewdropPen-Bold.otf");
+#[cfg(feature = "font-handwritten")]
+static HANDWRITTEN_ITALIC: &[u8] = include_bytes!("../fonts/DewdropPen-Italic.otf");
+#[cfg(feature = "font-handwritten")]
+static HANDWRITTEN_BOLD_ITALIC: &[u8] = include_bytes!("../fonts/DewdropPen-BoldItalic.otf");
 
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_REGULAR: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-Regular.otf");
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_MEDIUM: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-Medium.otf");
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_SEMIBOLD: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-SemiBold.otf");
+#[cfg(feature = "font-dashboard")]
+static DASHBOARD_BOLD: &[u8] = include_bytes!("../fonts/FiggyDashboardSans-Bold.otf");
+
+#[cfg(feature = "font-sans")]
 fn embedded_bytes(bold: bool, italic: bool) -> &'static [u8] {
     match (bold, italic) {
         (false, false) => EMBEDDED_REGULAR,
         (true, false) => EMBEDDED_BOLD,
         (false, true) => EMBEDDED_ITALIC,
         (true, true) => EMBEDDED_BOLD_ITALIC,
+    }
+}
+
+#[cfg(feature = "font-handwritten")]
+fn handwritten_bytes(bold: bool, italic: bool) -> &'static [u8] {
+    match (bold, italic) {
+        (false, false) => HANDWRITTEN_REGULAR,
+        (true, false) => HANDWRITTEN_BOLD,
+        (false, true) => HANDWRITTEN_ITALIC,
+        (true, true) => HANDWRITTEN_BOLD_ITALIC,
     }
 }
 
@@ -341,32 +383,41 @@ pub fn register_font_bytes(bytes: Vec<u8>) -> crate::Result<Vec<String>> {
     Ok(families)
 }
 
-/// Family name of the bundled default face. Naming it always resolves to a
-/// Liberation Sans face (registered, installed, or the bundled copy, in normal
-/// resolution order), so it is always available; which copy is drawn is not
-/// guaranteed to be the bundled one.
+/// Family name of the bundled default face. With `font-sans` on, naming it
+/// always resolves to a Liberation Sans face (registered, installed, or the
+/// bundled copy, in normal resolution order), so it is always available;
+/// which copy is drawn is not guaranteed to be the bundled one.
 const BUNDLED_FAMILY: &str = "Liberation Sans";
 
 /// Whether `family` names a face the text stack can actually draw with,
-/// rather than one it silently replaces with the bundled Liberation Sans.
+/// rather than one it silently replaces with the default face.
 ///
-/// `RichText.font` never fails to render: a family that is neither registered
-/// ([`register_font_bytes`]) nor installed (native system font database) falls
-/// back to the bundled face. Hosts that want to report a typo or a missing font
-/// check the name here first. Matching is the one resolution uses (fontdb's
-/// exact, case-sensitive family name), so `true` means resolution finds a face
-/// for the family. The empty string and `"Liberation Sans"` both name the
-/// bundled face and are always available, on wasm included; apart from those,
-/// on wasm only registered fonts count, because there is no system font
-/// database. Generic CSS names such as `"sans-serif"` are not
-/// family names and report `false`, because resolution falls back for them.
+/// `RichText.font` falls back when its family is neither registered
+/// ([`register_font_bytes`]) nor installed (native system font database):
+/// to the bundled Liberation Sans with the `font-sans` feature, otherwise to
+/// the first registered family, then a system face on native. Hosts that
+/// want to report a typo or a missing font check the name here first.
+/// Matching is the one resolution uses (fontdb's exact, case-sensitive
+/// family name), so `true` means resolution finds a face for the family.
+/// The empty string names the default face: it is available when some face
+/// resolves (always, with `font-sans`). With `font-sans`, `"Liberation Sans"`
+/// is always available too, on wasm included, and with `font-dashboard` so
+/// are `"Figgy Dashboard Sans"`, `"Figgy Dashboard Sans Medium"` and
+/// `"Figgy Dashboard Sans SemiBold"` (#527); apart from those, on wasm only
+/// registered fonts count, because there is no system font database.
+/// Generic CSS names such as `"sans-serif"` are not family names and report
+/// `false`, because resolution falls back for them.
 ///
 /// Reads the registered-font snapshot and the system database without a lock.
 pub fn font_family_available(family: &str) -> bool {
-    if family.is_empty() || family == BUNDLED_FAMILY {
+    if family.is_empty() {
+        return default_font(false, false).is_some();
+    }
+    if cfg!(feature = "font-sans") && family == BUNDLED_FAMILY {
         return true;
     }
     query_font(&font_registry().fonts.load().db, family, false, false).is_some()
+        || dashboard_font(family, false).is_some()
         || system_family_available(family)
 }
 
@@ -380,8 +431,58 @@ fn system_family_available(_family: &str) -> bool {
     false
 }
 
+/// The registered face for `family`, then, with the `font-dashboard`
+/// feature, the bundled Figgy Dashboard Sans face the family names
+/// ([`dashboard_font`]): a host's registered files win, as they win over
+/// installed ones.
 fn lookup_registered_font(family: &str, bold: bool, italic: bool) -> Option<FaceBacking> {
-    font_registry().fonts.load().lookup(family, bold, italic)
+    font_registry()
+        .fonts
+        .load()
+        .lookup(family, bold, italic)
+        .or_else(|| dashboard_font(family, bold))
+}
+
+/// The family names of the bundled Figgy Dashboard Sans (#527): Regular,
+/// with Bold for a bold segment, and the Medium and SemiBold weights under
+/// their legacy (RIBBI) family names. The font files name every weight's
+/// typographic family "Figgy Dashboard Sans", so these names are matched
+/// here rather than through a font database.
+#[cfg(feature = "font-dashboard")]
+const DASHBOARD_FAMILY: &str = "Figgy Dashboard Sans";
+#[cfg(feature = "font-dashboard")]
+const DASHBOARD_MEDIUM_FAMILY: &str = "Figgy Dashboard Sans Medium";
+#[cfg(feature = "font-dashboard")]
+const DASHBOARD_SEMIBOLD_FAMILY: &str = "Figgy Dashboard Sans SemiBold";
+
+/// The bundled Figgy Dashboard Sans face `family` names (#527), parsed once
+/// per weight: "Figgy Dashboard Sans" is Regular, or Bold when `bold`;
+/// "Figgy Dashboard Sans Medium" and "Figgy Dashboard Sans SemiBold" are
+/// those weights in either case, as a family with one face resolves. The
+/// font has no italic, so an italic segment takes the upright face. `None`
+/// for any other family and without the `font-dashboard` feature, so
+/// resolution goes on to the system fonts and the default face.
+fn dashboard_font(family: &str, bold: bool) -> Option<FontRef<'static>> {
+    #[cfg(feature = "font-dashboard")]
+    {
+        static REGULAR: OnceLock<FontRef<'static>> = OnceLock::new();
+        static MEDIUM: OnceLock<FontRef<'static>> = OnceLock::new();
+        static SEMIBOLD: OnceLock<FontRef<'static>> = OnceLock::new();
+        static BOLD: OnceLock<FontRef<'static>> = OnceLock::new();
+        let (cell, bytes) = match (family, bold) {
+            (DASHBOARD_FAMILY, false) => (&REGULAR, DASHBOARD_REGULAR),
+            (DASHBOARD_FAMILY, true) => (&BOLD, DASHBOARD_BOLD),
+            (DASHBOARD_MEDIUM_FAMILY, _) => (&MEDIUM, DASHBOARD_MEDIUM),
+            (DASHBOARD_SEMIBOLD_FAMILY, _) => (&SEMIBOLD, DASHBOARD_SEMIBOLD),
+            _ => return None,
+        };
+        Some(*cell.get_or_init(|| bundled_face(bytes)))
+    }
+    #[cfg(not(feature = "font-dashboard"))]
+    {
+        let _ = (family, bold);
+        None
+    }
 }
 
 fn lookup_registered_fallback(ch: char, bold: bool, italic: bool) -> Option<FaceBacking> {
@@ -445,17 +546,22 @@ fn query_font(db: &fontdb::Database, family: &str, bold: bool, italic: bool) -> 
 /// explicitly through every measure/draw entry point so layout and raster
 /// always agree on glyph metrics.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub enum FontPolicy {
     /// Normal resolution: `RichText.font` family → registered fonts →
-    /// system DB (native) → bundled Liberation Sans. A character that face
-    /// cannot draw falls back PER CHARACTER to registered faces, the bundled
-    /// Liberation Sans, then system faces (native) that can.
+    /// system DB (native) → the default face (the bundled Liberation Sans
+    /// with `font-sans`, otherwise the first registered family, then a
+    /// system face on native). A character that face cannot draw falls back
+    /// PER CHARACTER to registered faces, the bundled Liberation Sans, then
+    /// system faces (native) that can.
     #[default]
     Standard,
-    /// Sketch mode: every glyph the bundled handwritten face (Comic Neue)
-    /// covers is drawn with it — regardless of the configured family. Glyphs
-    /// it lacks (CJK, Greek, …) fall back PER CHARACTER to the standard
-    /// chain, so registered CJK fonts keep working inside sketch charts.
+    /// Sketch mode: every glyph the bundled handwritten face (Dewdrop Pen,
+    /// in the segment's bold and italic style) covers is drawn with it —
+    /// regardless of the configured family. Glyphs it lacks (CJK, …) fall
+    /// back PER CHARACTER to the standard chain, so registered CJK fonts
+    /// keep working inside sketch charts. Without the `font-handwritten`
+    /// feature every glyph takes the standard chain.
     Handwritten,
 }
 
@@ -467,28 +573,51 @@ impl FontPolicy {
             _ => FontPolicy::Standard,
         }
     }
+
+    /// The role a text in this policy asks for, which a
+    /// [`FiggyError::NoFont`](crate::FiggyError::NoFont) names when no face
+    /// can draw it.
+    fn role(self) -> crate::FontRole {
+        match self {
+            FontPolicy::Standard => crate::FontRole::Sans,
+            FontPolicy::Handwritten => crate::FontRole::Handwritten,
+        }
+    }
 }
 
-/// Bundled handwritten face (Comic Neue). Italic intentionally maps onto the
-/// upright variants — the hand-drawn look keeps one voice, and bundling four
-/// more faces is wasm weight for no chart-visible gain.
-fn handwritten_font(bold: bool) -> FontRef<'static> {
-    static REGULAR: OnceLock<FontRef<'static>> = OnceLock::new();
-    static BOLD: OnceLock<FontRef<'static>> = OnceLock::new();
-    let (cell, bytes) = if bold {
-        (&BOLD, HANDWRITTEN_BOLD)
-    } else {
-        (&REGULAR, HANDWRITTEN_REGULAR)
-    };
-    *cell.get_or_init(|| bundled_face(bytes))
+/// The bundled handwritten face (Dewdrop Pen) in the requested style,
+/// parsed once per style; `None` without the `font-handwritten` feature.
+fn handwritten_font(bold: bool, italic: bool) -> Option<FontRef<'static>> {
+    #[cfg(feature = "font-handwritten")]
+    {
+        static REGULAR: OnceLock<FontRef<'static>> = OnceLock::new();
+        static BOLD: OnceLock<FontRef<'static>> = OnceLock::new();
+        static ITALIC: OnceLock<FontRef<'static>> = OnceLock::new();
+        static BOLD_ITALIC: OnceLock<FontRef<'static>> = OnceLock::new();
+        let cell = match (bold, italic) {
+            (false, false) => &REGULAR,
+            (true, false) => &BOLD,
+            (false, true) => &ITALIC,
+            (true, true) => &BOLD_ITALIC,
+        };
+        Some(*cell.get_or_init(|| bundled_face(handwritten_bytes(bold, italic))))
+    }
+    #[cfg(not(feature = "font-handwritten"))]
+    {
+        let _ = (bold, italic);
+        None
+    }
 }
 
 /// Resolve the font for ONE glyph under `policy`. The handwritten policy
 /// checks the glyph's coverage first and falls back to the standard chain
 /// per character. The standard chain is the family's resolved face, then,
 /// when that face cannot draw the character, the per-character fallback
-/// chain ([`fallback_font`]). Only a character no face can draw keeps the
-/// primary face's `.notdef` box. Measurement and drawing both resolve glyphs
+/// chain ([`fallback_font`]). A character no face can draw keeps the
+/// primary face's `.notdef` box. `None` only when no face resolves at all:
+/// no bundled face, no registered font and no system font; a drawing sink
+/// then reports [`FiggyError::NoFont`](crate::FiggyError::NoFont)
+/// ([`GlyphSink::no_font`]). Measurement and drawing both resolve glyphs
 /// here, so layout and raster agree on the face.
 fn glyph_font(
     policy: FontPolicy,
@@ -496,18 +625,20 @@ fn glyph_font(
     bold: bool,
     italic: bool,
     ch: char,
-) -> FontRef<'static> {
-    if policy == FontPolicy::Handwritten {
-        let hand = handwritten_font(bold);
-        if draws(hand, ch) {
-            return hand;
-        }
+) -> Option<FontRef<'static>> {
+    if policy == FontPolicy::Handwritten
+        && let Some(hand) = handwritten_font(bold, italic)
+        && draws(hand, ch)
+    {
+        return Some(hand);
     }
     let primary = resolve_font(family, bold, italic);
-    if draws(primary, ch) {
-        return primary;
+    if let Some(primary) = primary
+        && draws(primary, ch)
+    {
+        return Some(primary);
     }
-    fallback_font(ch, bold, italic).unwrap_or(primary)
+    fallback_font(ch, bold, italic).or(primary)
 }
 
 /// Face that draws `ch` when the primary face cannot, or `None` when no face
@@ -525,15 +656,15 @@ fn fallback_font(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
 }
 
 /// The chain after the primary face: (a) runtime-registered faces, (b) the
-/// bundled Liberation Sans of the same style, (c) on native only, installed
-/// system faces. Anything resolvable on every target (registered, bundled)
-/// therefore resolves identically on native and wasm; installed system fonts
-/// are a native-only last resort, consistent with family resolution, which
-/// already consults system fonts on native. The registry and system face
-/// caches are locked one at a time, never nested.
+/// bundled Liberation Sans of the same style (with `font-sans`), (c) on
+/// native only, installed system faces. Anything resolvable on every target
+/// (registered, bundled) therefore resolves identically on native and wasm;
+/// installed system fonts are a native-only last resort, consistent with
+/// family resolution, which already consults system fonts on native. The
+/// registry and system face caches are locked one at a time, never nested.
 fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>> {
     lookup_registered_fallback(ch, bold, italic)
-        .or_else(|| Some(embedded_font(bold, italic)).filter(|face| draws(*face, ch)))
+        .or_else(|| embedded_font(bold, italic).filter(|face| draws(*face, ch)))
         .or_else(|| lookup_system_fallback(ch, bold, italic))
 }
 
@@ -541,6 +672,15 @@ fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
 /// table directory is at offset 0 (`bundled_fonts_are_single_faces` checks
 /// it), so the reference is built without a fallible parse; a corrupted
 /// bundle would draw nothing instead of panicking.
+#[cfg_attr(
+    not(any(
+        feature = "font-sans",
+        feature = "font-math",
+        feature = "font-handwritten",
+        feature = "font-dashboard"
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn bundled_face(data: &'static [u8]) -> FontRef<'static> {
     FontRef {
         data,
@@ -549,21 +689,86 @@ pub(crate) fn bundled_face(data: &'static [u8]) -> FontRef<'static> {
     }
 }
 
-/// Bundled fonts parsed exactly once — `FontRef::from_index` mints a fresh
-/// `CacheKey` per call, and a stable key is what makes the glyph caches below
-/// actually hit.
-fn embedded_font(bold: bool, italic: bool) -> FontRef<'static> {
-    static REGULAR: OnceLock<FontRef<'static>> = OnceLock::new();
-    static BOLD: OnceLock<FontRef<'static>> = OnceLock::new();
-    static ITALIC: OnceLock<FontRef<'static>> = OnceLock::new();
-    static BOLD_ITALIC: OnceLock<FontRef<'static>> = OnceLock::new();
-    let cell = match (bold, italic) {
-        (false, false) => &REGULAR,
-        (true, false) => &BOLD,
-        (false, true) => &ITALIC,
-        (true, true) => &BOLD_ITALIC,
+/// Bundled Liberation Sans parsed exactly once — `FontRef::from_index`
+/// mints a fresh `CacheKey` per call, and a stable key is what makes the
+/// glyph caches below actually hit. `None` without the `font-sans` feature.
+fn embedded_font(bold: bool, italic: bool) -> Option<FontRef<'static>> {
+    #[cfg(feature = "font-sans")]
+    {
+        static REGULAR: OnceLock<FontRef<'static>> = OnceLock::new();
+        static BOLD: OnceLock<FontRef<'static>> = OnceLock::new();
+        static ITALIC: OnceLock<FontRef<'static>> = OnceLock::new();
+        static BOLD_ITALIC: OnceLock<FontRef<'static>> = OnceLock::new();
+        let cell = match (bold, italic) {
+            (false, false) => &REGULAR,
+            (true, false) => &BOLD,
+            (false, true) => &ITALIC,
+            (true, true) => &BOLD_ITALIC,
+        };
+        Some(*cell.get_or_init(|| bundled_face(embedded_bytes(bold, italic))))
+    }
+    #[cfg(not(feature = "font-sans"))]
+    {
+        let _ = (bold, italic);
+        None
+    }
+}
+
+/// The default face of a style, which an empty or unresolvable family
+/// draws with: the bundled Liberation Sans (`font-sans`), otherwise the
+/// first registered family, otherwise, on native, the system's sans-serif
+/// family or the first system family in sorted order. `None` when there is
+/// no face at all.
+fn default_font(bold: bool, italic: bool) -> Option<FontRef<'static>> {
+    embedded_font(bold, italic)
+        .or_else(|| lookup_registered_default(bold, italic))
+        .or_else(|| lookup_system_default(bold, italic))
+}
+
+/// The first registered family, in registration order, whose regular face
+/// `pick` accepts, and what it returns.
+fn first_registered_face<T>(mut pick: impl FnMut(FontRef<'static>) -> Option<T>) -> Option<T> {
+    let fonts = font_registry().fonts.load();
+    fonts
+        .fallback_families
+        .iter()
+        .find_map(|family| pick(fonts.lookup(family, false, false)?))
+}
+
+fn lookup_registered_default(bold: bool, italic: bool) -> Option<FaceBacking> {
+    let fonts = font_registry().fonts.load();
+    let family = fonts.fallback_families.first()?;
+    fonts.lookup(family, bold, italic)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lookup_system_default(bold: bool, italic: bool) -> Option<FaceBacking> {
+    let db = font_db();
+    let families = [fontdb::Family::SansSerif];
+    let query = fontdb::Query {
+        families: &families,
+        weight: if bold {
+            fontdb::Weight::BOLD
+        } else {
+            fontdb::Weight::NORMAL
+        },
+        stretch: fontdb::Stretch::Normal,
+        style: if italic {
+            fontdb::Style::Italic
+        } else {
+            fontdb::Style::Normal
+        },
     };
-    *cell.get_or_init(|| bundled_face(embedded_bytes(bold, italic)))
+    let id = db.query(&query).or_else(|| {
+        let first = system_fallback_families().first()?;
+        query_font(db, first, bold, italic)
+    })?;
+    system_face_backing(id)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn lookup_system_default(_bold: bool, _italic: bool) -> Option<FaceBacking> {
+    None
 }
 
 /// Bumped when `register_font_bytes` accepts previously unseen file contents.
@@ -637,15 +842,17 @@ fn lookup_system_fallback(_ch: char, _bold: bool, _italic: bool) -> Option<FaceB
     None
 }
 
-/// Resolve a family's primary face, falling back to the bundled font.
-/// Always succeeds. Characters the face cannot draw are handled per glyph by
-/// [`glyph_font`].
+/// Resolve a family's primary face, falling back to the default face
+/// ([`default_font`]). Characters the face cannot draw are handled per
+/// glyph by [`glyph_font`]. `None` only when no face resolves at all.
 /// 1) If `family` is non-empty, query runtime-registered fonts (all targets),
 ///    then the system font database (native only).
-/// 2) Otherwise (or on miss), return the bundled Liberation Sans variant.
-fn resolve_font(family: &str, bold: bool, italic: bool) -> FontRef<'static> {
-    if family.is_empty() {
-        return embedded_font(bold, italic);
+/// 2) Otherwise (or on miss), return the default face of the style.
+fn resolve_font(family: &str, bold: bool, italic: bool) -> Option<FontRef<'static>> {
+    if family.is_empty()
+        && let Some(embedded) = embedded_font(bold, italic)
+    {
+        return Some(embedded);
     }
     RESOLVED.with(|cell| {
         let mut cache = cell.borrow_mut();
@@ -654,9 +861,13 @@ fn resolve_font(family: &str, bold: bool, italic: bool) -> FontRef<'static> {
         if let Some(hit) = cache.fonts.get(family).and_then(|styles| styles[style]) {
             return hit;
         }
-        let resolved = lookup_registered_font(family, bold, italic)
-            .or_else(|| lookup_system_font(family, bold, italic))
-            .unwrap_or_else(|| embedded_font(bold, italic));
+        let resolved = (!family.is_empty())
+            .then(|| {
+                lookup_registered_font(family, bold, italic)
+                    .or_else(|| lookup_system_font(family, bold, italic))
+            })
+            .flatten()
+            .or_else(|| default_font(bold, italic));
         cache.fonts.entry(family.to_string()).or_default()[style] = Some(resolved);
         resolved
     })
@@ -679,6 +890,17 @@ struct GlyphExtents {
     /// glyph's ink inside the measured box); both 0 for a glyph without ink.
     ink_left: f32,
     ink_right: f32,
+}
+
+impl GlyphExtents {
+    /// The extents of a glyph no face draws (#525): no advance, no ink.
+    const EMPTY: Self = Self {
+        advance: 0.0,
+        ink_top: 0.0,
+        ink_bottom: 0.0,
+        ink_left: 0.0,
+        ink_right: 0.0,
+    };
 }
 
 /// Rendered glyph alpha mask. `left`/`top` are the pen-relative placement
@@ -742,15 +964,17 @@ impl MaskCache {
     }
 }
 
-/// True for the bundled handwritten face (either weight). It rasterizes with
+/// True for the bundled handwritten face (any style). It rasterizes with
 /// two deviations from the standard faces:
-/// - UNHINTED — grid-fitting visibly disfigures Comic Neue's irregular
+/// - UNHINTED — grid-fitting visibly disfigures the face's irregular pen
 ///   strokes into lumpy outlines; unhinted keeps the drawn shapes smooth.
 /// - Slightly EMBOLDENED — the face is thin at chart label sizes, and the
 ///   sketch stroker draws lines with pen body; a small synthetic embolden
 ///   gives the glyphs the same ink weight.
 fn is_handwritten(font: FontRef<'static>) -> bool {
-    font.key == handwritten_font(false).key || font.key == handwritten_font(true).key
+    [(false, false), (true, false), (false, true), (true, true)]
+        .into_iter()
+        .any(|(bold, italic)| handwritten_font(bold, italic).is_some_and(|h| h.key == font.key))
 }
 
 /// Hinting (TrueType grid-fitting) is small-text technology: above this
@@ -1234,6 +1458,12 @@ pub(crate) trait GlyphSink {
     );
     /// A filled rectangle: rules, dashes, bands, underlines, fraction bars.
     fn rect(&mut self, rect: RectF, color: &Color);
+    /// No face can draw a glyph of `role` (#525): no bundled face, no
+    /// registered font and no system font resolves, or a formula has no
+    /// math face. A painting sink records
+    /// [`FiggyError::NoFont`](crate::FiggyError::NoFont) and its draw
+    /// returns it; a measuring sink ignores it and the glyph measures empty.
+    fn no_font(&mut self, role: crate::FontRole);
 }
 
 /// The sink of [`measure_rich_text`]: places nothing.
@@ -1245,6 +1475,7 @@ impl GlyphSink for MeasureSink {
     }
     fn glyph(&mut self, _: FontRef<'static>, _: u16, _: f32, _: bool, _: (f32, f32), _: &Color) {}
     fn rect(&mut self, _: RectF, _: &Color) {}
+    fn no_font(&mut self, _: crate::FontRole) {}
 }
 
 /// The sink of [`CpuTextMeasure::ink_boxes`] (#357): hands each glyph's
@@ -1278,6 +1509,7 @@ impl GlyphSink for InkSink<'_> {
     fn rect(&mut self, r: RectF, _: &Color) {
         (self.0)(r);
     }
+    fn no_font(&mut self, _: crate::FontRole) {}
 }
 
 /// The sink of [`draw_rich_text`]: paints onto the canvas. Its third field
@@ -1332,6 +1564,9 @@ impl GlyphSink for CanvasSink<'_> {
             &crate::raster::Paint::fill(color),
         );
     }
+    fn no_font(&mut self, role: crate::FontRole) {
+        self.1.get_or_insert(crate::FiggyError::NoFont { role });
+    }
 }
 
 /// The outline pass of a text block (#357): every glyph stroked `.2`
@@ -1373,6 +1608,9 @@ impl GlyphSink for OutlineCanvasSink<'_> {
             r.height + 2.0 * reach,
             &crate::raster::Paint::fill(&self.3),
         );
+    }
+    fn no_font(&mut self, role: crate::FontRole) {
+        self.1.get_or_insert(crate::FiggyError::NoFont { role });
     }
 }
 
@@ -1460,14 +1698,19 @@ fn place_cell(
     let mut max_ascent = 0.0f32;
     let mut max_descent = 0.0f32;
     // A cell whose math tree is malformed draws flat, as a consumer that
-    // ignores math nodes would, identically in measure and draw; so does a
-    // cell without a math face.
-    let math = (segments
+    // ignores math nodes would, identically in measure and draw. A cell
+    // without a math face measures flat, and its draw fails with
+    // `NoFont { role: Math }` (#525).
+    let has_math = segments
         .iter()
         .any(|s| s.math_node.is_some() || s.math_parent.is_some())
-        && crate::text::math::validate_math_segments(segments).is_ok())
-    .then(|| math_font::MathFace::for_family(&rt.font))
-    .flatten();
+        && crate::text::math::validate_math_segments(segments).is_ok();
+    let math = has_math
+        .then(|| math_font::MathFace::for_family(&rt.font))
+        .flatten();
+    if has_math && math.is_none() {
+        sink.no_font(crate::FontRole::Math);
+    }
 
     let mut i = 0;
     while i < segments.len() {
@@ -1541,28 +1784,37 @@ fn place_cell(
             let ch = seg.char_set.glyph_char(drawn.text);
             // A math character draws from the math face (whatever the
             // policy), falling back to the text chain when the face lacks it.
-            let (font, glyph) = (seg.char_set == crate::text::CharSet::Math)
+            let resolved = (seg.char_set == crate::text::CharSet::Math)
                 .then(|| math_layout::math_text_glyph(rt, seg, ch))
                 .flatten()
-                .unwrap_or_else(|| {
-                    let font = glyph_font(policy, &rt.font, seg.bold, seg.italic, ch);
-                    (font, font.charmap().map(ch))
+                .or_else(|| {
+                    let font = glyph_font(policy, &rt.font, seg.bold, seg.italic, ch)?;
+                    Some((font, font.charmap().map(ch)))
                 });
+            if resolved.is_none() {
+                sink.no_font(policy.role());
+            }
             // A glyph at a script position is not hinted when painted
             // (#357); the extents are unhinted either way.
             let at_script = position != ScriptPosition::Base;
-            let g = glyph_extents_id(font, size, glyph);
+            let g = resolved.map_or(GlyphExtents::EMPTY, |(font, glyph)| {
+                glyph_extents_id(font, size, glyph)
+            });
             let pen_advance = match seg.field_em {
                 Some(f) => {
                     // Center the glyph ink inside the fixed field.
                     let field = f * base;
                     let inset = (field - g.advance) * 0.5;
-                    sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
+                    if let Some((font, glyph)) = resolved {
+                        sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
+                    }
                     field
                 }
                 None => {
                     pen_x += script.kern_before;
-                    sink.glyph(font, glyph, size, at_script, (pen_x, y), &color);
+                    if let Some((font, glyph)) = resolved {
+                        sink.glyph(font, glyph, size, at_script, (pen_x, y), &color);
+                    }
                     g.advance
                 }
             };
@@ -1698,13 +1950,12 @@ fn place_dashed_rule(
 #[cfg(test)]
 mod dashed_rule_tests {
     use super::*;
-    use crate::text::TextAlign;
 
     /// The mask cache stays inside its byte budget however many sizes a
     /// thread rasterizes, and the metrics cache inside its entry cap (#152).
     #[test]
     fn glyph_caches_stay_bounded() {
-        let font = glyph_font(FontPolicy::Standard, "", false, false, 'M');
+        let font = glyph_font(FontPolicy::Standard, "", false, false, 'M').unwrap();
         let glyph = font.charmap().map('M');
         let mut cleared = false;
         let mut previous = 0usize;
@@ -1735,7 +1986,7 @@ mod dashed_rule_tests {
     /// the fill on every side, and the plain fill is unchanged by it.
     #[test]
     fn a_stroked_glyph_has_its_own_wider_mask() {
-        let font = glyph_font(FontPolicy::Standard, "", false, false, 'o');
+        let font = glyph_font(FontPolicy::Standard, "", false, false, 'o').unwrap();
         let glyph = font.charmap().map('o');
         let size_of = |stroke: f32| {
             let mut out = (0i32, 0i32, 0u32, 0u32);
@@ -1762,7 +2013,7 @@ mod dashed_rule_tests {
     /// and the error reaches the caller of the draw (#152).
     #[test]
     fn a_glyph_above_the_size_limit_is_an_error() {
-        let font = glyph_font(FontPolicy::Standard, "", false, false, 'x');
+        let font = glyph_font(FontPolicy::Standard, "", false, false, 'x').unwrap();
         let glyph = font.charmap().map('x');
         assert!(with_glyph_mask_id(font, MAX_GLYPH_PX, glyph, 0, false, |_| {}).is_ok());
         for size in [MAX_GLYPH_PX + 1.0, 50_000.0, f32::INFINITY, f32::NAN] {
@@ -1800,6 +2051,8 @@ mod dashed_rule_tests {
         for bytes in [
             HANDWRITTEN_REGULAR,
             HANDWRITTEN_BOLD,
+            HANDWRITTEN_ITALIC,
+            HANDWRITTEN_BOLD_ITALIC,
             embedded_bytes(false, false),
             embedded_bytes(true, false),
             embedded_bytes(false, true),
@@ -1811,20 +2064,52 @@ mod dashed_rule_tests {
         assert!(math_font::MathFace::for_family("").is_some());
     }
 
+    /// #527: with `font-dashboard`, each Figgy Dashboard Sans family name
+    /// resolves through the family lookup to its bundled face, a single face
+    /// at offset 0; the Regular family's bold segment takes the Bold face, a
+    /// one-face family keeps its face for bold, and an italic segment takes
+    /// the upright face (the font has no italic).
+    #[cfg(feature = "font-dashboard")]
+    #[test]
+    fn dashboard_faces_resolve_by_family_name() {
+        for (family, bold, bytes) in [
+            (DASHBOARD_FAMILY, false, DASHBOARD_REGULAR),
+            (DASHBOARD_FAMILY, true, DASHBOARD_BOLD),
+            (DASHBOARD_MEDIUM_FAMILY, false, DASHBOARD_MEDIUM),
+            (DASHBOARD_MEDIUM_FAMILY, true, DASHBOARD_MEDIUM),
+            (DASHBOARD_SEMIBOLD_FAMILY, false, DASHBOARD_SEMIBOLD),
+            (DASHBOARD_SEMIBOLD_FAMILY, true, DASHBOARD_SEMIBOLD),
+        ] {
+            let parsed = FontRef::from_index(bytes, 0).expect("bundled font parses");
+            assert_eq!(parsed.offset, 0);
+            for italic in [false, true] {
+                let face = resolve_font(family, bold, italic).expect("a face");
+                assert!(
+                    std::ptr::eq(face.data, bytes),
+                    "{family} bold={bold} italic={italic}"
+                );
+            }
+            assert!(font_family_available(family));
+        }
+        assert!(dashboard_font("figgy dashboard sans", false).is_none());
+    }
+
     // The band of a filled line's legend mark is painted under the rule in
     // the band colour, inside the rule's fixed field, and leaves the measured
     // width and height of the mark unchanged.
     #[test]
     fn rule_band_fills_under_the_rule_without_changing_the_symbol_metrics() {
         let band = Color::new(0.0, 0.0, 1.0, 1.0);
-        let make = |band: Option<Color>| RichText {
-            segments: vec![
-                RichSegment::rule(2.0, Some(Color::new(1.0, 0.0, 0.0, 1.0))).with_rule_band(band),
-            ],
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let make = |band: Option<Color>| {
+            RichText::new(
+                vec![
+                    RichSegment::rule(2.0, Some(Color::new(1.0, 0.0, 0.0, 1.0)))
+                        .with_rule_band(band),
+                ],
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         let plain = make(None);
         let banded = make(Some(band));
@@ -1862,14 +2147,13 @@ mod dashed_rule_tests {
     // stores none keeps the thickness every rule had before the field.
     #[test]
     fn rule_thickness_follows_the_stored_em_and_defaults_to_the_legacy_bar() {
-        let make = |thickness: Option<f32>| RichText {
-            segments: vec![
-                RichSegment::rule(2.0, Some(Color::BLACK)).with_rule_thickness(thickness),
-            ],
-            color: Color::BLACK,
-            font_size: 20.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let make = |thickness: Option<f32>| {
+            RichText::new(
+                vec![RichSegment::rule(2.0, Some(Color::BLACK)).with_rule_thickness(thickness)],
+                Color::BLACK,
+                20.0,
+                String::new(),
+            )
         };
         let inked_rows = |rt: &RichText| {
             let mut canvas = Canvas::new(48, 40).unwrap();
@@ -1899,17 +2183,16 @@ mod dashed_rule_tests {
 
     #[test]
     fn dashed_rule_renders_visible_gaps_inside_fixed_field() {
-        let rt = RichText {
-            segments: vec![RichSegment::dashed_rule(
+        let rt = RichText::new(
+            vec![RichSegment::dashed_rule(
                 2.0,
                 Some(Color::BLACK),
                 vec![0.25, 0.25],
             )],
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
+            Color::BLACK,
+            16.0,
+            String::new(),
+        );
         let mut canvas = Canvas::new(48, 32).unwrap();
         draw_rich_text(&mut canvas, &rt, (4.0, 20.0), FontPolicy::Standard).unwrap();
         let rgba = canvas.into_rgba();
@@ -2321,7 +2604,10 @@ pub(crate) fn place_plain_text(
 ) {
     let (mut pen_x, baseline) = origin;
     for ch in text.chars() {
-        let font = glyph_font(policy, family, bold, italic, ch);
+        let Some(font) = glyph_font(policy, family, bold, italic, ch) else {
+            sink.no_font(policy.role());
+            continue;
+        };
         let glyph = font.charmap().map(ch);
         sink.glyph(font, glyph, size, false, (pen_x, baseline), &color);
         pen_x += glyph_extents_id(font, size, glyph).advance;
@@ -2341,7 +2627,10 @@ pub fn measure_plain_text(
     let mut max_ascent = 0.0f32;
     let mut max_descent = 0.0f32;
     for ch in text.chars() {
-        let font = glyph_font(policy, family, bold, italic, ch);
+        // A character no face draws measures empty; its draw fails (#525).
+        let Some(font) = glyph_font(policy, family, bold, italic, ch) else {
+            continue;
+        };
         let g = glyph_extents(font, size, ch);
         width += g.advance;
         max_ascent = max_ascent.max(-g.ink_top);
@@ -2360,8 +2649,17 @@ pub fn measure_plain_text(
 /// `width` is 0.
 pub(crate) fn font_line_metrics(family: &str, size: f32, policy: FontPolicy) -> TextMetrics {
     let font = match policy {
-        FontPolicy::Handwritten => handwritten_font(false),
-        FontPolicy::Standard => resolve_font(family, false, false),
+        FontPolicy::Handwritten => handwritten_font(false, false),
+        FontPolicy::Standard => None,
+    }
+    .or_else(|| resolve_font(family, false, false));
+    // No face at all: an empty line; its draw fails with `NoFont` (#525).
+    let Some(font) = font else {
+        return TextMetrics {
+            width: 0.0,
+            ascent: 0.0,
+            descent: 0.0,
+        };
     };
     let m = font.metrics(&[]).scale(size);
     TextMetrics {
@@ -2460,7 +2758,7 @@ mod tests {
         measure_rich_text(rt, FontPolicy::Standard)
     }
 
-    // The handwritten policy must force the bundled Comic Neue for covered
+    // The handwritten policy must force the bundled Dewdrop Pen for covered
     // glyphs — different metrics from Liberation prove the swap — while
     // uncovered glyphs (CJK) fall back per character to the standard chain,
     // so sketch charts never render tofu and CJK metrics stay identical.
@@ -2481,7 +2779,7 @@ mod tests {
             hand_m.width
         );
 
-        // Comic Neue has no Hangul coverage — per-char fallback must yield
+        // Dewdrop Pen has no Hangul coverage — per-char fallback must yield
         // the exact standard-chain metrics.
         let std_k = measure_plain_text("가나다", "", 20.0, false, false, FontPolicy::Standard);
         let hand_k = measure_plain_text("가나다", "", 20.0, false, false, FontPolicy::Handwritten);
@@ -2493,15 +2791,36 @@ mod tests {
         // Glyph-level: covered chars resolve to the handwritten face, the
         // rest to the standard chain (including its per-glyph fallback).
         assert_eq!(
-            glyph_font(FontPolicy::Handwritten, "", false, false, 'A').key,
-            handwritten_font(false).key,
+            glyph_font(FontPolicy::Handwritten, "", false, false, 'A')
+                .unwrap()
+                .key,
+            handwritten_font(false, false).unwrap().key,
         );
         assert_eq!(
-            glyph_font(FontPolicy::Handwritten, "", false, false, '가').key,
-            glyph_font(FontPolicy::Standard, "", false, false, '가').key,
+            glyph_font(FontPolicy::Handwritten, "", false, false, '가')
+                .unwrap()
+                .key,
+            glyph_font(FontPolicy::Standard, "", false, false, '가')
+                .unwrap()
+                .key,
         );
-        // Bold maps to the bundled bold face (real weight, not synthetic).
-        assert_ne!(handwritten_font(true).key, handwritten_font(false).key);
+        // Each (bold, italic) style maps to its own bundled face (#525):
+        // real weights and a real italic, not synthetic ones.
+        for (bold, italic) in STYLES {
+            assert_eq!(
+                glyph_font(FontPolicy::Handwritten, "", bold, italic, 'A')
+                    .unwrap()
+                    .key,
+                handwritten_font(bold, italic).unwrap().key,
+                "bold={bold} italic={italic}"
+            );
+        }
+        let keys = STYLES.map(|(bold, italic)| handwritten_font(bold, italic).unwrap().key);
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b, "the four handwritten styles are four faces");
+            }
+        }
     }
 
     // FontPolicy derives from the chart draw style: sketch forces the
@@ -2531,7 +2850,7 @@ mod tests {
     fn glyph_ink_stays_proportional_across_sizes() {
         for ch in ['e', 't', 'R', 'z'] {
             for size in [12.0_f32, 24.0, 32.0, 33.0, 40.0, 51.0, 64.0, 102.0] {
-                let font = glyph_font(FontPolicy::Standard, "", false, false, ch);
+                let font = glyph_font(FontPolicy::Standard, "", false, false, ch).unwrap();
                 let mut seen = None;
                 let hint = glyph_hinting(font, size, 1.0, false);
                 with_glyph_mask_id(font, size, font.charmap().map(ch), 0, hint, |m| {
@@ -2578,12 +2897,13 @@ mod tests {
     // versus plain 'V0' while keeping the digit smaller than full size.
     #[test]
     fn rich_text_subscript_drops_below_baseline() {
-        let mk = |s: &str| RichText {
-            segments: rich_segments_from_text(s),
-            color: Color::BLACK,
-            font_size: 18.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |s: &str| {
+            RichText::new(
+                rich_segments_from_text(s),
+                Color::BLACK,
+                18.0,
+                String::new(),
+            )
         };
         let plain = measure_rich_text_std(&mk("V0"));
         let sub = measure_rich_text_std(&mk("V₀"));
@@ -2635,8 +2955,8 @@ mod tests {
             "registering identical bytes must not publish another generation"
         );
 
-        let resolved = resolve_font("Liberation Sans", false, false);
-        let embedded = embedded_font(false, false);
+        let resolved = resolve_font("Liberation Sans", false, false).unwrap();
+        let embedded = embedded_font(false, false).unwrap();
         assert_ne!(
             resolved.key, embedded.key,
             "registered face must win over the embedded fallback"
@@ -2663,12 +2983,12 @@ mod tests {
 
         // A registered family becomes available.
         let families = register_font_bytes(HANDWRITTEN_REGULAR.to_vec()).unwrap();
-        assert_eq!(families, ["Comic Neue"]);
-        assert!(font_family_available("Comic Neue"));
+        assert_eq!(families, ["Dewdrop Pen"]);
+        assert!(font_family_available("Dewdrop Pen"));
         // And it is the face resolution now returns, not the fallback.
         assert_ne!(
-            resolve_font("Comic Neue", false, false).key,
-            embedded_font(false, false).key
+            resolve_font("Dewdrop Pen", false, false).unwrap().key,
+            embedded_font(false, false).unwrap().key
         );
     }
 
@@ -2808,56 +3128,56 @@ mod tests {
         rgba.chunks_exact(4).any(|p| p[3] > 0)
     }
 
-    // A character a registered Latin-only family lacks (Comic Neue has no
-    // Greek) takes a face that draws it: measurement advances exactly as far
-    // as drawing does, and the ink is not Comic Neue's `.notdef` box.
+    // A character a registered family lacks (Dewdrop Pen has no
+    // Cyrillic) takes a face that draws it: measurement advances exactly as far
+    // as drawing does, and the ink is not Dewdrop Pen's `.notdef` box.
     #[test]
     fn missing_glyph_in_registered_family_measures_as_it_draws() {
         let _font_registration = FONT_REGISTRATION_TEST_LOCK
             .lock()
             .expect("font registration test lock poisoned");
         let families = register_font_bytes(HANDWRITTEN_REGULAR.to_vec()).unwrap();
-        assert_eq!(families, ["Comic Neue"]);
+        assert_eq!(families, ["Dewdrop Pen"]);
         for (bold, italic) in STYLES {
             let policy = FontPolicy::Standard;
             let measure = |text: &str| {
-                measure_plain_text(text, "Comic Neue", FALLBACK_SIZE, bold, italic, policy)
+                measure_plain_text(text, "Dewdrop Pen", FALLBACK_SIZE, bold, italic, policy)
             };
-            let draw = |runs: &[(&str, f32)]| draw_runs(runs, "Comic Neue", bold, italic, policy);
-            let alpha = measure("α");
+            let draw = |runs: &[(&str, f32)]| draw_runs(runs, "Dewdrop Pen", bold, italic, policy);
+            let alpha = measure("Ж");
             assert!(
-                draw(&[("αX", 4.0)]) == draw(&[("α", 4.0), ("X", 4.0 + alpha.width)]),
-                "the pen after 'α' (bold={bold} italic={italic}) must sit where \
+                draw(&[("ЖX", 4.0)]) == draw(&[("Ж", 4.0), ("X", 4.0 + alpha.width)]),
+                "the pen after 'Ж' (bold={bold} italic={italic}) must sit where \
                  measurement ends it"
             );
-            let mut segments = rich_segments_from_text("α");
+            let mut segments = rich_segments_from_text("Ж");
             segments[0].bold = bold;
             segments[0].italic = italic;
-            let rich = RichText {
+            let rich = RichText::new(
                 segments,
-                color: Color::BLACK,
-                font_size: FALLBACK_SIZE,
-                font: "Comic Neue".to_string(),
-                align: crate::text::TextAlign::Left,
-            };
+                Color::BLACK,
+                FALLBACK_SIZE,
+                "Dewdrop Pen".to_string(),
+            )
+            .with_align(crate::text::TextAlign::Left);
             assert_eq!(measure_rich_text(&rich, policy).width, alpha.width);
 
-            let drawn = draw(&[("α", 4.0)]);
-            assert!(has_ink(&drawn), "fallback 'α' must ink");
+            let drawn = draw(&[("Ж", 4.0)]);
+            assert!(has_ink(&drawn), "fallback 'Ж' must ink");
             assert!(
                 drawn != draw(&[(NOTDEF_TEXT, 4.0)]),
-                "'α' (bold={bold} italic={italic}) must not be the .notdef box"
+                "'Ж' (bold={bold} italic={italic}) must not be the .notdef box"
             );
             assert_ne!(alpha, measure(NOTDEF_TEXT));
         }
     }
 
     // The per-glyph fallback sits behind the handwritten face: under the
-    // sketch policy every glyph Comic Neue covers keeps the bundled
+    // sketch policy every glyph Dewdrop Pen covers keeps the bundled
     // handwritten face whatever the family — including a registered copy of
-    // Comic Neue, which rasterizes differently (hinted, not emboldened).
+    // Dewdrop Pen, which rasterizes differently (not emboldened).
     #[test]
-    fn sketch_policy_keeps_comic_neue_for_covered_glyphs() {
+    fn sketch_policy_keeps_dewdrop_pen_for_covered_glyphs() {
         let _font_registration = FONT_REGISTRATION_TEST_LOCK
             .lock()
             .expect("font registration test lock poisoned");
@@ -2872,7 +3192,7 @@ mod tests {
             let standard =
                 measure_plain_text(text, "", FALLBACK_SIZE, bold, italic, FontPolicy::Standard);
             assert_ne!(measure(""), standard, "fixture: sketch swaps the face");
-            for family in ["Comic Neue", BUNDLED_FAMILY, "Definitely Not A Font"] {
+            for family in ["Dewdrop Pen", BUNDLED_FAMILY, "Definitely Not A Font"] {
                 assert_eq!(measure(family), measure(""), "{family:?} bold={bold}");
                 assert!(
                     draw(family) == draw(""),
@@ -2884,7 +3204,7 @@ mod tests {
 
     // A fallback decision is redone when a registration publishes a new font
     // generation. Only this test registers the Liberation Sans italic faces:
-    // first the italic face is the registered match for a bold-italic 'α'
+    // first the italic face is the registered match for a bold-italic 'Ж'
     // (style before weight), then the bold-italic face takes over.
     #[test]
     fn registering_a_covering_face_changes_the_fallback() {
@@ -2894,7 +3214,7 @@ mod tests {
         register_font_bytes(HANDWRITTEN_REGULAR.to_vec()).unwrap();
         let measure = |family: &str, bold: bool, italic: bool| {
             measure_plain_text(
-                "α",
+                "Ж",
                 family,
                 FALLBACK_SIZE,
                 bold,
@@ -2903,41 +3223,42 @@ mod tests {
             )
         };
         let draw = |family: &str, bold: bool, italic: bool| {
-            draw_runs(&[("α", 4.0)], family, bold, italic, FontPolicy::Standard)
+            draw_runs(&[("Ж", 4.0)], family, bold, italic, FontPolicy::Standard)
         };
         let italic = register_font_bytes(EMBEDDED_ITALIC.to_vec()).unwrap();
         assert_eq!(italic, [BUNDLED_FAMILY]);
-        let before = measure("Comic Neue", true, true);
+        let before = measure("Dewdrop Pen", true, true);
         assert_eq!(
             before,
             measure("", false, true),
-            "the italic face draws 'α'"
+            "the italic face draws 'Ж'"
         );
-        assert!(draw("Comic Neue", true, true) == draw("", false, true));
+        assert!(draw("Dewdrop Pen", true, true) == draw("", false, true));
 
         let bold_italic = register_font_bytes(EMBEDDED_BOLD_ITALIC.to_vec()).unwrap();
         assert_eq!(bold_italic, [BUNDLED_FAMILY]);
-        let after = measure("Comic Neue", true, true);
+        let after = measure("Dewdrop Pen", true, true);
         assert_ne!(after, before, "the new registration must be seen");
         assert_eq!(
             after,
             measure("", true, true),
-            "the bold-italic face draws 'α'"
+            "the bold-italic face draws 'Ж'"
         );
-        assert!(draw("Comic Neue", true, true) == draw("", true, true));
+        assert!(draw("Dewdrop Pen", true, true) == draw("", true, true));
     }
 
-    // A zero-width space inside a Comic Neue run (which lacks U+200B) takes
-    // a face's empty glyph instead of Comic Neue's `.notdef` box.
+    // A zero-width space inside a run of a registered family draws nothing:
+    // the face's own empty glyph, or a face's empty glyph when it lacks
+    // U+200B, never a `.notdef` box.
     #[test]
-    fn zero_width_space_in_comic_neue_draws_no_box() {
+    fn zero_width_space_in_a_registered_run_draws_no_box() {
         let _font_registration = FONT_REGISTRATION_TEST_LOCK
             .lock()
             .expect("font registration test lock poisoned");
         register_font_bytes(HANDWRITTEN_REGULAR.to_vec()).unwrap();
         for (family, policy) in [
-            ("Comic Neue", FontPolicy::Standard),
-            ("Comic Neue", FontPolicy::Handwritten),
+            ("Dewdrop Pen", FontPolicy::Standard),
+            ("Dewdrop Pen", FontPolicy::Handwritten),
             ("", FontPolicy::Handwritten),
         ] {
             let measure =
@@ -3008,13 +3329,7 @@ mod tests {
 
     /// A rich text of `segments` at the fallback size in the default family.
     fn rich_of(segments: Vec<RichSegment>) -> RichText {
-        RichText {
-            segments,
-            color: Color::BLACK,
-            font_size: FALLBACK_SIZE,
-            font: String::new(),
-            align: TextAlign::Left,
-        }
+        RichText::new(segments, Color::BLACK, FALLBACK_SIZE, String::new())
     }
 
     /// A segment drawing `c` in the given style and script flags.
@@ -3025,13 +3340,11 @@ mod tests {
         superscript: bool,
         subscript: bool,
     ) -> RichSegment {
-        RichSegment {
-            bold,
-            italic,
-            superscript,
-            subscript,
-            ..RichSegment::plain(c)
-        }
+        RichSegment::plain(c)
+            .with_bold(bold)
+            .with_italic(italic)
+            .with_superscript(superscript)
+            .with_subscript(subscript)
     }
 
     /// Draw rich `runs` of (text, left x) onto one fresh canvas, in order,
@@ -3090,8 +3403,9 @@ mod tests {
 
     // #353: U+207B, U+207A and the rest of the Unicode scripts draw as their
     // base character at the script position, the same pixels as a styled
-    // base segment, on every host: the bundled faces lack U+207A and U+207B
-    // and installed faces do not matter. The pen after a mapped character
+    // base segment, on every host: the bundled Liberation Sans faces lack
+    // U+207A and U+207B, installed faces do not matter, and the Dewdrop Pen
+    // faces, which have them, draw the mapped base character all the same. The pen after a mapped character
     // sits where measurement ends it, and the drawing is never the .notdef
     // box.
     #[test]
@@ -3105,8 +3419,6 @@ mod tests {
             EMBEDDED_BOLD,
             EMBEDDED_ITALIC,
             EMBEDDED_BOLD_ITALIC,
-            HANDWRITTEN_REGULAR,
-            HANDWRITTEN_BOLD,
         ];
         for ch in ['\u{207A}', '\u{207B}'] {
             for bytes in bundled {
@@ -3163,12 +3475,13 @@ mod tests {
     #[test]
     fn legend_symbol_forms_share_exact_width() {
         use crate::config::{LegendEntryKind, symbol_segments};
-        let mk = |kind: &LegendEntryKind| RichText {
-            segments: symbol_segments(kind, Color::BLACK),
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |kind: &LegendEntryKind| {
+            RichText::new(
+                symbol_segments(kind, Color::BLACK),
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         let line = measure_rich_text_std(&mk(&LegendEntryKind::Line));
         let scatter = measure_rich_text_std(&mk(&LegendEntryKind::Scatter));
@@ -3207,12 +3520,13 @@ mod tests {
     // width. This is what equalizes legend symbol fields.
     #[test]
     fn rich_text_tab_aligns_columns_across_lines() {
-        let mk = |s: &str| RichText {
-            segments: rich_segments_from_text(s),
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |s: &str| {
+            RichText::new(
+                rich_segments_from_text(s),
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         // Line 1 pre-tab cell ("WWW") is much wider than line 2's ("i").
         let rt = mk("WWW\tX\ni\tX");
@@ -3249,10 +3563,7 @@ mod tests {
     }
 
     fn aligned(s: &str, align: TextAlign) -> RichText {
-        RichText {
-            align,
-            ..RichText::plain(s, Color::BLACK, 16.0, "")
-        }
+        RichText::plain(s, Color::BLACK, 16.0, "").with_align(align)
     }
 
     fn draw_to_rgba(rt: &RichText, size: (u32, u32), origin: (f32, f32)) -> Vec<u8> {
@@ -3379,12 +3690,13 @@ mod tests {
     // widest line, and drawing puts ink in two vertically separated bands.
     #[test]
     fn rich_text_newline_breaks_lines() {
-        let mk = |s: &str| RichText {
-            segments: rich_segments_from_text(s),
-            color: Color::BLACK,
-            font_size: 16.0,
-            font: String::new(),
-            align: TextAlign::Left,
+        let mk = |s: &str| {
+            RichText::new(
+                rich_segments_from_text(s),
+                Color::BLACK,
+                16.0,
+                String::new(),
+            )
         };
         let one = measure_rich_text_std(&mk("abc"));
         let two = measure_rich_text_std(&mk("abc\nde"));
@@ -3421,13 +3733,8 @@ mod tests {
         let mut segments = rich_segments_from_text("ll");
         segments[0].color = Some(red);
         segments[0].underline = true;
-        let rt = RichText {
-            segments,
-            color: Color::BLACK, // document default stays black
-            font_size: 24.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
+        let rt = // document default stays black
+RichText::new(segments, Color::BLACK, 24.0, String::new());
 
         let mut canvas = Canvas::new(60, 40).unwrap();
         draw_rich_text(&mut canvas, &rt, (5.0, 30.0), FontPolicy::Standard).unwrap();
@@ -3459,13 +3766,7 @@ mod tests {
             if override_first {
                 segments[0].font_size = Some(36.0);
             }
-            RichText {
-                segments,
-                color: Color::BLACK,
-                font_size: 16.0,
-                font: String::new(),
-                align: TextAlign::Left,
-            }
+            RichText::new(segments, Color::BLACK, 16.0, String::new())
         };
         let plain = measure_rich_text_std(&mk(false));
         let overridden = measure_rich_text_std(&mk(true));
@@ -3487,20 +3788,14 @@ mod tests {
     // rich drawing must produce ink too.
     #[test]
     fn rich_text_superscript_extends_envelope() {
-        let plain = RichText {
-            segments: rich_segments_from_text("10"),
-            color: Color::BLACK,
-            font_size: 18.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
-        let sup = RichText {
-            segments: rich_segments_from_text("10³"), // '³' maps to a superscript segment
-            color: Color::BLACK,
-            font_size: 18.0,
-            font: String::new(),
-            align: TextAlign::Left,
-        };
+        let plain = RichText::new(
+            rich_segments_from_text("10"),
+            Color::BLACK,
+            18.0,
+            String::new(),
+        );
+        let sup = // '³' maps to a superscript segment
+RichText::new(rich_segments_from_text("10³"), Color::BLACK, 18.0, String::new());
         let m_plain = measure_rich_text_std(&plain);
         let m_sup = measure_rich_text_std(&sup);
         assert!(
@@ -3520,12 +3815,9 @@ mod tests {
     // alphabet.
     #[test]
     fn char_set_picks_the_drawn_character() {
-        let with = |text: char, char_set: CharSet| RichText {
-            segments: vec![RichSegment {
-                char_set,
-                ..RichSegment::plain(text)
-            }],
-            ..RichText::plain("", Color::BLACK, 20.0, "")
+        let with = |text: char, char_set: CharSet| {
+            RichText::plain("", Color::BLACK, 20.0, "")
+                .with_segments(vec![RichSegment::plain(text).with_char_set(char_set)])
         };
         let draw = |rt: &RichText| draw_to_rgba(rt, (40, 40), (5.0, 30.0));
 
@@ -3539,15 +3831,13 @@ mod tests {
         for c in ['a', '∑', '≤', '∂'] {
             let math = with(c, CharSet::Math);
             let (font, glyph) = face(&math, &math.segments[0], c).expect("in the math face");
-            assert_eq!(font.key, math_font::bundled_math_font().key);
+            assert_eq!(font.key, math_font::bundled_math_font().unwrap().key);
             assert_eq!(glyph, font.charmap().map(c), "math {c} draws as given");
             assert_ne!(draw(&math), draw(&with(c, CharSet::Text)));
         }
-        let italic = RichSegment {
-            char_set: CharSet::Math,
-            italic: true,
-            ..RichSegment::plain('x')
-        };
+        let italic = RichSegment::plain('x')
+            .with_char_set(CharSet::Math)
+            .with_italic(true);
         let rt = with('x', CharSet::Math);
         let (font, glyph) = face(&rt, &italic, 'x').unwrap();
         assert_eq!(glyph, font.charmap().map('\u{1D465}'));
@@ -3599,11 +3889,11 @@ mod tests {
         );
 
         let flags = |superscript: bool, subscript: bool| {
-            DrawnChar::of(&RichSegment {
-                superscript,
-                subscript,
-                ..RichSegment::plain('2')
-            })
+            DrawnChar::of(
+                &RichSegment::plain('2')
+                    .with_superscript(superscript)
+                    .with_subscript(subscript),
+            )
             .position
         };
         assert_eq!(flags(false, false), ScriptPosition::Base);
@@ -3618,7 +3908,7 @@ mod tests {
     #[test]
     fn rich_text_scripts_measure_through_the_script_placement() {
         let base = 20.0;
-        let font = |ch| glyph_font(FontPolicy::Standard, "", false, false, ch);
+        let font = |ch| glyph_font(FontPolicy::Standard, "", false, false, ch).unwrap();
         for (text, position) in [
             ("x²", ScriptPosition::Superscript),
             ("x₂", ScriptPosition::Subscript),
@@ -3645,8 +3935,8 @@ mod tests {
     /// OUTLINE_VERBS_MATCH_POINTS (#152): `glyph_outline` reads one point
     /// per `MoveTo` and `LineTo`, three per `CurveTo` and two per `QuadTo`
     /// from the scaled outline. For every glyph id of every bundled face
-    /// (the four Liberation Sans styles, both Comic Neue weights, which are
-    /// emboldened, and the math face), `.notdef` and one id past the face
+    /// (the four Liberation Sans styles, the four Dewdrop Pen styles, which
+    /// are emboldened, and the math face), `.notdef` and one id past the face
     /// included, at a hinted and an unhinted size, those counts add up to
     /// the outline's points, and `glyph_outline` hands out one segment per
     /// verb.
@@ -3658,10 +3948,13 @@ mod tests {
             embedded_font(true, false),
             embedded_font(false, true),
             embedded_font(true, true),
-            handwritten_font(false),
-            handwritten_font(true),
+            handwritten_font(false, false),
+            handwritten_font(true, false),
+            handwritten_font(false, true),
+            handwritten_font(true, true),
             math_font::bundled_math_font(),
-        ];
+        ]
+        .map(Option::unwrap);
         for font in faces {
             let count = font.metrics(&[]).glyph_count;
             assert!(count > 1);

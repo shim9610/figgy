@@ -747,12 +747,10 @@ impl SeriesConfig {
         self
     }
 
-    /// Fill between an x-y line and the horizontal line `y = baseline`.
+    /// Fill between an x-y or monotonic line and the horizontal line
+    /// `y = baseline` (a monotonic line fills under its envelope, #532).
     pub fn fill_to(mut self, baseline: f64) -> Self {
-        if let DataRenderType::Xy(XySeries {
-            line: Some(line), ..
-        }) = &mut self.render_type
-        {
+        if let Some(line) = self.baseline_fill_line() {
             line.fill = Some(LineFill::ToBaseline(baseline));
         }
         self

@@ -24,8 +24,8 @@ pub(crate) struct StyleVariant {
 
 /// sketch: `[0] = (amplitude_px, wavelength_px, seed, 0)`, rest 0.
 pub(super) fn pack_sketch_params(style: &DrawStyle) -> [f32; 12] {
-    match style.sketch() {
-        Some(crate::config::SketchOptions {
+    match style.sketch().map(model::internal::fields::sketch_options) {
+        Some(model::internal::fields::SketchOptionsFields {
             amplitude_px,
             wavelength_px,
             seed,
@@ -52,8 +52,11 @@ pub(super) fn pack_sketch_params(style: &DrawStyle) -> [f32; 12] {
 /// `[2] = (structure_scale, star_brightness, 0, 0)`.
 /// `glow`/`nebula`/`dust` are CPU-raster parameters and never reach the GPU.
 pub(super) fn pack_milkyway_params(style: &DrawStyle) -> [f32; 12] {
-    match style.milkyway() {
-        Some(crate::config::MilkywayOptions {
+    match style
+        .milkyway()
+        .map(model::internal::fields::milkyway_options)
+    {
+        Some(model::internal::fields::MilkywayOptionsFields {
             star_density,
             ribbon_width_px,
             ribbon_intensity,
@@ -89,8 +92,11 @@ pub(super) fn pack_milkyway_params(style: &DrawStyle) -> [f32; 12] {
 /// `[1]`/`[2]` = 0.
 /// Only ScatterLine series use this style.
 pub(super) fn pack_constellation_params(style: &DrawStyle) -> [f32; 12] {
-    match style.constellation() {
-        Some(crate::config::ConstellationOptions {
+    match style
+        .constellation()
+        .map(model::internal::fields::constellation_options)
+    {
+        Some(model::internal::fields::ConstellationOptionsFields {
             star_opacity,
             line_opacity,
         }) => [
@@ -565,10 +571,16 @@ pub(super) fn range_bar_style_map(
     let states: &[crate::data_config::RangeStateStyle] = match &bars.color_by {
         RangeColor::State { styles, .. } => styles,
         RangeColor::Single | RangeColor::Direction { .. } | RangeColor::ByRow { .. } => &[],
+        // #551: a variant this renderer does not know; covered by
+        // `RangeColor::ALL`. No state slots.
+        _ => &[],
     };
     let rows: &[Color] = match &bars.color_by {
         RangeColor::ByRow { colors } => colors,
         RangeColor::Single | RangeColor::Direction { .. } | RangeColor::State { .. } => &[],
+        // #551: a variant this renderer does not know; covered by
+        // `RangeColor::ALL`. No row slots.
+        _ => &[],
     };
     let slot_count = RANGE_SLOT_STATES as usize + states.len() + rows.len();
     let mut parts = [none; RANGE_SLOT_STATES as usize];
@@ -702,6 +714,9 @@ pub(super) fn box_points_style_map(
     let shape = match style.shape {
         BoxOutlierShape::Circle => 0,
         BoxOutlierShape::Square => 1,
+        // #551: a variant this renderer does not know; covered by
+        // `BoxOutlierShape::ALL`. Drawn as a circle.
+        _ => 0,
     } + if style.filled { BOX_POINTS_FILLED } else { 0 };
     let slot = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(style.color),
@@ -811,6 +826,9 @@ pub(super) fn box_plot_part_slots(
             match outlier_shape {
                 crate::data_config::BoxOutlierShape::Circle => 0.0,
                 crate::data_config::BoxOutlierShape::Square => 1.0,
+                // #551: a variant this renderer does not know; covered by
+                // `BoxOutlierShape::ALL`. Drawn as a circle.
+                _ => 0.0,
             },
             if *outlier_filled { 1.0 } else { 0.0 },
         ],
@@ -1002,28 +1020,31 @@ pub fn draw_style_supports(style: &DrawStyle, render_type: &DataRenderType) -> b
 /// than something wrong — but it would be correct by accident. The compiler
 /// stopping here makes it a decision.
 pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
+    use model::internal::fields::XySeriesFields;
     match rt {
-        DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(_),
-            line: Some(_),
-            errors: None,
-            stem: None,
-        }) => true,
-        // Stems are dropped with the series, as error bars are (#206).
-        DataRenderType::Xy(crate::data_config::XySeries { stem: Some(_), .. })
-        | DataRenderType::Xy(crate::data_config::XySeries { scatter: None, .. })
-        | DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(_),
-            line: None,
-            errors: None,
-            ..
-        })
-        | DataRenderType::Xy(crate::data_config::XySeries {
-            scatter: Some(_),
-            errors: Some(_),
-            ..
-        })
-        | DataRenderType::Histogram(_)
+        DataRenderType::Xy(xy) => match model::internal::fields::xy_series(xy) {
+            XySeriesFields {
+                scatter: Some(_),
+                line: Some(_),
+                errors: None,
+                stem: None,
+            } => true,
+            // Stems are dropped with the series, as error bars are (#206).
+            XySeriesFields { stem: Some(_), .. }
+            | XySeriesFields { scatter: None, .. }
+            | XySeriesFields {
+                scatter: Some(_),
+                line: None,
+                errors: None,
+                ..
+            }
+            | XySeriesFields {
+                scatter: Some(_),
+                errors: Some(_),
+                ..
+            } => false,
+        },
+        DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
         | DataRenderType::Vector(_)
@@ -1127,7 +1148,7 @@ impl Renderer {
         // (star placement, sketch wobble). Derived from the series id, so the
         // result stays deterministic for a given config; renaming a series
         // re-rolls its pattern.
-        let SeriesConfig {
+        let model::internal::fields::SeriesConfigFields {
             series_id,
             // Identity and column bindings: not part of the GPU style.
             source_id: _,
@@ -1136,7 +1157,7 @@ impl Renderer {
             y_column: _,
             z_column: _,
             render_type,
-        } = cfg;
+        } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);
         // A parallel series' rows take its line's colour and width (#141);
         // `extract_line` answers none for it, since its rows are not the
@@ -1194,6 +1215,10 @@ impl Renderer {
                     LineFill::ToSeries(_) => {
                         s.primitive_flags |= crate::line_step::AREA_FILL_TO_SERIES;
                     }
+                    // #551: a variant this renderer does not know; covered by
+                    // `LineFill::ALL`. The area layer refuses
+                    // it, so this style is never drawn.
+                    _ => {}
                 }
                 s.series_salt = series_salt;
                 s
@@ -1252,13 +1277,13 @@ impl Renderer {
             _ => None,
         }
         .map(|stem| {
-            let crate::data_config::Stem {
+            let model::internal::fields::StemFields {
                 baseline,
                 direction,
                 color,
                 width,
                 line_style,
-            } = stem;
+            } = model::internal::fields::stem(stem);
             let mut s = PrimitiveStyle::from_color_with_width(*color, width * scale);
             s.pack_dash_pattern(line_style.pattern(), scale);
             let (hi, lo) = crate::data::split_f64_to_f32_pair(*baseline);

@@ -38,9 +38,9 @@ use crate::data_config::{MAX_CATEGORY_BAR_LABEL_CHARS, MAX_VALUE_LABEL_OFFSET, S
 use crate::layout::{NudgeReject, NudgeResult};
 use crate::text::RichText;
 
-mod placement;
+pub(crate) mod placement;
 
-pub use placement::*;
+pub use placement::{LevelHit, LevelLayout};
 
 /// The most characters of one text field of a level, limit or transition
 /// (configuration, term, J, reference, intensity, …): a text-length limit,
@@ -51,6 +51,7 @@ pub(crate) const MAX_ENERGY_LEVEL_FIELD_CHARS: usize = MAX_CATEGORY_BAR_LABEL_CH
 /// and their look. See the [module documentation](self).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct EnergyLevelSeries {
     /// The levels, in the host's order (a levels file's row order). A
     /// series that shows another one's levels (`source`) keeps this empty.
@@ -107,9 +108,61 @@ pub struct EnergyLevelSeries {
     pub source: Option<String>,
 }
 
+impl EnergyLevelSeries {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `EnergyLevelSeries::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::grotrian_level_series()
+    }
+
+    /// Sets [`Self::levels`], for chained construction.
+    pub fn with_levels(mut self, levels: Vec<EnergyLevel>) -> Self {
+        self.levels = levels;
+        self
+    }
+
+    /// Sets [`Self::limits`], for chained construction.
+    pub fn with_limits(mut self, limits: Vec<IonizationLimit>) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Sets [`Self::transitions`], for chained construction.
+    pub fn with_transitions(mut self, transitions: Vec<Transition>) -> Self {
+        self.transitions = transitions;
+        self
+    }
+
+    /// Sets [`Self::bands`], for chained construction.
+    pub fn with_bands(mut self, bands: Vec<LevelBand>) -> Self {
+        self.bands = bands;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: EnergyLevelStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::show`], for chained construction.
+    pub fn with_show(mut self, show: LevelView) -> Self {
+        self.show = show;
+        self
+    }
+
+    /// Sets [`Self::source`], for chained construction.
+    pub fn with_source(mut self, source: Option<String>) -> Self {
+        self.source = source;
+        self
+    }
+}
+
 /// One level: a row of a NIST levels file.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct EnergyLevel {
     /// Unique within the series; transitions and multiplets name levels by
     /// it.
@@ -192,9 +245,118 @@ pub struct EnergyLevel {
     pub label_offset: [f32; 2],
 }
 
+impl EnergyLevel {
+    /// A level `id` in the slot `column` at `energy`, with no designation,
+    /// statistical weight, uncertainty, reference or label, in the default
+    /// role.
+    pub fn new(id: impl Into<String>, column: impl Into<String>, energy: f64) -> Self {
+        Self {
+            id: id.into(),
+            column: column.into(),
+            energy,
+            configuration: String::new(),
+            term: String::new(),
+            j: String::new(),
+            g: None,
+            prefix: String::new(),
+            suffix: String::new(),
+            uncertainty: None,
+            reference: String::new(),
+            role: crate::defaults::level_role(),
+            label: None,
+            label_offset: [0.0; 2],
+        }
+    }
+
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: String) -> Self {
+        self.column = column;
+        self
+    }
+
+    /// Sets [`Self::configuration`], for chained construction.
+    pub fn with_configuration(mut self, configuration: String) -> Self {
+        self.configuration = configuration;
+        self
+    }
+
+    /// Sets [`Self::term`], for chained construction.
+    pub fn with_term(mut self, term: String) -> Self {
+        self.term = term;
+        self
+    }
+
+    /// Sets [`Self::j`], for chained construction.
+    pub fn with_j(mut self, j: String) -> Self {
+        self.j = j;
+        self
+    }
+
+    /// Sets [`Self::g`], for chained construction.
+    pub fn with_g(mut self, g: Option<f64>) -> Self {
+        self.g = g;
+        self
+    }
+
+    /// Sets [`Self::prefix`], for chained construction.
+    pub fn with_prefix(mut self, prefix: String) -> Self {
+        self.prefix = prefix;
+        self
+    }
+
+    /// Sets [`Self::energy`], for chained construction.
+    pub fn with_energy(mut self, energy: f64) -> Self {
+        self.energy = energy;
+        self
+    }
+
+    /// Sets [`Self::suffix`], for chained construction.
+    pub fn with_suffix(mut self, suffix: String) -> Self {
+        self.suffix = suffix;
+        self
+    }
+
+    /// Sets [`Self::uncertainty`], for chained construction.
+    pub fn with_uncertainty(mut self, uncertainty: Option<f64>) -> Self {
+        self.uncertainty = uncertainty;
+        self
+    }
+
+    /// Sets [`Self::reference`], for chained construction.
+    pub fn with_reference(mut self, reference: String) -> Self {
+        self.reference = reference;
+        self
+    }
+
+    /// Sets [`Self::role`], for chained construction.
+    pub fn with_role(mut self, role: LevelRole) -> Self {
+        self.role = role;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+}
+
 /// What a level row is in a fine-structure multiplet.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LevelRole {
     /// A level drawn in the main view: a single J, or an unresolved
     /// multiplet as NIST lists it.
@@ -226,6 +388,7 @@ impl LevelRole {
 /// Which levels a series draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LevelView {
     /// Levels and multiplet centroids; fine-structure components are not
     /// drawn.
@@ -248,6 +411,7 @@ impl LevelView {
 /// annotations [`EnergyLevelSeries::continuum_annotations`] writes.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct IonizationLimit {
     /// Unique among the series' limits.
     pub id: String,
@@ -278,6 +442,56 @@ pub struct IonizationLimit {
         serde(default, skip_serializing_if = "String::is_empty")
     )]
     pub reference: String,
+}
+
+impl IonizationLimit {
+    /// A limit `id` at `energy`, with no label, uncertainty or reference.
+    pub fn new(id: impl Into<String>, energy: f64) -> Self {
+        Self {
+            id: id.into(),
+            energy,
+            label: None,
+            label_offset: [0.0; 2],
+            uncertainty: None,
+            reference: String::new(),
+        }
+    }
+
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::energy`], for chained construction.
+    pub fn with_energy(mut self, energy: f64) -> Self {
+        self.energy = energy;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+
+    /// Sets [`Self::uncertainty`], for chained construction.
+    pub fn with_uncertainty(mut self, uncertainty: Option<f64>) -> Self {
+        self.uncertainty = uncertainty;
+        self
+    }
+
+    /// Sets [`Self::reference`], for chained construction.
+    pub fn with_reference(mut self, reference: String) -> Self {
+        self.reference = reference;
+        self
+    }
 }
 
 /// One transition the host chose to draw: a row of a NIST lines file. Its
@@ -401,6 +615,7 @@ pub struct Transition {
 /// The look of an energy-level series.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct EnergyLevelStyle {
     /// The level strokes.
     #[cfg_attr(
@@ -449,11 +664,63 @@ pub struct EnergyLevelStyle {
     pub wavelength_labels: Option<WavelengthLabels>,
 }
 
+impl EnergyLevelStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `EnergyLevelStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::grotrian_level_style()
+    }
+
+    /// Sets [`Self::level`], for chained construction.
+    pub fn with_level(mut self, level: LevelStrokeStyle) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// Sets [`Self::limit`], for chained construction.
+    pub fn with_limit(mut self, limit: AnnotationLineStyle) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Sets [`Self::transition`], for chained construction.
+    pub fn with_transition(mut self, transition: TransitionArrowStyle) -> Self {
+        self.transition = transition;
+        self
+    }
+
+    /// Sets [`Self::label_side`], for chained construction.
+    pub fn with_label_side(mut self, label_side: LevelLabelSide) -> Self {
+        self.label_side = label_side;
+        self
+    }
+
+    /// Sets [`Self::picked_width_scale`], for chained construction.
+    pub fn with_picked_width_scale(mut self, picked_width_scale: f32) -> Self {
+        self.picked_width_scale = picked_width_scale;
+        self
+    }
+
+    /// Sets [`Self::band`], for chained construction.
+    pub fn with_band(mut self, band: LevelBandStyle) -> Self {
+        self.band = band;
+        self
+    }
+
+    /// Sets [`Self::wavelength_labels`], for chained construction.
+    pub fn with_wavelength_labels(mut self, wavelength_labels: Option<WavelengthLabels>) -> Self {
+        self.wavelength_labels = wavelength_labels;
+        self
+    }
+}
+
 /// How a transition's `wavelength` is written as its drawn label (#258).
 /// The renderer formats the host's value for display and nothing else: it
 /// converts no unit and chooses between no values.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct WavelengthLabels {
     /// The number's form: fixed decimals (at most
     /// `MAX_WAVELENGTH_DECIMALS`) or the automatic form, and whether
@@ -476,6 +743,33 @@ pub struct WavelengthLabels {
     /// text, the style a host label carries. Its segments are not drawn;
     /// the label's characters are the formatted wavelength.
     pub text: RichText,
+}
+
+impl WavelengthLabels {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `WavelengthLabels::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::wavelength_labels()
+    }
+
+    /// Sets [`Self::format`], for chained construction.
+    pub fn with_format(mut self, format: crate::format::PlainNumberFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Sets [`Self::unit`], for chained construction.
+    pub fn with_unit(mut self, unit: Option<String>) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: RichText) -> Self {
+        self.text = text;
+        self
+    }
 }
 
 /// The most fixed decimals a wavelength label prints: past it an `f64`
@@ -534,6 +828,7 @@ impl EnergyLevelStyle {
 /// The look of the level strokes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct LevelStrokeStyle {
     /// The stroke colour, opaque: the series colour, its legend swatch and
     /// the colour a palette cycle sets.
@@ -544,9 +839,37 @@ pub struct LevelStrokeStyle {
     pub slot_fraction: f32,
 }
 
+impl LevelStrokeStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `LevelStrokeStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::grotrian_level_stroke_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::slot_fraction`], for chained construction.
+    pub fn with_slot_fraction(mut self, slot_fraction: f32) -> Self {
+        self.slot_fraction = slot_fraction;
+        self
+    }
+}
+
 /// The look of the transition arrows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct TransitionArrowStyle {
     /// The arrow colour when it is not mapped.
     pub color: Color,
@@ -580,6 +903,63 @@ pub struct TransitionArrowStyle {
     pub color_by_wavelength: Option<SpectralColors>,
 }
 
+impl TransitionArrowStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `TransitionArrowStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::grotrian_transition_arrow_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::head_length`], for chained construction.
+    pub fn with_head_length(mut self, head_length: f32) -> Self {
+        self.head_length = head_length;
+        self
+    }
+
+    /// Sets [`Self::head_width`], for chained construction.
+    pub fn with_head_width(mut self, head_width: f32) -> Self {
+        self.head_width = head_width;
+        self
+    }
+
+    /// Sets [`Self::direction`], for chained construction.
+    pub fn with_direction(mut self, direction: TransitionDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    /// Sets [`Self::color_by_value`], for chained construction.
+    pub fn with_color_by_value(mut self, color_by_value: bool) -> Self {
+        self.color_by_value = color_by_value;
+        self
+    }
+
+    /// Sets [`Self::label_knockout`], for chained construction.
+    pub fn with_label_knockout(mut self, label_knockout: bool) -> Self {
+        self.label_knockout = label_knockout;
+        self
+    }
+
+    /// Sets [`Self::color_by_wavelength`], for chained construction.
+    pub fn with_color_by_wavelength(mut self, color_by_wavelength: Option<SpectralColors>) -> Self {
+        self.color_by_wavelength = color_by_wavelength;
+        self
+    }
+}
+
 /// How [`TransitionArrowStyle::color_by_wavelength`] colours an arrow by
 /// its wavelength (#357). Inside the visible band, 380 to 750 nm after
 /// converting from `unit`, an arrow takes the spectral colour of its
@@ -588,6 +968,7 @@ pub struct TransitionArrowStyle {
 /// 750 nm); below the band it takes `ultraviolet`, above it `infrared`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct SpectralColors {
     /// The unit the transitions' `wavelength` values are written in.
     pub unit: WavelengthUnit,
@@ -597,10 +978,38 @@ pub struct SpectralColors {
     pub infrared: Color,
 }
 
+impl SpectralColors {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `SpectralColors::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::spectral_colors()
+    }
+
+    /// Sets [`Self::unit`], for chained construction.
+    pub fn with_unit(mut self, unit: WavelengthUnit) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Sets [`Self::ultraviolet`], for chained construction.
+    pub fn with_ultraviolet(mut self, ultraviolet: Color) -> Self {
+        self.ultraviolet = ultraviolet;
+        self
+    }
+
+    /// Sets [`Self::infrared`], for chained construction.
+    pub fn with_infrared(mut self, infrared: Color) -> Self {
+        self.infrared = infrared;
+        self
+    }
+}
+
 /// The unit of a transition's `wavelength` for
 /// [`SpectralColors`] (#357).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum WavelengthUnit {
     /// Nanometres.
     Nm,
@@ -680,6 +1089,7 @@ fn spectral_rgb(nm: f64) -> Color {
 /// Which end of a transition arrow carries the head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TransitionDirection {
     /// From the upper level down to the lower one.
     Emission,
@@ -692,6 +1102,7 @@ pub enum TransitionDirection {
 /// Where a level's label sits against its stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LevelLabelSide {
     /// Past the stroke's right end, centred on it.
     Right,
@@ -707,6 +1118,7 @@ pub enum LevelLabelSide {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum LabelPart {
     Level,
     Transition,
@@ -715,12 +1127,38 @@ pub enum LabelPart {
     Band,
 }
 
+impl LabelPart {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Level, Self::Transition, Self::Limit, Self::Band];
+}
+
+/// [`LabelPart::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn label_part_all_lists_every_variant() {
+    const ARMS: usize = 4;
+    let position = |value: &LabelPart| match value {
+        crate::energy_levels::LabelPart::Level => 0,
+        LabelPart::Transition => 1,
+        LabelPart::Limit => 2,
+        LabelPart::Band => 3,
+    };
+    let positions: Vec<usize> = LabelPart::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// A run of levels of one column the host shows as one band (#205): a
 /// light fill from its first level to its last, one label beside it, and
 /// the levels inside drawn thin without their own labels. The host chooses
 /// the run, as it chooses the transitions it draws.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct LevelBand {
     pub id: String,
     /// The column the band lies in; its levels' column.
@@ -741,6 +1179,62 @@ pub struct LevelBand {
     pub label_offset: [f32; 2],
 }
 
+impl LevelBand {
+    /// A band `id` in the slot `column` from the level `first` to the level
+    /// `last`, with no label.
+    pub fn new(
+        id: impl Into<String>,
+        column: impl Into<String>,
+        first: impl Into<String>,
+        last: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            column: column.into(),
+            first: first.into(),
+            last: last.into(),
+            label: None,
+            label_offset: [0.0; 2],
+        }
+    }
+
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: String) -> Self {
+        self.column = column;
+        self
+    }
+
+    /// Sets [`Self::first`], for chained construction.
+    pub fn with_first(mut self, first: String) -> Self {
+        self.first = first;
+        self
+    }
+
+    /// Sets [`Self::last`], for chained construction.
+    pub fn with_last(mut self, last: String) -> Self {
+        self.last = last;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+}
+
 /// The look of the level bands (#205).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -748,11 +1242,33 @@ pub struct LevelBand {
     feature = "serde",
     serde(default = "crate::defaults::level_band_style")
 )]
+#[non_exhaustive]
 pub struct LevelBandStyle {
     /// The band's fill.
     pub fill: Color,
     /// The width of the levels inside a band, logical pixels, in `0..=16`.
     pub inner_width: f32,
+}
+
+impl LevelBandStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `LevelBandStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::level_band_style()
+    }
+
+    /// Sets [`Self::fill`], for chained construction.
+    pub fn with_fill(mut self, fill: Color) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// Sets [`Self::inner_width`], for chained construction.
+    pub fn with_inner_width(mut self, inner_width: f32) -> Self {
+        self.inner_width = inner_width;
+        self
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -1336,6 +1852,7 @@ impl crate::config::Config {
 
 /// The picked row of an energy-level series the emit widens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PickedRow {
     Level(usize),
     Transition(usize),
@@ -1471,6 +1988,7 @@ impl crate::config::Config {
 /// draws them and the inset's plot lies clear of the window, the two
 /// connectors from the window's facing corners to the inset's plot.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct InsetMarkerParts {
     pub window: crate::layout::RectF,
     pub links: Option<[[[f32; 2]; 2]; 2]>,
@@ -2389,6 +2907,7 @@ mod wavelength_label_tests {
     use crate::layout::{BreakMap, RectF};
     use crate::sink::{DrawnPart, Parts};
     use crate::text::{MeasureText, TextExtents};
+    use placement::LevelPlacement;
 
     /// Eight pixels a character, 10 up and 3 down.
     struct Fixed;

@@ -662,6 +662,9 @@ pub(super) fn stream_phase_columns(
                     push_unique_phase_column(lower, &mut ids, &mut count);
                     push_unique_phase_column(upper, &mut ids, &mut count);
                 }
+                // #551: a variant this renderer does not know; covered by
+                // `ErrorRef::ALL`. No error column is read.
+                _ => {}
             }
         }
     }
@@ -992,6 +995,9 @@ fn stream_error_extent(
             stream_cached_extent(statistics, lower)?,
             stream_cached_extent(statistics, upper)?,
         ),
+        // #551: a variant this renderer does not know; covered by
+        // `ErrorRef::ALL`. No extent.
+        _ => return None,
     };
     let min = value.min - lower.max;
     let max = value.max + upper.max;

@@ -85,6 +85,7 @@ pub(crate) fn radar_values_column(series_id: &str) -> ColumnId {
 /// One field of the box plot record, in the order of the renderer's
 /// `BOX_PLOT_RECORD` schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BoxField {
     Median,
     Q1,
@@ -149,6 +150,7 @@ impl BoxField {
 /// category. Nothing is copied: every value is computed from the summaries
 /// when it is written.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum BoxColumn<'a> {
     /// One record field, one row per category; a missing box is NaN.
     Field(&'a [Option<BoxSummary>], BoxField),
@@ -221,6 +223,7 @@ fn outlier_count(summaries: &[Option<BoxSummary>]) -> usize {
 /// The values one column of a converted document uploads, borrowed from the
 /// document.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum UploadValues<'a> {
     /// The category positions `0, 1, ..., n - 1`.
     Positions(usize),
@@ -301,6 +304,7 @@ impl UploadValues<'_> {
 /// One upload of a converted document: the id its series read and the
 /// values, borrowed from the document. A box plot's record and outliers are
 /// uploads too, under their record and ragged ids.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeriesUpload<'a> {
     pub column: ColumnId,
@@ -315,6 +319,7 @@ pub struct SeriesUpload<'a> {
     derive(serde::Serialize),
     serde(rename_all = "snake_case")
 )]
+#[non_exhaustive]
 pub enum ConversionNoteKind {
     /// The value has no counterpart in the converted chart: it is not
     /// carried at all.
@@ -325,6 +330,7 @@ pub enum ConversionNoteKind {
 
 /// One field of a legacy document that its conversion did not carry as it
 /// was set ([`ConversionReport::notes`]).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConversionNote {
@@ -346,6 +352,7 @@ pub struct ConversionNote {
     derive(serde::Serialize),
     serde(rename_all = "snake_case")
 )]
+#[non_exhaustive]
 pub enum ConvertedColumnRole {
     /// The shared category positions `0..n` ([`UploadValues::Positions`]).
     Positions,
@@ -360,6 +367,7 @@ pub enum ConvertedColumnRole {
 
 /// Which document series an upload of a conversion belongs to
 /// ([`ConversionReport::columns`]).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConvertedColumn {
@@ -379,6 +387,7 @@ pub struct ConvertedColumn {
 /// element) or its value is not the documented default the document takes
 /// when it omits the field: a parsed document cannot tell an omitted field
 /// from one that writes its default.
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConversionReport {

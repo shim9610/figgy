@@ -83,19 +83,15 @@ fn line(color: Color, width: f32) -> DataLineStyleConfig {
 
 /// The parallel series `id` over `columns`.
 fn series(id: &str, columns: &[String], color: Color, color_column: Option<&str>) -> SeriesConfig {
-    SeriesConfig {
-        series_id: id.into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: columns[0].clone(),
-        y_column: columns[1].clone(),
-        render_type: DataRenderType::Parallel(ParallelSeries {
-            columns: columns.to_vec(),
-            line: line(color, 2.0),
-            color_column: color_column.map(str::to_owned),
-        }),
-    }
+    SeriesConfig::new(
+        id,
+        columns[0].clone(),
+        columns[1].clone(),
+        DataRenderType::Parallel(
+            ParallelSeries::new(columns.to_vec(), line(color, 2.0))
+                .with_color_column(color_column.map(str::to_owned)),
+        ),
+    )
 }
 
 /// A parallel chart over the four axes with no grid, legend, axis lines or
@@ -134,14 +130,17 @@ fn bare_config() -> Config {
     config.left_y.min = 0.0;
     config.left_y.max = 1.0;
     config.left_y.major_spacing = 0.25;
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: RANGES
-            .iter()
-            .map(|(min, max)| ParallelAxis::new(*min, *max))
-            .collect(),
-    }));
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes(
+                RANGES
+                    .iter()
+                    .map(|(min, max)| ParallelAxis::new(*min, *max))
+                    .collect(),
+            )
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
     config
 }
 
@@ -415,11 +414,8 @@ fn a_registered_parallel_subplot_beside_a_cartesian_root_draws_and_picks() {
         width: WIDTH,
         height: HEIGHT / 2,
     });
-    root.subplots.push(renderer::Subplot {
-        config: cell.clone(),
-        series: vec!["rows".into()],
-        ..renderer::Subplot::default()
-    });
+    root.subplots
+        .push(renderer::Subplot::new(cell.clone(), &["rows"]));
     assert!(root.parallel().is_none(), "the root stays rectangular");
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
@@ -499,18 +495,19 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
 
     let mut highlighted = config.clone();
     let width_px = 3.0f32;
-    highlighted.picked_data = Some(DataSelectionsConfig {
-        visible: true,
-        refs: vec![PickedDataRef::Point {
-            source_id: None,
-            series_id: "rows".into(),
-            point_index: 1,
-        }],
-        highlight_color: HIGHLIGHT,
-        outline_width_px: width_px,
-        point_radius_extra_px: 0.0,
-        contour_width_extra_px: 0.0,
-    });
+    highlighted.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "rows".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(HIGHLIGHT)
+            .with_outline_width_px(width_px)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
     let chart = Chart::new(highlighted);
     let img = r
         .export_rgba(
@@ -547,14 +544,13 @@ fn the_pick_answers_the_row_and_the_highlight_redraws_it() {
 #[test]
 fn step_selection_walks_the_rows() {
     let mut config = bare_config();
-    config.picked_data = Some(DataSelectionsConfig {
-        refs: vec![PickedDataRef::Point {
+    config.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
             source_id: None,
             series_id: "rows".into(),
             point_index: 1,
-        }],
-        ..DataSelectionsConfig::default()
-    });
+        }]),
+    );
     let columns = ids("rows");
     let series = [series("rows", &columns, RED, None)];
     let len = |id: &str| (id == "rows_2").then_some(3).or(Some(5));
@@ -930,12 +926,8 @@ fn registration_names_what_a_parallel_chart_cannot_read() {
         renderer::RuleKind::ParallelSeriesColumnCount
     );
     let mut plain_line = series("rows", &columns, RED, None);
-    plain_line.render_type = DataRenderType::Xy(renderer::data_config::XySeries {
-        scatter: None,
-        line: Some(line(RED, 1.0)),
-        errors: None,
-        stem: None,
-    });
+    plain_line.render_type =
+        DataRenderType::Xy(renderer::data_config::XySeries::line(line(RED, 1.0)));
     assert_eq!(
         reason(&mut r, &config, vec![plain_line]),
         renderer::RuleKind::ParallelChartSeriesKind
@@ -1139,24 +1131,18 @@ fn a_million_rows_over_eight_axes_draw_and_pick() {
             .map(|i| Category::new(format!("x{i}"), format!("x{i}")))
             .collect(),
     );
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: (0..axes).map(|_| ParallelAxis::new(0.0, 100.0)).collect(),
-    }));
-    let series = SeriesConfig {
-        series_id: "big".into(),
-        source_id: None,
-        z_column: None,
-        label: None,
-        x_column: columns[0].clone(),
-        y_column: columns[1].clone(),
-        render_type: DataRenderType::Parallel(ParallelSeries {
-            columns: columns.clone(),
-            line: line(RED, 1.0),
-            color_column: None,
-        }),
-    };
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes((0..axes).map(|_| ParallelAxis::new(0.0, 100.0)).collect())
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
+    let series = SeriesConfig::new(
+        "big",
+        columns[0].clone(),
+        columns[1].clone(),
+        DataRenderType::Parallel(ParallelSeries::new(columns.clone(), line(RED, 1.0))),
+    );
     let chart = Chart::new(config.clone());
     let started = std::time::Instant::now();
     let img = r
@@ -1232,11 +1218,8 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
             height: HEIGHT / 2,
         });
         cell.colorbar = cell_bar;
-        root.subplots.push(renderer::Subplot {
-            config: cell.clone(),
-            series: vec!["rows".into()],
-            ..renderer::Subplot::default()
-        });
+        root.subplots
+            .push(renderer::Subplot::new(cell.clone(), &["rows"]));
         (root, cell)
     };
     let coloured = || vec![series("rows", &columns, RED, Some("rows_class"))];

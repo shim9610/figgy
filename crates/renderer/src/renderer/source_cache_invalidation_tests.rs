@@ -37,8 +37,8 @@ fn bounded_source_cache_updates_styled_and_dashed_first_frame_without_source_rea
                     else {
                         unreachable!()
                     };
-                    s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                        scatter: Some(
+                    s.render_type = DataRenderType::Xy(crate::data_config::XySeries::new(
+                        Some(
                             DataScatterStyleConfig::new()
                                 .with_point_color(Color::BLACK)
                                 .with_point_shape(ScatterShape::CircleFilled)
@@ -49,29 +49,22 @@ fn bounded_source_cache_updates_styled_and_dashed_first_frame_without_source_rea
                                 .with_point_color_map(None)
                                 .with_point_size_map(None),
                         ),
-                        line: Some(line),
-                        errors: None,
-                        stem: None,
-                    });
+                        Some(line),
+                    ));
                 }
                 "milkyway points" => {
                     c.draw_style = DrawStyle::Milkyway(Default::default());
-                    s.render_type = DataRenderType::Xy(crate::data_config::XySeries {
-                        scatter: Some(
-                            DataScatterStyleConfig::new()
-                                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
-                                .with_point_shape(ScatterShape::CircleFilled)
-                                .with_point_size(8.0)
-                                .with_point_style_index_column(None)
-                                .with_point_style_table(None)
-                                .with_point_style_overrides(None)
-                                .with_point_color_map(None)
-                                .with_point_size_map(None),
-                        ),
-                        line: None,
-                        errors: None,
-                        stem: None,
-                    });
+                    s.render_type = DataRenderType::Xy(crate::data_config::XySeries::scatter(
+                        DataScatterStyleConfig::new()
+                            .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                            .with_point_shape(ScatterShape::CircleFilled)
+                            .with_point_size(8.0)
+                            .with_point_style_index_column(None)
+                            .with_point_style_table(None)
+                            .with_point_style_overrides(None)
+                            .with_point_color_map(None)
+                            .with_point_size_map(None),
+                    ));
                 }
                 _ => unreachable!(),
             }

@@ -699,6 +699,10 @@ impl GlyphSink for VectorSink<'_> {
         rect_path(self.out, r);
         self.out.end_path();
     }
+
+    fn no_font(&mut self, role: crate::FontRole) {
+        self.error.get_or_insert(FiggyError::NoFont { role });
+    }
 }
 
 // The passes of a document.
@@ -1559,7 +1563,7 @@ impl<'a> PartsTwin<'a> {
         let out = &mut *self.out;
         emit(&mut crate::sink::Parts(&mut |part| {
             use crate::sink::DrawnPart;
-            out(WrittenPart::Part(match part {
+            let part = match part {
                 DrawnPart::Segment { a, b, width } => DrawnPart::Segment {
                     a: map(a),
                     b: map(b),
@@ -1583,7 +1587,11 @@ impl<'a> PartsTwin<'a> {
                     points: points.iter().map(|p| map(*p)).collect(),
                     width: width * scale,
                 },
-            }));
+                // #551: a variant this renderer does not know; covered by
+                // `DrawnPart::ALL`. Not written.
+                _ => return,
+            };
+            out(WrittenPart::Part(part));
         }));
     }
 }
@@ -1736,6 +1744,8 @@ impl GlyphSink for PartsTwin<'_> {
             (self.out)(WrittenPart::TextRect(r));
         }
     }
+
+    fn no_font(&mut self, _: crate::FontRole) {}
 }
 
 /// Every part [`Renderer::export_svg`] and
@@ -2066,10 +2076,11 @@ mod tests {
             overlay.series = vec![id];
             overlay
         };
-        let members = |prefix: &str, n: usize| LineOffsets {
-            series: (0..n).map(|i| format!("{prefix}{i}")).collect(),
-            step_y: 1.0,
-            step_x: 0.0,
+        let members = |prefix: &str, n: usize| {
+            LineOffsets::new()
+                .with_series((0..n).map(|i| format!("{prefix}{i}")).collect())
+                .with_step_y(1.0)
+                .with_step_x(0.0)
         };
         let single = default_config();
         let mut hidden = default_config();

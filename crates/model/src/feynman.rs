@@ -37,6 +37,7 @@ use std::f32::consts::PI;
 /// [module documentation](self).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct FeynmanSeries {
     /// The vertices, in the host's order. External legs end at `Incoming`
     /// and `Outgoing` vertices.
@@ -71,9 +72,43 @@ pub struct FeynmanSeries {
     pub layout: FeynmanLayout,
 }
 
+impl FeynmanSeries {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `FeynmanSeries::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::feynman_series()
+    }
+
+    /// Sets [`Self::vertices`], for chained construction.
+    pub fn with_vertices(mut self, vertices: Vec<FeynmanVertex>) -> Self {
+        self.vertices = vertices;
+        self
+    }
+
+    /// Sets [`Self::propagators`], for chained construction.
+    pub fn with_propagators(mut self, propagators: Vec<Propagator>) -> Self {
+        self.propagators = propagators;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: FeynmanStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets [`Self::layout`], for chained construction.
+    pub fn with_layout(mut self, layout: FeynmanLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+}
+
 /// One vertex: an interaction point, or the free end of an external leg.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct FeynmanVertex {
     /// Unique within the series; propagators name vertices by it.
     pub id: String,
@@ -112,6 +147,44 @@ pub struct FeynmanVertex {
         serde(default, skip_serializing_if = "is_zero_offset")
     )]
     pub label_offset: [f32; 2],
+}
+
+impl FeynmanVertex {
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::role`], for chained construction.
+    pub fn with_role(mut self, role: VertexRole) -> Self {
+        self.role = role;
+        self
+    }
+
+    /// Sets [`Self::at`], for chained construction.
+    pub fn with_at(mut self, at: Option<[f64; 2]>) -> Self {
+        self.at = at;
+        self
+    }
+
+    /// Sets [`Self::marker`], for chained construction.
+    pub fn with_marker(mut self, marker: Option<VertexMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
 }
 
 impl FeynmanVertex {
@@ -159,6 +232,7 @@ impl VertexRole {
 /// How a vertex is marked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum VertexMarker {
     /// No marker.
     Hidden,
@@ -176,6 +250,7 @@ pub enum VertexMarker {
 /// One propagator: a line from vertex `from` to vertex `to`.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Propagator {
     /// Unique within the series.
     pub id: String,
@@ -227,6 +302,68 @@ pub struct Propagator {
 }
 
 impl Propagator {
+    /// Sets [`Self::id`], for chained construction.
+    pub fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Sets [`Self::from`], for chained construction.
+    pub fn with_from(mut self, from: String) -> Self {
+        self.from = from;
+        self
+    }
+
+    /// Sets [`Self::to`], for chained construction.
+    pub fn with_to(mut self, to: String) -> Self {
+        self.to = to;
+        self
+    }
+
+    /// Sets [`Self::particle`], for chained construction.
+    pub fn with_particle(mut self, particle: ParticleLine) -> Self {
+        self.particle = particle;
+        self
+    }
+
+    /// Sets [`Self::bend`], for chained construction.
+    pub fn with_bend(mut self, bend: Option<f32>) -> Self {
+        self.bend = bend;
+        self
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: Option<RichText>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+
+    /// Sets [`Self::momentum`], for chained construction.
+    pub fn with_momentum(mut self, momentum: Option<MomentumArrow>) -> Self {
+        self.momentum = momentum;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width_px`], for chained construction.
+    pub fn with_width_px(mut self, width_px: Option<f32>) -> Self {
+        self.width_px = width_px;
+        self
+    }
+}
+
+impl Propagator {
     /// A propagator of `particle` from `from` to `to`, with no bend, label,
     /// momentum or override.
     pub fn new(
@@ -253,6 +390,7 @@ impl Propagator {
 /// The particle a propagator carries: its stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ParticleLine {
     /// A plain line.
     Plain,
@@ -303,6 +441,7 @@ impl ParticleLine {
 /// A momentum arrow beside a propagator.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct MomentumArrow {
     pub label: RichText,
     /// Which side of the line, facing along it from `from` to `to`.
@@ -325,6 +464,42 @@ pub struct MomentumArrow {
     pub label_offset: [f32; 2],
 }
 
+impl MomentumArrow {
+    /// A momentum arrow labelled `label` on the default side, not reversed.
+    pub fn new(label: RichText) -> Self {
+        Self {
+            label,
+            side: crate::defaults::momentum_side(),
+            reversed: false,
+            label_offset: [0.0; 2],
+        }
+    }
+
+    /// Sets [`Self::label`], for chained construction.
+    pub fn with_label(mut self, label: RichText) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Sets [`Self::side`], for chained construction.
+    pub fn with_side(mut self, side: MomentumSide) -> Self {
+        self.side = side;
+        self
+    }
+
+    /// Sets [`Self::reversed`], for chained construction.
+    pub fn with_reversed(mut self, reversed: bool) -> Self {
+        self.reversed = reversed;
+        self
+    }
+
+    /// Sets [`Self::label_offset`], for chained construction.
+    pub fn with_label_offset(mut self, label_offset: [f32; 2]) -> Self {
+        self.label_offset = label_offset;
+        self
+    }
+}
+
 /// A side of a propagator, facing along it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -337,6 +512,7 @@ pub enum MomentumSide {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::feynman_style"))]
+#[non_exhaustive]
 pub struct FeynmanStyle {
     /// The line colour, opaque: the series colour and its legend swatch.
     pub color: Color,
@@ -374,17 +550,114 @@ pub struct FeynmanStyle {
     pub label_scale: f32,
 }
 
+impl FeynmanStyle {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `FeynmanStyle::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::feynman_style()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::wave`], for chained construction.
+    pub fn with_wave(mut self, wave: Wiggle) -> Self {
+        self.wave = wave;
+        self
+    }
+
+    /// Sets [`Self::coil`], for chained construction.
+    pub fn with_coil(mut self, coil: Wiggle) -> Self {
+        self.coil = coil;
+        self
+    }
+
+    /// Sets [`Self::head_length`], for chained construction.
+    pub fn with_head_length(mut self, head_length: f32) -> Self {
+        self.head_length = head_length;
+        self
+    }
+
+    /// Sets [`Self::head_width`], for chained construction.
+    pub fn with_head_width(mut self, head_width: f32) -> Self {
+        self.head_width = head_width;
+        self
+    }
+
+    /// Sets [`Self::dot_radius`], for chained construction.
+    pub fn with_dot_radius(mut self, dot_radius: f32) -> Self {
+        self.dot_radius = dot_radius;
+        self
+    }
+
+    /// Sets [`Self::loop_radius`], for chained construction.
+    pub fn with_loop_radius(mut self, loop_radius: f32) -> Self {
+        self.loop_radius = loop_radius;
+        self
+    }
+
+    /// Sets [`Self::fan_step`], for chained construction.
+    pub fn with_fan_step(mut self, fan_step: f32) -> Self {
+        self.fan_step = fan_step;
+        self
+    }
+
+    /// Sets [`Self::picked`], for chained construction.
+    pub fn with_picked(mut self, picked: FeynmanPicked) -> Self {
+        self.picked = picked;
+        self
+    }
+
+    /// Sets [`Self::label_scale`], for chained construction.
+    pub fn with_label_scale(mut self, label_scale: f32) -> Self {
+        self.label_scale = label_scale;
+        self
+    }
+}
+
 /// How the picked vertex, propagator or label of a Feynman series is drawn:
 /// a line or marker in `color`, `width_extra_px` wider; a label boxed in
 /// `color` at that width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default = "crate::defaults::feynman_picked"))]
+#[non_exhaustive]
 pub struct FeynmanPicked {
     /// The colour, channels in `0..=1`.
     pub color: Color,
     /// The extra width, logical pixels, `0..=16`.
     pub width_extra_px: f32,
+}
+
+impl FeynmanPicked {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `FeynmanPicked::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::feynman_picked()
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::width_extra_px`], for chained construction.
+    pub fn with_width_extra_px(mut self, width_extra_px: f32) -> Self {
+        self.width_extra_px = width_extra_px;
+        self
+    }
 }
 
 /// The amplitude and wavelength of a wave or a coil, logical pixels.
@@ -430,6 +703,7 @@ impl FeynmanStyle {
 /// The direction time runs in: where the layout puts the legs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum TimeDirection {
     /// Incoming legs on the left, outgoing on the right.
     LeftToRight,
@@ -440,9 +714,25 @@ pub enum TimeDirection {
 /// How the automatic layout places the unplaced vertices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct FeynmanLayout {
     #[cfg_attr(feature = "serde", serde(default = "crate::defaults::time_direction"))]
     pub direction: TimeDirection,
+}
+
+impl FeynmanLayout {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `FeynmanLayout::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::feynman_layout()
+    }
+
+    /// Sets [`Self::direction`], for chained construction.
+    pub fn with_direction(mut self, direction: TimeDirection) -> Self {
+        self.direction = direction;
+        self
+    }
 }
 
 impl FeynmanLayout {
@@ -456,6 +746,7 @@ impl FeynmanLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum FeynmanLabelPart {
     Vertex,
     Propagator,
@@ -1993,10 +2284,39 @@ pub(crate) struct Geometry {
 
 /// What a pick of a Feynman series hit, by row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FeynmanHit {
     Vertex(usize),
     Propagator(usize),
     Label(FeynmanLabelPart, usize),
+}
+
+impl FeynmanHit {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Vertex(0),
+        Self::Propagator(0),
+        Self::Label(FeynmanLabelPart::Vertex, 0),
+    ];
+}
+
+/// [`FeynmanHit::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn feynman_hit_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &FeynmanHit| match value {
+        FeynmanHit::Vertex(_) => 0,
+        FeynmanHit::Propagator(_) => 1,
+        FeynmanHit::Label(..) => 2,
+    };
+    let positions: Vec<usize> = FeynmanHit::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// A series placed in a panel ([`FeynmanSeries::placed`]): the topology,

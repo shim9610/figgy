@@ -365,6 +365,9 @@ impl Formula<'_> {
             return Some(match seg.char_set {
                 CharSet::Text | CharSet::Greek => Atom::Ord,
                 CharSet::Math => char_atom(seg.text),
+                // #551: a variant this renderer does not know; covered by
+                // `CharSet::ALL`. An ordinary atom.
+                _ => Atom::Ord,
             });
         };
         Some(match node.kind {
@@ -529,6 +532,9 @@ impl Formula<'_> {
             MathKind::Accent(kind) => self.accent(seg.text, kind, slots[0], at, sink),
             MathKind::Over(kind) => self.over_under(seg.text, kind, true, slots, at, sink),
             MathKind::Under(kind) => self.over_under(seg.text, kind, false, slots, at, sink),
+            // #551: a variant this renderer does not know; covered by
+            // `MathKind::ALL`. Nothing is drawn.
+            _ => MBox::empty(0.0),
         }
     }
 
@@ -608,7 +614,12 @@ impl Formula<'_> {
             };
             return MBox::empty(width);
         }
-        let (font, glyph, math) = self.leaf_glyph(seg, ch, style);
+        let Some((font, glyph, math)) = self.leaf_glyph(seg, ch, style) else {
+            // No face draws the character (#525): it takes no room, and a
+            // painting sink fails the draw with `NoFont`.
+            sink.no_font(self.policy.role());
+            return MBox::empty(0.0);
+        };
         let g = glyph_extents_id(font, size, glyph);
         let (width, inset) = match seg.field_em {
             Some(f) => (f * size, (f * size - g.advance) * 0.5),
@@ -644,20 +655,23 @@ impl Formula<'_> {
     /// math and Greek characters from the math face (their mathematical
     /// alphanumeric, its script alternate in script styles), text from the
     /// policy's chain; a character the math face lacks falls back to the
-    /// standard chain.
+    /// standard chain. `None` when no face resolves at all (#525).
     fn leaf_glyph(
         &self,
         seg: &RichSegment,
         ch: char,
         style: Style,
-    ) -> (FontRef<'static>, u16, bool) {
+    ) -> Option<(FontRef<'static>, u16, bool)> {
         let ch = match seg.char_set {
             CharSet::Text => {
-                let font = glyph_font(self.policy, &self.rt.font, seg.bold, seg.italic, ch);
-                return (font, font.charmap().map(ch), false);
+                let font = glyph_font(self.policy, &self.rt.font, seg.bold, seg.italic, ch)?;
+                return Some((font, font.charmap().map(ch), false));
             }
             CharSet::Greek => greek_char(ch),
             CharSet::Math => ch,
+            // #551: a variant this renderer does not know; covered by
+            // `CharSet::ALL`. No glyph.
+            _ => return None,
         };
         let mapped = self.face.glyph(math_alphanumeric(ch, seg.bold, seg.italic));
         let glyph = if mapped != 0 {
@@ -672,15 +686,15 @@ impl Formula<'_> {
                 seg.bold,
                 seg.italic,
                 ch,
-            );
-            return (font, font.charmap().map(ch), false);
+            )?;
+            return Some((font, font.charmap().map(ch), false));
         }
         let level = style.level.saturating_sub(1);
-        (
+        Some((
             self.face.font,
             self.face.script_alternate(glyph, level),
             true,
-        )
+        ))
     }
 
     /// The shape of `stretched` at `size`, in `style`.
@@ -794,6 +808,9 @@ impl Formula<'_> {
                 level: 1,
                 ..at.style
             },
+            // #551: a variant this renderer does not know; covered by
+            // `FracStyle::ALL`. The current style.
+            _ => at.style,
         };
         let size = self.size(style, at.base);
         let c = self.face.constants().clone();
@@ -1207,11 +1224,9 @@ impl Formula<'_> {
         let size = self.size(at.style, at.base);
         let glyph = self.face.glyph(symbol);
         if glyph == 0 {
-            let leaf = RichSegment {
-                char_set: CharSet::Math,
-                color: Some(at.color),
-                ..RichSegment::plain(symbol)
-            };
+            let leaf = RichSegment::plain(symbol)
+                .with_char_set(CharSet::Math)
+                .with_color(Some(at.color));
             let b = self.leaf(&leaf, at.style, at.base, sink, at.pen);
             return self.scripts(b, upper_r, lower_r, true, at, sink);
         }
@@ -1341,11 +1356,9 @@ impl Formula<'_> {
             return MBox::empty(NULL_DELIMITER_EM * size);
         }
         let Some(shape) = self.stretch(c, target, false, size, at.style) else {
-            let leaf = RichSegment {
-                char_set: CharSet::Math,
-                color: Some(at.color),
-                ..RichSegment::plain(c)
-            };
+            let leaf = RichSegment::plain(c)
+                .with_char_set(CharSet::Math)
+                .with_color(Some(at.color));
             return self.leaf(&leaf, at.style, at.base, sink, at.pen);
         };
         let dy = self.axis_shift(&shape, size);
@@ -1534,6 +1547,9 @@ impl Formula<'_> {
                 }
             }
             OverUnder::Set => {}
+            // #551: a variant this renderer does not know; covered by
+            // `OverUnder::ALL`. No mark is drawn.
+            _ => {}
         }
         if has_label {
             let gap = match kind {
@@ -1599,28 +1615,21 @@ mod tests {
     const Z: char = '\u{200B}';
 
     fn node(text: char, id: u32, kind: MathKind, parent: Option<(u32, u8)>) -> RichSegment {
-        RichSegment {
-            math_node: Some(MathNode { id, kind }),
-            math_parent: parent.map(|(id, slot)| MathSlot { id, slot }),
-            ..RichSegment::plain(text)
-        }
+        RichSegment::plain(text)
+            .with_math_node(Some(MathNode { id, kind }))
+            .with_math_parent(parent.map(|(id, slot)| MathSlot { id, slot }))
     }
 
     /// An italic math letter, digit or operator in slot `slot` of `id`.
     fn leaf(text: char, id: u32, slot: u8) -> RichSegment {
-        RichSegment {
-            char_set: CharSet::Math,
-            italic: text.is_ascii_alphabetic(),
-            math_parent: Some(MathSlot { id, slot }),
-            ..RichSegment::plain(text)
-        }
+        RichSegment::plain(text)
+            .with_char_set(CharSet::Math)
+            .with_italic(text.is_ascii_alphabetic())
+            .with_math_parent(Some(MathSlot { id, slot }))
     }
 
     fn text(segments: Vec<RichSegment>, size: f32) -> RichText {
-        RichText {
-            segments,
-            ..RichText::plain("", Color::BLACK, size, "")
-        }
+        RichText::plain("", Color::BLACK, size, "").with_segments(segments)
     }
 
     /// `$\frac{a+b}{c}$`.
@@ -1789,11 +1798,7 @@ mod tests {
         let flat = text(
             fraction()
                 .into_iter()
-                .map(|s| RichSegment {
-                    math_node: None,
-                    math_parent: None,
-                    ..s
-                })
+                .map(|s| s.with_math_node(None).with_math_parent(None))
                 .collect(),
             20.0,
         );
@@ -1814,24 +1819,14 @@ mod tests {
             vec![
                 RichSegment::plain('1'),
                 RichSegment::plain('0'),
-                RichSegment {
-                    superscript: true,
-                    ..RichSegment::plain('−')
-                },
-                RichSegment {
-                    superscript: true,
-                    ..RichSegment::plain('3')
-                },
-                RichSegment {
-                    subscript: true,
-                    ..RichSegment::plain('k')
-                },
+                RichSegment::plain('−').with_superscript(true),
+                RichSegment::plain('3').with_superscript(true),
+                RichSegment::plain('k').with_subscript(true),
             ],
             14.0,
         );
-        let child = |c: char, slot: u8| RichSegment {
-            math_parent: Some(MathSlot { id: 0, slot }),
-            ..RichSegment::plain(c)
+        let child = |c: char, slot: u8| {
+            RichSegment::plain(c).with_math_parent(Some(MathSlot { id: 0, slot }))
         };
         let node = text(
             vec![
@@ -1861,11 +1856,7 @@ mod tests {
         broken[5].math_parent = Some(MathSlot { id: 9, slot: 0 });
         let flat: Vec<RichSegment> = broken
             .iter()
-            .map(|s| RichSegment {
-                math_node: None,
-                math_parent: None,
-                ..s.clone()
-            })
+            .map(|s| s.clone().with_math_node(None).with_math_parent(None))
             .collect();
         let (a, b) = (text(broken, 16.0), text(flat, 16.0));
         assert_eq!(
@@ -1910,6 +1901,7 @@ mod tests {
             self.0.push(glyph);
         }
         fn rect(&mut self, _: RectF, _: &Color) {}
+        fn no_font(&mut self, _: crate::FontRole) {}
     }
 
     fn tex(src: &str) -> RichText {
@@ -2036,9 +2028,9 @@ mod tests {
         };
         let prime = leaf('′', 0, 0);
         let script = Style::TEXT.sup();
-        let (_, base_glyph, _) = f.leaf_glyph(&prime, prime.text, Style::TEXT);
-        let (_, script_glyph, _) = f.leaf_glyph(&prime, prime.text, script);
-        let (_, tiny_glyph, _) = f.leaf_glyph(&prime, prime.text, script.sup());
+        let (_, base_glyph, _) = f.leaf_glyph(&prime, prime.text, Style::TEXT).unwrap();
+        let (_, script_glyph, _) = f.leaf_glyph(&prime, prime.text, script).unwrap();
+        let (_, tiny_glyph, _) = f.leaf_glyph(&prime, prime.text, script.sup()).unwrap();
         assert_eq!(base_glyph, face.glyph('′'));
         assert_eq!(script_glyph, face.script_alternate(base_glyph, 1));
         assert_eq!(tiny_glyph, face.script_alternate(base_glyph, 2));

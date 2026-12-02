@@ -356,6 +356,7 @@ fn vector_scale(series: &SeriesConfig) -> f64 {
         DataRenderType::Vector(VectorSeries { style, .. }) => match style.scale {
             VectorScale::Pixels { px_per_unit } => px_per_unit,
             VectorScale::Data { factor } => factor,
+            _ => unreachable!("a variant this test does not cover (#551)"),
         },
         other => panic!("not a vector field: {other:?}"),
     }
@@ -443,14 +444,14 @@ async fn selection_details_report_the_mapped_radius() {
     };
     for (index, hidden) in [(0, false), (1, false), (2, true), (3, false)] {
         let mut config = config_of(&chart);
-        config.picked_data = Some(DataSelectionsConfig {
-            refs: vec![PickedDataRef::Point {
-                source_id: None,
-                series_id: "s".into(),
-                point_index: index,
-            }],
-            ..Default::default()
-        });
+        config.picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "s".into(),
+                    point_index: index,
+                }]),
+            );
         chart
             .set_config_json(&serde_json::to_string(&config).unwrap())
             .unwrap();
@@ -500,17 +501,18 @@ async fn range_fits_keep_an_explicit_percent_radius_format() {
             .map(|i| renderer::config::Category::new(format!("row-{i}"), format!("D{i}")))
             .collect(),
     );
-    config.set_polar(Some(renderer::PolarOptions {
-        clockwise: true,
-        zero_angle_degrees: 90.0,
-        ..renderer::PolarOptions::default()
-    }));
-    config.set_bar_groups(Some(BarGroups {
-        direction: CategoryBarDirection::Vertical,
-        mode: CategoryBarMode::Stacked,
-        group_width: 0.75,
-        bar_gap: 0.0,
-    }));
+    config.set_polar(Some(
+        renderer::PolarOptions::new()
+            .with_clockwise(true)
+            .with_zero_angle_degrees(90.0),
+    ));
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Stacked)
+            .with_direction(CategoryBarDirection::Vertical)
+            .with_group_width(0.75)
+            .with_bar_gap(0.0),
+    ));
     config.left_y.label_style.format = LabelFormat::Percent;
     let installed = serde_json::to_string(&config).unwrap();
     chart.set_config_json(&installed).unwrap();

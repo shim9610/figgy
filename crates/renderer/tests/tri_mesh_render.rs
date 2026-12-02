@@ -108,11 +108,10 @@ fn line(color: Color, width: f32) -> DataLineStyleConfig {
 }
 
 fn fill(shading: Shading, mode: FillMode) -> FieldFillConfig {
-    FieldFillConfig {
-        mode,
-        shading,
-        opacity: 1.0,
-    }
+    FieldFillConfig::new()
+        .with_mode(mode)
+        .with_shading(shading)
+        .with_opacity(1.0)
 }
 
 fn mesh_series(
@@ -120,24 +119,16 @@ fn mesh_series(
     fill: Option<FieldFillConfig>,
     contour: Option<ContourConfig>,
 ) -> SeriesConfig {
-    SeriesConfig {
-        series_id: "mesh".into(),
-        source_id: None,
-        label: None,
-        x_column: "mx".into(),
-        y_column: "my".into(),
-        z_column: None,
-        render_type: DataRenderType::TriMesh(TriMeshSeries {
-            triangles: "tris".into(),
-            values: MeshValues {
-                column: "mv".into(),
-                at,
-            },
-            fill,
-            contour,
-            surface: None,
-        }),
-    }
+    SeriesConfig::new(
+        "mesh",
+        "mx",
+        "my",
+        DataRenderType::TriMesh(
+            TriMeshSeries::new("tris", MeshValues::new("mv", at))
+                .with_fill(fill)
+                .with_contour(contour),
+        ),
+    )
 }
 
 /// The square `0..2 × 0..2` as two triangles meeting on the diagonal from
@@ -305,12 +296,10 @@ fn bands_follow_the_levels() {
     let series = [mesh_series(
         MeshValueLocation::Vertices,
         Some(fill(Shading::Interpolated, FillMode::Bands)),
-        Some(ContourConfig {
-            levels: levels.clone(),
-            line: line(Color::new(0.0, 0.0, 0.0, 0.0), 0.0),
-            per_level_color: None,
-            labels: None,
-        }),
+        Some(ContourConfig::new(
+            levels.clone(),
+            line(Color::new(0.0, 0.0, 0.0, 0.0), 0.0),
+        )),
     )];
     let img = export(&mut renderer, &chart, &series, 1.0);
     save_probe("bands", &img);
@@ -448,12 +437,7 @@ fn a_contour_stroke_passes_through_the_analytic_crossings() {
     let series = [mesh_series(
         MeshValueLocation::Vertices,
         Some(fill(Shading::Interpolated, FillMode::Continuous)),
-        Some(ContourConfig {
-            levels: vec![2.0],
-            line: line(black, 3.0),
-            per_level_color: None,
-            labels: None,
-        }),
+        Some(ContourConfig::new(vec![2.0], line(black, 3.0))),
     )];
     for scale in [1.0f32, 2.0] {
         let img = export(&mut renderer, &chart, &series, scale);
@@ -486,12 +470,10 @@ fn a_plateau_draws_no_contour() {
     let series = [mesh_series(
         MeshValueLocation::Vertices,
         Some(fill(Shading::Interpolated, FillMode::Continuous)),
-        Some(ContourConfig {
-            levels: vec![3.0],
-            line: line(Color::new(0.0, 0.0, 0.0, 1.0), 3.0),
-            per_level_color: None,
-            labels: None,
-        }),
+        Some(ContourConfig::new(
+            vec![3.0],
+            line(Color::new(0.0, 0.0, 0.0, 1.0), 3.0),
+        )),
     )];
     let img = export(&mut renderer, &chart, &series, 1.0);
     for (x, y) in [(1.5, 0.4), (0.4, 1.5), (1.0, 1.0)] {
@@ -990,14 +972,15 @@ fn a_broken_axis_shades_each_piece_and_leaves_the_gap_empty() {
     )];
     for style in [AxisBreakStyle::Continuous, AxisBreakStyle::Panels] {
         let mut chart = chart(Some(bar.clone()));
-        chart.config_mut().bottom_x.breaks = Some(AxisBreaks {
-            ranges: vec![AxisBreak::new(0.8, 1.2)],
-            style,
-            gap_px: 24.0,
-            mark: BreakMark::None,
-            frame_each_panel: false,
-            sizing: Default::default(),
-        });
+        chart.config_mut().bottom_x.breaks = Some(
+            AxisBreaks::new()
+                .with_ranges(vec![AxisBreak::new(0.8, 1.2)])
+                .with_style(style)
+                .with_gap_px(24.0)
+                .with_mark(BreakMark::None)
+                .with_frame_each_panel(false)
+                .with_sizing(Default::default()),
+        );
         let config = chart.config().clone();
         for scale in [1.0f32, 2.0] {
             let img = export(&mut renderer, &chart, &series, scale);
@@ -1179,12 +1162,7 @@ fn pick_data_point(
 }
 
 fn contour(levels: Vec<f64>, width: f32) -> ContourConfig {
-    ContourConfig {
-        levels,
-        line: line(Color::BLACK, width),
-        per_level_color: None,
-        labels: None,
-    }
+    ContourConfig::new(levels, line(Color::BLACK, width))
 }
 
 /// Hover answers the triangle under the cursor with its vertex nearest the
@@ -1415,13 +1393,13 @@ fn the_highlight_outlines_the_triangle_and_widens_the_level() {
         let plain = wide_chart(Some(colorbar(0.0, 6.0)));
         let selected = |refs| {
             let mut chart = wide_chart(Some(colorbar(0.0, 6.0)));
-            chart.config_mut().picked_data = Some(renderer::DataSelectionsConfig {
-                refs: vec![refs],
-                highlight_color: highlight,
-                outline_width_px: 3.0,
-                contour_width_extra_px: 6.0,
-                ..renderer::DataSelectionsConfig::default()
-            });
+            chart.config_mut().picked_data = Some(
+                renderer::DataSelectionsConfig::new()
+                    .with_refs(vec![refs])
+                    .with_highlight_color(highlight)
+                    .with_outline_width_px(3.0)
+                    .with_contour_width_extra_px(6.0),
+            );
             chart
         };
         let before = export(&mut renderer, &plain, &series, scale);
@@ -1569,10 +1547,7 @@ fn a_mesh_on_an_overlay_draws_and_picks_by_its_axis() {
     square(&mut renderer, SQUARE_X, vertex_field());
     let bar = colorbar(0.0, 6.0);
     let mut chart = chart(Some(bar.clone()));
-    let mut overlay = renderer::OverlayLayer {
-        series: vec!["mesh".into()],
-        ..Default::default()
-    };
+    let mut overlay = renderer::OverlayLayer::new().with_series(vec!["mesh".into()]);
     overlay.y_axis.min = -2.0;
     overlay.y_axis.max = 2.0;
     overlay.y_axis.out_margin = 60.0;
@@ -1646,15 +1621,9 @@ fn a_mesh_subplot_draws_and_picks_its_triangles() {
         height: HEIGHT,
     });
     let mut document = parent.config().clone();
-    document.subplots.push(renderer::Subplot {
-        config: cell.clone(),
-        series: vec!["mesh".into()],
-        link_x: None,
-        link_y: None,
-        marker: None,
-        text_scale: Default::default(),
-        anchor: None,
-    });
+    document
+        .subplots
+        .push(renderer::Subplot::new(cell.clone(), &["mesh"]).with_text_scale(Default::default()));
     let doc = Chart::new(document.clone());
     let series = vec![mesh_series(
         MeshValueLocation::Vertices,
@@ -1719,12 +1688,13 @@ fn an_annotation_draws_over_the_mesh() {
     chart.config_mut().annotations.items = vec![Annotation::new(AnnotationKind::Text {
         anchor: Anchor::Data { x: 1.5, y: 0.5 },
         text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
-        box_style: Some(BoxStyle {
-            fill: Color::WHITE,
-            border_color: Color::BLACK,
-            border_width: 1.0,
-            padding: 6.0,
-        }),
+        box_style: Some(
+            BoxStyle::new()
+                .with_fill(Color::WHITE)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_padding(6.0),
+        ),
         align: Default::default(),
     })];
     let series = vec![mesh_series(
@@ -1839,11 +1809,7 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
             width: WIDTH,
             height: HEIGHT,
         });
-        root.subplots.push(renderer::Subplot {
-            config: cell,
-            series: vec!["mesh".into()],
-            ..renderer::Subplot::default()
-        });
+        root.subplots.push(renderer::Subplot::new(cell, &["mesh"]));
         root
     };
     let series = || {

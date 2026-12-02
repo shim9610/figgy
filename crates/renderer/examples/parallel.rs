@@ -102,22 +102,20 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
     // A little air between the axes' ends and their names.
     config.bottom_x.label_style.label_offset_y = 10.;
     config.legend.visible = false;
-    let log = |min: f64, max: f64| ParallelAxis {
-        scale: AxisScale::Logarithmic,
-        ..ParallelAxis::new(min, max)
-    };
-    config.set_parallel(Some(ParallelOptions {
-        names_on_top: false,
-        label_backdrop: None,
-        axes: vec![
-            log(1e-4, 1e-1),
-            log(10., 1000.),
-            ParallelAxis::new(0., 0.5),
-            ParallelAxis::new(2., 12.),
-            ParallelAxis::new(10., 100.),
-            ParallelAxis::new(50., 95.),
-        ],
-    }));
+    let log = |min: f64, max: f64| ParallelAxis::new(min, max).with_scale(AxisScale::Logarithmic);
+    config.set_parallel(Some(
+        ParallelOptions::new()
+            .with_axes(vec![
+                log(1e-4, 1e-1),
+                log(10., 1000.),
+                ParallelAxis::new(0., 0.5),
+                ParallelAxis::new(2., 12.),
+                ParallelAxis::new(10., 100.),
+                ParallelAxis::new(50., 95.),
+            ])
+            .with_names_on_top(false)
+            .with_label_backdrop(None),
+    ));
     // The accuracy scale; the theme draws the bar and its ramp.
     let mut bar = renderer::default::default_colorbar_options();
     bar.axis.min = 50.;

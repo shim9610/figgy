@@ -18,6 +18,7 @@ use crate::layer::LayerRef;
 /// A named look with a member theme for every [`ChartKind`] and a member
 /// [`RadialTheme`]. Every member draws in the Precise style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ThemeFamily {
     /// White paper, navy ink, a slate frame and a pale grid: the gallery's
     /// look.
@@ -28,20 +29,39 @@ pub enum ThemeFamily {
     Midnight,
     /// Warm cream paper and brown ink, for reports and print.
     WarmPaper,
+    /// A light operations dashboard (#527, #530): white panels on a
+    /// near-white grey page (`#F4F5F5`), thin saturated lines, a faint
+    /// grid, a small title and its texts in Figgy Dashboard Sans
+    /// ([`super::Typeface::dashboard_sans`]). Every colour is derived from
+    /// the page, as [`Theme::dashboard_on`] derives them.
+    Dashboard,
+    /// The dark operations dashboard (#530): panels one step lighter than
+    /// a near-black page (`#111217`), light ink, otherwise as
+    /// [`Self::Dashboard`].
+    DashboardDark,
 }
 
 impl ThemeFamily {
     /// Every family, in the order of [`Self::NAMES`].
-    pub const ALL: [Self; 4] = [
+    pub const ALL: &'static [Self] = &[
         Self::Gallery,
         Self::CoolSlate,
         Self::Midnight,
         Self::WarmPaper,
+        Self::Dashboard,
+        Self::DashboardDark,
     ];
 
     /// The families' names: the names `Chart::apply_theme`, the web's
     /// `apply_theme` and [`crate::radial::RadialChart::apply_theme`] take.
-    pub const NAMES: &'static [&'static str] = &["gallery", "cool-slate", "midnight", "warm-paper"];
+    pub const NAMES: &'static [&'static str] = &[
+        "gallery",
+        "cool-slate",
+        "midnight",
+        "warm-paper",
+        "dashboard",
+        "dashboard-dark",
+    ];
 
     /// The family's name.
     pub const fn name(self) -> &'static str {
@@ -50,12 +70,17 @@ impl ThemeFamily {
             Self::CoolSlate => "cool-slate",
             Self::Midnight => "midnight",
             Self::WarmPaper => "warm-paper",
+            Self::Dashboard => "dashboard",
+            Self::DashboardDark => "dashboard-dark",
         }
     }
 
     /// The family `name`, or `None`.
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|family| family.name() == name)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|family| family.name() == name)
     }
 
     /// The family `name`, or [`ThemeError::UnknownName`] listing the
@@ -85,6 +110,15 @@ impl ThemeFamily {
     }
 }
 
+impl RadialTheme {
+    /// The dashboard radial member on a custom page `background` (#530),
+    /// derived as [`Theme::dashboard_on`] derives its members, and curated
+    /// for neutral backgrounds as it is.
+    pub fn dashboard_on(background: crate::color::Color) -> Self {
+        catalog::look_radial_member(catalog::Look::Dashboard(catalog::Dash::on(background)))
+    }
+}
+
 impl std::fmt::Display for ThemeFamily {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
@@ -92,6 +126,32 @@ impl std::fmt::Display for ThemeFamily {
 }
 
 impl Theme {
+    /// The dashboard member for `kind` on a custom page `background` (#530):
+    /// the look of [`ThemeFamily::Dashboard`] and
+    /// [`ThemeFamily::DashboardDark`], with every colour derived from
+    /// `background` (taken opaque) as those two families derive theirs.
+    ///
+    /// - The panel under the data is white on a light page and one step
+    ///   lighter than a dark page.
+    /// - The ink is light or dark by the page's luminance and reaches 4.5:1
+    ///   against the page and the panel; the secondary text and tick labels
+    ///   are the ink mixed toward the page as far as that floor allows.
+    /// - The grid is the ink mixed about 10 % into the panel.
+    /// - The series palette holds blue, green, orange, purple, red, teal,
+    ///   pink and yellow, each moved in OKLCH lightness until it reaches 3:1
+    ///   against the panel. Rises are the green and falls the red.
+    ///
+    /// The derivation is curated for neutral backgrounds: greys, near-black
+    /// and near-white, and dark desaturated blues. On a strongly saturated
+    /// background every floor above still holds, but the result is not
+    /// curated.
+    pub fn dashboard_on(background: crate::color::Color, kind: ChartKind) -> Self {
+        catalog::look_member(
+            catalog::Look::Dashboard(catalog::Dash::on(background)),
+            kind,
+        )
+    }
+
     /// Apply the theme family `name` ([`ThemeFamily::NAMES`]) to a chart
     /// and its series, each chart in scope taking the family's member for
     /// its own kind ([`ChartKind::of`]): the base chart and the subplots

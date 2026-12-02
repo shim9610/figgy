@@ -624,10 +624,8 @@ fn adaptive_log_labels_on_overlay_axes_and_in_subplots() {
     use renderer::config::LogTickPolicy;
     let mut cfg = bare_config(false);
     cfg.right_y.label_style.label_visible = false;
-    cfg.overlays.push(renderer::OverlayLayer {
-        series: vec!["level".into()],
-        ..Default::default()
-    });
+    cfg.overlays
+        .push(renderer::OverlayLayer::new().with_series(vec!["level".into()]));
     adaptive(&mut cfg.overlays[0].y_axis);
     cfg.overlays[0].y_axis.label_style.label_visible = true;
     cfg.set_active_layer(renderer::LayerRef::Overlay(0));

@@ -46,18 +46,16 @@ const FUEL: [u8; 3] = [240, 180, 40];
 const TYRES: [u8; 3] = [120, 60, 200];
 
 fn node(label: &str, value: f64, color: [u8; 3], children: Vec<RadialSlice>) -> RadialSlice {
-    RadialSlice {
-        children,
-        ..RadialSlice::new(label, value, Color::from_rgb8(color[0], color[1], color[2]))
-    }
+    RadialSlice::new(label, value, Color::from_rgb8(color[0], color[1], color[2]))
+        .with_children(children)
 }
 
 /// The three-ring budget: two departments, their teams (one empty, one
 /// parent with a remainder), one team's two projects. Flat, no labels.
 fn chart() -> RadialChart {
-    RadialChart {
-        labels: RadialLabels::None,
-        slices: vec![
+    RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_slices(vec![
             node(
                 "Ops",
                 60.0,
@@ -77,9 +75,7 @@ fn chart() -> RadialChart {
                 ],
             ),
             node("R&D", 40.0, RD, vec![node("Lab", 40.0, LAB, vec![])]),
-        ],
-        ..Default::default()
-    }
+        ])
 }
 
 /// Every node with a value, its ring, position, colour and span.
@@ -532,11 +528,11 @@ fn prepare_names_each_rejection() {
         "a sunburst draws flat: no tilt or depth"
     );
     let mut split = chart();
-    split.split = Some(RadialSplit {
-        slice_index: 1,
-        kind: RadialKind::Pie,
-        children: vec![RadialSlice::new("Lab", 40.0, Color::WHITE)],
-    });
+    split.split = Some(RadialSplit::new(
+        1,
+        vec![RadialSlice::new("Lab", 40.0, Color::WHITE)],
+        RadialKind::Pie,
+    ));
     assert_eq!(reason(&mut r, &split), "a sunburst has no detail circle");
     let mut over = chart();
     over.slices[0].children[2].value = 30.0;
@@ -584,11 +580,9 @@ fn eight_rings_of_sixty_four_nodes_draw_and_pick() {
         }
         node
     }
-    let c = RadialChart {
-        labels: RadialLabels::None,
-        slices: (0..MAX_RADIAL_SLICES).map(|i| chain(0, i)).collect(),
-        ..Default::default()
-    };
+    let c = RadialChart::new()
+        .with_labels(RadialLabels::None)
+        .with_slices((0..MAX_RADIAL_SLICES).map(|i| chain(0, i)).collect());
     assert_eq!(c.validate(), Ok(()));
     assert_eq!(c.group_count(), MAX_SUNBURST_DEPTH);
     assert_eq!(c.node_count(), MAX_SUNBURST_DEPTH * MAX_RADIAL_SLICES);

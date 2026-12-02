@@ -15,6 +15,7 @@ use crate::{
 /// radial indices refer to the original arrays, including zero-valued slices.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum DecorationId {
     /// The plot layout region; registered behind labels and axes.
     DataArea,
@@ -94,6 +95,7 @@ pub struct DecorationOffset {
     derive(serde::Serialize, serde::Deserialize),
     serde(default = "crate::defaults::decoration_layout")
 )]
+#[non_exhaustive]
 pub struct DecorationLayout {
     /// Explicit plot region in logical pixels. None uses the measured automatic
     /// region; a chosen region must fit inside it to retain space for labels.
@@ -101,6 +103,33 @@ pub struct DecorationLayout {
     pub offsets: Vec<DecorationOffset>,
     /// Decoration selection is separate from data selection and hover.
     pub selected: Option<DecorationId>,
+}
+
+impl DecorationLayout {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DecorationLayout::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::decoration_layout()
+    }
+
+    /// Sets [`Self::data_area`], for chained construction.
+    pub fn with_data_area(mut self, data_area: Option<RectF>) -> Self {
+        self.data_area = data_area;
+        self
+    }
+
+    /// Sets [`Self::offsets`], for chained construction.
+    pub fn with_offsets(mut self, offsets: Vec<DecorationOffset>) -> Self {
+        self.offsets = offsets;
+        self
+    }
+
+    /// Sets [`Self::selected`], for chained construction.
+    pub fn with_selected(mut self, selected: Option<DecorationId>) -> Self {
+        self.selected = selected;
+        self
+    }
 }
 
 impl DecorationLayout {
@@ -182,12 +211,28 @@ impl DecorationLayout {
 }
 /// Renderer-measured base bounds, before user offsets. A fresh frame supplies
 /// these after resizing/reflow; hosts never reconstruct text or axis geometry.
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct DecorationElement {
     pub id: DecorationId,
     pub base_bounds: RectF,
     pub canvas_size: (u32, u32),
 }
+
+impl DecorationElement {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(id: DecorationId, base_bounds: RectF, canvas_size: (u32, u32)) -> Self {
+        Self {
+            id,
+            base_bounds,
+            canvas_size,
+        }
+    }
+}
+
 impl Selectable<DecorationLayout> for DecorationElement {
     /// The renderer-measured bounds, moved by the stored offset: the data
     /// area resolves the explicit plot region, an edge is a resize target

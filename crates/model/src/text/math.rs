@@ -47,6 +47,7 @@ pub struct MathSlot {
 /// that ignores math nodes draws it flat with the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum MathKind {
     /// Math mode, like `$…$` (`MathStyle::Text`) or `$$…$$`
     /// (`MathStyle::Display`): slot 0 is the body, laid out from that style.
@@ -90,12 +91,67 @@ pub enum MathKind {
     Under(OverUnder),
 }
 
+impl MathKind {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[
+        Self::Math(MathStyle::Text),
+        Self::Frac(FracStyle::Auto),
+        Self::Binom(FracStyle::Auto),
+        Self::Sqrt,
+        Self::Scripts,
+        Self::BigOp(Limits::Auto),
+        Self::OpName(Limits::Auto),
+        Self::Delim {
+            open: '(',
+            close: ')',
+        },
+        Self::Middle,
+        Self::Sized {
+            level: 1,
+            class: MathClass::Normal,
+        },
+        Self::Accent(AccentKind::Fixed),
+        Self::Over(OverUnder::Line),
+        Self::Under(OverUnder::Line),
+    ];
+}
+
+/// [`MathKind::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn math_kind_all_lists_every_variant() {
+    const ARMS: usize = 13;
+    let position = |value: &MathKind| match value {
+        MathKind::Math(_) => 0,
+        MathKind::Frac(_) => 1,
+        MathKind::Binom(_) => 2,
+        MathKind::Sqrt => 3,
+        MathKind::Scripts => 4,
+        MathKind::BigOp(_) => 5,
+        MathKind::OpName(_) => 6,
+        MathKind::Delim { .. } => 7,
+        MathKind::Middle => 8,
+        MathKind::Sized { .. } => 9,
+        MathKind::Accent(_) => 10,
+        MathKind::Over(_) => 11,
+        MathKind::Under(_) => 12,
+    };
+    let positions: Vec<usize> = MathKind::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
 /// The style a formula starts in: text style (inline math, `$…$`, the
 /// default) or display style (`$$…$$`, `\displaystyle`), where big
 /// operators take their display variant and their limits above and below,
 /// and fractions their display gaps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum MathStyle {
     Text,
     Display,
@@ -105,10 +161,35 @@ pub enum MathStyle {
 /// to the display (`\dfrac`) or text (`\tfrac`) form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum FracStyle {
     Auto,
     Display,
     Text,
+}
+
+impl FracStyle {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Auto, Self::Display, Self::Text];
+}
+
+/// [`FracStyle::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn frac_style_all_lists_every_variant() {
+    const ARMS: usize = 3;
+    let position = |value: &FracStyle| match value {
+        FracStyle::Auto => 0,
+        FracStyle::Display => 1,
+        FracStyle::Text => 2,
+    };
+    let positions: Vec<usize> = FracStyle::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// Where a big operator's limits go: chosen from the style and the
@@ -136,11 +217,37 @@ pub enum AccentKind {
 /// over or under the body, as `\overset` and `\underset` do).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum OverUnder {
     Line,
     Brace,
     Arrow,
     Set,
+}
+
+impl OverUnder {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Line, Self::Brace, Self::Arrow, Self::Set];
+}
+
+/// [`OverUnder::ALL`] lists every variant once, in declaration order. A new
+/// variant fails to compile here until it is added to `ALL` and given the
+/// next position, and `ARMS` counts the arms (#551).
+#[cfg(test)]
+#[test]
+fn over_under_all_lists_every_variant() {
+    const ARMS: usize = 4;
+    let position = |value: &OverUnder| match value {
+        OverUnder::Line => 0,
+        OverUnder::Brace => 1,
+        OverUnder::Arrow => 2,
+        OverUnder::Set => 3,
+    };
+    let positions: Vec<usize> = OverUnder::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 /// The Unicode math class of a character (Unicode Technical Report #25,
@@ -295,6 +402,7 @@ impl MathErrorKind {
 
 /// A malformed segment tree: what is wrong, at which segment of the
 /// [`RichText`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathError {
     /// Index of the offending segment in `RichText.segments`.
@@ -318,6 +426,7 @@ impl std::fmt::Display for MathError {
 impl std::error::Error for MathError {}
 
 /// One open node of a [`MathCursor`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathFrame {
     pub id: u32,
@@ -336,6 +445,7 @@ const EMPTY_FRAME: MathFrame = MathFrame {
 };
 
 /// Where [`MathCursor::step`] placed a segment.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathStep {
     /// How many nodes enclose the segment (0 for plain text).

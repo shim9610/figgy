@@ -333,19 +333,20 @@ fn heatmap_browser_fixture_backend_diagnostic() {
         bar.nan_color = Color::new(0.9, 0.1, 0.4, 0.45);
         config.colorbar = Some(bar);
         if selected {
-            config.picked_data = Some(crate::config::DataSelectionsConfig {
-                visible: true,
-                refs: vec![PickedDataRef::MatrixCell {
-                    source_id: Some("matrix".into()),
-                    series_id: "heat".into(),
-                    x_index: 1,
-                    y_index: 1,
-                }],
-                highlight_color: Color::new(0.9, 0.1, 0.6, 0.65),
-                outline_width_px: 3.0,
-                point_radius_extra_px: 3.0,
-                contour_width_extra_px: 2.0,
-            });
+            config.picked_data = Some(
+                crate::config::DataSelectionsConfig::new()
+                    .with_visible(true)
+                    .with_refs(vec![PickedDataRef::MatrixCell {
+                        source_id: Some("matrix".into()),
+                        series_id: "heat".into(),
+                        x_index: 1,
+                        y_index: 1,
+                    }])
+                    .with_highlight_color(Color::new(0.9, 0.1, 0.6, 0.65))
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(3.0)
+                    .with_contour_width_extra_px(2.0),
+            );
         }
         let columns = vec![
             ("x", column(vec![1e12 + 0.5, 1e12 + 1.5, 1e12 + 3.0])),
@@ -353,28 +354,29 @@ fn heatmap_browser_fixture_backend_diagnostic() {
             ("z0", column(vec![0.2, f64::NAN, 1.4, 9.0])),
             ("z1", column(vec![2.1, 3.8, 2.6])),
         ];
-        let series = vec![SeriesConfig {
-            series_id: "heat".into(),
-            source_id: Some("matrix".into()),
-            label: None,
-            x_column: "x".into(),
-            y_column: "y".into(),
-            z_column: None,
-            render_type: DataRenderType::Field(crate::data_config::FieldSeries {
-                matrix: crate::data_config::MatrixRef {
-                    columns: vec!["z0".into(), "z1".into(), "z0".into()],
-                    orientation: crate::data_config::MatrixOrientation::ColumnsAreX,
-                    grid_layout: crate::data_config::GridLayout::Centers,
-                },
-                fill: Some(crate::data_config::FieldFillConfig {
-                    mode: crate::data_config::FillMode::Continuous,
-                    shading: crate::data_config::Shading::Interpolated,
-                    opacity: 0.63,
-                }),
-                contour: None,
-                surface: None,
-            }),
-        }];
+        let series = vec![
+            SeriesConfig::new(
+                "heat",
+                "x",
+                "y",
+                DataRenderType::Field(
+                    crate::data_config::FieldSeries::new(
+                        crate::data_config::MatrixRef::new(
+                            vec!["z0".into(), "z1".into(), "z0".into()],
+                            crate::data_config::MatrixOrientation::ColumnsAreX,
+                        )
+                        .with_grid_layout(crate::data_config::GridLayout::Centers),
+                    )
+                    .with_fill(Some(
+                        crate::data_config::FieldFillConfig::new()
+                            .with_mode(crate::data_config::FillMode::Continuous)
+                            .with_shading(crate::data_config::Shading::Interpolated)
+                            .with_opacity(0.63),
+                    )),
+                ),
+            )
+            .with_source_id(Some("matrix".into())),
+        ];
         let mut resident = make();
         for (id, values) in &columns {
             resident.add_hilo_column(*id, values).unwrap();

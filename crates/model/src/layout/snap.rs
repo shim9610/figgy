@@ -33,10 +33,24 @@ pub struct SnapGuide {
 
 /// The guides a snapped move shows: at most one vertical line (an x
 /// alignment) and one horizontal line (a y alignment).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SnapGuides {
     pub vertical: Option<SnapGuide>,
     pub horizontal: Option<SnapGuide>,
+}
+
+impl SnapGuides {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(vertical: Option<SnapGuide>, horizontal: Option<SnapGuide>) -> Self {
+        Self {
+            vertical,
+            horizontal,
+        }
+    }
 }
 
 impl SnapGuides {
@@ -77,6 +91,7 @@ impl SnapGuides {
 
 /// What a dragged element can snap to.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum SnapTarget {
     /// The centre lines of an area (the chart, the plot, an axis): the
     /// element's centre snaps to them, and the guide spans the area.
@@ -89,10 +104,21 @@ pub enum SnapTarget {
 
 /// The areas whose centres every dragged element snaps to: the chart (or
 /// panel) and its plot. `None` for one the state does not know.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SnapAreas {
     pub chart: Option<RectF>,
     pub plot: Option<RectF>,
+}
+
+impl SnapAreas {
+    /// Every field, for the renderer and the web crate that build this
+    /// result; hosts read it. Not a host API (#551).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(chart: Option<RectF>, plot: Option<RectF>) -> Self {
+        Self { chart, plot }
+    }
 }
 
 /// The snap state of one drag gesture, kept by the host from the press to

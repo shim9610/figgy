@@ -142,6 +142,9 @@ fn range_link_drag_along(config: &renderer::Config, series_id: &str, dx: f32, dy
         renderer::LayerRef::Base
         | renderer::LayerRef::Subplot(_)
         | renderer::LayerRef::Annotations => None,
+        // #551: a variant this renderer does not know; covered by
+        // `LayerRef::ALL`. The chart's own axes.
+        _ => None,
     };
     let (x, y) = config.series_chart(series_id).scaling_axes(overlay);
     let horizontal = config.bar_groups_of(layer).direction
@@ -1018,7 +1021,7 @@ fn prepare_demo_declarations(
                     ..
                 }) => line.line_color,
                 DataRenderType::Xy(_) => cycle.color(index),
-                DataRenderType::Histogram(HistogramSeries { bar }) => bar.fill_color,
+                DataRenderType::Histogram(HistogramSeries { bar, .. }) => bar.fill_color,
                 DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => *color,
                 DataRenderType::BoxPlot(BoxSeries { color, .. }) => *color,
                 DataRenderType::RangeBars(RangeBarSeries { color, .. }) => *color,
@@ -1059,35 +1062,28 @@ fn prepare_demo_declarations(
                 .checked_add(1)
                 .ok_or_else(|| "series color sequence exhausted".to_string())?;
         }
-        let rich_label = renderer::text::RichText {
-            segments: renderer::text::rich_segments_from_text(label),
-            color: config.legend.content.color,
-            font_size: config.legend.content.font_size,
-            font: config.legend.content.font.clone(),
-            align: config.legend.content.align,
-        };
-        let item = SeriesConfig {
-            series_id: series_id.to_string(),
-            source_id: None,
-            label: Some(rich_label.clone()),
-            x_column: x_column.to_string(),
-            y_column: y_column.to_string(),
-            z_column: None,
-            render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(
-                    DataLineStyleConfig::new()
-                        .with_line_style(LineStylePreset::Solid)
-                        .with_line_color(color)
-                        .with_line_width(2.0)
-                        .with_fill(None)
-                        .with_fill_color(None)
-                        .with_interpolation(renderer::data_config::LineInterpolation::Linear),
-                ),
-                errors: None,
-                stem: None,
-            }),
-        };
+        let rich_label = renderer::text::RichText::new(
+            renderer::text::rich_segments_from_text(label),
+            config.legend.content.color,
+            config.legend.content.font_size,
+            config.legend.content.font.clone(),
+        )
+        .with_align(config.legend.content.align);
+        let item = SeriesConfig::new(
+            series_id.to_string(),
+            x_column.to_string(),
+            y_column.to_string(),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(
+                DataLineStyleConfig::new()
+                    .with_line_style(LineStylePreset::Solid)
+                    .with_line_color(color)
+                    .with_line_width(2.0)
+                    .with_fill(None)
+                    .with_fill_color(None)
+                    .with_interpolation(renderer::data_config::LineInterpolation::Linear),
+            )),
+        )
+        .with_label(Some(rich_label.clone()));
         // The legend entry is the one that stands for this series, not
         // the entry at the series' position.
         let entry =
@@ -1155,6 +1151,9 @@ fn chart_of_layer(
         LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => {
             config.subplot_config(index).map(std::borrow::Cow::Owned)
         }
+        // #551: a variant this renderer does not know; covered by
+        // `LayerRef::ALL`. No chart.
+        _ => None,
     }
 }
 
@@ -1527,6 +1526,10 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
             "shape": "polygon",
             "points": points.iter().map(|p| point(*p)).collect::<serde_json::Value>(),
         }),
+        // #551: a variant this renderer does not know; covered by
+        // `AnnotationGeometry::ALL`. No shape: the
+        // preview gives its bounds alone.
+        _ => serde_json::json!({}),
     };
     value["bounds"] = rect(preview.bounds);
     value
@@ -1613,14 +1616,7 @@ fn render_warning_json(warning: &renderer::RenderWarning) -> serde_json::Value {
             reason,
         } => serde_json::json!({
             "kind": "LegendSymbolMismatch",
-            "legend": renderer::config::LegendWarning {
-                layer: *layer,
-                mismatch: renderer::config::LegendSymbolMismatch {
-                    entry: *entry,
-                    series_id: series_id.clone(),
-                    reason: *reason,
-                },
-            }
+            "legend": renderer::config::LegendWarning::new(*layer, renderer::config::LegendSymbolMismatch::new(*entry, series_id.clone(), *reason))
             .legend_path(),
             "entry": entry,
             "series_id": series_id,
@@ -1691,32 +1687,21 @@ mod tests {
     }
 
     fn series_config(series_id: &str, render_type: DataRenderType) -> SeriesConfig {
-        SeriesConfig {
-            series_id: series_id.to_string(),
-            source_id: None,
-            label: None,
-            x_column: "x".to_string(),
-            y_column: "y".to_string(),
-            z_column: None,
+        SeriesConfig::new(
+            series_id.to_string(),
+            "x".to_string(),
+            "y".to_string(),
             render_type,
-        }
+        )
     }
 
     fn line_series(series_id: &str, x: &str, y: &str) -> SeriesConfig {
-        SeriesConfig {
-            series_id: series_id.to_string(),
-            source_id: None,
-            label: None,
-            x_column: x.to_string(),
-            y_column: y.to_string(),
-            z_column: None,
-            render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: None,
-                line: Some(line_style()),
-                errors: None,
-                stem: None,
-            }),
-        }
+        SeriesConfig::new(
+            series_id.to_string(),
+            x.to_string(),
+            y.to_string(),
+            DataRenderType::Xy(renderer::data_config::XySeries::line(line_style())),
+        )
     }
 
     #[test]
@@ -1823,14 +1808,8 @@ mod tests {
 
         let mut config = renderer::default::default_config();
         config.chart_title.text.segments = vec![
-            RichSegment {
-                char_set: CharSet::Greek,
-                ..RichSegment::plain('s')
-            },
-            RichSegment {
-                char_set: CharSet::Math,
-                ..RichSegment::plain('≤')
-            },
+            RichSegment::plain('s').with_char_set(CharSet::Greek),
+            RichSegment::plain('≤').with_char_set(CharSet::Math),
             RichSegment::plain('1'),
         ];
         let json = serde_json::to_string(&config).unwrap();
@@ -1850,12 +1829,7 @@ mod tests {
 
         let mut series = vec![series_config(
             "s",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style()),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style())),
         )];
         series[0].label = Some(config.chart_title.text.clone());
         let json = serde_json::to_string(&series).unwrap();
@@ -1930,21 +1904,17 @@ mod tests {
     // its defaults omitted, and no key at all without stems.
     #[test]
     fn series_json_carries_a_stem_both_ways() {
-        let stem = renderer::data_config::Stem {
-            baseline: -1.5,
-            direction: renderer::data_config::CategoryBarDirection::Horizontal,
-            color: renderer::Color::new(0.4, 0.4, 0.4, 1.0),
-            width: 1.5,
-            line_style: renderer::line::LineStylePreset::Solid,
-        };
+        let stem = renderer::data_config::Stem::new()
+            .with_baseline(-1.5)
+            .with_direction(renderer::data_config::CategoryBarDirection::Horizontal)
+            .with_color(renderer::Color::new(0.4, 0.4, 0.4, 1.0))
+            .with_width(1.5)
+            .with_line_style(renderer::line::LineStylePreset::Solid);
         let series = vec![series_config(
             "s",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style()),
-                line: None,
-                errors: None,
-                stem: Some(stem),
-            }),
+            DataRenderType::Xy(
+                renderer::data_config::XySeries::scatter(scatter_style()).with_stem(Some(stem)),
+            ),
         )];
         let json = serde_json::to_value(&series).unwrap();
         let written = &json[0]["render_type"]["Scatter"]["stem"];
@@ -1955,12 +1925,7 @@ mod tests {
         assert_eq!(back, series);
         let plain = vec![series_config(
             "s",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style()),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style())),
         )];
         let json = serde_json::to_value(&plain).unwrap();
         assert!(json[0]["render_type"]["Scatter"].get("stem").is_none());
@@ -2151,13 +2116,14 @@ mod tests {
     /// that axis is inverted, on the base layer and on a subplot.
     #[test]
     fn range_link_drags_follow_the_value_axis_on_screen() {
-        use renderer::data_config::{BarGroups, CategoryBarDirection};
+        use renderer::data_config::CategoryBarDirection;
         let along = super::range_link_drag_along;
         let groups = |direction| {
-            Some(BarGroups {
-                direction,
-                ..renderer::default::default_config().effective_bar_groups()
-            })
+            Some(
+                renderer::default::default_config()
+                    .effective_bar_groups()
+                    .with_direction(direction),
+            )
         };
         let mut config = renderer::default::default_config();
         config.set_bar_groups(groups(CategoryBarDirection::Horizontal));
@@ -2176,15 +2142,9 @@ mod tests {
         let mut sub = renderer::default::default_config();
         sub.set_bar_groups(groups(CategoryBarDirection::Horizontal));
         sub.bottom_x.inverted = true;
-        config.subplots.push(renderer::Subplot {
-            config: sub,
-            series: vec!["deps".into()],
-            link_x: None,
-            link_y: None,
-            marker: None,
-            text_scale: Default::default(),
-            anchor: None,
-        });
+        config
+            .subplots
+            .push(renderer::Subplot::new(sub, &["deps"]).with_text_scale(Default::default()));
         assert_eq!(along(&config, "deps", 5.0, 3.0), -5.0);
         assert_eq!(along(&config, "other", 5.0, 3.0), -3.0);
     }
@@ -2781,12 +2741,7 @@ mod tests {
 
         let mut series = vec![series_config(
             "s",
-            DataRenderType::Xy(renderer::data_config::XySeries {
-                scatter: Some(scatter_style()),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
+            DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style())),
         )];
         series[0].label = Some(title);
         let json = serde_json::to_string(&series).unwrap();
@@ -3078,108 +3033,87 @@ mod tests {
         };
         let cases = [
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: None,
-                    line: Some(line_style()),
-                    errors: None,
-                    stem: None,
-                }),
+                DataRenderType::Xy(renderer::data_config::XySeries::line(line_style())),
                 GpuSeriesExtentMode::Line,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: None,
-                    errors: None,
-                    stem: None,
-                }),
+                DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter_style())),
                 GpuSeriesExtentMode::Points,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: Some(line_style()),
-                    errors: None,
-                    stem: None,
-                }),
+                DataRenderType::Xy(renderer::data_config::XySeries::new(
+                    Some(scatter_style()),
+                    Some(line_style()),
+                )),
                 GpuSeriesExtentMode::Points,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: None,
-                    errors: Some(renderer::data_config::ErrorBars {
-                        x: Some(x_error.clone()),
-                        y: None,
-                        style: errorbar_style(),
-                    }),
-                    stem: None,
-                }),
+                DataRenderType::Xy(
+                    renderer::data_config::XySeries::scatter(scatter_style()).with_errors(Some(
+                        renderer::data_config::ErrorBars::new(
+                            Some(x_error.clone()),
+                            None,
+                            errorbar_style(),
+                        ),
+                    )),
+                ),
                 GpuSeriesExtentMode::PointsX,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: None,
-                    errors: Some(renderer::data_config::ErrorBars {
-                        x: None,
-                        y: Some(y_error.clone()),
-                        style: errorbar_style(),
-                    }),
-                    stem: None,
-                }),
+                DataRenderType::Xy(
+                    renderer::data_config::XySeries::scatter(scatter_style()).with_errors(Some(
+                        renderer::data_config::ErrorBars::new(
+                            None,
+                            Some(y_error.clone()),
+                            errorbar_style(),
+                        ),
+                    )),
+                ),
                 GpuSeriesExtentMode::PointsY,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: None,
-                    errors: Some(renderer::data_config::ErrorBars {
-                        x: Some(x_error.clone()),
-                        y: Some(y_error.clone()),
-                        style: errorbar_style(),
-                    }),
-                    stem: None,
-                }),
+                DataRenderType::Xy(
+                    renderer::data_config::XySeries::scatter(scatter_style()).with_errors(Some(
+                        renderer::data_config::ErrorBars::new(
+                            Some(x_error.clone()),
+                            Some(y_error.clone()),
+                            errorbar_style(),
+                        ),
+                    )),
+                ),
                 GpuSeriesExtentMode::PointsXY,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: Some(line_style()),
-                    errors: Some(renderer::data_config::ErrorBars {
-                        x: Some(x_error.clone()),
-                        y: None,
-                        style: errorbar_style(),
-                    }),
-                    stem: None,
-                }),
+                DataRenderType::Xy(
+                    renderer::data_config::XySeries::new(Some(scatter_style()), Some(line_style()))
+                        .with_errors(Some(renderer::data_config::ErrorBars::new(
+                            Some(x_error.clone()),
+                            None,
+                            errorbar_style(),
+                        ))),
+                ),
                 GpuSeriesExtentMode::PointsX,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: Some(line_style()),
-                    errors: Some(renderer::data_config::ErrorBars {
-                        x: None,
-                        y: Some(y_error.clone()),
-                        style: errorbar_style(),
-                    }),
-                    stem: None,
-                }),
+                DataRenderType::Xy(
+                    renderer::data_config::XySeries::new(Some(scatter_style()), Some(line_style()))
+                        .with_errors(Some(renderer::data_config::ErrorBars::new(
+                            None,
+                            Some(y_error.clone()),
+                            errorbar_style(),
+                        ))),
+                ),
                 GpuSeriesExtentMode::PointsY,
             ),
             (
-                DataRenderType::Xy(renderer::data_config::XySeries {
-                    scatter: Some(scatter_style()),
-                    line: Some(line_style()),
-                    errors: Some(renderer::data_config::ErrorBars {
-                        x: Some(x_error),
-                        y: Some(y_error),
-                        style: errorbar_style(),
-                    }),
-                    stem: None,
-                }),
+                DataRenderType::Xy(
+                    renderer::data_config::XySeries::new(Some(scatter_style()), Some(line_style()))
+                        .with_errors(Some(renderer::data_config::ErrorBars::new(
+                            Some(x_error),
+                            Some(y_error),
+                            errorbar_style(),
+                        ))),
+                ),
                 GpuSeriesExtentMode::PointsXY,
             ),
         ];
@@ -3191,66 +3125,56 @@ mod tests {
             );
         }
 
-        let matrix = |grid_layout| MatrixRef {
-            columns: vec!["z0".into(), "z1".into()],
-            orientation: MatrixOrientation::ColumnsAreX,
-            grid_layout,
+        let matrix = |grid_layout| {
+            MatrixRef::new(
+                vec!["z0".into(), "z1".into()],
+                MatrixOrientation::ColumnsAreX,
+            )
+            .with_grid_layout(grid_layout)
         };
-        let fill = |shading| FieldFillConfig {
-            mode: FillMode::Continuous,
-            shading,
-            opacity: 1.0,
+        let fill = |shading| {
+            FieldFillConfig::new()
+                .with_mode(FillMode::Continuous)
+                .with_shading(shading)
+                .with_opacity(1.0)
         };
-        let contour = || ContourConfig {
-            levels: vec![0.5],
-            line: line_style(),
-            per_level_color: None,
-            labels: None,
-        };
+        let contour = || ContourConfig::new(vec![0.5], line_style());
         let field_cases = [
             (
-                DataRenderType::Field(renderer::data_config::FieldSeries {
-                    matrix: matrix(GridLayout::Edges),
-                    fill: Some(fill(Shading::Flat)),
-                    contour: None,
-                    surface: None,
-                }),
+                DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(GridLayout::Edges))
+                        .with_fill(Some(fill(Shading::Flat))),
+                ),
                 GpuFieldExtentMode::EdgesCells,
             ),
             (
-                DataRenderType::Field(renderer::data_config::FieldSeries {
-                    matrix: matrix(GridLayout::Edges),
-                    fill: Some(fill(Shading::Interpolated)),
-                    contour: None,
-                    surface: None,
-                }),
+                DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(GridLayout::Edges))
+                        .with_fill(Some(fill(Shading::Interpolated))),
+                ),
                 GpuFieldExtentMode::EdgesSamples,
             ),
             (
-                DataRenderType::Field(renderer::data_config::FieldSeries {
-                    matrix: matrix(GridLayout::Centers),
-                    fill: None,
-                    contour: Some(contour()),
-                    surface: None,
-                }),
+                DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(GridLayout::Centers))
+                        .with_contour(Some(contour())),
+                ),
                 GpuFieldExtentMode::CentersSamples,
             ),
             (
-                DataRenderType::Field(renderer::data_config::FieldSeries {
-                    matrix: matrix(GridLayout::Centers),
-                    fill: Some(fill(Shading::Flat)),
-                    contour: Some(contour()),
-                    surface: None,
-                }),
+                DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(GridLayout::Centers))
+                        .with_fill(Some(fill(Shading::Flat)))
+                        .with_contour(Some(contour())),
+                ),
                 GpuFieldExtentMode::CentersCells,
             ),
             (
-                DataRenderType::Field(renderer::data_config::FieldSeries {
-                    matrix: matrix(GridLayout::Centers),
-                    fill: Some(fill(Shading::Interpolated)),
-                    contour: Some(contour()),
-                    surface: None,
-                }),
+                DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(GridLayout::Centers))
+                        .with_fill(Some(fill(Shading::Interpolated)))
+                        .with_contour(Some(contour())),
+                ),
                 GpuFieldExtentMode::CentersSamples,
             ),
         ];
@@ -4324,15 +4248,8 @@ mod web {
 
             const AXES: usize = 20;
             let column = |id: &str, data: &[f64]| (id.to_string(), data.to_vec());
-            let series = |id: &str, x: &str, y: &str, render_type| SeriesConfig {
-                series_id: id.into(),
-                source_id: None,
-                label: None,
-                x_column: x.into(),
-                y_column: y.into(),
-                z_column: None,
-                render_type,
-            };
+            let series =
+                |id: &str, x: &str, y: &str, render_type| SeriesConfig::new(id, x, y, render_type);
             let point = |id: &str, point_index| PickedDataRef::Point {
                 source_id: None,
                 series_id: id.into(),
@@ -4374,34 +4291,32 @@ mod web {
                     .with_color_map(color_map)
                     .with_auto_scale(false)
             };
-            let matrix = |ids: &[&str], grid_layout| MatrixRef {
-                columns: ids.iter().map(|id| id.to_string()).collect(),
-                orientation: MatrixOrientation::ColumnsAreX,
-                grid_layout,
+            let matrix = |ids: &[&str], grid_layout| {
+                MatrixRef::new(
+                    ids.iter().map(|id| id.to_string()).collect(),
+                    MatrixOrientation::ColumnsAreX,
+                )
+                .with_grid_layout(grid_layout)
             };
             let heatmap = |grid_layout| {
-                DataRenderType::Field(renderer::data_config::FieldSeries {
-                    matrix: matrix(&["z0", "z1"], grid_layout),
-                    fill: Some(FieldFillConfig {
-                        mode: FillMode::Continuous,
-                        shading: Shading::Flat,
-                        opacity: 1.0,
-                    }),
-                    contour: None,
-                    surface: None,
-                })
+                DataRenderType::Field(
+                    renderer::data_config::FieldSeries::new(matrix(&["z0", "z1"], grid_layout))
+                        .with_fill(Some(
+                            FieldFillConfig::new()
+                                .with_mode(FillMode::Continuous)
+                                .with_shading(Shading::Flat)
+                                .with_opacity(1.0),
+                        )),
+                )
             };
             let bar_style = || CategoryBarStyle::default();
             let box_plot = |violin| {
-                DataRenderType::BoxPlot(BoxSeries {
-                    color: Color::from_rgb8(40, 120, 200),
-                    style: BoxPlotStyle::default(),
-                    labels: BoxPlotSeriesLabels::default(),
-                    outliers: None,
-                    overrides: None,
-                    violin,
-                    points: None,
-                })
+                DataRenderType::BoxPlot(
+                    BoxSeries::new(Color::from_rgb8(40, 120, 200))
+                        .with_style(BoxPlotStyle::default())
+                        .with_labels(BoxPlotSeriesLabels::default())
+                        .with_violin(violin),
+                )
             };
             fn colorbar(config: &mut renderer::Config) {
                 config.colorbar = Some(renderer::default::default_colorbar_options());
@@ -4424,7 +4339,7 @@ mod web {
                     axis.max = 100.0;
                     axis.major_spacing = 20.0;
                 }
-                config.set_ternary(Some(renderer::TernaryOptions {}));
+                config.set_ternary(Some(renderer::TernaryOptions::new()));
             }
             fn parallel(config: &mut renderer::Config) {
                 use renderer::{ParallelAxis, ParallelOptions};
@@ -4437,11 +4352,12 @@ mod web {
                 config.left_y.min = 0.0;
                 config.left_y.max = 1.0;
                 config.left_y.categories = None;
-                config.set_parallel(Some(ParallelOptions {
-                    names_on_top: false,
-                    label_backdrop: None,
-                    axes: (0..AXES).map(|_| ParallelAxis::new(0.0, 10.0)).collect(),
-                }));
+                config.set_parallel(Some(
+                    ParallelOptions::new()
+                        .with_axes((0..AXES).map(|_| ParallelAxis::new(0.0, 10.0)).collect())
+                        .with_names_on_top(false)
+                        .with_label_backdrop(None),
+                ));
             }
             let record_fields = |names: &[&'static str]| {
                 names
@@ -4490,24 +4406,13 @@ mod web {
                         "scatter",
                         "sx",
                         "sy",
-                        DataRenderType::Xy(renderer::data_config::XySeries {
-                            scatter: Some(scatter(
-                                Some(PointColorMap {
-                                    column: "sc".into(),
-                                }),
-                                Some(PointSizeMap {
-                                    column: "ss".into(),
-                                    domain_min: 1.0,
-                                    domain_max: 4.0,
-                                    min_px: 2.0,
-                                    max_px: 8.0,
-                                    scale: SizeScale::Area,
-                                }),
-                            )),
-                            line: None,
-                            errors: None,
-                            stem: None,
-                        }),
+                        DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter(
+                            Some(PointColorMap::new("sc")),
+                            Some(
+                                PointSizeMap::new("ss", 1.0, 4.0, 2.0, 8.0)
+                                    .with_scale(SizeScale::Area),
+                            ),
+                        ))),
                     ),
                     pick: point("scatter", 2),
                     keys: keys(&["x", "y", "color_value", "size_value"]),
@@ -4528,14 +4433,14 @@ mod web {
                         "arrows",
                         "vx",
                         "vy",
-                        DataRenderType::Vector(VectorSeries {
-                            components: VectorComponents::Points {
+                        DataRenderType::Vector(
+                            VectorSeries::new(VectorComponents::Points {
                                 u: "vu".into(),
                                 v: "vv".into(),
                                 w: None,
-                            },
-                            style: vector_style(Some(VectorColorMap::Column("vc".into()))),
-                        }),
+                            })
+                            .with_style(vector_style(Some(VectorColorMap::Column("vc".into())))),
+                        ),
                     ),
                     pick: point("arrows", 1),
                     keys: keys(&["x", "y", "u", "v", "color_value"]),
@@ -4555,22 +4460,20 @@ mod web {
                     edit: |config| {
                         config.set_view_3d(Some(renderer::View3d::default()));
                     },
-                    series: SeriesConfig {
-                        z_column: Some("az".into()),
-                        ..series(
-                            "arrows3d",
-                            "ax",
-                            "ay",
-                            DataRenderType::Vector(VectorSeries {
-                                components: VectorComponents::Points {
-                                    u: "au".into(),
-                                    v: "av".into(),
-                                    w: Some("aw".into()),
-                                },
-                                style: vector_style(None),
-                            }),
-                        )
-                    },
+                    series: (series(
+                        "arrows3d",
+                        "ax",
+                        "ay",
+                        DataRenderType::Vector(
+                            VectorSeries::new(VectorComponents::Points {
+                                u: "au".into(),
+                                v: "av".into(),
+                                w: Some("aw".into()),
+                            })
+                            .with_style(vector_style(None)),
+                        ),
+                    ))
+                    .with_z_column(Some("az".into())),
                     pick: point("arrows3d", 1),
                     keys: keys(&["x", "y", "z", "u", "v", "w"]),
                 },
@@ -4584,11 +4487,10 @@ mod web {
                         "rows",
                         &parallel_columns[0],
                         &parallel_columns[1],
-                        DataRenderType::Parallel(ParallelSeries {
-                            columns: parallel_columns.clone(),
-                            line: parallel_line,
-                            color_column: Some("pcol".into()),
-                        }),
+                        DataRenderType::Parallel(
+                            ParallelSeries::new(parallel_columns.clone(), parallel_line)
+                                .with_color_column(Some("pcol".into())),
+                        ),
                     ),
                     pick: point("rows", 1),
                     keys: keys(&["x", "y", "values", "color_value"]),
@@ -4606,17 +4508,19 @@ mod web {
                         "hist",
                         "edges",
                         "heights",
-                        DataRenderType::Histogram(HistogramSeries {
-                            bar: DataBarStyleConfig::new()
-                                .with_fill_color(Color::BLACK)
-                                .with_border_color(Color::BLACK)
-                                .with_border_width(0.0)
-                                .with_baseline(0.0)
-                                .with_gap_px(0.0)
-                                .with_width_ratio(1.0)
-                                .with_orientation(BarOrientation::Vertical)
-                                .with_bar_style_overrides(None),
-                        }),
+                        DataRenderType::Histogram(
+                            HistogramSeries::new().with_bar(
+                                DataBarStyleConfig::new()
+                                    .with_fill_color(Color::BLACK)
+                                    .with_border_color(Color::BLACK)
+                                    .with_border_width(0.0)
+                                    .with_baseline(0.0)
+                                    .with_gap_px(0.0)
+                                    .with_width_ratio(1.0)
+                                    .with_orientation(BarOrientation::Vertical)
+                                    .with_bar_style_overrides(None),
+                            ),
+                        ),
                     ),
                     pick: bin("hist", 1),
                     keys: keys(&["bin_start", "bin_end", "value", "orientation"]),
@@ -4634,13 +4538,12 @@ mod web {
                         "bars",
                         "cpos",
                         "cval",
-                        DataRenderType::CategoryBars(CategoryBarSeries {
-                            color: Color::from_rgb8(40, 120, 200),
-                            style: bar_style(),
-                            labels: CategoryBarSeriesLabels::default(),
-                            label_format: CategoryBarLabelFormat::Value,
-                            overrides: None,
-                        }),
+                        DataRenderType::CategoryBars(
+                            CategoryBarSeries::new(Color::from_rgb8(40, 120, 200))
+                                .with_style(bar_style())
+                                .with_labels(CategoryBarSeriesLabels::default())
+                                .with_label_format(CategoryBarLabelFormat::Value),
+                        ),
                     ),
                     pick: bin("bars", 1),
                     keys: keys(&["category_id", "value", "direction", "mode"]),
@@ -4663,35 +4566,20 @@ mod web {
                         "ranges",
                         "rpos",
                         "rend",
-                        DataRenderType::RangeBars(RangeBarSeries {
-                            color: Color::from_rgb8(40, 120, 200),
-                            style: bar_style(),
-                            start: "rstart".into(),
-                            whiskers: Some(RangeWhiskers {
-                                low: "rlow".into(),
-                                high: "rhigh".into(),
-                                width: 0.3,
-                                color: None,
-                            }),
-                            color_by: RangeColor::State {
-                                column: "rstate".into(),
-                                styles: vec![
-                                    RangeStateStyle {
-                                        color: Color::from_rgb8(40, 120, 200),
-                                    },
-                                    RangeStateStyle {
-                                        color: Color::from_rgb8(200, 80, 40),
-                                    },
-                                ],
-                            },
-                            progress: Some(RangeProgress {
-                                column: "rprogress".into(),
-                                remaining_opacity: 0.4,
-                            }),
-                            connector: None,
-                            slot_width: None,
-                            labels: CategoryBarSeriesLabels::default(),
-                        }),
+                        DataRenderType::RangeBars(
+                            RangeBarSeries::new(Color::from_rgb8(40, 120, 200), "rstart")
+                                .with_style(bar_style())
+                                .with_whiskers(Some(RangeWhiskers::new("rlow", "rhigh", 0.3)))
+                                .with_color_by(RangeColor::State {
+                                    column: "rstate".into(),
+                                    styles: vec![
+                                        RangeStateStyle::new(Color::from_rgb8(40, 120, 200)),
+                                        RangeStateStyle::new(Color::from_rgb8(200, 80, 40)),
+                                    ],
+                                })
+                                .with_progress(Some(RangeProgress::new("rprogress", 0.4)))
+                                .with_labels(CategoryBarSeriesLabels::default()),
+                        ),
                     ),
                     pick: bin("ranges", 1),
                     keys: keys(&[
@@ -4719,22 +4607,17 @@ mod web {
                         "rows",
                         "rpos",
                         "rend",
-                        DataRenderType::RangeBars(RangeBarSeries {
-                            color: Color::from_rgb8(40, 120, 200),
-                            style: bar_style(),
-                            start: "rstart".into(),
-                            whiskers: None,
-                            color_by: RangeColor::ByRow {
-                                colors: vec![
-                                    Color::from_rgb8(40, 120, 200),
-                                    Color::from_rgb8(200, 80, 40),
-                                ],
-                            },
-                            progress: None,
-                            connector: None,
-                            slot_width: None,
-                            labels: CategoryBarSeriesLabels::default(),
-                        }),
+                        DataRenderType::RangeBars(
+                            RangeBarSeries::new(Color::from_rgb8(40, 120, 200), "rstart")
+                                .with_style(bar_style())
+                                .with_color_by(RangeColor::ByRow {
+                                    colors: vec![
+                                        Color::from_rgb8(40, 120, 200),
+                                        Color::from_rgb8(200, 80, 40),
+                                    ],
+                                })
+                                .with_labels(CategoryBarSeriesLabels::default()),
+                        ),
                     ),
                     pick: bin("rows", 2),
                     keys: keys(&["position", "end", "start", "category_id"]),
@@ -4784,19 +4667,18 @@ mod web {
                         "violin",
                         "bpos",
                         "",
-                        box_plot(Some(Violin {
-                            body: ViolinBody::Symmetric(ViolinHalf {
-                                curve: "vcurve".into(),
-                                density: "vdensity".into(),
-                                density_scale: 0.5,
-                                style: ViolinStyle::new()
-                                    .with_fill(None)
-                                    .with_outline(true)
-                                    .with_outline_width(1.0)
-                                    .with_outline_color(Color::BLACK),
-                            }),
-                            box_width: 0.2,
-                        })),
+                        box_plot(Some(
+                            Violin::new(ViolinBody::Symmetric(
+                                ViolinHalf::new("vcurve", "vdensity", 0.5).with_style(
+                                    ViolinStyle::new()
+                                        .with_fill(None)
+                                        .with_outline(true)
+                                        .with_outline_width(1.0)
+                                        .with_outline_color(Color::BLACK),
+                                ),
+                            ))
+                            .with_box_width(0.2),
+                        )),
                     ),
                     pick: bin("violin", 1),
                     keys: keys(&["category_id", "direction"]),
@@ -4850,16 +4732,15 @@ mod web {
                         "grid",
                         "gx",
                         "gy",
-                        DataRenderType::Vector(VectorSeries {
-                            components: VectorComponents::Grid {
+                        DataRenderType::Vector(
+                            VectorSeries::new(VectorComponents::Grid {
                                 u: matrix(&["gu0", "gu1"], GridLayout::Centers),
                                 v: matrix(&["gv0", "gv1"], GridLayout::Centers),
-                            },
-                            style: vector_style(Some(VectorColorMap::Grid(matrix(
-                                &["gc0", "gc1"],
-                                GridLayout::Centers,
-                            )))),
-                        }),
+                            })
+                            .with_style(vector_style(Some(
+                                VectorColorMap::Grid(matrix(&["gc0", "gc1"], GridLayout::Centers)),
+                            ))),
+                        ),
                     ),
                     pick: cell("grid", 1, 2),
                     keys: keys(&["x", "y", "u", "v", "color_value"]),
@@ -4878,12 +4759,9 @@ mod web {
                         "mix",
                         "ta",
                         "tb",
-                        DataRenderType::Ternary(TernarySeries {
-                            c_column: "tc".into(),
-                            scatter: Some(scatter(None, None)),
-                            line: None,
-                            region: None,
-                        }),
+                        DataRenderType::Ternary(
+                            TernarySeries::new("tc").with_scatter(Some(scatter(None, None))),
+                        ),
                     ),
                     pick: point("mix", 2),
                     keys: keys(&["x", "y", "c"]),
@@ -4907,14 +4785,16 @@ mod web {
                         "image",
                         "ix",
                         "iy",
-                        DataRenderType::RgbImage(RgbImageSeries {
-                            red: matrix(&["r0", "r1"], GridLayout::Centers),
-                            green: matrix(&["g0", "g1"], GridLayout::Centers),
-                            blue: matrix(&["b0", "b1"], GridLayout::Centers),
-                            range: [0.0, 1.0],
-                            shading: Shading::Flat,
-                            opacity: 1.0,
-                        }),
+                        DataRenderType::RgbImage(
+                            RgbImageSeries::new(
+                                matrix(&["r0", "r1"], GridLayout::Centers),
+                                matrix(&["g0", "g1"], GridLayout::Centers),
+                                matrix(&["b0", "b1"], GridLayout::Centers),
+                            )
+                            .with_range([0.0, 1.0])
+                            .with_shading(Shading::Flat)
+                            .with_opacity(1.0),
+                        ),
                     ),
                     pick: cell("image", 1, 2),
                     keys: keys(&["x", "y", "red", "green", "blue"]),
@@ -5016,10 +4896,10 @@ mod web {
             for scene in selection_scenes() {
                 let mut chart = scene_chart(&scene).await;
                 let mut config = chart.chart_config().unwrap().clone();
-                config.picked_data = Some(renderer::config::DataSelectionsConfig {
-                    refs: vec![scene.pick.clone()],
-                    ..Default::default()
-                });
+                config.picked_data = Some(
+                    renderer::config::DataSelectionsConfig::new()
+                        .with_refs(vec![scene.pick.clone()]),
+                );
                 chart
                     .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                     .unwrap_or_else(|e| panic!("{}: pick: {e:?}", scene.name));
@@ -5176,19 +5056,15 @@ mod web {
 
             let lines = |ids: &mut dyn Iterator<Item = String>| -> String {
                 let series: Vec<SeriesConfig> = ids
-                    .map(|id| SeriesConfig {
-                        series_id: id,
-                        source_id: None,
-                        label: None,
-                        x_column: "lx".into(),
-                        y_column: "ly".into(),
-                        z_column: None,
-                        render_type: DataRenderType::Xy(renderer::data_config::XySeries {
-                            scatter: None,
-                            line: Some(DataLineStyleConfig::default()),
-                            errors: None,
-                            stem: None,
-                        }),
+                    .map(|id| {
+                        SeriesConfig::new(
+                            id,
+                            "lx",
+                            "ly",
+                            DataRenderType::Xy(renderer::data_config::XySeries::line(
+                                DataLineStyleConfig::default(),
+                            )),
+                        )
                     })
                     .collect();
                 serde_json::to_string(&series).unwrap()

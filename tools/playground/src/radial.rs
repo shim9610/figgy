@@ -431,11 +431,10 @@ impl RadialHost {
                         AnnotationKind::ReferenceLine {
                             axis: AnnotationAxis::Y,
                             value: 20.0,
-                            style: renderer::AnnotationLineStyle {
-                                color: accent,
-                                width: 1.5,
-                                style: renderer::line::LineStylePreset::Dash,
-                            },
+                            style: renderer::AnnotationLineStyle::new()
+                                .with_color(accent)
+                                .with_width(1.5)
+                                .with_style(renderer::line::LineStylePreset::Dash),
                             label: Some(RichText::plain("target", accent, 13.0, "")),
                         },
                     );

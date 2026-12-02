@@ -244,7 +244,7 @@ pub(in crate::web) fn shader_set_name(set: renderer::ShaderSet) -> &'static str 
 }
 
 /// `FiggyChart.createWithOptions`' options, read and checked before
-/// anything is created: `shaders` and `on_progress`, both optional. An
+/// anything is created: `shaders` and `onProgress`, both optional. An
 /// unknown key or a value of the wrong kind is refused.
 pub(in crate::web) fn create_options(
     options: &JsValue,
@@ -255,7 +255,7 @@ pub(in crate::web) fn create_options(
     if !options.is_object() || js_sys::Array::is_array(options) {
         return Err(web_error(
             "invalid_options",
-            "create_with_options takes an options object",
+            "createWithOptions takes an options object",
         ));
     }
     let mut set = renderer::ShaderSet::Basic;
@@ -268,10 +268,10 @@ pub(in crate::web) fn create_options(
                     set = shader_set_from_name(&value)?;
                 }
             }
-            Some("on_progress") => {
+            Some("onProgress") => {
                 if !value.is_undefined() {
                     on_progress = Some(value.dyn_into::<js_sys::Function>().map_err(|_| {
-                        web_error("invalid_options", "on_progress must be a function")
+                        web_error("invalid_options", "onProgress must be a function")
                     })?);
                 }
             }
@@ -279,7 +279,7 @@ pub(in crate::web) fn create_options(
                 return Err(web_error(
                     "invalid_options",
                     format!(
-                        "unknown create option \"{}\": the options are shaders and on_progress",
+                        "unknown create option \"{}\": the options are shaders and onProgress",
                         other.unwrap_or("")
                     ),
                 ));

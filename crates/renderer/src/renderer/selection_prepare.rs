@@ -382,35 +382,28 @@ mod tests {
     use crate::data_config::{BarOrientation, DataBarStyleOverride, DataScatterPointStyleOverride};
 
     fn declaration() -> SeriesConfig {
-        SeriesConfig {
-            series_id: "selected".into(),
-            source_id: Some("source".into()),
-            label: None,
-            x_column: "x".into(),
-            y_column: "y".into(),
-            z_column: None,
-            render_type: DataRenderType::Xy(crate::data_config::XySeries {
-                scatter: Some(
-                    DataScatterStyleConfig::new()
-                        .with_point_color(Color::BLACK)
-                        .with_point_shape(ScatterShape::CircleFilled)
-                        .with_point_size(0.0)
-                        .with_point_style_index_column(Some("index".into()))
-                        .with_point_style_table(Some(vec![
-                            DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
-                        ]))
-                        .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
-                            index: 2,
-                            style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
-                        }]))
-                        .with_point_color_map(None)
-                        .with_point_size_map(None),
-                ),
-                line: None,
-                errors: None,
-                stem: None,
-            }),
-        }
+        SeriesConfig::new(
+            "selected",
+            "x",
+            "y",
+            DataRenderType::Xy(crate::data_config::XySeries::scatter(
+                DataScatterStyleConfig::new()
+                    .with_point_color(Color::BLACK)
+                    .with_point_shape(ScatterShape::CircleFilled)
+                    .with_point_size(0.0)
+                    .with_point_style_index_column(Some("index".into()))
+                    .with_point_style_table(Some(vec![
+                        DataScatterPointStyleConfig::new().with_point_size(Some(9.0)),
+                    ]))
+                    .with_point_style_overrides(Some(vec![DataScatterPointStyleOverride {
+                        index: 2,
+                        style: DataScatterPointStyleConfig::new().with_point_size(Some(17.0)),
+                    }]))
+                    .with_point_color_map(None)
+                    .with_point_size_map(None),
+            )),
+        )
+        .with_source_id(Some("source".into()))
     }
 
     fn point(index: usize) -> PickedDataRef {
@@ -425,23 +418,23 @@ mod tests {
     fn selection_ordinals_preserve_duplicates_order_and_provenance() {
         let series = declaration();
         let mut config = crate::default::default_config();
-        config.picked_data = Some(DataSelectionsConfig {
-            refs: vec![
-                point(10),
-                PickedDataRef::HistogramBin {
-                    source_id: None,
-                    series_id: "selected".into(),
-                    bin_index: 2,
-                    half: None,
-                },
-                point(2),
-                point(10),
-            ],
-            highlight_color: Color::new(0.0, 1.0, 0.0, 0.5),
-            outline_width_px: 5.0,
-            point_radius_extra_px: 11.0,
-            ..Default::default()
-        });
+        config.picked_data = Some(
+            DataSelectionsConfig::new()
+                .with_refs(vec![
+                    point(10),
+                    PickedDataRef::HistogramBin {
+                        source_id: None,
+                        series_id: "selected".into(),
+                        bin_index: 2,
+                        half: None,
+                    },
+                    point(2),
+                    point(10),
+                ])
+                .with_highlight_color(Color::new(0.0, 1.0, 0.0, 0.5))
+                .with_outline_width_px(5.0)
+                .with_point_radius_extra_px(11.0),
+        );
         let visuals = point_selection_visuals(&config, &series, SelectionRefFilter::All);
         assert_eq!(
             visuals.iter().map(|v| v.point_index).collect::<Vec<_>>(),
@@ -623,26 +616,28 @@ mod tests {
         for kind in 0..3 {
             let mut declaration = declaration();
             if kind != 0 {
-                declaration.render_type = DataRenderType::Histogram(HistogramSeries {
-                    bar: DataBarStyleConfig::new()
-                        .with_fill_color(Color::BLACK)
-                        .with_border_color(Color::BLACK)
-                        .with_border_width(1.0)
-                        .with_baseline(0.0)
-                        .with_gap_px(0.0)
-                        .with_width_ratio(1.0)
-                        .with_orientation(if kind == 1 {
-                            BarOrientation::Vertical
-                        } else {
-                            BarOrientation::Horizontal
-                        })
-                        .with_bar_style_overrides(Some(vec![DataBarStyleOverride {
-                            index: 2,
-                            style: DataBarBinStyleConfig::new()
-                                .with_gap_px(Some(2.0))
-                                .with_width_ratio(Some(0.31)),
-                        }])),
-                });
+                declaration.render_type = DataRenderType::Histogram(
+                    HistogramSeries::new().with_bar(
+                        DataBarStyleConfig::new()
+                            .with_fill_color(Color::BLACK)
+                            .with_border_color(Color::BLACK)
+                            .with_border_width(1.0)
+                            .with_baseline(0.0)
+                            .with_gap_px(0.0)
+                            .with_width_ratio(1.0)
+                            .with_orientation(if kind == 1 {
+                                BarOrientation::Vertical
+                            } else {
+                                BarOrientation::Horizontal
+                            })
+                            .with_bar_style_overrides(Some(vec![DataBarStyleOverride {
+                                index: 2,
+                                style: DataBarBinStyleConfig::new()
+                                    .with_gap_px(Some(2.0))
+                                    .with_width_ratio(Some(0.31)),
+                            }])),
+                    ),
+                );
                 if kind == 2 {
                     std::mem::swap(&mut declaration.x_column, &mut declaration.y_column);
                 }
@@ -654,22 +649,22 @@ mod tests {
                 width: 320,
                 height: 240,
             });
-            config.picked_data = Some(DataSelectionsConfig {
-                refs: vec![if kind == 0 {
-                    point(2)
-                } else {
-                    PickedDataRef::HistogramBin {
-                        source_id: Some("source".into()),
-                        series_id: "selected".into(),
-                        bin_index: 2,
-                        half: None,
-                    }
-                }],
-                highlight_color: Color::new(0.0, 1.0, 0.0, 1.0),
-                outline_width_px: 3.0,
-                point_radius_extra_px: 4.0,
-                ..Default::default()
-            });
+            config.picked_data = Some(
+                DataSelectionsConfig::new()
+                    .with_refs(vec![if kind == 0 {
+                        point(2)
+                    } else {
+                        PickedDataRef::HistogramBin {
+                            source_id: Some("source".into()),
+                            series_id: "selected".into(),
+                            bin_index: 2,
+                            half: None,
+                        }
+                    }])
+                    .with_highlight_color(Color::new(0.0, 1.0, 0.0, 1.0))
+                    .with_outline_width_px(3.0)
+                    .with_point_radius_extra_px(4.0),
+            );
             let mut chart = Chart::new(config);
             chart.set_x_range(0.0, 1.0);
             chart.set_y_range(0.0, 1.0);
