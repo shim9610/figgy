@@ -11,9 +11,13 @@ at the time. The first crates.io publication is recorded below.
 
 [Usage and gallery](README.md) · [Backend verification](ci/STATUS.md)
 
+## crates.io patch — renderer 0.19.1 / model 0.13.1 / figgy 0.16.1
+
+- **Wavelength labels take their arrow's mapped colour** ([#549](https://github.com/shim9610/figgy/issues/549)). A formatted wavelength label of an energy-level transition coloured by its value through the colour bar (`TransitionArrowStyle::color_by_value`) is drawn in that mapped colour, as its arrow is, and follows a palette change. It is outlined where it reads below 4.5:1, as the labels of arrows coloured by the host or by their wavelength already were. An arrow in the style's colour keeps the labels' own ink, and a host label keeps its own style. No public item or serialized field changes.
+
 <a id="release-0190"></a>
 
-## crates.io release — renderer 0.19.0 / model 0.13.0 / figgy 0.16.0 (2026-12-01)
+## crates.io release — renderer 0.19.0 / model 0.13.0 / figgy 0.16.0 (2026-12-03)
 
 Renderer 0.19.0 and model 0.13.0 are new 0.x minor versions on crates.io;
 they follow four betas on `master` (0.19.0-beta.1 f18bdd5, beta.2 b058f41,

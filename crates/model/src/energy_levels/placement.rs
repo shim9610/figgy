@@ -577,10 +577,11 @@ impl LevelPlacement<'_> {
                 .map(|t| match t.drawn_label(Some(labels)) {
                     Some(std::borrow::Cow::Owned(mut text)) => {
                         // A label formatted for an arrow coloured on its
-                        // own (by the host or by its wavelength) takes that
-                        // colour as it is (#357); [`Self::label`] outlines
-                        // it where it reads too faintly.
-                        if let Some(color) = self.own_transition_color(style, t) {
+                        // own (by the host, by its wavelength or by its
+                        // value through the colour bar) takes that colour
+                        // as it is (#357, #549); [`Self::label`] outlines it
+                        // where it reads too faintly.
+                        if let Some(color) = self.mapped_transition_color(style, t) {
                             text.color = color;
                             for segment in &mut text.segments {
                                 segment.color = None;
@@ -2023,20 +2024,29 @@ impl LevelPlacement<'_> {
     /// through the colour bar ([`TransitionArrowStyle::color_by_value`]),
     /// else the style's.
     fn transition_color(&self, style: &EnergyLevelStyle, transition: &Transition) -> Color {
+        self.mapped_transition_color(style, transition)
+            .unwrap_or(style.transition.color)
+    }
+
+    /// The colour a transition's arrow takes from the host, its wavelength
+    /// or its value through the colour bar, or `None` when it takes the
+    /// style's (#549): the colour a formatted label inherits.
+    fn mapped_transition_color(
+        &self,
+        style: &EnergyLevelStyle,
+        transition: &Transition,
+    ) -> Option<Color> {
         if let Some(color) = self.own_transition_color(style, transition) {
-            return color;
+            return Some(color);
         }
-        let arrow = &style.transition;
-        if !arrow.color_by_value {
-            return arrow.color;
+        if !style.transition.color_by_value {
+            return None;
         }
-        match (self.colorbar, transition.value) {
-            (Some(bar), Some(value)) => match bar.normalized_z(value) {
-                Some(t) => bar.colormap.sample(t),
-                None => bar.nan_color,
-            },
-            _ => arrow.color,
-        }
+        let (bar, value) = (self.colorbar?, transition.value?);
+        Some(match bar.normalized_z(value) {
+            Some(t) => bar.colormap.sample(t),
+            None => bar.nan_color,
+        })
     }
 
     /// The colour a transition's arrow takes on its own, from the host
@@ -2214,10 +2224,11 @@ impl LevelPlacement<'_> {
                 let text = layout.transition_text(records, index)?;
                 let mut block =
                     Self::label_block(text, measure, spot, spot[0], side, transition.label_offset);
-                // A formatted label in its arrow's own colour that reads
-                // below 4.5:1 is outlined (#357); a host label is not.
+                // A formatted label in its arrow's own or mapped colour
+                // that reads below 4.5:1 is outlined (#357, #549); a host
+                // label is not.
                 if transition.label.is_none()
-                    && self.own_transition_color(style, transition).is_some()
+                    && self.mapped_transition_color(style, transition).is_some()
                     && let Some(labels) = &style.wavelength_labels
                 {
                     block.outline = faint_label_outline(text.color, labels.text.color);
