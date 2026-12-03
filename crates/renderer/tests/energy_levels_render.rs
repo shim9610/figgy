@@ -4425,3 +4425,72 @@ fn a_transition_width_edit_redraws_a_registered_chart() {
         }
     }
 }
+
+// #549: a formatted wavelength label of an arrow coloured by its value
+// through the colour bar takes that mapped colour, as the arrow does, and
+// follows a palette change; an arrow in the style's colour keeps the
+// labels' own ink, and a host label keeps its own style.
+#[test]
+fn formatted_labels_take_their_arrows_mapped_colour() {
+    use renderer::{LabelPart, colormap::ColorMap};
+    let chart = chart();
+    let mut levels = labelled_records();
+    levels.transitions = vec![
+        transition("t", "low", "high"),
+        transition("u", "low", "mid"),
+    ];
+    levels.transitions[0].wavelength = Some(587.56);
+    levels.transitions[1].wavelength = Some(656.28);
+    let labels_of = |levels: &EnergyLevelSeries, colorbar: &renderer::config::ColorBarOptions| {
+        let (space, measure) = layout_of(&chart, levels);
+        let placement = renderer::energy_levels::LevelPlacement {
+            space: &space,
+            categories: chart.config().bottom_x.categories.as_deref().unwrap_or(&[]),
+            view: LevelView::Main,
+            colorbar: Some(colorbar),
+            picked: None,
+        };
+        let layout = placement.layout(levels, &levels.style, &measure);
+        (0..levels.transitions.len())
+            .map(|index| {
+                let text = placement
+                    .label(
+                        levels,
+                        &levels.style,
+                        &layout,
+                        LabelPart::Transition,
+                        index,
+                        &measure,
+                    )
+                    .expect("the label");
+                let renderer::sink::TextRef::Rich(rich) = text.text else {
+                    panic!("a rich label");
+                };
+                rich.color
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut colorbar = renderer::config::ColorBarOptions::default();
+    levels.transitions[0].value = Some(colorbar.axis.min);
+    levels.transitions[1].value = Some(colorbar.axis.max);
+    let mapped = |bar: &renderer::config::ColorBarOptions, value: f64| {
+        bar.colormap.sample(bar.normalized_z(value).unwrap())
+    };
+    // The style's colour: the labels keep their own ink.
+    let ink = wavelength_labels().text.color;
+    assert_eq!(labels_of(&levels, &colorbar), [ink, ink]);
+    // Mapped by value: each label takes its arrow's colour.
+    levels.style.transition.color_by_value = true;
+    for map in [ColorMap::Viridis, ColorMap::Magma] {
+        colorbar.colormap = map.clone();
+        let want = [
+            mapped(&colorbar, colorbar.axis.min),
+            mapped(&colorbar, colorbar.axis.max),
+        ];
+        assert_ne!(want[0], want[1]);
+        assert_eq!(labels_of(&levels, &colorbar), want, "{map:?}");
+    }
+    // A host label keeps its own colour.
+    levels.transitions[0].label = Some(renderer::text::RichText::plain("x", BLUE, 14.0, ""));
+    assert_eq!(labels_of(&levels, &colorbar)[0], BLUE);
+}

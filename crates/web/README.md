@@ -7,9 +7,9 @@ maintained with the renderer: every renderer feature ships its wrapper methods.
 
 The library packages on crates.io are `figgy-renderer` 0.19 and
 `figgy-model` 0.13. The browser product is the Cargo package `figgy`
-0.16.0, which has its own version and is named for its generated JS/WASM
+0.16.1, which has its own version and is named for its generated JS/WASM
 filenames. It is built from this repository against the renderer
-(0.19.0) and model sources in the checkout through path
+(0.19.1) and model sources in the checkout through path
 dependencies (`publish = false`; the publication target is open,
 [#57](https://github.com/shim9610/figgy/issues/57)). The `figgy` crate on crates.io and the
 `figgy` package on npm are unrelated projects. An application that reuses this
@@ -410,7 +410,7 @@ on the renderer, with its own deployment and UI.
 라벨은 그대로 두며(`text_generated`, `regenerateLabels`), 옮긴 장식을 원래 자리로 돌린다
 (`resetDecorationPosition`).
 
-Cargo 패키지 `figgy` 0.16.0은 렌더러와 별도로 버전을 매기며 이 저장소에서 빌드한다
+Cargo 패키지 `figgy` 0.16.1은 렌더러와 별도로 버전을 매기며 이 저장소에서 빌드한다
 (`publish = false`, 배포 대상은 아직 정하지 않았다: [#57](https://github.com/shim9610/figgy/issues/57)).
 crates.io의 `figgy` 크레이트와 npm의 `figgy` 패키지는 이 프로젝트와 관계없다.
 브라우저 테스트(`tests/*_browser.rs`)는 CI의 `browser` 작업이 SwiftShader WebGPU를 쓰는
