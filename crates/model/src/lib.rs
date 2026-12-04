@@ -122,6 +122,7 @@ pub mod feynman;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
+pub mod molecule;
 pub mod parallel;
 pub mod polar;
 pub mod ternary;
@@ -136,6 +137,9 @@ pub use feynman::{
     FeynmanHit, FeynmanLabelPart, FeynmanLayout, FeynmanPicked, FeynmanSeries, FeynmanStyle,
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
+};
+pub use molecule::{
+    MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };
 pub use parallel::{ParallelAxis, ParallelOptions};
 pub use polar::{

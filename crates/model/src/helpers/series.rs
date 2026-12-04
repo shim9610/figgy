@@ -684,6 +684,14 @@ impl SeriesConfig {
                 line.line_color = color;
             }
             DataRenderType::MonotonicLine(series) => series.line.line_color = color,
+            // A molecule takes one colour for every atom (#560).
+            DataRenderType::Molecule(molecule) => {
+                let style = molecule
+                    .resolved_style()
+                    .into_owned()
+                    .with_color(crate::molecule::MoleculeColor::Uniform(color));
+                molecule.style = Some(style);
+            }
             DataRenderType::RgbImage(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::Feynman(_) => {}

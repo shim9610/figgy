@@ -18,7 +18,9 @@ impl DataRenderType {
             // Its vertices, NaN separators included, as a line's (D4).
             | DataRenderType::Streamlines(_)
             // Its rows (#141).
-            | DataRenderType::Parallel(_) => true,
+            | DataRenderType::Parallel(_)
+            // Its atoms (#560); its bonds step by their own rule.
+            | DataRenderType::Molecule(_) => true,
             DataRenderType::Vector(VectorSeries { components, .. }) => {
                 matches!(components, VectorComponents::Points { .. })
             }
@@ -363,6 +365,41 @@ impl crate::config::Config {
                     series_id: next.series_id.clone(),
                     source_id: next.source_id.clone(),
                     triangle_index: shift(*triangle_index, dx, count),
+                })
+            }
+            PickedDataRef::MoleculeBond {
+                series_id,
+                bond_index,
+                ..
+            } => {
+                let bonded = || {
+                    series.iter().filter(|s| {
+                        s.render_type
+                            .molecule()
+                            .is_some_and(|molecule| molecule.bonds.is_some())
+                    })
+                };
+                let Some(index) = bonded().position(|s| s.series_id == *series_id) else {
+                    return Ok(None);
+                };
+                let Some(next) = bonded().nth(shift(index, dy, bonded().count())) else {
+                    return Ok(None);
+                };
+                let Some(bonds) = next
+                    .render_type
+                    .molecule()
+                    .and_then(|molecule| molecule.bonds.as_ref())
+                else {
+                    return Ok(None);
+                };
+                let count = bonds.columns().map(|id| len(id)).min().unwrap_or(0);
+                if count == 0 {
+                    return Ok(None);
+                }
+                Some(PickedDataRef::MoleculeBond {
+                    series_id: next.series_id.clone(),
+                    source_id: next.source_id.clone(),
+                    bond_index: shift(*bond_index, dx, count),
                 })
             }
             PickedDataRef::ContourLevel { .. }

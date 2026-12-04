@@ -473,6 +473,13 @@ pub enum DataRenderType {
     /// columns of the drawn envelope. See [`MonotonicLineSeries`] and
     /// [`crate::monotonic`].
     MonotonicLine(MonotonicLineSeries),
+    /// A molecule on a 3D chart (#560): atoms drawn as spheres and the
+    /// host's bonds as cylinders (ball-and-stick, spacefill or licorice).
+    /// The atom centres are rows of `x_column`, `y_column` and `z_column`.
+    /// The renderer never infers a bond and computes nothing the reader
+    /// reads as data. See [`crate::molecule`] and
+    /// `Config::validate_molecule_series`.
+    Molecule(crate::molecule::MoleculeSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -604,6 +611,13 @@ impl SeriesConfig {
             DataRenderType::TriMesh(mesh) => {
                 visit(&mesh.triangles);
                 visit(&mesh.values.column);
+            }
+            // Its per-atom and bond columns (#560); the height is the
+            // `z_column` visited above.
+            DataRenderType::Molecule(molecule) => {
+                for column in molecule.columns() {
+                    visit(column);
+                }
             }
             // The first two axis columns are its x and y columns.
             DataRenderType::Parallel(ParallelSeries {

@@ -2987,6 +2987,8 @@ impl Theme {
             DataRenderType::Streamlines(_)
             | DataRenderType::MonotonicLine(_)
             | DataRenderType::RgbImage(_)
+            // A molecule's colours come from its elements, ids or values.
+            | DataRenderType::Molecule(_)
             | DataRenderType::RangeLinks(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {

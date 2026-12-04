@@ -530,6 +530,15 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(diagram.style.width),
         ),
+        // A molecule reads as a ball (#560): its uniform colour, or the
+        // carbon grey its element colours start from.
+        DataRenderType::Molecule(molecule) => {
+            let color = match molecule.resolved_style().color {
+                crate::molecule::MoleculeColor::Uniform(color) => color,
+                _ => Color::from_rgb8(144, 144, 144),
+            };
+            scatter_symbol(&ScatterShape::CircleFilled, color)
+        }
         // A monotonic channel reads as its line (#271), with the band of
         // its fill to a baseline under it (#532).
         DataRenderType::MonotonicLine(series) => line_symbol(

@@ -713,6 +713,15 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::MonotonicLine(series) => {
             series.line.line_color = c;
         }
+        // A molecule in one colour joins the cycle (#560); element, chain,
+        // residue and value colours stay.
+        DataRenderType::Molecule(molecule) => {
+            if let Some(style) = &mut molecule.style
+                && matches!(style.color, crate::molecule::MoleculeColor::Uniform(_))
+            {
+                style.color = crate::molecule::MoleculeColor::Uniform(c);
+            }
+        }
     }
 }
 
