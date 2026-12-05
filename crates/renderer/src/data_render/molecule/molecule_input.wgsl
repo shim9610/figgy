@@ -262,12 +262,15 @@ fn molecule_pixel() -> f32 {
 }
 
 /// The lit colour of a surface point of normal `n` seen along `-view`,
-/// straight (not premultiplied); `p` is the object-space point the
-/// material's texture is placed by and `pixels` its size on screen.
-fn molecule_shade(color: vec3<f32>, p: vec3<f32>, n: vec3<f32>, view: vec3<f32>, tangent: vec3<f32>, pixels: f32) -> vec3<f32> {
-    let bitangent = cross(n, tangent);
-    let brush = vec2<f32>(dot(p, bitangent), dot(p, tangent));
-    return material_surface(molecule.material, color, p, n, view, view3d.light.xyz, tangent, brush, pixels);
+/// straight (not premultiplied): the material's lighting
+/// (`material_light`, the light, diffuse and specular rules of every
+/// material) of the base colour at the texture's mean, without the texture
+/// itself. An atom or a bond is a few pixels to a few dozen across, where
+/// the texture is a small variation of the base colour; leaving it out
+/// keeps the texture noise out of the impostors' pipeline (#560). `tangent` is the brush direction of the metals.
+fn molecule_shade(color: vec3<f32>, n: vec3<f32>, view: vec3<f32>, tangent: vec3<f32>) -> vec3<f32> {
+    let m = molecule.material;
+    return material_light(m, color * material_texture_mean(m), n, view, view3d.light.xyz, tangent);
 }
 
 /// A colour brightened by the emphasis of the picked highlight.
@@ -287,8 +290,8 @@ fn molecule_culled() -> vec4<f32> {
     return vec4<f32>(0.0, 0.0, 2.0, 1.0);
 }
 
-/// The quad corner `corner` (one of the four `(±1, ±1)`) of vertex
-/// `vertex` of a six-vertex quad.
+/// The quad corner (one of the four `(±1, ±1)`) of vertex `vertex` of a
+/// six-vertex quad.
 fn molecule_corner(vertex: u32) -> vec2<f32> {
     let k = vertex % 6u;
     let x = select(-1.0, 1.0, (k == 1u) | (k == 2u) | (k == 4u));

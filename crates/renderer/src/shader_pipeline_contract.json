@@ -3910,7 +3910,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -3922,7 +3922,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -3934,7 +3934,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -3946,7 +3946,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -3958,7 +3958,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -4030,7 +4030,7 @@
         "layout": 42
       },
       "kind": "compute",
-      "source": "bf09f5a54e3f0c50"
+      "source": "2488c98cb757f33e"
     },
     {
       "descriptor": {
@@ -4042,7 +4042,7 @@
         "layout": 33
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4054,7 +4054,7 @@
         "layout": 33
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4066,7 +4066,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -4078,7 +4078,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -4114,7 +4114,7 @@
         "layout": 34
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4174,7 +4174,7 @@
         "layout": 33
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4186,7 +4186,7 @@
         "layout": 33
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4210,7 +4210,7 @@
         "layout": 33
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4222,7 +4222,7 @@
         "layout": 34
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4234,7 +4234,7 @@
         "layout": 31
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4282,7 +4282,7 @@
         "layout": 31
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4306,7 +4306,7 @@
         "layout": 33
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4318,7 +4318,7 @@
         "layout": 23
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4330,7 +4330,7 @@
         "layout": 54
       },
       "kind": "compute",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -4737,7 +4737,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -4788,7 +4788,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -4827,7 +4827,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -5019,7 +5019,7 @@
         }
       },
       "kind": "render",
-      "source": "7cb2ba71dbc9560c"
+      "source": "e83c1592181f1a7a"
     },
     {
       "descriptor": {
@@ -5070,7 +5070,7 @@
         }
       },
       "kind": "render",
-      "source": "7cb2ba71dbc9560c"
+      "source": "e83c1592181f1a7a"
     },
     {
       "descriptor": {
@@ -5121,7 +5121,7 @@
         }
       },
       "kind": "render",
-      "source": "b720375c2a0ace34"
+      "source": "4781822a16c7b53a"
     },
     {
       "descriptor": {
@@ -5172,7 +5172,7 @@
         }
       },
       "kind": "render",
-      "source": "b720375c2a0ace34"
+      "source": "4781822a16c7b53a"
     },
     {
       "descriptor": {
@@ -5211,7 +5211,7 @@
         }
       },
       "kind": "render",
-      "source": "7cb2ba71dbc9560c"
+      "source": "e83c1592181f1a7a"
     },
     {
       "descriptor": {
@@ -5250,7 +5250,7 @@
         }
       },
       "kind": "render",
-      "source": "b720375c2a0ace34"
+      "source": "4781822a16c7b53a"
     },
     {
       "descriptor": {
@@ -5629,210 +5629,6 @@
         },
         "fragment": {
           "constants": {},
-          "entryPoint": "fs_atom",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule atom pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_atom"
-        }
-      },
-      "kind": "render",
-      "source": "0c06c86bd1ecc8b2"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_atom",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule atom pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": true,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_atom"
-        }
-      },
-      "kind": "render",
-      "source": "0c06c86bd1ecc8b2"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_bond",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule bond pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_bond"
-        }
-      },
-      "kind": "render",
-      "source": "fbfade5b123837c4"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_bond",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule bond pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": true,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_bond"
-        }
-      },
-      "kind": "render",
-      "source": "fbfade5b123837c4"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
           "entryPoint": "fs_main",
           "targets": [
             {
@@ -6655,6 +6451,108 @@
       },
       "kind": "render",
       "source": "988ed3679f7141b0"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_molecule",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy molecule pipeline",
+        "layout": 12,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_molecule"
+        }
+      },
+      "kind": "render",
+      "source": "9e0de7548369c56b"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_molecule",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy molecule pipeline",
+        "layout": 12,
+        "multisample": {
+          "alphaToCoverageEnabled": true,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_molecule"
+        }
+      },
+      "kind": "render",
+      "source": "9e0de7548369c56b"
     },
     {
       "descriptor": {
@@ -6700,7 +6598,7 @@
         }
       },
       "kind": "render",
-      "source": "0bbdcbf0a1805bc7"
+      "source": "f6edbc524481d5f5"
     },
     {
       "descriptor": {
@@ -6932,98 +6830,6 @@
       "descriptor": {
         "fragment": {
           "constants": {},
-          "entryPoint": "fs_atom_live",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule picked atom pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_atom_live"
-        }
-      },
-      "kind": "render",
-      "source": "0c06c86bd1ecc8b2"
-    },
-    {
-      "descriptor": {
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_atom_live",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule picked atom pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_atom_live"
-        }
-      },
-      "kind": "render",
-      "source": "0c06c86bd1ecc8b2"
-    },
-    {
-      "descriptor": {
-        "fragment": {
-          "constants": {},
           "entryPoint": "fs_bar_envelope",
           "targets": [
             {
@@ -7064,7 +6870,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7110,99 +6916,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
-    },
-    {
-      "descriptor": {
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_bond_live",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule picked bond pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_bond_live"
-        }
-      },
-      "kind": "render",
-      "source": "fbfade5b123837c4"
-    },
-    {
-      "descriptor": {
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_bond_live",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy molecule picked bond pipeline",
-        "layout": 12,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-list",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [],
-          "constants": {},
-          "entryPoint": "vs_bond_live"
-        }
-      },
-      "kind": "render",
-      "source": "fbfade5b123837c4"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7248,7 +6962,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7294,7 +7008,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7340,7 +7054,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7386,7 +7100,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7432,7 +7146,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7478,7 +7192,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7524,7 +7238,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7570,7 +7284,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7616,7 +7330,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7662,7 +7376,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7708,7 +7422,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -7754,7 +7468,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -8186,7 +7900,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8232,7 +7946,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8278,7 +7992,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8324,7 +8038,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8370,7 +8084,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8416,7 +8130,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8462,7 +8176,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8508,7 +8222,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -8814,7 +8528,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -8894,7 +8608,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -9548,7 +9262,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -9594,7 +9308,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -10488,7 +10202,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -10568,7 +10282,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -10990,7 +10704,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -11070,7 +10784,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -11150,7 +10864,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -11230,7 +10944,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -12499,6 +12213,98 @@
       },
       "kind": "render",
       "source": "988ed3679f7141b0"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_molecule_live",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy molecule picked pipeline",
+        "layout": 12,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_molecule_live"
+        }
+      },
+      "kind": "render",
+      "source": "9e0de7548369c56b"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_molecule_live",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy molecule picked pipeline",
+        "layout": 12,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_molecule_live"
+        }
+      },
+      "kind": "render",
+      "source": "9e0de7548369c56b"
     },
     {
       "descriptor": {
@@ -14134,7 +13940,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14180,7 +13986,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14226,7 +14032,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14272,7 +14078,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14318,7 +14124,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14364,7 +14170,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14410,7 +14216,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14456,7 +14262,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -14728,7 +14534,7 @@
         }
       },
       "kind": "render",
-      "source": "7cb2ba71dbc9560c"
+      "source": "e83c1592181f1a7a"
     },
     {
       "descriptor": {
@@ -14774,7 +14580,7 @@
         }
       },
       "kind": "render",
-      "source": "7cb2ba71dbc9560c"
+      "source": "e83c1592181f1a7a"
     },
     {
       "descriptor": {
@@ -14820,7 +14626,7 @@
         }
       },
       "kind": "render",
-      "source": "b720375c2a0ace34"
+      "source": "4781822a16c7b53a"
     },
     {
       "descriptor": {
@@ -14866,7 +14672,7 @@
         }
       },
       "kind": "render",
-      "source": "b720375c2a0ace34"
+      "source": "4781822a16c7b53a"
     },
     {
       "descriptor": {
@@ -15616,7 +15422,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -15662,7 +15468,7 @@
         }
       },
       "kind": "render",
-      "source": "5d5df39c9f0d2db0"
+      "source": "addc470bd96397b2"
     },
     {
       "descriptor": {
@@ -15984,7 +15790,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16030,7 +15836,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16076,7 +15882,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16122,7 +15928,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16168,7 +15974,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16214,7 +16020,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16260,7 +16066,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {
@@ -16306,7 +16112,7 @@
         }
       },
       "kind": "render",
-      "source": "e7c2f750e6a328d2"
+      "source": "2a6f015e53fd4aac"
     },
     {
       "descriptor": {

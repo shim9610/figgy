@@ -5878,8 +5878,8 @@ fn a_3d_chart_compiles_no_planar_pipeline_it_does_not_draw() {
 
 /// The molecule pipelines (#560) are created only when a 3D panel draws a
 /// molecule: a prewarm creates none, a 3D chart without one creates none,
-/// the first frame of one creates the atoms' and the bonds', and a
-/// selection adds the two picked passes: four at most.
+/// the first frame of one creates the one that draws its atoms and bonds,
+/// and a selection adds the picked pass: two at most.
 #[test]
 fn molecule_pipelines_are_created_only_for_a_molecule() {
     use crate::data_render::molecule::MoleculePass;
@@ -5887,13 +5887,7 @@ fn molecule_pipelines_are_created_only_for_a_molecule() {
         return;
     };
     assert!(surfaces.pipelines.molecule.iter().all(Option::is_none));
-    assert!(
-        surfaces
-            .pipelines
-            .molecule_shaders
-            .iter()
-            .all(Option::is_none)
-    );
+    assert!(surfaces.pipelines.molecule_shader.is_none());
     let Some(mut renderer) = state_test_renderer() else {
         return;
     };
@@ -5941,7 +5935,7 @@ fn molecule_pipelines_are_created_only_for_a_molecule() {
         series: &series,
     }];
     renderer.prepare(&mut items).unwrap();
-    // The atoms and bonds; the picked passes wait for a selection.
+    // The atoms and bonds; the picked pass waits for a selection.
     for pass in MoleculePass::ALL {
         assert_eq!(
             renderer.pipelines.molecule[pass as usize].is_some(),
@@ -5949,14 +5943,8 @@ fn molecule_pipelines_are_created_only_for_a_molecule() {
             "{pass:?}"
         );
     }
-    assert!(
-        renderer
-            .pipelines
-            .molecule_shaders
-            .iter()
-            .all(Option::is_some)
-    );
-    // A selected atom and bond add the two picked passes: four in all.
+    assert!(renderer.pipelines.molecule_shader.is_some());
+    // A selected atom and bond add the picked pass: two in all.
     let mut selected = chart.config().clone();
     selected.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
         crate::PickedDataRef::Point {

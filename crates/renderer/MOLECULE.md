@@ -6,8 +6,8 @@ as ball-and-stick, spacefill or licorice: `DataRenderType::Molecule(MoleculeSeri
 ([#560](https://github.com/shim9610/figgy/issues/560)). The spheres and
 cylinders are impostors: each is a quad facing the eye, and its fragment
 shader casts the eye ray through the pixel, intersects the sphere or the
-cylinder, shades the hit with the shared material and writes the hit's
-depth. Spheres and bonds therefore cut through each other, and through the
+cylinder, shades the hit with the shared material's lighting and writes the
+hit's depth. Spheres and bonds therefore cut through each other, and through the
 surfaces, markers, lines and arrows of the same 3D chart, exactly.
 
 The host supplies every value the reader reads as data: the atom
@@ -113,7 +113,7 @@ series without bonds.
 | `color` | `Element` | `Element` (CPK colours), `Chain`, `Residue` (a colour per integer id, spread around the hue circle), `Value` (through the colour bar), `Uniform(Color)`. Each half of a bond takes its atom's colour. |
 | `atom_scale` | 0.25 | The fraction of the radius a ball-and-stick sphere is drawn at, in `(0, 1]`. |
 | `bond_radius` | 0.15 | The cylinder radius in data units (on `bottom_x`). |
-| `material` | `Ceramic` | The shared material (`Flat` draws unlit discs). |
+| `material` | `Ceramic` | The shared material's lighting: each kind's diffuse level, specular highlight and sheen; `Flat` draws unlit discs. Its texture (grain, streaks, fibres, hatching), a small variation at an impostor's size, is left out. |
 | `gloss` | 0.5 | The specular strength, in `0..=1`. |
 | `emphasis_brightness` | 0.25 | The brightness the picked atom or bond gains, in `0..=1`. |
 
@@ -159,16 +159,19 @@ or a bond's atoms and order). Overlay layers are refused on every 3D chart
 
 ## Shaders and compilation
 
-Two small modules, the atom module and the bond module, are assembled with
-`wgsl_module!` from the shared fragments (transform, style, the basic or
-full axis fragments, the projection the 3D placement calls, the colour ramp,
-the material and the 3D projection) and `data_render/molecule/`. There are
-four pipelines at most: the atoms and the bonds in the panel composite, and
-the picked atom and the picked bond in the live highlight slot. The first two
-are created when a 3D panel first draws a molecule, the picked ones when its
-selection first names an atom or a bond; none is prewarmed. In a browser they
-compile in the background (the frame draws the rest of the chart meanwhile)
-and the molecule appears once they are ready. The first-frame and first-pick
+One small module is assembled with `wgsl_module!` from the shared fragments
+(transform, style, the basic or full axis fragments, the projection the 3D
+placement calls, the colour ramp, the material and the 3D projection) and
+`data_render/molecule/`. There are two pipelines at most: the series'
+atoms and bonds in the panel composite, one draw of quads, and the picked
+atom or bond in the live highlight slot. The first is created when a 3D
+panel first draws a molecule, the picked one when its selection first
+names an atom or a bond; neither is prewarmed. In a browser they compile
+in the background (the frame draws the rest of the chart meanwhile) and
+the molecule appears once they are ready. The quads are not instanced (a
+software rasterizer pays a fixed cost per instance), each bond is one
+quad over the length between its atoms' spheres, and the impostors are lit
+without the material's texture; the first-frame and first-pick
 measurements are in
 [ci/shader-compilation.md](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#molecules-560).
 
@@ -176,7 +179,8 @@ measurements are in
 
 분자 시리즈(`DataRenderType::Molecule`, #560)는 3D 차트(`Config.view_3d`)의 상자 안에 원자를 구로, 결합을 원기둥으로
 그린다. 표현 방식은 ball-and-stick, spacefill, licorice 세 가지다. 구와 원기둥은 impostor로 그린다. 눈을 향한 사각형을
-그리고, 프래그먼트 셰이더가 픽셀을 지나는 시선과 구·원기둥의 교점을 구해 공유 material로 음영을 넣은 뒤 그 깊이를 쓴다.
+그리고, 프래그먼트 셰이더가 픽셀을 지나는 시선과 구·원기둥의 교점을 구해 공유 material의 조명으로 음영을 넣은 뒤 그 깊이를 쓴다.
+material의 텍스처(입자, 금속 결, 섬유, 해칭)는 impostor 크기에서는 작은 변화라 생략한다.
 그래서 원자와 결합은 서로, 그리고 같은 3D 차트의 다른 시리즈와 정확히 가려진다.
 
 데이터는 모두 호스트가 준다. 원자 좌표(`x_column`, `y_column`, `z_column`), 원자 번호(`elements`), 선택적 반지름·체인·잔기·값
@@ -190,5 +194,6 @@ CPU에 원자나 결합별 값을 저장하지 않는다. 결합 인덱스는 `h
 돌려준다. `step_selection`, 선택 강조, 카메라 조작, 장식·플롯 영역 드래그, PNG 내보내기(1x·2x), 직렬화, SSOT 무효화,
 3D 서브플롯과 WASM 래퍼를 모두 지원한다. 3D 차트는 오버레이 레이어를 받지 않는다.
 
-파이프라인은 최대 네 개다. 원자와 결합은 분자가 처음 그려질 때, 선택 강조용 두 개는 선택이 처음 생길 때 만든다. 프리웜에는
-들어가지 않으며 브라우저에서는 백그라운드로 컴파일된다. 측정 결과는 `ci/shader-compilation.md`에 있다.
+파이프라인은 최대 두 개다. 원자와 결합을 사각형 하나씩 한 번의 draw로 그리는 파이프라인은 분자가 처음 그려질 때, 선택
+강조용 파이프라인은 선택이 처음 생길 때 만든다. 프리웜에는 들어가지 않으며 브라우저에서는 백그라운드로 컴파일된다. 소프트웨어
+래스터라이저는 인스턴스마다 고정 비용을 내므로 사각형을 인스턴싱하지 않는다. 측정 결과는 `ci/shader-compilation.md`에 있다.

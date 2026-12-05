@@ -3,16 +3,17 @@
 //! the hit written so they cut through each other and every other 3D
 //! series exactly.
 //!
-//! Two small modules, assembled from the shared fragments
-//! (`wgsl_module!`): the atom module and the bond module, each the
-//! transform, style, the basic or full axis fragments, the projection the
-//! 3D placement calls, the colour ramp, the material and the 3D projection,
-//! then `molecule/molecule_input.wgsl` and its entry fragment. No field,
-//! contour, polar, probability or axis-break code is reachable from the
-//! basic set; there are no arrays and no compute work. Representation,
-//! colour mode and scales are uniform data ([`MoleculeParamsGpu`]), so
-//! there is one pipeline per pass whatever the style: four in all
-//! ([`MoleculePass`]), created only when a 3D panel draws a molecule.
+//! One small module, assembled from the shared fragments (`wgsl_module!`):
+//! the transform, style, the basic or full axis fragments, the projection
+//! the 3D placement calls, the colour ramp, the material and the 3D
+//! projection, then `molecule/molecule_input.wgsl` and
+//! `molecule/molecule_entry.wgsl`. No field, contour, polar, probability or
+//! axis-break code is reachable from the basic set; there are no arrays and
+//! no compute work. One draw issues a series' atoms and bonds (the instance
+//! range picks the impostor), and representation, colour mode and scales
+//! are uniform data ([`MoleculeParamsGpu`]), so there is one pipeline per
+//! pass whatever the style: two in all ([`MoleculePass`]), created only
+//! when a 3D panel draws a molecule.
 //!
 //! No vertex buffers: group 2 binds the whole column pool, the colour stops
 //! and the params, which carry the lane bases. Nothing per atom or bond is
@@ -20,8 +21,8 @@
 
 use super::RenderPipelineSpec;
 
-/// The atom module: sphere impostors.
-pub const MOLECULE_ATOM_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+/// The molecule module: sphere and cylinder impostors.
+pub const MOLECULE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
     "data_render/common/style.wgsl",
     set,
@@ -32,39 +33,39 @@ pub const MOLECULE_ATOM_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = 
     "data_render/common/project_3d.wgsl",
     "data_render/molecule/molecule_element.wgsl",
     "data_render/molecule/molecule_input.wgsl",
-    "data_render/molecule/atom_entry.wgsl",
+    "data_render/molecule/molecule_entry.wgsl",
 );
 
-/// The full assembly of [`MOLECULE_ATOM_SHADER_BY_SET`].
+/// The full assembly of [`MOLECULE_SHADER_BY_SET`].
 #[cfg(any(test, feature = "test-internals"))]
-pub const MOLECULE_ATOM_SHADER: crate::shader_assembly::Assembled =
-    MOLECULE_ATOM_SHADER_BY_SET.full;
+pub const MOLECULE_SHADER: crate::shader_assembly::Assembled = MOLECULE_SHADER_BY_SET.full;
 
-/// The bond module: cylinder impostors, over the same input fragment.
-pub const MOLECULE_BOND_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/molecule/molecule_element.wgsl",
-    "data_render/molecule/molecule_input.wgsl",
-    "data_render/molecule/bond_entry.wgsl",
-);
-
-/// The full assembly of [`MOLECULE_BOND_SHADER_BY_SET`].
-#[cfg(any(test, feature = "test-internals"))]
-pub const MOLECULE_BOND_SHADER: crate::shader_assembly::Assembled =
-    MOLECULE_BOND_SHADER_BY_SET.full;
-
-/// Vertices per impostor quad: two triangles.
+/// Vertices per quad, an atom's or a bond slot's: two triangles.
 pub const MOLECULE_QUAD_VERTICES: u32 = 6;
 
-/// Vertices per bond slot: a quad per half, each coloured by its atom.
-pub const MOLECULE_BOND_VERTICES: u32 = 12;
+/// Quads per draw: the quads of a draw are not instanced (a software
+/// rasterizer pays a fixed cost per instance, #560); quad `q` is vertex
+/// `6 (q % MOLECULE_DRAW_QUADS)` of the draw whose instance index is
+/// `q / MOLECULE_DRAW_QUADS`, so a vertex index stays below 2^32 and every
+/// quad of a longer range is drawn by the next draw. Twin:
+/// `molecule_entry.wgsl::MOLECULE_DRAW_QUADS`.
+pub const MOLECULE_DRAW_QUADS: u32 = 1 << 28;
+
+/// The draws of quads `quads`: each one's vertex range and instance (the
+/// chunk of [`MOLECULE_DRAW_QUADS`] quads it lies in).
+pub fn molecule_draws(
+    quads: std::ops::Range<u32>,
+) -> impl Iterator<Item = (std::ops::Range<u32>, u32)> {
+    let chunk = u64::from(MOLECULE_DRAW_QUADS);
+    let (start, end) = (u64::from(quads.start), u64::from(quads.end));
+    (start / chunk..end.div_ceil(chunk)).filter_map(move |k| {
+        let first = start.max(k * chunk) - k * chunk;
+        let last = end.min((k + 1) * chunk) - k * chunk;
+        let vertices = |q: u64| u32::try_from(q * u64::from(MOLECULE_QUAD_VERTICES)).ok();
+        Some((vertices(first)?..vertices(last)?, u32::try_from(k).ok()?))
+            .filter(|(range, _)| !range.is_empty())
+    })
+}
 
 /// Bond slots per bond with an order column: a bond of order `k` draws
 /// its first `k`.
@@ -175,71 +176,52 @@ pub fn molecule_camera(view: &model::view3d::View3d) -> ([f32; 4], [f32; 4], [f3
     )
 }
 
-/// Which molecule pipeline: the atoms and the bonds in the panel composite
-/// (depth tested, the hit's depth written), and the picked atom and bond
-/// in the frame's live highlight slot (no depth).
+/// Which molecule pipeline: the series' atoms and bonds in the panel
+/// composite (depth tested, the hit's depth written), and the picked atom
+/// or bond in the frame's live highlight slot (no depth).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum MoleculePass {
-    Atoms,
-    Bonds,
-    PickedAtom,
-    PickedBond,
+    Draw,
+    Picked,
 }
 
 // `TargetPipelines::molecule` has `ALL.len()` slots indexed by
 // `pass as usize`: the last discriminant is the last slot.
-const _: () = assert!(MoleculePass::PickedBond as usize + 1 == MoleculePass::ALL.len());
+const _: () = assert!(MoleculePass::Picked as usize + 1 == MoleculePass::ALL.len());
 
 impl MoleculePass {
-    pub const ALL: [Self; 4] = [Self::Atoms, Self::Bonds, Self::PickedAtom, Self::PickedBond];
-
-    /// Whether the pass draws bonds (from the bond module).
-    pub fn bonds(self) -> bool {
-        matches!(self, Self::Bonds | Self::PickedBond)
-    }
+    pub const ALL: [Self; 2] = [Self::Draw, Self::Picked];
 
     /// Whether the pass draws into the live highlight slot.
     pub fn live(self) -> bool {
-        matches!(self, Self::PickedAtom | Self::PickedBond)
+        self == Self::Picked
     }
 
     /// The vertex and fragment entry points.
     pub fn entries(self) -> (&'static str, &'static str) {
         match self {
-            Self::Atoms => ("vs_atom", "fs_atom"),
-            Self::Bonds => ("vs_bond", "fs_bond"),
-            Self::PickedAtom => ("vs_atom_live", "fs_atom_live"),
-            Self::PickedBond => ("vs_bond_live", "fs_bond_live"),
+            Self::Draw => ("vs_molecule", "fs_molecule"),
+            Self::Picked => ("vs_molecule_live", "fs_molecule_live"),
         }
     }
 
     /// The pipeline label, which the browser's compile queue tracks.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Atoms => "figgy molecule atom pipeline",
-            Self::Bonds => "figgy molecule bond pipeline",
-            Self::PickedAtom => "figgy molecule picked atom pipeline",
-            Self::PickedBond => "figgy molecule picked bond pipeline",
+            Self::Draw => "figgy molecule pipeline",
+            Self::Picked => "figgy molecule picked pipeline",
         }
     }
 
     /// The module label.
     pub fn module_label(self) -> &'static str {
-        if self.bonds() {
-            "figgy molecule bond shader"
-        } else {
-            "figgy molecule atom shader"
-        }
+        "figgy molecule shader"
     }
 
     /// The module source for `set`.
     pub fn source(self, set: crate::shader_assembly::ShaderSet) -> &'static str {
-        if self.bonds() {
-            MOLECULE_BOND_SHADER_BY_SET.of(set).source
-        } else {
-            MOLECULE_ATOM_SHADER_BY_SET.of(set).source
-        }
+        MOLECULE_SHADER_BY_SET.of(set).source
     }
 }
 
@@ -369,29 +351,27 @@ pub fn create_molecule_data_bind_group(
     Ok(MoleculeDataBindGroup { bind_group, charge })
 }
 
-/// One molecule series' draw in the panel composite: the atoms
-/// (`draw(0..6, 0..atoms)`) and, unless spacefill, the bond slots
-/// (`draw(0..6, 0..bond_instances)`), with group 2 the series' data and
-/// group 3 the panel's camera. Owned clones (wgpu handles are shared), so
-/// a frame token holds the layer as it is.
+/// One molecule series' draw in the panel composite: its atoms and, unless
+/// spacefill, its bond slots, one quad each ([`molecule_draws`]), with
+/// group 2 the series' data and group 3 the panel's camera. Owned clones (wgpu handles
+/// are shared), so a frame token holds the layer as it is.
 #[derive(Clone)]
 pub struct ColumnMoleculeLayer {
-    pub atoms_pipeline: wgpu::RenderPipeline,
-    pub bonds_pipeline: wgpu::RenderPipeline,
+    pub pipeline: wgpu::RenderPipeline,
     pub transform_bg: wgpu::BindGroup,
     pub style_bg: wgpu::BindGroup,
     pub data_bg: wgpu::BindGroup,
     /// Keeps the group-2 buffers' charge alive while the layer can draw.
     #[allow(dead_code)]
     pub charge: crate::gpu_memory::SharedCharge,
-    pub atoms: u32,
-    pub bond_instances: u32,
+    /// The quads: the atoms, then the bond slots.
+    pub quads: u32,
     pub view3d: super::surface_mesh::View3dBinding,
 }
 
 /// The picked atom or bond of a molecule series in the frame's live
-/// highlight slot: the instances of the picked atom, or the slots of the
-/// picked bond, through the live pipeline.
+/// highlight slot: the quad of the picked atom, or the slots of the picked
+/// bond, through the live pipeline.
 #[derive(Clone)]
 pub struct ColumnMoleculePickedLayer {
     pub pipeline: wgpu::RenderPipeline,
@@ -401,37 +381,43 @@ pub struct ColumnMoleculePickedLayer {
     /// Keeps the group-2 buffers' charge alive while the layer can draw.
     #[allow(dead_code)]
     pub charge: crate::gpu_memory::SharedCharge,
-    pub instances: std::ops::Range<u32>,
-    /// [`MOLECULE_QUAD_VERTICES`] for an atom, [`MOLECULE_BOND_VERTICES`]
-    /// for a bond.
-    pub vertices: u32,
+    pub quads: std::ops::Range<u32>,
     pub view3d: super::surface_mesh::View3dBinding,
 }
 
-fn bind(pass: &mut wgpu::RenderPass<'_>, groups: [&wgpu::BindGroup; 4]) {
+/// Issue a molecule layer, or a picked atom or bond in the live highlight
+/// slot: the draws of quads `quads` through `pipeline`.
+fn issue(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    groups: [&wgpu::BindGroup; 4],
+    quads: std::ops::Range<u32>,
+) {
+    if quads.is_empty() {
+        return;
+    }
+    pass.set_pipeline(pipeline);
     for (index, group) in groups.into_iter().enumerate() {
         pass.set_bind_group(index as u32, group, &[]);
     }
+    for (vertices, chunk) in molecule_draws(quads) {
+        pass.draw(vertices, chunk..chunk + 1);
+    }
 }
 
-/// Issue a molecule layer: its atoms, then its bonds.
+/// Issue a molecule layer: its atoms and bonds.
 pub(crate) fn issue_molecule_layer(pass: &mut wgpu::RenderPass<'_>, layer: &ColumnMoleculeLayer) {
-    let groups = [
-        &layer.transform_bg,
-        &layer.style_bg,
-        &layer.data_bg,
-        &layer.view3d.bind_group,
-    ];
-    if layer.atoms > 0 {
-        pass.set_pipeline(&layer.atoms_pipeline);
-        bind(pass, groups);
-        pass.draw(0..MOLECULE_QUAD_VERTICES, 0..layer.atoms);
-    }
-    if layer.bond_instances > 0 {
-        pass.set_pipeline(&layer.bonds_pipeline);
-        bind(pass, groups);
-        pass.draw(0..MOLECULE_BOND_VERTICES, 0..layer.bond_instances);
-    }
+    issue(
+        pass,
+        &layer.pipeline,
+        [
+            &layer.transform_bg,
+            &layer.style_bg,
+            &layer.data_bg,
+            &layer.view3d.bind_group,
+        ],
+        0..layer.quads,
+    );
 }
 
 /// Issue a picked atom or bond in the live highlight slot.
@@ -439,20 +425,17 @@ pub(crate) fn issue_molecule_picked(
     pass: &mut wgpu::RenderPass<'_>,
     layer: &ColumnMoleculePickedLayer,
 ) {
-    if layer.instances.is_empty() {
-        return;
-    }
-    pass.set_pipeline(&layer.pipeline);
-    bind(
+    issue(
         pass,
+        &layer.pipeline,
         [
             &layer.transform_bg,
             &layer.style_bg,
             &layer.data_bg,
             &layer.view3d.bind_group,
         ],
+        layer.quads.clone(),
     );
-    pass.draw(0..layer.vertices, layer.instances.clone());
 }
 
 #[cfg(test)]
@@ -462,9 +445,9 @@ mod tests {
     /// Only the fragments the issue allows, in the vector modules' order,
     /// and no field, contour, polar or probability code in the basic set.
     #[test]
-    fn the_impostor_modules_reach_only_their_fragments() {
+    fn the_impostor_module_reaches_only_its_fragments() {
         use crate::shader_assembly::ShaderSet;
-        for module in [MOLECULE_ATOM_SHADER_BY_SET, MOLECULE_BOND_SHADER_BY_SET] {
+        for module in [MOLECULE_SHADER_BY_SET] {
             let basic = module.of(ShaderSet::Basic);
             for fragment in basic.fragments {
                 assert!(
@@ -492,14 +475,47 @@ mod tests {
 
     #[test]
     fn the_passes_name_their_entries() {
-        let atom = MOLECULE_ATOM_SHADER.source;
-        let bond = MOLECULE_BOND_SHADER.source;
+        let source = MOLECULE_SHADER.source;
         for pass in MoleculePass::ALL {
-            let source = if pass.bonds() { bond } else { atom };
             let (vs, fs) = pass.entries();
             assert!(source.contains(&format!("fn {vs}(")), "{vs}");
             assert!(source.contains(&format!("fn {fs}(")), "{fs}");
         }
+    }
+
+    /// Every quad of a range is drawn once, in draws whose vertex indices
+    /// stay below 2^32: no count limit (CLAUDE.md rule 10).
+    #[test]
+    fn the_draws_cover_every_quad_once() {
+        let check = |quads: std::ops::Range<u32>| {
+            let mut next = u64::from(quads.start);
+            for (vertices, chunk) in molecule_draws(quads.clone()) {
+                assert_eq!(vertices.start % MOLECULE_QUAD_VERTICES, 0);
+                assert_eq!(vertices.end % MOLECULE_QUAD_VERTICES, 0);
+                let first = u64::from(chunk) * u64::from(MOLECULE_DRAW_QUADS)
+                    + u64::from(vertices.start / MOLECULE_QUAD_VERTICES);
+                assert_eq!(first, next, "{quads:?}");
+                next = u64::from(chunk) * u64::from(MOLECULE_DRAW_QUADS)
+                    + u64::from(vertices.end / MOLECULE_QUAD_VERTICES);
+            }
+            assert_eq!(next, u64::from(quads.end), "{quads:?}");
+        };
+        let k = MOLECULE_DRAW_QUADS;
+        for quads in [
+            0..0,
+            0..1,
+            5..6,
+            0..k,
+            0..k + 1,
+            k - 1..k + 2,
+            3..3 * k + 7,
+            0..u32::MAX,
+            u32::MAX - 1..u32::MAX,
+        ] {
+            check(quads);
+        }
+        assert_eq!(molecule_draws(0..0).count(), 0);
+        assert_eq!(molecule_draws(0..u32::MAX).count(), 16);
     }
 
     /// The camera's eye and screen axes are those `View3d::view_matrix`

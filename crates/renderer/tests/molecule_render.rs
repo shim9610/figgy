@@ -694,3 +694,119 @@ fn past_2_pow_24_atoms_draw_bond_and_pick() {
     }
     many_atoms_draw_bond_and_pick(r, n);
 }
+
+/// The molecule drawn in every material at `scale`, each image cropped to
+/// the box of its atoms' projections (with a margin) and stacked top to
+/// bottom, and the empty chart cropped and stacked alike: the scene of the
+/// tolerance test below.
+fn every_material(r: &mut Renderer, scale: f32) -> (RasterImage, RasterImage) {
+    let scene = scene();
+    upload(r, &scene);
+    let config = close_chart();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &atom in &scene.atoms {
+        let (x, y) = at_in(&config, atom);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let margin = 45.0;
+    let crop = |img: &RasterImage, into: &mut RasterImage| {
+        let s = f64::from(scale);
+        let left = ((x0 - margin) * s).max(0.0) as u32;
+        let top = ((y0 - margin) * s).max(0.0) as u32;
+        let right = (((x1 + margin) * s) as u32).min(img.width);
+        let bottom = (((y1 + margin) * s) as u32).min(img.height);
+        into.width = right - left;
+        for y in top..bottom {
+            let row = (y * img.width) as usize * 4;
+            into.rgba
+                .extend_from_slice(&img.rgba[row + left as usize * 4..row + right as usize * 4]);
+        }
+        into.height += bottom - top;
+    };
+    let empty = export(r, &config, &[], scale);
+    let new = || RasterImage {
+        width: 0,
+        height: 0,
+        rgba: Vec::new(),
+    };
+    let (mut stacked, mut background) = (new(), new());
+    for &material in renderer::Material::ALL {
+        let style = MoleculeStyle::new().with_material(material);
+        let img = export(r, &config, &[molecule(style)], scale);
+        crop(&img, &mut stacked);
+        crop(&empty, &mut background);
+    }
+    (stacked, background)
+}
+
+fn fixture(scale: u32) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "tests/fixtures/molecule_full_material_{scale}x.png"
+    ))
+}
+
+/// The impostors are shaded with the material's lighting of the texture's
+/// mean colour, without the texture, one quad per bond trimmed to the
+/// length between the spheres, in one pipeline (#560): the look stays
+/// visually equivalent to the first implementation (the full material, two
+/// pipelines, two quads per bond over its full length), which rendered
+/// `tests/fixtures/molecule_full_material_{1,2}x.png` (every material,
+/// cropped and stacked). Over the pixels either image inks, the worst
+/// channel difference per pixel keeps a small mean and 99th percentile, and
+/// the ink covers the same pixels. `FIGGY_UPDATE_MOLECULE_REFERENCE=1`
+/// rewrites the references from the current renderer.
+#[test]
+fn the_impostor_look_stays_within_tolerance_of_the_full_material() {
+    for scale in [1u32, 2] {
+        let mut r = renderer();
+        let (img, background) = every_material(&mut r, scale as f32);
+        save(&format!("molecule_every_material_{scale}x"), &img);
+        if std::env::var_os("FIGGY_UPDATE_MOLECULE_REFERENCE").is_some() {
+            let png = renderer::encode_png(&img).unwrap();
+            std::fs::write(fixture(scale), png).unwrap();
+            continue;
+        }
+        let bytes = std::fs::read(fixture(scale)).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut reference = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut reference).unwrap();
+        assert_eq!((info.width, info.height), (img.width, img.height));
+        let ink =
+            |rgba: &[u8], i: usize| rgba[4 * i..4 * i + 4] != background.rgba[4 * i..4 * i + 4];
+        let mut diffs = Vec::new();
+        let (mut only_new, mut only_reference) = (0usize, 0usize);
+        for i in 0..(img.width * img.height) as usize {
+            let (a, b) = (ink(&img.rgba, i), ink(&reference, i));
+            if !(a || b) {
+                continue;
+            }
+            only_new += usize::from(a && !b);
+            only_reference += usize::from(b && !a);
+            let worst = (0..4)
+                .map(|c| img.rgba[4 * i + c].abs_diff(reference[4 * i + c]))
+                .max()
+                .unwrap();
+            diffs.push(worst);
+        }
+        diffs.sort_unstable();
+        let mean = diffs.iter().map(|&d| f64::from(d)).sum::<f64>() / diffs.len() as f64;
+        let p99 = diffs[diffs.len() * 99 / 100];
+        println!(
+            "{scale}x: {} ink pixels, mean {mean:.2}, p99 {p99}, inked only now {only_new}, only before {only_reference}",
+            diffs.len()
+        );
+        // Measured on lavapipe: mean 0.00 and p99 0 at both scales, no
+        // channel off by more than 1 but at ten 2x pixels where a Toon
+        // light band steps a pixel over, and the ink covers the same
+        // pixels; the bounds leave room for another adapter's rounding.
+        assert!(mean < 2.0, "{scale}x mean {mean}");
+        assert!(p99 <= 8, "{scale}x p99 {p99}");
+        let edge = diffs.len() / 1000;
+        assert!(
+            only_new <= edge && only_reference <= edge,
+            "{scale}x coverage {only_new} {only_reference}"
+        );
+    }
+}

@@ -44,12 +44,12 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) tri_surface_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) tri_surface:
         [Option<wgpu::RenderPipeline>; data_render::surface_mesh::SurfacePass::ALL.len()],
-    /// A molecule series' modules (#560), atoms then bonds, and its four
-    /// pipelines, indexed by [`data_render::molecule::MoleculePass`]: the
-    /// atoms and bonds in the panel composite and the picked atom and bond
-    /// in the live highlight slot. Compiled only when a 3D panel draws a
-    /// molecule; never prewarmed.
-    pub(in crate::renderer) molecule_shaders: [Option<wgpu::ShaderModule>; 2],
+    /// A molecule series' module (#560) and its two pipelines, indexed by
+    /// [`data_render::molecule::MoleculePass`]: the atoms and bonds in the
+    /// panel composite and the picked atom or bond in the live highlight
+    /// slot. Compiled only when a 3D panel draws a molecule; never
+    /// prewarmed.
+    pub(in crate::renderer) molecule_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) molecule:
         [Option<wgpu::RenderPipeline>; data_render::molecule::MoleculePass::ALL.len()],
     /// A ternary series' region fill: the module and its stencil and cover
@@ -85,8 +85,8 @@ pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
 }
 
 /// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
-/// bonds wherever a 3D panel draws a molecule, the picked atom or bond only
-/// when its visible selection names one of its molecules' atoms or bonds.
+/// bonds wherever a 3D panel draws a molecule, the picked pass only when
+/// its visible selection names one of its molecules' atoms or bonds.
 pub(in crate::renderer) fn draws_molecule_pass(
     item: &PanelDraw<'_>,
     pass: data_render::molecule::MoleculePass,
@@ -95,30 +95,27 @@ pub(in crate::renderer) fn draws_molecule_pass(
     if !draws_molecule(item) {
         return false;
     }
-    let picked = |bond: bool| {
+    let picked = || {
         item.chart_config
             .picked_data
             .as_ref()
             .filter(|selection| selection.visible)
             .is_some_and(|selection| {
                 selection.refs.iter().any(|picked| {
-                    let kind = match picked {
-                        crate::config::PickedDataRef::Point { .. } => false,
-                        crate::config::PickedDataRef::MoleculeBond { .. } => true,
-                        _ => return false,
-                    };
-                    kind == bond
-                        && item.series.iter().any(|series| {
-                            series.config.render_type.molecule().is_some()
-                                && series.config.series_id == picked.series_id()
-                        })
+                    matches!(
+                        picked,
+                        crate::config::PickedDataRef::Point { .. }
+                            | crate::config::PickedDataRef::MoleculeBond { .. }
+                    ) && item.series.iter().any(|series| {
+                        series.config.render_type.molecule().is_some()
+                            && series.config.series_id == picked.series_id()
+                    })
                 })
             })
     };
     match pass {
-        MoleculePass::Atoms | MoleculePass::Bonds => true,
-        MoleculePass::PickedAtom => picked(false),
-        MoleculePass::PickedBond => picked(true),
+        MoleculePass::Draw => true,
+        MoleculePass::Picked => picked(),
     }
 }
 
@@ -314,7 +311,7 @@ impl TargetPipelines {
             return;
         }
         let set = self.shaders.set;
-        let shader = self.molecule_shaders[usize::from(pass.bonds())].get_or_insert_with(|| {
+        let shader = self.molecule_shader.get_or_insert_with(|| {
             crate::gpu_compile::shader_module(
                 device,
                 wgpu::ShaderModuleDescriptor {

@@ -30,15 +30,18 @@ impl PrepareContext<'_> {
                 ))
         };
         let view3d = self.camera_binding(s, false)?;
+        // The atoms are quads `0..atoms`, the bond slots follow them. The
+        // sum cannot saturate: every atom and bond row is a pair of f32 in
+        // the pool the shader binds whole, and a binding's size is a `u32`
+        // count of bytes, so the pool holds fewer than 2^29 rows.
+        let atoms = scratch.atoms;
         let layer = ColumnMoleculeLayer {
-            atoms_pipeline: pipeline(MoleculePass::Atoms)?,
-            bonds_pipeline: pipeline(MoleculePass::Bonds)?,
+            pipeline: pipeline(MoleculePass::Draw)?,
             transform_bg: s.view.transform_bg.clone(),
             style_bg: scratch.style_bg.clone(),
             data_bg: scratch.data_bg.clone(),
             charge: Arc::clone(&scratch.charge),
-            atoms: scratch.atoms,
-            bond_instances: scratch.bond_instances,
+            quads: atoms.saturating_add(scratch.bond_instances),
             view3d: view3d.clone(),
         };
         // The picked atoms (points) and bonds of the visible selection.
@@ -52,7 +55,7 @@ impl PrepareContext<'_> {
             if !picked_data_ref_matches_series(s.cfg, picked_ref) {
                 continue;
             }
-            let (pass, instances) = match picked_ref {
+            let quads = match picked_ref {
                 PickedDataRef::Point { point_index, .. } => {
                     let Some(atom) = u32::try_from(*point_index)
                         .ok()
@@ -60,7 +63,7 @@ impl PrepareContext<'_> {
                     else {
                         continue;
                     };
-                    (MoleculePass::PickedAtom, atom..atom + 1)
+                    atom..atom + 1
                 }
                 PickedDataRef::MoleculeBond { bond_index, .. } => {
                     let slots = scratch.bond_slots;
@@ -71,7 +74,8 @@ impl PrepareContext<'_> {
                     else {
                         continue;
                     };
-                    (MoleculePass::PickedBond, first..first + slots)
+                    let first = atoms.saturating_add(first);
+                    first..first.saturating_add(slots)
                 }
                 _ => continue,
             };
@@ -82,17 +86,12 @@ impl PrepareContext<'_> {
                     reason: error.to_string(),
                 })?;
             picked.push(ColumnMoleculePickedLayer {
-                pipeline: pipeline(pass)?,
+                pipeline: pipeline(MoleculePass::Picked)?,
                 transform_bg: s.view.transform_bg.clone(),
                 style_bg: scratch.style_bg.clone(),
                 data_bg: scratch.data_bg.clone(),
                 charge: Arc::clone(&scratch.charge),
-                instances,
-                vertices: if pass == MoleculePass::PickedBond {
-                    data_render::molecule::MOLECULE_BOND_VERTICES
-                } else {
-                    data_render::molecule::MOLECULE_QUAD_VERTICES
-                },
+                quads,
                 view3d: view3d.clone(),
             });
         }

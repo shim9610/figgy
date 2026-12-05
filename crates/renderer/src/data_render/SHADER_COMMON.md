@@ -32,16 +32,16 @@ To change shared shader code:
 
 | Fragment | Modules |
 |---|---|
-| `transform.wgsl` (§1) | scatter, line, errorbar, bar, field, triangle mesh, line_arc, contour anchor and label, vector, molecule atom and bond (§5.26) |
-| `style.wgsl` (§2) | scatter, line, errorbar, bar, field, triangle mesh, vector, molecule atom and bond |
+| `transform.wgsl` (§1) | scatter, line, errorbar, bar, field, triangle mesh, line_arc, contour anchor and label, vector, the molecule module (§5.26) |
+| `style.wgsl` (§2) | scatter, line, errorbar, bar, field, triangle mesh, vector, the molecule module |
 | `projection.wgsl` (§3, §4) | the transform's modules and every pick module |
 | `axis_cuts.wgsl` (§4, broken axes), `probability.wgsl` (§5.24), `axis_scale.wgsl` (§4, `axis_data_t` and `axis_pair_to_t`), `polar.wgsl` (§4, polar placement and its tests), each with a basic twin `*_basic.wgsl` | every module that splices `projection.wgsl`, before it: the four full fragments or their four twins, by the module's assembly (`assembled_by_set!`, §4 "Two assemblies of every module") |
 | `field_polar.wgsl`, `field_polar_basic.wgsl` (§5, polar lookup) | every module that splices `field_grid.wgsl`, after it: one of the two, by the module's assembly |
-| `sample_validity.wgsl` (§4, sample validity) | scatter, line, line_arc, vector, field, triangle mesh, molecule atom and bond, contour anchor (the polar clip `field_lookup` reads, §5), every pick module |
-| `project_3d.wgsl` (§5.21) | field (the floor contour entries), surface mesh, triangle surface, triangle mesh (the floor contour entries, §5.25), scatter, line, line_arc, the 3D point vector module (§5.3), molecule atom and bond, the bond pick module (§5.26) |
+| `sample_validity.wgsl` (§4, sample validity) | scatter, line, line_arc, vector, field, triangle mesh, the molecule module, contour anchor (the polar clip `field_lookup` reads, §5), every pick module |
+| `project_3d.wgsl` (§5.21) | field (the floor contour entries), surface mesh, triangle surface, triangle mesh (the floor contour entries, §5.25), scatter, line, line_arc, the 3D point vector module (§5.3), the molecule module, the bond pick module (§5.26) |
 | `grid_pair.wgsl`, `field_grid.wgsl` (§5) | field, contour anchor, surface mesh, triangle mesh, triangle surface (§5.25); `grid_pair` also errorbar, the fit reduction (`gpu_errorbar.wgsl`, whose two-sum it is), every vector module and every pick module that splices `arrow.wgsl` (`pair_add`), and the pick marker modules |
 | `arc_pair.wgsl` (§5.6 arc pairs) | line, line_arc, the path vector module, the pick line modules |
-| `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, molecule atom and bond, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
+| `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule module, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
 | `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
 | `category_jitter.wgsl` (§5.20) | bar (the box group's slot layout and raw point placement), the pick marker modules |
@@ -52,7 +52,7 @@ To change shared shader code:
 | `errorbar_segment.wgsl` (§5.11) | errorbar, bar (box plot whiskers, caps and medians, §5.15), the pick marker modules |
 | `arrow.wgsl` (§5.8) | vector, the pick vector and line modules |
 | `data_pick.wgsl` | bar, field, grid vector, line (the parallel row pick, §5.23) |
-| `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, molecule atom and bond, the radial pick module |
+| `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule module, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
 | `category_bars.wgsl` (§2.4, §5.13) | bar |
@@ -66,8 +66,8 @@ To change shared shader code:
 | `contour_label_box.wgsl` (§5.10) | contour label, field, bar (the value labels' frame, §5.17) |
 | `label_quad.wgsl` (§5.16) | contour label, bar (the value labels, §5.17) |
 | `value_label.wgsl` (§5.17) | bar |
-| `molecule/molecule_element.wgsl` (§5.26) | molecule atom and bond, the bond pick module |
-| `molecule/molecule_input.wgsl` (§5.26) | molecule atom (with `atom_entry.wgsl`) and bond (with `bond_entry.wgsl`) |
+| `molecule/molecule_element.wgsl` (§5.26) | the molecule module, the bond pick module |
+| `molecule/molecule_input.wgsl` (§5.26) | the molecule module (with `molecule_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -1163,6 +1163,13 @@ fn material_surface(m: Material, color: vec3<f32>, p: vec3<f32>, n: vec3<f32>,
   circumferential: (radius, twice the turned angle).
 - `Flat` returns the color plus the emphasis, ignoring every parameter.
 
+`material_surface` is `material_light` over `material_texture`: the texture
+varies the base colour (grain, the metals' streaks, paper, wood, hatching)
+and the light adds each kind's diffuse level, specular lobe and the pearl's
+sheen. A draw that leaves the texture out, as the molecule impostors do
+(§5.26), lights the base colour times `material_texture_mean` (0.95 for the
+metals, whose streaks darken on average, else 1) with `material_light`.
+
 A bar or a box is a flat body, shaded like a flat (zero depth, zero tilt)
 pie top by `bar_surface` in `bounded_shading.wgsl`: normal and view
 `(0, 0, 1)`, the normalized default `RadialStyle::light` (`BAR_LIGHT`),
@@ -1181,7 +1188,8 @@ and `Pearl`, which only respond to a turning normal, are rejected by the
 model (`Material::supported_on_flat_body`).
 
 `hash`, `noise`, `material_noise`, `material_band`, the struct, the
-constants and `material_surface` are the fragment
+constants, `material_surface`, `material_texture`, `material_texture_mean`
+and `material_light` are the fragment
 [`data_render/common/material.wgsl`](common/material.wgsl).
 
 ### 5.10 Contour label box
@@ -2582,29 +2590,39 @@ values; nothing per vertex is stored.
 
 ### 5.26 Molecules (group 2, bindings 0 to 2)
 
-The molecule modules (#560, `data_render/molecule.rs`) bind the transform
+The molecule module (#560, `data_render/molecule.rs`) binds the transform
 (group 0), a style (group 1, whose colour is unused: the colours are the
 params'), the molecule data (group 2: the whole column pool, the colour bar
 stops and `MoleculeParams`, the CPU twin `MoleculeParamsGpu`, 224 B) and the
-3D camera (group 3, binding 4, §5.21). No vertex buffers: `vs_atom` reads
-atom `instance` and `vs_bond` bond `instance / bond_slots` from the pool by
-the params' lane bases. A bond endpoint is the integer `hi + lo` of its
-pool pair (`molecule_index`); one that is not finite, not an integer or not
-below `atom_count` names no atom and skips the bond.
+3D camera (group 3, binding 4, §5.21). No vertex buffers and no instancing:
+one draw of six-vertex quads, quad `q` vertex `6 q` on, issues a series'
+atoms (`q < atom_count`) and then its bond slots (bond
+`(q - atom_count) / bond_slots`), read from the pool by the params' lane
+bases. A software rasterizer pays a fixed cost per instance, so the quads
+are not instances; a range longer than `MOLECULE_DRAW_QUADS` (2^28) quads
+is issued as several draws whose instance index is the chunk
+(`molecule_draws`), so a vertex index stays below 2^32 and every quad is
+drawn. A bond endpoint is the integer `hi + lo` of its pool pair
+(`molecule_index`); one that is not finite, not an integer or not below
+`atom_count` names no atom and skips the bond.
 
 `molecule_element.wgsl::molecule_element_look` holds the element table
-(CPK colour, van der Waals radius) as one `switch`; each entry calls it
-once (`molecule_atom_look` in the atom entry; a bond vertex for the atom at
-its half's end), and the bond pick module splices the same fragment, so a
-bond is picked outside the balls the draw places (#363: one call site per
-entry). The fragment stage casts the eye ray through the quad's box point
-(`molecule_ray`: from the eye for a perspective camera, along the view for
-an orthographic one), intersects the sphere or the cylinder, shades the hit
-through `material_surface` (§5.9) and writes `@builtin(frag_depth)`: the
+(CPK colour, van der Waals radius) as one `switch`; the vertex entry reads
+its one or two atoms in a loop with one call site of the element table and
+the colour modes (#363), and the bond pick module splices the same
+fragment, so a bond is picked outside the balls the draw places. A bond's
+quad spans the length between where it leaves its atoms' spheres, and its
+two halves take the colours of the atoms at their ends. The fragment stage
+casts the eye ray through the quad's box point (`molecule_ray`: from the
+eye for a perspective camera, along the view for an orthographic one),
+intersects the sphere (a cylinder of no length) or the cylinder, shades
+the hit with `material_light` over the base colour at
+`material_texture_mean` (§5.9; the texture is left out: an impostor is a
+few pixels to a few dozen across) and writes `@builtin(frag_depth)`: the
 hit's depth through the composite's camera. The live entries
-(`vs_*_live` / `fs_*_live`) draw the picked instances into the live slot
-through `view_proj_live`, without depth, brightened by the params'
-emphasis and ringed.
+(`vs_molecule_live` / `fs_molecule_live`) draw the picked atom's quad or
+the picked bond's slots into the live slot through `view_proj_live`,
+without depth, brightened by the params' emphasis and ringed.
 
 ## Checklist
 

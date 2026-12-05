@@ -547,7 +547,7 @@ impl TargetPipelines {
             tri_mesh: Default::default(),
             tri_surface_shader: source.tri_surface_shader.clone(),
             tri_surface: Default::default(),
-            molecule_shaders: source.molecule_shaders.clone(),
+            molecule_shader: source.molecule_shader.clone(),
             molecule: Default::default(),
             ternary_region_shader: source.ternary_region_shader.clone(),
             ternary_region: Default::default(),
@@ -601,10 +601,8 @@ impl TargetPipelines {
                 *slot = other;
             }
         }
-        for (slot, other) in self.molecule_shaders.iter_mut().zip(other.molecule_shaders) {
-            if slot.is_none() {
-                *slot = other;
-            }
+        if self.molecule_shader.is_none() {
+            self.molecule_shader = other.molecule_shader;
         }
         for (slot, other) in self.molecule.iter_mut().zip(other.molecule) {
             if slot.is_none() {

@@ -517,10 +517,11 @@ async fn a_3d_surface_waits_for_its_module() {
     waits_for_its_on_demand_module(&mut chart, "figgy surface pipeline", "3D surface").await;
 }
 
-/// A molecule (#560) waits for its impostor modules, compiled on demand,
-/// and the rest of the chart draws meanwhile.
+/// A molecule (#560) waits for its impostor module, compiled on demand,
+/// and the rest of the chart draws meanwhile; its picked pass is not
+/// compiled without a selection.
 #[wasm_bindgen_test(async)]
-async fn a_molecule_waits_for_its_modules() {
+async fn a_molecule_waits_for_its_module() {
     hook(Some(4));
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     for (id, values) in [
@@ -556,12 +557,9 @@ async fn a_molecule_waits_for_its_modules() {
     chart
         .set_series_json(&serde_json::to_string(&vec![molecule]).unwrap())
         .unwrap();
-    waits_for_its_on_demand_module(&mut chart, "figgy molecule atom pipeline", "molecule").await;
-    let (issued, cold) = issued_and_cold("figgy molecule bond pipeline");
-    assert!(
-        issued && !cold,
-        "the bond pipeline compiled in the background"
-    );
+    waits_for_its_on_demand_module(&mut chart, "figgy molecule pipeline", "molecule").await;
+    let (issued, _) = issued_and_cold("figgy molecule picked pipeline");
+    assert!(!issued, "the picked pipeline waits for a selection");
 }
 
 /// A ternary region fill waits for the region module, compiled on demand.
