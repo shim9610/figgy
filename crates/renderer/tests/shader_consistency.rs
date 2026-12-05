@@ -876,11 +876,13 @@ fn every_wgsl_function_is_defined_once_outside_the_allowlist() {
 const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
     // The nearest-datum pick's placement per projection (#381): the flat
     // and the 3D module of `gpu_pick/nearest.rs` each splice one before the
-    // shared kernel (`nearest_entry.wgsl`).
+    // shared kernel (`nearest_entry.wgsl`), as does the molecule bond
+    // module (#560).
     (
         &[
             "gpu_pick/nearest_project_2d.wgsl",
             "gpu_pick/nearest_project_3d.wgsl",
+            "gpu_pick/nearest_project_bond_3d.wgsl",
         ],
         &["pick_nearest_offset"],
     ),

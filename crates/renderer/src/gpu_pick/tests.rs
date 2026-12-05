@@ -3487,9 +3487,13 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
             assert_eq!(last, "gpu_pick/exact_entry.wgsl", "{shader:?}");
         }
     }
-    // The nearest-datum modules (#381) start with the core too and end with
-    // the kernel.
-    for (label, by_set) in [super::NEAREST_PICK_MODULE, super::NEAREST_PICK_3D_MODULE] {
+    // The nearest-datum modules (#381, the molecule bonds' #560) start with
+    // the core too and end with the kernel.
+    for (label, by_set) in [
+        super::NEAREST_PICK_MODULE,
+        super::NEAREST_PICK_3D_MODULE,
+        super::NEAREST_PICK_BOND_3D_MODULE,
+    ] {
         let fragments = by_set.full.fragments;
         assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
         assert_eq!(
