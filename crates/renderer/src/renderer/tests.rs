@@ -5878,7 +5878,8 @@ fn a_3d_chart_compiles_no_planar_pipeline_it_does_not_draw() {
 
 /// The molecule pipelines (#560) are created only when a 3D panel draws a
 /// molecule: a prewarm creates none, a 3D chart without one creates none,
-/// and the first frame of one creates exactly the four.
+/// the first frame of one creates the atoms' and the bonds', and a
+/// selection adds the two picked passes: four at most.
 #[test]
 fn molecule_pipelines_are_created_only_for_a_molecule() {
     use crate::data_render::molecule::MoleculePass;
@@ -5940,9 +5941,11 @@ fn molecule_pipelines_are_created_only_for_a_molecule() {
         series: &series,
     }];
     renderer.prepare(&mut items).unwrap();
+    // The atoms and bonds; the picked passes wait for a selection.
     for pass in MoleculePass::ALL {
-        assert!(
+        assert_eq!(
             renderer.pipelines.molecule[pass as usize].is_some(),
+            !pass.live(),
             "{pass:?}"
         );
     }
@@ -5953,6 +5956,33 @@ fn molecule_pipelines_are_created_only_for_a_molecule() {
             .iter()
             .all(Option::is_some)
     );
+    // A selected atom and bond add the two picked passes: four in all.
+    let mut selected = chart.config().clone();
+    selected.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+        crate::PickedDataRef::Point {
+            source_id: None,
+            series_id: "mol".into(),
+            point_index: 0,
+        },
+        crate::PickedDataRef::MoleculeBond {
+            source_id: None,
+            series_id: "mol".into(),
+            bond_index: 0,
+        },
+    ]));
+    let chart = Chart::new(selected);
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in MoleculePass::ALL {
+        assert!(
+            renderer.pipelines.molecule[pass as usize].is_some(),
+            "{pass:?}"
+        );
+    }
 }
 
 /// A planar dashed line scans its arc prefix without the 3D entry, which

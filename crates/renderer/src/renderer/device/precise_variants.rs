@@ -477,11 +477,18 @@ pub(in crate::renderer) fn items_pipeline_labels(
                     }
                 }
             }
-            // A molecule on a 3D panel (#560): its four pipelines, which
-            // `ensure_molecule_pipelines` creates at once.
-            if config.view_3d().is_some() && render_type.molecule().is_some() {
+            // A molecule on a 3D panel (#560): the pipelines
+            // `ensure_molecule_pipelines` creates for it.
+            if render_type.molecule().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                };
                 for pass in data_render::molecule::MoleculePass::ALL {
-                    each(pass.label());
+                    if super::draws_molecule_pass(&single, pass) {
+                        each(pass.label());
+                    }
                 }
             }
             if config.ternary().is_some() && render_type.ternary_region().is_some() {

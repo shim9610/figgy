@@ -208,6 +208,15 @@ fn first_frame_and_first_pick() {
         .unwrap();
     let first_frame = started.elapsed();
     assert!(image.width > 0);
+    // A later frame: the same export with every pipeline compiled.
+    let started = std::time::Instant::now();
+    r.export_rgba(
+        renderer::ExportSource::chart(&Chart::new(config.clone()), &series),
+        renderer::ExportOptions::panel(1.0),
+    )
+    .block_on()
+    .unwrap();
+    let later_frame = started.elapsed();
     // The first pick: picking enabled, the chart drawn on screen for its
     // ink, then the first typed pick of an atom, timed alone.
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
@@ -244,11 +253,12 @@ fn first_frame_and_first_pick() {
     let first_pick = started.elapsed();
     assert!(picked.is_some(), "the pick answers");
     println!(
-        "MEASURE scene={scene} atoms={} bonds={} init_ms={:.1} first_frame_ms={:.1} first_pick_ms={:.1}",
+        "MEASURE scene={scene} atoms={} bonds={} init_ms={:.1} first_frame_ms={:.1} later_frame_ms={:.1} first_pick_ms={:.1}",
         atoms.len(),
         from.len(),
         init.as_secs_f64() * 1e3,
         first_frame.as_secs_f64() * 1e3,
+        later_frame.as_secs_f64() * 1e3,
         first_pick.as_secs_f64() * 1e3,
     );
 }

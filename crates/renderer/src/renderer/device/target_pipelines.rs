@@ -84,6 +84,44 @@ pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
             .any(|series| series.config.render_type.molecule().is_some())
 }
 
+/// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
+/// bonds wherever a 3D panel draws a molecule, the picked atom or bond only
+/// when its visible selection names one of its molecules' atoms or bonds.
+pub(in crate::renderer) fn draws_molecule_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::molecule::MoleculePass,
+) -> bool {
+    use data_render::molecule::MoleculePass;
+    if !draws_molecule(item) {
+        return false;
+    }
+    let picked = |bond: bool| {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    let kind = match picked {
+                        crate::config::PickedDataRef::Point { .. } => false,
+                        crate::config::PickedDataRef::MoleculeBond { .. } => true,
+                        _ => return false,
+                    };
+                    kind == bond
+                        && item.series.iter().any(|series| {
+                            series.config.render_type.molecule().is_some()
+                                && series.config.series_id == picked.series_id()
+                        })
+                })
+            })
+    };
+    match pass {
+        MoleculePass::Atoms | MoleculePass::Bonds => true,
+        MoleculePass::PickedAtom => picked(false),
+        MoleculePass::PickedBond => picked(true),
+    }
+}
+
 impl TargetPipelines {
     /// The precise pipeline `kind`, when it has been created.
     pub(in crate::renderer) fn precise(
@@ -244,9 +282,10 @@ impl TargetPipelines {
         }
     }
 
-    /// Compile the molecule modules and the four molecule pipelines (#560)
-    /// when a 3D panel among `items` draws a molecule series; `bgls` are
-    /// the transform, style, molecule data and camera layouts.
+    /// Compile the molecule modules and the molecule pipelines (#560) a 3D
+    /// panel among `items` draws: the atoms and bonds of a molecule series,
+    /// and the picked atom or bond of its selection; `bgls` are the
+    /// transform, style, molecule data and camera layouts.
     pub(in crate::renderer) fn ensure_molecule_pipelines(
         &mut self,
         device: &wgpu::Device,
@@ -255,11 +294,10 @@ impl TargetPipelines {
         surface_format: wgpu::TextureFormat,
         items: &[PanelDraw<'_>],
     ) {
-        if !items.iter().any(draws_molecule) {
-            return;
-        }
         for pass in data_render::molecule::MoleculePass::ALL {
-            self.ensure_molecule_pass(device, cache, bgls, surface_format, pass);
+            if items.iter().any(|item| draws_molecule_pass(item, pass)) {
+                self.ensure_molecule_pass(device, cache, bgls, surface_format, pass);
+            }
         }
     }
 
