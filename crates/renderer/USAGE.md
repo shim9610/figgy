@@ -843,6 +843,14 @@ Beyond lines, scatter, error bars, histograms, heatmaps and contours:
   numbers and two bond index columns (`MoleculeBonds::new(from, to)`, a
   `Vec<u32>` each); the renderer never infers a bond. [Guide](MOLECULE.md)
   and the `molecule_dna` example.
+- **Cartoons**: `DataRenderType::Cartoon` draws the backbone trace of
+  proteins and nucleic acids in the box of a 3D chart: a coil tube, helix
+  ribbons or cylinders, strand arrows and a nucleic tube, built in the
+  vertex shader from the trace on every draw. Upload one trace atom per
+  residue (`x_column`, `y_column`, `z_column`), the host's
+  secondary-structure codes (`SecondaryStructure::code`) and optionally a
+  chain column; draw bases and ligands beside it with a molecule series.
+  [Guide](MOLECULE.md#cartoon) and the `cartoon_complex` example.
 - **Overlay axes, subplots and annotations**: each overlay layer draws its series
   over the same plot, against its own right-hand Y axis or the parent's
   (`link_y`), and the parent's X axis or one of its own on the top side
@@ -2058,6 +2066,11 @@ let title = RichText::from_tex(r"$E = mc^2$", Color::BLACK, 18.0, "")?;
   단색 중 하나를 쓴다. 원자 좌표와 원자 번호, 결합 인덱스 컬럼 두 개(`MoleculeBonds::new(from, to)`,
   각각 `Vec<u32>`)를 올린다. 렌더러는 결합을 추론하지 않는다. [가이드](MOLECULE.md)와
   `molecule_dna` 예제.
+- **카툰**: `DataRenderType::Cartoon`은 3D 차트의 상자 안에 단백질과 핵산의 골격 추적선을 코일 튜브,
+  나선 리본이나 원기둥, 가닥 화살표, 핵산 튜브로 그린다. 모양은 그리기마다 정점 셰이더가 추적선에서
+  만든다. 잔기마다 추적 원자 좌표 하나와 호스트가 정한 2차 구조 코드(`SecondaryStructure::code`),
+  선택적으로 체인 컬럼을 올린다. 염기와 리간드는 옆에 분자 시리즈로 그린다.
+  [가이드](MOLECULE.md#cartoon)와 `cartoon_complex` 예제.
 - **오버레이 축·서브플롯·주석**: 오버레이 레이어는 같은 플롯 위에 시리즈를 그린다. Y는 오른쪽의
   자기 축이나 부모의 축(`link_y`)을, X는 부모의 축이나 위쪽의 자기 축(`link_x`)을 따르므로, 다른
   격자나 다른 시계로 기록한 시리즈도 자기 X 축을 가진 채 같은 플롯에 겹칠 수 있다. 서브플롯은 차트

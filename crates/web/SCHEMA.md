@@ -159,7 +159,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `line_style` (LineStylePreset) | `"Solid"` `"Dash"` `"Dot"` `"DashDot"` `"DashDotDot"` `"ShortDash"` `"ShortDot"` `"ShortDashDot"` `"LongDash"` `"LongDashDot"` `"LongDashDotDot"` |
 | `corner` (LegendCorner) | `"TopLeft"` `"TopRight"` `"BottomLeft"` `"BottomRight"` |
 | `point_shape` (ScatterShape) | `"Circle"` `"Square"` `"Triangle"` `"Diamond"` `"Cross"` `"CircleFilled"` `"SquareFilled"` `"TriangleFilled"` `"DiamondFilled"` `"TriangleDown"` `"TriangleLeft"` `"TriangleRight"` `"Plus"` `"Pentagon"` `"Hexagon"` `"Octagon"` `"Star"` `"TriangleDownFilled"` `"TriangleLeftFilled"` `"TriangleRightFilled"` `"PlusFilled"` `"CrossFilled"` `"PentagonFilled"` `"HexagonFilled"` `"OctagonFilled"` `"StarFilled"` |
-| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` |
+| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` |
 | `err_x` / `err_y` (ErrorRef, 태그) | `"Symmetric"` (`{column}`) / `"Asymmetric"` (`{lower, upper}`) |
 | `side` (Side) | `"Top"` `"Bottom"` `"Left"` `"Right"` |
 | `align` (BarAlign, 색상 막대) | `"Start"` `"Center"` `"End"` |
@@ -1684,6 +1684,47 @@ and the picked triangle's `selectionDetails()` also carries `z` (the three
 vertex heights).
 
 <a id="monotonicline-render_type"></a>
+
+## `Cartoon` render_type
+
+A cartoon series ([#562](https://github.com/shim9610/figgy/issues/562))
+draws the residue trace of proteins and nucleic acids on a 3D chart
+(`view_3d`): a coil tube, helices as a ribbon or a cylinder, strands as flat
+arrows and nucleic-acid backbones as a tube. `x_column`, `y_column` and
+`z_column` hold one trace atom per residue (Cα, or P or C4′), in chain
+order. `structure` names a column of secondary-structure codes the host
+assigns: `0` coil, `1` helix, `2` strand, `3` nucleic; any other value draws
+as coil. `chain` (optional) keeps the trace from joining residues of
+different chains; `residue` and `value` are read by the `"Residue"` and
+`"Value"` colours (the latter through `colorbar`).
+
+```json
+{
+  "series_id": "protein",
+  "label": null,
+  "x_column": "ca_x",
+  "y_column": "ca_y",
+  "z_column": "ca_z",
+  "render_type": { "Cartoon": {
+    "structure": "ss",
+    "chain": "chain",
+    "style": { "helix": "Cylinder", "color": "Chain" }
+  } }
+}
+```
+
+- `style` (omitted: the default) has `helix` (`"Ribbon"` or `"Cylinder"`),
+  `color` (`"Structure"`, `"Chain"`, `"Residue"`, `"Value"` or
+  `{ "Uniform": <Color> }`), the lengths `tube_radius` (0.3),
+  `ribbon_width` (1.6), `ribbon_thickness` (0.4), `arrow_width` (2.6),
+  `cylinder_radius` (2.0) and `nucleic_radius` (0.8) in data units on
+  `bottom_x`, and `material`, `gloss` and `emphasis_brightness` as a
+  molecule's. A partial `style` fills the rest from the default.
+- The box axes are linear. No count limit on residues or chains; a
+  streamed column is refused.
+- A residue picks as a `"point"` (`point_index` is its row), and
+  `stepSelection` moves along the residues. Nucleic-acid bases and ligands
+  are a `"Molecule"` series beside the cartoon.
 
 ## `MonotonicLine` render_type
 

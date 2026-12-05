@@ -604,6 +604,25 @@ impl SeriesConfig {
         .with_z_column(Some(z.into()))
     }
 
+    /// A cartoon on a 3D chart (#562): residues traced through `(x, y, z)`
+    /// with the [`crate::cartoon::SecondaryStructure`] codes in
+    /// `structure`, in one chain, coloured by structure.
+    pub fn cartoon(
+        id: impl Into<String>,
+        x: impl Into<ColumnId>,
+        y: impl Into<ColumnId>,
+        z: impl Into<ColumnId>,
+        structure: impl Into<ColumnId>,
+    ) -> Self {
+        Self::of_kind(
+            id,
+            x,
+            y,
+            DataRenderType::Cartoon(crate::cartoon::CartoonSeries::new(structure)),
+        )
+        .with_z_column(Some(z.into()))
+    }
+
     /// Channel `channel` of the monotonic group `group` (#271), drawn as a
     /// line in the host default style. Its envelope columns are named after
     /// the series ([`SeriesConfig::monotonic_column_ids`]); the renderer
@@ -710,6 +729,14 @@ impl SeriesConfig {
                     .into_owned()
                     .with_color(crate::molecule::MoleculeColor::Uniform(color));
                 molecule.style = Some(style);
+            }
+            // A cartoon takes one colour for every residue (#562).
+            DataRenderType::Cartoon(cartoon) => {
+                let style = cartoon
+                    .resolved_style()
+                    .into_owned()
+                    .with_color(crate::cartoon::CartoonColor::Uniform(color));
+                cartoon.style = Some(style);
             }
             DataRenderType::RgbImage(_)
             | DataRenderType::EnergyLevels(_)

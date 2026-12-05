@@ -100,7 +100,8 @@ pub(in crate::renderer) struct PickSeriesResource {
     /// Whether the ternary series fills the regions its samples outline.
     pub(in crate::renderer) ternary_region: bool,
     /// A molecule's bond slot (#560): `x_column` and `y_column` are the
-    /// bond endpoint columns, placed by the bond kernel.
+    /// bond endpoint columns, placed by the bond kernel; or a cartoon's
+    /// trace slot (#562), placed by its trace mode.
     pub(in crate::renderer) molecule_bonds: bool,
 }
 

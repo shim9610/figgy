@@ -491,6 +491,20 @@ pub(in crate::renderer) fn items_pipeline_labels(
                     }
                 }
             }
+            // A cartoon on a 3D panel (#562): the pipelines
+            // `ensure_cartoon_pipelines` creates for it.
+            if render_type.cartoon().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                };
+                for pass in data_render::cartoon::CartoonPass::ALL {
+                    if super::draws_cartoon_pass(&single, pass) {
+                        each(pass.label());
+                    }
+                }
+            }
             if config.ternary().is_some() && render_type.ternary_region().is_some() {
                 for pass in data_render::ternary_region::TernaryRegionPass::ALL {
                     each(pass.label());

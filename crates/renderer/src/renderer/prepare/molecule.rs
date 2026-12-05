@@ -311,7 +311,7 @@ impl PrepareContext<'_> {
                 self.molecule_bgl,
                 self.pool.buffer(),
                 &signature.stops,
-                params,
+                bytemuck::bytes_of(params),
             )?;
         let atoms = params.atom_count;
         let bond_slots = params.bond_slots;

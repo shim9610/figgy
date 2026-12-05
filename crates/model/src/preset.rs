@@ -722,6 +722,14 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
                 style.color = crate::molecule::MoleculeColor::Uniform(c);
             }
         }
+        // A cartoon in one colour joins the cycle (#562).
+        DataRenderType::Cartoon(cartoon) => {
+            if let Some(style) = &mut cartoon.style
+                && matches!(style.color, crate::cartoon::CartoonColor::Uniform(_))
+            {
+                style.color = crate::cartoon::CartoonColor::Uniform(c);
+            }
+        }
     }
 }
 

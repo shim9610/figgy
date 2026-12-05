@@ -539,6 +539,15 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             };
             scatter_symbol(&ScatterShape::CircleFilled, color)
         }
+        // A cartoon reads as its tube (#562): its uniform colour, or the
+        // helix red of its structure colours.
+        DataRenderType::Cartoon(cartoon) => {
+            let color = match cartoon.resolved_style().color {
+                crate::cartoon::CartoonColor::Uniform(color) => color,
+                _ => Color::from_rgb8(230, 64, 82),
+            };
+            line_symbol(color, LineStylePreset::Solid, None, Some(4.0))
+        }
         // A monotonic channel reads as its line (#271), with the band of
         // its fill to a baseline under it (#532).
         DataRenderType::MonotonicLine(series) => line_symbol(

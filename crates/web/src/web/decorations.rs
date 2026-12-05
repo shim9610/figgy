@@ -660,6 +660,12 @@ impl FiggyChart {
                         union(value)?;
                     }
                 }
+                // A cartoon coloured by value (#562).
+                DataRenderType::Cartoon(cartoon) => {
+                    if let Some(value) = &cartoon.value {
+                        union(value)?;
+                    }
+                }
                 DataRenderType::Xy(renderer::data_config::XySeries {
                     scatter: Some(scatter),
                     ..

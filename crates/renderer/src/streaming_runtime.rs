@@ -80,6 +80,10 @@ pub(crate) const STREAMED_TRI_MESH_REASON: crate::RuleKind = crate::RuleKind::St
 /// bond reads its two atoms anywhere in the resident columns.
 pub(crate) const STREAMED_MOLECULE_REASON: crate::RuleKind = crate::RuleKind::StreamedMolecule;
 
+/// Why a streamed cartoon series is rejected (CLAUDE.md rule 8, #562): a
+/// residue's section reads its neighbours anywhere in the resident columns.
+pub(crate) const STREAMED_CARTOON_REASON: crate::RuleKind = crate::RuleKind::StreamedCartoon;
+
 /// Why a streamed stem series is rejected (CLAUDE.md rule 8, #206): the
 /// error-bar path the stems reuse streams, but streaming is not extended to
 /// stems.
@@ -119,6 +123,7 @@ pub(super) fn is_stream_heatmap(rt: &DataRenderType) -> bool {
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
         | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => false,
         _ => false,
@@ -885,6 +890,12 @@ fn stream_draw_phases(
         DataRenderType::Molecule(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),
             kind: STREAMED_MOLECULE_REASON.into(),
+        }
+        .into()),
+        // Nor to cartoons (rule 8, #562); a backstop as for molecules.
+        DataRenderType::Cartoon(_) => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: STREAMED_CARTOON_REASON.into(),
         }
         .into()),
         // Nor to monotonic series (M5, #271): their own calls feed them.

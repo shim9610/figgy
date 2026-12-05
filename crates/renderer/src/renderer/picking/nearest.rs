@@ -194,16 +194,61 @@ impl Renderer {
                 });
                 // A molecule's bond slot (#560): its atoms' x and y lane
                 // bases and the atom count; the heights are `view3d`'s.
-                let bonds = if descriptor.resource.molecule_bonds {
-                    let molecule = position.map(|position| &inputs.series[position]);
-                    let lane = |id: &str| {
-                        self.pool.handle_for(id).and_then(|handle| {
-                            Some((
-                                u32::try_from(handle.offset / 4).ok()?,
-                                u32::try_from(handle.len_values).ok()?,
-                            ))
-                        })
+                let lane = |id: &str| {
+                    self.pool.handle_for(id).and_then(|handle| {
+                        Some((
+                            u32::try_from(handle.offset / 4).ok()?,
+                            u32::try_from(handle.len_values).ok()?,
+                        ))
+                    })
+                };
+                // A cartoon's trace slot (#562): the same kernel in its
+                // trace mode, over the residues' x, y (and `view3d`'s
+                // heights) and the chain column.
+                let cartoon = descriptor
+                    .resource
+                    .molecule_bonds
+                    .then(|| position.map(|position| &inputs.series[position]))
+                    .flatten()
+                    .and_then(|cfg| Some((cfg, cfg.render_type.cartoon()?)));
+                let bonds = if let Some((cfg, cartoon)) = cartoon {
+                    let chain = match &cartoon.chain {
+                        Some(id) => match lane(id) {
+                            Some((base, _)) => base.saturating_add(1),
+                            None => continue,
+                        },
+                        None => 0,
                     };
+                    // The residues the draw counts: every per-residue
+                    // column bounds them, as it bounds the draw.
+                    let Some(residues) = cartoon
+                        .columns()
+                        .try_fold(u32::MAX, |count, id| Some(count.min(lane(id)?.1)))
+                    else {
+                        continue;
+                    };
+                    match (
+                        lane(&cfg.x_column),
+                        lane(&cfg.y_column),
+                        view3d.as_ref().map(|(_, heights)| *heights),
+                    ) {
+                        (Some((x_base, x_len)), Some((y_base, y_len)), Some((_, z_len))) => {
+                            Some(crate::gpu_pick::NearestBonds {
+                                x_base,
+                                y_base,
+                                atoms: x_len.min(y_len).min(z_len).min(residues),
+                                element_base: chain,
+                                radius_base_plus_one: 0,
+                                atom_scale: 0.0,
+                                fixed_radius: 0.0,
+                                radius_to_box: 0.0,
+                                trace: true,
+                            })
+                        }
+                        _ => continue,
+                    }
+                } else if descriptor.resource.molecule_bonds {
+                    let molecule = position.map(|position| &inputs.series[position]);
                     let Some((cfg, molecule)) =
                         molecule.and_then(|cfg| Some((cfg, cfg.render_type.molecule()?)))
                     else {
@@ -240,6 +285,7 @@ impl Renderer {
                                 atom_scale: style.atom_scale,
                                 fixed_radius: if licorice { style.bond_radius } else { 0.0 },
                                 radius_to_box: data_render::molecule::molecule_radius_to_box(panel),
+                                trace: false,
                             })
                         }
                         _ => continue,

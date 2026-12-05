@@ -1099,6 +1099,8 @@ mod tests {
                                 vector_3d: None,
                                 molecule: None,
                                 picked_molecule: Vec::new(),
+                                cartoon: None,
+                                picked_cartoon: Vec::new(),
                                 line: line.then_some(ColumnLineLayer {
                                     pipeline: &line_pipeline,
                                     transform_bg: &tbg,

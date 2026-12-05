@@ -3,6 +3,7 @@
 //! their signatures. #46 splits this per data kind into data_render/.
 
 mod arc;
+mod cartoon;
 mod contour;
 pub(in crate::renderer) mod energy_levels;
 mod field;
@@ -14,6 +15,7 @@ mod value_map;
 mod vector;
 use super::*;
 pub(in crate::renderer) use arc::*;
+pub(in crate::renderer) use cartoon::*;
 pub(in crate::renderer) use contour::*;
 pub(in crate::renderer) use energy_levels::*;
 pub(in crate::renderer) use field::*;
@@ -124,6 +126,7 @@ pub(super) struct PrepareContext<'a> {
     pub(super) value_map_cache: &'a mut HashMap<String, ValueMapScratch>,
     pub(super) vector_cache: &'a mut HashMap<String, VectorScratch>,
     pub(super) molecule_cache: &'a mut HashMap<String, MoleculeScratch>,
+    pub(super) cartoon_cache: &'a mut HashMap<String, CartoonScratch>,
     pub(super) contour_cache: &'a mut HashMap<String, ScratchEntry>,
     pub(super) arc_cache: &'a mut HashMap<String, Vec<ArcResultEntry>>,
     pub(super) texture_bgl: &'a wgpu::BindGroupLayout,
@@ -251,6 +254,18 @@ impl PrepareContext<'_> {
             self.surface_format,
             items,
         );
+        self.pipelines.ensure_cartoon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            [
+                &self.transform_bgl,
+                &self.style_bgl,
+                self.molecule_bgl,
+                self.surface_bgl,
+            ],
+            self.surface_format,
+            items,
+        );
         self.pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -273,6 +288,7 @@ impl PrepareContext<'_> {
         self.ensure_value_map_scratches(items, 1.0)?;
         grid_sources.append(&mut self.ensure_vector_scratches(items, None)?);
         grid_sources.append(&mut self.ensure_molecule_scratches(items)?);
+        grid_sources.append(&mut self.ensure_cartoon_scratches(items)?);
         let labels = value_label::ValueLabelSources {
             items: self.label_sources,
             group_sizes: &group_sizes,
@@ -1177,6 +1193,7 @@ pub(super) fn draw_panel_composite(
             || s.scatter_3d.is_some()
             || s.vector_3d.is_some()
             || s.molecule.is_some()
+            || s.cartoon.is_some()
     });
     // A flat panel with the stencil attachment (a ternary chart with a
     // region fill) draws in two passes: the region fills into the stencil,

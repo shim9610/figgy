@@ -36,6 +36,7 @@ mod bar;
 pub use bar::*;
 mod field;
 pub use field::*;
+pub mod cartoon;
 mod contour;
 pub mod molecule;
 pub mod surface_mesh;

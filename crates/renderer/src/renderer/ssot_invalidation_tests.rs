@@ -3345,6 +3345,193 @@ fn molecule_edits_refresh_first_frame_without_reupload() {
     }
 }
 
+/// A cartoon on a 3D chart (#562): each style and column edit is a data
+/// declaration change with no view replay whose first frame matches a
+/// fresh renderer's, is visible and re-uploads nothing; each camera and
+/// `picked_data` edit is a config change whose first frame matches a fresh
+/// renderer's, is visible and keeps the series' scratch.
+#[test]
+fn cartoon_edits_refresh_first_frame_without_reupload() {
+    use crate::{CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle};
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut config = baseline_with_colorbar();
+    config.legend.visible = false;
+    config.set_view_3d(Some(crate::View3d::default()));
+    let mut series = declaration("s", "cx", "cy");
+    series.z_column = Some("cz".into());
+    let small = CartoonStyle::new()
+        .with_tube_radius(0.008)
+        .with_ribbon_width(0.04)
+        .with_ribbon_thickness(0.01)
+        .with_arrow_width(0.065)
+        .with_cylinder_radius(0.04)
+        .with_nucleic_radius(0.02);
+    series.render_type = DataRenderType::Cartoon(
+        CartoonSeries::new("ss")
+            .with_chain(Some("ch".into()))
+            .with_value(Some("cv".into()))
+            .with_style(Some(small)),
+    );
+    let add_columns = |r: &mut Renderer| {
+        // A helix of six residues and a strand of four, one chain.
+        let n = 12;
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        let mut z = Vec::new();
+        for k in 0..n {
+            if k < 6 {
+                let a = (100.0 * k as f64).to_radians();
+                x.push(0.25 + 0.04 * k as f64);
+                y.push(0.4 + 0.06 * a.cos());
+                z.push(0.5 + 0.06 * a.sin());
+            } else {
+                x.push(0.75 - 0.08 * (k - 6) as f64);
+                y.push(0.65);
+                z.push(0.45 + if k % 2 == 0 { 0.02 } else { -0.02 });
+            }
+        }
+        let z2: Vec<f64> = z.iter().map(|v| v + 0.1).collect();
+        let ss = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0];
+        let ss2 = [0.0; 12];
+        let ch = [0.0; 12];
+        let ch2 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let cv: Vec<f64> = (0..n).map(|k| k as f64 / n as f64).collect();
+        for (id, data) in [
+            ("cx", x),
+            ("cy", y),
+            ("cz", z),
+            ("cz2", z2),
+            ("ss", ss.to_vec()),
+            ("ss2", ss2.to_vec()),
+            ("ch", ch.to_vec()),
+            ("ch2", ch2.to_vec()),
+            ("cv", cv),
+        ] {
+            r.add_column(id, &data).unwrap();
+        }
+    };
+    let fixture_with_cartoon = |c: &Config, s: &SeriesConfig| {
+        let mut flat = c.clone();
+        flat.set_view_3d(None);
+        let (mut r, id) = fixture(&flat, true, false);
+        add_columns(&mut r);
+        r.set_chart_series(id, vec![]).unwrap();
+        r.set_chart_config(id, c.clone()).unwrap();
+        r.set_chart_series(id, vec![s.clone()]).unwrap();
+        (r, id)
+    };
+    let (mut r, id) = fixture_with_cartoon(&config, &series);
+    let (mut previous, _) = frame(&mut r, id, true);
+    let generation = r.pool.generation();
+    let used_bytes = r.pool.used_bytes();
+
+    type SeriesEdit = fn(&mut SeriesConfig);
+    fn cartoon(series: &mut SeriesConfig) -> &mut CartoonSeries {
+        match &mut series.render_type {
+            DataRenderType::Cartoon(cartoon) => cartoon,
+            _ => unreachable!(),
+        }
+    }
+    fn style(series: &mut SeriesConfig) -> &mut CartoonStyle {
+        cartoon(series).style.as_mut().unwrap()
+    }
+    let series_edits: [(&str, SeriesEdit); 10] = [
+        ("helix cylinder", |s| {
+            style(s).helix = CartoonHelix::Cylinder
+        }),
+        ("tube radius", |s| style(s).tube_radius = 0.016),
+        ("ribbon width", |s| {
+            style(s).helix = CartoonHelix::Ribbon;
+            style(s).ribbon_width = 0.06;
+        }),
+        ("arrow width", |s| style(s).arrow_width = 0.1),
+        ("uniform colour", |s| {
+            style(s).color = CartoonColor::Uniform(Color::new(0.1, 0.6, 0.2, 1.0))
+        }),
+        ("value colour", |s| style(s).color = CartoonColor::Value),
+        ("material", |s| style(s).material = crate::Material::Flat),
+        ("structure column", |s| {
+            style(s).color = CartoonColor::Structure;
+            cartoon(s).structure = "ss2".into();
+        }),
+        ("chain column", |s| cartoon(s).chain = Some("ch2".into())),
+        ("z_column", |s| s.z_column = Some("cz2".into())),
+    ];
+    for (name, apply) in series_edits {
+        apply(&mut series);
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        assert_ne!(
+            updated.data, revisions.data,
+            "{name}: a render_type edit is a data declaration change"
+        );
+        assert_eq!(updated.view, revisions.view, "{name}: no view replay");
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_cartoon(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        assert_eq!(r.chart_states[&id].revisions.data, revisions.data, "{name}");
+        assert_eq!(frame(&mut r, id, true).0, expected, "{name}: stable");
+    }
+
+    let config_edits: [(&str, fn(&mut Config)); 4] = [
+        ("orbit_view", |c| {
+            c.orbit_view(40.0, 15.0);
+        }),
+        // A zoom moves an orthographic cartoon nowhere (its triangles have
+        // no pixel-sized antialiasing width): perspective first.
+        ("projection", |c| {
+            c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
+        }),
+        ("picked residue", |c| {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "s".into(),
+                    point_index: 2,
+                },
+            ]));
+        }),
+    ];
+    for (name, apply) in config_edits {
+        let sources = Arc::clone(&r.cartoon_cache["s"].sources);
+        apply(&mut config);
+        r.set_chart_config(id, config.clone()).unwrap();
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_cartoon(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        if !matches!(name, "orbit_view" | "zoom_view" | "projection") {
+            assert!(
+                Arc::ptr_eq(&sources, &r.cartoon_cache["s"].sources),
+                "{name}: the cartoon scratch is reused"
+            );
+        }
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+    }
+}
+
 #[test]
 fn ssot_edits_refresh_stream_first_frame_without_excess_work() {
     matrix(false, false);

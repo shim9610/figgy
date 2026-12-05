@@ -19,6 +19,15 @@
 // A bond whose endpoint names no atom, or whose atom the draw does not
 // place, or whose balls overlap, is no candidate.
 //
+// A cartoon's trace slot (#562) uses the same kernel in its trace mode
+// (`vector_px.w` 1): datum `i` is residue `i`, the piece of the trace
+// from the midpoint with residue `i - 1` through its trace atom to the
+// midpoint with residue `i + 1`, a half left out where the neighbour is
+// not placed or, with a chain column (lane base plus one in `vector.w`, 0
+// for none), names another chain. The trace atoms are read as the atoms
+// are (`vector.x`, `vector.y`, the heights at `size_map.z`, the count in
+// `vector.z`); the radii are unused.
+//
 // The camera is the draw's premultiplied by the map from the cursor's
 // pixel onto clip space, as the atoms' (`nearest_project_3d.wgsl`): the
 // cursor's pixel spans clip -1..1, so a clip offset is two pixels per unit.
@@ -82,8 +91,66 @@ fn pick_bond_offset(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(-clip.xy / clip.w * 0.5, 1.0);
 }
 
+/// Whether residues `a` and `a + 1` of a trace slot are in one chain.
+fn pick_trace_same_chain(a: u32) -> bool {
+    let chain = pick_query_params.vector.w;
+    if chain == 0u {
+        return true;
+    }
+    let u = pick_read_pair(chain - 1u, a);
+    let v = pick_read_pair(chain - 1u, a + 1u);
+    return pick_pair_is_valid(u) & pick_pair_is_valid(v) & ((u.x + u.y) == (v.x + v.y));
+}
+
+/// The cursor's offset to the nearest point of residue `i`'s piece of the
+/// trace (the module notes).
+fn pick_trace_offset(i: u32) -> vec4<f32> {
+    let count = pick_query_params.vector.z;
+    if i >= count {
+        return vec4<f32>(0.0);
+    }
+    let c = pick_bond_centre(i);
+    if c.w == 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let pc = pick_bond_offset(c.xyz);
+    if pc.z == 0.0 {
+        return vec4<f32>(0.0);
+    }
+    var best = pc.xy;
+    for (var side = 0u; side < 2u; side++) {
+        // The neighbour (`i - 1`, then `i + 1`) and the lower row of the pair.
+        let j = select(i + 1u, i - 1u, side == 0u);
+        let low = select(i, i - 1u, side == 0u);
+        if ((side == 0u) & (i == 0u)) | ((side == 1u) & (i + 1u >= count)) {
+            continue;
+        }
+        if !pick_trace_same_chain(low) {
+            continue;
+        }
+        let n = pick_bond_centre(j);
+        if n.w == 0.0 {
+            continue;
+        }
+        let pm = pick_bond_offset(0.5 * (c.xyz + n.xyz));
+        if pm.z == 0.0 {
+            continue;
+        }
+        let d = pm.xy - pc.xy;
+        let t = clamp(-dot(pc.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
+        let q = pc.xy + d * t;
+        if dot(q, q) < dot(best, best) {
+            best = q;
+        }
+    }
+    return vec4<f32>(best, 1.0, 0.0);
+}
+
 fn pick_nearest_offset(i: u32) -> vec4<f32> {
     transform = pick_query_params.transform;
+    if pick_query_params.vector_px.w > 0.5 {
+        return pick_trace_offset(i);
+    }
     if i >= pick_query_params.data.x {
         return vec4<f32>(0.0);
     }

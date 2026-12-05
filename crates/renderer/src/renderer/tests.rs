@@ -5973,6 +5973,94 @@ fn molecule_pipelines_are_created_only_for_a_molecule() {
     }
 }
 
+/// The cartoon pipelines (#562) are created only when a 3D panel draws a
+/// cartoon: a prewarm creates none, the first frame of one creates the one
+/// that draws its residues, and a selected residue adds the picked pass:
+/// two at most.
+#[test]
+fn cartoon_pipelines_are_created_only_for_a_cartoon() {
+    use crate::data_render::cartoon::CartoonPass;
+    let Some(surfaces) = surface_prepare_renderer(false) else {
+        return;
+    };
+    assert!(surfaces.pipelines.cartoon.iter().all(Option::is_none));
+    assert!(surfaces.pipelines.cartoon_shader.is_none());
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
+    assert!(
+        renderer.pipelines.cartoon.iter().all(Option::is_none),
+        "never prewarmed"
+    );
+    for (id, data) in [
+        ("tx", vec![0.3, 0.5, 0.7]),
+        ("ty", vec![0.5, 0.55, 0.5]),
+        ("tz", vec![0.5, 0.5, 0.5]),
+        ("ss", vec![0.0, 0.0, 0.0]),
+    ] {
+        renderer.add_column(id, &col_f64(data)).unwrap();
+    }
+    let mut config = crate::default::default_config();
+    config.set_view_3d(Some(crate::View3d::default()));
+    let cartoon = SeriesConfig::cartoon("trace", "tx", "ty", "tz", "ss");
+    let chart = Chart::new(config);
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let style = renderer
+        .create_style_for_series(&cartoon, crate::StyleOptions::new())
+        .unwrap();
+    let series = [Series {
+        config: &cartoon,
+        style: &style,
+    }];
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in CartoonPass::ALL {
+        assert_eq!(
+            renderer.pipelines.cartoon[pass as usize].is_some(),
+            !pass.live(),
+            "{pass:?}"
+        );
+    }
+    assert!(renderer.pipelines.cartoon_shader.is_some());
+    assert!(
+        renderer.pipelines.molecule.iter().all(Option::is_none),
+        "a cartoon creates no molecule pipeline"
+    );
+    let mut selected = chart.config().clone();
+    selected.picked_data =
+        Some(
+            crate::DataSelectionsConfig::new().with_refs(vec![crate::PickedDataRef::Point {
+                source_id: None,
+                series_id: "trace".into(),
+                point_index: 1,
+            }]),
+        );
+    let chart = Chart::new(selected);
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in CartoonPass::ALL {
+        assert!(
+            renderer.pipelines.cartoon[pass as usize].is_some(),
+            "{pass:?}"
+        );
+    }
+}
+
 /// A planar dashed line scans its arc prefix without the 3D entry, which
 /// only a 3D chart's line creates (#453).
 #[test]

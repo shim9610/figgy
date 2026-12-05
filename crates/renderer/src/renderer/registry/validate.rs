@@ -60,6 +60,10 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_molecule_series(pool, config, item, molecule)?;
             continue;
         }
+        if let Some(cartoon) = item.render_type.cartoon() {
+            validate_cartoon_series(pool, config, item, cartoon)?;
+            continue;
+        }
         if let Some(mesh) = item.render_type.tri_mesh() {
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
@@ -308,6 +312,34 @@ pub(in crate::renderer) fn validate_molecule_series(
             if endpoint && min <= max && (min < 0.0 || max >= atoms as f64) {
                 return Err(fail(crate::RuleKind::MoleculeBondIndex));
             }
+        }
+    }
+    Ok(())
+}
+
+/// A cartoon series' registration rules (#562): every column it names is
+/// registered and resident (rule 8: a streamed one is refused). Only the
+/// statistics are read, never a value.
+pub(in crate::renderer) fn validate_cartoon_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    cartoon: &crate::CartoonSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let z = config
+        .drawn_z_column(item)
+        .ok_or_else(|| fail(crate::RuleKind::CartoonWithoutZColumn))?;
+    for id in [item.x_column.as_str(), item.y_column.as_str(), z]
+        .into_iter()
+        .chain(cartoon.columns().map(String::as_str))
+    {
+        validate_registered_column(pool, id)?;
+        if pool.value_range(id).is_none() {
+            return Err(fail(crate::RuleKind::StreamedCartoon));
         }
     }
     Ok(())

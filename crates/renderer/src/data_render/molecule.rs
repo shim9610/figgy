@@ -32,6 +32,7 @@ pub const MOLECULE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate
     "data_render/common/material.wgsl",
     "data_render/common/project_3d.wgsl",
     "data_render/molecule/molecule_element.wgsl",
+    "data_render/molecule/molecule_shared.wgsl",
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_entry.wgsl",
 );
@@ -56,12 +57,28 @@ pub const MOLECULE_DRAW_QUADS: u32 = 1 << 28;
 pub fn molecule_draws(
     quads: std::ops::Range<u32>,
 ) -> impl Iterator<Item = (std::ops::Range<u32>, u32)> {
-    let chunk = u64::from(MOLECULE_DRAW_QUADS);
-    let (start, end) = (u64::from(quads.start), u64::from(quads.end));
+    chunked_draws(quads, MOLECULE_DRAW_QUADS, MOLECULE_QUAD_VERTICES)
+}
+
+/// The draws of items `items` (a molecule's quads, a cartoon's residues,
+/// #562), each item `item_vertices` synthetic vertices and each draw at
+/// most `per_draw` items: each draw's vertex range and instance index (the
+/// chunk of `per_draw` items it lies in). Item `q` is vertex
+/// `item_vertices (q % per_draw)` of the draw whose instance index is
+/// `q / per_draw`, so a vertex index stays below 2^32 when
+/// `per_draw * item_vertices` does, and every item of a longer range is
+/// drawn by a later draw: no count limit (rule 10).
+pub fn chunked_draws(
+    items: std::ops::Range<u32>,
+    per_draw: u32,
+    item_vertices: u32,
+) -> impl Iterator<Item = (std::ops::Range<u32>, u32)> {
+    let chunk = u64::from(per_draw.max(1));
+    let (start, end) = (u64::from(items.start), u64::from(items.end));
     (start / chunk..end.div_ceil(chunk)).filter_map(move |k| {
         let first = start.max(k * chunk) - k * chunk;
         let last = end.min((k + 1) * chunk) - k * chunk;
-        let vertices = |q: u64| u32::try_from(q * u64::from(MOLECULE_QUAD_VERTICES)).ok();
+        let vertices = |q: u64| u32::try_from(q * u64::from(item_vertices)).ok();
         Some((vertices(first)?..vertices(last)?, u32::try_from(k).ok()?))
             .filter(|(range, _)| !range.is_empty())
     })
@@ -225,8 +242,8 @@ impl MoleculePass {
     }
 }
 
-/// Group 2 of the molecule modules: the column pool, the colour stops and
-/// the params.
+/// Group 2 of the molecule module and of the cartoon module (#562): the
+/// column pool, the colour stops and the params.
 pub fn create_molecule_data_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -296,14 +313,16 @@ pub struct MoleculeDataBindGroup {
     pub charge: crate::gpu_memory::SharedCharge,
 }
 
-/// Bind the pool, the colour stops (non-empty) and the params.
+/// Bind the pool, the colour stops (non-empty) and the params: a
+/// [`MoleculeParamsGpu`], or a cartoon's `CartoonParamsGpu` (#562), which
+/// shares this layout.
 pub fn create_molecule_data_bind_group(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
     layout: &wgpu::BindGroupLayout,
     pool_buffer: &wgpu::Buffer,
     stops: &[[f32; 4]],
-    params: &MoleculeParamsGpu,
+    params: &[u8],
 ) -> crate::Result<MoleculeDataBindGroup> {
     use crate::gpu_memory::{ChargeTally, charged_buffer_init};
     let tally = ChargeTally::new();
@@ -321,7 +340,7 @@ pub fn create_molecule_data_bind_group(
         device,
         &wgpu::util::BufferInitDescriptor {
             label: Some("figgy molecule params"),
-            contents: bytemuck::bytes_of(params),
+            contents: params,
             usage: wgpu::BufferUsages::UNIFORM,
         },
     )?;
@@ -393,14 +412,26 @@ fn issue(
     groups: [&wgpu::BindGroup; 4],
     quads: std::ops::Range<u32>,
 ) {
-    if quads.is_empty() {
+    issue_chunked(pass, pipeline, groups, molecule_draws(quads));
+}
+
+/// Issue the draws `draws` (from [`chunked_draws`]) through `pipeline` with
+/// the four groups `groups`: the molecule's and the cartoon's (#562).
+pub(crate) fn issue_chunked(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    groups: [&wgpu::BindGroup; 4],
+    draws: impl Iterator<Item = (std::ops::Range<u32>, u32)>,
+) {
+    let mut draws = draws.peekable();
+    if draws.peek().is_none() {
         return;
     }
     pass.set_pipeline(pipeline);
     for (index, group) in groups.into_iter().enumerate() {
         pass.set_bind_group(index as u32, group, &[]);
     }
-    for (vertices, chunk) in molecule_draws(quads) {
+    for (vertices, chunk) in draws {
         pass.draw(vertices, chunk..chunk + 1);
     }
 }

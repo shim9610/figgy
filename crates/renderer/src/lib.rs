@@ -348,6 +348,11 @@ pub use model::energy_levels::{
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
 // its bonds and look.
+// Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,
+// its secondary-structure codes and look.
+pub use model::cartoon::{
+    CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle, SecondaryStructure,
+};
 pub use model::molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };

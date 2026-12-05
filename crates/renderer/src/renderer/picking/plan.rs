@@ -242,6 +242,20 @@ impl PickChartPlan {
                 }
                 continue;
             }
+            // A cartoon on a 3D panel (#562): one trace slot over its x and
+            // y columns, placed by the bond kernel's trace mode; its datum
+            // is a residue.
+            if series.render_type.cartoon().is_some() {
+                if config.view_3d().is_some() {
+                    descriptors.push(molecule_pick_descriptor(
+                        series,
+                        series.x_column.clone(),
+                        series.y_column.clone(),
+                        true,
+                    ));
+                }
+                continue;
+            }
             // A point vector is picked on the arrows it draws, through the
             // scatter primitive slot.
             let vector = extract_vector(&series.render_type)
@@ -476,7 +490,9 @@ impl PickChartPlan {
 
 /// One pick slot of a molecule series (#560): its atoms (a marker per
 /// row of `x_column` and `y_column`, the heights its panel's) or its bonds
-/// (`bonds`: one per row of the endpoint columns).
+/// (`bonds`: one per row of the endpoint columns); or the trace slot of a
+/// cartoon series (#562, `bonds` over its x and y columns), which the bond
+/// kernel places in its trace mode.
 fn molecule_pick_descriptor(
     series: &SeriesConfig,
     x_column: ColumnId,

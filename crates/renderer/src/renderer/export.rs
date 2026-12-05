@@ -1082,6 +1082,18 @@ impl Renderer {
             export_format,
             items,
         );
+        export_target_pipelines.ensure_cartoon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            [
+                &self.transform_bgl,
+                &self.style_bgl,
+                &self.molecule_bgl,
+                &self.surface_bgl,
+            ],
+            export_format,
+            items,
+        );
         export_target_pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -1106,6 +1118,7 @@ impl Renderer {
         self.ensure_value_map_scratches(items, scale)?;
         let _ = self.ensure_vector_scratches(items, Some(scale))?;
         let _ = self.ensure_molecule_scratches(items)?;
+        let _ = self.ensure_cartoon_scratches(items)?;
         let _ = self.ensure_contour_scratches(items, scale, &mut panels)?;
         // Compiled once the contour scratches know which labelled series
         // fall back to the plain contour pass, as in `prepare` (#465).

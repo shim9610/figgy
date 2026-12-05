@@ -129,6 +129,7 @@ impl DataRenderType {
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::TriMesh(_)
             | DataRenderType::Molecule(_)
+            | DataRenderType::Cartoon(_)
             | DataRenderType::Feynman(_)
             // A monotonic group's channels share its x grid, not offsets
             // (#271).

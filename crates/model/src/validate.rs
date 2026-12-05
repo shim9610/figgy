@@ -339,7 +339,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 16] = [
+        let rules: [(&'static str, Rule); 17] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -350,6 +350,7 @@ impl Config {
             ("energy_levels", Config::validate_energy_levels),
             ("tri_mesh", Config::validate_tri_mesh_series),
             ("molecule", Config::validate_molecule_series),
+            ("cartoon", Config::validate_cartoon_series),
             ("feynman", Config::validate_feynman),
             ("view_3d", Config::validate_view3d_series),
             ("hexagonal", Config::validate_hexagonal_series),
@@ -459,6 +460,9 @@ impl Config {
             }
             DataRenderType::Molecule(_) => {
                 return Err(crate::RuleKind::MoleculeNeedsView3d);
+            }
+            DataRenderType::Cartoon(_) => {
+                return Err(crate::RuleKind::CartoonNeedsView3d);
             }
             DataRenderType::Feynman(_) => {
                 return Err(crate::RuleKind::PolarFeynman);

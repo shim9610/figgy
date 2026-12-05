@@ -549,6 +549,9 @@ impl TargetPipelines {
             tri_surface: Default::default(),
             molecule_shader: source.molecule_shader.clone(),
             molecule: Default::default(),
+            cartoon_shader: source.cartoon_shader.clone(),
+            cartoon: Default::default(),
+            cartoon_indices: source.cartoon_indices.clone(),
             ternary_region_shader: source.ternary_region_shader.clone(),
             ternary_region: Default::default(),
             // Compute pipelines: the target's format does not enter them.
@@ -605,6 +608,17 @@ impl TargetPipelines {
             self.molecule_shader = other.molecule_shader;
         }
         for (slot, other) in self.molecule.iter_mut().zip(other.molecule) {
+            if slot.is_none() {
+                *slot = other;
+            }
+        }
+        if self.cartoon_shader.is_none() {
+            self.cartoon_shader = other.cartoon_shader;
+        }
+        if self.cartoon_indices.is_none() {
+            self.cartoon_indices = other.cartoon_indices;
+        }
+        for (slot, other) in self.cartoon.iter_mut().zip(other.cartoon) {
             if slot.is_none() {
                 *slot = other;
             }
