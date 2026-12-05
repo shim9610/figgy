@@ -88,6 +88,11 @@ impl PrepareContext<'_> {
                 data_bg: scratch.data_bg.clone(),
                 charge: Arc::clone(&scratch.charge),
                 instances,
+                vertices: if pass == MoleculePass::PickedBond {
+                    data_render::molecule::MOLECULE_BOND_VERTICES
+                } else {
+                    data_render::molecule::MOLECULE_QUAD_VERTICES
+                },
                 view3d: view3d.clone(),
             });
         }

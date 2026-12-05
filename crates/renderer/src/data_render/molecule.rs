@@ -63,6 +63,9 @@ pub const MOLECULE_BOND_SHADER: crate::shader_assembly::Assembled =
 /// Vertices per impostor quad: two triangles.
 pub const MOLECULE_QUAD_VERTICES: u32 = 6;
 
+/// Vertices per bond slot: a quad per half, each coloured by its atom.
+pub const MOLECULE_BOND_VERTICES: u32 = 12;
+
 /// Bond slots per bond with an order column: a bond of order `k` draws
 /// its first `k`.
 pub const MOLECULE_ORDER_SLOTS: u32 = 3;
@@ -399,6 +402,9 @@ pub struct ColumnMoleculePickedLayer {
     #[allow(dead_code)]
     pub charge: crate::gpu_memory::SharedCharge,
     pub instances: std::ops::Range<u32>,
+    /// [`MOLECULE_QUAD_VERTICES`] for an atom, [`MOLECULE_BOND_VERTICES`]
+    /// for a bond.
+    pub vertices: u32,
     pub view3d: super::surface_mesh::View3dBinding,
 }
 
@@ -424,7 +430,7 @@ pub(crate) fn issue_molecule_layer(pass: &mut wgpu::RenderPass<'_>, layer: &Colu
     if layer.bond_instances > 0 {
         pass.set_pipeline(&layer.bonds_pipeline);
         bind(pass, groups);
-        pass.draw(0..MOLECULE_QUAD_VERTICES, 0..layer.bond_instances);
+        pass.draw(0..MOLECULE_BOND_VERTICES, 0..layer.bond_instances);
     }
 }
 
@@ -446,7 +452,7 @@ pub(crate) fn issue_molecule_picked(
             &layer.view3d.bind_group,
         ],
     );
-    pass.draw(0..MOLECULE_QUAD_VERTICES, layer.instances.clone());
+    pass.draw(0..layer.vertices, layer.instances.clone());
 }
 
 #[cfg(test)]

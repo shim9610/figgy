@@ -1,9 +1,11 @@
 // The bonds of a molecule (#560): one cylinder impostor per bond and
-// order slot. The vertex stage reads the bond's two atom rows, places a
-// quad over the projected cylinder in front of it, and the fragment stage
-// intersects the eye ray with the cylinder between the two atom centres,
-// colours each half by its atom, shades the hit with the shared material
-// and writes its depth. The cylinder is open: the atom spheres (as large as
+// order slot, drawn as two halves (twelve vertices), each coloured by the
+// atom at its end. The vertex stage reads the bond's two atom rows and
+// places a quad over the projected half in front of the cylinder; the
+// fragment stage intersects the eye ray with the cylinder between the two
+// atom centres, keeps the hits on its half, shades them with the shared
+// material and writes their depth. A vertex computes one atom's colour, so
+// the colour modes have one call site per entry (#363). The cylinder is open: the atom spheres (as large as
 // the bond in licorice, larger in ball-and-stick) cap it.
 //
 // With an order column every bond has three slots and slot `k` draws when
@@ -18,9 +20,13 @@ struct BondVertex {
     @location(1) @interpolate(flat) a: vec3<f32>,
     @location(2) @interpolate(flat) b: vec3<f32>,
     @location(3) @interpolate(flat) radius: f32,
-    @location(4) @interpolate(flat) color_a: vec4<f32>,
-    @location(5) @interpolate(flat) color_b: vec4<f32>,
+    @location(4) @interpolate(flat) color: vec4<f32>,
+    /// 0 for the half at `a`, 1 for the half at `b`.
+    @location(5) @interpolate(flat) half: u32,
 };
+
+/// Vertices per bond slot: two quads, one per half.
+const MOLECULE_BOND_VERTICES: u32 = 12u;
 
 /// The order of bond `bond`: its order column's value in `1..=3`, else 1.
 fn bond_order(bond: u32) -> u32 {
@@ -39,6 +45,7 @@ fn bond_vertex(vertex: u32, instance: u32, live: bool) -> BondVertex {
     var out: BondVertex;
     let slots = max(molecule.bond_slots, 1u);
     let bond = instance / slots;
+    // `vertex` is one of the two halves' twelve.
     let slot = instance % slots;
     let order = bond_order(bond);
     out.position = molecule_culled();
@@ -52,14 +59,19 @@ fn bond_vertex(vertex: u32, instance: u32, live: bool) -> BondVertex {
     }
     let atom_a = molecule_atom(index_a);
     let atom_b = molecule_atom(index_b);
-    if !(atom_a.valid && atom_b.valid) {
+    if !(atom_a.valid & atom_b.valid) {
         return out;
     }
+    let centre_a = atom_a.centre;
+    let centre_b = atom_b.centre;
+    let half = vertex / 6u;
+    let end_atom = select(index_a, index_b, half == 1u);
+    let color = molecule_atom_color(end_atom, molecule_element_look(molecule_element(end_atom)));
     let full = molecule.bond_radius * molecule.radius_to_box;
     let r = full * select(1.0, select(0.4, 0.5, order == 2u), order > 1u);
-    let mid = 0.5 * (atom_a.centre + atom_b.centre);
+    let mid = 0.5 * (centre_a + centre_b);
     let toward = molecule_to_eye(mid);
-    let axis = atom_b.centre - atom_a.centre;
+    let axis = centre_b - centre_a;
     // Across the bond on screen: perpendicular to the bond and the view.
     var side = cross(axis, toward);
     if dot(side, side) < 1e-12 {
@@ -68,19 +80,22 @@ fn bond_vertex(vertex: u32, instance: u32, live: bool) -> BondVertex {
     side = normalize(side + vec3<f32>(1e-7, 0.0, 0.0));
     let along = cross(toward, side);
     let shift = (f32(slot) - 0.5 * f32(order - 1u)) * 2.6 * r;
-    let a = atom_a.centre + side * shift;
-    let b = atom_b.centre + side * shift;
+    let a = centre_a + side * shift;
+    let b = centre_b + side * shift;
     let margin = molecule_pixel() * select(1.5, 3.5, live);
-    let half_len = 0.5 * abs(dot(b - a, along)) + r + margin;
+    // This half's quad: from its end to the bond's middle.
+    let half_start = select(a, 0.5 * (a + b), half == 1u);
+    let half_stop = select(0.5 * (a + b), b, half == 1u);
+    let half_len = 0.5 * abs(dot(half_stop - half_start, along)) + r + margin;
     let corner = molecule_corner(vertex);
-    let p = 0.5 * (a + b) + toward * r + along * (corner.x * half_len) + side * (corner.y * (r + margin));
+    let p = 0.5 * (half_start + half_stop) + toward * r + along * (corner.x * half_len) + side * (corner.y * (r + margin));
     out.position = molecule_clip(p, live);
     out.p = p;
     out.a = a;
     out.b = b;
     out.radius = r;
-    out.color_a = molecule_atom_color(index_a);
-    out.color_b = molecule_atom_color(index_b);
+    out.color = color;
+    out.half = half;
     return out;
 }
 
@@ -124,8 +139,12 @@ fn bond_hit(in: BondVertex) -> BondHit {
     return BondHit(p, n, -ray.dir, along, axis, coverage, outside_px);
 }
 
-fn bond_color(in: BondVertex, hit: BondHit) -> vec4<f32> {
-    return select(in.color_b, in.color_a, hit.along < 0.5);
+/// Whether a hit lies on the fragment's half of the bond, the ends
+/// excluded (the atoms cap them).
+fn bond_on_half(in: BondVertex, hit: BondHit) -> bool {
+    let first = (hit.along >= 0.0) & (hit.along < 0.5);
+    let second = (hit.along >= 0.5) & (hit.along <= 1.0);
+    return select(first, second, in.half == 1u);
 }
 
 fn bond_shade(in: BondVertex, hit: BondHit, color: vec4<f32>) -> vec3<f32> {
@@ -146,10 +165,10 @@ struct BondFragment {
 @fragment
 fn fs_bond(in: BondVertex) -> BondFragment {
     let hit = bond_hit(in);
-    if (hit.coverage <= 0.0) | (hit.along < 0.0) | (hit.along > 1.0) {
+    if (hit.coverage <= 0.0) | !bond_on_half(in, hit) {
         discard;
     }
-    let color = bond_color(in, hit);
+    let color = in.color;
     let a = color.a * hit.coverage;
     return BondFragment(vec4<f32>(bond_shade(in, hit, color) * a, a), molecule_depth(hit.p));
 }
@@ -163,10 +182,10 @@ fn vs_bond_live(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: 
 fn fs_bond_live(in: BondVertex) -> @location(0) vec4<f32> {
     let hit = bond_hit(in);
     let ring = clamp(2.5 - hit.outside_px, 0.0, 1.0);
-    if (ring <= 0.0) | (hit.along < 0.0) | (hit.along > 1.0) {
+    if (ring <= 0.0) | !bond_on_half(in, hit) {
         discard;
     }
-    let color = bond_color(in, hit);
+    let color = in.color;
     let shaded = bond_shade(in, hit, color);
     let body = hit.coverage;
     let lit = mix(molecule_outline(shaded), molecule_emphasis(shaded), body);

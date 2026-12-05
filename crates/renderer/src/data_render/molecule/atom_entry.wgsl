@@ -24,7 +24,8 @@ const MOLECULE_OUTLINE_PX: f32 = 2.0;
 fn atom_vertex(vertex: u32, i: u32, live: bool) -> AtomVertex {
     var out: AtomVertex;
     let atom = molecule_atom(i);
-    let r = molecule_atom_radius(i);
+    let look = molecule_atom_look(i);
+    let r = look.radius;
     if !atom.valid | !(r > 0.0) {
         out.position = molecule_culled();
         return out;
@@ -41,7 +42,7 @@ fn atom_vertex(vertex: u32, i: u32, live: bool) -> AtomVertex {
     out.p = p;
     out.centre = atom.centre;
     out.radius = r;
-    out.color = molecule_atom_color(i);
+    out.color = look.color;
     return out;
 }
 

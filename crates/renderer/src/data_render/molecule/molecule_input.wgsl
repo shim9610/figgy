@@ -151,8 +151,9 @@ fn molecule_ramp(t: f32) -> vec4<f32> {
     return ramp_blend(molecule_stops[index], molecule_stops[index + 1u], segment.y);
 }
 
-/// The premultiplied colour of atom `i` in the series' colour mode.
-fn molecule_atom_color(i: u32) -> vec4<f32> {
+/// The premultiplied colour of atom `i` in the series' colour mode, from
+/// its element's look `element` (rgb) when the mode is `Element`.
+fn molecule_atom_color(i: u32, element: vec4<f32>) -> vec4<f32> {
     switch molecule.color_mode {
         case MOLECULE_COLOR_CHAIN: {
             return vec4<f32>(molecule_id_color(molecule_pair(molecule.chain_base, i)), 1.0);
@@ -172,21 +173,22 @@ fn molecule_atom_color(i: u32) -> vec4<f32> {
             return molecule.uniform_color;
         }
         default: {
-            return vec4<f32>(molecule_element_look(molecule_element(i)).rgb, 1.0);
+            return vec4<f32>(element.rgb, 1.0);
         }
     }
 }
 
-/// The drawn radius of atom `i` in box units: its radius (the radius
-/// column's value when given and positive, else the element's) scaled by
-/// the representation.
-fn molecule_atom_radius(i: u32) -> f32 {
+/// The drawn radius of atom `i` in box units, from its element's look
+/// `element` (its van der Waals radius in `a`): the radius column's value
+/// when given and positive, else the element's, scaled by the
+/// representation.
+fn molecule_atom_radius(i: u32, element: vec4<f32>) -> f32 {
     let bond = molecule.bond_radius * molecule.radius_to_box;
     let representation = u32(molecule.look.x);
     if representation == MOLECULE_LICORICE {
         return bond;
     }
-    var r = molecule_element_look(molecule_element(i)).a;
+    var r = element.a;
     if molecule_flag(MOLECULE_FLAG_RADIUS) {
         let v = molecule_pair(molecule.radius_base, i);
         let given = v.x + v.y;
@@ -196,6 +198,20 @@ fn molecule_atom_radius(i: u32) -> f32 {
     }
     let scale = select(molecule.atom_scale, 1.0, representation == MOLECULE_SPACEFILL);
     return r * scale * molecule.radius_to_box;
+}
+
+/// Atom `i`'s colour and drawn radius, its element looked up once: each
+/// entry has one call site of the element table and of the colour modes
+/// (a compiler that inlines every call compiles each call site again,
+/// #363).
+struct MoleculeLook {
+    color: vec4<f32>,
+    radius: f32,
+};
+
+fn molecule_atom_look(i: u32) -> MoleculeLook {
+    let element = molecule_element_look(molecule_element(i));
+    return MoleculeLook(molecule_atom_color(i, element), molecule_atom_radius(i, element));
 }
 
 /// Clip position of box point `p` on the composite (`live` false) or the
