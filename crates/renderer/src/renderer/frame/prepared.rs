@@ -34,6 +34,10 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) line_3d: Option<PreparedLineLayer>,
     pub(in crate::renderer) scatter_3d: Option<PreparedScatterLayer>,
     pub(in crate::renderer) vector_3d: Option<PreparedVectorLayer>,
+    /// A molecule's atoms and bonds and its picked highlights (#560):
+    /// owned clones, held as they are.
+    pub(in crate::renderer) molecule: Option<data_render::molecule::ColumnMoleculeLayer>,
+    pub(in crate::renderer) picked_molecule: Vec<data_render::molecule::ColumnMoleculePickedLayer>,
     pub(in crate::renderer) selected_bars: Vec<PreparedBarSelectionLayer>,
     pub(in crate::renderer) selected_fields: Vec<PreparedFieldSelectionLayer>,
     pub(in crate::renderer) picked: Vec<PreparedPickRingLayer>,
@@ -305,6 +309,8 @@ impl PreparedSeries {
             line_3d: layers.line_3d.map(PreparedLineLayer::own),
             scatter_3d: layers.scatter_3d.map(PreparedScatterLayer::own),
             vector_3d: layers.vector_3d.map(PreparedVectorLayer::own),
+            molecule: layers.molecule,
+            picked_molecule: layers.picked_molecule,
             line_extra: layers.line_extra.map(|layer| PreparedStarLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),
@@ -486,6 +492,8 @@ impl PreparedSeries {
             line_3d: self.line_3d.as_ref().map(PreparedLineLayer::borrow),
             scatter_3d: self.scatter_3d.as_ref().map(PreparedScatterLayer::borrow),
             vector_3d: self.vector_3d.as_ref().map(|layer| layer.borrow_with(None)),
+            molecule: self.molecule.clone(),
+            picked_molecule: self.picked_molecule.clone(),
             line_extra: self
                 .line_extra
                 .as_ref()

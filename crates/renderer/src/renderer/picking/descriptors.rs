@@ -99,6 +99,9 @@ pub(in crate::renderer) struct PickSeriesResource {
     pub(in crate::renderer) ternary_c: Option<ColumnId>,
     /// Whether the ternary series fills the regions its samples outline.
     pub(in crate::renderer) ternary_region: bool,
+    /// A molecule's bond slot (#560): `x_column` and `y_column` are the
+    /// bond endpoint columns, placed by the bond kernel.
+    pub(in crate::renderer) molecule_bonds: bool,
 }
 
 /// A series' error bars in the plan (`GpuPickErrorBar` without its rows,
@@ -134,6 +137,7 @@ impl PartialEq for PickSeriesResource {
             category_jitter,
             ternary_c,
             ternary_region,
+            molecule_bonds,
         } = self;
         let Self {
             x_column: other_x_column,
@@ -151,6 +155,7 @@ impl PartialEq for PickSeriesResource {
             category_jitter: other_category_jitter,
             ternary_c: other_ternary_c,
             ternary_region: other_ternary_region,
+            molecule_bonds: other_molecule_bonds,
         } = other;
         let jitter_bits = |jitter: &Option<crate::gpu_pick::GpuPickCategoryJitter>| {
             jitter.map(|j| {
@@ -191,6 +196,7 @@ impl PartialEq for PickSeriesResource {
             && jitter_bits(category_jitter) == jitter_bits(other_category_jitter)
             && ternary_c == other_ternary_c
             && ternary_region == other_ternary_region
+            && molecule_bonds == other_molecule_bonds
             && x_column == other_x_column
             && y_column == other_y_column
             && scatter == other_scatter
@@ -233,6 +239,7 @@ impl PickSeriesResource {
             category_jitter: _,
             ternary_c,
             ternary_region: _,
+            molecule_bonds: _,
         } = self;
         x_column == id
             || ternary_c.as_deref() == Some(id)
@@ -505,6 +512,7 @@ impl OwnedGpuPickSeriesDescriptor {
             category_jitter,
             ternary_c,
             ternary_region,
+            molecule_bonds: _,
         } = resource;
         crate::gpu_pick::GpuPickSeriesDescriptor {
             source_id: source_id.clone(),
@@ -633,6 +641,7 @@ pub(super) fn box_points_pick_descriptor(
             }),
             ternary_c: None,
             ternary_region: false,
+            molecule_bonds: false,
         },
     }
 }

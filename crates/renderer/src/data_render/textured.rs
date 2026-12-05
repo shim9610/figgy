@@ -548,16 +548,21 @@ pub(crate) fn browser_on_demand_compute_source(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 14] {
+) -> [crate::browser_compile::RenderSource<'static>; 15] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
-    let [h, i, j, k, l, m, n] = browser_on_demand_sources(set);
-    [a, b, c, d, e, f, g, h, i, j, k, l, m, n]
+    let [h, i, j, k, l, m, n, o] = browser_on_demand_sources(set);
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o]
 }
 
-/// The modules compiled on demand (#299): vector, 3D surface and ternary
-/// region.
+/// The modules compiled on demand (#299): vector, 3D surface, ternary
+/// region and molecule (#560).
 #[cfg(target_arch = "wasm32")]
-fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderSource<'static>; 7] {
+fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderSource<'static>; 8] {
+    use super::molecule::MoleculePass;
+    const MOLECULE: [(&str, &str); 2] = [
+        ("molecule", "figgy molecule pipeline"),
+        ("picked molecule", "figgy molecule picked pipeline"),
+    ];
     const SURFACE: [(&str, &str); 5] = [
         ("3D surface", "figgy surface pipeline"),
         ("selected 3D surface", "figgy surface selection pipeline"),
@@ -623,7 +628,9 @@ fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderS
         ],
     );
     let [a, b, c, d, e, f] = sources;
-    [a, b, c, d, e, f, region]
+    let molecule: crate::browser_compile::RenderSource<'static> =
+        (MoleculePass::Draw.source(set), &MOLECULE);
+    [a, b, c, d, e, f, region, molecule]
 }
 
 /// Compile the render pipelines `feature` includes (all for `None`) through

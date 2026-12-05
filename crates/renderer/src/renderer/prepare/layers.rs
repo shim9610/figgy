@@ -5,6 +5,7 @@ mod extras;
 mod field;
 mod lines;
 mod markers;
+mod molecule;
 mod surface;
 mod vector;
 
@@ -386,6 +387,7 @@ impl PrepareContext<'_> {
                 contour,
             } = self.field_layers(&s)?;
             let vector = self.vector_layer(&s)?;
+            let (molecule, picked_molecule) = self.molecule_layers(&s)?;
             let category_bars = self.category_bar_layer(&s, &mut lookup)?;
             let (violin, box_points) = self.box_extra_layers(&s, &mut lookup)?;
             let bar = self.bar_layer(&s)?;
@@ -444,6 +446,8 @@ impl PrepareContext<'_> {
                 line_3d,
                 scatter_3d,
                 vector_3d,
+                molecule,
+                picked_molecule,
                 selected_bars,
                 selected_fields,
                 picked,

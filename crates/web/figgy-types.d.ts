@@ -158,6 +158,7 @@ export type FiggyDataPick =
     | { kind: "contour_level"; source_id: string | null; series_id: string; level_index: number; x_index: number; y_index: number; distance_px: number }
     | { kind: "value_label"; source_id: string | null; series_id: string; category_index: number; label_id: string; distance_px: number; part?: unknown }
     | { kind: "mesh_triangle"; source_id: string | null; series_id: string; triangle_index: number; vertex_index: number; distance_px: number }
+    | { kind: "molecule_bond"; source_id: string | null; series_id: string; bond_index: number; distance_px: number }
     | { kind: "feynman_vertex" | "feynman_propagator"; source_id: string | null; series_id: string; index: number; distance_px: number }
     | { kind: "feynman_label"; source_id: string | null; series_id: string; part: unknown; index: number; distance_px: number };
 
@@ -837,7 +838,8 @@ export type FiggyDataRenderType =
     | { EnergyLevels: FiggyEnergyLevelSeries }
     | { TriMesh: FiggyTriMeshSeries }
     | { Feynman: FiggyFeynmanSeries }
-    | { MonotonicLine: FiggyMonotonicLineSeries };
+    | { MonotonicLine: FiggyMonotonicLineSeries }
+    | { Molecule: FiggyMoleculeSeries };
 
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; } }
@@ -881,6 +883,7 @@ export type FiggyPickedDataRef =
     | { kind: "contour_level" } & { source_id?: string | null; series_id: string; level_index: number; x_index: number; y_index: number; }
     | { kind: "value_label" } & { source_id?: string | null; series_id: string; category_index: number; part?: FiggyLabelPart | null; }
     | { kind: "mesh_triangle" } & { source_id?: string | null; series_id: string; triangle_index: number; }
+    | { kind: "molecule_bond" } & { source_id?: string | null; series_id: string; bond_index: number; }
     | { kind: "feynman_vertex" } & { source_id?: string | null; series_id: string; vertex_index: number; }
     | { kind: "feynman_propagator" } & { source_id?: string | null; series_id: string; propagator_index: number; }
     | { kind: "feynman_label" } & { source_id?: string | null; series_id: string; part: FiggyFeynmanLabelPart; index: number; };
@@ -1560,6 +1563,45 @@ export interface FiggyTriMeshSeries {
     fill?: FiggyFieldFillConfig | null;
     contour?: FiggyContourConfig | null;
     surface?: FiggySurfaceStyle | null;
+}
+
+/** A molecule on a 3D chart (#560): atoms from the series' x, y and z columns. */
+export interface FiggyMoleculeSeries {
+    elements: string;
+    radius?: string | null;
+    chain?: string | null;
+    residue?: string | null;
+    value?: string | null;
+    bonds?: FiggyMoleculeBonds | null;
+    style?: FiggyMoleculeStyle | null;
+}
+
+export interface FiggyMoleculeBonds {
+    from: string;
+    to: string;
+    order?: string | null;
+}
+
+export type FiggyMoleculeRepresentation =
+    | "BallAndStick"
+    | "Spacefill"
+    | "Licorice";
+
+export type FiggyMoleculeColor =
+    | "Element"
+    | "Chain"
+    | "Residue"
+    | "Value"
+    | { Uniform: FiggyColor };
+
+export interface FiggyMoleculeStyle {
+    representation?: FiggyMoleculeRepresentation;
+    color?: FiggyMoleculeColor;
+    atom_scale?: number;
+    bond_radius?: number;
+    material?: FiggyMaterial;
+    gloss?: number;
+    emphasis_brightness?: number;
 }
 
 export interface FiggyVectorSeries {

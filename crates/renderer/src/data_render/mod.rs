@@ -37,6 +37,7 @@ pub use bar::*;
 mod field;
 pub use field::*;
 mod contour;
+pub mod molecule;
 pub mod surface_mesh;
 pub mod ternary_region;
 pub mod tri_mesh;

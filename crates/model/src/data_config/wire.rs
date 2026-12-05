@@ -134,6 +134,7 @@ impl From<WireRenderType> for DataRenderType {
             WireRenderType::TriMesh(mesh) => DataRenderType::TriMesh(mesh),
             WireRenderType::Feynman(diagram) => DataRenderType::Feynman(diagram),
             WireRenderType::MonotonicLine(series) => DataRenderType::MonotonicLine(series),
+            WireRenderType::Molecule(molecule) => DataRenderType::Molecule(molecule),
         }
     }
 }
@@ -252,6 +253,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             DataRenderType::TriMesh(mesh) => WireRenderType::TriMesh(mesh),
             DataRenderType::Feynman(diagram) => WireRenderType::Feynman(diagram),
             DataRenderType::MonotonicLine(series) => WireRenderType::MonotonicLine(series),
+            DataRenderType::Molecule(molecule) => WireRenderType::Molecule(molecule),
         })
     }
 }
@@ -406,4 +408,5 @@ pub(crate) enum WireRenderType {
     TriMesh(crate::tri_mesh::TriMeshSeries),
     Feynman(crate::feynman::FeynmanSeries),
     MonotonicLine(MonotonicLineSeries),
+    Molecule(crate::molecule::MoleculeSeries),
 }

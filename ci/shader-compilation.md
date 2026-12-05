@@ -372,6 +372,119 @@ only, and lavapipe stores only a header in it, so it does not shorten the
 lavapipe times above. The calls and what is not cached are in
 [API.md](../crates/renderer/API.md#pipeline-cache-native).
 
+## Molecules (#560)
+
+A molecule series draws atoms and bonds as sphere and cylinder impostors
+(`crates/renderer/MOLECULE.md`). One module, assembled with `wgsl_module!`
+from the shared fragments and `data_render/molecule/`, with no field,
+contour, polar, probability or axis-break code reachable from the basic set,
+no arrays and no compute work. At most two render pipelines: the series'
+atoms and bonds in the panel composite, one non-instanced draw of quads,
+created when a 3D panel first draws a molecule, and the picked atom or bond
+in the live slot, created when a selection first names one. None is
+prewarmed; in the browser they compile on demand through the compile queue.
+The bonds' pick kernel (the nearest entry with
+`nearest_project_bond_3d.wgsl`) compiles on a molecule's first pick.
+
+WGSL bytes of each assembled module (basic set, full set):
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Molecule (`MOLECULE_SHADER_BY_SET`) | 55,112 | 65,517 |
+| Bond pick (`NEAREST_PICK_BOND_3D_MODULE`) | 54,331 | 64,736 |
+| For comparison: the 3D scatter's module (`SCATTER_SHADER_BY_SET`) | 77,281 | 87,686 |
+
+The first implementation had an atom module (46,181 / 56,586) and a bond
+module (49,008 / 59,413), each with a composite and a picked pipeline.
+
+The scenes (`crates/renderer/tests/molecule_measure.rs`, and
+`crates/web/tests/molecule_timing.rs` in the browser): a synthetic B-DNA
+dodecamer shaped like PDB 1BNA (486 atoms, 867 host bonds), and 206 copies
+of it on a lattice (100,116 atoms, 178,602 bonds), each beside a 3D scatter
+of the same atoms. Ball-and-stick, element colours, ceramic material. Median
+of three runs, each in a fresh process (lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
+the first `export_rgba` at 1x) or a fresh browser (headed Chromium
+158.0.8127.88 with SwiftShader under Xvfb, `first_frame_ready` after the
+series is set); the first pick is the first typed pick of an atom
+(`pick_data` to its answer), after the chart was drawn. A later frame is
+lavapipe's second export, or the browser's frame after the camera turns by
+a degree, with every pipeline compiled. lavapipe is Mesa 25.2.8 on a 4-core
+container. Measured on 2026-12-05, before (the first implementation) and
+after this section's changes, the 3D scatter on the same day as the after
+column.
+
+lavapipe:
+
+| Scene | First frame, before | First frame, after | Later frame, after | First pick, after |
+|---|---:|---:|---:|---:|
+| Molecule, 486 atoms | 1.11 s (1.06–1.14) | 0.60 s (0.57–0.66) | 0.50 s | 0.87 s |
+| 3D scatter, 486 points | 0.37 s | 0.38 s (0.38–0.41) | 0.33 s | 0.39 s |
+| Molecule, spacefill, 486 atoms | 0.68 s | 0.59 s (0.58–0.60) | 0.54 s | 0.52 s |
+| Molecule, 100,116 atoms | 1.48 s (1.36–1.50) | 0.86 s (0.83–0.87) | 0.70 s | 1.07 s |
+| 3D scatter, 100,116 points | 0.80 s | 0.79 s (0.74–0.82) | 0.67 s | 0.41 s |
+
+Chromium + SwiftShader:
+
+| Scene | First frame, before | First frame, after | Later frame, before | Later frame, after | First pick, after |
+|---|---:|---:|---:|---:|---:|
+| Molecule, 486 atoms | 1.67 s | 1.32 s (1.26–1.42) | 0.30 s | 0.12 s | 2.64 s |
+| 3D scatter, 486 points | 0.92 s | 0.97 s (0.90–1.19) | 0.12 s | 0.12 s | 2.62 s |
+| Molecule, 100,116 atoms | 17.13 s | 4.10 s (3.99–4.21) | 16.18 s | 3.16 s | 2.53 s |
+| 3D scatter, 100,116 points | 7.18 s | 7.40 s (7.35–7.45) | 6.74 s | 7.01 s | 3.52 s |
+
+lavapipe's export creates its target's pipelines on every call, so its
+later export pays the creation again; the browser's later frame does not.
+The browser's first picks, whose code did not change, are as before (2.64
+and 2.50 s then).
+
+What each change bought, measured one at a time on the 486-atom scene on
+lavapipe (first frame) and the 100,116-atom scene in the browser (later
+frame, single runs):
+
+- **One pipeline instead of two.** The atom and bond entries became one
+  vertex and one fragment entry that branch on the quad's range, with one
+  call site each of the element table, the colour modes, the atom placement
+  and the material (#363). lavapipe 1.11 s → 0.69 s.
+- **The material's lighting without its texture.** `material_surface` is
+  now `material_light` over `material_texture`; the impostors call
+  `material_light` on the base colour at `material_texture_mean`, which
+  keeps the texture's noise out of the pipeline. lavapipe 0.69 s → 0.57 s.
+  The look is pinned against images the first implementation rendered
+  (`the_impostor_look_stays_within_tolerance_of_the_full_material` in
+  `tests/molecule_render.rs`, every material at 1x and 2x): mean 0.00 and
+  99th percentile 0 of the worst channel difference over the ink, no
+  channel off by more than 1 but at ten 2x pixels where a Toon light band
+  steps over, the same pixels inked. Browser 16.2 s → 13.3 s with the
+  next item.
+- **A bond's quad over the visible length only, one quad per bond.** A
+  bond's quad starts where the bond leaves each atom's sphere, so the
+  length hidden inside them is not shaded, and its two halves are one quad
+  (two flat colours) instead of two. Browser 13.3 s → 12.9 s.
+- **No instancing.** The decisive one in the browser: with every vertex
+  culled at the top of the vertex shader the later frame was 6.3 s, and
+  with the full vertex shader culling at its end 6.4 s, so neither the
+  vertex work nor the vertex count (a triangle strip of four vertices
+  changed nothing) was the cost; shrinking the quads to a hundredth left
+  10.1 s. SwiftShader pays a fixed cost per instance, and the molecule
+  issued 278,718 instances (the scatter 100,116). One draw of six-vertex
+  quads, quad `q` from vertex `6 q` (`molecule_draws` splits a range past
+  2^28 quads into draws whose instance index is the chunk), took the later
+  frame from 12.9 s to 3.2 s (3.16 s, median of three). lavapipe is unchanged by it (0.57 s → 0.60 s,
+  within its spread).
+- **Not done, and why.** A flat disc for atoms under 1.5 px: the fragment
+  stage is now a small part of the frame (a constant fragment shader saved
+  1.2 s of 13.3 s before the last item), and a second shading branch would
+  add code to the first frame. A tighter perspective quad: the quad is the
+  silhouette's bound already (one radius out, facing the eye) with a one
+  pixel margin for the antialiased edge. Spacefill draws no bonds (its draw
+  has no bond quads). Nothing reads `sample_index` or interpolates per
+  sample, so the shading stays per pixel under MSAA.
+
+The molecule's first frame on lavapipe is 1.56 times the 3D scatter's at
+486 atoms and 1.09 times at 100,116; in the browser it is 1.36 times at 486
+and 0.55 times the scatter's at 100,116 (the later frame 0.45 times), whose
+instanced markers pay the same per-instance cost. A physical GPU draws either scene within a frame.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -434,3 +547,13 @@ GPU 환경에서 얻은 결과다. 실제 GPU의 실행 속도나 macOS 정밀�
 네이티브 호스트는 컴파일한 파이프라인을 저장했다가 다음 실행에서 불러올 수도 있다(#478,
 `RendererDevice::with_pipeline_cache`). wgpu는 이 캐시를 Vulkan에서만 구현하고 lavapipe는 헤더만 저장하므로
 위 lavapipe 측정 시간을 줄이지 않는다. 호출과 캐시하지 않는 대상은 [API.md](../crates/renderer/API.md#pipeline-cache-native)에 있다.
+
+분자 시리즈(#560)는 원자와 결합을 구·원기둥 impostor로 그린다. 모듈 하나를 기존 공유 조각과 `data_render/molecule/`로만 조립하며
+basic 세트에는 field, contour, polar, probability, axis-break 코드가 닿지 않는다. 렌더 파이프라인은 최대 두 개로, 원자와 결합을
+인스턴싱 없는 사각형 draw 한 번으로 그리는 파이프라인은 3D 패널이 분자를 처음 그릴 때, 선택 강조용은 선택이 처음 생길 때 만든다.
+프리웜에는 넣지 않고, 브라우저에서는 컴파일 큐로 필요할 때 컴파일한다. 첫 구현의 파이프라인 두 개를 하나로 합치고(lavapipe 1.11초 →
+0.69초), 공유 material을 `material_light`와 `material_texture`로 나눠 impostor는 텍스처 없이 조명만 쓰게 했다(0.57초). 첫 구현이 그린
+이미지와 비교한 허용 오차 테스트에서 모든 material이 1x·2x 모두 평균 0.00, 99백분위 0이다. 486개 원자의 첫 프레임은 lavapipe에서
+0.60초(3D 산점도 0.38초), Chromium + SwiftShader에서 1.32초(0.97초)다. SwiftShader는 인스턴스마다 고정 비용을 내므로 사각형을
+인스턴싱하지 않고 정점 번호로 그린다. 그 결과 100,116개 원자의 브라우저 이후 프레임이 16.2초에서 3.2초로, 첫 프레임이 17.1초에서
+4.1초로 줄어 3D 산점도(7.0초, 7.4초)보다 빠르다.

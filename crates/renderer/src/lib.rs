@@ -346,6 +346,11 @@ pub use model::energy_levels::{
 // Triangle mesh fields (#210): the `DataRenderType::TriMesh` series, its
 // value location and look.
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+// Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
+// its bonds and look.
+pub use model::molecule::{
+    MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
+};
 /// Feynman diagrams (#234): a DataLess series kind, re-exported from the
 /// model.
 pub mod feynman {

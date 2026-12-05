@@ -208,6 +208,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER,
     ),
+    ("molecule", crate::data_render::molecule::MOLECULE_SHADER),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
@@ -249,6 +250,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "pick_nearest_3d",
         crate::gpu_pick::NEAREST_PICK_3D_MODULE.1.full,
     ),
+    (
+        "pick_nearest_bond_3d",
+        crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1.full,
+    ),
 ];
 
 /// Every module assembled by variant ([`AssembledBySet`], #299), by
@@ -276,6 +281,10 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
+    ),
+    (
+        "molecule",
+        crate::data_render::molecule::MOLECULE_SHADER_BY_SET,
     ),
     (
         "line_arc",
@@ -315,6 +324,10 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("pick_vector", crate::gpu_pick::PickShader::Vector.by_set()),
     ("pick_nearest", crate::gpu_pick::NEAREST_PICK_MODULE.1),
     ("pick_nearest_3d", crate::gpu_pick::NEAREST_PICK_3D_MODULE.1),
+    (
+        "pick_nearest_bond_3d",
+        crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1,
+    ),
 ];
 
 /// The source of the module called `name` in [`MODULES_BY_SET`] assembled

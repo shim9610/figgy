@@ -836,6 +836,13 @@ Beyond lines, scatter, error bars, histograms, heatmaps and contours:
   (three vertex rows per triangle, from a `Vec<u32>`); the renderer never
   triangulates. [Guide](TRIMESH.md) and the `TriMesh` / `TriSurface`
   playground scenes.
+- **Molecules**: `DataRenderType::Molecule` draws atoms as spheres and the
+  bonds the host gives as cylinders in the box of a 3D chart, as
+  ball-and-stick, spacefill or licorice, coloured by element, chain,
+  residue, value or one colour. Upload the atom coordinates, the atomic
+  numbers and two bond index columns (`MoleculeBonds::new(from, to)`, a
+  `Vec<u32>` each); the renderer never infers a bond. [Guide](MOLECULE.md)
+  and the `molecule_dna` example.
 - **Overlay axes, subplots and annotations**: each overlay layer draws its series
   over the same plot, against its own right-hand Y axis or the parent's
   (`link_y`), and the parent's X axis or one of its own on the top side
@@ -2046,6 +2053,11 @@ let title = RichText::from_tex(r"$E = mc^2$", Color::BLACK, 18.0, "")?;
   `Renderer::upsert_triangles(id, &TriangleSource { indices })`로 올린다(삼각형마다 정점
   번호 세 개, `Vec<u32>`). 렌더러는 삼각분할을 하지 않는다. [가이드](TRIMESH.md)와
   플레이그라운드의 `TriMesh`, `TriSurface` 장면.
+- **분자**: `DataRenderType::Molecule`은 3D 차트의 상자 안에 원자를 구로, 호스트가 준 결합을
+  원기둥으로 그린다. 표현은 ball-and-stick, spacefill, licorice이고 색은 원소, 체인, 잔기, 값,
+  단색 중 하나를 쓴다. 원자 좌표와 원자 번호, 결합 인덱스 컬럼 두 개(`MoleculeBonds::new(from, to)`,
+  각각 `Vec<u32>`)를 올린다. 렌더러는 결합을 추론하지 않는다. [가이드](MOLECULE.md)와
+  `molecule_dna` 예제.
 - **오버레이 축·서브플롯·주석**: 오버레이 레이어는 같은 플롯 위에 시리즈를 그린다. Y는 오른쪽의
   자기 축이나 부모의 축(`link_y`)을, X는 부모의 축이나 위쪽의 자기 축(`link_x`)을 따르므로, 다른
   격자나 다른 시계로 기록한 시리즈도 자기 X 축을 가진 채 같은 플롯에 겹칠 수 있다. 서브플롯은 차트

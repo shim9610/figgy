@@ -154,6 +154,12 @@ impl FiggyChart {
                 self.mesh_triangle_details(&series, triangle_index, &mut result)
                     .await?;
             }
+            // A molecule bond (#560) reports its two atom rows and its
+            // order, read back from the bond columns the draw used.
+            PickedDataRef::MoleculeBond { bond_index, .. } => {
+                self.molecule_bond_details(&series, bond_index, &mut result)
+                    .await?;
+            }
             _ => return Ok("null".into()),
         }
         to_js(&result)
@@ -967,6 +973,37 @@ impl FiggyChart {
         result["index"] = serde_json::json!(index);
         result["part"] = serde_json::to_value(part).map_err(js_err)?;
         result["offset"] = serde_json::json!(offset);
+        Ok(())
+    }
+
+    async fn molecule_bond_details(
+        &self,
+        series: &SeriesConfig,
+        bond_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let bonds = series
+            .render_type
+            .molecule()
+            .and_then(|molecule| molecule.bonds.as_ref())
+            .ok_or_else(|| web_error("wrong_kind", "selected series has no molecule bonds"))?;
+        let mut samples: [(String, usize); 3] = Default::default();
+        samples[0] = (bonds.from.clone(), *bond_index);
+        samples[1] = (bonds.to.clone(), *bond_index);
+        let count = match &bonds.order {
+            Some(order) => {
+                samples[2] = (order.clone(), *bond_index);
+                3
+            }
+            None => 2,
+        };
+        let values = self.read_selection_samples(&samples[..count]).await?;
+        let atom = |v: f64| (v.is_finite() && v >= 0.0 && v.fract() == 0.0).then_some(v as u64);
+        result["index"] = serde_json::json!(bond_index);
+        result["atoms"] = serde_json::json!([atom(values[0]), atom(values[1])]);
+        if count == 3 {
+            result["order"] = serde_json::json!(values[2].is_finite().then_some(values[2]));
+        }
         Ok(())
     }
 

@@ -714,7 +714,8 @@ impl Config {
                 components: crate::data_config::VectorComponents::Points { .. },
                 ..
             })
-            | DataRenderType::TriMesh(_) => series.z_column.as_deref().filter(|z| !z.is_empty()),
+            | DataRenderType::TriMesh(_)
+            | DataRenderType::Molecule(_) => series.z_column.as_deref().filter(|z| !z.is_empty()),
             _ => None,
         }
     }
@@ -795,6 +796,9 @@ impl Config {
                 // A trisurf (#210): its own rules are
                 // `Config::validate_tri_mesh_series`.
                 DataRenderType::TriMesh(_) => continue,
+                // A molecule (#560): its own rules are
+                // `Config::validate_molecule_series`.
+                DataRenderType::Molecule(_) => continue,
                 DataRenderType::Field(crate::data_config::FieldSeries {
                     matrix,
                     fill: Some(fill),

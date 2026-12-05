@@ -5876,6 +5876,103 @@ fn a_3d_chart_compiles_no_planar_pipeline_it_does_not_draw() {
     }
 }
 
+/// The molecule pipelines (#560) are created only when a 3D panel draws a
+/// molecule: a prewarm creates none, a 3D chart without one creates none,
+/// the first frame of one creates the one that draws its atoms and bonds,
+/// and a selection adds the picked pass: two at most.
+#[test]
+fn molecule_pipelines_are_created_only_for_a_molecule() {
+    use crate::data_render::molecule::MoleculePass;
+    let Some(surfaces) = surface_prepare_renderer(false) else {
+        return;
+    };
+    assert!(surfaces.pipelines.molecule.iter().all(Option::is_none));
+    assert!(surfaces.pipelines.molecule_shader.is_none());
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
+    assert!(
+        renderer.pipelines.molecule.iter().all(Option::is_none),
+        "never prewarmed"
+    );
+    for (id, data) in [
+        ("ax", vec![0.3, 0.7]),
+        ("ay", vec![0.5, 0.5]),
+        ("az", vec![0.5, 0.5]),
+        ("el", vec![6.0, 8.0]),
+        ("b0", vec![0.0]),
+        ("b1", vec![1.0]),
+    ] {
+        renderer.add_column(id, &col_f64(data)).unwrap();
+    }
+    let mut config = crate::default::default_config();
+    config.set_view_3d(Some(crate::View3d::default()));
+    let molecule = SeriesConfig::molecule("mol", "ax", "ay", "az", "el").with_render_type(
+        DataRenderType::Molecule(
+            crate::MoleculeSeries::new("el")
+                .with_bonds(Some(crate::MoleculeBonds::new("b0", "b1"))),
+        ),
+    );
+    let chart = Chart::new(config);
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let style = renderer
+        .create_style_for_series(&molecule, crate::StyleOptions::new())
+        .unwrap();
+    let series = [Series {
+        config: &molecule,
+        style: &style,
+    }];
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    // The atoms and bonds; the picked pass waits for a selection.
+    for pass in MoleculePass::ALL {
+        assert_eq!(
+            renderer.pipelines.molecule[pass as usize].is_some(),
+            !pass.live(),
+            "{pass:?}"
+        );
+    }
+    assert!(renderer.pipelines.molecule_shader.is_some());
+    // A selected atom and bond add the picked pass: two in all.
+    let mut selected = chart.config().clone();
+    selected.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+        crate::PickedDataRef::Point {
+            source_id: None,
+            series_id: "mol".into(),
+            point_index: 0,
+        },
+        crate::PickedDataRef::MoleculeBond {
+            source_id: None,
+            series_id: "mol".into(),
+            bond_index: 0,
+        },
+    ]));
+    let chart = Chart::new(selected);
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in MoleculePass::ALL {
+        assert!(
+            renderer.pipelines.molecule[pass as usize].is_some(),
+            "{pass:?}"
+        );
+    }
+}
+
 /// A planar dashed line scans its arc prefix without the 3D entry, which
 /// only a 3D chart's line creates (#453).
 #[test]

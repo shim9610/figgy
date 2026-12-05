@@ -61,6 +61,21 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::ternary("ternary", "a", "b", "c"),
         SeriesConfig::parallel("parallel", ["p0", "p1", "p2"]),
         SeriesConfig::monotonic_line("monotonic", "daq", 0),
+        SeriesConfig::molecule("molecule", "ax", "ay", "az", "el").with_render_type(
+            renderer::DataRenderType::Molecule(
+                renderer::MoleculeSeries::new("el")
+                    .with_radius(Some("r".into()))
+                    .with_chain(Some("chain".into()))
+                    .with_bonds(Some(
+                        renderer::MoleculeBonds::new("from", "to").with_order(Some("order".into())),
+                    ))
+                    .with_style(Some(
+                        renderer::MoleculeStyle::new()
+                            .with_representation(renderer::MoleculeRepresentation::Licorice)
+                            .with_color(renderer::MoleculeColor::Chain),
+                    )),
+            ),
+        ),
     ]
 }
 
@@ -309,6 +324,12 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             series_id: "mesh".into(),
             triangle_index: 4,
             vertex_index: 1,
+            distance_px: 0.0,
+        },
+        renderer::PickedData::MoleculeBond {
+            source_id: None,
+            series_id: "molecule".into(),
+            bond_index: 2,
             distance_px: 0.0,
         },
     ];

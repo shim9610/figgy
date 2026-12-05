@@ -56,6 +56,15 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_STEM_REASON.into(),
             });
         }
+        // Nor to molecules (rule 8, #560): a bond reads its two atoms
+        // anywhere in the resident columns. Named before the 3D chart's
+        // own refusal so the reason is the molecule's.
+        if series.render_type.molecule().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_MOLECULE_REASON.into(),
+            });
+        }
         // Nor to triangle meshes (rule 8, #210): a triangle reads three
         // vertices anywhere in the resident columns.
         if series.render_type.tri_mesh().is_some() {

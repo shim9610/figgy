@@ -99,6 +99,8 @@ impl<'a> SelectionLayers<'a> {
             line_3d: None,
             scatter_3d: None,
             vector_3d: None,
+            molecule: None,
+            picked_molecule: Vec::new(),
             selected_bars: self.selected_bars,
             selected_fields: self.selected_fields,
             picked: self.picked,

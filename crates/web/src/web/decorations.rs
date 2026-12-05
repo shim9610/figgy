@@ -654,6 +654,12 @@ impl FiggyChart {
                 }
                 // A mesh colours by its value column (#210).
                 DataRenderType::TriMesh(mesh) => union(&mesh.values.column)?,
+                // A molecule coloured by value (#560).
+                DataRenderType::Molecule(molecule) => {
+                    if let Some(value) = &molecule.value {
+                        union(value)?;
+                    }
+                }
                 DataRenderType::Xy(renderer::data_config::XySeries {
                     scatter: Some(scatter),
                     ..

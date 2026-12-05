@@ -44,6 +44,14 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) tri_surface_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) tri_surface:
         [Option<wgpu::RenderPipeline>; data_render::surface_mesh::SurfacePass::ALL.len()],
+    /// A molecule series' module (#560) and its two pipelines, indexed by
+    /// [`data_render::molecule::MoleculePass`]: the atoms and bonds in the
+    /// panel composite and the picked atom or bond in the live highlight
+    /// slot. Compiled only when a 3D panel draws a molecule; never
+    /// prewarmed.
+    pub(in crate::renderer) molecule_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) molecule:
+        [Option<wgpu::RenderPipeline>; data_render::molecule::MoleculePass::ALL.len()],
     /// A ternary series' region fill: the module and its stencil and cover
     /// pipelines, indexed by
     /// [`data_render::ternary_region::TernaryRegionPass`], drawn into the
@@ -65,6 +73,50 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) category_stack_fit: Option<data_render::CategoryStackFit>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
+}
+
+/// Whether `item` is a 3D panel that draws a molecule series (#560).
+pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
+    item.chart_config.view_3d().is_some()
+        && item
+            .series
+            .iter()
+            .any(|series| series.config.render_type.molecule().is_some())
+}
+
+/// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
+/// bonds wherever a 3D panel draws a molecule, the picked pass only when
+/// its visible selection names one of its molecules' atoms or bonds.
+pub(in crate::renderer) fn draws_molecule_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::molecule::MoleculePass,
+) -> bool {
+    use data_render::molecule::MoleculePass;
+    if !draws_molecule(item) {
+        return false;
+    }
+    let picked = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    matches!(
+                        picked,
+                        crate::config::PickedDataRef::Point { .. }
+                            | crate::config::PickedDataRef::MoleculeBond { .. }
+                    ) && item.series.iter().any(|series| {
+                        series.config.render_type.molecule().is_some()
+                            && series.config.series_id == picked.series_id()
+                    })
+                })
+            })
+    };
+    match pass {
+        MoleculePass::Draw => true,
+        MoleculePass::Picked => picked(),
+    }
 }
 
 impl TargetPipelines {
@@ -225,6 +277,58 @@ impl TargetPipelines {
                 );
             }
         }
+    }
+
+    /// Compile the molecule modules and the molecule pipelines (#560) a 3D
+    /// panel among `items` draws: the atoms and bonds of a molecule series,
+    /// and the picked atom or bond of its selection; `bgls` are the
+    /// transform, style, molecule data and camera layouts.
+    pub(in crate::renderer) fn ensure_molecule_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::molecule::MoleculePass::ALL {
+            if items.iter().any(|item| draws_molecule_pass(item, pass)) {
+                self.ensure_molecule_pass(device, cache, bgls, surface_format, pass);
+            }
+        }
+    }
+
+    /// Compile the molecule pipeline `pass` (#560), and its module first.
+    pub(in crate::renderer) fn ensure_molecule_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::molecule::MoleculePass,
+    ) {
+        if self.molecule[pass as usize].is_some() {
+            return;
+        }
+        let set = self.shaders.set;
+        let shader = self.molecule_shader.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some(pass.module_label()),
+                    source: wgpu::ShaderSource::Wgsl(pass.source(set).into()),
+                },
+            )
+        });
+        self.molecule[pass as usize] = Some(data_render::molecule::create_molecule_pipeline(
+            device,
+            cache,
+            shader,
+            bgls,
+            surface_format,
+            self.sample_count,
+            pass,
+        ));
     }
 
     /// Compile the ternary region module and its two pipelines when a

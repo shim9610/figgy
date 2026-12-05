@@ -844,6 +844,19 @@ fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<
             "vertex_index": vertex_index,
             "distance_px": distance_px,
         }),
+        // A molecule bond names its row (#560); an atom is a point.
+        renderer::PickedData::MoleculeBond {
+            source_id,
+            series_id,
+            bond_index,
+            distance_px,
+        } => serde_json::json!({
+            "kind": "molecule_bond",
+            "source_id": source_id.as_ref(),
+            "series_id": series_id,
+            "bond_index": bond_index,
+            "distance_px": distance_px,
+        }),
         // A Feynman part names its row (#234), for `press_feynman`.
         renderer::PickedData::FeynmanVertex {
             source_id,
@@ -1042,6 +1055,12 @@ fn prepare_demo_declarations(
                 })
                 | DataRenderType::TriMesh(renderer::TriMeshSeries { contour: None, .. })
                 | DataRenderType::RgbImage(_) => cycle.color(index),
+                // A molecule in one colour shows it (#560); element, chain,
+                // residue and value colours have no swatch.
+                DataRenderType::Molecule(molecule) => match molecule.resolved_style().color {
+                    renderer::MoleculeColor::Uniform(color) => color,
+                    _ => cycle.color(index),
+                },
                 DataRenderType::Vector(VectorSeries { style, .. }) => style.color,
                 DataRenderType::EnergyLevels(levels) => levels.style.level.color,
                 DataRenderType::Feynman(diagram) => diagram.style.color,

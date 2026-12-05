@@ -192,10 +192,66 @@ impl Renderer {
                         .unwrap_or((0, 0));
                     Some((camera, heights))
                 });
+                // A molecule's bond slot (#560): its atoms' x and y lane
+                // bases and the atom count; the heights are `view3d`'s.
+                let bonds = if descriptor.resource.molecule_bonds {
+                    let molecule = position.map(|position| &inputs.series[position]);
+                    let lane = |id: &str| {
+                        self.pool.handle_for(id).and_then(|handle| {
+                            Some((
+                                u32::try_from(handle.offset / 4).ok()?,
+                                u32::try_from(handle.len_values).ok()?,
+                            ))
+                        })
+                    };
+                    let Some((cfg, molecule)) =
+                        molecule.and_then(|cfg| Some((cfg, cfg.render_type.molecule()?)))
+                    else {
+                        continue;
+                    };
+                    let style = molecule.resolved_style();
+                    let radius = match &molecule.radius {
+                        Some(id) => match lane(id) {
+                            Some((base, _)) => base.saturating_add(1),
+                            None => continue,
+                        },
+                        None => 0,
+                    };
+                    match (
+                        lane(&cfg.x_column),
+                        lane(&cfg.y_column),
+                        lane(&molecule.elements),
+                        view3d.as_ref().map(|(_, heights)| *heights),
+                    ) {
+                        (
+                            Some((x_base, x_len)),
+                            Some((y_base, y_len)),
+                            Some((element_base, element_len)),
+                            Some((_, z_len)),
+                        ) => {
+                            let licorice =
+                                style.representation == crate::MoleculeRepresentation::Licorice;
+                            Some(crate::gpu_pick::NearestBonds {
+                                x_base,
+                                y_base,
+                                atoms: x_len.min(y_len).min(z_len).min(element_len),
+                                element_base,
+                                radius_base_plus_one: radius,
+                                atom_scale: style.atom_scale,
+                                fixed_radius: if licorice { style.bond_radius } else { 0.0 },
+                                radius_to_box: data_render::molecule::molecule_radius_to_box(panel),
+                            })
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    None
+                };
                 slots.push(crate::gpu_pick::NearestSlot {
                     query,
                     layer,
                     view3d,
+                    bonds,
                 });
                 descriptors.push(descriptor);
             }
