@@ -427,16 +427,15 @@ Chromium + SwiftShader:
 
 | Scene | First frame, before | First frame, after | Later frame, before | Later frame, after | First pick, after |
 |---|---:|---:|---:|---:|---:|
-| Molecule, 486 atoms | 1.67 s | 0.45 s (0.45–0.48) | 0.30 s | 0.07 s | 3.22 s |
-| 3D scatter, 486 points | 0.92 s | 0.30 s (0.27–0.33) | 0.12 s | 0.08 s | 2.80 s |
-| Molecule, 100,116 atoms | 17.13 s | 3.36 s (3.32–3.38) | 16.18 s | 2.91 s | 3.40 s |
-| 3D scatter, 100,116 points | 7.18 s | 6.87 s (6.74–7.04) | 6.74 s | 6.60 s | 3.92 s |
+| Molecule, 486 atoms | 1.67 s | 1.32 s (1.26–1.42) | 0.30 s | 0.12 s | 2.64 s |
+| 3D scatter, 486 points | 0.92 s | 0.97 s (0.90–1.19) | 0.12 s | 0.12 s | 2.62 s |
+| Molecule, 100,116 atoms | 17.13 s | 4.10 s (3.99–4.21) | 16.18 s | 3.16 s | 2.53 s |
+| 3D scatter, 100,116 points | 7.18 s | 7.40 s (7.35–7.45) | 6.74 s | 7.01 s | 3.52 s |
 
 lavapipe's export creates its target's pipelines on every call, so its
 later export pays the creation again; the browser's later frame does not.
-The first picks, whose code did not change, ran slower in the browser than
-on the earlier day for the molecule and the scatter alike (2.64 and 2.50 s
-then).
+The browser's first picks, whose code did not change, are as before (2.64
+and 2.50 s then).
 
 What each change bought, measured one at a time on the 486-atom scene on
 lavapipe (first frame) and the 100,116-atom scene in the browser (later
@@ -470,7 +469,7 @@ frame, single runs):
   issued 278,718 instances (the scatter 100,116). One draw of six-vertex
   quads, quad `q` from vertex `6 q` (`molecule_draws` splits a range past
   2^28 quads into draws whose instance index is the chunk), took the later
-  frame from 12.9 s to 3.2 s. lavapipe is unchanged by it (0.57 s → 0.60 s,
+  frame from 12.9 s to 3.2 s (3.16 s, median of three). lavapipe is unchanged by it (0.57 s → 0.60 s,
   within its spread).
 - **Not done, and why.** A flat disc for atoms under 1.5 px: the fragment
   stage is now a small part of the frame (a constant fragment shader saved
@@ -482,9 +481,9 @@ frame, single runs):
   sample, so the shading stays per pixel under MSAA.
 
 The molecule's first frame on lavapipe is 1.56 times the 3D scatter's at
-486 atoms and 1.09 times at 100,116; in the browser it is 1.5 times at 486
-and half the scatter's at 100,116, whose instanced markers pay the same
-per-instance cost. A physical GPU draws either scene within a frame.
+486 atoms and 1.09 times at 100,116; in the browser it is 1.36 times at 486
+and 0.55 times the scatter's at 100,116 (the later frame 0.45 times), whose
+instanced markers pay the same per-instance cost. A physical GPU draws either scene within a frame.
 
 ## 한국어 요약
 
@@ -555,6 +554,6 @@ basic 세트에는 field, contour, polar, probability, axis-break 코드가 닿�
 프리웜에는 넣지 않고, 브라우저에서는 컴파일 큐로 필요할 때 컴파일한다. 첫 구현의 파이프라인 두 개를 하나로 합치고(lavapipe 1.11초 →
 0.69초), 공유 material을 `material_light`와 `material_texture`로 나눠 impostor는 텍스처 없이 조명만 쓰게 했다(0.57초). 첫 구현이 그린
 이미지와 비교한 허용 오차 테스트에서 모든 material이 1x·2x 모두 평균 0.00, 99백분위 0이다. 486개 원자의 첫 프레임은 lavapipe에서
-0.60초(3D 산점도 0.38초), Chromium + SwiftShader에서 0.45초(0.30초)다. SwiftShader는 인스턴스마다 고정 비용을 내므로 사각형을
-인스턴싱하지 않고 정점 번호로 그린다. 그 결과 100,116개 원자의 브라우저 이후 프레임이 16.2초에서 2.9초로, 첫 프레임이 17.1초에서
-3.4초로 줄어 3D 산점도(6.6초, 6.9초)보다 빠르다.
+0.60초(3D 산점도 0.38초), Chromium + SwiftShader에서 1.32초(0.97초)다. SwiftShader는 인스턴스마다 고정 비용을 내므로 사각형을
+인스턴싱하지 않고 정점 번호로 그린다. 그 결과 100,116개 원자의 브라우저 이후 프레임이 16.2초에서 3.2초로, 첫 프레임이 17.1초에서
+4.1초로 줄어 3D 산점도(7.0초, 7.4초)보다 빠르다.
