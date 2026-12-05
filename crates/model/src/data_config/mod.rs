@@ -480,6 +480,13 @@ pub enum DataRenderType {
     /// reads as data. See [`crate::molecule`] and
     /// `Config::validate_molecule_series`.
     Molecule(crate::molecule::MoleculeSeries),
+    /// A cartoon on a 3D chart (#562): the backbone trace of proteins and
+    /// nucleic acids drawn as a coil tube, helix ribbons or cylinders,
+    /// strand arrows and a nucleic tube. The trace atoms are rows of
+    /// `x_column`, `y_column` and `z_column`, and the host supplies each
+    /// residue's secondary structure. See [`crate::cartoon`] and
+    /// `Config::validate_cartoon_series`.
+    Cartoon(crate::cartoon::CartoonSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -616,6 +623,12 @@ impl SeriesConfig {
             // `z_column` visited above.
             DataRenderType::Molecule(molecule) => {
                 for column in molecule.columns() {
+                    visit(column);
+                }
+            }
+            // Its per-residue columns (#562).
+            DataRenderType::Cartoon(cartoon) => {
+                for column in cartoon.columns() {
                     visit(column);
                 }
             }

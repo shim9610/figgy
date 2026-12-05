@@ -65,6 +65,13 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_MOLECULE_REASON.into(),
             });
         }
+        // Nor to cartoons (rule 8, #562): a residue reads its neighbours.
+        if series.render_type.cartoon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_CARTOON_REASON.into(),
+            });
+        }
         // Nor to triangle meshes (rule 8, #210): a triangle reads three
         // vertices anywhere in the resident columns.
         if series.render_type.tri_mesh().is_some() {

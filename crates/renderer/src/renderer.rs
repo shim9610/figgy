@@ -504,6 +504,8 @@ pub struct Renderer {
     vector_cache: HashMap<String, VectorScratch>,
     /// Each molecule series' group-2 state (#560).
     molecule_cache: HashMap<String, MoleculeScratch>,
+    /// Each cartoon series' group-2 state (#562).
+    cartoon_cache: HashMap<String, CartoonScratch>,
     /// The envelopes of every monotonic group (#271) and the pool columns
     /// its series draw from: CPU state sized by the plot width and the
     /// channel count, never by the sample count (M3).

@@ -127,17 +127,6 @@ fn molecule_element(i: u32) -> u32 {
     return u32(round(z));
 }
 
-/// A colour per integer id, spread around the hue circle by the golden
-/// angle so neighbouring ids differ.
-fn molecule_id_color(v: vec2<f32>) -> vec3<f32> {
-    if !molecule_pair_finite(v) {
-        return vec3<f32>(0.6);
-    }
-    let h = fract(round(v.x + v.y) * 0.6180339887 + 0.07);
-    let k = clamp(abs(fract(vec3<f32>(h) + vec3<f32>(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    return 0.9 * mix(vec3<f32>(1.0), k, 0.6);
-}
-
 fn molecule_ramp(t: f32) -> vec4<f32> {
     let n = molecule.stop_count;
     if n == 0u {
@@ -214,16 +203,6 @@ fn molecule_atom_look(i: u32) -> MoleculeLook {
     return MoleculeLook(molecule_atom_color(i, element), molecule_atom_radius(i, element));
 }
 
-/// Clip position of box point `p` on the composite (`live` false) or the
-/// live highlight target.
-fn molecule_clip(p: vec3<f32>, live: bool) -> vec4<f32> {
-    let t = p / (2.0 * view3d.half_extents.xyz) + vec3<f32>(0.5);
-    if live {
-        return project_box_live(t);
-    }
-    return project_box(t);
-}
-
 /// The depth a fragment at box point `p` writes on the composite.
 fn molecule_depth(p: vec3<f32>) -> f32 {
     let clip = molecule_clip(p, false);
@@ -276,18 +255,6 @@ fn molecule_shade(color: vec3<f32>, n: vec3<f32>, view: vec3<f32>, tangent: vec3
 /// A colour brightened by the emphasis of the picked highlight.
 fn molecule_emphasis(c: vec3<f32>) -> vec3<f32> {
     return min(c + vec3<f32>(molecule.look.y), vec3<f32>(1.0));
-}
-
-/// The outline colour of a highlight over a colour: dark over a light
-/// one, light over a dark one.
-fn molecule_outline(c: vec3<f32>) -> vec3<f32> {
-    let luminance = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return select(vec3<f32>(1.0), vec3<f32>(0.0), luminance > 0.5);
-}
-
-/// A vertex that draws nothing: outside every clip volume.
-fn molecule_culled() -> vec4<f32> {
-    return vec4<f32>(0.0, 0.0, 2.0, 1.0);
 }
 
 /// The quad corner (one of the four `(±1, ±1)`) of vertex `vertex` of a

@@ -209,6 +209,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER,
     ),
     ("molecule", crate::data_render::molecule::MOLECULE_SHADER),
+    ("cartoon", crate::data_render::cartoon::CARTOON_SHADER),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
@@ -285,6 +286,10 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "molecule",
         crate::data_render::molecule::MOLECULE_SHADER_BY_SET,
+    ),
+    (
+        "cartoon",
+        crate::data_render::cartoon::CARTOON_SHADER_BY_SET,
     ),
     (
         "line_arc",

@@ -1061,6 +1061,12 @@ fn prepare_demo_declarations(
                     renderer::MoleculeColor::Uniform(color) => color,
                     _ => cycle.color(index),
                 },
+                // A cartoon in one colour shows it (#562); structure, chain,
+                // residue and value colours have no swatch.
+                DataRenderType::Cartoon(cartoon) => match cartoon.resolved_style().color {
+                    renderer::CartoonColor::Uniform(color) => color,
+                    _ => cycle.color(index),
+                },
                 DataRenderType::Vector(VectorSeries { style, .. }) => style.color,
                 DataRenderType::EnergyLevels(levels) => levels.style.level.color,
                 DataRenderType::Feynman(diagram) => diagram.style.color,

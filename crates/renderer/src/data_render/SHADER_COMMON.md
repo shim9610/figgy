@@ -32,16 +32,16 @@ To change shared shader code:
 
 | Fragment | Modules |
 |---|---|
-| `transform.wgsl` (§1) | scatter, line, errorbar, bar, field, triangle mesh, line_arc, contour anchor and label, vector, the molecule module (§5.26) |
-| `style.wgsl` (§2) | scatter, line, errorbar, bar, field, triangle mesh, vector, the molecule module |
+| `transform.wgsl` (§1) | scatter, line, errorbar, bar, field, triangle mesh, line_arc, contour anchor and label, vector, the molecule module (§5.26), the cartoon module (§5.27) |
+| `style.wgsl` (§2) | scatter, line, errorbar, bar, field, triangle mesh, vector, the molecule and cartoon modules |
 | `projection.wgsl` (§3, §4) | the transform's modules and every pick module |
 | `axis_cuts.wgsl` (§4, broken axes), `probability.wgsl` (§5.24), `axis_scale.wgsl` (§4, `axis_data_t` and `axis_pair_to_t`), `polar.wgsl` (§4, polar placement and its tests), each with a basic twin `*_basic.wgsl` | every module that splices `projection.wgsl`, before it: the four full fragments or their four twins, by the module's assembly (`assembled_by_set!`, §4 "Two assemblies of every module") |
 | `field_polar.wgsl`, `field_polar_basic.wgsl` (§5, polar lookup) | every module that splices `field_grid.wgsl`, after it: one of the two, by the module's assembly |
-| `sample_validity.wgsl` (§4, sample validity) | scatter, line, line_arc, vector, field, triangle mesh, the molecule module, contour anchor (the polar clip `field_lookup` reads, §5), every pick module |
-| `project_3d.wgsl` (§5.21) | field (the floor contour entries), surface mesh, triangle surface, triangle mesh (the floor contour entries, §5.25), scatter, line, line_arc, the 3D point vector module (§5.3), the molecule module, the bond pick module (§5.26) |
+| `sample_validity.wgsl` (§4, sample validity) | scatter, line, line_arc, vector, field, triangle mesh, the molecule and cartoon modules, contour anchor (the polar clip `field_lookup` reads, §5), every pick module |
+| `project_3d.wgsl` (§5.21) | field (the floor contour entries), surface mesh, triangle surface, triangle mesh (the floor contour entries, §5.25), scatter, line, line_arc, the 3D point vector module (§5.3), the molecule module, the bond pick module (§5.26), the cartoon module (§5.27) |
 | `grid_pair.wgsl`, `field_grid.wgsl` (§5) | field, contour anchor, surface mesh, triangle mesh, triangle surface (§5.25); `grid_pair` also errorbar, the fit reduction (`gpu_errorbar.wgsl`, whose two-sum it is), every vector module and every pick module that splices `arrow.wgsl` (`pair_add`), and the pick marker modules |
 | `arc_pair.wgsl` (§5.6 arc pairs) | line, line_arc, the path vector module, the pick line modules |
-| `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule module, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
+| `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule and cartoon modules, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
 | `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
 | `category_jitter.wgsl` (§5.20) | bar (the box group's slot layout and raw point placement), the pick marker modules |
@@ -52,7 +52,7 @@ To change shared shader code:
 | `errorbar_segment.wgsl` (§5.11) | errorbar, bar (box plot whiskers, caps and medians, §5.15), the pick marker modules |
 | `arrow.wgsl` (§5.8) | vector, the pick vector and line modules |
 | `data_pick.wgsl` | bar, field, grid vector, line (the parallel row pick, §5.23) |
-| `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule module, the radial pick module |
+| `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
 | `category_bars.wgsl` (§2.4, §5.13) | bar |
@@ -68,6 +68,8 @@ To change shared shader code:
 | `value_label.wgsl` (§5.17) | bar |
 | `molecule/molecule_element.wgsl` (§5.26) | the molecule module, the bond pick module |
 | `molecule/molecule_input.wgsl` (§5.26) | the molecule module (with `molecule_entry.wgsl`) |
+| `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
+| `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -2623,6 +2625,51 @@ hit's depth through the composite's camera. The live entries
 (`vs_molecule_live` / `fs_molecule_live`) draw the picked atom's quad or
 the picked bond's slots into the live slot through `view_proj_live`,
 without depth, brightened by the params' emphasis and ringed.
+
+### 5.27 Cartoons (group 2, bindings 0 to 2)
+
+The cartoon module (#562, `data_render/cartoon.rs`) binds the transform
+(group 0), a style (group 1, whose colour is unused), the molecule's data
+layout (group 2: the whole column pool, the colour bar stops and
+`CartoonParams`, the CPU twin `CartoonParamsGpu`, 192 B) and the 3D camera
+(group 3, §5.21). It splices `molecule/molecule_shared.wgsl` (the id
+colour, the highlight outline, the clip position and the culled vertex,
+moved out of `molecule_input.wgsl` unchanged) before
+`cartoon/cartoon_input.wgsl` and `cartoon/cartoon_entry.wgsl`.
+
+No vertex buffer and no instancing. Residue `r` is 72 synthetic vertices,
+nine ring slots of eight (rings 0 to 6, rings 1 and 5 twice), vertex `v` of
+the draw with instance index `k` being residue `910 k + v / 72`; a fixed
+16-bit index buffer (`cartoon_indices`, the grid's topology for 910
+residues and the same for every trace) joins them into six bands of eight
+quads, so each vertex is shaded once. Each vertex reads the seven trace
+rows `r - 3 ..= r + 3`, their codes and chain ids in one loop (one call
+site each, #363; the residue's own row first, then its neighbours, so a
+residue the draw does not place, or a joining or closing band that is not
+needed, stops early), and nothing else. Ring 0 is the previous residue's
+last ring recomputed with its convention, so the band between rings 0 and 1
+closes a change of section (an arrowhead's base, a helix's end) or caps a
+chain; where the section does not change, the band is culled. The spline is
+Catmull-Rom through the rows moved along their discrete curvature by their
+own code (a strand's pleat smoothed out, a helix cylinder on its axis); a
+row across a chain change or not placed is the reflection of its
+neighbour. The frame's normal blends the two segment rows' curvatures, the
+other row's sign turned to agree with the owner residue's. The section is
+an ellipse chosen by a branch on the code. Shading is `material_light` on
+the base colour at `material_texture_mean` (§5.9), as the molecule's; the
+depth is the triangles' own (no `frag_depth`). `CARTOON_FLAG_THIN` (the
+widest section under two output pixels, a display parameter the CPU
+chooses) draws rings 1, 3 and 5 as a band across the view, two vertices
+each, through the index buffer's second part. The live entries
+(`vs_cartoon_live` / `fs_cartoon_live`) draw the picked residue's
+vertices into the live slot through `view_proj_live`, without depth, their
+back faces discarded, brightened by the params' emphasis with a rim
+outline.
+
+The pick reuses the bond kernel (`gpu_pick/nearest_project_bond_3d.wgsl`)
+in a trace mode (`vector_px.w` 1): datum `i` is the trace piece from the
+midpoint with `i - 1` through row `i` to the midpoint with `i + 1`, a half
+left out across a chain change (the chain lane plus one in `vector.w`).
 
 ## Checklist
 

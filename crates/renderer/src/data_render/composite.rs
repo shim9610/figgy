@@ -76,6 +76,11 @@ pub struct SeriesLayers<'a> {
     /// The picked atoms and bonds of a molecule series, in the live
     /// highlight slot.
     pub picked_molecule: Vec<super::molecule::ColumnMoleculePickedLayer>,
+    /// A cartoon series on a 3D chart (#562): its residues, drawn as
+    /// `molecule` is.
+    pub cartoon: Option<super::cartoon::ColumnCartoonLayer>,
+    /// The picked residues of a cartoon series, in the live highlight slot.
+    pub picked_cartoon: Vec<super::cartoon::ColumnCartoonLayer>,
     pub selected_bars: Vec<ColumnBarSelectionLayer<'a>>,
     pub selected_fields: Vec<ColumnFieldSelectionLayer<'a>>,
     pub picked: Vec<ColumnPickRingLayer<'a>>,
@@ -119,6 +124,8 @@ impl SeriesLayers<'_> {
             vector_3d: None,
             molecule: None,
             picked_molecule: Vec::new(),
+            cartoon: None,
+            picked_cartoon: Vec::new(),
             selected_bars: Vec::new(),
             selected_fields: Vec::new(),
             picked: Vec::new(),
@@ -382,6 +389,10 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
     for picked in &series.picked_molecule {
         super::molecule::issue_molecule_picked(pass, picked);
     }
+    // A cartoon's picked residues (#562), likewise.
+    for picked in &series.picked_cartoon {
+        super::cartoon::issue_cartoon_layer(pass, picked);
+    }
     for selection in &series.selected_bars {
         pass.set_pipeline(selection.pipeline);
         pass.set_bind_group(0, selection.transform_bg, &[]);
@@ -565,6 +576,12 @@ pub(crate) fn issue_series_surfaces(
     for s in series_list {
         if let Some(molecule) = &s.molecule {
             super::molecule::issue_molecule_layer(pass, molecule);
+        }
+    }
+    // The cartoons (#562): triangles through the depth test.
+    for s in series_list {
+        if let Some(cartoon) = &s.cartoon {
+            super::cartoon::issue_cartoon_layer(pass, cartoon);
         }
     }
 }

@@ -117,6 +117,7 @@ pub mod boxplot {
     #[deprecated(note = "renamed to `box_plot::BoxPlotTarget`")]
     pub type BoxPlotTarget = crate::box_plot::BoxPlotTarget;
 }
+pub mod cartoon;
 pub mod energy_levels;
 pub mod feynman;
 /// The series, selection and style types of the legacy chart documents,
@@ -128,6 +129,7 @@ pub mod polar;
 pub mod ternary;
 pub mod tri_mesh;
 pub mod view3d;
+pub use cartoon::{CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle, SecondaryStructure};
 pub use energy_levels::{
     EnergyLevel, EnergyLevelSeries, EnergyLevelStyle, IonizationLimit, LabelPart, LevelLabelSide,
     LevelRole, LevelStrokeStyle, LevelView, SpectralColors, Transition, TransitionArrowStyle,

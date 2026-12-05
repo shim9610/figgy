@@ -562,6 +562,44 @@ async fn a_molecule_waits_for_its_module() {
     assert!(!issued, "the picked pipeline waits for a selection");
 }
 
+/// A cartoon (#562) waits for its module, compiled on demand, and the rest
+/// of the chart draws meanwhile; its picked pass is not compiled without a
+/// selection.
+#[wasm_bindgen_test(async)]
+async fn a_cartoon_waits_for_its_module() {
+    hook(Some(4));
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    for (id, values) in [
+        ("cx", [2.0, 5.0, 8.0]),
+        ("cy", [5.0, 5.6, 5.0]),
+        ("cz", [5.0, 5.0, 5.0]),
+        ("ss", [0.0, 0.0, 0.0]),
+    ] {
+        chart.register_column_f32(id, &values).unwrap();
+    }
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    config.set_view_3d(Some(renderer::View3d::default()));
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    let cartoon = SeriesConfig::cartoon("trace", "cx", "cy", "cz", "ss");
+    chart
+        .set_series_json(&serde_json::to_string(&vec![cartoon]).unwrap())
+        .unwrap();
+    waits_for_its_on_demand_module(&mut chart, "figgy cartoon pipeline", "cartoon").await;
+    let (issued, _) = issued_and_cold("figgy cartoon picked pipeline");
+    assert!(!issued, "the picked pipeline waits for a selection");
+}
+
 /// A ternary region fill waits for the region module, compiled on demand.
 #[wasm_bindgen_test(async)]
 async fn a_ternary_region_waits_for_its_module() {

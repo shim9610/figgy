@@ -38,6 +38,9 @@ pub(in crate::renderer) struct PreparedSeries {
     /// owned clones, held as they are.
     pub(in crate::renderer) molecule: Option<data_render::molecule::ColumnMoleculeLayer>,
     pub(in crate::renderer) picked_molecule: Vec<data_render::molecule::ColumnMoleculePickedLayer>,
+    /// A cartoon's residues and its picked residues (#562), owned clones.
+    pub(in crate::renderer) cartoon: Option<data_render::cartoon::ColumnCartoonLayer>,
+    pub(in crate::renderer) picked_cartoon: Vec<data_render::cartoon::ColumnCartoonLayer>,
     pub(in crate::renderer) selected_bars: Vec<PreparedBarSelectionLayer>,
     pub(in crate::renderer) selected_fields: Vec<PreparedFieldSelectionLayer>,
     pub(in crate::renderer) picked: Vec<PreparedPickRingLayer>,
@@ -311,6 +314,8 @@ impl PreparedSeries {
             vector_3d: layers.vector_3d.map(PreparedVectorLayer::own),
             molecule: layers.molecule,
             picked_molecule: layers.picked_molecule,
+            cartoon: layers.cartoon,
+            picked_cartoon: layers.picked_cartoon,
             line_extra: layers.line_extra.map(|layer| PreparedStarLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),
@@ -494,6 +499,8 @@ impl PreparedSeries {
             vector_3d: self.vector_3d.as_ref().map(|layer| layer.borrow_with(None)),
             molecule: self.molecule.clone(),
             picked_molecule: self.picked_molecule.clone(),
+            cartoon: self.cartoon.clone(),
+            picked_cartoon: self.picked_cartoon.clone(),
             line_extra: self
                 .line_extra
                 .as_ref()

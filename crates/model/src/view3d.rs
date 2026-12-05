@@ -715,7 +715,8 @@ impl Config {
                 ..
             })
             | DataRenderType::TriMesh(_)
-            | DataRenderType::Molecule(_) => series.z_column.as_deref().filter(|z| !z.is_empty()),
+            | DataRenderType::Molecule(_)
+            | DataRenderType::Cartoon(_) => series.z_column.as_deref().filter(|z| !z.is_empty()),
             _ => None,
         }
     }
@@ -799,6 +800,9 @@ impl Config {
                 // A molecule (#560): its own rules are
                 // `Config::validate_molecule_series`.
                 DataRenderType::Molecule(_) => continue,
+                // A cartoon (#562): its own rules are
+                // `Config::validate_cartoon_series`.
+                DataRenderType::Cartoon(_) => continue,
                 DataRenderType::Field(crate::data_config::FieldSeries {
                     matrix,
                     fill: Some(fill),

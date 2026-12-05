@@ -20,7 +20,9 @@ impl DataRenderType {
             // Its rows (#141).
             | DataRenderType::Parallel(_)
             // Its atoms (#560); its bonds step by their own rule.
-            | DataRenderType::Molecule(_) => true,
+            | DataRenderType::Molecule(_)
+            // Its residues (#562).
+            | DataRenderType::Cartoon(_) => true,
             DataRenderType::Vector(VectorSeries { components, .. }) => {
                 matches!(components, VectorComponents::Points { .. })
             }
@@ -175,6 +177,13 @@ impl crate::config::Config {
                 // A ternary sample needs its third component too.
                 if let DataRenderType::Ternary(TernarySeries { c_column, .. }) = &next.render_type {
                     count = count.min(len(c_column));
+                }
+                // A cartoon residue needs its structure code and every
+                // per-residue column it names (#562).
+                if let DataRenderType::Cartoon(cartoon) = &next.render_type {
+                    for column in cartoon.columns() {
+                        count = count.min(len(column));
+                    }
                 }
                 // A parallel row needs every axis column (#141).
                 if let DataRenderType::Parallel(ParallelSeries { columns, .. }) = &next.render_type {
