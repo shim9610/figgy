@@ -7,7 +7,7 @@ use figgy::FiggyChart;
 use renderer::data_config::{
     FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
-use renderer::{DataRenderType, HistogramSeries, TernarySeries, VectorSeries};
+use renderer::{DataRenderType, HistogramSeries, SeriesConfig, TernarySeries, VectorSeries};
 use wasm_bindgen_test::*;
 
 mod support;
@@ -515,6 +515,53 @@ async fn a_3d_surface_waits_for_its_module() {
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     waits_for_its_on_demand_module(&mut chart, "figgy surface pipeline", "3D surface").await;
+}
+
+/// A molecule (#560) waits for its impostor modules, compiled on demand,
+/// and the rest of the chart draws meanwhile.
+#[wasm_bindgen_test(async)]
+async fn a_molecule_waits_for_its_modules() {
+    hook(Some(4));
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    for (id, values) in [
+        ("ax", [3.0, 3.8, 7.0]),
+        ("ay", [5.0, 5.6, 5.0]),
+        ("az", [5.0, 5.0, 5.0]),
+        ("el", [8.0, 1.0, 6.0]),
+        ("from", [0.0, 0.0, 0.0]),
+        ("to", [1.0, 1.0, 1.0]),
+    ] {
+        chart.register_column_f32(id, &values).unwrap();
+    }
+    let mut config: renderer::Config =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    config.set_view_3d(Some(renderer::View3d::default()));
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    let molecule = SeriesConfig::molecule("mol", "ax", "ay", "az", "el").with_render_type(
+        DataRenderType::Molecule(
+            renderer::MoleculeSeries::new("el")
+                .with_bonds(Some(renderer::MoleculeBonds::new("from", "to"))),
+        ),
+    );
+    chart
+        .set_series_json(&serde_json::to_string(&vec![molecule]).unwrap())
+        .unwrap();
+    waits_for_its_on_demand_module(&mut chart, "figgy molecule atom pipeline", "molecule").await;
+    let (issued, cold) = issued_and_cold("figgy molecule bond pipeline");
+    assert!(
+        issued && !cold,
+        "the bond pipeline compiled in the background"
+    );
 }
 
 /// A ternary region fill waits for the region module, compiled on demand.

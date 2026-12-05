@@ -475,6 +475,15 @@ mod tests {
         }
     }
 
+    /// The browser's on-demand table names the passes by their labels.
+    #[test]
+    fn the_pass_labels_are_distinct() {
+        let mut labels: Vec<&str> = MoleculePass::ALL.iter().map(|p| p.label()).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), MoleculePass::ALL.len());
+    }
+
     #[test]
     fn the_passes_name_their_entries() {
         let atom = MOLECULE_ATOM_SHADER.source;

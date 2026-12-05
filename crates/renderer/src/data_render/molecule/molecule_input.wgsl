@@ -113,7 +113,7 @@ fn molecule_atom(i: u32) -> MoleculeAtom {
     let x = molecule_pair(molecule.x_base, i);
     let y = molecule_pair(molecule.y_base, i);
     let z = molecule_pair(molecule.z_base, i);
-    let valid = i < molecule.atom_count & view3d_point_valid(tf, x, y, z);
+    let valid = (i < molecule.atom_count) & view3d_point_valid(tf, x, y, z);
     return MoleculeAtom(box_space_point(view3d_point_t(x, y, z)), valid);
 }
 
@@ -190,7 +190,7 @@ fn molecule_atom_radius(i: u32) -> f32 {
     if molecule_flag(MOLECULE_FLAG_RADIUS) {
         let v = molecule_pair(molecule.radius_base, i);
         let given = v.x + v.y;
-        if molecule_pair_finite(v) && given > 0.0 {
+        if molecule_pair_finite(v) & (given > 0.0) {
             r = given;
         }
     }

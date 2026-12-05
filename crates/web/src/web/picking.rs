@@ -27,6 +27,8 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::EnergyLevels(_)
         // A mesh is a field over triangles (#210): no markers.
         | DataRenderType::TriMesh(_)
+        // A molecule's colours are computed per atom (#560): no markers.
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         // A monotonic series draws a line, no markers (#271).
         | DataRenderType::MonotonicLine(_)

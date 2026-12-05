@@ -76,10 +76,28 @@ fn all_shader_compilation_times_and_entry_coverage() {
             for kernel in crate::gpu_data_pick::DataPickKernel::ALL {
                 renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
             }
-            // The nearest-datum kernel in both projections (#381).
+            // The nearest-datum kernel in both projections (#381), and a
+            // molecule's bond kernel, created on its first pick (#560).
             let mut nearest = crate::gpu_pick::NearestPickPipelines::new(set);
             nearest.ensure(&bundle);
             nearest.ensure_3d(&bundle);
+            nearest.ensure_bonds_3d(&bundle);
+        }
+        // The molecule pipelines (#560), created only when a 3D panel draws
+        // a molecule and never prewarmed.
+        for pass in data_render::molecule::MoleculePass::ALL {
+            renderer.pipelines.ensure_molecule_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.style_bgl,
+                    &renderer.molecule_bgl,
+                    &renderer.surface_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
         }
         data_render::stream_field::Pipelines::new(
             &device,

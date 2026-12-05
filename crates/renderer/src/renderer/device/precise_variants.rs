@@ -477,6 +477,13 @@ pub(in crate::renderer) fn items_pipeline_labels(
                     }
                 }
             }
+            // A molecule on a 3D panel (#560): its four pipelines, which
+            // `ensure_molecule_pipelines` creates at once.
+            if config.view_3d().is_some() && render_type.molecule().is_some() {
+                for pass in data_render::molecule::MoleculePass::ALL {
+                    each(pass.label());
+                }
+            }
             if config.ternary().is_some() && render_type.ternary_region().is_some() {
                 for pass in data_render::ternary_region::TernaryRegionPass::ALL {
                     each(pass.label());

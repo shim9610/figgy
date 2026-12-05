@@ -548,16 +548,31 @@ pub(crate) fn browser_on_demand_compute_source(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 14] {
+) -> [crate::browser_compile::RenderSource<'static>; 16] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
-    let [h, i, j, k, l, m, n] = browser_on_demand_sources(set);
-    [a, b, c, d, e, f, g, h, i, j, k, l, m, n]
+    let [h, i, j, k, l, m, n, o, p] = browser_on_demand_sources(set);
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]
 }
 
-/// The modules compiled on demand (#299): vector, 3D surface and ternary
-/// region.
+/// The modules compiled on demand (#299): vector, 3D surface, ternary
+/// region and molecule (#560).
 #[cfg(target_arch = "wasm32")]
-fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderSource<'static>; 7] {
+fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderSource<'static>; 9] {
+    use super::molecule::MoleculePass;
+    const ATOMS: [(&str, &str); 2] = [
+        ("molecule atoms", "figgy molecule atom pipeline"),
+        (
+            "picked molecule atom",
+            "figgy molecule picked atom pipeline",
+        ),
+    ];
+    const BONDS: [(&str, &str); 2] = [
+        ("molecule bonds", "figgy molecule bond pipeline"),
+        (
+            "picked molecule bond",
+            "figgy molecule picked bond pipeline",
+        ),
+    ];
     const SURFACE: [(&str, &str); 5] = [
         ("3D surface", "figgy surface pipeline"),
         ("selected 3D surface", "figgy surface selection pipeline"),
@@ -623,7 +638,11 @@ fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderS
         ],
     );
     let [a, b, c, d, e, f] = sources;
-    [a, b, c, d, e, f, region]
+    let atoms: crate::browser_compile::RenderSource<'static> =
+        (MoleculePass::Atoms.source(set), &ATOMS);
+    let bonds: crate::browser_compile::RenderSource<'static> =
+        (MoleculePass::Bonds.source(set), &BONDS);
+    [a, b, c, d, e, f, region, atoms, bonds]
 }
 
 /// Compile the render pipelines `feature` includes (all for `None`) through

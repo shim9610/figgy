@@ -585,6 +585,25 @@ impl SeriesConfig {
         )
     }
 
+    /// A molecule on a 3D chart (#560): atoms at `(x, y, z)` with the atomic
+    /// numbers in `elements`, ball-and-stick in element colours, no bonds
+    /// until [`crate::molecule::MoleculeSeries::with_bonds`] gives them.
+    pub fn molecule(
+        id: impl Into<String>,
+        x: impl Into<ColumnId>,
+        y: impl Into<ColumnId>,
+        z: impl Into<ColumnId>,
+        elements: impl Into<ColumnId>,
+    ) -> Self {
+        Self::of_kind(
+            id,
+            x,
+            y,
+            DataRenderType::Molecule(crate::molecule::MoleculeSeries::new(elements)),
+        )
+        .with_z_column(Some(z.into()))
+    }
+
     /// Channel `channel` of the monotonic group `group` (#271), drawn as a
     /// line in the host default style. Its envelope columns are named after
     /// the series ([`SeriesConfig::monotonic_column_ids`]); the renderer
