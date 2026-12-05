@@ -390,7 +390,7 @@ WGSL bytes of each assembled module (basic set, full set):
 
 | Module | Basic | Full |
 |---|---:|---:|
-| Molecule (`MOLECULE_SHADER_BY_SET`) | 55,112 | 65,517 |
+| Molecule (`MOLECULE_SHADER_BY_SET`; 55,422 / 65,827 since #562 moved its shared helpers to `molecule_shared.wgsl`) | 55,112 | 65,517 |
 | Bond pick (`NEAREST_PICK_BOND_3D_MODULE`) | 54,331 | 64,736 |
 | For comparison: the 3D scatter's module (`SCATTER_SHADER_BY_SET`) | 77,281 | 87,686 |
 
@@ -485,6 +485,98 @@ The molecule's first frame on lavapipe is 1.56 times the 3D scatter's at
 and 0.55 times the scatter's at 100,116 (the later frame 0.45 times), whose
 instanced markers pay the same per-instance cost. A physical GPU draws either scene within a frame.
 
+## Cartoons (#562)
+
+A cartoon series draws a residue trace as a coil tube, helix ribbons or
+cylinders, strand arrows and a nucleic tube, built in the vertex shader from
+the trace on every draw (`crates/renderer/MOLECULE.md#cartoon`). One module,
+assembled with `wgsl_module!` from the shared fragments,
+`molecule/molecule_shared.wgsl` (the molecule module's id colour, outline,
+clip and cull helpers, moved there unchanged) and `data_render/cartoon/`,
+with no field, contour, polar, probability or axis-break code reachable from
+the basic set, no arrays, no compute work and no `frag_depth` (early depth
+stays on). At most two render pipelines: the residues in the panel
+composite, created when a 3D panel first draws a cartoon, and the picked
+residue in the live slot, created when a selection first names one. None is
+prewarmed; in the browser they compile on demand through the compile queue
+(`a_cartoon_waits_for_its_module`). The pick adds no kernel: the bond
+kernel gains a trace mode, compiled on a cartoon's or molecule's first pick.
+
+WGSL bytes of each assembled module (basic set, full set):
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Cartoon (`CARTOON_SHADER_BY_SET`) | 58,217 | 68,622 |
+| Molecule (`MOLECULE_SHADER_BY_SET`, with the shared fragment) | 55,422 | 65,827 |
+| Bond pick with the trace mode (`NEAREST_PICK_BOND_3D_MODULE`) | 56,688 | 67,093 |
+| For comparison: the 3D scatter's module (`SCATTER_SHADER_BY_SET`) | 77,281 | 87,686 |
+
+The scenes (`crates/renderer/tests/cartoon_measure.rs`, and
+`crates/web/tests/cartoon_timing.rs` in the browser): a synthetic
+protein–RNA complex sized like PDB 1URN (a 91-residue protein of three
+β-strands, two α-helices and coil, and a 21-nucleotide RNA strand: 112
+residues, `tests/support/cartoon_scene.rs`), and 893 copies of it on a
+lattice (100,016 residues). Beside each, the molecule series with one atom
+per residue and the host's bonds between consecutive residues of a chain
+(ball-and-stick), and the 3D scatter of the same rows. Structure colours,
+ceramic material. Median of three runs, each in a fresh process (lavapipe,
+`MESA_SHADER_CACHE_DISABLE=true`, the first `export_rgba` at 1x; Mesa
+25.2.8 on a 4-core container) or a fresh browser (headed Chromium
+158.0.8127.88 with SwiftShader under Xvfb, `first_frame_ready` after the
+series is set); the later frame is lavapipe's second export or the
+browser's frame after a one-degree orbit; the first pick is the first typed
+pick of a residue (`pick_data`), after the chart was drawn. Measured on
+2026-12-05.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Cartoon, 112 residues | 0.59 s (0.52–0.61) | 0.46 s | 0.94 s |
+| Molecule, 112 atoms | 0.67 s (0.60–0.69) | 0.53 s | 1.06 s |
+| 3D scatter, 112 points | 0.42 s (0.41–0.45) | 0.39 s | 0.46 s |
+| Cartoon, 100,016 residues | 0.75 s (0.75–0.77) | 0.58 s | 0.97 s |
+| Molecule, 100,016 atoms | 0.84 s (0.82–0.85) | 0.66 s | 1.05 s |
+| 3D scatter, 100,016 points | 0.82 s (0.81–0.82) | 0.77 s | 0.43 s |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Cartoon, 112 residues | 1.55 s (1.31–1.66) | 0.19 s | 3.43 s |
+| Molecule, 112 atoms | 1.46 s (1.46–1.52) | 0.06 s | 3.28 s |
+| 3D scatter, 112 points | 0.97 s (0.96–1.32) | 0.09 s | 2.73 s |
+| Cartoon, 100,016 residues | 3.63 s (3.50–3.92) | 2.84 s | 3.08 s |
+| Molecule, 100,016 atoms | 3.48 s (3.33–3.55) | 2.44 s | 3.05 s |
+| 3D scatter, 100,016 points | 8.10 s (8.05–8.21) | 7.54 s | 3.58 s |
+
+The cartoon's first frame is in the molecule series' range on both
+adapters at both sizes.
+
+What each change bought on the 100,016-residue scene (single runs):
+
+- **The first implementation** drew 288 synthetic vertices per residue
+  (six bands of eight quads, non-indexed): lavapipe 7.4 s. With every
+  vertex culled at the top of the vertex shader it was 0.8 s, so the cost
+  was the vertex work: each ring's frame was computed for each of the
+  roughly 40 vertices that referenced it.
+- **Indexed draws of a fixed grid.** A residue is 72 vertices (nine ring
+  slots of eight) and one 16-bit index buffer holds the grid's topology for
+  910 residues, the same for every trace; each vertex is shaded once.
+  lavapipe 7.4 s → 3.2 s. Culling the joining and closing bands where the
+  section does not change (after reading three of the seven rows), and
+  placing each trace row once instead of twice, were within the noise
+  (3.2 s → 2.9 s).
+- **The thin level of detail.** In the browser the indexed cartoon took
+  50 s: SwiftShader paid 18 s with every vertex culled at once, so its cost
+  is per index and primitive, and the scene drew 9.6 million triangles for
+  residues about a pixel long. A cartoon whose widest section spans under
+  two output pixels (a display parameter from the camera and the axes) is
+  drawn as a band across the view along the same spline, four triangles
+  per residue through the index buffer's second part. lavapipe 2.9 s →
+  0.75 s; browser 50 s → 3.6 s. The 112-residue scene is drawn in full
+  sections (its widest section spans about 20 pixels).
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -557,3 +649,9 @@ basic 세트에는 field, contour, polar, probability, axis-break 코드가 닿�
 0.60초(3D 산점도 0.38초), Chromium + SwiftShader에서 1.32초(0.97초)다. SwiftShader는 인스턴스마다 고정 비용을 내므로 사각형을
 인스턴싱하지 않고 정점 번호로 그린다. 그 결과 100,116개 원자의 브라우저 이후 프레임이 16.2초에서 3.2초로, 첫 프레임이 17.1초에서
 4.1초로 줄어 3D 산점도(7.0초, 7.4초)보다 빠르다.
+
+카툰(#562)은 잔기 추적선에서 튜브·리본·원기둥·화살표를 정점 셰이더가 그리기마다 만든다. 파이프라인은 최대 두 개이고 피킹은
+결합 커널의 trace 모드를 쓴다. 첫 구현(잔기당 비인덱스 정점 288개)은 100,016개 잔기에서 lavapipe 7.4초였다. 고정 격자 인덱스
+버퍼로 정점을 한 번만 셰이딩해 3.2초로 줄였고, 넓은 단면이 2픽셀보다 작을 때 시선을 향한 띠로 그리는 얇은 LOD로 lavapipe 0.75초,
+브라우저 50초에서 3.6초가 되었다. 분자 시리즈(0.84초, 3.5초)와 같은 범위이며, 112개 잔기 장면도 lavapipe 0.59초, 브라우저
+1.55초로 분자(0.67초, 1.46초)와 비슷하다.

@@ -173,6 +173,8 @@ pub const CARTOON_THIN_PX: f64 = 2.0;
 pub const CARTOON_THIN_INDICES: u32 = 12;
 pub const CARTOON_THIN_VERTICES: u32 = 6;
 
+const _: () = assert!(CARTOON_THIN_VERTICES <= CARTOON_RESIDUE_VERTICES);
+
 /// Whether `config`'s cartoon of widest section `widest` (data units on
 /// `bottom_x`) is drawn at the thin level: the section spans fewer than
 /// [`CARTOON_THIN_PX`] output pixels at `scale` (the display scale), by the
