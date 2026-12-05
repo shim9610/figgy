@@ -372,6 +372,88 @@ only, and lavapipe stores only a header in it, so it does not shorten the
 lavapipe times above. The calls and what is not cached are in
 [API.md](../crates/renderer/API.md#pipeline-cache-native).
 
+## Molecules (#560)
+
+A molecule series draws atoms and bonds as sphere and cylinder impostors
+(`crates/renderer/MOLECULE.md`). Two modules, assembled with `wgsl_module!`
+from the shared fragments and `data_render/molecule/`, with no field,
+contour, polar, probability or axis-break code reachable from the basic set,
+no arrays and no compute work. At most four render pipelines: the atoms and
+the bonds in the panel composite, created when a 3D panel first draws a
+molecule, and the picked atom and bond in the live slot, created when a
+selection first names one. None is prewarmed; in the browser they compile
+on demand through the compile queue. The bonds' pick kernel (the nearest
+entry with `nearest_project_bond_3d.wgsl`) compiles on a molecule's first
+pick.
+
+WGSL bytes of each assembled module (basic set, full set):
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Atoms (`MOLECULE_ATOM_SHADER_BY_SET`) | 46,181 | 56,586 |
+| Bonds (`MOLECULE_BOND_SHADER_BY_SET`) | 49,008 | 59,413 |
+| Bond pick (`NEAREST_PICK_BOND_3D_MODULE`) | 54,331 | 64,736 |
+| For comparison: the 3D scatter's module (`SCATTER_SHADER_BY_SET`) | 77,281 | |
+
+The scenes (`crates/renderer/tests/molecule_measure.rs`, and
+`crates/web/tests/molecule_timing.rs` in the browser): a synthetic B-DNA
+dodecamer shaped like PDB 1BNA (486 atoms, 867 host bonds), and 206 copies
+of it on a lattice (100,116 atoms, 178,602 bonds), each beside a 3D scatter
+of the same atoms. Ball-and-stick, element colours, ceramic material. Median
+of three runs, each in a fresh process (lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
+the first `export_rgba` at 1x) or a fresh browser (headed Chromium
+158.0.8127.88 with SwiftShader under Xvfb, `first_frame_ready` after the
+series is set); the first pick is the first typed pick of an atom
+(`pick_data` to its answer), after the chart was drawn. lavapipe is Mesa
+25.2.8 on a 4-core container. Measured on 2026-12-05.
+
+| Scene | lavapipe first frame | first pick | Chromium + SwiftShader first frame | first pick |
+|---|---:|---:|---:|---:|
+| Molecule, 486 atoms | 1.11 s (1.06–1.14) | 0.90 s | 1.67 s (1.59–1.67) | 2.64 s |
+| 3D scatter, 486 points | 0.37 s (0.37–0.42) | 0.49 s | 0.92 s (0.86–1.14) | 2.50 s |
+| Molecule, spacefill (atoms only), 486 atoms | 0.68 s (0.66–0.70) | 0.60 s | | |
+| Molecule, 100,116 atoms | 1.48 s (1.36–1.50) | 0.93 s | 17.13 s (17.13–17.61) | 2.61 s |
+| 3D scatter, 100,116 points | 0.80 s (0.76–0.83) | 0.54 s | 7.18 s (7.15–7.40) | 3.77 s |
+
+A later frame (one run: lavapipe exports again; the browser draws again
+after the camera turns by a degree, with every pipeline compiled):
+
+| Scene | lavapipe | Chromium + SwiftShader |
+|---|---:|---:|
+| Molecule, 486 atoms | 0.95 s | 0.30 s |
+| 3D scatter, 486 points | 0.33 s | 0.12 s |
+| Molecule, 100,116 atoms | 1.29 s | 16.18 s |
+| 3D scatter, 100,116 points | 0.75 s | 6.74 s |
+
+lavapipe's export creates its target's pipelines on every call, so its
+later export pays the creation again; the browser's later frame does not.
+
+Where the gap to the 3D scatter comes from, by removing one part at a time
+from the 486-atom scene on lavapipe:
+
+- The shared material (`material_surface`, as the lit 3D surfaces use it)
+  costs about 0.17 s per lit pipeline at its first draw: two for a
+  ball-and-stick molecule, one for spacefill.
+- The second pipeline: the bonds add about 0.4 s over spacefill.
+- The colour modes and the element table were compiled once per call site
+  (#363): the atom entry called the element lookup for its colour and its
+  radius, and a bond vertex the colour for both ends. Each entry now has
+  one call site of each: the atom entry looks its element up once, and a
+  bond is drawn as two halves whose vertices compute one atom's colour.
+  The first frame fell from 1.21 s (1.21–1.29) to 1.11 s, and the picked
+  passes, no longer created without a selection, take nothing from it.
+
+The rest is the impostors themselves: a ray-sphere and a ray-cylinder
+intersection, `frag_depth` and the shading, in two pipelines where the
+scatter has one. The molecule's first frame is in the range of the other
+lit 3D series in "First frames on software GPUs" above (0.71 to 1.34 s on
+lavapipe). The 100,116-atom browser frame is bound by SwiftShader's
+rasterization, not by compilation: its later frame takes as long as its
+first, and the molecule issues 457,320 quads (an atom, two bond halves)
+where the scatter issues 100,116. Writing `frag_depth` turns off early
+depth rejection for these two pipelines, so every fragment of every quad
+is shaded. A physical GPU draws either scene within a frame.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -434,3 +516,11 @@ GPU 환경에서 얻은 결과다. 실제 GPU의 실행 속도나 macOS 정밀�
 네이티브 호스트는 컴파일한 파이프라인을 저장했다가 다음 실행에서 불러올 수도 있다(#478,
 `RendererDevice::with_pipeline_cache`). wgpu는 이 캐시를 Vulkan에서만 구현하고 lavapipe는 헤더만 저장하므로
 위 lavapipe 측정 시간을 줄이지 않는다. 호출과 캐시하지 않는 대상은 [API.md](../crates/renderer/API.md#pipeline-cache-native)에 있다.
+
+분자 시리즈(#560)는 원자와 결합을 구·원기둥 impostor로 그린다. 모듈 두 개는 기존 공유 조각과 `data_render/molecule/`로만 조립하며
+basic 세트에는 field, contour, polar, probability, axis-break 코드가 닿지 않는다. 렌더 파이프라인은 최대 네 개로, 원자와 결합은
+3D 패널이 분자를 처음 그릴 때, 선택 강조 두 개는 선택이 처음 생길 때 만든다. 프리웜에는 넣지 않고, 브라우저에서는 컴파일 큐로
+필요할 때 컴파일한다. 486개 원자의 첫 프레임은 lavapipe에서 1.11초(3D 산점도 0.37초), Chromium + SwiftShader에서 1.67초(0.92초)다.
+차이는 공유 material(조명 파이프라인당 약 0.17초), 결합용 두 번째 파이프라인, 그리고 ray-cast와 `frag_depth` 자체에서 온다. 색 모드와
+원소 표를 진입점마다 한 번만 호출하도록 바꿔(#363의 교훈) 첫 프레임을 1.21초에서 1.11초로 줄였다. 100,116개 원자의 브라우저 프레임은
+컴파일이 아니라 SwiftShader 래스터화가 좌우하며, 이후 프레임도 첫 프레임만큼 걸린다.

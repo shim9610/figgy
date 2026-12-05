@@ -632,7 +632,7 @@ mod tests {
 
     fn chart_3d() -> Config {
         let mut config = crate::defaults::config();
-        config.set_view_3d(Some(crate::view3d::View3d::default()));
+        config.set_view_3d(Some(crate::view3d::View3d::new()));
         config
     }
 

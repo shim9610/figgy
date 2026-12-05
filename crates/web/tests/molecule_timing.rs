@@ -190,8 +190,14 @@ async fn first_frame_and_first_pick() {
         .unwrap();
     chart.first_frame_ready().await.unwrap();
     let first_frame = now() - started;
-    // A later frame: the same draw with every pipeline compiled.
+    // A later frame: the camera turned by a degree, so the scene is drawn
+    // again with every pipeline compiled.
+    let mut turned: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    turned.orbit_view(1.0, 0.0);
     let started = now();
+    chart
+        .set_config_json(&serde_json::to_string(&turned).unwrap())
+        .unwrap();
     chart.frame().unwrap();
     chart.wait_submitted_work().await.unwrap();
     let later_frame = now() - started;

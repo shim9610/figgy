@@ -182,17 +182,18 @@ impl NearestPickPipelines {
         &mut self,
         bundle: &PickPipelineBundle,
     ) -> &wgpu::ComputePipeline {
-        if self.bonds_3d.is_none() {
-            let layout = Self::layout_3d(bundle, &self.ensure_3d(bundle).1);
-            let set = self.set;
-            self.bonds_3d = Some(Self::create(
+        // The camera group layout is the atoms' 3D kernel's: a molecule's
+        // pick runs both.
+        let view_bgl = self.ensure_3d(bundle).1.clone();
+        let set = self.set;
+        self.bonds_3d.get_or_insert_with(|| {
+            Self::create(
                 bundle,
                 set,
                 NEAREST_PICK_BOND_3D_MODULE,
-                &layout,
-            ));
-        }
-        self.bonds_3d.as_ref().expect("created above")
+                &Self::layout_3d(bundle, &view_bgl),
+            )
+        })
     }
 
     /// The 3D kernels' layout over the camera group `view_bgl`.
