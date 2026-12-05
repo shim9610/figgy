@@ -58,6 +58,23 @@ pub(crate) const NEAREST_PICK_3D_MODULE: (&str, AssembledBySet) = (
     ),
 );
 
+/// A molecule's bonds on a 3D chart (#560): the same kernel with the bond
+/// placement, the segment between the two atoms each bond names. Created
+/// on the first pick of a molecule series only.
+pub(crate) const NEAREST_PICK_BOND_3D_MODULE: (&str, AssembledBySet) = (
+    "figgy GPU pick nearest-datum bond 3D shader",
+    assembled_by_set!(
+        "gpu_pick/core.wgsl",
+        set,
+        "data_render/common/projection.wgsl",
+        "data_render/common/sample_validity.wgsl",
+        "data_render/common/project_3d.wgsl",
+        "data_render/molecule/molecule_element.wgsl",
+        "gpu_pick/nearest_project_bond_3d.wgsl",
+        "gpu_pick/nearest_entry.wgsl",
+    ),
+);
+
 /// The nearest-datum pipelines a browser renderer compiles ahead of a
 /// chart's first pick (#381): the flat and the 3D projection, each with
 /// the label its compile queue tracks it by (both pipelines carry the same
@@ -89,6 +106,8 @@ pub(crate) struct NearestPickPipelines {
     set: ShaderSet,
     flat: Option<wgpu::ComputePipeline>,
     view3d: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
+    /// A molecule's bonds (#560), on the 3D layout.
+    bonds_3d: Option<wgpu::ComputePipeline>,
 }
 
 impl NearestPickPipelines {
@@ -97,6 +116,7 @@ impl NearestPickPipelines {
             set,
             flat: None,
             view3d: None,
+            bonds_3d: None,
         }
     }
 
@@ -157,6 +177,44 @@ impl NearestPickPipelines {
         })
     }
 
+    /// The bond pipeline of a molecule (#560), on the 3D chart's layout.
+    pub(crate) fn ensure_bonds_3d(
+        &mut self,
+        bundle: &PickPipelineBundle,
+    ) -> &wgpu::ComputePipeline {
+        if self.bonds_3d.is_none() {
+            let layout = Self::layout_3d(bundle, &self.ensure_3d(bundle).1);
+            let set = self.set;
+            self.bonds_3d = Some(Self::create(
+                bundle,
+                set,
+                NEAREST_PICK_BOND_3D_MODULE,
+                &layout,
+            ));
+        }
+        self.bonds_3d.as_ref().expect("created above")
+    }
+
+    /// The 3D kernels' layout over the camera group `view_bgl`.
+    fn layout_3d(
+        bundle: &PickPipelineBundle,
+        view_bgl: &wgpu::BindGroupLayout,
+    ) -> wgpu::PipelineLayout {
+        crate::gpu_compile::pipeline_layout(
+            &bundle.device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy GPU pick nearest-datum 3D layout"),
+                bind_group_layouts: &[
+                    Some(&bundle.query_data_bgl),
+                    Some(&bundle.query_work_bgl),
+                    Some(&bundle.arc_bgl),
+                    Some(view_bgl),
+                ],
+                immediate_size: 0,
+            },
+        )
+    }
+
     /// The 3D chart's pipeline and its camera group layout.
     pub(crate) fn ensure_3d(
         &mut self,
@@ -172,19 +230,7 @@ impl NearestPickPipelines {
                     entries: &VIEW3D_ENTRIES,
                 },
             );
-            let layout = crate::gpu_compile::pipeline_layout(
-                device,
-                &wgpu::PipelineLayoutDescriptor {
-                    label: Some("figgy GPU pick nearest-datum 3D layout"),
-                    bind_group_layouts: &[
-                        Some(&bundle.query_data_bgl),
-                        Some(&bundle.query_work_bgl),
-                        Some(&bundle.arc_bgl),
-                        Some(&view_bgl),
-                    ],
-                    immediate_size: 0,
-                },
-            );
+            let layout = Self::layout_3d(bundle, &view_bgl);
             (
                 Self::create(bundle, set, NEAREST_PICK_3D_MODULE, &layout),
                 view_bgl,
@@ -202,6 +248,28 @@ pub(crate) struct NearestSlot {
     pub(crate) query: GpuPickQuery,
     pub(crate) layer: crate::LayerRef,
     pub(crate) view3d: Option<(crate::data_render::surface_mesh::View3dGpu, (u32, u32))>,
+    /// A molecule's bond slot (#560): its registry columns are the bond
+    /// endpoint columns, and this names the atoms' x and y lane bases and
+    /// the atom count (the heights are `view3d`'s). Placed by the bond
+    /// kernel; its datum is a bond.
+    pub(crate) bonds: Option<NearestBonds>,
+}
+
+/// The atoms a molecule's bond slot reads (#560): their x and y lane
+/// bases, their count, and what their drawn radii are made of (the element
+/// column, the radius column's lane base plus one or 0 for none, the
+/// representation's scale or fixed radius, and box units per data unit), so
+/// the bond is measured outside the balls at its ends.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NearestBonds {
+    pub(crate) x_base: u32,
+    pub(crate) y_base: u32,
+    pub(crate) atoms: u32,
+    pub(crate) element_base: u32,
+    pub(crate) radius_base_plus_one: u32,
+    pub(crate) atom_scale: f32,
+    pub(crate) fixed_radius: f32,
+    pub(crate) radius_to_box: f32,
 }
 
 /// One series' datum nearest to the cursor.
@@ -216,6 +284,10 @@ pub struct NearestDatum {
     pub point_index: usize,
     /// Its screen distance to the cursor in canvas pixels.
     pub distance_px: f32,
+    /// Whether the datum is a molecule's bond (#560): `point_index` is then
+    /// the bond's row. A point hit never answers a bond; the typed pick
+    /// does (`PickedData::MoleculeBond`).
+    pub bond: bool,
 }
 
 impl NearestDatum {
@@ -234,6 +306,7 @@ impl NearestDatum {
             series_id,
             point_index,
             distance_px,
+            bond: false,
         }
     }
 }
@@ -255,6 +328,9 @@ pub struct NearestPickTicket {
     identities: Arc<[PickIdentity]>,
     /// Each slot's layer, by registry position.
     layers: Vec<crate::LayerRef>,
+    /// Whether each slot holds a molecule's bonds (#560), by registry
+    /// position.
+    bonds: Vec<bool>,
     active: crate::LayerRef,
     pub(crate) monotonic: Vec<crate::renderer::MonotonicPickRows>,
     _charge: Option<GpuByteCharge>,
@@ -266,6 +342,7 @@ impl NearestPickTicket {
             readback: None,
             identities: Arc::from([]),
             layers: Vec::new(),
+            bonds: Vec::new(),
             active: crate::LayerRef::Base,
             monotonic: Vec::new(),
             _charge: None,
@@ -348,6 +425,7 @@ impl NearestPickTicket {
             })?;
         let identities = &self.identities;
         let layers = &self.layers;
+        let bonds = &self.bonds;
         let monotonic = &self.monotonic;
         let size = CANDIDATE_BYTES as usize;
         readback.finish_checked(|mapped| -> Result<(), GpuPickError> {
@@ -381,6 +459,7 @@ impl NearestPickTicket {
                     series_id: identity.series_id.clone(),
                     point_index,
                     distance_px: candidate.distance_px,
+                    bond: bonds.get(slot).copied().unwrap_or(false),
                 });
             }
             Ok(())
@@ -768,8 +847,13 @@ impl GpuPickEngine {
             .then(|| pipelines.ensure(&self.bundle).clone());
         let view3d = slots
             .iter()
-            .any(|slot| slot.view3d.is_some())
+            .any(|slot| slot.view3d.is_some() && slot.bonds.is_none())
             .then(|| pipelines.ensure_3d(&self.bundle).0.clone());
+        // A molecule's bonds (#560): created on the first pick that has one.
+        let bonds_3d = slots
+            .iter()
+            .any(|slot| slot.bonds.is_some())
+            .then(|| pipelines.ensure_bonds_3d(&self.bundle).clone());
         let mut layers = Vec::new();
         layers
             .try_reserve_exact(slots.len())
@@ -801,11 +885,31 @@ impl GpuPickEngine {
                 params.size_map[2] = base;
                 params.size_map[3] = len;
             }
+            // A molecule's bond slot reads its atoms where a point vector
+            // reads its components (a bond slot has none).
+            if let Some(bonds) = slot.bonds {
+                params.vector = [bonds.x_base, bonds.y_base, bonds.atoms, bonds.element_base];
+                params.vector_px = [
+                    bonds.atom_scale,
+                    bonds.fixed_radius,
+                    bonds.radius_to_box,
+                    0.0,
+                ];
+                // The line's reserved lane (a bond slot draws no line).
+                params.line[3] = bonds.radius_base_plus_one;
+            }
             self.bundle
                 .queue
                 .write_buffer(&series.query_params, 0, bytemuck::bytes_of(&params));
             layers.push(slot.layer);
         }
+        let mut bonds = Vec::new();
+        bonds
+            .try_reserve_exact(slots.len())
+            .map_err(|_| GpuPickError::AllocationFailed {
+                resource: "nearest pick bond slots",
+            })?;
+        bonds.extend(slots.iter().map(|slot| slot.bonds.is_some()));
         let readback = create_buffer_checked(
             &tally,
             device,
@@ -828,9 +932,10 @@ impl GpuPickEngine {
             for ((registered, slot), camera) in self.registry.slots.iter().zip(slots).zip(&cameras)
             {
                 let series = &registered.gpu;
-                let pipeline = match (&slot.view3d, &flat, &view3d) {
-                    (None, Some(flat), _) => flat,
-                    (Some(_), _, Some(view3d)) => view3d,
+                let pipeline = match (&slot.view3d, slot.bonds, &flat, &view3d, &bonds_3d) {
+                    (Some(_), Some(_), _, _, Some(bonds)) => bonds,
+                    (None, None, Some(flat), _, _) => flat,
+                    (Some(_), None, _, Some(view3d), _) => view3d,
                     _ => return Err(GpuPickError::InvalidGpuResult),
                 };
                 pass.set_pipeline(pipeline);
@@ -873,6 +978,7 @@ impl GpuPickEngine {
             )),
             identities: Arc::clone(&self.registry.identities),
             layers,
+            bonds,
             active,
             monotonic: Vec::new(),
             _charge: Some(tally.into_charge(&self.bundle.ledger, GpuResourceKind::Readback)),
@@ -917,6 +1023,7 @@ mod tests {
             },
             layer: crate::LayerRef::Base,
             view3d: None,
+            bonds: None,
         }
     }
 

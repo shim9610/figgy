@@ -148,6 +148,14 @@ pub enum PickedData {
     },
     /// A vertex of a Feynman series (#234): its row in `vertices`.
     /// `distance_px` is the distance to its marker, 0 on it.
+    /// One bond of a molecule series (#560): its row in the bond columns.
+    /// An atom answers as [`Self::Point`] with its atom row.
+    MoleculeBond {
+        source_id: Option<String>,
+        series_id: String,
+        bond_index: usize,
+        distance_px: f32,
+    },
     FeynmanVertex {
         source_id: Option<String>,
         series_id: String,
@@ -182,6 +190,7 @@ impl PickedData {
             | Self::ContourLevel { source_id, .. }
             | Self::ValueLabel { source_id, .. }
             | Self::MeshTriangle { source_id, .. }
+            | Self::MoleculeBond { source_id, .. }
             | Self::FeynmanVertex { source_id, .. }
             | Self::FeynmanPropagator { source_id, .. }
             | Self::FeynmanLabel { source_id, .. } => source_id.as_deref(),
@@ -196,6 +205,7 @@ impl PickedData {
             | Self::ContourLevel { series_id, .. }
             | Self::ValueLabel { series_id, .. }
             | Self::MeshTriangle { series_id, .. }
+            | Self::MoleculeBond { series_id, .. }
             | Self::FeynmanVertex { series_id, .. }
             | Self::FeynmanPropagator { series_id, .. }
             | Self::FeynmanLabel { series_id, .. } => series_id,
@@ -210,6 +220,7 @@ impl PickedData {
             | Self::ContourLevel { distance_px, .. }
             | Self::ValueLabel { distance_px, .. }
             | Self::MeshTriangle { distance_px, .. }
+            | Self::MoleculeBond { distance_px, .. }
             | Self::FeynmanVertex { distance_px, .. }
             | Self::FeynmanPropagator { distance_px, .. }
             | Self::FeynmanLabel { distance_px, .. } => *distance_px,
@@ -265,6 +276,16 @@ impl PickedData {
                 level_index: *level_index,
                 x_index: *x_index,
                 y_index: *y_index,
+            },
+            Self::MoleculeBond {
+                source_id,
+                series_id,
+                bond_index,
+                ..
+            } => crate::config::PickedDataRef::MoleculeBond {
+                source_id: source_id.clone(),
+                series_id: series_id.clone(),
+                bond_index: *bond_index,
             },
             Self::ValueLabel {
                 source_id,

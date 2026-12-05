@@ -56,6 +56,10 @@ pub(in crate::renderer) fn validate_renderer_series(
         {
             continue;
         }
+        if let Some(molecule) = item.render_type.molecule() {
+            validate_molecule_series(pool, config, item, molecule)?;
+            continue;
+        }
         if let Some(mesh) = item.render_type.tri_mesh() {
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
@@ -248,6 +252,63 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
             len: len(&mesh.values.column),
             triangles: u64::from(stats.triangles),
         }));
+    }
+    Ok(())
+}
+
+/// A molecule series' registration rules (#560): every column it names is
+/// registered and resident (rule 8: a streamed one is refused), and each
+/// bond endpoint column's values, by its scalar statistics, lie within the
+/// atom rows. Only the statistics and the lengths are read, never a value.
+/// A later upload that shortens an atom column is not re-checked: the draw
+/// skips a bond that names an atom past the end.
+pub(in crate::renderer) fn validate_molecule_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    molecule: &crate::MoleculeSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let z = config
+        .drawn_z_column(item)
+        .ok_or_else(|| fail(crate::RuleKind::MoleculeWithoutZColumn))?;
+    let mut atoms = u64::MAX;
+    for id in [item.x_column.as_str(), item.y_column.as_str(), z]
+        .into_iter()
+        .chain(
+            [
+                Some(&molecule.elements),
+                molecule.radius.as_ref(),
+                molecule.chain.as_ref(),
+                molecule.residue.as_ref(),
+                molecule.value.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(String::as_str),
+        )
+    {
+        validate_registered_column(pool, id)?;
+        if pool.value_range(id).is_none() {
+            return Err(fail(crate::RuleKind::StreamedMolecule));
+        }
+        atoms = atoms.min(pool.column_len(id).unwrap_or(0));
+    }
+    if let Some(bonds) = &molecule.bonds {
+        for id in bonds.columns() {
+            validate_registered_column(pool, id)?;
+            let Some((min, max)) = pool.value_range(id) else {
+                return Err(fail(crate::RuleKind::StreamedMolecule));
+            };
+            let endpoint = id == &bonds.from || id == &bonds.to;
+            // An empty range (no finite value) names no atom.
+            if endpoint && min <= max && (min < 0.0 || max >= atoms as f64) {
+                return Err(fail(crate::RuleKind::MoleculeBondIndex));
+            }
+        }
     }
     Ok(())
 }

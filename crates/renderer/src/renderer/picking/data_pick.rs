@@ -394,7 +394,32 @@ impl Renderer {
             });
         self.chart_states = states;
         let (encoded, cpu, layer) = match typed? {
-            TypedPick::Surface(ticket) => return Ok(ticket),
+            TypedPick::Surface(ticket) => {
+                // A 3D chart's molecules (#560) are not in its ID render:
+                // they answer through the inked nearest-datum pick.
+                let molecules: Vec<String> = self
+                    .chart_states
+                    .get(&id)
+                    .map(|state| {
+                        state
+                            .series
+                            .iter()
+                            .filter(|cfg| cfg.render_type.molecule().is_some())
+                            .map(|cfg| cfg.series_id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if molecules.is_empty() {
+                    return Ok(ticket);
+                }
+                let point = self.pick_chart_inked(id, request)?;
+                return Ok(
+                    ticket.with_molecules(crate::gpu_data_pick::SurfaceMoleculePick {
+                        point,
+                        molecules,
+                    }),
+                );
+            }
             TypedPick::Encoded {
                 encoded,
                 cpu,
@@ -929,7 +954,13 @@ enum TypedPick {
 /// chart's first on-screen prepare it would hit nothing. A chart of body,
 /// field and mesh series answers its typed hits without the ink.
 fn typed_pick_reads_ink(config: &Config, series: &[SeriesConfig]) -> bool {
-    // A 3D chart is picked by its ID render, which reads no ink.
+    // A 3D chart is picked by its ID render, which reads no ink, but its
+    // molecules (#560) are picked by the ink and their nearest datum.
+    if config.view_3d().is_some() {
+        return series
+            .iter()
+            .any(|cfg| cfg.render_type.molecule().is_some());
+    }
     config.view_3d().is_none()
         && series.iter().any(|cfg| {
             let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);

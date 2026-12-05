@@ -435,6 +435,8 @@ pub struct Renderer {
     /// Vector data layout (pool + grid table + colourmap stops +
     /// `VectorParams`), group 2 of the assembled vector pipelines.
     vector_bgl: wgpu::BindGroupLayout,
+    /// Group 2 of the molecule modules (#560).
+    molecule_bgl: wgpu::BindGroupLayout,
     /// Category bar data layout (pool + `CategoryBarParams`), group 3 of the
     /// category bar pipelines and pick.
     category_bar_data_bgl: wgpu::BindGroupLayout,
@@ -500,6 +502,8 @@ pub struct Renderer {
     /// Per-vector-series group-2 state, keyed by `series_id`. Rebuilt only
     /// when its [`VectorSignature`] changes, like `field_cache`.
     vector_cache: HashMap<String, VectorScratch>,
+    /// Each molecule series' group-2 state (#560).
+    molecule_cache: HashMap<String, MoleculeScratch>,
     /// The envelopes of every monotonic group (#271) and the pool columns
     /// its series draw from: CPU state sized by the plot width and the
     /// channel count, never by the sample count (M3).

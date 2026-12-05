@@ -153,6 +153,7 @@ impl Renderer {
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
+        let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
             data_render::create_category_bar_data_bind_group_layout(&device);
         let parallel_bgl = data_render::create_parallel_data_bind_group_layout(&device);
@@ -224,6 +225,7 @@ impl Renderer {
             surface_bgl,
             region_bgl,
             vector_bgl,
+            molecule_bgl,
             category_bar_data_bgl,
             parallel_bgl,
             value_label_bgl,
@@ -240,6 +242,7 @@ impl Renderer {
             field_cache: HashMap::new(),
             value_map_cache: HashMap::new(),
             vector_cache: HashMap::new(),
+            molecule_cache: HashMap::new(),
             contour_label_pipelines: None,
             contour_cache: HashMap::new(),
             arc_pipelines: None,
@@ -341,6 +344,7 @@ impl Renderer {
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
+        let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
             data_render::create_category_bar_data_bind_group_layout(&device);
         let parallel_bgl = data_render::create_parallel_data_bind_group_layout(&device);
@@ -411,6 +415,7 @@ impl Renderer {
             surface_bgl,
             region_bgl,
             vector_bgl,
+            molecule_bgl,
             category_bar_data_bgl,
             parallel_bgl,
             value_label_bgl,
@@ -427,6 +432,7 @@ impl Renderer {
             field_cache: HashMap::new(),
             value_map_cache: HashMap::new(),
             vector_cache: HashMap::new(),
+            molecule_cache: HashMap::new(),
             contour_label_pipelines: None,
             contour_cache: HashMap::new(),
             arc_pipelines: None,

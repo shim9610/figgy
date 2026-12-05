@@ -70,6 +70,12 @@ pub struct SeriesLayers<'a> {
     /// A point vector series on a 3D chart (#211), drawn as `line_3d` is,
     /// before every series' 3D line.
     pub vector_3d: Option<vector::ColumnVectorLayer<'a>>,
+    /// A molecule series on a 3D chart (#560): its atoms and bonds, drawn
+    /// as `line_3d` is, after every series' 3D markers.
+    pub molecule: Option<super::molecule::ColumnMoleculeLayer>,
+    /// The picked atoms and bonds of a molecule series, in the live
+    /// highlight slot.
+    pub picked_molecule: Vec<super::molecule::ColumnMoleculePickedLayer>,
     pub selected_bars: Vec<ColumnBarSelectionLayer<'a>>,
     pub selected_fields: Vec<ColumnFieldSelectionLayer<'a>>,
     pub picked: Vec<ColumnPickRingLayer<'a>>,
@@ -111,6 +117,8 @@ impl SeriesLayers<'_> {
             line_3d: None,
             scatter_3d: None,
             vector_3d: None,
+            molecule: None,
+            picked_molecule: Vec::new(),
             selected_bars: Vec::new(),
             selected_fields: Vec::new(),
             picked: Vec::new(),
@@ -369,6 +377,11 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
     if let Some(patch) = &series.selected_surface {
         super::surface_mesh::issue_surface_layer(pass, patch);
     }
+    // A molecule's picked atoms and bonds (#560), over what is in front of
+    // them, as the surface patch.
+    for picked in &series.picked_molecule {
+        super::molecule::issue_molecule_picked(pass, picked);
+    }
     for selection in &series.selected_bars {
         pass.set_pipeline(selection.pipeline);
         pass.set_bind_group(0, selection.transform_bg, &[]);
@@ -545,6 +558,13 @@ pub(crate) fn issue_series_surfaces(
     for s in series_list {
         if let Some(scatter) = &s.scatter_3d {
             draw_scatter_layer(pass, scatter);
+        }
+    }
+    // The molecules (#560): their impostors write the depth of each hit,
+    // so the order among the 3D series decides no pixel.
+    for s in series_list {
+        if let Some(molecule) = &s.molecule {
+            super::molecule::issue_molecule_layer(pass, molecule);
         }
     }
 }

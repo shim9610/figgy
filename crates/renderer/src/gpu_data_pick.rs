@@ -2485,8 +2485,61 @@ enum GpuDataPickTicketState {
         follow: Option<DataPickTicket>,
     },
     Stream(DataPickTicket),
-    /// A 3D chart's 1×1 ID render (`Renderer::pick_surface`).
-    Surface(SurfacePickTicket),
+    /// A 3D chart's 1×1 ID render (`Renderer::pick_surface`), and, when the
+    /// chart draws molecules (#560), its inked nearest-datum pick: a
+    /// molecule that owns the ink at the cursor answers with its nearest
+    /// atom or bond, which the ID render does not draw.
+    Surface(SurfacePickTicket, Option<Box<SurfaceMoleculePick>>),
+}
+
+/// The molecule half of a 3D chart's typed pick (#560): the chart's inked
+/// nearest-datum pick and its molecule series' ids.
+pub(crate) struct SurfaceMoleculePick {
+    pub(crate) point: crate::gpu_pick::GpuPickTicket,
+    pub(crate) molecules: Vec<String>,
+}
+
+impl SurfaceMoleculePick {
+    /// The owner's nearest atom or bond when a molecule owns the ink at the
+    /// cursor; `None` otherwise.
+    fn finish(&mut self) -> Result<Option<PickedData>, crate::gpu_pick::GpuPickError> {
+        let result = self.point.finish_full()?;
+        let Some(owner) = result.owner else {
+            return Ok(None);
+        };
+        if !self.molecules.iter().any(|id| *id == owner.series_id) {
+            return Ok(None);
+        }
+        let nearest = result
+            .nearest
+            .iter()
+            .filter(|datum| datum.layer == owner.layer && datum.series_id == owner.series_id)
+            .fold(
+                None::<&crate::gpu_pick::NearestDatum>,
+                |best, datum| match best {
+                    // An exact tie goes to the atom.
+                    Some(best) if best.distance_px <= datum.distance_px => Some(best),
+                    _ => Some(datum),
+                },
+            );
+        Ok(nearest.map(|datum| {
+            if datum.bond {
+                PickedData::MoleculeBond {
+                    source_id: datum.source_id.clone(),
+                    series_id: datum.series_id.clone(),
+                    bond_index: datum.point_index,
+                    distance_px: datum.distance_px,
+                }
+            } else {
+                PickedData::Point {
+                    source_id: datum.source_id.clone(),
+                    series_id: datum.series_id.clone(),
+                    point_index: datum.point_index,
+                    distance_px: datum.distance_px,
+                }
+            }
+        }))
+    }
 }
 
 /// Who a surface ID names: ID `k` is entry `k − 1`.
@@ -2640,8 +2693,16 @@ impl GpuDataPickTicket {
     /// A ticket for a 3D chart's ID pick.
     pub(crate) fn surface(ticket: SurfacePickTicket) -> Self {
         Self {
-            state: GpuDataPickTicketState::Surface(ticket),
+            state: GpuDataPickTicketState::Surface(ticket, None),
         }
+    }
+
+    /// Add a 3D chart's molecule pick (#560) to its ID pick ticket.
+    pub(crate) fn with_molecules(mut self, molecule: SurfaceMoleculePick) -> Self {
+        if let GpuDataPickTicketState::Surface(_, slot) = &mut self.state {
+            *slot = Some(Box::new(molecule));
+        }
+        self
     }
 
     /// Wait for the pick: the bundle's poll thread completes the wait on
@@ -2689,7 +2750,12 @@ impl GpuDataPickTicket {
                 }
             }
             GpuDataPickTicketState::Stream(ticket) => ticket.wait().await?,
-            GpuDataPickTicketState::Surface(ticket) => ticket.readback.wait().await?,
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                ticket.readback.wait().await?;
+                if let Some(molecule) = molecule {
+                    molecule.point.wait().await?;
+                }
+            }
         }
         self.finish()
     }
@@ -2717,7 +2783,12 @@ impl GpuDataPickTicket {
             GpuDataPickTicketState::Stream(_) => {
                 return Err(crate::gpu_pick::GpuPickError::Streamed);
             }
-            GpuDataPickTicketState::Surface(ticket) => ticket.readback.wait_blocking()?,
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                ticket.readback.wait_blocking()?;
+                if let Some(molecule) = molecule {
+                    molecule.point.wait_blocking()?;
+                }
+            }
         }
         self.finish()
     }
@@ -2754,7 +2825,13 @@ impl GpuDataPickTicket {
             GpuDataPickTicketState::Stream(_) => {
                 return Err(crate::gpu_pick::GpuPickError::Streamed);
             }
-            GpuDataPickTicketState::Surface(ticket) => ticket.readback.poll_ready()?,
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                let ready = ticket.readback.poll_ready()?;
+                match molecule {
+                    Some(molecule) => molecule.point.poll_ready()? && ready,
+                    None => ready,
+                }
+            }
         };
         if !ready {
             return Ok(crate::TryResolve::Pending(self));
@@ -2777,7 +2854,14 @@ impl GpuDataPickTicket {
             self.follow_owner()?;
         }
         let (point, data, cpu, follow) = match &mut self.state {
-            GpuDataPickTicketState::Surface(ticket) => return ticket.finish().map(alone),
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                let surface = ticket.finish()?;
+                let molecule = match molecule {
+                    Some(molecule) => molecule.finish()?,
+                    None => None,
+                };
+                return Ok(alone(molecule.or(surface)));
+            }
             GpuDataPickTicketState::Stream(ticket) => {
                 return ticket
                     .finish()

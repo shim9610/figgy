@@ -70,6 +70,7 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::EnergyLevels(_)
 
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_) => None,
         DataRenderType::Xy(crate::data_config::XySeries { line: None, .. })
         // A contour's `contour.line` is not this line. This one is the polyline
@@ -108,6 +109,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::EnergyLevels(_)
 
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_) => None,
         // None of these draw points. This is the predicate `has_scatter` is
         // derived from, so answering otherwise is what put black 4 px dots at
@@ -178,6 +180,7 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -220,6 +223,7 @@ pub(super) fn extract_field_fill(
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -259,6 +263,7 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -293,6 +298,7 @@ pub(super) fn extract_vector(
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -369,6 +375,36 @@ pub(super) fn series_draw_info_from_pool(
                 rows: None,
                 truncated: drawn < triangles
                     || stats.is_some_and(|stats| u64::from(stats.max_index) >= vertices),
+            }
+        }
+        // A molecule counts its atoms (#560): every per-atom column it
+        // names bounds them, the coordinates (with the height on a 3D
+        // panel) first. Its bonds are drawn where both atoms are; a bond
+        // naming an atom past the end is dropped by the draw.
+        DataRenderType::Molecule(molecule) => {
+            let mut lengths = [0u64; 8];
+            let mut used = 0;
+            for value in xyz.iter().copied().chain(
+                [
+                    Some(&molecule.elements),
+                    molecule.radius.as_ref(),
+                    molecule.chain.as_ref(),
+                    molecule.residue.as_ref(),
+                    molecule.value.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|id| len(id)),
+            ) {
+                lengths[used] = value;
+                used += 1;
+            }
+            let (count, truncated) = paired(&lengths[..used]);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
             }
         }
         // A DataLess Feynman series draws its vertices and propagators
@@ -695,6 +731,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         | DataRenderType::EnergyLevels(_)
 
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -728,6 +765,7 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -751,6 +789,7 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -774,6 +813,7 @@ pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,

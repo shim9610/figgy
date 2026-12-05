@@ -210,6 +210,38 @@ impl PickChartPlan {
                 ));
                 continue;
             }
+            // A molecule on a 3D panel (#560): its atoms as markers of its
+            // x, y and z columns (the 3D kind), and its bonds, when it draws
+            // them, as a second slot of the same series over the bond
+            // endpoint columns, placed by the bond kernel.
+            if let Some(molecule) = series.render_type.molecule() {
+                if config.view_3d().is_some() {
+                    descriptors.push(molecule_pick_descriptor(
+                        series,
+                        series.x_column.clone(),
+                        series.y_column.clone(),
+                        false,
+                    ));
+                    if let Some(bonds) = molecule
+                        .bonds
+                        .as_ref()
+                        .filter(|_| molecule.resolved_style().representation.draws_bonds())
+                    {
+                        descriptors.try_reserve(1).map_err(|_| {
+                            crate::gpu_pick::GpuPickError::AllocationFailed {
+                                resource: "renderer pick descriptor plan",
+                            }
+                        })?;
+                        descriptors.push(molecule_pick_descriptor(
+                            series,
+                            bonds.from.clone(),
+                            bonds.to.clone(),
+                            true,
+                        ));
+                    }
+                }
+                continue;
+            }
             // A point vector is picked on the arrows it draws, through the
             // scatter primitive slot.
             let vector = extract_vector(&series.render_type)
@@ -396,6 +428,7 @@ impl PickChartPlan {
                     // their third component too.
                     ternary_c: series.render_type.ternary_c_column().map(ColumnId::from),
                     ternary_region,
+                    molecule_bonds: false,
                 },
             });
         }
@@ -438,6 +471,48 @@ impl PickChartPlan {
             }
         }
         Ok(slots)
+    }
+}
+
+/// One pick slot of a molecule series (#560): its atoms (a marker per
+/// row of `x_column` and `y_column`, the heights its panel's) or its bonds
+/// (`bonds`: one per row of the endpoint columns).
+fn molecule_pick_descriptor(
+    series: &SeriesConfig,
+    x_column: ColumnId,
+    y_column: ColumnId,
+    bonds: bool,
+) -> OwnedGpuPickSeriesDescriptor {
+    OwnedGpuPickSeriesDescriptor {
+        series_id: series.series_id.clone(),
+        source_id: series.source_id.clone(),
+        resource: PickSeriesResource {
+            x_column,
+            y_column,
+            scatter: (!bonds).then(|| OwnedGpuPickScatter {
+                base_radius_px: 0.0,
+                base_shape_id: data_render::shape_id(&ScatterShape::CircleFilled),
+                style_index_column: None,
+                style_slots: Vec::new(),
+                style_overrides: Vec::new(),
+                style_meta: None,
+                size_map: None,
+            }),
+            // The bond slot's datum is a segment: the line kind.
+            line_width_px: bonds.then_some(1.0),
+            line_interpolation: LineInterpolation::Linear,
+            line_style: LineStylePreset::Solid,
+            vector: None,
+            errorbar: None,
+            area: None,
+            stem: None,
+            line_closed: false,
+            path_arrows: None,
+            category_jitter: None,
+            ternary_c: None,
+            ternary_region: false,
+            molecule_bonds: bonds,
+        },
     }
 }
 

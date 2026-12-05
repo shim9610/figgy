@@ -142,6 +142,8 @@ impl TargetPipelines {
             tri_mesh: Default::default(),
             tri_surface_shader: None,
             tri_surface: Default::default(),
+            molecule_shaders: Default::default(),
+            molecule: Default::default(),
             ternary_region_shader: None,
             ternary_region: Default::default(),
             ternary_region_scan: None,
