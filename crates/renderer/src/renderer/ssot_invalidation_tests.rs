@@ -3167,6 +3167,184 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
     }
 }
 
+/// A molecule on a 3D chart (#560): each style, column and bond edit is a
+/// data declaration change with no view replay whose first frame matches a
+/// fresh renderer's, is visible and re-uploads nothing; each camera and
+/// `picked_data` edit (an atom, then a bond) is a config change whose first
+/// frame matches a fresh renderer's, is visible and keeps the series'
+/// scratch.
+#[test]
+fn molecule_edits_refresh_first_frame_without_reupload() {
+    use crate::{
+        MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
+    };
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut config = baseline_with_colorbar();
+    config.legend.visible = false;
+    config.set_view_3d(Some(crate::View3d::default()));
+    let mut series = declaration("s", "mx", "my");
+    series.z_column = Some("mz".into());
+    series.render_type = DataRenderType::Molecule(
+        MoleculeSeries::new("el")
+            .with_radius(Some("mr".into()))
+            .with_value(Some("mv".into()))
+            .with_bonds(Some(MoleculeBonds::new("b0", "b1")))
+            .with_style(Some(MoleculeStyle::new().with_bond_radius(0.015))),
+    );
+    let add_columns = |r: &mut Renderer| {
+        for (id, data) in [
+            ("mx", vec![0.3, 0.4, 0.5, 0.6, 0.7, 0.45, 0.55]),
+            ("my", vec![0.5, 0.6, 0.5, 0.6, 0.5, 0.35, 0.35]),
+            ("mz", vec![0.5, 0.55, 0.5, 0.45, 0.5, 0.6, 0.4]),
+            ("mz2", vec![0.4, 0.45, 0.6, 0.55, 0.4, 0.5, 0.5]),
+            ("el", vec![6.0, 6.0, 8.0, 6.0, 7.0, 1.0, 1.0]),
+            ("el2", vec![8.0, 7.0, 6.0, 16.0, 6.0, 1.0, 1.0]),
+            ("mr", vec![0.04; 7]),
+            ("mv", vec![0.1, 0.3, 0.5, 0.7, 0.9, 0.2, 0.8]),
+            ("b0", vec![0.0, 1.0, 2.0, 3.0, 1.0, 3.0]),
+            ("b1", vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            ("b1x", vec![1.0, 2.0, 3.0, 4.0, 6.0, 5.0]),
+        ] {
+            r.add_column(id, &data).unwrap();
+        }
+    };
+    // The fixture registers a flat line series, which a 3D chart refuses:
+    // register flat, declare the molecule, then turn the chart 3D.
+    let fixture_with_molecule = |c: &Config, s: &SeriesConfig| {
+        let mut flat = c.clone();
+        flat.set_view_3d(None);
+        let (mut r, id) = fixture(&flat, true, false);
+        add_columns(&mut r);
+        r.set_chart_series(id, vec![]).unwrap();
+        r.set_chart_config(id, c.clone()).unwrap();
+        r.set_chart_series(id, vec![s.clone()]).unwrap();
+        (r, id)
+    };
+    let (mut r, id) = fixture_with_molecule(&config, &series);
+    let (mut previous, _) = frame(&mut r, id, true);
+    let generation = r.pool.generation();
+    let used_bytes = r.pool.used_bytes();
+
+    type SeriesEdit = fn(&mut SeriesConfig);
+    fn molecule(series: &mut SeriesConfig) -> &mut MoleculeSeries {
+        match &mut series.render_type {
+            DataRenderType::Molecule(molecule) => molecule,
+            _ => unreachable!(),
+        }
+    }
+    fn style(series: &mut SeriesConfig) -> &mut MoleculeStyle {
+        molecule(series).style.as_mut().unwrap()
+    }
+    let series_edits: [(&str, SeriesEdit); 11] = [
+        ("representation", |s| {
+            style(s).representation = MoleculeRepresentation::Licorice
+        }),
+        ("bond radius", |s| style(s).bond_radius = 0.03),
+        ("ball and stick", |s| {
+            style(s).representation = MoleculeRepresentation::BallAndStick
+        }),
+        ("atom scale", |s| style(s).atom_scale = 0.6),
+        ("uniform colour", |s| {
+            style(s).color = MoleculeColor::Uniform(Color::new(0.1, 0.6, 0.2, 1.0))
+        }),
+        ("value colour", |s| style(s).color = MoleculeColor::Value),
+        ("material", |s| style(s).material = crate::Material::Flat),
+        ("elements", |s| {
+            style(s).color = MoleculeColor::Element;
+            molecule(s).elements = "el2".into();
+        }),
+        ("z_column", |s| s.z_column = Some("mz2".into())),
+        ("bond column", |s| {
+            molecule(s).bonds = Some(MoleculeBonds::new("b0", "b1x"))
+        }),
+        ("no bonds", |s| molecule(s).bonds = None),
+    ];
+    for (name, apply) in series_edits {
+        apply(&mut series);
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        assert_ne!(
+            updated.data, revisions.data,
+            "{name}: a render_type edit is a data declaration change"
+        );
+        assert_eq!(updated.view, revisions.view, "{name}: no view replay");
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_molecule(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        assert_eq!(r.chart_states[&id].revisions.data, revisions.data, "{name}");
+        assert_eq!(frame(&mut r, id, true).0, expected, "{name}: stable");
+    }
+    // Bonds back for the bond selection below.
+    molecule(&mut series).bonds = Some(MoleculeBonds::new("b0", "b1"));
+    r.set_chart_series(id, vec![series.clone()]).unwrap();
+    previous = frame(&mut r, id, true).0;
+
+    let config_edits: [(&str, fn(&mut Config)); 5] = [
+        ("orbit_view", |c| {
+            c.orbit_view(40.0, 15.0);
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
+        }),
+        ("projection", |c| {
+            c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("picked atom", |c| {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "s".into(),
+                    point_index: 2,
+                },
+            ]));
+        }),
+        ("picked bond", |c| {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::MoleculeBond {
+                    source_id: None,
+                    series_id: "s".into(),
+                    bond_index: 4,
+                },
+            ]));
+        }),
+    ];
+    for (name, apply) in config_edits {
+        let sources = Arc::clone(&r.molecule_cache["s"].sources);
+        apply(&mut config);
+        r.set_chart_config(id, config.clone()).unwrap();
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_molecule(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        if !matches!(name, "orbit_view" | "zoom_view" | "projection") {
+            assert!(
+                Arc::ptr_eq(&sources, &r.molecule_cache["s"].sources),
+                "{name}: the molecule scratch is reused"
+            );
+        }
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+    }
+}
+
 #[test]
 fn ssot_edits_refresh_stream_first_frame_without_excess_work() {
     matrix(false, false);
