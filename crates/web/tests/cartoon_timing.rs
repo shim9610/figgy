@@ -68,7 +68,7 @@ async fn first_frame_and_first_pick() {
     let (kind, size) = scene.split_once('-').expect("kind-size");
     let copies = match size {
         "1urn" => 1,
-        "100k" => 893,
+        "100k" => 855,
         other => panic!("size {other}"),
     };
     let mut chart = FiggyChart::create(canvas()).await.unwrap();

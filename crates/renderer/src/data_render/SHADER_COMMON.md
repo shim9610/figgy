@@ -2637,29 +2637,33 @@ colour, the highlight outline, the clip position and the culled vertex,
 moved out of `molecule_input.wgsl` unchanged) before
 `cartoon/cartoon_input.wgsl` and `cartoon/cartoon_entry.wgsl`.
 
-No vertex buffer and no instancing. Residue `r` is 72 synthetic vertices,
-nine ring slots of eight (rings 0 to 6, rings 1 and 5 twice), vertex `v` of
-the draw with instance index `k` being residue `910 k + v / 72`; a fixed
-16-bit index buffer (`cartoon_indices`, the grid's topology for 910
-residues and the same for every trace) joins them into six bands of eight
-quads, so each vertex is shaded once. Each vertex reads the seven trace
+No vertex buffer and no instancing. Residue `r` is 156 synthetic vertices,
+thirteen ring slots of twelve (the previous residue's last section, the
+residue's nine own sections from `t = -1/2` to `+1/2` with the first and
+the last twice, and the end section), vertex `v` of the draw with instance
+index `k` being residue `420 k + v / 156`; a fixed 16-bit index buffer
+(`cartoon_index`, the grid's topology for 420 residues and the same for
+every trace) joins them into ten bands of twelve quads, so each vertex is
+shaded once. Each vertex reads the seven trace
 rows `r - 3 ..= r + 3`, their codes and chain ids in one loop (one call
 site each, #363; the residue's own row first, then its neighbours, so a
 residue the draw does not place, or a joining or closing band that is not
-needed, stops early), and nothing else. Ring 0 is the previous residue's
-last ring recomputed with its convention, so the band between rings 0 and 1
+needed, stops early), and nothing else. Slot 0 is the previous residue's
+last section recomputed with its convention, so the band between slots 0 and 1
 closes a change of section (an arrowhead's base, a helix's end) or caps a
 chain; where the section does not change, the band is culled. The spline is
 Catmull-Rom through the rows moved along their discrete curvature by their
 own code (a strand's pleat smoothed out, a helix cylinder on its axis); a
 row across a chain change or not placed is the reflection of its
-neighbour. The frame's normal blends the two segment rows' curvatures, the
-other row's sign turned to agree with the owner residue's. The section is
+neighbour. The frame's normal blends the two segment rows' curvatures: on
+a helix as they are (each points to the axis, so a ribbon's broad face
+stays turned out along the whole helix), elsewhere with the other row's
+sign turned to agree with the owner residue's. The section is
 an ellipse chosen by a branch on the code. Shading is `material_light` on
 the base colour at `material_texture_mean` (§5.9), as the molecule's; the
 depth is the triangles' own (no `frag_depth`). `CARTOON_FLAG_THIN` (the
 widest section under two output pixels, a display parameter the CPU
-chooses) draws rings 1, 3 and 5 as a band across the view, two vertices
+chooses) draws the first, middle and last own sections as a band across the view, two vertices
 each, through the index buffer's second part. The live entries
 (`vs_cartoon_live` / `fs_cartoon_live`) draw the picked residue's
 vertices into the live slot through `view_proj_live`, without depth, their

@@ -60,10 +60,21 @@ pub fn themed(chart: &mut Chart, theme: &Theme, series: &mut [SeriesConfig]) -> 
 /// Fit the chart's margins to its labels, render it on white and write it
 /// as a PNG after checking that it drew.
 pub fn save(r: &mut Renderer, chart: &mut Chart, series: &[SeriesConfig], path: &Path) -> Result {
+    save_at(r, chart, series, path, 1.0)
+}
+
+/// [`save`] at export scale `scale` (2 for a 2x image).
+pub fn save_at(
+    r: &mut Renderer,
+    chart: &mut Chart,
+    series: &[SeriesConfig],
+    path: &Path,
+    scale: f32,
+) -> Result {
     chart.fit_layout();
     let img = r.export_rgba_blocking(
         renderer::ExportSource::chart(chart, series),
-        renderer::ExportOptions::panel(1.0).with_clear(Color::WHITE),
+        renderer::ExportOptions::panel(scale).with_clear(Color::WHITE),
     )?;
     if img.rgba.chunks_exact(4).any(|px| px[3] != 255) {
         return Err(format!("{}: white-background export is not opaque", path.display()).into());

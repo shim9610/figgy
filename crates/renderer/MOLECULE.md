@@ -232,7 +232,10 @@ series'), the frame of each cross-section from the local trace shape, and
 the sections. The frame's normal is the discrete curvature
 `P(i-1) + P(i+1) - 2 P(i)`: on a strand it is the pleat normal (its sign
 alternates along the strand and is turned to agree between neighbours), on
-a helix it points to the axis, so a ribbon's face turns out from it. A
+a helix it points to the axis. A helix ribbon blends its rows' curvatures
+as they are, so its broad face stays turned out from the axis along the
+whole helix (a turned sign would swing it edge-on between rows 100°
+apart). A
 strand's pleat is smoothed out of the spline (each strand row moves by a
 quarter of its curvature), so a strand is a flat arrow; a helix drawn as a
 cylinder runs along the local axis (each helix row moves by 0.426 of its
@@ -291,9 +294,11 @@ pipelines at most: the residues in the panel composite and the picked
 residue in the live slot, created only when a 3D panel draws a cartoon,
 never prewarmed, compiled in the background in a browser. The
 cross-section is a branch on each residue's code, so no pipeline exists per
-structure or style. A residue is 72 synthetic vertices (nine rings of
-eight) drawn through one fixed index buffer, the grid's topology for 910
-residues, the same for every trace, in draws of 910 residues: each vertex
+structure or style. A residue is 156 synthetic vertices (nine own
+sections of twelve vertices, from `t = -1/2` to `+1/2`, and the sections
+that join it to its neighbours) drawn through one fixed index buffer, the
+grid's topology for 420 residues, the same for every trace, in draws of
+420 residues: each vertex
 is shaded once, there is no instancing, and there is no count limit. The
 band that joins two residues is drawn only where the section changes (a
 helix's or strand's end, an arrowhead's base) or a chain starts or ends. Measurements:
@@ -329,7 +334,8 @@ C4′) 좌표를 주고, 2차 구조 코드(0 코일, 1 나선, 2 가닥, 3 핵�
 그린다.
 
 스플라인, 단면의 좌표계(가닥에서는 주름 법선, 나선에서는 곡률 법선), 단면 모양은 그리기마다 정점 셰이더가 추적선에서 계산하며
-아무것도 저장하지 않는다. 잔기 하나는 합성 정점 72개이고, 모든 추적선에 같은 고정 인덱스 버퍼(격자 위상)로 910잔기씩
+아무것도 저장하지 않는다. 나선 리본은 두 행의 곡률을 부호를 바꾸지 않고 섞어 넓은 면이 나선 전체에서 축 바깥을 향한다.
+잔기 하나는 합성 정점 156개(12각 단면 9개와 이웃을 잇는 단면)이고, 모든 추적선에 같은 고정 인덱스 버퍼(격자 위상)로 420잔기씩
 그린다. 인스턴싱과 개수 상한은 없다. 넓은 단면이 2픽셀보다 작게 보이면 잔기마다 시선을 향한 띠로 그리는 얇은 LOD를 쓴다(카메라와
 축에서 정하는 표시 파라미터). 잔기는 `PickedData::Point`로 픽되고 `step_selection`, 선택 강조, 3D 차트의 모든 상호작용과 WASM
 래퍼를 지원한다. 파이프라인은 최대 두 개이며 측정 결과는 `ci/shader-compilation.md`에 있다.

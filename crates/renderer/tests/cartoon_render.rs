@@ -105,9 +105,10 @@ fn at(config: &Config, p: [f64; 3]) -> (f64, f64) {
 }
 
 /// A strand of six residues along +x (pleated in z) between two coil
-/// residues each side, chain 0; a twelve-residue α-helix along +x at
-/// `y = 14`, chain 1. Rows: 0..2 coil, 2..8 strand, 8..10 coil, 10..22
-/// helix.
+/// residues each side, chain 0; a fourteen-residue ideal α-helix along +x
+/// at `y = 14`, chain 1, its first and last residue coil (the caps a real
+/// helix has). Rows: 0..2 coil, 2..8 strand, 8..10 coil, 10 coil, 11..23
+/// helix, 23 coil.
 fn strand_and_helix() -> Trace {
     let mut t = Trace::default();
     let mut push = |p: [f64; 3], ss: f64, chain: f64| {
@@ -125,11 +126,11 @@ fn strand_and_helix() -> Trace {
     }
     push([20.0, 1.0, 0.0], COIL, 0.0);
     push([23.0, 3.0, 0.0], COIL, 0.0);
-    for k in 0..12 {
+    for k in 0..14 {
         let a = (100.0 * k as f64).to_radians();
         push(
             [1.5 * k as f64, 14.0 + 2.3 * a.cos(), 2.3 * a.sin()],
-            HELIX,
+            if k == 0 || k == 13 { COIL } else { HELIX },
             1.0,
         );
     }
@@ -242,6 +243,75 @@ fn a_strand_ends_in_an_arrow_and_a_helix_winds_round_its_axis() {
     }
     let width = helix_extent(&img, &config, 1.0);
     assert!((3.4..4.8).contains(&width), "cylinder width {width}");
+}
+
+/// A helix ribbon keeps its broad face turned out from the helix axis along
+/// the whole helix: seen down the axis, the middle residues' ribbon is a
+/// thin ring, its ink within a band about as wide as the ribbon's thickness
+/// (plus the spline's sag between residues), never its 1.6 Å width turned
+/// across. The middle residues (11 to 16 of the helix) take a residue
+/// colour of their own (`CartoonColor::Residue`), so the helix's end faces
+/// are left out of the measure.
+#[test]
+fn a_helix_ribbon_faces_out_from_its_axis() {
+    let mut r = renderer();
+    let t = strand_and_helix();
+    upload(&mut r, &t);
+    let ids: Vec<f64> = (0..t.len())
+        .map(|k| if (14..20).contains(&k) { 1.0 } else { 0.0 })
+        .collect();
+    r.upsert_column("cres", &ids).unwrap();
+    // The whole helix inside the box (a row outside it is not placed).
+    let mut config = chart([-4.0, 2.0, -12.0], 24.0);
+    config.set_view_3d(Some(
+        View3d::default()
+            .with_azimuth_degrees(0.0)
+            .with_elevation_degrees(0.0)
+            .with_box_aspect(Some([1.0, 1.0, 1.0])),
+    ));
+    let mut series = cartoon(CartoonStyle::new().with_color(CartoonColor::Residue));
+    if let DataRenderType::Cartoon(c) = &mut series.render_type {
+        c.residue = Some("cres".into());
+    }
+    // Residue id 1's colour is blue, id 0's orange (the golden-angle hues).
+    let middle = |p: [u8; 4]| i32::from(p[2]) > i32::from(p[0]) + 40;
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = export(&mut r, &config, &[series.clone()], scale);
+        save(&format!("cartoon_helix_axis_{scale}x"), &img);
+        let centre = at(&config, [8.0, 14.0, 0.0]);
+        let unit = {
+            let p = at(&config, [8.0, 15.0, 0.0]);
+            (p.0 - centre.0).hypot(p.1 - centre.1) * s
+        };
+        let (mut lo, mut hi, mut n) = (f64::INFINITY, 0.0f64, 0);
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let i = ((y * img.width + x) * 4) as usize;
+                let p = [
+                    img.rgba[i],
+                    img.rgba[i + 1],
+                    img.rgba[i + 2],
+                    img.rgba[i + 3],
+                ];
+                if middle(p) {
+                    let d = (f64::from(x) + 0.5 - centre.0 * s)
+                        .hypot(f64::from(y) + 0.5 - centre.1 * s)
+                        / unit;
+                    lo = lo.min(d);
+                    hi = hi.max(d);
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 50, "{scale}x: the middle residues are drawn ({n})");
+        assert!(hi > 2.0 && hi < 2.8, "{scale}x: the ring's outside {hi}");
+        assert!(
+            hi - lo < 0.9,
+            "{scale}x: the ribbon's radial spread {}",
+            hi - lo
+        );
+    }
 }
 
 /// Two coil chains, the second starting 12 Å after the first ends: rows

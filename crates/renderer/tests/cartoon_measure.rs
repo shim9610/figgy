@@ -14,10 +14,10 @@
 //! done
 //! ```
 //!
-//! The scene is the synthetic protein–RNA complex of
-//! `tests/support/cartoon_scene.rs`, sized like PDB 1URN (a 91-residue
-//! protein and a 21-nucleotide RNA, 112 residues), or 893 copies of it on
-//! a lattice (100,016 residues). The molecule draws one atom per residue
+//! The scene is the U1A–RNA complex of PDB 1URN as a host reads it
+//! (`tests/support/cartoon_scene.rs::complex`: chain A's 96 Cα rows and
+//! chain P's 21 RNA rows, 117 residues), or 855 copies of it on a lattice
+//! (100,035 residues). The molecule draws one atom per residue
 //! with the host's bonds between consecutive residues of a chain
 //! (ball-and-stick), the scatter one marker per residue.
 
@@ -79,7 +79,7 @@ fn first_frame_and_first_pick() {
     let (kind, size) = scene.split_once('-').expect("kind-size");
     let copies = match size {
         "1urn" => 1,
-        "100k" => 893,
+        "100k" => 855,
         other => panic!("size {other}"),
     };
     let started = std::time::Instant::now();

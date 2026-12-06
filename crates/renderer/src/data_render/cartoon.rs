@@ -46,12 +46,17 @@ pub const CARTOON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate:
 pub const CARTOON_SHADER: crate::shader_assembly::Assembled = CARTOON_SHADER_BY_SET.full;
 
 /// Vertices around a cross-section. Twin: `cartoon_entry.wgsl`.
-pub const CARTOON_RING: u32 = 8;
-/// Bands of quads per residue (seven rings). Twin: `cartoon_entry.wgsl`.
-pub const CARTOON_BANDS: u32 = 6;
-/// Ring slots per residue: its seven rings, rings 1 and 5 twice (once in
-/// the band joining residues or closing a chain, once in its own bands).
-pub const CARTOON_SLOTS: u32 = 9;
+pub const CARTOON_RING: u32 = 12;
+/// A residue's own segments along the trace (`CARTOON_SEGMENTS + 1` own
+/// rings from `t = -1/2` to `+1/2`). Twin: `cartoon_entry.wgsl`.
+pub const CARTOON_SEGMENTS: u32 = 8;
+/// Bands of quads per residue: the joining band, its own segments and the
+/// closing band. Twin: `cartoon_entry.wgsl`.
+pub const CARTOON_BANDS: u32 = CARTOON_SEGMENTS + 2;
+/// Ring slots per residue: the previous residue's last ring, its own rings
+/// (the first and the last twice: once in the joining or closing band, once
+/// in its own bands) and the end ring.
+pub const CARTOON_SLOTS: u32 = CARTOON_SEGMENTS + 5;
 /// Synthetic vertices per residue: its ring slots times the ring. Twin:
 /// `cartoon_entry.wgsl`.
 pub const CARTOON_RESIDUE_VERTICES: u32 = CARTOON_SLOTS * CARTOON_RING;
@@ -59,7 +64,7 @@ pub const CARTOON_RESIDUE_VERTICES: u32 = CARTOON_SLOTS * CARTOON_RING;
 pub const CARTOON_RESIDUE_INDICES: u32 = CARTOON_BANDS * CARTOON_RING * 6;
 /// Residues per draw: as many as 16-bit vertex indices reach. Twin:
 /// `cartoon_entry.wgsl`.
-pub const CARTOON_DRAW_RESIDUES: u32 = 910;
+pub const CARTOON_DRAW_RESIDUES: u32 = (u16::MAX as u32 + 1) / CARTOON_RESIDUE_VERTICES;
 
 const _: () = assert!(CARTOON_DRAW_RESIDUES * CARTOON_RESIDUE_VERTICES <= u16::MAX as u32 + 1);
 
@@ -83,7 +88,8 @@ pub fn cartoon_draws(
 }
 
 /// The vertex index of index `k` of the thin level's grid: residue
-/// `k / 12`, then its quad (rings 1–3 or 3–5) and corner, as
+/// `k / 12`, then its quad (the first own ring to the middle one, or the
+/// middle one to the last) and corner, as
 /// [`cartoon_index`]'s quads with two vertices around.
 pub fn cartoon_thin_index(k: u32) -> u32 {
     let residue = k / CARTOON_THIN_INDICES;
@@ -95,10 +101,10 @@ pub fn cartoon_thin_index(k: u32) -> u32 {
     residue * CARTOON_RESIDUE_VERTICES + 2 * (quad + next_sample) + side
 }
 
-/// The vertex index of index `k` of the grid: residue `k / 288`, then its
-/// band, its quad around and its corner. A band joins two ring slots (band
-/// 0 slots 0 and 1, the residue's own bands 2-3 … 5-6, the closing band
-/// 7 and 8); a quad's two triangles are (0,0) (1,0) (1,1) and (0,0) (1,1)
+/// The vertex index of index `k` of the grid: residue
+/// `k / CARTOON_RESIDUE_INDICES`, then its band, its quad around and its
+/// corner. A band joins two ring slots (band 0 slots 0 and 1, own band `b`
+/// slots `b + 1` and `b + 2`, the closing band slots `S + 3` and `S + 4`); a quad's two triangles are (0,0) (1,0) (1,1) and (0,0) (1,1)
 /// (0,1) as (next slot, next around).
 pub fn cartoon_index(k: u32) -> u32 {
     let residue = k / CARTOON_RESIDUE_INDICES;
@@ -110,7 +116,7 @@ pub fn cartoon_index(k: u32) -> u32 {
     let next_around = matches!(corner, 2 | 4 | 5);
     let first = match band {
         0 => 0,
-        5 => 7,
+        b if b == CARTOON_BANDS - 1 => CARTOON_SEGMENTS + 3,
         own => own + 1,
     };
     let slot = first + u32::from(next_slot);
@@ -120,7 +126,7 @@ pub fn cartoon_index(k: u32) -> u32 {
 
 /// The index buffer of one draw's grid, [`CARTOON_DRAW_RESIDUES`] residues
 /// of [`CARTOON_RESIDUE_INDICES`] 16-bit indices, then as many of the thin
-/// level's [`CARTOON_THIN_INDICES`] (about 0.55 MB in all), written
+/// level's [`CARTOON_THIN_INDICES`] (about 0.6 MB in all), written
 /// straight into mapped memory. Created with the cartoon pipelines; the
 /// same for every trace. `None` when the mapping fails (a lost device),
 /// which the layer reports.
@@ -168,7 +174,8 @@ pub const CARTOON_FLAG_THIN: u32 = 16;
 pub const CARTOON_THIN_PX: f64 = 2.0;
 
 /// Indices and vertices per residue at the thin level: two quads through
-/// rings 1, 3 and 5, two vertices each (the first 6 of the residue's
+/// its first, middle and last own rings, two vertices each (the first 6
+/// of the residue's
 /// [`CARTOON_RESIDUE_VERTICES`]).
 pub const CARTOON_THIN_INDICES: u32 = 12;
 pub const CARTOON_THIN_VERTICES: u32 = 6;
@@ -455,6 +462,7 @@ mod tests {
         let source = CARTOON_SHADER.source;
         for (name, value) in [
             ("CARTOON_RING", CARTOON_RING),
+            ("CARTOON_SEGMENTS", CARTOON_SEGMENTS),
             ("CARTOON_BANDS", CARTOON_BANDS),
             ("CARTOON_RESIDUE_VERTICES", CARTOON_RESIDUE_VERTICES),
             ("CARTOON_DRAW_RESIDUES", CARTOON_DRAW_RESIDUES),
@@ -500,7 +508,7 @@ mod tests {
         );
     }
 
-    /// The grid: each residue's indices name its own 72 vertices, every
+    /// The grid: each residue's indices name its own vertices, every
     /// vertex of a residue is used, each band joins two consecutive ring
     /// slots, and the last residue of a draw stays within 16 bits.
     #[test]

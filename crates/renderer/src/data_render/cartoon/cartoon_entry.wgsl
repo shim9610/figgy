@@ -1,33 +1,35 @@
 // The cartoon of a residue trace (#562) in indexed draws of synthetic
 // vertices: no vertex buffer and no instancing (a software rasterizer pays
 // a fixed cost per instance, #560). Residue `r` is
-// `CARTOON_RESIDUE_VERTICES` (72) vertices: nine ring slots of
-// `CARTOON_RING` (8) vertices around. Vertex `v` of the draw whose
-// instance index is `k` is residue `k * CARTOON_DRAW_RESIDUES + v / 72`,
-// ring slot `(v % 72) / 8` and vertex `v % 8` around. The index buffer is
-// the grid's fixed topology (`data_render/cartoon.rs::cartoon_indices`,
-// the same for every trace): `CARTOON_BANDS` (6) bands of 8 quads per
-// residue, each quad two triangles between two slots, so each vertex is
-// shaded once and its 4 to 6 triangles reuse it.
+// `CARTOON_RESIDUE_VERTICES` (156) vertices: `CARTOON_SEGMENTS + 5` (13)
+// ring slots of `CARTOON_RING` (12) vertices around. Vertex `v` of the
+// draw whose instance index is `k` is residue
+// `k * CARTOON_DRAW_RESIDUES + v / 156`, ring slot `(v % 156) / 12` and
+// vertex `v % 12` around. The index buffer is the grid's fixed topology
+// (`data_render/cartoon.rs::cartoon_index`, the same for every trace):
+// `CARTOON_BANDS` (10) bands of 12 quads per residue, each quad two
+// triangles between two slots, so each vertex is shaded once and its 4 to
+// 6 triangles reuse it.
 //
-// The slots are the rings below, rings 1 and 5 twice: once in the band
-// that joins residues or closes the chain (slots 1 and 7, whose normal is
-// the trace's tangent), once in the residue's own bands (slots 2 and 6).
+// The slots are cross-sections of the trace's spline at `t` in residue
+// units (`t = 0` at the residue's trace atom, `±1/2` at the midpoints with
+// its neighbours):
 //
-// The seven rings of residue `i` are cross-sections of the trace's spline
-// at `t` in residue units (`t = 0` at the residue's trace atom, `±1/2` at
-// the midpoints with its neighbours):
+// - slot 0: the previous residue's last section, computed with that
+//   residue's convention, so the two meet exactly; at a chain start, a
+//   point (the cap);
+// - slots 1 to S + 3: the residue's own `S + 1` sections (`S` is
+//   `CARTOON_SEGMENTS`, 8) from `t = -1/2` to `+1/2` (from 0 at a chain
+//   start, to 0 at a chain end), the first and the last twice: slots 1 and
+//   S + 3 belong to the joining and closing bands (their normal is the
+//   trace's tangent), slots 2 and S + 2 to the residue's own bands;
+// - slot S + 4: the last section again, or a point at a chain end (the
+//   cap).
 //
-// - ring 0: the previous residue's last ring, computed with that residue's
-//   convention, so the two meet exactly; at a chain start, a point (the
-//   cap);
-// - rings 1 to 5: the residue's own cross-sections from `t = -1/2` to
-//   `+1/2` (from 0 at a chain start, to 0 at a chain end);
-// - ring 6: the last own ring again, or a point at a chain end (the cap).
-//
-// Band 0 joins the previous residue's section to this one's in one plane:
-// the base of a strand's arrowhead, the end of a helix ribbon, a cap, or
-// nothing when the sections are the same.
+// The joining band joins the previous residue's section to this one's in
+// one plane: the base of a strand's arrowhead, the end of a helix ribbon, a
+// cap. Where the section does not change it would be empty or inside the
+// section, and its vertices are culled (`cartoon_band_needed`).
 //
 // Each vertex reads the seven trace rows `i - 3 ..= i + 3`, their codes
 // and chain ids in one loop (one call site each, #363), its own row first
@@ -37,13 +39,15 @@
 // replaced by the reflection of its neighbour, so the trace never joins two
 // chains. The frame's reference normal at a row is its discrete curvature
 // `P(j-1) + P(j+1) - 2 P(j)`: the pleat normal on a strand, the normal
-// towards the axis on a helix. Within residue `i` the half `t < 0` blends
-// the previous row's normal, its sign turned to agree with residue `i`'s,
-// into residue `i`'s; the half `t > 0` blends residue `i`'s into the next
-// row's, turned the same way (a strand's alternating pleat, with no
-// sequential state). Where two residues' signs disagree, ring 0 and ring 1
-// are the same point-symmetric section half a turn apart in one plane, and
-// band 0 lies inside it.
+// towards the axis on a helix. On a helix the two segment rows'
+// curvatures are blended as they are, so a ribbon's broad face stays turned
+// out from the axis along the whole helix. Elsewhere, within residue `i`
+// the half `t < 0` blends the previous row's normal, its sign turned to
+// agree with residue `i`'s, into residue `i`'s; the half `t > 0` blends
+// residue `i`'s into the next row's, turned the same way (a strand's
+// alternating pleat, with no sequential state). Where two residues' signs
+// disagree, their meeting sections are the same point-symmetric section
+// half a turn apart in one plane.
 //
 // The cross-section is an ellipse, chosen by a branch on the residue's
 // code: a round tube for coil and nucleic acids, a flat ribbon on a helix
@@ -57,8 +61,8 @@
 // The thin level (`CARTOON_FLAG_THIN`, set when the widest section is
 // under `CARTOON_THIN_PX` output pixels, `data_render/cartoon.rs`) draws
 // each residue as two quads of a band across the view along the same
-// spline, through rings 1, 3 and 5 (six vertices, the index buffer's
-// second part): at that size the section's shape covers no more pixels
+// spline, through its first, middle and last own sections (six vertices,
+// the index buffer's second part): at that size the section's shape covers no more pixels
 // than the band does. Its normal faces the eye.
 //
 // `vs_cartoon` / `fs_cartoon` draw into the panel composite with the depth
@@ -80,14 +84,16 @@ struct CartoonVertex {
 
 /// Vertices around a ring, bands per residue, and vertices (ring slots
 /// times the ring) per residue. Twins: `data_render/cartoon.rs`.
-const CARTOON_RING: u32 = 8u;
-const CARTOON_BANDS: u32 = 6u;
-const CARTOON_RESIDUE_VERTICES: u32 = 72u;
+const CARTOON_RING: u32 = 12u;
+/// The residue's own segments: `CARTOON_SEGMENTS + 1` own rings.
+const CARTOON_SEGMENTS: u32 = 8u;
+const CARTOON_BANDS: u32 = 10u;
+const CARTOON_RESIDUE_VERTICES: u32 = 156u;
 
 /// Residues per draw: residue `r` is drawn by draw
 /// `r / CARTOON_DRAW_RESIDUES` (its instance index), so a vertex index fits
 /// the index buffer's 16 bits. Twin: `data_render/cartoon.rs`.
-const CARTOON_DRAW_RESIDUES: u32 = 910u;
+const CARTOON_DRAW_RESIDUES: u32 = 420u;
 
 /// The thin level's smallest band width, in output pixels.
 const CARTOON_THIN_MIN_PX: f32 = 1.0;
@@ -167,17 +173,21 @@ fn cartoon_vertex(index: u32, chunk: u32, live: bool) -> CartoonVertex {
     var slot = w / CARTOON_RING;
     var around = w % CARTOON_RING;
     if thin {
-        // The thin level's vertex `w` (0..6) is ring 1, 3 or 5, left or
-        // right; it is drawn as ring slot 2, 4 or 6.
-        slot = 2u + 2u * (w / 2u);
+        // The thin level's vertex `w` (0..6) is the residue's first, middle
+        // or last own ring, left or right.
+        slot = 2u + (w / 2u) * (CARTOON_SEGMENTS / 2u);
         around = w % 2u;
     }
-    // Slots 0..=8 are rings 0, 1, 1, 2, 3, 4, 5, 5, 6.
-    let ring = slot - select(0u, 1u, slot >= 2u) - select(0u, 1u, slot >= 7u);
+    // Slot 0 is the previous residue's last ring; slots 1 ..= S + 3 are the
+    // residue's own rings `own = 0 ..= S` (the first and the last twice:
+    // slots 1 and S + 3 belong to the joining and closing bands); slot
+    // S + 4 is the end ring, a point at a chain end.
+    let own = min(max(slot, 2u) - 2u, CARTOON_SEGMENTS);
+    let last_slot = CARTOON_SEGMENTS + 4u;
     // The joining band's slots face back along the trace, the closing
     // band's ahead.
     let joining = slot <= 1u;
-    let closing = slot >= 7u;
+    let closing = slot >= CARTOON_SEGMENTS + 3u;
 
     // Rows i-3 ..= i+3: placement, code and chain id, one read each.
     var p0 = vec4<f32>(0.0);
@@ -252,18 +262,18 @@ fn cartoon_vertex(index: u32, chunk: u32, live: bool) -> CartoonVertex {
     var previous_owner = false;
     var t = 0.0;
     var scale = 1.0;
-    if ring == 0u {
+    if slot == 0u {
         previous_owner = link2;
         t = select(0.0, 0.5, link2);
         scale = select(0.0, 1.0, link2);
     } else {
         let lo = select(0.0, -0.5, link2);
         let hi = select(0.0, 0.5, link3);
-        if ring >= 5u {
+        if own == CARTOON_SEGMENTS {
             t = hi;
-            scale = select(1.0, select(0.0, 1.0, link3), ring == 6u);
+            scale = select(1.0, select(0.0, 1.0, link3), slot == last_slot);
         } else {
-            t = mix(lo, hi, f32(ring - 1u) * 0.25);
+            t = mix(lo, hi, f32(own) / f32(CARTOON_SEGMENTS));
         }
     }
     // The owner's neighbours' links and codes.
@@ -333,6 +343,23 @@ fn cartoon_vertex(index: u32, chunk: u32, live: bool) -> CartoonVertex {
     let nc = select(cartoon_align(c3, c2), c3, owner_at_end);
     var reference = mix(nb, nc, u);
     reference = reference - tangent * dot(reference, tangent);
+    // A helix ribbon keeps its broad face turned out from the helix axis
+    // along the whole helix. On a helix every row's curvature points to the
+    // axis, so the two rows' curvatures are blended as they are, with no
+    // sign turned (consecutive rows are 100 degrees apart, and turning one
+    // would swing the face edge-on between them); towards a row that is not
+    // a helix, or one whose curvature vanished at a chain end, the helix
+    // row's curvature alone.
+    if (owner_code == CARTOON_HELIX) & !cylinder {
+        let code_b = select(code3, code2, back);
+        let code_c = select(code4, code3, back);
+        let both = (code_b == CARTOON_HELIX) & (code_c == CARTOON_HELIX) & (dot(c2, c2) > 1e-12) & (dot(c3, c3) > 1e-12);
+        var radial = select(c2, c3, owner_at_end | (dot(c2, c2) <= 1e-12));
+        if both {
+            radial = mix(normalize(c2), normalize(c3), u);
+        }
+        reference = radial - tangent * dot(radial, tangent);
+    }
     var normal_axis = cartoon_any_normal(tangent);
     if dot(reference, reference) > 1e-14 {
         normal_axis = normalize(reference);

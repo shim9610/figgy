@@ -1,7 +1,8 @@
-//! A synthetic protein–RNA complex for the cartoon series (#562): the
-//! tests, the measurement and the gallery example build their scenes from
-//! it. Nothing here is read from a structure file: the host builds ideal
-//! secondary-structure elements and joins them with coil.
+//! Scenes for the cartoon series (#562): the tests, the measurement and the
+//! gallery example build them from here. [`complex`] is the U1A–RNA complex
+//! of PDB entry 1URN as a host reads it (`examples/support/pdb_1urn.rs`);
+//! [`protein`] and [`rna`] are synthetic models the host builds from ideal
+//! secondary-structure elements joined by coil:
 //!
 //! - The protein (chain 0) is a three-stranded antiparallel β-sheet in the
 //!   `z = 0` plane (strands 3.3 Å per residue along x, pleated ±0.9 Å in z,
@@ -13,6 +14,9 @@
 //!   with each nucleotide's base as a small ring of atoms reaching in
 //!   towards the helix axis, and its bonds, for a molecule series.
 #![allow(dead_code)]
+
+#[path = "../../examples/support/pdb_1urn.rs"]
+mod pdb_1urn;
 
 /// `SecondaryStructure` codes, as the host writes them.
 pub const COIL: f64 = 0.0;
@@ -188,17 +192,46 @@ pub fn rna(n: usize, centre: [f64; 3], chain: f64) -> (Trace, Bases) {
     (t, b)
 }
 
-/// The complex, sized like PDB 1URN: the protein (chain 0, 91 residues)
-/// and a 21-nucleotide RNA (chain 1) beside it, in one trace of 112 rows,
-/// and the RNA's bases.
+/// The complex of PDB 1URN (`examples/support/pdb_1urn.rs`): chain A's Cα
+/// trace with the entry's secondary structure (chain 0, 96 residues) and
+/// chain P's RNA backbone trace (chain 1, 21 nucleotides, one missing),
+/// in one trace of 117 rows; and the RNA's atoms without the phosphate
+/// group, with the host's bonds (pairs closer than 1.9 Å, as a file reader
+/// finds them).
 pub fn complex() -> (Trace, Bases) {
-    let mut trace = protein();
-    let (rna, bases) = rna(21, [12.0, 30.0, -4.0], 1.0);
-    trace.extend_shifted(&rna, [0.0; 3], 0.0);
+    let mut trace = Trace::default();
+    for (_, p, code) in pdb_1urn::PROTEIN {
+        trace.push(p, code, 0.0);
+    }
+    for p in pdb_1urn::RNA_TRACE {
+        trace.push(p, NUCLEIC, 1.0);
+    }
+    // The host's bonds: pairs of atoms closer than 1.9 Å; an atom with
+    // none (an O5' whose phosphate is left out and whose C5' the entry
+    // lacks) is left out too.
+    let atoms = &pdb_1urn::RNA_ATOMS;
+    let close = |i: usize, j: usize| {
+        let (a, b) = (atoms[i].1, atoms[j].1);
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>() < 1.9 * 1.9
+    };
+    let mut row = vec![u32::MAX; atoms.len()];
+    let mut bases = Bases::default();
+    for i in 0..atoms.len() {
+        if (0..atoms.len()).any(|j| j != i && close(i, j)) {
+            row[i] = bases.atom(atoms[i].1, atoms[i].0);
+        }
+    }
+    for i in 0..atoms.len() {
+        for j in i + 1..atoms.len() {
+            if close(i, j) {
+                bases.bond(row[i], row[j]);
+            }
+        }
+    }
     (trace, bases)
 }
 
-/// `copies` complexes on a square lattice 60 Å apart, each with its own
+/// `copies` complexes on a square lattice 70 Å apart, each with its own
 /// chain ids (two per copy): `complex()` repeated, for the scale scenes.
 pub fn lattice(copies: usize) -> Trace {
     let (one, _) = complex();
@@ -206,8 +239,8 @@ pub fn lattice(copies: usize) -> Trace {
     let mut t = Trace::default();
     for copy in 0..copies {
         let offset = [
-            (copy % side) as f64 * 60.0,
-            (copy / side) as f64 * 60.0,
+            (copy % side) as f64 * 70.0,
+            (copy / side) as f64 * 70.0,
             0.0,
         ];
         t.extend_shifted(&one, offset, 2.0 * copy as f64);
