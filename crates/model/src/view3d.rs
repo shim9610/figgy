@@ -86,6 +86,28 @@ pub struct View3d {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub box_aspect: Option<[f64; 3]>,
+    /// Far parts of the box fade towards a colour (#564). `None` (the
+    /// default, omitted from JSON) draws no fade.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub depth_cue: Option<DepthCue>,
+    /// A line along silhouettes and depth discontinuities (#564). `None`
+    /// (the default, omitted from JSON) draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outline: Option<Outline3d>,
+    /// Soft darkening of creases, pockets and packed parts, from the
+    /// panel's depth (#564). `None` (the default, omitted from JSON)
+    /// draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub ambient_occlusion: Option<AmbientOcclusion>,
 }
 
 impl View3d {
@@ -125,7 +147,160 @@ impl View3d {
         self.box_aspect = box_aspect;
         self
     }
+
+    /// Sets [`Self::depth_cue`], for chained construction.
+    pub fn with_depth_cue(mut self, depth_cue: Option<DepthCue>) -> Self {
+        self.depth_cue = depth_cue;
+        self
+    }
+
+    /// Sets [`Self::outline`], for chained construction.
+    pub fn with_outline(mut self, outline: Option<Outline3d>) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Sets [`Self::ambient_occlusion`], for chained construction.
+    pub fn with_ambient_occlusion(mut self, ambient_occlusion: Option<AmbientOcclusion>) -> Self {
+        self.ambient_occlusion = ambient_occlusion;
+        self
+    }
 }
+
+/// The depth cue of a 3D panel (#564): fragments fade towards a colour
+/// with their depth in the box. The near and far ends are the box's own,
+/// seen through the camera, so the fade does not depend on the data.
+/// Appearance only: the series' colours stay the host's.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default = "crate::defaults::depth_cue")
+)]
+#[non_exhaustive]
+pub struct DepthCue {
+    /// Where the fade begins, as a fraction of the box's depth from its
+    /// near end, `0..=1`.
+    pub start: f32,
+    /// How far a fragment at the box's far end is faded, `0..=1`.
+    pub strength: f32,
+    /// The colour faded towards. `None` (the default, omitted from JSON)
+    /// takes the chart's `plot_background`, else its `background`, else
+    /// white.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub color: Option<Color>,
+}
+
+impl DepthCue {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `DepthCue::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::depth_cue()
+    }
+
+    /// Sets [`Self::start`], for chained construction.
+    pub fn with_start(mut self, start: f32) -> Self {
+        self.start = start;
+        self
+    }
+
+    /// Sets [`Self::strength`], for chained construction.
+    pub fn with_strength(mut self, strength: f32) -> Self {
+        self.strength = strength;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+}
+
+/// The outline of a 3D panel (#564): a line along silhouettes and depth
+/// discontinuities, so overlapping parts separate.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default = "crate::defaults::outline_3d")
+)]
+#[non_exhaustive]
+pub struct Outline3d {
+    /// Logical pixels, `0.25..=8`: an export at 2x draws it twice as many
+    /// output pixels wide.
+    pub width: f32,
+    pub color: Color,
+}
+
+impl Outline3d {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `Outline3d::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::outline_3d()
+    }
+
+    /// Sets [`Self::width`], for chained construction.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+}
+
+/// The ambient occlusion of a 3D panel (#564): screen-space, from the
+/// panel's depth. Creases, pockets and places where parts pack together
+/// darken softly.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default = "crate::defaults::ambient_occlusion")
+)]
+#[non_exhaustive]
+pub struct AmbientOcclusion {
+    /// How far an occluder reaches, in logical pixels, `1..=64`.
+    pub radius: f32,
+    /// How dark a fully occluded fragment gets, `0..=1`.
+    pub strength: f32,
+}
+
+impl AmbientOcclusion {
+    /// The documented default, built without the `helpers` feature: the
+    /// value `AmbientOcclusion::default()` gives where that feature is on.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        crate::defaults::ambient_occlusion()
+    }
+
+    /// Sets [`Self::radius`], for chained construction.
+    pub fn with_radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// Sets [`Self::strength`], for chained construction.
+    pub fn with_strength(mut self, strength: f32) -> Self {
+        self.strength = strength;
+        self
+    }
+}
+
+/// The allowed outline widths, in logical pixels.
+pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 0.25..=8.0;
+
+/// The allowed ambient occlusion radii, in logical pixels.
+pub(crate) const OCCLUSION_RADIUS_RANGE: std::ops::RangeInclusive<f32> = 1.0..=64.0;
 
 /// The grid lines a surface draws over its fill, along the grid's rows and
 /// columns only.
@@ -390,6 +565,24 @@ impl View3d {
                 .any(|v| !(v.is_finite() && BOX_ASPECT_RANGE.contains(v)))
         {
             return Err(crate::RuleKind::View3dBoxAspectOutOfRange);
+        }
+        let unit = |v: f32| v.is_finite() && (0.0..=1.0).contains(&v);
+        if let Some(cue) = &self.depth_cue
+            && !(unit(cue.start) && unit(cue.strength))
+        {
+            return Err(crate::RuleKind::View3dDepthCueOutOfRange);
+        }
+        if let Some(outline) = &self.outline
+            && !(outline.width.is_finite() && OUTLINE_WIDTH_RANGE.contains(&outline.width))
+        {
+            return Err(crate::RuleKind::View3dOutlineWidthOutOfRange);
+        }
+        if let Some(occlusion) = &self.ambient_occlusion
+            && !(occlusion.radius.is_finite()
+                && OCCLUSION_RADIUS_RANGE.contains(&occlusion.radius)
+                && unit(occlusion.strength))
+        {
+            return Err(crate::RuleKind::View3dAmbientOcclusionOutOfRange);
         }
         Ok(())
     }
@@ -1518,5 +1711,69 @@ mod tests {
         assert_eq!(back, styled);
         let partial: View3d = serde_json::from_str("{\"elevation_degrees\": 10.0}").unwrap();
         assert_eq!(partial.azimuth_degrees, -60.0);
+    }
+
+    /// The lighting of a 3D panel (#564): off by default and omitted from
+    /// JSON; each effect round trips, takes its defaults for omitted keys,
+    /// and is held to its range.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn lighting_round_trips_defaults_and_ranges() {
+        let json = serde_json::to_string(&View3d::new()).unwrap();
+        for key in ["depth_cue", "outline", "ambient_occlusion"] {
+            assert!(!json.contains(key), "{json}");
+        }
+        let lit = View3d::new()
+            .with_depth_cue(Some(
+                DepthCue::new()
+                    .with_start(0.1)
+                    .with_strength(0.4)
+                    .with_color(Some(Color::rgb(0.9, 0.9, 1.0))),
+            ))
+            .with_outline(Some(Outline3d::new().with_width(1.5)))
+            .with_ambient_occlusion(Some(AmbientOcclusion::new().with_radius(20.0)));
+        let json = serde_json::to_string(&lit).unwrap();
+        let back: View3d = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, lit);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        let partial: View3d = serde_json::from_str(
+            "{\"depth_cue\": {}, \"outline\": {\"width\": 2.0}, \"ambient_occlusion\": {}}",
+        )
+        .unwrap();
+        assert_eq!(partial.depth_cue, Some(DepthCue::new()));
+        assert_eq!(partial.outline, Some(Outline3d::new().with_width(2.0)));
+        assert_eq!(partial.ambient_occlusion, Some(AmbientOcclusion::new()));
+        assert!(
+            !serde_json::to_string(&DepthCue::new())
+                .unwrap()
+                .contains("color")
+        );
+        assert_eq!(lit.validate_rule(), Ok(()));
+        for (view, rule) in [
+            (
+                View3d::new().with_depth_cue(Some(DepthCue::new().with_start(-0.1))),
+                crate::RuleKind::View3dDepthCueOutOfRange,
+            ),
+            (
+                View3d::new().with_depth_cue(Some(DepthCue::new().with_strength(f32::INFINITY))),
+                crate::RuleKind::View3dDepthCueOutOfRange,
+            ),
+            (
+                View3d::new().with_outline(Some(Outline3d::new().with_width(0.2))),
+                crate::RuleKind::View3dOutlineWidthOutOfRange,
+            ),
+            (
+                View3d::new()
+                    .with_ambient_occlusion(Some(AmbientOcclusion::new().with_radius(65.0))),
+                crate::RuleKind::View3dAmbientOcclusionOutOfRange,
+            ),
+            (
+                View3d::new()
+                    .with_ambient_occlusion(Some(AmbientOcclusion::new().with_strength(1.1))),
+                crate::RuleKind::View3dAmbientOcclusionOutOfRange,
+            ),
+        ] {
+            assert_eq!(view.validate_rule(), Err(rule), "{view:?}");
+        }
     }
 }

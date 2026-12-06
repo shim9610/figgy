@@ -1,6 +1,7 @@
 //! A protein–RNA cartoon on a 3D chart (`DataRenderType::Cartoon`, #562),
 //! with the RNA's nucleotides as licorice from a molecule series beside it.
-//! - `complex` writes `gallery-cartoon.png` at 2x: the U1A–RNA complex of
+//! - `complex` writes `gallery-cartoon.png` at 2x, lit for print (#564):
+//!   the U1A–RNA complex of
 //!   PDB entry 1URN (Oubridge et al., Nature 372, 1994; wwPDB data, CC0
 //!   1.0), embedded as host data in `support/pdb_1urn.rs`. The host reads
 //!   chain A's Cα trace and the secondary structure of the entry's HELIX
@@ -20,6 +21,7 @@ use gallery::Result;
 use renderer::{
     CartoonColor, CartoonSeries, CartoonStyle, DataRenderType, Material, MoleculeBonds,
     MoleculeRepresentation, MoleculeSeries, MoleculeStyle, Renderer, SeriesConfig, View3d,
+    view3d::{AmbientOcclusion, DepthCue, Outline3d},
 };
 use std::path::Path;
 
@@ -77,7 +79,12 @@ fn complex_scene(r: &mut Renderer, out: &Path) -> Result {
         View3d::new()
             .with_azimuth_degrees(AZIMUTH)
             .with_elevation_degrees(ELEVATION)
-            .with_box_aspect(Some(spans.map(|s| s / largest))),
+            .with_box_aspect(Some(spans.map(|s| s / largest)))
+            // The publication look (#564): far parts fade, silhouettes and
+            // overlaps are outlined, and packed parts darken.
+            .with_depth_cue(Some(DepthCue::new()))
+            .with_outline(Some(Outline3d::new()))
+            .with_ambient_occlusion(Some(AmbientOcclusion::new())),
     ));
     let series = vec![
         SeriesConfig::cartoon("u1a", "ca-x", "ca-y", "ca-z", "ss").with_render_type(

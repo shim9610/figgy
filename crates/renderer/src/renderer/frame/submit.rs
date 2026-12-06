@@ -38,6 +38,7 @@ impl Renderer {
     pub(in crate::renderer) fn preparation_parts(
         &mut self,
     ) -> (&HashMap<ChartId, ChartRenderState>, PrepareContext<'_>) {
+        let lighting_ready = self.lighting_ready();
         (
             &self.chart_states,
             PrepareContext {
@@ -88,6 +89,7 @@ impl Renderer {
                 contour_label_pipelines: &mut self.contour_label_pipelines,
                 arc_pipelines: &mut self.arc_pipelines,
                 surface_format: self.surface_format,
+                lighting_ready,
                 renderer_identity: self.renderer_identity,
                 target_pipeline_generation: self.target_pipeline_generation,
                 #[cfg(test)]
@@ -269,6 +271,14 @@ impl Renderer {
                 self.require_resident_series(series.config)?;
             }
         }
+        // A host-held 3D panel's lighting pass (#564) is scheduled in a
+        // browser as a registered chart's is; it is drawn once compiled.
+        #[cfg(target_arch = "wasm32")]
+        let _ = self.lighting_compiled(
+            items
+                .iter()
+                .any(|item| !item.series.is_empty() && lights(item.chart_config)),
+        );
         self.preparation_parts().1.prepare(items)
     }
 
@@ -411,6 +421,9 @@ impl Renderer {
                 complete &= ready;
                 drawn.push(self.require_resident_series(series).is_ok() && ready);
             }
+            // A 3D panel's lighting pass (#564): the series draw without it
+            // until it compiles, and the frame is not complete till then.
+            complete &= self.registered_lighting_compiled(state);
         }
         self.frame_complete = complete;
         #[cfg(target_arch = "wasm32")]
@@ -638,6 +651,15 @@ impl Renderer {
     }
 }
 
+/// Whether a chart of `config` turns a 3D panel's outlines or ambient
+/// occlusion on (#564).
+#[cfg(target_arch = "wasm32")]
+fn lights(config: &crate::config::Config) -> bool {
+    config
+        .view_3d()
+        .is_some_and(|view| view.outline.is_some() || view.ambient_occlusion.is_some())
+}
+
 impl Renderer {
     /// Whether the series at `index` of the registered chart `state` can be
     /// drawn in this frame without creating a pipeline the browser has not
@@ -731,6 +753,91 @@ impl Renderer {
             }
             true
         }
+    }
+
+    /// Whether a 3D panel's lighting post pass (#564) may be compiled and
+    /// drawn in a preparation now. Natively, and for a renderer without a
+    /// background queue, always: it is created when a panel first turns it
+    /// on. In a browser, once the queue has compiled it (or the compile
+    /// ended otherwise, so the creation reports the error): until then the
+    /// composite is drawn without the effect, and never waits for it.
+    pub(in crate::renderer) fn lighting_ready(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            use crate::compile_schedule::LabelReadiness;
+            if self.pipelines.lighting.is_some() {
+                return true;
+            }
+            let Some(queue) = self
+                .compile_queue
+                .as_ref()
+                .filter(|queue| queue.serves(self.surface_format, self.target_sample_count))
+            else {
+                return true;
+            };
+            let label = data_render::lighting::lighting_pipeline_label(self.target_sample_count);
+            matches!(
+                queue.readiness(self.pipelines.shaders.set, label),
+                LabelReadiness::Ready | LabelReadiness::Ended
+            )
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    }
+
+    /// Whether the lighting post pass a registered chart's 3D panel turns
+    /// on (#564) has compiled, in a browser ([`Self::lighting_compiled`]).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+    pub(in crate::renderer) fn registered_lighting_compiled(
+        &self,
+        state: &ChartRenderState,
+    ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let chart_config = match state.display.as_ref().and_then(|d| d.placed.as_ref()) {
+                Some(placed) => &placed.config,
+                None => &state.config,
+            };
+            self.lighting_compiled(!state.series.is_empty() && lights(chart_config))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    }
+
+    /// Whether the lighting post pass (#564) a frame `wanted` has compiled,
+    /// in a browser: scheduled on demand, ahead of the rest, when first
+    /// wanted, and marked wanted by the frame. The series draw meanwhile;
+    /// a registered chart's frame is complete once the pass is drawn too.
+    /// Always true natively, and when not wanted.
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::renderer) fn lighting_compiled(&self, wanted: bool) -> bool {
+        use crate::compile_schedule::LabelReadiness;
+        if !wanted || self.pipelines.lighting.is_some() {
+            return true;
+        }
+        let Some(queue) = self
+            .compile_queue
+            .as_ref()
+            .filter(|queue| queue.serves(self.surface_format, self.target_sample_count))
+        else {
+            return true;
+        };
+        let set = self.pipelines.shaders.set;
+        let label = data_render::lighting::lighting_pipeline_label(self.target_sample_count);
+        let ready = match queue.readiness(set, label) {
+            LabelReadiness::Pending => {
+                queue.prioritize(set, label);
+                false
+            }
+            LabelReadiness::Ready | LabelReadiness::Ended => true,
+            LabelReadiness::Untracked => !matches!(queue.schedule_on_demand(set, label), Ok(true)),
+        };
+        queue.mark_wanted(set, label);
+        ready
     }
 
     /// Whether the last screen frame drew every series it was handed

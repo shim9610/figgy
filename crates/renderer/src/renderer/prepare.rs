@@ -147,6 +147,11 @@ pub(super) struct PrepareContext<'a> {
     pub(super) contour_label_pipelines: &'a mut Option<crate::gpu_contour::ContourLabelPipelines>,
     pub(super) arc_pipelines: &'a mut Option<data_render::line_arc::ArcScanPipelines>,
     pub(super) surface_format: wgpu::TextureFormat,
+    /// Whether a 3D panel's lighting post pass (#564) may be compiled and
+    /// drawn in this preparation: always natively; in a browser once the
+    /// compile queue has compiled it, so the frame draws without the effect
+    /// until then and never waits for it.
+    pub(super) lighting_ready: bool,
     pub(super) renderer_identity: u64,
     pub(super) target_pipeline_generation: u64,
     #[cfg(test)]
@@ -266,6 +271,14 @@ impl PrepareContext<'_> {
             self.surface_format,
             items,
         );
+        if self.lighting_ready {
+            self.pipelines.ensure_lighting_pipeline(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                self.surface_format,
+                items,
+            );
+        }
         self.pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -380,6 +393,7 @@ impl PrepareContext<'_> {
                             && display.format == self.surface_format
                             && display.sample_count == self.target_sample_count
                             && display.depth.is_some() == probe.needs_depth_stencil()
+                            && display.depth_sampled == probe.lighting.is_some()
                     });
                     let i = match reusable {
                         Some(i) => {
@@ -390,13 +404,14 @@ impl PrepareContext<'_> {
                         }
                         None => {
                             let depth = key.camera.is_some() || key.stencil;
+                            let sampled = key.lighting.is_some();
                             let display = self.create_resident_display(
                                 Arc::downgrade(&item.view.content_revision),
                                 key,
                                 serial,
                                 w,
                                 h,
-                                depth,
+                                (depth, sampled),
                             );
                             match slot {
                                 Some(i) => {
@@ -429,6 +444,14 @@ impl PrepareContext<'_> {
                     let series_list: Vec<_> =
                         item.series.iter().map(PreparedSeries::layers).collect();
                     let own = item.own_piece_layers();
+                    // A 3D panel with outlines or ambient occlusion (#564):
+                    // its lighting pass follows the series and resolves.
+                    let lighting = display
+                        .key
+                        .lighting
+                        .as_ref()
+                        .zip(self.pipelines.lighting.as_ref())
+                        .zip(display.depth.as_ref());
                     draw_panel_composite(
                         encoder,
                         PanelCompositeTargets {
@@ -436,12 +459,25 @@ impl PrepareContext<'_> {
                             resolve: msaa.as_ref().map(|_| &target),
                             depth: depth.as_ref(),
                             depth_carried: None,
+                            post: lighting.is_some(),
                         },
                         (w, h),
                         &pieces,
                         super::composite::PieceSeries::of(&series_list, &own),
                         CompositeSteps::All,
                     );
+                    if let Some(((params, pipeline), depth)) = lighting {
+                        pipeline.record(
+                            self.device,
+                            self.gpu_ledger,
+                            encoder,
+                            msaa.as_ref().unwrap_or(&target),
+                            msaa.as_ref().map(|_| &target),
+                            depth,
+                            params,
+                            lighting_scissor(display.key.data_area, (w, h)),
+                        );
+                    }
                     i
                 }
             };
@@ -587,6 +623,7 @@ impl PrepareContext<'_> {
                         self.gpu_ledger,
                         (w, h),
                         self.target_sample_count,
+                        false,
                     )
                 });
                 let layer_view = layer.create_view(&Default::default());
@@ -639,6 +676,7 @@ impl PrepareContext<'_> {
                                 resolve: msaa_view.as_ref().map(|_| &layer_view),
                                 depth: depth_view.as_ref(),
                                 depth_carried: Some(!first),
+                                post: false,
                             },
                             (w, h),
                             &pieces,
@@ -738,6 +776,18 @@ impl PrepareContext<'_> {
             height: item.data_area.height,
         };
         let pieces = item.data_pieces.relative_to(panel.x, panel.y)?;
+        let camera = panel_camera(input.chart_config, item.view.panel_rect);
+        // The lighting pass (#564), once its pipeline exists for the target.
+        let lighting = camera
+            .as_ref()
+            .filter(|_| self.pipelines.lighting.is_some())
+            .and_then(|camera| {
+                data_render::lighting::lighting_params(
+                    input.chart_config,
+                    input.view.display_scale,
+                    camera,
+                )
+            });
         let probe = ResidentDisplayProbe {
             size: (w, h),
             data_area,
@@ -748,8 +798,9 @@ impl PrepareContext<'_> {
             columns: self.panel_columns(item.column_fingerprint, input.series),
             pool_layout_generation: self.pool.layout_generation(),
             target_pipeline_generation: self.target_pipeline_generation,
-            camera: panel_camera(input.chart_config, item.view.panel_rect),
+            camera,
             stencil: panel_stencil(input.chart_config, input.series),
+            lighting,
         };
         Some((probe, pieces))
     }
@@ -784,8 +835,8 @@ impl PrepareContext<'_> {
 
     /// A panel-sized composite target in the surface format and sample
     /// count, bound for the blit like a raster layer, with a depth-stencil
-    /// attachment when `depth` (a 3D panel, or a ternary panel with a
-    /// region fill).
+    /// attachment when `depth.0` (a 3D panel, or a ternary panel with a
+    /// region fill), which the lighting pass reads when `depth.1` (#564).
     pub(super) fn create_resident_display(
         &self,
         view: std::sync::Weak<std::sync::atomic::AtomicU64>,
@@ -793,7 +844,7 @@ impl PrepareContext<'_> {
         serial: u64,
         w: u32,
         h: u32,
-        depth: bool,
+        (depth, sampled): (bool, bool),
     ) -> ResidentDisplay {
         let target = |sample_count: u32, usage: wgpu::TextureUsages| {
             TrackedTexture::new(
@@ -835,6 +886,7 @@ impl PrepareContext<'_> {
                 self.gpu_ledger,
                 (w, h),
                 self.target_sample_count,
+                sampled,
             )
         });
         let bind_group = data_render::create_texture_bind_group(
@@ -844,6 +896,7 @@ impl PrepareContext<'_> {
             self.sampler,
         );
         ResidentDisplay {
+            depth_sampled: sampled && depth.is_some(),
             depth,
             view,
             key,
@@ -1103,12 +1156,13 @@ pub(super) fn panel_stencil(config: &Config, series: &[Series<'_>]) -> bool {
 }
 
 /// The depth-stencil attachment of a 3D panel's composite, charged with
-/// the composite.
+/// the composite; the lighting pass (#564) reads it when `sampled`.
 pub(super) fn create_composite_depth(
     device: &wgpu::Device,
     ledger: &Arc<crate::gpu_memory::GpuLedger>,
     (w, h): (u32, u32),
     sample_count: u32,
+    sampled: bool,
 ) -> TrackedTexture {
     TrackedTexture::new(
         ledger,
@@ -1128,7 +1182,11 @@ pub(super) fn create_composite_depth(
             sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: data_render::surface_mesh::DEPTH_STENCIL_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: if sampled {
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+            } else {
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+            },
             view_formats: &[],
         }),
     )
@@ -1164,6 +1222,18 @@ pub(super) struct PanelCompositeTargets<'t> {
     /// and the export) clears it and discards it after the pass. A flat
     /// panel's stencil is always cleared and discarded.
     pub(super) depth_carried: Option<bool>,
+    /// A 3D panel's lighting pass follows (#564): the colour target is
+    /// stored unresolved and the depth stored, both for that pass, which
+    /// resolves. False draws exactly as before.
+    pub(super) post: bool,
+}
+
+/// The lighting pass's scissor (#564): the panel's data area, relative to
+/// the panel and clamped to its `(w, h)` composite, as `[x, y, w, h]`.
+pub(super) fn lighting_scissor(area: Rect, (w, h): (u32, u32)) -> [u32; 4] {
+    let x = area.x.min(w);
+    let y = area.y.min(h);
+    [x, y, area.width.min(w - x), area.height.min(h - y)]
 }
 
 /// Draw one panel's bodies into its composite: cleared, scissored to the
@@ -1220,7 +1290,9 @@ pub(super) fn draw_panel_composite(
             .filter(|(_, piece)| piece.x < w && piece.y < h)
             .map(|(k, piece)| (piece, series.piece(k)))
     };
-    let final_store = if targets.resolve.is_some() {
+    // A lighting pass that follows resolves the target itself (#564).
+    let resolve = targets.resolve.filter(|_| !targets.post);
+    let final_store = if resolve.is_some() {
         wgpu::StoreOp::Discard
     } else {
         wgpu::StoreOp::Store
@@ -1231,7 +1303,7 @@ pub(super) fn draw_panel_composite(
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: targets.color,
                 depth_slice: None,
-                resolve_target: if two_passes { None } else { targets.resolve },
+                resolve_target: if two_passes { None } else { resolve },
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: if two_passes {
@@ -1253,7 +1325,7 @@ pub(super) fn draw_panel_composite(
                         } else {
                             wgpu::LoadOp::Clear(1.0)
                         },
-                        store: if carried.is_some() {
+                        store: if carried.is_some() || targets.post {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -1290,7 +1362,7 @@ pub(super) fn draw_panel_composite(
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: targets.color,
                 depth_slice: None,
-                resolve_target: targets.resolve,
+                resolve_target: resolve,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: final_store,

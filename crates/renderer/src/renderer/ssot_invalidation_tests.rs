@@ -3292,7 +3292,7 @@ fn molecule_edits_refresh_first_frame_without_reupload() {
     r.set_chart_series(id, vec![series.clone()]).unwrap();
     previous = frame(&mut r, id, true).0;
 
-    let config_edits: [(&str, fn(&mut Config)); 5] = [
+    let config_edits: [(&str, fn(&mut Config)); 11] = [
         ("orbit_view", |c| {
             c.orbit_view(40.0, 15.0);
         }),
@@ -3301,6 +3301,43 @@ fn molecule_edits_refresh_first_frame_without_reupload() {
         }),
         ("projection", |c| {
             c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        // The lighting of the panel (#564): each effect on, a parameter
+        // edit, and off again, redraw the cached composite.
+        ("depth_cue", |c| {
+            c.view_3d_mut().unwrap().depth_cue = Some(
+                crate::view3d::DepthCue::new()
+                    .with_start(0.0)
+                    .with_strength(0.9),
+            );
+        }),
+        ("depth_cue colour", |c| {
+            c.view_3d_mut().unwrap().depth_cue = Some(
+                crate::view3d::DepthCue::new()
+                    .with_start(0.0)
+                    .with_strength(0.9)
+                    .with_color(Some(crate::Color::rgb(0.0, 0.0, 0.0))),
+            );
+        }),
+        ("outline", |c| {
+            c.view_3d_mut().unwrap().outline = Some(crate::view3d::Outline3d::new());
+        }),
+        ("outline width", |c| {
+            c.view_3d_mut().unwrap().outline =
+                Some(crate::view3d::Outline3d::new().with_width(3.0));
+        }),
+        ("ambient_occlusion", |c| {
+            c.view_3d_mut().unwrap().ambient_occlusion = Some(
+                crate::view3d::AmbientOcclusion::new()
+                    .with_radius(30.0)
+                    .with_strength(1.0),
+            );
+        }),
+        ("lighting off", |c| {
+            let view = c.view_3d_mut().unwrap();
+            view.depth_cue = None;
+            view.outline = None;
+            view.ambient_occlusion = None;
         }),
         ("picked atom", |c| {
             c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
@@ -3332,7 +3369,12 @@ fn molecule_edits_refresh_first_frame_without_reupload() {
             actual, expected,
             "{name}: first frame must match a fresh renderer"
         );
-        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        // The fixture's atoms stand apart, with no crease or pocket to
+        // occlude: its occlusion edit draws the same pixels, and
+        // `lighting_render.rs` shows it on a packed scene.
+        if name != "ambient_occlusion" {
+            assert_ne!(actual, previous, "{name}: the edit must be visible");
+        }
         previous = actual;
         if !matches!(name, "orbit_view" | "zoom_view" | "projection") {
             assert!(

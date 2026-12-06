@@ -743,6 +743,24 @@ impl Default for crate::view3d::SurfaceWireframe {
     }
 }
 
+impl Default for crate::view3d::DepthCue {
+    fn default() -> Self {
+        crate::defaults::depth_cue()
+    }
+}
+
+impl Default for crate::view3d::Outline3d {
+    fn default() -> Self {
+        crate::defaults::outline_3d()
+    }
+}
+
+impl Default for crate::view3d::AmbientOcclusion {
+    fn default() -> Self {
+        crate::defaults::ambient_occlusion()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::data_config::{

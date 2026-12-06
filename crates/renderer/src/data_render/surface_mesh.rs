@@ -35,6 +35,8 @@ pub const SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate:
     "data_render/common/field_paint.wgsl",
     "data_render/common/material.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/surface_mesh/surface_params.wgsl",
     "data_render/surface_mesh/surface_input_grid.wgsl",
     "data_render/surface_mesh/surface_entry.wgsl",
@@ -62,6 +64,8 @@ pub const TRI_SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/field_paint.wgsl",
     "data_render/common/material.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/surface_mesh/surface_params.wgsl",
     "data_render/tri_mesh/mesh_input.wgsl",
     "data_render/surface_mesh/surface_input_mesh.wgsl",
@@ -113,9 +117,17 @@ pub struct View3dGpu {
     pub half_extents: [f32; 4],
     pub eye: [f32; 4],
     pub light: [f32; 4],
+    /// The depth cue (#564): the box's near and far ends as linear view
+    /// depth (`view_depth.wgsl`), the fade's start fraction and its
+    /// strength at the far end; a strength of 0 is off.
+    pub cue: [f32; 4],
+    /// The cue's premultiplied colour (rgb) and, in w, the perspective
+    /// depth's linearization constant (`view_depth.wgsl`; 0 for an
+    /// orthographic camera).
+    pub cue_color: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<View3dGpu>() == 208);
+const _: () = assert!(std::mem::size_of::<View3dGpu>() == 240);
 
 /// `SurfaceParamsGpu::flags` bits, twins of `surface_params.wgsl`.
 pub const SURFACE_FLAG_COLOR_GRID: u32 = 1;
@@ -245,7 +257,72 @@ pub fn view3d_gpu(
             view.azimuth_degrees + LIGHT_AZIMUTH_OFFSET_DEGREES,
             (view.elevation_degrees + LIGHT_ELEVATION_DEGREES).min(90.0),
         ),
+        cue: depth_cue_range(config, view),
+        cue_color: {
+            let c = depth_cue_color(config, view);
+            [c[0], c[1], c[2], depth_linearization(view)]
+        },
     })
+}
+
+/// The constant that turns a perspective camera's depth into linear view
+/// depth (`view_depth.wgsl`): `1 / k` of `Config::view_matrix`'s depth row,
+/// `2 / (distance + 1)`. 0 for an orthographic camera, whose depth is
+/// already linear.
+pub(crate) fn depth_linearization(view: &View3d) -> f32 {
+    match view.projection {
+        Projection3d::Perspective => (2.0 / (view.distance + 1.0)) as f32,
+        _ => 0.0,
+    }
+}
+
+/// Linear view depth of a depth value `z` (`0..=1`), the CPU twin of
+/// `view_depth.wgsl::view_depth`, used only to place the box's ends.
+fn view_depth(z: f64, inv_k: f64) -> f64 {
+    if inv_k == 0.0 {
+        z
+    } else {
+        1.0 / (1.0 - z * inv_k).max(1e-9)
+    }
+}
+
+/// The depth cue's `(near, far, start, strength)` (#564): the nearest and
+/// farthest box corners through the camera, as linear view depth, so the
+/// fade follows the box and never the data; zero (off) without a cue.
+fn depth_cue_range(config: &Config, view: &View3d) -> [f32; 4] {
+    let Some(cue) = view.depth_cue.as_ref().filter(|cue| cue.strength > 0.0) else {
+        return [0.0; 4];
+    };
+    let Some(m) = config.view_matrix() else {
+        return [0.0; 4];
+    };
+    let inv_k = f64::from(depth_linearization(view));
+    let (mut near, mut far) = (f64::MAX, f64::MIN);
+    for t in View3d::corners() {
+        if let Some(p) = m.project(t) {
+            let d = view_depth(p[2], inv_k);
+            near = near.min(d);
+            far = far.max(d);
+        }
+    }
+    if near >= far {
+        return [0.0; 4];
+    }
+    [near as f32, far as f32, cue.start, cue.strength]
+}
+
+/// The premultiplied colour the depth cue fades towards: the cue's own,
+/// else the chart's plot background, else its background, else white.
+fn depth_cue_color(config: &Config, view: &View3d) -> [f32; 3] {
+    let Some(cue) = &view.depth_cue else {
+        return [0.0; 3];
+    };
+    let c = cue
+        .color
+        .or(config.plot_background)
+        .or(config.background)
+        .unwrap_or(model::Color::WHITE);
+    [c.r * c.a, c.g * c.a, c.b * c.a]
 }
 
 /// Group 3 of the surface: binding 4 the camera, binding 5 the surface's

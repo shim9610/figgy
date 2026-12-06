@@ -444,7 +444,7 @@ fn vs_cartoon(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u3
 fn fs_cartoon(in: CartoonVertex) -> @location(0) vec4<f32> {
     let shaded = cartoon_fragment_shade(in);
     let a = in.color.a;
-    return vec4<f32>(shaded.rgb * a, a);
+    return depth_cue(vec4<f32>(shaded.rgb * a, a), in.position.z);
 }
 
 @vertex

@@ -48,6 +48,8 @@ pub(crate) const SCATTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
     "data_render/common/projection.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",

@@ -303,7 +303,8 @@ pub(super) fn create_view3d_pipeline(
         View3dPipeline::Line | View3dPipeline::LinePick => {
             let (vs, fs) = match pass {
                 data_render::View3dPass::Pick => ("vs_3d_pick", "fs_3d_pick"),
-                _ => ("vs_3d", "fs_main"),
+                // The depth-cued entry (#564).
+                _ => ("vs_3d", "fs_3d"),
             };
             data_render::create_line_pipeline(
                 device,
@@ -328,7 +329,8 @@ pub(super) fn create_view3d_pipeline(
             let (vs, fs) = match kind {
                 View3dPipeline::ScatterPick => ("vs_3d_pick", "fs_3d_pick"),
                 View3dPipeline::Ring => ("vs_pick_ring_3d", "fs_pick_ring"),
-                _ => ("vs_3d", "fs_main"),
+                // The depth-cued entry (#564).
+                _ => ("vs_3d", "fs_3d"),
             };
             data_render::create_scatter_pipeline(
                 device,
@@ -347,7 +349,7 @@ pub(super) fn create_view3d_pipeline(
             let (vs, fs) = match kind {
                 View3dPipeline::ScatterMappedPick => ("vs_3d_mapped_pick", "fs_3d_mapped_pick"),
                 View3dPipeline::RingMapped => ("vs_pick_ring_3d_mapped", "fs_pick_ring"),
-                _ => ("vs_3d_mapped", "fs_mapped"),
+                _ => ("vs_3d_mapped", "fs_3d_mapped"),
             };
             data_render::create_scatter_mapped_pipeline(
                 device,

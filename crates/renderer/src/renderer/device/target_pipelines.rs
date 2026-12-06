@@ -61,6 +61,10 @@ pub(in crate::renderer) struct TargetPipelines {
         [Option<wgpu::RenderPipeline>; data_render::cartoon::CartoonPass::ALL.len()],
     /// The cartoon grid's fixed index buffer, created with the module.
     pub(in crate::renderer) cartoon_indices: Option<wgpu::Buffer>,
+    /// A 3D panel's lighting post pass (#564): outlines and ambient
+    /// occlusion, its module, layout and one pipeline for this target.
+    /// Compiled only when a 3D panel turns either on; never prewarmed.
+    pub(in crate::renderer) lighting: Option<data_render::lighting::LightingPipeline>,
     /// A ternary series' region fill: the module and its stencil and cover
     /// pipelines, indexed by
     /// [`data_render::ternary_region::TernaryRegionPass`], drawn into the
@@ -169,7 +173,48 @@ pub(in crate::renderer) fn draws_cartoon_pass(
     }
 }
 
+/// Whether `item` is a 3D panel with outlines or ambient occlusion on
+/// (#564), drawing at least one series.
+pub(in crate::renderer) fn draws_lighting(item: &PanelDraw<'_>) -> bool {
+    !item.series.is_empty()
+        && item
+            .chart_config
+            .view_3d()
+            .is_some_and(|view| view.outline.is_some() || view.ambient_occlusion.is_some())
+}
+
 impl TargetPipelines {
+    /// Compile the lighting post pass (#564) when a 3D panel among `items`
+    /// turns outlines or ambient occlusion on.
+    pub(in crate::renderer) fn ensure_lighting_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        if items.iter().any(draws_lighting) {
+            self.ensure_lighting(device, cache, surface_format);
+        }
+    }
+
+    /// Compile the lighting post pass (#564) for this target, once.
+    pub(in crate::renderer) fn ensure_lighting(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        surface_format: wgpu::TextureFormat,
+    ) {
+        if self.lighting.is_none() {
+            self.lighting = Some(data_render::lighting::LightingPipeline::new(
+                device,
+                cache,
+                surface_format,
+                self.sample_count,
+            ));
+        }
+    }
+
     /// The precise pipeline `kind`, when it has been created.
     pub(in crate::renderer) fn precise(
         &self,

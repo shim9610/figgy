@@ -2183,7 +2183,7 @@ candidate, `PickedData::Point` with the point's row.
 
 [`common/project_3d.wgsl`](common/project_3d.wgsl) holds the camera of a 3D
 chart (`Config.view_3d`) at group 3 binding 4: `View3d`, the CPU twin
-`surface_mesh.rs::View3dGpu` (208 B). A point is placed by its three axis
+`surface_mesh.rs::View3dGpu` (240 B). A point is placed by its three axis
 fractions `t`: `view3d_axis_t` reads x and y on the chart's own axis ranges
 (the transform, without the panel placement the flat draws add) and
 `view3d_z_t` reads a height on `right_y`. `project_box` maps `t` to the
@@ -2674,6 +2674,74 @@ The pick reuses the bond kernel (`gpu_pick/nearest_project_bond_3d.wgsl`)
 in a trace mode (`vector_px.w` 1): datum `i` is the trace piece from the
 midpoint with `i - 1` through row `i` to the midpoint with `i + 1`, a half
 left out across a chain change (the chain lane plus one in `vector.w`).
+
+### 5.28 Lighting of a 3D panel: depth cue, outlines, occlusion
+
+The lighting of a 3D panel (#564, `View3d::depth_cue`, `outline` and
+`ambient_occlusion`) is appearance only: it changes colour after a series
+is lit and never alpha, so no value, position, coverage edge or pick
+result moves.
+
+**Linear depth.** [`common/view_depth.wgsl`](common/view_depth.wgsl) holds
+`view_depth(z, inv_k)`: a window depth turned back into a value linear in
+the view. An orthographic camera's depth is already linear (`inv_k` 0); a
+perspective one's is `k·(1 − near / w)`, and `inv_k` is
+`surface_mesh.rs::depth_linearization`, `2 / (distance + 1)`.
+
+**Depth cue.** [`common/depth_cue.wgsl`](common/depth_cue.wgsl) holds
+`depth_cue(color, z)` over the camera's two lighting members (§5.21):
+`cue = (near, far, start, strength)`, the box's nearest and farthest
+corners as linear depth (`surface_mesh.rs::depth_cue_range`, so the fade
+follows the box and never the data) with the fade's start fraction and its
+strength at the far end, and `cue_color` (the premultiplied colour faded
+towards, and `inv_k` in w). A strength of 0 is off and returns the colour
+at the first branch. It is spliced after `project_3d.wgsl` and
+`view_depth.wgsl` in the surface, triangle surface, molecule, cartoon,
+scatter, line and 3D vector modules, and called by the entries that draw
+into the panel composite only: the surfaces' `fs_main`, `fs_molecule`,
+`fs_cartoon`, the scatter's `fs_3d` and `fs_3d_mapped` and the line's
+`fs_3d` (each the flat entry's body, `marker_fragment`,
+`mapped_marker_fragment` or `line_fragment_color`, then the cue; WGSL
+cannot call an entry point), and the 3D vector's `fs_main` through its
+projection layer's `arrow_fade` (`vector/project_box3d.wgsl`; the flat
+`project_cartesian2d.wgsl` returns the colour). The picked highlight's
+entries and the picks never call it. The floor contours (the field
+module's floor entries) are not cued.
+
+**Post pass.** Outlines and occlusion are one fullscreen pass over the
+panel composite after its series drew (`data_render/lighting.rs`), reading
+the composite's depth-stencil through its depth aspect. The module is
+`view_depth.wgsl`, a depth input and `lighting/lighting_post.wgsl`,
+assembled twice: `lighting/lighting_depth_single.wgsl` reads a
+`texture_depth_2d`, `lighting/lighting_depth_multi.wgsl` a
+`texture_depth_multisampled_2d` sample by sample. A renderer compiles the
+one its target's sample count needs, so one pipeline per target, labelled
+`figgy lighting post pipeline` or `figgy lighting post msaa pipeline`.
+Group 0 is the depth (binding 0) and `Lighting` (binding 1, the CPU twin
+`lighting.rs::LightingParamsGpu`, 48 B): the outline and occlusion radii in
+output pixels (logical pixels times the display scale), the occlusion
+strength, the outline's step threshold, the outline colour, the output
+pixels per unit of linear depth and `inv_k`. Depth is read in output
+pixels; the background (depth 1) is infinitely far.
+
+The fragment first reads every depth sample of its pixel
+(`textureNumSamples`, the target's) for the coverage and the nearest
+depth; an uncovered pixel is discarded. The outline compares, at four
+axes, the step to each neighbour at the outline radius with the slope the
+other side shows (`(d_a − d_c) − |d_b − d_c|`), and inks the pixel where
+one side lies farther by more than the threshold: the near side of each
+silhouette and depth discontinuity, never a plane at any angle, and not
+the middle of a part thinner than two outline widths. Its ink is scaled by
+the coverage. The occlusion is the depth buffer's unsharp mask: at four
+rings up to the radius and eight axes each (each ring turned from the
+last), how far the pixel lies behind its two neighbours' mean, relative to
+the ring, faded out for occluders more than the radius in front. All
+bounds are WGSL constants: 8 outline and 64 occlusion taps. The pass blends
+`One, OneMinusSrcAlpha` on colour and `Zero, One` on alpha, writing
+`(outline·ink, 1 − (1 − ink·a)·ao)`: outline over the composite darkened by
+the occlusion, alpha kept. It draws into the composite's colour target
+(multisampled or not) and resolves it; the composite pass then stores its
+colour unresolved and its depth.
 
 ## Checklist
 

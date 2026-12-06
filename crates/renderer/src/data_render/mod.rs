@@ -38,6 +38,7 @@ mod field;
 pub use field::*;
 pub mod cartoon;
 mod contour;
+pub mod lighting;
 pub mod molecule;
 pub mod surface_mesh;
 pub mod ternary_region;

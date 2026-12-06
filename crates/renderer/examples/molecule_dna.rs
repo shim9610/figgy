@@ -2,7 +2,8 @@
 //! supplies the atom coordinates, the atomic numbers and the bonds; the
 //! renderer draws the atoms as spheres and the bonds as cylinders, ray-cast
 //! impostors shaded with the shared material.
-//! - `dna` writes `gallery-molecule.png`: a synthetic B-DNA model, not the
+//! - `dna` writes `gallery-molecule.png`, lit for print (#564): a
+//!   synthetic B-DNA model, not the
 //!   deposited coordinates of any PDB entry. It has the twelve base pairs of
 //!   the Dickerson dodecamer sequence (CGCGAATTCGCG, 486 atoms without
 //!   hydrogens), built from the standard base geometry of the base-pair
@@ -21,6 +22,7 @@ use gallery::Result;
 use renderer::{
     DataRenderType, Material, MoleculeBonds, MoleculeSeries, MoleculeStyle, Renderer, SeriesConfig,
     View3d,
+    view3d::{AmbientOcclusion, DepthCue, Outline3d},
 };
 use std::path::Path;
 
@@ -209,7 +211,12 @@ fn dna_scene(r: &mut Renderer, out: &Path) -> Result {
         View3d::new()
             .with_azimuth_degrees(-35.0)
             .with_elevation_degrees(12.0)
-            .with_box_aspect(Some([1.0, 1.0, height / (2.0 * half_width)])),
+            .with_box_aspect(Some([1.0, 1.0, height / (2.0 * half_width)]))
+            // The publication look (#564): far parts fade, silhouettes and
+            // overlaps are outlined, and packed parts darken.
+            .with_depth_cue(Some(DepthCue::new()))
+            .with_outline(Some(Outline3d::new()))
+            .with_ambient_occlusion(Some(AmbientOcclusion::new())),
     ));
     let series = vec![
         SeriesConfig::molecule("dna", "dna-x", "dna-y", "dna-z", "dna-el").with_render_type(

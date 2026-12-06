@@ -114,6 +114,14 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 pass,
             );
         }
+        // The 3D lighting pass (#564), created when a 3D panel turns
+        // outlines or ambient occlusion on: the single-sample or the
+        // multisampled assembly, by the target's sample count.
+        renderer.pipelines.ensure_lighting(
+            &device,
+            renderer.pipeline_cache.as_ref(),
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
         data_render::stream_field::Pipelines::new(
             &device,
             &renderer.pipelines.shaders.field,

@@ -315,7 +315,10 @@ pub use model::ternary::{TernaryGeometry, TernaryOptions, TernaryRegionStyle};
 /// through as a surface, and `SurfaceStyle`, the surface's look.
 pub mod view3d {
     #![doc = include_str!("../SURFACE.md")]
-    pub use model::view3d::{BoxEdge, Projection3d, SurfaceWireframe, ViewMatrix, box_axis};
+    pub use model::view3d::{
+        AmbientOcclusion, BoxEdge, DepthCue, Outline3d, Projection3d, SurfaceWireframe, ViewMatrix,
+        box_axis,
+    };
 }
 pub use model::view3d::{SurfaceStyle, View3d};
 /// Parallel coordinates for the Cartesian chart (#141): `ParallelOptions`
