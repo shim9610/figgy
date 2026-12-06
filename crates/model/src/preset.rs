@@ -1166,8 +1166,9 @@ impl Config {
     /// without a style takes the default style with that material.
     ///
     /// Appearance only: no value, colour, camera or layout changes. Every
-    /// other series and a flat chart's view are left as they are. Returns
-    /// whether a 3D view was lit (the chart's or a subplot's). The existing
+    /// other series and a flat chart's view are left as they are, and on a
+    /// chart with no 3D view (the chart's or a subplot's) nothing changes,
+    /// the series included. Returns whether a 3D view was lit (the chart's or a subplot's). The existing
     /// defaults are unchanged, so a document that does not call it draws as
     /// before.
     ///
@@ -1176,6 +1177,11 @@ impl Config {
         let mut lit = light_view(self);
         for subplot in &mut self.subplots {
             lit |= light_view(&mut subplot.config);
+        }
+        // Nothing 3D: the series are left as they are, so a flat chart's
+        // document does not change.
+        if !lit {
+            return false;
         }
         for s in series.iter_mut() {
             publication_material(s);
@@ -1313,9 +1319,16 @@ mod publication_tests {
         let back: Vec<SeriesConfig> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, list);
 
-        // A flat chart is not lit, and applying twice changes nothing more.
+        // A flat chart is not lit and its series are left byte for byte, a
+        // heatmap's absent surface included; applying twice changes
+        // nothing more.
         let mut flat = crate::defaults::config();
-        assert!(!flat.apply_publication_3d(&mut []));
+        let mut flat_series = series();
+        let before = serde_json::to_string(&flat_series).unwrap();
+        let config_before = serde_json::to_string(&flat).unwrap();
+        assert!(!flat.apply_publication_3d(&mut flat_series));
+        assert_eq!(serde_json::to_string(&flat_series).unwrap(), before);
+        assert_eq!(serde_json::to_string(&flat).unwrap(), config_before);
         let mut again = list.clone();
         assert!(config.clone().apply_publication_3d(&mut again));
         assert_eq!(again, list);
