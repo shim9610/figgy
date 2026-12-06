@@ -684,6 +684,28 @@ frame. In the browser every effect is within the spread: the pass compiles
 on the queue beside the series' modules, and SwiftShader's cost there is
 the series' geometry.
 
+**The review round.** The occlusion's range check reached only 0.5 to 1.5
+radii in depth, which cut the packed parts of a molecular scene, whose
+depth gaps are several radii: it now fades out between two and six radii,
+with a default radius of 24 logical px (12 before) and strength 0.9 (0.7).
+The outline's step threshold is at least 2 % of the box's half-diagonal in
+output pixels. Same tap count; the wider radius reads depth farther apart.
+Re-measured on the same container, which was noisier than for the tables
+above (the effects-off baselines were the same within their spread):
+
+| Scene, all three effects | lavapipe first / later frame | Browser first / later frame |
+|---|---:|---:|
+| 1URN | 1.00 s (0.91–1.15) / 0.85 s | 2.13 s (1.99–2.24) / 0.38 s |
+| Molecule, 100,035 atoms | 1.26 s (1.25–1.59) / 1.10 s | 4.12 s (3.68–4.38) / 3.15 s |
+| Cartoon, 100,035 residues | 0.89 s (0.81–0.99) / 0.73 s | 3.26 s (3.17–3.26) / 2.29 s |
+
+with the effects off on lavapipe at 0.75 s (1URN) and 0.64 s (cartoon,
+100k) in the same session. The lit first frame on lavapipe is now about
+0.25 s above the unlit one (0.15 s before), still under the molecule
+series' own first frame; in the browser the 1URN scene's first frame rose
+by about 0.45 s and its later frame by 0.15 s, and the 100k scenes stayed
+within or near their spread.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
