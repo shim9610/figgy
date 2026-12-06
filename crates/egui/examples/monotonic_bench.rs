@@ -199,7 +199,7 @@ fn run<S>(
             },
             state,
         );
-    let mut frame = |harness: &mut egui_kittest::Harness<'_, S>| {
+    let frame = |harness: &mut egui_kittest::Harness<'_, S>| {
         let start = Instant::now();
         harness.step();
         if let Err(error) = harness.render() {
