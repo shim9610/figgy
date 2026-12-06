@@ -11,6 +11,9 @@
 //! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x900x24"
 //! cargo run -p egui_figure --example gallery -- --capture <dir>`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use egui_figure::renderer::monotonic::MonotonicSlices;
 use egui_figure::{
     BarChart, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Histogram, Legend, Line, LineStyle,
@@ -98,6 +101,7 @@ struct Gallery {
     dark: bool,
     capture: Option<std::path::PathBuf>,
     frames: u64,
+    written: Arc<AtomicUsize>,
 }
 
 impl Gallery {
@@ -218,36 +222,41 @@ impl Gallery {
         self.capture_frames(ui.ctx());
     }
 
-    /// Takes the window's screenshots: dark at frame 40, light at frame 80.
+    /// Takes the window's screenshots: dark at frame 40, light at frame 80,
+    /// and closes the window once both are written.
     fn capture_frames(&mut self, ctx: &egui::Context) {
         let Some(dir) = self.capture.clone() else {
             return;
         };
-        let screenshot = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        if let Some(image) = screenshot {
+        if self.frames == 40 || self.frames == 80 {
             let name = if self.dark { "dark" } else { "light" };
             let path = dir.join(format!("egui-gallery-{name}.png"));
-            let [w, h] = image.size;
-            let bytes: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
-            match image::RgbaImage::from_raw(w as u32, h as u32, bytes).map(|img| img.save(&path)) {
-                Some(Ok(())) => println!("wrote {}", path.display()),
-                Some(Err(error)) => eprintln!("{}: {error}", path.display()),
-                None => eprintln!("{}: bad image size", path.display()),
-            }
-            if self.dark {
-                self.dark = false;
-            } else {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            let written = self.written.clone();
+            let repaint = ctx.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |image| {
+                    save(&image, &path);
+                    written.fetch_add(1, Ordering::Release);
+                    repaint.request_repaint();
+                }),
+            ));
         }
-        if self.frames == 40 || self.frames == 80 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        if self.frames > 40 && self.dark && self.written.load(Ordering::Acquire) >= 1 {
+            self.dark = false;
         }
+        if self.written.load(Ordering::Acquire) >= 2 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+fn save(image: &egui::ColorImage, path: &std::path::Path) {
+    let [w, h] = image.resolution();
+    let bytes = image.as_raw().to_vec();
+    match image::RgbaImage::from_raw(w as u32, h as u32, bytes).map(|img| img.save(path)) {
+        Some(Ok(())) => println!("wrote {}", path.display()),
+        Some(Err(error)) => eprintln!("{}: {error}", path.display()),
+        None => eprintln!("{}: bad image size", path.display()),
     }
 }
 
@@ -290,6 +299,7 @@ fn main() -> eframe::Result<()> {
                     dark: true,
                     capture,
                     frames: 0,
+                    written: Arc::default(),
                 },
             }))
         }),

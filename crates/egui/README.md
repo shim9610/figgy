@@ -1,15 +1,22 @@
 # egui_figure
 
-figgy charts in [egui](https://github.com/emilk/egui), used as egui_plot's
-plots are, drawn by the [figgy renderer](../renderer/README.md) inside
-egui-wgpu paint callbacks. The crate's name is provisional.
+GPU plots for [egui](https://github.com/emilk/egui) with the egui_plot API,
+drawn by the [figgy renderer](../renderer/README.md) inside egui-wgpu paint
+callbacks. The crate's name is provisional.
+
+**Live signals at any length.** `MonotonicPlot` draws an evenly spaced
+signal at display resolution: the frame costs the same at a million samples
+as at a hundred million, and the plot keeps no copy of them (see
+[Performance](#performance)).
 
 | Dark | Light |
 |---|---|
-| ![Live dashboard, dark](assets/egui-dashboard-dark.png) | ![Live dashboard, light](assets/egui-dashboard-light.png) |
+| ![Gallery, dark](assets/egui-gallery-dark.png) | ![Gallery, light](assets/egui-gallery-light.png) |
 
-*The `live_dashboard` example: three channels at 2 kHz sliding through a
-`MonotonicPlot`, beside a bar `Plot`, following egui's visuals.*
+*The `gallery` example in an eframe window: lines with a filled area and a
+dashed line, points with error bars, bars, a histogram the host binned, a
+heatmap, and a `MonotonicPlot` sliding through a million samples, following
+egui's visuals.*
 
 ## Usage
 
@@ -37,8 +44,10 @@ if let Some(hovered) = &response.hovered {
 }
 ```
 
-- **Items**: `Line`, `Points`, `BarChart` and `Heatmap`, styled as in
-  egui_plot (`color`, `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Items**: `Line` (with `fill` for an area), `Points` (with `x_errors`
+  and `y_errors`), `BarChart`, `Histogram` (bins the host computed) and
+  `Heatmap`, styled as in egui_plot (`color`, `width`, `style`, `radius`,
+  `shape`, `fill`, …).
 - **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
   of yours. The plot uploads it to the GPU on first use and again only
   when the item's `revision` or length changes; the GPU pool holds the only
@@ -72,6 +81,59 @@ MonotonicPlot::new("sensors").show(ui, |plot_ui| {
     );
 });
 ```
+
+## Performance
+
+A window of N samples slides by 10,000 new samples every frame, drawn by
+`MonotonicPlot` and, beside it, by egui_plot's `Line` on the same data
+(`examples/monotonic_bench.rs`; egui_plot is a dev-dependency of that
+example only).
+
+| Samples in view | Plot | First frame | Median frame | p95 frame | Host data | Peak RSS beyond the data | figgy GPU memory |
+|---|---|---|---|---|---|---|---|
+| 1M | `MonotonicPlot` | 99–129 ms | 47–48 ms | 52–56 ms | 6 MiB | 163 MiB | 29 MiB |
+| 1M | egui_plot `Line` | 59 ms | 42 ms | 46 ms | 17 MiB | 144 MiB | – |
+| 10M | `MonotonicPlot` | 115–122 ms | 56–59 ms | 69–72 ms | 41 MiB | 163 MiB | 29 MiB |
+| 10M | egui_plot `Line` | 269 ms | 269 ms | 353 ms | 155 MiB | 202 MiB | – |
+| 100M | `MonotonicPlot` | 116–155 ms | 63–66 ms | 70–75 ms | 384 MiB | 164 MiB | 29 MiB |
+| 100M | egui_plot `Line` | 2,485 ms | 2,339 ms | 2,519 ms | 1,528 MiB | 888 MiB | – |
+
+`MonotonicPlot`'s frame time and memory stay flat as the window grows; the
+appended samples are reduced and the rest of the window is not read again.
+egui_plot tessellates every point in view each frame, so its frame time and
+memory grow with N. At 1M egui_plot is slightly faster here: on a software
+rasteriser, `MonotonicPlot`'s frame is dominated by redrawing the grid and
+axes after each slide, not by the data.
+
+**Method.**
+
+- lavapipe (llvmpipe, LLVM 20, 4 cores), a release build, a 1280×720 frame
+  at 1 pixel per point, rendered headlessly through egui_kittest's wgpu
+  renderer.
+- A frame time is egui's frame, the plot's work, the GPU's work and the
+  readback of the frame together, measured after two settling frames.
+- `MonotonicPlot`: 3 runs of 60 sliding frames each (the ranges above);
+  egui_plot: 1 run of 10 frames.
+- Each case runs in its own process. Memory is read from
+  `/proc/self/status` (`VmHWM`, peak resident set) less the host's own
+  sample buffer and the process's memory before the run. The host buffer
+  holds the window and the samples still to come: `f32` for figgy,
+  egui_plot's `PlotPoint` (two `f64`) for egui_plot, lent by borrow to both.
+- figgy GPU memory is the renderer's own count of live buffers and
+  textures.
+
+Reproduce:
+
+```sh
+cargo run --release -p egui_figure --example monotonic_bench -- \
+    --case figure --samples 10000000 --step 10000 --frames 60
+cargo run --release -p egui_figure --example monotonic_bench -- \
+    --case egui_plot --samples 10000000 --step 10000 --frames 10
+```
+
+`--demo` opens the same stream in an eframe window, with the frame time
+above the plot: `cargo run --release -p egui_figure --example
+monotonic_bench -- --demo --samples 10000000`.
 
 ## Interactions
 
@@ -110,12 +172,16 @@ streamed display); the host owns its interactions.
 ## Examples
 
 ```sh
+cargo run -p egui_figure --example gallery
 cargo run -p egui_figure --example live_dashboard
+cargo run --release -p egui_figure --example monotonic_bench -- --demo
 cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 ```
 
-`live_dashboard -- --capture <dir>` renders the dashboard headlessly in
-dark and light and writes the two images above.
+`gallery -- --capture <dir>` takes the window's own screenshots in dark
+and light (the images above; under a virtual display, run it with
+`xvfb-run`). `live_dashboard -- --capture <dir>` renders a dashboard of
+three channels at 2 kHz headlessly in dark and light.
 
 ## License
 

@@ -13,7 +13,7 @@
 //!
 //! `-- --capture <dir>` renders the dashboard headlessly in dark and light
 //! (egui_kittest on a software adapter) and writes `egui-dashboard-dark.png`
-//! and `egui-dashboard-light.png` to `<dir>`: the gallery images.
+//! and `egui-dashboard-light.png` to `<dir>`.
 
 use egui_figure::renderer::monotonic::MonotonicSlices;
 use egui_figure::{
