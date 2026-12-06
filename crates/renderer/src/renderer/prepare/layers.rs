@@ -1,6 +1,7 @@
 //! Series layer building: build_series_layers and its per-kind arms.
 
 mod bars;
+mod cartoon;
 mod extras;
 mod field;
 mod lines;
@@ -388,6 +389,7 @@ impl PrepareContext<'_> {
             } = self.field_layers(&s)?;
             let vector = self.vector_layer(&s)?;
             let (molecule, picked_molecule) = self.molecule_layers(&s)?;
+            let (cartoon, picked_cartoon) = self.cartoon_layers(&s)?;
             let category_bars = self.category_bar_layer(&s, &mut lookup)?;
             let (violin, box_points) = self.box_extra_layers(&s, &mut lookup)?;
             let bar = self.bar_layer(&s)?;
@@ -448,6 +450,8 @@ impl PrepareContext<'_> {
                 vector_3d,
                 molecule,
                 picked_molecule,
+                cartoon,
+                picked_cartoon,
                 selected_bars,
                 selected_fields,
                 picked,

@@ -1485,10 +1485,12 @@ impl Renderer {
                 }
                 // A triangle mesh fits from its vertex columns' statistics
                 // (#210): every registered vertex, referenced or not; so
-                // does a molecule from its atom columns' (#560).
+                // does a molecule from its atom columns' (#560) and a
+                // cartoon from its trace columns' (#562).
                 for item in &state.series {
                     if item.render_type.tri_mesh().is_none()
                         && item.render_type.molecule().is_none()
+                        && item.render_type.cartoon().is_none()
                     {
                         continue;
                     }

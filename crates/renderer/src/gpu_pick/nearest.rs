@@ -256,7 +256,8 @@ pub(crate) struct NearestSlot {
     pub(crate) bonds: Option<NearestBonds>,
 }
 
-/// The atoms a molecule's bond slot reads (#560): their x and y lane
+/// The atoms a molecule's bond slot reads (#560), or the residues of a
+/// cartoon's trace slot (#562, [`Self::trace`]): their x and y lane
 /// bases, their count, and what their drawn radii are made of (the element
 /// column, the radius column's lane base plus one or 0 for none, the
 /// representation's scale or fixed radius, and box units per data unit), so
@@ -271,6 +272,11 @@ pub(crate) struct NearestBonds {
     pub(crate) atom_scale: f32,
     pub(crate) fixed_radius: f32,
     pub(crate) radius_to_box: f32,
+    /// A cartoon's trace slot (#562): `x_base`, `y_base` and `atoms` are
+    /// its residues', `element_base` is its chain column's lane base plus
+    /// one (0 for none), and the radii are unused. Its datum is a residue
+    /// (a point), not a bond.
+    pub(crate) trace: bool,
 }
 
 /// One series' datum nearest to the cursor.
@@ -894,7 +900,7 @@ impl GpuPickEngine {
                     bonds.atom_scale,
                     bonds.fixed_radius,
                     bonds.radius_to_box,
-                    0.0,
+                    if bonds.trace { 1.0 } else { 0.0 },
                 ];
                 // The line's reserved lane (a bond slot draws no line).
                 params.line[3] = bonds.radius_base_plus_one;
@@ -910,7 +916,12 @@ impl GpuPickEngine {
             .map_err(|_| GpuPickError::AllocationFailed {
                 resource: "nearest pick bond slots",
             })?;
-        bonds.extend(slots.iter().map(|slot| slot.bonds.is_some()));
+        // A cartoon's trace slot (#562) answers residues, as points.
+        bonds.extend(
+            slots
+                .iter()
+                .map(|slot| slot.bonds.is_some_and(|bonds| !bonds.trace)),
+        );
         let readback = create_buffer_checked(
             &tally,
             device,

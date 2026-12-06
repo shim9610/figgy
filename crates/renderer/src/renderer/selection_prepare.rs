@@ -101,6 +101,8 @@ impl<'a> SelectionLayers<'a> {
             vector_3d: None,
             molecule: None,
             picked_molecule: Vec::new(),
+            cartoon: None,
+            picked_cartoon: Vec::new(),
             selected_bars: self.selected_bars,
             selected_fields: self.selected_fields,
             picked: self.picked,

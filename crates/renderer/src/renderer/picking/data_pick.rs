@@ -395,8 +395,9 @@ impl Renderer {
         self.chart_states = states;
         let (encoded, cpu, layer) = match typed? {
             TypedPick::Surface(ticket) => {
-                // A 3D chart's molecules (#560) are not in its ID render:
-                // they answer through the inked nearest-datum pick.
+                // A 3D chart's molecules (#560) and cartoons (#562) are not
+                // in its ID render: they answer through the inked
+                // nearest-datum pick.
                 let molecules: Vec<String> = self
                     .chart_states
                     .get(&id)
@@ -404,7 +405,10 @@ impl Renderer {
                         state
                             .series
                             .iter()
-                            .filter(|cfg| cfg.render_type.molecule().is_some())
+                            .filter(|cfg| {
+                                cfg.render_type.molecule().is_some()
+                                    || cfg.render_type.cartoon().is_some()
+                            })
                             .map(|cfg| cfg.series_id.clone())
                             .collect()
                     })
@@ -955,11 +959,12 @@ enum TypedPick {
 /// field and mesh series answers its typed hits without the ink.
 fn typed_pick_reads_ink(config: &Config, series: &[SeriesConfig]) -> bool {
     // A 3D chart is picked by its ID render, which reads no ink, but its
-    // molecules (#560) are picked by the ink and their nearest datum.
+    // molecules (#560) and cartoons (#562) are picked by the ink and their
+    // nearest datum.
     if config.view_3d().is_some() {
-        return series
-            .iter()
-            .any(|cfg| cfg.render_type.molecule().is_some());
+        return series.iter().any(|cfg| {
+            cfg.render_type.molecule().is_some() || cfg.render_type.cartoon().is_some()
+        });
     }
     config.view_3d().is_none()
         && series.iter().any(|cfg| {

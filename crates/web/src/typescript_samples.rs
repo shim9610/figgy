@@ -76,6 +76,17 @@ fn every_series() -> Vec<SeriesConfig> {
                     )),
             ),
         ),
+        SeriesConfig::cartoon("cartoon", "cx", "cy", "cz", "ss").with_render_type(
+            renderer::DataRenderType::Cartoon(
+                renderer::CartoonSeries::new("ss")
+                    .with_chain(Some("chain".into()))
+                    .with_style(Some(
+                        renderer::CartoonStyle::new()
+                            .with_helix(renderer::CartoonHelix::Cylinder)
+                            .with_color(renderer::CartoonColor::Chain),
+                    )),
+            ),
+        ),
     ]
 }
 

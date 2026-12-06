@@ -839,7 +839,8 @@ export type FiggyDataRenderType =
     | { TriMesh: FiggyTriMeshSeries }
     | { Feynman: FiggyFeynmanSeries }
     | { MonotonicLine: FiggyMonotonicLineSeries }
-    | { Molecule: FiggyMoleculeSeries };
+    | { Molecule: FiggyMoleculeSeries }
+    | { Cartoon: FiggyCartoonSeries };
 
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; } }
@@ -1599,6 +1600,45 @@ export interface FiggyMoleculeStyle {
     color?: FiggyMoleculeColor;
     atom_scale?: number;
     bond_radius?: number;
+    material?: FiggyMaterial;
+    gloss?: number;
+    emphasis_brightness?: number;
+}
+
+/**
+ * A cartoon on a 3D chart (#562): the residue trace from the series' x, y
+ * and z columns, one row per residue; `structure` holds each residue's
+ * secondary-structure code (0 coil, 1 helix, 2 strand, 3 nucleic). A
+ * residue picks as a `point`.
+ */
+export interface FiggyCartoonSeries {
+    structure: string;
+    chain?: string | null;
+    residue?: string | null;
+    value?: string | null;
+    style?: FiggyCartoonStyle | null;
+}
+
+export type FiggyCartoonHelix =
+    | "Ribbon"
+    | "Cylinder";
+
+export type FiggyCartoonColor =
+    | "Structure"
+    | "Chain"
+    | "Residue"
+    | "Value"
+    | { Uniform: FiggyColor };
+
+export interface FiggyCartoonStyle {
+    helix?: FiggyCartoonHelix;
+    color?: FiggyCartoonColor;
+    tube_radius?: number;
+    ribbon_width?: number;
+    ribbon_thickness?: number;
+    arrow_width?: number;
+    cylinder_radius?: number;
+    nucleic_radius?: number;
     material?: FiggyMaterial;
     gloss?: number;
     emphasis_brightness?: number;

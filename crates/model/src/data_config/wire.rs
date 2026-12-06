@@ -135,6 +135,7 @@ impl From<WireRenderType> for DataRenderType {
             WireRenderType::Feynman(diagram) => DataRenderType::Feynman(diagram),
             WireRenderType::MonotonicLine(series) => DataRenderType::MonotonicLine(series),
             WireRenderType::Molecule(molecule) => DataRenderType::Molecule(molecule),
+            WireRenderType::Cartoon(cartoon) => DataRenderType::Cartoon(cartoon),
         }
     }
 }
@@ -254,6 +255,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             DataRenderType::Feynman(diagram) => WireRenderType::Feynman(diagram),
             DataRenderType::MonotonicLine(series) => WireRenderType::MonotonicLine(series),
             DataRenderType::Molecule(molecule) => WireRenderType::Molecule(molecule),
+            DataRenderType::Cartoon(cartoon) => WireRenderType::Cartoon(cartoon),
         })
     }
 }
@@ -409,4 +411,5 @@ pub(crate) enum WireRenderType {
     Feynman(crate::feynman::FeynmanSeries),
     MonotonicLine(MonotonicLineSeries),
     Molecule(crate::molecule::MoleculeSeries),
+    Cartoon(crate::cartoon::CartoonSeries),
 }

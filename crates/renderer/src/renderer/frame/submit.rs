@@ -74,6 +74,7 @@ impl Renderer {
                 value_map_cache: &mut self.value_map_cache,
                 vector_cache: &mut self.vector_cache,
                 molecule_cache: &mut self.molecule_cache,
+                cartoon_cache: &mut self.cartoon_cache,
                 contour_cache: &mut self.contour_cache,
                 arc_cache: &mut self.arc_cache,
                 texture_bgl: &self.texture_bgl,

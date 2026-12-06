@@ -99,6 +99,21 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 pass,
             );
         }
+        // The cartoon pipelines (#562), likewise.
+        for pass in data_render::cartoon::CartoonPass::ALL {
+            renderer.pipelines.ensure_cartoon_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.style_bgl,
+                    &renderer.molecule_bgl,
+                    &renderer.surface_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
+        }
         data_render::stream_field::Pipelines::new(
             &device,
             &renderer.pipelines.shaders.field,

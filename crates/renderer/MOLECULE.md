@@ -1,5 +1,9 @@
 # Molecules
 
+Two series draw molecules on a 3D chart: the molecule series (atoms and
+bonds, below) and the cartoon series (the backbone trace of proteins and
+nucleic acids, [Cartoon](#cartoon)).
+
 A molecule series draws atoms as spheres and the bonds between them as
 cylinders in the box of a 3D chart (`Config.view_3d`, [SURFACE.md](SURFACE.md)),
 as ball-and-stick, spacefill or licorice: `DataRenderType::Molecule(MoleculeSeries)`
@@ -175,6 +179,131 @@ without the material's texture; the first-frame and first-pick
 measurements are in
 [ci/shader-compilation.md](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#molecules-560).
 
+## Cartoon
+
+A cartoon series draws the backbone trace of proteins and nucleic acids in
+the box of a 3D chart: `DataRenderType::Cartoon(CartoonSeries)`
+([#562](https://github.com/shim9610/figgy/issues/562)). Coil is a smooth
+tube, a helix a flat ribbon or a cylinder, a β-strand a flat arrow, and a
+nucleic-acid backbone a tube. Bases and ligands are a molecule series beside
+it, for example licorice bases:
+
+```rust
+use renderer::{
+    CartoonSeries, CartoonStyle, DataRenderType, MoleculeBonds, MoleculeRepresentation,
+    MoleculeSeries, MoleculeStyle, SeriesConfig,
+};
+let cartoon = SeriesConfig::cartoon("protein", "ca_x", "ca_y", "ca_z", "ss").with_render_type(
+    DataRenderType::Cartoon(
+        CartoonSeries::new("ss")
+            .with_chain(Some("chain".into()))
+            .with_style(Some(CartoonStyle::new())),
+    ),
+);
+let bases = SeriesConfig::molecule("bases", "bx", "by", "bz", "element").with_render_type(
+    DataRenderType::Molecule(
+        MoleculeSeries::new("element")
+            .with_bonds(Some(MoleculeBonds::new("from", "to")))
+            .with_style(Some(
+                MoleculeStyle::new().with_representation(MoleculeRepresentation::Licorice),
+            )),
+    ),
+);
+```
+
+### Input
+
+| Column | Role |
+|---|---|
+| `x_column`, `y_column`, `z_column` | The trace atom of each residue (Cα for an amino acid, P or C4′ for a nucleotide), one row per residue in chain order. |
+| `CartoonSeries::structure` | The secondary structure of each residue as a `SecondaryStructure` code: 0 coil, 1 helix, 2 strand, 3 nucleic (`SecondaryStructure::code`). Any other value draws as coil. |
+| `chain` (optional) | An integer chain id per residue. Two consecutive rows of different chains are not joined: each chain ends in a cap. Without it every row is one chain. |
+| `residue` (optional) | An integer id the `Residue` colour mode reads. |
+| `value` (optional) | A value per residue, mapped through `Config.colorbar` by the `Value` colour mode. |
+
+The host assigns the secondary structure, from the file's HELIX and SHEET
+records, DSSP or another tool; the renderer never assigns it. A row whose
+coordinates are not finite, or lie outside the box, is not drawn, and the
+trace does not join across it.
+
+The renderer computes appearance only, in the vertex shader on every draw:
+the spline through the trace (Catmull-Rom, interpolation as a line
+series'), the frame of each cross-section from the local trace shape, and
+the sections. The frame's normal is the discrete curvature
+`P(i-1) + P(i+1) - 2 P(i)`: on a strand it is the pleat normal (its sign
+alternates along the strand and is turned to agree between neighbours), on
+a helix it points to the axis. A helix ribbon blends its rows' curvatures
+as they are, so its broad face stays turned out from the axis along the
+whole helix (a turned sign would swing it edge-on between rows 100°
+apart). A
+strand's pleat is smoothed out of the spline (each strand row moves by a
+quarter of its curvature), so a strand is a flat arrow; a helix drawn as a
+cylinder runs along the local axis (each helix row moves by 0.426 of its
+curvature, the axis of an ideal α-helix). Nothing per residue or vertex is
+stored on the CPU.
+
+### Look
+
+`CartoonStyle` (`CartoonStyle::new()` and `with_*`), lengths in data units
+on `bottom_x`:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `helix` | `Ribbon` | `Ribbon`: a flat ribbon along the trace. `Cylinder`: a cylinder about the helix axis. |
+| `color` | `Structure` | `Structure` (helix red, strand yellow, coil light grey, nucleic orange), `Chain`, `Residue` (a colour per integer id), `Value` (through the colour bar), `Uniform(Color)`. A residue's span takes its colour. |
+| `tube_radius` | 0.3 | The coil tube's radius. |
+| `ribbon_width`, `ribbon_thickness` | 1.6, 0.4 | A helix ribbon's and a strand's section. |
+| `arrow_width` | 2.6 | A strand arrowhead's width at its base; the head narrows to the tube over the strand's last residue. |
+| `cylinder_radius` | 2.0 | A helix cylinder's radius. |
+| `nucleic_radius` | 0.8 | The nucleic-acid backbone tube's radius. |
+| `material`, `gloss`, `emphasis_brightness` | `Ceramic`, 0.5, 0.25 | As a molecule's: the shared material's lighting without its texture, the specular strength, the picked residue's brightening. |
+
+A cartoon whose widest section spans under two output pixels (a large
+structure seen whole) is drawn at a thin level of detail: each residue a
+band across the view along the same spline, at least a pixel wide. At that
+size the sections' shapes cover no more pixels than the band; the level is
+chosen from the camera and the axes (a display parameter), never from the
+data.
+
+### Rules, picking and interactions
+
+- A cartoon needs a 3D panel, a `z_column` and linear box axes
+  (`CartoonNeedsView3d`, `CartoonWithoutZColumn`, `CartoonAxisScale`), its
+  structure column (`CartoonStructure`), the column of its colour mode
+  (`CartoonColorColumn`) and a colour bar for value colours
+  (`CartoonNeedsColorbar`). A streamed column is refused
+  (`StreamedCartoon`, rule 8). There is no count limit on residues or
+  chains.
+- A residue is picked by the distance from the cursor to its piece of the
+  projected trace (from the midpoint with the previous residue through its
+  trace atom to the midpoint with the next, never across a chain), through
+  the molecule bond kernel's trace mode; the ink at the cursor decides the
+  hit. Both picks answer `PickedData::Point { point_index }` with the
+  residue's row; `PickedDataRef::Point` selects one, `step_selection` walks
+  the residues, and the picked residue's span is drawn brighter with a rim
+  outline in the live highlight slot.
+- A cartoon takes every interaction of a 3D chart, as a molecule does
+  (above), and the WASM wrapper (`selectionDetails` reports a residue's
+  coordinates). Overlay layers are refused on 3D charts.
+
+### Shaders and compilation
+
+One small module (`data_render/cartoon/`, with
+`molecule/molecule_shared.wgsl` shared with the molecule module) and two
+pipelines at most: the residues in the panel composite and the picked
+residue in the live slot, created only when a 3D panel draws a cartoon,
+never prewarmed, compiled in the background in a browser. The
+cross-section is a branch on each residue's code, so no pipeline exists per
+structure or style. A residue is 156 synthetic vertices (nine own
+sections of twelve vertices, from `t = -1/2` to `+1/2`, and the sections
+that join it to its neighbours) drawn through one fixed index buffer, the
+grid's topology for 420 residues, the same for every trace, in draws of
+420 residues: each vertex
+is shaded once, there is no instancing, and there is no count limit. The
+band that joins two residues is drawn only where the section changes (a
+helix's or strand's end, an arrowhead's base) or a chain starts or ends. Measurements:
+[ci/shader-compilation.md](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#cartoons-562).
+
 ## 한국어 요약
 
 분자 시리즈(`DataRenderType::Molecule`, #560)는 3D 차트(`Config.view_3d`)의 상자 안에 원자를 구로, 결합을 원기둥으로
@@ -197,3 +326,16 @@ CPU에 원자나 결합별 값을 저장하지 않는다. 결합 인덱스는 `h
 파이프라인은 최대 두 개다. 원자와 결합을 사각형 하나씩 한 번의 draw로 그리는 파이프라인은 분자가 처음 그려질 때, 선택
 강조용 파이프라인은 선택이 처음 생길 때 만든다. 프리웜에는 들어가지 않으며 브라우저에서는 백그라운드로 컴파일된다. 소프트웨어
 래스터라이저는 인스턴스마다 고정 비용을 내므로 사각형을 인스턴싱하지 않는다. 측정 결과는 `ci/shader-compilation.md`에 있다.
+
+카툰 시리즈(`DataRenderType::Cartoon`, #562)는 단백질과 핵산의 골격 추적선을 3D 차트 상자 안에 그린다. 코일은 매끈한 튜브,
+나선은 평평한 리본이나 원기둥, β-가닥은 평평한 화살표, 핵산 골격은 튜브로 그린다. 잔기마다 한 행으로 추적 원자(Cα, P 또는
+C4′) 좌표를 주고, 2차 구조 코드(0 코일, 1 나선, 2 가닥, 3 핵산)는 호스트가 정한다(HELIX·SHEET 레코드, DSSP 등). 렌더러는
+2차 구조를 정하지 않는다. 체인 컬럼을 주면 다른 체인의 잔기는 잇지 않는다. 염기와 리간드는 옆에 분자 시리즈(licorice 등)로
+그린다.
+
+스플라인, 단면의 좌표계(가닥에서는 주름 법선, 나선에서는 곡률 법선), 단면 모양은 그리기마다 정점 셰이더가 추적선에서 계산하며
+아무것도 저장하지 않는다. 나선 리본은 두 행의 곡률을 부호를 바꾸지 않고 섞어 넓은 면이 나선 전체에서 축 바깥을 향한다.
+잔기 하나는 합성 정점 156개(12각 단면 9개와 이웃을 잇는 단면)이고, 모든 추적선에 같은 고정 인덱스 버퍼(격자 위상)로 420잔기씩
+그린다. 인스턴싱과 개수 상한은 없다. 넓은 단면이 2픽셀보다 작게 보이면 잔기마다 시선을 향한 띠로 그리는 얇은 LOD를 쓴다(카메라와
+축에서 정하는 표시 파라미터). 잔기는 `PickedData::Point`로 픽되고 `step_selection`, 선택 강조, 3D 차트의 모든 상호작용과 WASM
+래퍼를 지원한다. 파이프라인은 최대 두 개이며 측정 결과는 `ci/shader-compilation.md`에 있다.

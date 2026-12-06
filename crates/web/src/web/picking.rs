@@ -29,6 +29,8 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::TriMesh(_)
         // A molecule's colours are computed per atom (#560): no markers.
         | DataRenderType::Molecule(_)
+        // A cartoon's sections are computed per residue (#562): no markers.
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         // A monotonic series draws a line, no markers (#271).
         | DataRenderType::MonotonicLine(_)

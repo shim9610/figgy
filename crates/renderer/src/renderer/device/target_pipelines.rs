@@ -52,6 +52,15 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) molecule_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) molecule:
         [Option<wgpu::RenderPipeline>; data_render::molecule::MoleculePass::ALL.len()],
+    /// A cartoon series' module (#562) and its two pipelines, indexed by
+    /// [`data_render::cartoon::CartoonPass`]: the residues in the panel
+    /// composite and the picked residue in the live highlight slot.
+    /// Compiled only when a 3D panel draws a cartoon; never prewarmed.
+    pub(in crate::renderer) cartoon_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) cartoon:
+        [Option<wgpu::RenderPipeline>; data_render::cartoon::CartoonPass::ALL.len()],
+    /// The cartoon grid's fixed index buffer, created with the module.
+    pub(in crate::renderer) cartoon_indices: Option<wgpu::Buffer>,
     /// A ternary series' region fill: the module and its stencil and cover
     /// pipelines, indexed by
     /// [`data_render::ternary_region::TernaryRegionPass`], drawn into the
@@ -116,6 +125,47 @@ pub(in crate::renderer) fn draws_molecule_pass(
     match pass {
         MoleculePass::Draw => true,
         MoleculePass::Picked => picked(),
+    }
+}
+
+/// Whether `item` is a 3D panel that draws a cartoon series (#562).
+pub(in crate::renderer) fn draws_cartoon(item: &PanelDraw<'_>) -> bool {
+    item.chart_config.view_3d().is_some()
+        && item
+            .series
+            .iter()
+            .any(|series| series.config.render_type.cartoon().is_some())
+}
+
+/// Whether cartoon pass `pass` is drawn for `item` (#562): the residues
+/// wherever a 3D panel draws a cartoon, the picked pass only when its
+/// visible selection names a residue of one of its cartoons.
+pub(in crate::renderer) fn draws_cartoon_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::cartoon::CartoonPass,
+) -> bool {
+    use data_render::cartoon::CartoonPass;
+    if !draws_cartoon(item) {
+        return false;
+    }
+    let picked = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    matches!(picked, crate::config::PickedDataRef::Point { .. })
+                        && item.series.iter().any(|series| {
+                            series.config.render_type.cartoon().is_some()
+                                && series.config.series_id == picked.series_id()
+                        })
+                })
+            })
+    };
+    match pass {
+        CartoonPass::Draw => true,
+        CartoonPass::Picked => picked(),
     }
 }
 
@@ -321,6 +371,61 @@ impl TargetPipelines {
             )
         });
         self.molecule[pass as usize] = Some(data_render::molecule::create_molecule_pipeline(
+            device,
+            cache,
+            shader,
+            bgls,
+            surface_format,
+            self.sample_count,
+            pass,
+        ));
+    }
+
+    /// Compile the cartoon module and the cartoon pipelines (#562) a 3D
+    /// panel among `items` draws: the residues of a cartoon series, and the
+    /// picked residue of its selection; `bgls` are the transform, style,
+    /// molecule data and camera layouts.
+    pub(in crate::renderer) fn ensure_cartoon_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::cartoon::CartoonPass::ALL {
+            if items.iter().any(|item| draws_cartoon_pass(item, pass)) {
+                self.ensure_cartoon_pass(device, cache, bgls, surface_format, pass);
+            }
+        }
+    }
+
+    /// Compile the cartoon pipeline `pass` (#562), and its module first.
+    pub(in crate::renderer) fn ensure_cartoon_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::cartoon::CartoonPass,
+    ) {
+        if self.cartoon[pass as usize].is_some() {
+            return;
+        }
+        if self.cartoon_indices.is_none() {
+            self.cartoon_indices = data_render::cartoon::create_cartoon_index_buffer(device);
+        }
+        let set = self.shaders.set;
+        let shader = self.cartoon_shader.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some(pass.module_label()),
+                    source: wgpu::ShaderSource::Wgsl(pass.source(set).into()),
+                },
+            )
+        });
+        self.cartoon[pass as usize] = Some(data_render::cartoon::create_cartoon_pipeline(
             device,
             cache,
             shader,
