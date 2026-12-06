@@ -588,6 +588,102 @@ synthetic complex the first version measured, 100,016 residues):
   its spread on both adapters (lavapipe 0.59 → 0.60 s, browser 1.55 →
   1.60 s); the 100k scene draws at the thin level, unchanged.
 
+## Lighting (#564)
+
+A 3D panel's depth cue, outlines and ambient occlusion. The depth cue is a
+shared fragment (`common/depth_cue.wgsl`, with `common/view_depth.wgsl`)
+spliced into the surface, triangle surface, molecule, cartoon, scatter, line
+and 3D vector modules and called by their composite entries; it adds no
+pipeline, and off it is one uniform branch. The scatter, line and 3D vector
+draw pipelines take a 3D entry (`fs_3d`, `fs_3d_mapped`, or the vector
+projection layer's `arrow_fade`) in place of the flat one; the pipeline
+count is unchanged. Outlines and occlusion are one post pass over the panel
+composite (`data_render/lighting.rs`): no compute, no arrays, no workgroup
+memory, `const` loop bounds (the pixel's depth samples, 8 outline and 64
+occlusion taps). It is one module assembled twice by its depth input
+(single-sample or multisampled), one pipeline per target, created only when
+a 3D panel turns either effect on, never prewarmed; in a browser it is
+scheduled on demand and the panel draws without it until it is ready, the
+frame being complete once it is drawn.
+
+WGSL bytes of each assembled module (basic set, full set), before and after:
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Lighting post pass, single-sample (`LIGHTING_SHADER_SINGLE`) | — | 7,956 | — | 7,956 |
+| Lighting post pass, multisampled (`LIGHTING_SHADER_MULTI`) | — | 8,049 | — | 8,049 |
+| Cartoon (`CARTOON_SHADER_BY_SET`) | 59,897 | 62,461 | 70,302 | 72,866 |
+| Molecule (`MOLECULE_SHADER_BY_SET`) | 55,422 | 58,001 | 65,827 | 68,406 |
+| Surface (`SURFACE_SHADER_BY_SET`) | 92,726 | 95,285 | 108,592 | 111,151 |
+| Triangle surface (`TRI_SURFACE_SHADER_BY_SET`) | 95,938 | 98,497 | 111,804 | 114,363 |
+| Scatter (`SCATTER_SHADER_BY_SET`) | 77,281 | 80,653 | 87,686 | 91,058 |
+| Line (`LINE_SHADER_BY_SET`) | 108,368 | 111,276 | 118,773 | 121,681 |
+| 3D vector (`VECTOR_POINTS_3D_SHADER_BY_SET`) | 51,000 | 53,869 | 61,405 | 64,274 |
+
+Most of each module's growth is the two shared fragments' comments.
+
+The scenes (`crates/renderer/tests/lighting_measure.rs`, and
+`crates/web/tests/lighting_timing.rs` in the browser): the 1URN gallery
+scene (the cartoon with the nucleotides as licorice, at the gallery's
+camera), and the 100k-residue lattice of `cartoon_measure.rs` as a cartoon
+and as a ball-and-stick molecule, each with the effects off, each alone and
+all three. Median of three runs, each in a fresh process (lavapipe,
+`MESA_SHADER_CACHE_DISABLE=true`, the first `export_rgba` at 1x, 640×480;
+Mesa 25.2.8 on a 4-core container) or a fresh browser (headed Chromium
+with SwiftShader under Xvfb, 800×500, `first_frame_ready` after the series
+is set, which waits for the lighting pass); the later frame is lavapipe's
+second export or the browser's frame after a one-degree orbit; the first
+pick is the first typed pick of a residue (`pick_data`). Measured on
+2026-12-06.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| 1URN, off | 0.73 s (0.68–0.83) | 0.61 s | 0.78 s |
+| 1URN, depth cue | 0.71 s (0.70–0.72) | 0.58 s | 0.75 s |
+| 1URN, outlines | 0.92 s (0.90–0.93) | 0.74 s | 0.76 s |
+| 1URN, occlusion | 0.88 s (0.85–0.89) | 0.73 s | 0.73 s |
+| 1URN, all three | 0.89 s (0.89–0.90) | 0.80 s | 0.81 s |
+| Molecule, 100,035 atoms, off | 1.03 s (1.03–1.08) | 0.92 s | 0.80 s |
+| Molecule, 100,035 atoms, depth cue | 1.06 s (1.02–1.06) | 0.91 s | 0.83 s |
+| Molecule, 100,035 atoms, outlines | 1.21 s (1.19–1.30) | 1.11 s | 0.85 s |
+| Molecule, 100,035 atoms, occlusion | 1.19 s (1.18–1.20) | 1.06 s | 0.74 s |
+| Molecule, 100,035 atoms, all three | 1.22 s (1.17–1.25) | 1.09 s | 0.81 s |
+| Cartoon, 100,035 residues, off | 0.60 s (0.60–0.62) | 0.48 s | 0.69 s |
+| Cartoon, 100,035 residues, depth cue | 0.62 s (0.61–0.65) | 0.48 s | 0.73 s |
+| Cartoon, 100,035 residues, outlines | 0.77 s (0.76–0.81) | 0.64 s | 0.65 s |
+| Cartoon, 100,035 residues, occlusion | 0.76 s (0.75–0.79) | 0.64 s | 0.67 s |
+| Cartoon, 100,035 residues, all three | 0.74 s (0.74–0.80) | 0.65 s | 0.64 s |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| 1URN, off | 1.65 s (1.43–1.72) | 0.25 s | 2.05 s |
+| 1URN, depth cue | 1.58 s (1.57–1.72) | 0.25 s | 2.16 s |
+| 1URN, outlines | 1.58 s (1.57–2.37) | 0.24 s | 2.43 s |
+| 1URN, occlusion | 1.72 s (1.69–2.01) | 0.25 s | 2.18 s |
+| 1URN, all three | 1.68 s (1.64–1.85) | 0.23 s | 2.53 s |
+| Molecule, 100,035 atoms, off | 3.73 s (3.55–3.85) | 2.81 s | 2.27 s |
+| Molecule, 100,035 atoms, depth cue | 3.57 s (3.40–3.75) | 2.75 s | 2.21 s |
+| Molecule, 100,035 atoms, outlines | 3.63 s (3.62–3.63) | 2.88 s | 2.42 s |
+| Molecule, 100,035 atoms, occlusion | 4.12 s (3.63–4.23) | 2.90 s | 2.44 s |
+| Molecule, 100,035 atoms, all three | 3.76 s (3.59–3.78) | 2.84 s | 2.23 s |
+| Cartoon, 100,035 residues, off | 3.01 s (2.97–3.14) | 2.20 s | 2.27 s |
+| Cartoon, 100,035 residues, depth cue | 3.28 s (3.10–3.62) | 2.31 s | 2.28 s |
+| Cartoon, 100,035 residues, outlines | 2.98 s (2.93–3.01) | 2.19 s | 2.11 s |
+| Cartoon, 100,035 residues, occlusion | 3.03 s (2.95–3.79) | 2.29 s | 2.36 s |
+| Cartoon, 100,035 residues, all three | 3.28 s (2.75–3.51) | 2.25 s | 2.41 s |
+
+The depth cue is within the spread on both adapters. On lavapipe the post
+pass adds 0.14 to 0.19 s to the first frame (the module's compile and the
+pass at 4x MSAA over the panel) and about 0.15 s to a later frame, the
+pass's per-pixel taps; that gap is under the molecule series' own first
+frame. In the browser every effect is within the spread: the pass compiles
+on the queue beside the series' modules, and SwiftShader's cost there is
+the series' geometry.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
