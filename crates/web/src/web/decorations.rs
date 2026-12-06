@@ -851,6 +851,25 @@ impl FiggyChart {
         Ok(())
     }
 
+    /// The publication look of a 3D chart (#564,
+    /// `Config::apply_publication_3d`): the depth cue, outlines and ambient
+    /// occlusion at their defaults on the chart and each 3D subplot, and a
+    /// matte material at gloss 0.15 on every surface, molecule and cartoon
+    /// series, their other style fields kept. Rebuilds the GPU styles.
+    /// Returns whether a 3D view was lit; a flat chart's view is left as it
+    /// is.
+    #[wasm_bindgen(js_name = applyPublication3d)]
+    pub fn apply_publication_3d(&mut self) -> Result<bool, JsValue> {
+        let mut series = self.chart_series()?.to_vec();
+        let mut config = self.chart_config()?.clone();
+        let lit = config.apply_publication_3d(&mut series);
+        self.renderer
+            .preflight_chart_styles(&series)
+            .map_err(js_err)?;
+        self.replace_chart_state(config, series)?;
+        Ok(lit)
+    }
+
     /// Explicitly rebuild the auto legend from `SeriesConfig.label`: every
     /// auto legend row from the series' label; a series without one gets no
     /// row.
