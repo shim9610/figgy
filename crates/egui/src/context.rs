@@ -53,9 +53,9 @@ pub(crate) struct FiggyState {
 /// host keeps no handle.
 ///
 /// ```no_run
-/// # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), figgy_egui::Error> {
+/// # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), egui_figure::Error> {
 /// let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
-/// figgy_egui::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+/// egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
 /// # Ok(()) }
 /// ```
 ///
@@ -78,7 +78,7 @@ impl std::fmt::Debug for FiggyContext {
 
 /// Where the handle is kept in egui's memory.
 fn memory_id() -> egui::Id {
-    egui::Id::unique("figgy_egui::FiggyContext")
+    egui::Id::unique("egui_figure::FiggyContext")
 }
 
 impl FiggyContext {

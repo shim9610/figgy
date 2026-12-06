@@ -168,8 +168,8 @@ impl<'a> MonotonicGroup<'a> {
 ///
 /// ```no_run
 /// # fn ui(ui: &mut egui::Ui, window: &[f32], fresh: &[f32], start: f64, revision: u64) {
-/// use figgy_egui::{MonotonicGroup, MonotonicLine, MonotonicPlot};
-/// use figgy_egui::renderer::monotonic::MonotonicSlices;
+/// use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot};
+/// use egui_figure::renderer::monotonic::MonotonicSlices;
 ///
 /// let channels = [window];
 /// let source = MonotonicSlices::new(start, 1e-3, &channels);

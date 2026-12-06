@@ -9,14 +9,14 @@
 //! second when their revision moves.
 //!
 //! Run with:
-//! `cargo run -p figgy-egui --example live_dashboard`
+//! `cargo run -p egui_figure --example live_dashboard`
 //!
 //! `-- --capture <dir>` renders the dashboard headlessly in dark and light
 //! (egui_kittest on a software adapter) and writes `egui-dashboard-dark.png`
 //! and `egui-dashboard-light.png` to `<dir>`: the gallery images.
 
-use figgy_egui::renderer::monotonic::MonotonicSlices;
-use figgy_egui::{
+use egui_figure::renderer::monotonic::MonotonicSlices;
+use egui_figure::{
     BarChart, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Legend, MonotonicGroup,
     MonotonicLine, MonotonicPlot, Plot,
 };
@@ -151,7 +151,7 @@ impl Dashboard {
         let mut export = None;
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("figgy-egui live dashboard");
+                ui.heading("egui_figure live dashboard");
                 ui.checkbox(&mut self.dark, "Dark");
                 ui.checkbox(&mut self.live, "Live");
                 for (label, scale) in [("PNG 1x", ExportScale::X1), ("PNG 2x", ExportScale::X2)] {
@@ -213,7 +213,7 @@ impl Dashboard {
             });
         });
         if let (Some(scale), Some(id)) = (export, plot_id) {
-            let path = std::env::temp_dir().join(format!("figgy-egui-plot-{scale:?}.png"));
+            let path = std::env::temp_dir().join(format!("egui_figure-plot-{scale:?}.png"));
             self.status = match MonotonicPlot::export_png(
                 ui.ctx(),
                 id,
@@ -296,12 +296,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 480.0])
-            .with_title("figgy-egui live dashboard"),
+            .with_title("egui_figure live dashboard"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     eframe::run_native(
-        "figgy-egui live dashboard",
+        "egui_figure live dashboard",
         options,
         Box::new(|cc| {
             let error = match cc.wgpu_render_state.as_ref() {

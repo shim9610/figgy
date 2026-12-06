@@ -75,12 +75,12 @@ WebAssembly에서는 시스템 글꼴을 찾지 않습니다.
 
 ## egui 위젯
 
-[figgy-egui](crates/egui/README.md) 크레이트로 figgy 차트를 egui 위젯처럼 넣을 수 있습니다.
+[egui_figure](crates/egui/README.md) 크레이트로 figgy 차트를 egui 위젯처럼 넣을 수 있습니다.
 egui_plot처럼 매 프레임 `Plot::new(id).show(ui, |plot_ui| ...)`로 그립니다. 실시간 센서나
 오실로스코프 화면은 `MonotonicPlot`으로, 선·산점·막대·히트맵은 `Plot`으로 그리며, 차트 색과 글꼴은 egui의 다크·라이트 테마를 따릅니다. 마우스 올림, 클릭 선택,
 방향키 이동, 이동·확대·박스 확대, 범례로 항목 숨기기, 축 연결, 장식 요소 드래그와
 PNG 내보내기를 지원합니다. 크레이트 이름은 아직 확정되지 않았습니다. 예제는
-`cargo run -p figgy-egui --example live_dashboard`로 실행합니다.
+`cargo run -p egui_figure --example live_dashboard`로 실행합니다.
 
 ## 브라우저
 

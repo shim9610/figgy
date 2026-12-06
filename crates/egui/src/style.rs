@@ -47,7 +47,7 @@ impl VisualsStyle {
 ///
 /// ```no_run
 /// # fn ui(ui: &mut egui::Ui, xs: &[f64], ys: &[f64]) {
-/// use figgy_egui::{FiggyStyle, Line, Plot};
+/// use egui_figure::{FiggyStyle, Line, Plot};
 /// Plot::new("styled")
 ///     .style(FiggyStyle::from_style(&ui.ctx().global_style()))
 ///     .show(ui, |plot_ui| plot_ui.line(Line::new("y", xs, ys)));

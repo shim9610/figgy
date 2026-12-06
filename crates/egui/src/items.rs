@@ -211,6 +211,8 @@ pub struct Points<'a> {
     pub(crate) name: String,
     x: Source<'a>,
     y: Source<'a>,
+    x_errors: Option<Source<'a>>,
+    y_errors: Option<Source<'a>>,
     color: Option<egui::Color32>,
     radius: f32,
     shape: MarkerShape,
@@ -229,6 +231,8 @@ impl<'a> Points<'a> {
             name: name.into(),
             x: borrow(x),
             y: borrow(y),
+            x_errors: None,
+            y_errors: None,
             color: None,
             radius: 3.0,
             shape: MarkerShape::Circle,
@@ -252,6 +256,19 @@ impl<'a> Points<'a> {
     /// The markers' shape.
     pub fn shape(mut self, shape: MarkerShape) -> Self {
         self.shape = shape;
+        self
+    }
+
+    /// Symmetric error bars along y: `±errors[i]` at each point, from the
+    /// host's column.
+    pub fn y_errors<E: ColumnSource + ?Sized>(mut self, errors: &'a E) -> Self {
+        self.y_errors = Some(borrow(errors));
+        self
+    }
+
+    /// Symmetric error bars along x: `±errors[i]` at each point.
+    pub fn x_errors<E: ColumnSource + ?Sized>(mut self, errors: &'a E) -> Self {
+        self.x_errors = Some(borrow(errors));
         self
     }
 
@@ -322,6 +339,47 @@ impl<'a> BarChart<'a> {
     }
 }
 
+/// A histogram of host-binned data: bin `i` spans `edges[i]..edges[i + 1]`
+/// and is `counts[i]` high. The host bins the data (rule 1); the plot draws
+/// the bins.
+pub struct Histogram<'a> {
+    pub(crate) name: String,
+    edges: Source<'a>,
+    counts: Source<'a>,
+    color: Option<egui::Color32>,
+    revision: u64,
+}
+
+impl<'a> Histogram<'a> {
+    /// A histogram named `name` over the host's bin `edges` (one more than
+    /// the bins) and `counts`.
+    pub fn new<E, C>(name: impl Into<String>, edges: &'a E, counts: &'a C) -> Self
+    where
+        E: ColumnSource + ?Sized,
+        C: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            edges: borrow(edges),
+            counts: borrow(counts),
+            color: None,
+            revision: 0,
+        }
+    }
+
+    /// The bins' colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
 /// A heatmap: cell `(i, j)` at `(x[i], y[j])`, coloured by `columns[i][j]`
 /// through a colour map.
 pub struct Heatmap<'a> {
@@ -375,6 +433,7 @@ pub(crate) enum Item<'a> {
     Line(Line<'a>),
     Points(Points<'a>),
     Bars(BarChart<'a>),
+    Histogram(Histogram<'a>),
     Heatmap(Heatmap<'a>),
 }
 
@@ -384,6 +443,7 @@ impl<'a> Item<'a> {
             Self::Line(item) => &item.name,
             Self::Points(item) => &item.name,
             Self::Bars(item) => &item.name,
+            Self::Histogram(item) => &item.name,
             Self::Heatmap(item) => &item.name,
         }
     }
@@ -393,6 +453,7 @@ impl<'a> Item<'a> {
             Self::Line(item) => item.revision,
             Self::Points(item) => item.revision,
             Self::Bars(item) => item.revision,
+            Self::Histogram(item) => item.revision,
             Self::Heatmap(item) => item.revision,
         }
     }
@@ -400,9 +461,23 @@ impl<'a> Item<'a> {
     /// Visits each column of the item with its role.
     pub(crate) fn for_each_column(&self, mut visit: impl FnMut(Role, &dyn ColumnSource)) {
         match self {
-            Self::Line(Line { x, y, .. }) | Self::Points(Points { x, y, .. }) => {
+            Self::Line(Line { x, y, .. }) => {
                 visit(Role::X, x.as_ref());
                 visit(Role::Y, y.as_ref());
+            }
+            Self::Points(points) => {
+                visit(Role::X, points.x.as_ref());
+                visit(Role::Y, points.y.as_ref());
+                if let Some(errors) = &points.x_errors {
+                    visit(Role::XErrors, errors.as_ref());
+                }
+                if let Some(errors) = &points.y_errors {
+                    visit(Role::YErrors, errors.as_ref());
+                }
+            }
+            Self::Histogram(histogram) => {
+                visit(Role::X, histogram.edges.as_ref());
+                visit(Role::Y, histogram.counts.as_ref());
             }
             Self::Bars(bars) => {
                 visit(Role::X, &Positions(bars.values.len()));
@@ -435,12 +510,18 @@ impl<'a> Item<'a> {
                 points.radius.to_bits().hash(hasher);
                 points.shape.hash(hasher);
                 points.filled.hash(hasher);
+                points.x_errors.is_some().hash(hasher);
+                points.y_errors.is_some().hash(hasher);
             }
             Self::Bars(bars) => {
                 2_u8.hash(hasher);
                 bars.color.hash(hasher);
                 bars.categories.hash(hasher);
                 bars.width.map(f32::to_bits).hash(hasher);
+            }
+            Self::Histogram(histogram) => {
+                4_u8.hash(hasher);
+                histogram.color.hash(hasher);
             }
             Self::Heatmap(heatmap) => {
                 3_u8.hash(hasher);
@@ -478,13 +559,27 @@ impl<'a> Item<'a> {
                 }
                 series
             }
-            Self::Points(points) => SeriesConfig::scatter(series_id, id(Role::X), id(Role::Y))
-                .label(&points.name)
-                .color(paint(points.color))
-                .marker(
-                    points.shape.shape(points.filled),
-                    2.0 * points.radius * pixels_per_point,
-                ),
+            Self::Points(points) => {
+                let mut series = SeriesConfig::scatter(series_id, id(Role::X), id(Role::Y))
+                    .label(&points.name)
+                    .color(paint(points.color))
+                    .marker(
+                        points.shape.shape(points.filled),
+                        2.0 * points.radius * pixels_per_point,
+                    );
+                if points.x_errors.is_some() {
+                    series = series.x_errors(id(Role::XErrors));
+                }
+                if points.y_errors.is_some() {
+                    series = series.y_errors(id(Role::YErrors));
+                }
+                series
+            }
+            Self::Histogram(histogram) => {
+                SeriesConfig::histogram(series_id, id(Role::X), id(Role::Y))
+                    .label(&histogram.name)
+                    .color(paint(histogram.color))
+            }
             Self::Bars(bars) => SeriesConfig::category_bars(series_id, id(Role::X), id(Role::Y))
                 .label(&bars.name)
                 .color(paint(bars.color)),
@@ -509,6 +604,8 @@ impl<'a> Item<'a> {
 pub(crate) enum Role {
     X,
     Y,
+    XErrors,
+    YErrors,
     Matrix(usize),
 }
 
@@ -517,6 +614,8 @@ impl std::fmt::Display for Role {
         match self {
             Self::X => f.write_str("x"),
             Self::Y => f.write_str("y"),
+            Self::XErrors => f.write_str("xe"),
+            Self::YErrors => f.write_str("ye"),
             Self::Matrix(index) => write!(f, "m{index}"),
         }
     }

@@ -1,6 +1,6 @@
 //! Interactive exact-streaming capacity demo.
 //!
-//! It keeps the raw egui pattern: the figgy-egui widgets refuse streamed
+//! It keeps the raw egui pattern: the egui_figure widgets refuse streamed
 //! sources (rule 8), and streaming is not extended.
 //!
 //! The selected logical data size is generated lazily through `ColumnSource`;

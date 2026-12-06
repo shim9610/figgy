@@ -49,7 +49,7 @@ impl std::fmt::Display for Error {
             }
             Self::StreamedSource { series_id, column } => write!(
                 f,
-                "series {series_id:?} reads the streamed column {column:?}; figgy-egui widgets take resident columns only"
+                "series {series_id:?} reads the streamed column {column:?}; egui_figure widgets take resident columns only"
             ),
             Self::UnsupportedSeries { series_id } => write!(
                 f,

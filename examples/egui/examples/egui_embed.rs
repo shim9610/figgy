@@ -1,4 +1,4 @@
-//! figgy charts in an eframe app through the `figgy-egui` crate: three
+//! figgy charts in an eframe app through the `egui_figure` crate: three
 //! plots (sine / RC / cross-section), used as egui_plot's plots are, with
 //! pan, zoom and box zoom, a legend that hides items, hover and click
 //! picks, arrow-key stepping, a dark / light switch and PNG export.
@@ -25,7 +25,7 @@
 use eframe::egui_wgpu;
 use eframe::wgpu;
 
-use figgy_egui::{ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Legend, Line, LineStyle, Plot};
+use egui_figure::{ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Legend, Line, LineStyle, Plot};
 use renderer::{RendererDevice, demo};
 
 const N: usize = 1024;
@@ -100,7 +100,7 @@ impl eframe::App for DemoApp {
         let style = FiggyStyle::from_style(&ui.ctx().global_style());
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("figgy-egui: sine / RC / cross-section");
+                ui.heading("egui_figure: sine / RC / cross-section");
                 ui.checkbox(&mut self.dark, "Dark");
                 for (label, scale) in [("Save PNG 1x", ExportScale::X1), ("Save PNG 2x", ExportScale::X2)] {
                     if ui.button(label).clicked() {
@@ -184,8 +184,8 @@ fn save_pngs(ctx: &egui::Context, plots: &[Option<egui::Id>; 3], scale: ExportSc
     let mut saved = Vec::new();
     for (i, id) in plots.iter().enumerate() {
         let Some(id) = id else { continue };
-        let path = dir.join(format!("figgy_egui_panel_{i}_{scale:?}.png"));
-        match figgy_egui::export_png(ctx, *id, scale).map(|png| std::fs::write(&path, png)) {
+        let path = dir.join(format!("egui_figure_panel_{i}_{scale:?}.png"));
+        match egui_figure::export_png(ctx, *id, scale).map(|png| std::fs::write(&path, png)) {
             Ok(Ok(())) => saved.push(path.display().to_string()),
             Ok(Err(e)) => return format!("panel {i}: {e}"),
             Err(e) => return format!("panel {i}: {e}"),

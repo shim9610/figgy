@@ -551,6 +551,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_figure"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui-wgpu",
+ "figgy-renderer",
+ "wgpu",
+]
+
+[[package]]
 name = "egui_glow"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -668,23 +678,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "figgy-egui"
-version = "0.1.0"
-dependencies = [
- "egui",
- "egui-wgpu",
- "figgy-renderer",
- "wgpu",
-]
-
-[[package]]
 name = "figgy-egui-examples"
 version = "0.0.0"
 dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
- "figgy-egui",
+ "egui_figure",
  "figgy-renderer",
  "wgpu",
 ]

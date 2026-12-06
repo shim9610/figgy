@@ -2,7 +2,7 @@
 //! split, at column-pool scale.
 //!
 //! It keeps the raw egui pattern (USAGE.md, "egui integration pattern")
-//! rather than the figgy-egui widgets: it measures that split itself, with
+//! rather than the egui_figure widgets: it measures that split itself, with
 //! host-owned `Chart` objects edited every frame.
 //!
 //! Four chart panels in a 2×2 grid, one per draw style (Precise with a

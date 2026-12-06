@@ -5,7 +5,7 @@ use std::hash::Hash;
 use renderer::layout::Rect;
 use renderer::{ExportOptions, ExportSource, LayoutState, Renderer, SeriesConfig};
 
-use crate::items::{BarChart, Heatmap, Item, Line, Points};
+use crate::items::{BarChart, Heatmap, Histogram, Item, Line, Points};
 use crate::options::{Options, plot_builders};
 use crate::response::{PlotBounds, PlotResponse};
 use crate::shell::{self, Frame, PlotKind};
@@ -22,7 +22,7 @@ use crate::{Error, ExportScale, FiggyContext};
 ///
 /// ```no_run
 /// # fn ui(ui: &mut egui::Ui, xs: &[f64], ys: &[f64], revision: u64) {
-/// use figgy_egui::{Legend, Line, Plot};
+/// use egui_figure::{Legend, Line, Plot};
 ///
 /// let response = Plot::new("signal")
 ///     .legend(Legend::default())
@@ -103,6 +103,11 @@ impl<'a> PlotUi<'a> {
         self.items.push(Item::Bars(bars));
     }
 
+    /// Adds a histogram of host-binned data.
+    pub fn histogram(&mut self, histogram: Histogram<'a>) {
+        self.items.push(Item::Histogram(histogram));
+    }
+
     /// Adds a heatmap.
     pub fn heatmap(&mut self, heatmap: Heatmap<'a>) {
         self.items.push(Item::Heatmap(heatmap));
@@ -118,7 +123,7 @@ struct General<'a> {
 
 /// The internal id of an item's column: never shown to the host.
 fn column_id(plot: egui::Id, index: usize, role: crate::items::Role) -> String {
-    format!("figgy-egui/{:016x}/{index}/{role}", plot.value())
+    format!("egui_figure/{:016x}/{index}/{role}", plot.value())
 }
 
 impl General<'_> {

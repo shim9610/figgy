@@ -20,12 +20,12 @@
 //! Install the renderer once, then build plots every frame:
 //!
 //! ```no_run
-//! # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), figgy_egui::Error> {
+//! # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), egui_figure::Error> {
 //! let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
-//! figgy_egui::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+//! egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
 //! # Ok(()) }
 //! # fn ui(ui: &mut egui::Ui, xs: &[f64], ys: &[f64]) {
-//! use figgy_egui::{Legend, Line, Plot};
+//! use egui_figure::{Legend, Line, Plot};
 //! Plot::new("signal").legend(Legend::default()).show(ui, |plot_ui| {
 //!     plot_ui.line(Line::new("signal", xs, ys));
 //! });
@@ -62,7 +62,7 @@ mod style;
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;
-pub use items::{BarChart, Heatmap, Line, LineStyle, MarkerShape, Points};
+pub use items::{BarChart, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{Corner, Legend};
 pub use plot::{Plot, PlotUi, export_png};

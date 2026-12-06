@@ -1,21 +1,21 @@
 # The package and library names are provisional (#566): a rename is this
-# file, the `figgy_egui` paths in the docs, tests and examples, and the
+# file, the `egui_figure` paths in the docs, tests and examples, and the
 # `examples/egui` path dependency.
 [package]
-name = "figgy-egui"
+name = "egui_figure"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "figgy charts as egui widgets: monotonic live plots, line, scatter, bar and heatmap charts, and styles that follow egui's visuals."
+description = "GPU plots for egui with the egui_plot API, powered by figgy."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/shim9610/figgy"
 readme = "README.md"
 include = ["/Cargo.toml", "/README.md", "/LICENSE-*", "/src/**", "/tests/**", "/examples/**"]
-keywords = ["egui", "chart", "plot", "wgpu", "visualization"]
+keywords = ["egui", "plot", "chart", "gpu", "figgy"]
 categories = ["gui", "visualization"]
 
 [lib]
-name = "figgy_egui"
+name = "egui_figure"
 
 # Native only: the widgets paint through egui-wgpu's paint callbacks and
 # export through the renderer's blocking calls. On wasm32 the library is
@@ -30,3 +30,6 @@ wgpu = "30"
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts"] }
 egui_kittest = { version = "0.38", features = ["wgpu"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The benchmark example draws the same data with egui_plot for comparison;
+# never a normal dependency.
+egui_plot = "0.39"

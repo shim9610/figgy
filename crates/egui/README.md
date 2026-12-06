@@ -1,4 +1,4 @@
-# figgy-egui
+# egui_figure
 
 figgy charts in [egui](https://github.com/emilk/egui), used as egui_plot's
 plots are, drawn by the [figgy renderer](../renderer/README.md) inside
@@ -17,13 +17,13 @@ Install the renderer once, from eframe's wgpu render state:
 
 ```rust,ignore
 let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
-figgy_egui::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
 ```
 
 Then build plots every frame, as with egui_plot:
 
 ```rust,ignore
-use figgy_egui::{BarChart, Legend, Line, Plot, Points};
+use egui_figure::{BarChart, Legend, Line, Plot, Points};
 
 let response = Plot::new("signal")
     .legend(Legend::default())
@@ -56,8 +56,8 @@ keeps no samples. Move the group's revision on by one and give the new
 samples with `appended`: only they are reduced, and the window slides.
 
 ```rust,ignore
-use figgy_egui::{MonotonicGroup, MonotonicLine, MonotonicPlot};
-use figgy_egui::renderer::monotonic::MonotonicSlices;
+use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot};
+use egui_figure::renderer::monotonic::MonotonicSlices;
 
 let channels = [window.as_slice()];
 let source = MonotonicSlices::new(start, 1e-3, &channels);
@@ -97,7 +97,7 @@ lent source at the new range.
 `.style(FiggyStyle::from_visuals(&visuals))` maps egui's panel fill, text
 colour, strokes and text size into the chart; `FiggyStyle::named(..)` picks
 one of figgy's theme families. The chart is drawn in the display's
-physical pixels (`pixels_per_point`). `figgy_egui::export_png(ctx,
+physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
 response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
 at twice that; `MonotonicPlot::export_png` takes the groups' sources.
 
@@ -110,7 +110,7 @@ streamed display); the host owns its interactions.
 ## Examples
 
 ```sh
-cargo run -p figgy-egui --example live_dashboard
+cargo run -p egui_figure --example live_dashboard
 cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 ```
 

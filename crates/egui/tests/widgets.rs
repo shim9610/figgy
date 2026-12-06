@@ -6,14 +6,14 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use egui_kittest::Harness;
-use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
-use figgy_egui::renderer::monotonic::MonotonicSlices;
-use figgy_egui::renderer::{ColumnPairWriter, ColumnSource};
-use figgy_egui::{
+use egui_figure::renderer::monotonic::MonotonicSlices;
+use egui_figure::renderer::{ColumnPairWriter, ColumnSource};
+use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
     Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
 };
+use egui_kittest::Harness;
+use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
 
 const RED: egui::Color32 = egui::Color32::from_rgb(230, 40, 40);
 const BLUE: egui::Color32 = egui::Color32::from_rgb(20, 90, 250);
@@ -38,7 +38,7 @@ struct Seen {
 }
 
 impl Seen {
-    fn record<R>(&mut self, response: &figgy_egui::PlotResponse<R>) {
+    fn record<R>(&mut self, response: &egui_figure::PlotResponse<R>) {
         self.id = Some(response.id);
         self.rect = Some(response.response.rect);
         self.plot_rect = response.plot_rect;
@@ -217,7 +217,7 @@ fn line_points_bars_and_heatmap_draw() {
         (420.0, 900.0),
         1.0,
         |ui, all: &mut All| {
-            let record = |response: figgy_egui::PlotResponse<()>, errors: &mut Vec<String>| {
+            let record = |response: egui_figure::PlotResponse<()>, errors: &mut Vec<String>| {
                 if let Some(error) = response.error {
                     errors.push(error.to_string());
                 }
@@ -623,8 +623,8 @@ fn png_export_at_1x_and_2x() {
     let seen = harness.state().seen.clone();
     let (id, rect) = (seen.id.expect("id"), seen.rect.expect("rect"));
     let ctx = harness.ctx.clone();
-    let one = figgy_egui::export_png(&ctx, id, ExportScale::X1).expect("1x");
-    let two = figgy_egui::export_png(&ctx, id, ExportScale::X2).expect("2x");
+    let one = egui_figure::export_png(&ctx, id, ExportScale::X1).expect("1x");
+    let two = egui_figure::export_png(&ctx, id, ExportScale::X2).expect("2x");
     let (w, h) = (rect.width().round() as u32, rect.height().round() as u32);
     let (w1, h1) = png_size(&one);
     let (w2, h2) = png_size(&two);
@@ -976,4 +976,59 @@ fn a_live_plot_exports_with_its_sources() {
     let (w1, _) = png_size(&one);
     let (w2, _) = png_size(&two);
     assert!(w2.abs_diff(2 * w1) <= 2, "{w1} -> {w2}");
+}
+
+#[test]
+fn histogram_and_error_bars_draw() {
+    struct Binned {
+        edges: Vec<f64>,
+        counts: Vec<f64>,
+        xs: Vec<f64>,
+        ys: Vec<f64>,
+        errors: Vec<f64>,
+        failures: Vec<String>,
+    }
+    let render_state = render_state();
+    let binned = Binned {
+        edges: (0..=10).map(f64::from).collect(),
+        counts: vec![1.0, 3.0, 6.0, 9.0, 12.0, 11.0, 8.0, 5.0, 2.0, 1.0],
+        xs: (0..10).map(|i| f64::from(i) + 0.5).collect(),
+        ys: vec![1.0, 3.0, 6.0, 9.0, 12.0, 11.0, 8.0, 5.0, 2.0, 1.0],
+        errors: vec![0.8; 10],
+        failures: Vec::new(),
+    };
+    let mut harness = harness(
+        &render_state,
+        (480.0, 320.0),
+        1.0,
+        |ui, b: &mut Binned| {
+            let response = Plot::new("binned").show(ui, |plot_ui| {
+                plot_ui.histogram(
+                    egui_figure::Histogram::new("counts", b.edges.as_slice(), b.counts.as_slice())
+                        .color(RED),
+                );
+                plot_ui.points(
+                    Points::new("measured", b.xs.as_slice(), b.ys.as_slice())
+                        .color(BLUE)
+                        .y_errors(b.errors.as_slice()),
+                );
+            });
+            if let Some(error) = response.error {
+                b.failures.push(error.to_string());
+            }
+        },
+        binned,
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().failures.is_empty(),
+        "{:?}",
+        harness.state().failures
+    );
+    assert!(count_color(&image, RED, 60) > 5000, "the bins draw");
+    assert!(
+        count_color(&image, BLUE, 60) > 100,
+        "the points and error bars draw"
+    );
 }
