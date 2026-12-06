@@ -506,17 +506,17 @@ WGSL bytes of each assembled module (basic set, full set):
 
 | Module | Basic | Full |
 |---|---:|---:|
-| Cartoon (`CARTOON_SHADER_BY_SET`) | 58,217 | 68,622 |
+| Cartoon (`CARTOON_SHADER_BY_SET`) | 59,897 | 70,302 |
 | Molecule (`MOLECULE_SHADER_BY_SET`, with the shared fragment) | 55,422 | 65,827 |
 | Bond pick with the trace mode (`NEAREST_PICK_BOND_3D_MODULE`) | 56,688 | 67,093 |
 | For comparison: the 3D scatter's module (`SCATTER_SHADER_BY_SET`) | 77,281 | 87,686 |
 
 The scenes (`crates/renderer/tests/cartoon_measure.rs`, and
-`crates/web/tests/cartoon_timing.rs` in the browser): a synthetic
-protein–RNA complex sized like PDB 1URN (a 91-residue protein of three
-β-strands, two α-helices and coil, and a 21-nucleotide RNA strand: 112
-residues, `tests/support/cartoon_scene.rs`), and 893 copies of it on a
-lattice (100,016 residues). Beside each, the molecule series with one atom
+`crates/web/tests/cartoon_timing.rs` in the browser): the U1A–RNA complex of
+PDB 1URN as a host reads it (chain A's 96 Cα rows with the entry's HELIX
+and SHEET records and chain P's 21 RNA backbone rows, 117 residues;
+`examples/support/pdb_1urn.rs`, wwPDB data, CC0), and 855 copies of it on a
+lattice (100,035 residues). Beside each, the molecule series with one atom
 per residue and the host's bonds between consecutive residues of a chain
 (ball-and-stick), and the 3D scatter of the same rows. Structure colours,
 ceramic material. Median of three runs, each in a fresh process (lavapipe,
@@ -526,34 +526,38 @@ ceramic material. Median of three runs, each in a fresh process (lavapipe,
 series is set); the later frame is lavapipe's second export or the
 browser's frame after a one-degree orbit; the first pick is the first typed
 pick of a residue (`pick_data`), after the chart was drawn. Measured on
-2026-12-05.
+2026-12-06, after the review round below (nine twelve-sided sections per
+residue).
 
 lavapipe:
 
 | Scene | First frame | Later frame | First pick |
 |---|---:|---:|---:|
-| Cartoon, 112 residues | 0.59 s (0.52–0.61) | 0.46 s | 0.94 s |
-| Molecule, 112 atoms | 0.67 s (0.60–0.69) | 0.53 s | 1.06 s |
-| 3D scatter, 112 points | 0.42 s (0.41–0.45) | 0.39 s | 0.46 s |
-| Cartoon, 100,016 residues | 0.75 s (0.75–0.77) | 0.58 s | 0.97 s |
-| Molecule, 100,016 atoms | 0.84 s (0.82–0.85) | 0.66 s | 1.05 s |
-| 3D scatter, 100,016 points | 0.82 s (0.81–0.82) | 0.77 s | 0.43 s |
+| Cartoon, 117 residues | 0.60 s (0.56–0.63) | 0.42 s | 1.03 s |
+| Molecule, 117 atoms | 0.66 s (0.65–0.72) | 0.52 s | 1.14 s |
+| 3D scatter, 117 points | 0.41 s (0.38–0.48) | 0.32 s | 0.47 s |
+| Cartoon, 100,035 residues | 0.77 s (0.72–0.85) | 0.61 s | 1.00 s |
+| Molecule, 100,035 atoms | 1.32 s (1.29–1.54) | 1.20 s | 1.15 s |
+| 3D scatter, 100,035 points | 0.84 s (0.81–0.98) | 0.74 s | 0.41 s |
 
 Chromium + SwiftShader:
 
 | Scene | First frame | Later frame | First pick |
 |---|---:|---:|---:|
-| Cartoon, 112 residues | 1.55 s (1.31–1.66) | 0.19 s | 3.43 s |
-| Molecule, 112 atoms | 1.46 s (1.46–1.52) | 0.06 s | 3.28 s |
-| 3D scatter, 112 points | 0.97 s (0.96–1.32) | 0.09 s | 2.73 s |
-| Cartoon, 100,016 residues | 3.63 s (3.50–3.92) | 2.84 s | 3.08 s |
-| Molecule, 100,016 atoms | 3.48 s (3.33–3.55) | 2.44 s | 3.05 s |
-| 3D scatter, 100,016 points | 8.10 s (8.05–8.21) | 7.54 s | 3.58 s |
+| Cartoon, 117 residues | 1.60 s (1.43–1.68) | 0.41 s | 3.25 s |
+| Molecule, 117 atoms | 1.48 s (1.47–1.52) | 0.08 s | 3.45 s |
+| 3D scatter, 117 points | 0.97 s (0.95–1.17) | 0.08 s | 2.71 s |
+| Cartoon, 100,035 residues | 3.72 s (3.60–3.83) | 2.86 s | 3.33 s |
+| Molecule, 100,035 atoms | 3.69 s (3.63–3.96) | 2.67 s | 3.19 s |
+| 3D scatter, 100,035 points | 8.12 s (8.11–8.56) | 7.59 s | 3.90 s |
 
 The cartoon's first frame is in the molecule series' range on both
-adapters at both sizes.
+adapters at both sizes. Its later frame at 117 residues (0.41 s in the
+browser) is the full sections' geometry: 240 triangles per residue against
+the molecule's impostor quads, drawn once the module is compiled.
 
-What each change bought on the 100,016-residue scene (single runs):
+What each change bought on the 100k-residue scene (single runs; the
+synthetic complex the first version measured, 100,016 residues):
 
 - **The first implementation** drew 288 synthetic vertices per residue
   (six bands of eight quads, non-indexed): lavapipe 7.4 s. With every
@@ -576,6 +580,13 @@ What each change bought on the 100,016-residue scene (single runs):
   per residue through the index buffer's second part. lavapipe 2.9 s →
   0.75 s; browser 50 s → 3.6 s. The 112-residue scene is drawn in full
   sections (its widest section spans about 20 pixels).
+- **The review round.** Helix ribbons blend their rows' curvatures without
+  turning a sign, so the broad face stays turned out from the axis (the
+  turned sign swung it edge-on between rows 100° apart); each residue has
+  nine twelve-sided sections instead of five eight-sided ones (72 → 156
+  vertices, 96 → 240 triangles). The 1URN-sized first frame stayed within
+  its spread on both adapters (lavapipe 0.59 → 0.60 s, browser 1.55 →
+  1.60 s); the 100k scene draws at the thin level, unchanged.
 
 ## 한국어 요약
 
@@ -653,5 +664,6 @@ basic 세트에는 field, contour, polar, probability, axis-break 코드가 닿�
 카툰(#562)은 잔기 추적선에서 튜브·리본·원기둥·화살표를 정점 셰이더가 그리기마다 만든다. 파이프라인은 최대 두 개이고 피킹은
 결합 커널의 trace 모드를 쓴다. 첫 구현(잔기당 비인덱스 정점 288개)은 100,016개 잔기에서 lavapipe 7.4초였다. 고정 격자 인덱스
 버퍼로 정점을 한 번만 셰이딩해 3.2초로 줄였고, 넓은 단면이 2픽셀보다 작을 때 시선을 향한 띠로 그리는 얇은 LOD로 lavapipe 0.75초,
-브라우저 50초에서 3.6초가 되었다. 분자 시리즈(0.84초, 3.5초)와 같은 범위이며, 112개 잔기 장면도 lavapipe 0.59초, 브라우저
-1.55초로 분자(0.67초, 1.46초)와 비슷하다.
+브라우저 50초에서 3.6초가 되었다. 리뷰 후 나선 리본의 넓은 면이 축 바깥을 향하도록 고치고 잔기당 단면을 12각 9개로 늘렸다.
+실제 1URN 장면(117잔기)의 첫 프레임은 lavapipe 0.60초, 브라우저 1.60초로 분자(0.66초, 1.48초)와 비슷하고, 100,035잔기에서는
+lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범위다.
