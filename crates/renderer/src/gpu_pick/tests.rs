@@ -3524,9 +3524,10 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
 /// (its uniform takes the binding the pick's pool holds), `style.wgsl` (the
 /// pick reads its own style rows), `arc_walk.wgsl` (the arc-driven passes'
 /// group 3), `project_3d.wgsl` (the camera of a 3D chart, whose marks
-/// the 1×1 ID pick answers, #132) and `data_pick.wgsl` (the typed data
-/// pick's query, which the line module's parallel row pick reads, #141)
-/// are the draw's alone.
+/// the 1×1 ID pick answers, #132), `data_pick.wgsl` (the typed data
+/// pick's query, which the line module's parallel row pick reads, #141),
+/// and `view_depth.wgsl` and `depth_cue.wgsl` (the 3D composite's depth
+/// cue, #564) are the draw's alone.
 #[test]
 fn pick_modules_splice_their_draw_modules_common_fragments() {
     use std::collections::BTreeSet;
@@ -3536,13 +3537,16 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
     // markers and strokes are picked by `surface_pick` through the draw's
     // own 3D entries, never by this scan. And `data_pick.wgsl`: the line
     // module's `pick_parallel` is a typed data pick (`gpu_data_pick`), and
-    // a parallel row is never a point of this scan.
-    const DRAW_ONLY: [&str; 5] = [
+    // a parallel row is never a point of this scan. The depth cue and its
+    // linear depth (#564) colour the 3D composite only.
+    const DRAW_ONLY: [&str; 7] = [
         "data_render/common/transform.wgsl",
         "data_render/common/style.wgsl",
         "data_render/common/arc_walk.wgsl",
         "data_render/common/project_3d.wgsl",
         "data_render/common/data_pick.wgsl",
+        "data_render/common/view_depth.wgsl",
+        "data_render/common/depth_cue.wgsl",
     ];
     let common = |fragments: &[&'static str]| -> BTreeSet<&'static str> {
         fragments
