@@ -34,6 +34,7 @@ at the time. The first crates.io publication is recorded below.
   - **Browser.** The TypeScript declarations gain `FiggyDepthCue`, `FiggyOutline3d` and `FiggyAmbientOcclusion` on `FiggyView3d`; `frameComplete()` is true once the lighting pass is drawn.
   - **Additive API.** New model items: `view3d::DepthCue`, `view3d::Outline3d`, `view3d::AmbientOcclusion`, the `View3d::with_depth_cue`, `with_outline` and `with_ambient_occlusion` builders, and the `View3dDepthCueOutOfRange`, `View3dOutlineWidthOutOfRange` and `View3dAmbientOcclusionOutOfRange` rule kinds. `View3d` was already `#[non_exhaustive]`.
   - **Measurements.** First complete frame, a later frame and the first pick with each effect off and on, on lavapipe and Chromium with SwiftShader: [ci/shader-compilation.md](ci/shader-compilation.md#lighting-564).
+  - **Publication preset.** `Config::apply_publication_3d(&mut series)` turns the three effects on at their defaults on the chart and each 3D subplot, and gives every surface (heatmap or triangle mesh), molecule and cartoon series a `Material::Matte` material at `preset::PUBLICATION_3D_GLOSS` (0.15), keeping their other style fields; it returns whether a 3D view was lit. The browser wrapper and the `<figgy-chart>` element expose it as `applyPublication3d()`. The existing material and gloss defaults are unchanged.
 
 ## crates.io patch — renderer 0.19.1 / model 0.13.1 / figgy 0.16.1
 

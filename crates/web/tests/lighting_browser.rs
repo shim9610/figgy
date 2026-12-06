@@ -136,3 +136,54 @@ async fn each_effect_draws_through_the_queue_and_keeps_picks() {
         }
     }
 }
+
+/// The 3D publication preset (#564) through the wrapper: the chart is lit,
+/// the cartoon takes a matte material, the document round trips, and a
+/// flat chart reports that nothing was lit.
+#[wasm_bindgen_test(async)]
+async fn the_publication_preset_lights_the_chart() {
+    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let rows = trace();
+    for (k, id) in ["cx", "cy", "cz", "chain"].into_iter().enumerate() {
+        let values: Vec<f64> = rows.iter().map(|r| r[k]).collect();
+        chart.register_column_f64(id, &values).unwrap();
+    }
+    chart.register_column_f64("ss", &[0.0; 12]).unwrap();
+    let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    assert!(!chart.apply_publication_3d().unwrap(), "a flat chart");
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.min = -14.0;
+        axis.max = 14.0;
+    }
+    config.picked_data = None;
+    config.set_view_3d(Some(View3d::default()));
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    chart
+        .set_series_json(&serde_json::to_string(&vec![cartoon()]).unwrap())
+        .unwrap();
+    assert!(chart.apply_publication_3d().unwrap());
+    chart.first_frame_ready().await.unwrap();
+    assert!(chart.frame_complete());
+    let read: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    let view = read.view_3d().unwrap();
+    assert_eq!(view.depth_cue, Some(DepthCue::new()));
+    assert_eq!(view.outline, Some(Outline3d::new()));
+    assert_eq!(view.ambient_occlusion, Some(AmbientOcclusion::new()));
+    let series: Vec<SeriesConfig> =
+        serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
+    let DataRenderType::Cartoon(cartoon) = &series[0].render_type else {
+        panic!("a cartoon")
+    };
+    let style = cartoon.style.as_ref().unwrap();
+    assert_eq!(style.material, renderer::Material::Matte);
+    assert_eq!(style.gloss, renderer::preset::PUBLICATION_3D_GLOSS);
+    assert_eq!(style.tube_radius, 1.2, "the other style fields are kept");
+    let png = chart.export_png(2.0).await.unwrap();
+    assert!(png.length() > 1000);
+}

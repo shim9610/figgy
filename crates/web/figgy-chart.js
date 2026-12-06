@@ -2687,6 +2687,8 @@ export class FiggyChartElement extends HTMLElement {
   // palette name such as "Balanced" (#499).
   applyAxisPreset(preset) { return this.#mutateChart("applyAxisPreset", preset); }
   applyColorCycle(cycle) { return this.#mutateChart("applyColorCycle", cycle); }
+  // The 3D publication look (#564); true when a 3D view was lit.
+  applyPublication3d() { return this.#mutateChart("applyPublication3d"); }
   getConfig() { return this.#kernelForCall().getConfig(); }
   setConfig(config) { return this.#mutateChart("setConfig", objectArg(config, "config")); }
   getSeries() { return this.#kernelForCall().getSeries(); }

@@ -3671,6 +3671,7 @@ test("the element takes option objects and keeps text only for the document form
   const names = [
     "setClearColor", "setSubplotArea", "configureStreaming", "getConfigJson", "setConfigJson",
     "getSeriesJson", "setSeriesJson", "applyAxisPreset", "applyColorCycle", "setBackground",
+    "applyPublication3d",
   ];
   for (const name of names) {
     kernel[name] = (...args) => {
@@ -3701,6 +3702,7 @@ test("the element takes option objects and keeps text only for the document form
   element.applyAxisPreset("OpenOutward");
   element.applyColorCycle("Tableau10");
   element.setBackground(null);
+  element.applyPublication3d();
   const calls = kernel.calls.filter(([name]) => names.includes(name));
   assert.deepEqual(plain(calls), [
     ["setClearColor", color],
@@ -3713,6 +3715,7 @@ test("the element takes option objects and keeps text only for the document form
     ["applyAxisPreset", "OpenOutward"],
     ["applyColorCycle", "Tableau10"],
     ["setBackground", null],
+    ["applyPublication3d"],
   ]);
   assert.equal(calls[0][1], color, "the colour object is passed as it is");
 

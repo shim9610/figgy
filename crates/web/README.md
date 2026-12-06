@@ -164,7 +164,8 @@ is camelCase; long argument lists are option objects
 `configureStreaming({ ... })`, `richTextFromTex(tex, { fontSize })`,
 `setMonotonic(source, range)`, `setSubplotArea(index, { x, y, width, height })`,
 `setClearColor({ r, g, b, a })`); presets are names
-(`applyAxisPreset("OpenOutward")`, `applyColorCycle("Tableau10")`); and
+(`applyAxisPreset("OpenOutward")`, `applyColorCycle("Tableau10")`), and
+`applyPublication3d()` gives a 3D chart the publication look (#564); and
 annotations are addressed by id. A config and each series are written with a
 top-level `version` ([SCHEMA.md](SCHEMA.md)). The element also forwards what hosts used
 to reach through `element.kernel`: the annotation layer

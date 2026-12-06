@@ -333,6 +333,15 @@ let view = View3d::new()
   together darken softly, reaching `AmbientOcclusion::radius` logical
   pixels, at most by `strength`. Screen-space, from the panel's depth.
 
+`Config::apply_publication_3d(&mut series)` applies the publication look in
+one call: the three effects at their defaults on the chart and each 3D
+subplot, and a matte material at gloss 0.15
+(`preset::PUBLICATION_3D_GLOSS`) on every surface, molecule and cartoon
+series, keeping their other style fields. Specular glints are the main
+plastic cue of a lit 3D figure; the material defaults are unchanged, so a
+document that does not call it draws as before. In the browser it is
+`applyPublication3d()`.
+
 All three are appearance: they change colour, never alpha, so no value,
 position, coverage edge or pick moves, and the series keep their colours;
 only their lighting changes. The picked highlight is drawn over them at
