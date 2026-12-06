@@ -1,3 +1,6 @@
+# The package and library names are provisional (#566): a rename is this
+# file, the `figgy_egui` paths in the docs, tests and examples, and the
+# `examples/egui` path dependency.
 [package]
 name = "figgy-egui"
 version = "0.1.0"
