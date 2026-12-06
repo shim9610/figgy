@@ -230,6 +230,13 @@ export declare class FiggyChartElement extends HTMLElement {
   setClearColor(color: FiggyColor): void;
   applyAxisPreset(preset: FiggyAxisPreset): void;
   applyColorCycle(cycle: FiggyColorCycle): void;
+  /**
+   * The publication look of a 3D chart (#564): the depth cue, outlines and
+   * ambient occlusion at their defaults on the chart and each 3D subplot,
+   * and a matte material at gloss 0.15 on every surface, molecule and
+   * cartoon series. True when a 3D view was lit.
+   */
+  applyPublication3d(): boolean;
   applyTheme(name: string): void;
   applyThemeTo(name: string, scope?: FiggyThemeScope): void;
   applyCustomTheme(theme: FiggyTheme): void;

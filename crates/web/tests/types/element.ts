@@ -47,6 +47,8 @@ export async function host(): Promise<void> {
   chart.setSubplotArea(0, { x: 10, y: 10, width: 200, height: 120 });
   chart.applyAxisPreset("OpenOutward");
   chart.applyColorCycle("Tableau10");
+  const lit: boolean = chart.applyPublication3d();
+  void lit;
   chart.applyThemeTo("midnight", ["base", 0]);
   chart.configureStreaming({
     maxActiveCharts: 1,

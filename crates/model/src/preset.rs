@@ -1145,3 +1145,179 @@ mod tests {
         assert_eq!(heatmap, before);
     }
 }
+
+// ============================================================================
+// 3D publication preset (#564).
+// ============================================================================
+
+/// The gloss [`Config::apply_publication_3d`] gives every 3D material:
+/// little specular, so a lit figure reads as a print and not as plastic.
+pub const PUBLICATION_3D_GLOSS: f32 = 0.15;
+
+impl Config {
+    /// The publication look of a 3D chart (#564): on the chart and on each
+    /// 3D subplot, the depth cue, outlines and ambient occlusion at their
+    /// defaults ([`crate::view3d::DepthCue::new`],
+    /// [`crate::view3d::Outline3d::new`],
+    /// [`crate::view3d::AmbientOcclusion::new`]); on every series of
+    /// `series` that has a 3D material (a heatmap's or a triangle mesh's
+    /// surface, a molecule and a cartoon) a [`Material::Matte`] material at
+    /// [`PUBLICATION_3D_GLOSS`], its other style fields kept. A surface
+    /// without a style takes the default style with that material.
+    ///
+    /// Appearance only: no value, colour, camera or layout changes. Every
+    /// other series and a flat chart's view are left as they are. Returns
+    /// whether a 3D view was lit (the chart's or a subplot's). The existing
+    /// defaults are unchanged, so a document that does not call it draws as
+    /// before.
+    ///
+    /// [`Material::Matte`]: crate::material::Material::Matte
+    pub fn apply_publication_3d(&mut self, series: &mut [SeriesConfig]) -> bool {
+        let mut lit = light_view(self);
+        for subplot in &mut self.subplots {
+            lit |= light_view(&mut subplot.config);
+        }
+        for s in series.iter_mut() {
+            publication_material(s);
+        }
+        lit
+    }
+}
+
+/// Turn every lighting effect on at its default, when `config` is 3D.
+fn light_view(config: &mut Config) -> bool {
+    let Some(view) = config.view_3d_mut() else {
+        return false;
+    };
+    view.depth_cue = Some(crate::view3d::DepthCue::new());
+    view.outline = Some(crate::view3d::Outline3d::new());
+    view.ambient_occlusion = Some(crate::view3d::AmbientOcclusion::new());
+    true
+}
+
+/// A matte material at [`PUBLICATION_3D_GLOSS`] on `series`' 3D material,
+/// when it has one.
+fn publication_material(series: &mut SeriesConfig) {
+    use crate::material::Material;
+    let surface = |style: &mut Option<crate::view3d::SurfaceStyle>| {
+        let style = style.get_or_insert_with(crate::view3d::SurfaceStyle::new);
+        style.material = Material::Matte;
+        style.gloss = PUBLICATION_3D_GLOSS;
+    };
+    match &mut series.render_type {
+        DataRenderType::Field(field) => surface(&mut field.surface),
+        DataRenderType::TriMesh(mesh) => surface(&mut mesh.surface),
+        DataRenderType::Molecule(molecule) => {
+            let style = molecule
+                .style
+                .get_or_insert_with(crate::molecule::MoleculeStyle::new);
+            style.material = Material::Matte;
+            style.gloss = PUBLICATION_3D_GLOSS;
+        }
+        DataRenderType::Cartoon(cartoon) => {
+            let style = cartoon
+                .style
+                .get_or_insert_with(crate::cartoon::CartoonStyle::new);
+            style.material = Material::Matte;
+            style.gloss = PUBLICATION_3D_GLOSS;
+        }
+        _ => {}
+    }
+}
+
+#[cfg(all(test, feature = "helpers", feature = "serde"))]
+mod publication_tests {
+    use super::*;
+    use crate::data_config::{MatrixOrientation, MatrixRef};
+    use crate::material::Material;
+    use crate::view3d::{AmbientOcclusion, DepthCue, Outline3d, View3d};
+
+    fn series() -> Vec<SeriesConfig> {
+        vec![
+            SeriesConfig::heatmap(
+                "surface",
+                "x",
+                "y",
+                MatrixRef::new(vec!["z0".into()], MatrixOrientation::ColumnsAreX),
+            ),
+            SeriesConfig::tri_mesh(
+                "mesh",
+                "x",
+                "y",
+                "tri",
+                crate::tri_mesh::MeshValues::new("v", crate::tri_mesh::MeshValueLocation::Vertices),
+            ),
+            SeriesConfig::molecule("molecule", "x", "y", "z", "el"),
+            SeriesConfig::cartoon("cartoon", "x", "y", "z", "ss"),
+            SeriesConfig::line("line", "x", "y"),
+        ]
+    }
+
+    /// The preset lights the chart and every 3D subplot, puts a matte
+    /// material at the publication gloss on each 3D material, leaves every
+    /// other field as it was, and round trips through JSON.
+    #[test]
+    fn publication_3d_lights_the_views_and_mattes_the_materials() {
+        let mut config = crate::defaults::config();
+        config.set_view_3d(Some(View3d::new().with_azimuth_degrees(30.0)));
+        let mut sub = crate::defaults::config();
+        sub.set_view_3d(Some(View3d::new()));
+        config
+            .subplots
+            .push(crate::layer::Subplot::new(sub, &["cartoon"]));
+        let mut flat_sub = crate::defaults::config();
+        flat_sub.set_view_3d(None);
+        config
+            .subplots
+            .push(crate::layer::Subplot::new(flat_sub, &["line"]));
+        let mut list = series();
+        let before = list.clone();
+        assert!(config.apply_publication_3d(&mut list));
+
+        for view in [
+            config.view_3d().unwrap(),
+            config.subplots[0].config.view_3d().unwrap(),
+        ] {
+            assert_eq!(view.depth_cue, Some(DepthCue::new()));
+            assert_eq!(view.outline, Some(Outline3d::new()));
+            assert_eq!(view.ambient_occlusion, Some(AmbientOcclusion::new()));
+        }
+        assert_eq!(config.view_3d().unwrap().azimuth_degrees, 30.0);
+        assert!(config.subplots[1].config.view_3d().is_none());
+
+        let material = |s: &SeriesConfig| match &s.render_type {
+            DataRenderType::Field(f) => f.surface.as_ref().map(|s| (s.material, s.gloss)),
+            DataRenderType::TriMesh(m) => m.surface.as_ref().map(|s| (s.material, s.gloss)),
+            DataRenderType::Molecule(m) => m.style.as_ref().map(|s| (s.material, s.gloss)),
+            DataRenderType::Cartoon(c) => c.style.as_ref().map(|s| (s.material, s.gloss)),
+            _ => None,
+        };
+        for s in &list[..4] {
+            assert_eq!(
+                material(s),
+                Some((Material::Matte, PUBLICATION_3D_GLOSS)),
+                "{}",
+                s.series_id
+            );
+        }
+        assert_eq!(list[4], before[4], "a line has no 3D material");
+
+        let json = serde_json::to_string(&config).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.view_3d(), config.view_3d());
+        assert_eq!(
+            back.subplots[0].config.view_3d(),
+            config.subplots[0].config.view_3d()
+        );
+        let json = serde_json::to_string(&list).unwrap();
+        let back: Vec<SeriesConfig> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, list);
+
+        // A flat chart is not lit, and applying twice changes nothing more.
+        let mut flat = crate::defaults::config();
+        assert!(!flat.apply_publication_3d(&mut []));
+        let mut again = list.clone();
+        assert!(config.clone().apply_publication_3d(&mut again));
+        assert_eq!(again, list);
+    }
+}
