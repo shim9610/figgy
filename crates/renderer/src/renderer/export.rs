@@ -1094,6 +1094,14 @@ impl Renderer {
             export_format,
             items,
         );
+        // The lighting pass of a 3D panel (#564): an export waits for it,
+        // so the image always carries the effect.
+        export_target_pipelines.ensure_lighting_pipeline(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            export_format,
+            items,
+        );
         export_target_pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -1150,6 +1158,7 @@ impl Renderer {
             &mut prepared_items,
             export_format,
             export_sample_count,
+            export_target_pipelines.lighting.as_ref(),
         );
         let PanelDrawStorage {
             configs: mut panel_configs,
@@ -1189,6 +1198,7 @@ impl Renderer {
         prepared: &mut [PreparedItem],
         format: wgpu::TextureFormat,
         sample_count: u32,
+        lighting_pipeline: Option<&data_render::lighting::LightingPipeline>,
     ) {
         let max = self.caps.max_texture_dimension_2d;
         let mut encoder: Option<wgpu::CommandEncoder> = None;
@@ -1236,11 +1246,22 @@ impl Renderer {
             );
             let msaa = (sample_count > 1)
                 .then(|| target(sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT));
+            // A 3D panel's lighting pass (#564), at the export's scale.
+            let lighting = lighting_pipeline.zip(
+                super::prepare::panel_camera(input.chart_config, panel).and_then(|camera| {
+                    data_render::lighting::lighting_params(
+                        input.chart_config,
+                        input.view.display_scale,
+                        &camera,
+                    )
+                }),
+            );
             let depth = super::prepare::create_composite_depth(
                 &self.device,
                 &self.gpu_ledger,
                 (w, h),
                 sample_count,
+                lighting.is_some(),
             );
             let view = texture.create_view(&Default::default());
             let msaa_view = msaa
@@ -1262,6 +1283,7 @@ impl Renderer {
                     resolve: msaa_view.as_ref().map(|_| &view),
                     depth: Some(&depth_view),
                     depth_carried: None,
+                    post: lighting.is_some(),
                 },
                 (w, h),
                 &item
@@ -1278,6 +1300,26 @@ impl Renderer {
                 super::composite::PieceSeries::of(&series_list, &own),
                 super::prepare::CompositeSteps::All,
             );
+            if let Some((pipeline, params)) = &lighting {
+                pipeline.record(
+                    &self.device,
+                    &self.gpu_ledger,
+                    encoder,
+                    msaa_view.as_ref().unwrap_or(&view),
+                    msaa_view.as_ref().map(|_| &view),
+                    &depth,
+                    params,
+                    super::prepare::lighting_scissor(
+                        Rect {
+                            x: data_x,
+                            y: data_y,
+                            width: item.data_area.width,
+                            height: item.data_area.height,
+                        },
+                        (w, h),
+                    ),
+                );
+            }
             let bind_group = data_render::create_texture_bind_group(
                 &self.device,
                 &self.texture_bgl,

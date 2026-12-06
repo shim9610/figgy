@@ -72,6 +72,9 @@ rule_kinds! {
         View3dElevationOutOfRange => "view_3d.elevation_degrees must be in -90..=90",
         View3dDistanceOutOfRange => "view_3d.distance must be in 1.2..=100",
         View3dBoxAspectOutOfRange => "view_3d.box_aspect lengths must be in 0.05..=20",
+        View3dDepthCueOutOfRange => "view_3d.depth_cue start and strength must be in 0..=1",
+        View3dOutlineWidthOutOfRange => "view_3d.outline.width must be in 0.25..=8",
+        View3dAmbientOcclusionOutOfRange => "view_3d.ambient_occlusion radius must be in 1..=64 and strength in 0..=1",
         View3dCategoricalAxis => "3D chart axes (bottom_x, left_y, right_y) cannot be categorical",
         View3dAxisScale => "3D chart axes must be linear or logarithmic",
         View3dOverlay => "3D charts have no overlay layers",
@@ -1083,6 +1086,18 @@ mod tests {
             (
                 RuleKind::View3dBoxAspectOutOfRange,
                 "view_3d.box_aspect lengths must be in 0.05..=20",
+            ),
+            (
+                RuleKind::View3dDepthCueOutOfRange,
+                "view_3d.depth_cue start and strength must be in 0..=1",
+            ),
+            (
+                RuleKind::View3dOutlineWidthOutOfRange,
+                "view_3d.outline.width must be in 0.25..=8",
+            ),
+            (
+                RuleKind::View3dAmbientOcclusionOutOfRange,
+                "view_3d.ambient_occlusion radius must be in 1..=64 and strength in 0..=1",
             ),
             (
                 RuleKind::View3dCategoricalAxis,

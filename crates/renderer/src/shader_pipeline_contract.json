@@ -3425,6 +3425,28 @@
           "binding": 0,
           "texture": {
             "multisampled": false,
+            "sampleType": "depth",
+            "viewDimension": "2d"
+          },
+          "visibility": 2
+        },
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 2
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "texture": {
+            "multisampled": false,
             "sampleType": "float",
             "viewDimension": "2d"
           },
@@ -3502,6 +3524,28 @@
             "type": "storage"
           },
           "visibility": 4
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "texture": {
+            "multisampled": true,
+            "sampleType": "depth",
+            "viewDimension": "2d"
+          },
+          "visibility": 2
+        },
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 2
         }
       ]
     ],
@@ -3814,7 +3858,7 @@
         "layout": 6
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -3826,7 +3870,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -3886,7 +3930,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -3898,7 +3942,7 @@
         "layout": 6
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -3910,7 +3954,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -3922,7 +3966,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -3934,7 +3978,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -3946,7 +3990,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -3958,7 +4002,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -4003,7 +4047,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 46
+        "layout": 47
       },
       "kind": "compute",
       "source": "f95a2e6c23dd3d9e"
@@ -4015,7 +4059,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 49
+        "layout": 51
       },
       "kind": "compute",
       "source": "71ff5525f44eb84d"
@@ -4066,7 +4110,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -4078,7 +4122,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -4126,7 +4170,7 @@
         "layout": 0
       },
       "kind": "compute",
-      "source": "0b8afe60db321e3e"
+      "source": "062e144e43009928"
     },
     {
       "descriptor": {
@@ -4138,7 +4182,7 @@
         "layout": 0
       },
       "kind": "compute",
-      "source": "f4eb44b06a68fb6f"
+      "source": "7b9bb8e649ccdb71"
     },
     {
       "descriptor": {
@@ -4162,7 +4206,7 @@
         "layout": 35
       },
       "kind": "compute",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -4195,7 +4239,7 @@
           "entryPoint": "pick_reduce_candidates"
         },
         "label": "figgy GPU pick candidate reduction pipeline",
-        "layout": 52
+        "layout": 54
       },
       "kind": "compute",
       "source": "c8ef7c50eb27f4ca"
@@ -4246,7 +4290,7 @@
         "layout": 35
       },
       "kind": "compute",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -4258,7 +4302,7 @@
         "layout": 32
       },
       "kind": "compute",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -4270,7 +4314,7 @@
         "layout": 32
       },
       "kind": "compute",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -4294,7 +4338,7 @@
         "layout": 37
       },
       "kind": "compute",
-      "source": "51577b28c6e5dd9b"
+      "source": "38fbc368f76c8410"
     },
     {
       "descriptor": {
@@ -4327,7 +4371,7 @@
           "entryPoint": "reduce_category_stacks"
         },
         "label": "category stack extent",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "be13cc85b75ec060"
@@ -4363,7 +4407,7 @@
           "entryPoint": "ring_apply"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "46dd91fb2222b4d9"
@@ -4375,7 +4419,7 @@
           "entryPoint": "ring_init"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "46dd91fb2222b4d9"
@@ -4387,7 +4431,7 @@
           "entryPoint": "ring_scan_block"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "46dd91fb2222b4d9"
@@ -4402,7 +4446,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -4414,7 +4458,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -4426,7 +4470,7 @@
         "layout": 7
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -4438,7 +4482,7 @@
         "layout": 5
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -4450,7 +4494,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "efaecd43056444c5"
+      "source": "e6699122a99a012f"
     },
     {
       "descriptor": {
@@ -4737,7 +4781,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -4788,7 +4832,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -4827,7 +4871,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -4878,7 +4922,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -4929,7 +4973,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -4968,7 +5012,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -5019,7 +5063,7 @@
         }
       },
       "kind": "render",
-      "source": "8937923cb7396262"
+      "source": "0a11302ce1110cd3"
     },
     {
       "descriptor": {
@@ -5070,7 +5114,7 @@
         }
       },
       "kind": "render",
-      "source": "8937923cb7396262"
+      "source": "0a11302ce1110cd3"
     },
     {
       "descriptor": {
@@ -5121,7 +5165,7 @@
         }
       },
       "kind": "render",
-      "source": "2af4f4af3bd10e62"
+      "source": "ef421fcab8e5e94b"
     },
     {
       "descriptor": {
@@ -5172,7 +5216,7 @@
         }
       },
       "kind": "render",
-      "source": "2af4f4af3bd10e62"
+      "source": "ef421fcab8e5e94b"
     },
     {
       "descriptor": {
@@ -5211,7 +5255,7 @@
         }
       },
       "kind": "render",
-      "source": "8937923cb7396262"
+      "source": "0a11302ce1110cd3"
     },
     {
       "descriptor": {
@@ -5250,7 +5294,737 @@
         }
       },
       "kind": "render",
-      "source": "2af4f4af3bd10e62"
+      "source": "ef421fcab8e5e94b"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_3d",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line 3D pipeline",
+        "layout": 29,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_3d"
+        }
+      },
+      "kind": "render",
+      "source": "a2b1b162c86ca905"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_3d",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line 3D pipeline",
+        "layout": 29,
+        "multisample": {
+          "alphaToCoverageEnabled": true,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_3d"
+        }
+      },
+      "kind": "render",
+      "source": "a2b1b162c86ca905"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_3d",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter 3D pipeline",
+        "layout": 29,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_3d"
+        }
+      },
+      "kind": "render",
+      "source": "946d9c6e1c251604"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_3d",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter 3D pipeline",
+        "layout": 29,
+        "multisample": {
+          "alphaToCoverageEnabled": true,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_3d"
+        }
+      },
+      "kind": "render",
+      "source": "946d9c6e1c251604"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_3d_mapped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter 3D mapped pipeline",
+        "layout": 24,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_3d_mapped"
+        }
+      },
+      "kind": "render",
+      "source": "946d9c6e1c251604"
+    },
+    {
+      "descriptor": {
+        "depthStencil": {
+          "depthCompare": "less-equal",
+          "depthWriteEnabled": true,
+          "format": "depth24plus-stencil8"
+        },
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_3d_mapped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter 3D mapped pipeline",
+        "layout": 24,
+        "multisample": {
+          "alphaToCoverageEnabled": true,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_3d_mapped"
+        }
+      },
+      "kind": "render",
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -5367,7 +6141,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -5495,7 +6269,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -5579,7 +6353,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -5618,7 +6392,7 @@
         }
       },
       "kind": "render",
-      "source": "f97fb17de0b5fb58"
+      "source": "e2aa5fe832915e86"
     },
     {
       "descriptor": {
@@ -5669,7 +6443,7 @@
         }
       },
       "kind": "render",
-      "source": "3409a5d30892badb"
+      "source": "fe7f9d3745f691ad"
     },
     {
       "descriptor": {
@@ -5720,479 +6494,7 @@
         }
       },
       "kind": "render",
-      "source": "3409a5d30892badb"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_main",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy line 3D pipeline",
-        "layout": 29,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-strip",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 0
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 1
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 2
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 3
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "uint32x2",
-                  "offset": 0,
-                  "shaderLocation": 4
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "uint32x2",
-                  "offset": 0,
-                  "shaderLocation": 5
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 6
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 7
-                }
-              ],
-              "stepMode": "instance"
-            }
-          ],
-          "constants": {},
-          "entryPoint": "vs_3d"
-        }
-      },
-      "kind": "render",
-      "source": "7300ec3ed9967a54"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_main",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy line 3D pipeline",
-        "layout": 29,
-        "multisample": {
-          "alphaToCoverageEnabled": true,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-strip",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 0
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 1
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 2
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 3
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "uint32x2",
-                  "offset": 0,
-                  "shaderLocation": 4
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "uint32x2",
-                  "offset": 0,
-                  "shaderLocation": 5
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 6
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 7
-                }
-              ],
-              "stepMode": "instance"
-            }
-          ],
-          "constants": {},
-          "entryPoint": "vs_3d"
-        }
-      },
-      "kind": "render",
-      "source": "7300ec3ed9967a54"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_main",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy scatter 3D pipeline",
-        "layout": 29,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-strip",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 0
-                }
-              ],
-              "stepMode": "vertex"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 1
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 2
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 3
-                }
-              ],
-              "stepMode": "instance"
-            }
-          ],
-          "constants": {},
-          "entryPoint": "vs_3d"
-        }
-      },
-      "kind": "render",
-      "source": "988ed3679f7141b0"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_main",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy scatter 3D pipeline",
-        "layout": 29,
-        "multisample": {
-          "alphaToCoverageEnabled": true,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-strip",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 0
-                }
-              ],
-              "stepMode": "vertex"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 1
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 2
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 3
-                }
-              ],
-              "stepMode": "instance"
-            }
-          ],
-          "constants": {},
-          "entryPoint": "vs_3d"
-        }
-      },
-      "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "fe7f9d3745f691ad"
     },
     {
       "descriptor": {
@@ -6243,7 +6545,7 @@
         }
       },
       "kind": "render",
-      "source": "f97fb17de0b5fb58"
+      "source": "e2aa5fe832915e86"
     },
     {
       "descriptor": {
@@ -6294,265 +6596,7 @@
         }
       },
       "kind": "render",
-      "source": "f97fb17de0b5fb58"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_mapped",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy scatter 3D mapped pipeline",
-        "layout": 24,
-        "multisample": {
-          "alphaToCoverageEnabled": false,
-          "count": 1,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-strip",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 0
-                }
-              ],
-              "stepMode": "vertex"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 1
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 2
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32",
-                  "offset": 0,
-                  "shaderLocation": 3
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 4
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 5
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 6
-                }
-              ],
-              "stepMode": "instance"
-            }
-          ],
-          "constants": {},
-          "entryPoint": "vs_3d_mapped"
-        }
-      },
-      "kind": "render",
-      "source": "988ed3679f7141b0"
-    },
-    {
-      "descriptor": {
-        "depthStencil": {
-          "depthCompare": "less-equal",
-          "depthWriteEnabled": true,
-          "format": "depth24plus-stencil8"
-        },
-        "fragment": {
-          "constants": {},
-          "entryPoint": "fs_mapped",
-          "targets": [
-            {
-              "blend": {
-                "alpha": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                },
-                "color": {
-                  "dstFactor": "one-minus-src-alpha",
-                  "operation": "add",
-                  "srcFactor": "one"
-                }
-              },
-              "format": "rgba8unorm",
-              "writeMask": 15
-            }
-          ]
-        },
-        "label": "figgy scatter 3D mapped pipeline",
-        "layout": 24,
-        "multisample": {
-          "alphaToCoverageEnabled": true,
-          "count": 4,
-          "mask": 4294967295
-        },
-        "primitive": {
-          "cullMode": "none",
-          "frontFace": "ccw",
-          "topology": "triangle-strip",
-          "unclippedDepth": false
-        },
-        "vertex": {
-          "buffers": [
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 0
-                }
-              ],
-              "stepMode": "vertex"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 1
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 2
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32",
-                  "offset": 0,
-                  "shaderLocation": 3
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 4
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 5
-                }
-              ],
-              "stepMode": "instance"
-            },
-            {
-              "arrayStride": 8,
-              "attributes": [
-                {
-                  "format": "float32x2",
-                  "offset": 0,
-                  "shaderLocation": 6
-                }
-              ],
-              "stepMode": "instance"
-            }
-          ],
-          "constants": {},
-          "entryPoint": "vs_3d_mapped"
-        }
-      },
-      "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "e2aa5fe832915e86"
     },
     {
       "descriptor": {
@@ -6603,7 +6647,7 @@
         }
       },
       "kind": "render",
-      "source": "cf47523da3d419f5"
+      "source": "acfe405e973642cb"
     },
     {
       "descriptor": {
@@ -6654,7 +6698,7 @@
         }
       },
       "kind": "render",
-      "source": "cf47523da3d419f5"
+      "source": "acfe405e973642cb"
     },
     {
       "descriptor": {
@@ -6813,7 +6857,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -6926,7 +6970,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -7432,7 +7476,7 @@
         }
       },
       "kind": "render",
-      "source": "3409a5d30892badb"
+      "source": "fe7f9d3745f691ad"
     },
     {
       "descriptor": {
@@ -7478,7 +7522,7 @@
         }
       },
       "kind": "render",
-      "source": "3409a5d30892badb"
+      "source": "fe7f9d3745f691ad"
     },
     {
       "descriptor": {
@@ -7775,7 +7819,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -7888,7 +7932,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -7968,7 +8012,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -8048,7 +8092,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -8094,7 +8138,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8140,7 +8184,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8186,7 +8230,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8232,7 +8276,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8278,7 +8322,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8324,7 +8368,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8370,7 +8414,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8416,7 +8460,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -8643,6 +8687,98 @@
       },
       "kind": "render",
       "source": "8af20df0fb5ca13a"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_lighting",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "add",
+                  "srcFactor": "zero"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy lighting post msaa pipeline",
+        "layout": 48,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_lighting"
+        }
+      },
+      "kind": "render",
+      "source": "777672f2600d635c"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_lighting",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "add",
+                  "srcFactor": "zero"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy lighting post pipeline",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_lighting"
+        }
+      },
+      "kind": "render",
+      "source": "730c7758448c9a82"
     },
     {
       "descriptor": {
@@ -9456,7 +9592,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -9502,7 +9638,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -9529,7 +9665,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9575,7 +9711,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9707,7 +9843,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -9820,7 +9956,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -9933,7 +10069,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -10046,7 +10182,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -10181,7 +10317,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -10316,7 +10452,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -10556,7 +10692,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -10636,7 +10772,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -10727,7 +10863,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -10818,7 +10954,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -11184,7 +11320,7 @@
         }
       },
       "kind": "render",
-      "source": "51577b28c6e5dd9b"
+      "source": "38fbc368f76c8410"
     },
     {
       "descriptor": {
@@ -11230,7 +11366,7 @@
         }
       },
       "kind": "render",
-      "source": "51577b28c6e5dd9b"
+      "source": "38fbc368f76c8410"
     },
     {
       "descriptor": {
@@ -11276,7 +11412,7 @@
         }
       },
       "kind": "render",
-      "source": "993c0f10d46d3fd3"
+      "source": "47678774cbea448c"
     },
     {
       "descriptor": {
@@ -11322,7 +11458,7 @@
         }
       },
       "kind": "render",
-      "source": "993c0f10d46d3fd3"
+      "source": "47678774cbea448c"
     },
     {
       "descriptor": {
@@ -11368,7 +11504,7 @@
         }
       },
       "kind": "render",
-      "source": "35b51b021d1d964b"
+      "source": "b4b3f481e0bef3f8"
     },
     {
       "descriptor": {
@@ -11414,7 +11550,7 @@
         }
       },
       "kind": "render",
-      "source": "35b51b021d1d964b"
+      "source": "b4b3f481e0bef3f8"
     },
     {
       "descriptor": {
@@ -11549,7 +11685,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -11684,7 +11820,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -12045,7 +12181,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -12158,7 +12294,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -12282,7 +12418,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -12406,7 +12542,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -12452,7 +12588,7 @@
         }
       },
       "kind": "render",
-      "source": "cf47523da3d419f5"
+      "source": "acfe405e973642cb"
     },
     {
       "descriptor": {
@@ -12498,7 +12634,7 @@
         }
       },
       "kind": "render",
-      "source": "cf47523da3d419f5"
+      "source": "acfe405e973642cb"
     },
     {
       "descriptor": {
@@ -12544,7 +12680,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -12590,7 +12726,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -12636,7 +12772,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -12682,7 +12818,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -12806,7 +12942,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -12930,7 +13066,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13021,7 +13157,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13112,7 +13248,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13225,7 +13361,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13338,7 +13474,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13418,7 +13554,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13498,7 +13634,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13622,7 +13758,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13746,7 +13882,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13837,7 +13973,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -13928,7 +14064,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -14008,7 +14144,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -14088,7 +14224,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -14569,7 +14705,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -14682,7 +14818,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -14728,7 +14864,7 @@
         }
       },
       "kind": "render",
-      "source": "8937923cb7396262"
+      "source": "0a11302ce1110cd3"
     },
     {
       "descriptor": {
@@ -14774,7 +14910,7 @@
         }
       },
       "kind": "render",
-      "source": "8937923cb7396262"
+      "source": "0a11302ce1110cd3"
     },
     {
       "descriptor": {
@@ -14820,7 +14956,7 @@
         }
       },
       "kind": "render",
-      "source": "2af4f4af3bd10e62"
+      "source": "ef421fcab8e5e94b"
     },
     {
       "descriptor": {
@@ -14866,7 +15002,7 @@
         }
       },
       "kind": "render",
-      "source": "2af4f4af3bd10e62"
+      "source": "ef421fcab8e5e94b"
     },
     {
       "descriptor": {
@@ -14946,7 +15082,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -15026,7 +15162,7 @@
         }
       },
       "kind": "render",
-      "source": "988ed3679f7141b0"
+      "source": "946d9c6e1c251604"
     },
     {
       "descriptor": {
@@ -15072,7 +15208,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -15118,7 +15254,7 @@
         }
       },
       "kind": "render",
-      "source": "7300ec3ed9967a54"
+      "source": "a2b1b162c86ca905"
     },
     {
       "descriptor": {
@@ -15616,7 +15752,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -15662,7 +15798,7 @@
         }
       },
       "kind": "render",
-      "source": "d6ae291ec250db3e"
+      "source": "81455b4601e62248"
     },
     {
       "descriptor": {
@@ -15708,7 +15844,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -15754,7 +15890,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -15800,7 +15936,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -15846,7 +15982,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -15892,7 +16028,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -15938,7 +16074,7 @@
         }
       },
       "kind": "render",
-      "source": "278feebec8379990"
+      "source": "7e35d0b8cb2a604a"
     },
     {
       "descriptor": {
@@ -16321,7 +16457,7 @@
           ]
         },
         "label": "figgy ink mask pipeline",
-        "layout": 45,
+        "layout": 46,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16355,7 +16491,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 44,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16389,7 +16525,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16423,7 +16559,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 50,
+        "layout": 52,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16457,7 +16593,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 51,
+        "layout": 53,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16503,7 +16639,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 45,
+        "layout": 46,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16549,7 +16685,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16583,7 +16719,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 45,
+        "layout": 46,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16617,7 +16753,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,

@@ -47,7 +47,8 @@ pub(in crate::renderer) struct ArcResultKey {
     /// base and allocation epoch (the chord lengths are measured through it).
     pub(in crate::renderer) c: Option<(u32, u64)>,
     /// A 3D line's camera (#132): the projected chords change with it.
-    pub(in crate::renderer) view3d_bits: Option<[u32; 52]>,
+    pub(in crate::renderer) view3d_bits:
+        Option<[u32; std::mem::size_of::<data_render::surface_mesh::View3dGpu>() / 4]>,
     pub(in crate::renderer) star_pitch_bits: Option<u32>,
     /// Step interpolation mode: a stepped path has a different arc length.
     pub(in crate::renderer) step_mode: u32,

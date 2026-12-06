@@ -210,6 +210,14 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("molecule", crate::data_render::molecule::MOLECULE_SHADER),
     ("cartoon", crate::data_render::cartoon::CARTOON_SHADER),
+    (
+        "lighting",
+        crate::data_render::lighting::LIGHTING_SHADER_SINGLE,
+    ),
+    (
+        "lighting_msaa",
+        crate::data_render::lighting::LIGHTING_SHADER_MULTI,
+    ),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),

@@ -9,7 +9,7 @@
 // projection layer a later 3D vector glyph reuses (rule 9): it replaces
 // `vector/project_cartesian2d.wgsl` alone.
 //
-// CPU twin: `data_render/surface_mesh.rs::View3dGpu` (`#[repr(C)]`, 208 B).
+// CPU twin: `data_render/surface_mesh.rs::View3dGpu` (`#[repr(C)]`, 240 B).
 struct View3d {
     /// Box `t` to the clip space of the panel composite target.
     view_proj: mat4x4<f32>,
@@ -28,6 +28,13 @@ struct View3d {
     eye: vec4<f32>,
     /// The unit direction towards the light, in box space.
     light: vec4<f32>,
+    /// The depth cue (#564, `depth_cue.wgsl`): the box's near and far ends
+    /// as linear view depth, the fade's start fraction and its strength at
+    /// the far end (0: off).
+    cue: vec4<f32>,
+    /// The cue's premultiplied colour (rgb) and the perspective depth's
+    /// linearization constant (w, `view_depth.wgsl`; 0 orthographic).
+    cue_color: vec4<f32>,
 };
 
 @group(3) @binding(4) var<uniform> view3d: View3d;

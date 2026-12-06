@@ -167,6 +167,24 @@ fn samples() -> Vec<(String, &'static str, Value)> {
         "FiggyConfig",
         text(&crate::default_config_json().unwrap()),
     );
+    // A 3D chart with every lighting effect (#564).
+    {
+        use renderer::view3d::{AmbientOcclusion, DepthCue, Outline3d};
+        let mut lit = renderer::default::default_config();
+        lit.set_view_3d(Some(
+            renderer::View3d::new()
+                .with_depth_cue(Some(
+                    DepthCue::new().with_color(Some(renderer::Color::rgb(0.95, 0.95, 1.0))),
+                ))
+                .with_outline(Some(Outline3d::new()))
+                .with_ambient_occlusion(Some(AmbientOcclusion::new())),
+        ));
+        push(
+            "config_3d_lighting".into(),
+            "FiggyConfig",
+            serde_json::to_value(&lit).unwrap(),
+        );
+    }
     let mut series = every_series();
     for (index, item) in document_series().into_iter().enumerate() {
         series.push(serde_json::from_value(item).unwrap_or_else(|e| panic!("series {index}: {e}")));

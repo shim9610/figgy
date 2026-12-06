@@ -548,16 +548,20 @@ pub(crate) fn browser_on_demand_compute_source(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 16] {
+) -> [crate::browser_compile::RenderSource<'static>; 18] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
-    let [h, i, j, k, l, m, n, o, p] = browser_on_demand_sources(set);
-    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]
+    let [h, i, j, k, l, m, n, o, p, q, r] = browser_on_demand_sources(set);
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r]
 }
 
 /// The modules compiled on demand (#299): vector, 3D surface, ternary
-/// region, molecule (#560) and cartoon (#562).
+/// region, molecule (#560), cartoon (#562) and the 3D lighting pass
+/// (#564), whose two assemblies (a single-sample and a multisampled
+/// target's) carry different labels, so a target schedules only its own.
 #[cfg(target_arch = "wasm32")]
-fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderSource<'static>; 9] {
+fn browser_on_demand_sources(
+    set: ShaderSet,
+) -> [crate::browser_compile::RenderSource<'static>; 11] {
     use super::cartoon::CartoonPass;
     use super::molecule::MoleculePass;
     const CARTOON: [(&str, &str); 2] = [
@@ -637,7 +641,29 @@ fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderS
         (MoleculePass::Draw.source(set), &MOLECULE);
     let cartoon: crate::browser_compile::RenderSource<'static> =
         (CartoonPass::Draw.source(set), &CARTOON);
-    [a, b, c, d, e, f, region, molecule, cartoon]
+    use super::lighting::{
+        LIGHTING_MSAA_PIPELINE_LABEL, LIGHTING_PIPELINE_LABEL, LIGHTING_SHADER_MULTI,
+        LIGHTING_SHADER_SINGLE,
+    };
+    const LIGHTING: [(&str, &str); 1] = [("3D lighting", LIGHTING_PIPELINE_LABEL)];
+    const LIGHTING_MSAA: [(&str, &str); 1] = [("3D lighting", LIGHTING_MSAA_PIPELINE_LABEL)];
+    let lighting: crate::browser_compile::RenderSource<'static> =
+        (LIGHTING_SHADER_SINGLE.source, &LIGHTING);
+    let lighting_msaa: crate::browser_compile::RenderSource<'static> =
+        (LIGHTING_SHADER_MULTI.source, &LIGHTING_MSAA);
+    [
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+        region,
+        molecule,
+        cartoon,
+        lighting,
+        lighting_msaa,
+    ]
 }
 
 /// Compile the render pipelines `feature` includes (all for `None`) through

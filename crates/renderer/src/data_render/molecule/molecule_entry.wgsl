@@ -257,7 +257,8 @@ fn fs_molecule(in: MoleculeVertex) -> MoleculeFragment {
         discard;
     }
     let a = hit.color.a * hit.coverage;
-    return MoleculeFragment(vec4<f32>(molecule_hit_shade(hit) * a, a), molecule_depth(hit.p));
+    let depth = molecule_depth(hit.p);
+    return MoleculeFragment(depth_cue(vec4<f32>(molecule_hit_shade(hit) * a, a), depth), depth);
 }
 
 @vertex

@@ -151,6 +151,8 @@ pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/vector/project_box3d.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_points.wgsl",
@@ -651,6 +653,8 @@ mod tests {
             extra,
             [
                 &"data_render/common/project_3d.wgsl",
+                &"data_render/common/view_depth.wgsl",
+                &"data_render/common/depth_cue.wgsl",
                 &"data_render/vector/project_box3d.wgsl",
                 &"data_render/vector/vector_entry_3d.wgsl",
             ]

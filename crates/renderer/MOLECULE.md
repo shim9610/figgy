@@ -304,6 +304,46 @@ band that joins two residues is drawn only where the section changes (a
 helix's or strand's end, an arrowhead's base) or a chain starts or ends. Measurements:
 [ci/shader-compilation.md](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#cartoons-562).
 
+## Lighting
+
+A 3D panel can be lit for a publication figure (#564), for every 3D series
+in it, molecules and cartoons included. Three options of `View3d`, each off
+when `None`:
+
+```rust
+use renderer::View3d;
+use renderer::view3d::{AmbientOcclusion, DepthCue, Outline3d};
+
+let view = View3d::new()
+    .with_depth_cue(Some(DepthCue::new()))
+    .with_outline(Some(Outline3d::new()))
+    .with_ambient_occlusion(Some(AmbientOcclusion::new()));
+```
+
+- **Depth cue.** Far fragments fade towards `DepthCue::color` (the chart's
+  `plot_background`, else its `background`, else white), from `start`, a
+  fraction of the box's depth from its near end, to `strength` at its far
+  end. The ends are the box's corners through the camera, so the fade
+  follows the box, never the data. Done in each 3D series' own fragment
+  entry, so it costs a uniform branch when off.
+- **Outlines.** A line `Outline3d::width` logical pixels wide in
+  `Outline3d::color` along silhouettes and depth discontinuities, on the
+  near side, so overlapping ribbons, tubes and atoms separate.
+- **Ambient occlusion.** Creases, pockets and places where chains pack
+  together darken softly, reaching `AmbientOcclusion::radius` logical
+  pixels, at most by `strength`. Screen-space, from the panel's depth.
+
+All three are appearance: they change colour, never alpha, so no value,
+position, coverage edge or pick moves, and the series keep their colours;
+only their lighting changes. The picked highlight is drawn over them at
+full contrast. Widths and radii are logical pixels, so an export at 2x
+matches 1x, and each 3D subplot has its own. Outlines and occlusion are
+one post pass over the panel composite (`data_render/lighting.rs`), one
+pipeline per target, created when a panel first turns either on; in a
+browser the panel draws without them until it compiles. Shader contract:
+[SHADER_COMMON.md §5.28](src/data_render/SHADER_COMMON.md); measurements:
+[ci/shader-compilation.md](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#lighting-564).
+
 ## 한국어 요약
 
 분자 시리즈(`DataRenderType::Molecule`, #560)는 3D 차트(`Config.view_3d`)의 상자 안에 원자를 구로, 결합을 원기둥으로
@@ -339,3 +379,8 @@ C4′) 좌표를 주고, 2차 구조 코드(0 코일, 1 나선, 2 가닥, 3 핵�
 그린다. 인스턴싱과 개수 상한은 없다. 넓은 단면이 2픽셀보다 작게 보이면 잔기마다 시선을 향한 띠로 그리는 얇은 LOD를 쓴다(카메라와
 축에서 정하는 표시 파라미터). 잔기는 `PickedData::Point`로 픽되고 `step_selection`, 선택 강조, 3D 차트의 모든 상호작용과 WASM
 래퍼를 지원한다. 파이프라인은 최대 두 개이며 측정 결과는 `ci/shader-compilation.md`에 있다.
+
+3D 패널의 조명(#564)은 `View3d`의 세 옵션이다. `depth_cue`는 먼 부분을 배경색 쪽으로 흐리게 하고(양 끝은 데이터가 아니라
+상자 기준), `outline`은 실루엣과 깊이 불연속을 따라 선을 그리며, `ambient_occlusion`은 패널 깊이로 주름·홈·밀집한 곳을
+부드럽게 어둡게 한다. 모두 색만 바꾸고 알파는 바꾸지 않으므로 값, 위치, 커버리지, 픽은 그대로다. 너비와 반지름은 논리 픽셀이라
+2x 내보내기가 1x와 같다.

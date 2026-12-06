@@ -1438,7 +1438,33 @@ its points or trajectory in the box when it names its height column in
 ```
 
 `box_aspect` (`[x, y, z]`) and the surface's `color_matrix` (a matrix of
-the same shape) are omitted when absent. A picked sample's
+the same shape) are omitted when absent.
+
+The panel's lighting (#564) is three keys of `view_3d`, each omitted when
+off. They apply to every 3D series of the panel and only change how it
+looks: no value, position, coverage or pick moves. `depth_cue` fades far
+parts towards `color` (absent: the chart's `plot_background`, else its
+`background`, else white), from `start` (a fraction of the box's depth from
+its near end, `0..=1`) to `strength` at its far end (`0..=1`); the ends are
+the box's, not the data's. `outline` draws a line `width` logical pixels
+wide (`0.25..=8`) along silhouettes and depth discontinuities.
+`ambient_occlusion` darkens creases, pockets and packed parts, reaching
+`radius` logical pixels (`1..=64`) at `strength` (`0..=1`). Omitted keys
+inside each take the defaults shown:
+
+```json
+{
+  "view_3d": { "azimuth_degrees": 30.0, "elevation_degrees": 16.0,
+               "distance": 3.0, "projection": "Orthographic",
+               "depth_cue": { "start": 0.45, "strength": 0.4 },
+               "outline": { "width": 1.0, "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } },
+               "ambient_occlusion": { "radius": 24.0, "strength": 0.9 } }
+}
+```
+
+In a browser the outline and the occlusion compile on demand: the panel
+draws without them until their pipeline is ready, and the frame is
+complete (`frameComplete()`) once it is. A picked sample's
 `selectionDetails()` carries `x_index`, `y_index`, `x`, `y` and `value`,
 plus `color_value` with a colour grid.
 

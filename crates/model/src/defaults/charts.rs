@@ -325,6 +325,36 @@ pub(crate) fn view3d() -> View3d {
         distance: REFERENCE_DISTANCE,
         projection: Projection3d::Orthographic,
         box_aspect: None,
+        depth_cue: None,
+        outline: None,
+        ambient_occlusion: None,
+    }
+}
+
+/// The default of [`DepthCue`]: what [`DepthCue::new`] and, with
+/// `helpers`, `Default` give. The fade begins 45 % of the way into the
+/// box and reaches 40 % at its far end, towards the plot's background.
+pub(crate) fn depth_cue() -> DepthCue {
+    DepthCue {
+        start: 0.45,
+        strength: 0.4,
+        color: None,
+    }
+}
+
+/// The default of [`Outline3d`]: a black line 1 logical px wide.
+pub(crate) fn outline_3d() -> Outline3d {
+    Outline3d {
+        width: 1.0,
+        color: Color::BLACK,
+    }
+}
+
+/// The default of [`AmbientOcclusion`]: a 24 logical px reach at 90 %.
+pub(crate) fn ambient_occlusion() -> AmbientOcclusion {
+    AmbientOcclusion {
+        radius: 24.0,
+        strength: 0.9,
     }
 }
 

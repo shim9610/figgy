@@ -103,6 +103,11 @@ fn precise_marker_alpha(local_pos: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return marker_fragment(in);
+}
+
+/// A marker's fragment: `fs_main`, and `fs_3d` before the depth cue.
+fn marker_fragment(in: VsOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
@@ -445,8 +450,28 @@ fn mapped_marker_alpha(local_pos: vec2<f32>, radius_px: f32, shape_id: u32) -> f
     return 1.0 - smoothstep(-aa, aa, edge);
 }
 
+/// A 3D chart's marker in the panel composite (#564): `fs_main` faded by
+/// the depth cue. The live ring and the pick keep their own entries.
+@fragment
+fn fs_3d(in: VsOut) -> @location(0) vec4<f32> {
+    return depth_cue(marker_fragment(in), in.pos.z);
+}
+
+/// A 3D chart's mapped marker in the panel composite (#564): `fs_mapped`
+/// faded by the depth cue.
+@fragment
+fn fs_3d_mapped(in: VsMappedOut) -> @location(0) vec4<f32> {
+    return depth_cue(mapped_marker_fragment(in), in.pos.z);
+}
+
 @fragment
 fn fs_mapped(in: VsMappedOut) -> @location(0) vec4<f32> {
+    return mapped_marker_fragment(in);
+}
+
+/// A mapped marker's fragment: `fs_mapped`, and `fs_3d_mapped` before the
+/// depth cue.
+fn mapped_marker_fragment(in: VsMappedOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }

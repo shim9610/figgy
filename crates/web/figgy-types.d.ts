@@ -1333,6 +1333,38 @@ export interface FiggyView3d {
     distance: number;
     projection: FiggyProjection3d;
     box_aspect?: [number, number, number] | null;
+    depth_cue?: FiggyDepthCue | null;
+    outline?: FiggyOutline3d | null;
+    ambient_occlusion?: FiggyAmbientOcclusion | null;
+}
+
+/**
+ * The depth cue of a 3D panel (#564): far parts fade towards `color` (the
+ * plot's background when absent). The near and far ends are the box's.
+ * `start` and `strength` are in `0..=1`.
+ */
+export interface FiggyDepthCue {
+    start?: number;
+    strength?: number;
+    color?: FiggyColor | null;
+}
+
+/**
+ * The outline of a 3D panel (#564): a line along silhouettes and depth
+ * discontinuities, `width` logical pixels in `0.25..=8`.
+ */
+export interface FiggyOutline3d {
+    width?: number;
+    color?: FiggyColor;
+}
+
+/**
+ * The ambient occlusion of a 3D panel (#564), from its depth: `radius`
+ * logical pixels in `1..=64`, `strength` in `0..=1`.
+ */
+export interface FiggyAmbientOcclusion {
+    radius?: number;
+    strength?: number;
 }
 
 export interface FiggyConstellationOptions {

@@ -552,6 +552,8 @@ impl TargetPipelines {
             cartoon_shader: source.cartoon_shader.clone(),
             cartoon: Default::default(),
             cartoon_indices: source.cartoon_indices.clone(),
+            // Compiled for the target on the first panel that turns it on.
+            lighting: None,
             ternary_region_shader: source.ternary_region_shader.clone(),
             ternary_region: Default::default(),
             // Compute pipelines: the target's format does not enter them.
@@ -617,6 +619,9 @@ impl TargetPipelines {
         }
         if self.cartoon_indices.is_none() {
             self.cartoon_indices = other.cartoon_indices;
+        }
+        if self.lighting.is_none() {
+            self.lighting = other.lighting;
         }
         for (slot, other) in self.cartoon.iter_mut().zip(other.cartoon) {
             if slot.is_none() {

@@ -388,6 +388,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return line_fragment_color(in, style.color_premul);
 }
 
+/// A 3D chart's line in the panel composite (#564): `fs_main` faded by the
+/// depth cue. The live highlight keeps `fs_main`.
+@fragment
+fn fs_3d(in: VsOut) -> @location(0) vec4<f32> {
+    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
+        discard;
+    }
+    return depth_cue(line_fragment_color(in, style.color_premul), in.pos.z);
+}
+
 // ───────────── colour-mapped stroke ─────────────
 // `vs_main_mapped` / `fs_main_mapped` draw the precise stroke of a
 // streamline series with a colour column (SHADER_COMMON.md §5.6): the same
