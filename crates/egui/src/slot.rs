@@ -1,6 +1,8 @@
 //! One widget's entry in the registry: what it draws, its view and token,
 //! and its pointer state.
 
+use std::collections::HashMap;
+
 use renderer::layout::{DragSnap, SnapGuides};
 use renderer::{
     ChartId, ChartView, Config, FrameGuard, GpuDataPickTicket, GpuPickRequest, HitId, HitMap,
@@ -187,6 +189,27 @@ pub(crate) struct WidgetSlot {
     pub(crate) prepare_error: Option<renderer::FiggyError>,
     /// The display's physical pixels per egui point at the last `show`.
     pub(crate) pixels_per_point: f32,
+    /// The generation of each column a plot item uploaded, by the crate's
+    /// internal column id: the host's revision and the length (the
+    /// generation pattern). A changed generation re-uploads; nothing else
+    /// does. The values themselves live only in the GPU pool.
+    pub(crate) columns: HashMap<String, ColumnGeneration>,
+    /// A fingerprint of the builders, items and hidden items the document
+    /// was last written from.
+    pub(crate) spec: Option<u64>,
+    /// Moves whenever a column is re-uploaded or a monotonic group reduced.
+    pub(crate) data_generation: u64,
+    /// The data generation and spec the automatic bounds were fitted at.
+    pub(crate) fitted: Option<(u64, u64)>,
+    /// Each monotonic group's last revision, by group name.
+    pub(crate) groups: HashMap<String, u64>,
+}
+
+/// What a column was last uploaded from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ColumnGeneration {
+    pub(crate) revision: u64,
+    pub(crate) len: usize,
 }
 
 impl WidgetSlot {
@@ -205,7 +228,27 @@ impl WidgetSlot {
             applied_style: None,
             prepare_error: None,
             pixels_per_point: 1.0,
+            columns: HashMap::new(),
+            spec: None,
+            data_generation: 0,
+            fitted: None,
+            groups: HashMap::new(),
         }
+    }
+
+    /// Removes the slot's chart and columns from the renderer.
+    pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
+        match self.kind {
+            SlotKind::Registered(Target::Chart(id)) => renderer.chart_mut(id)?.remove()?,
+            SlotKind::Registered(Target::Monotonic(id)) => {
+                renderer.monotonic_chart(id)?.remove()?
+            }
+            SlotKind::Prepared(_) => {}
+        }
+        for column in self.columns.keys() {
+            renderer.remove_column(column)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn target(&self) -> Option<Target> {
@@ -236,6 +279,8 @@ pub(crate) enum Gesture {
     },
     /// A bar's (or box's, range bar's, radar vertex's) value label.
     ValueLabel,
+    /// A drag on the plot that pans the view.
+    Pan,
     /// A press on the plot: a drag moves the plot area (`data_area`), a
     /// click selects `picked` (or the plot area on a miss).
     Plot {

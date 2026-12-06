@@ -2,12 +2,12 @@
 
 use renderer::ViewOptions;
 
-use crate::context::{FiggyState, WidgetKey};
+use crate::context::FiggyState;
 use crate::slot::{SlotKind, WidgetSlot};
 
 /// One widget's paint callback for one frame.
 pub(crate) struct FiggyPaint {
-    pub(crate) key: WidgetKey,
+    pub(crate) key: egui::Id,
 }
 
 impl egui_wgpu::CallbackTrait for FiggyPaint {

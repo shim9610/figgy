@@ -1,49 +1,43 @@
-//! figgy charts as egui widgets (#566).
+//! figgy charts as egui widgets (#566), used as egui_plot's plots are.
 //!
-//! `figgy-egui` embeds the figgy renderer in an egui app that draws with
-//! `egui-wgpu` (eframe's `wgpu` renderer). It covers what egui apps use:
+//! The crate's name is provisional. It embeds the figgy renderer in an egui
+//! app that draws with `egui-wgpu` (eframe's `wgpu` renderer):
 //!
-//! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views
-//!   through figgy's monotonic chart. The host keeps its samples and lends
-//!   them as a [`MonotonicSource`](renderer::monotonic::MonotonicSource) to
-//!   each call that reads them; the widget keeps no copy.
-//! - [`Chart`]: line and scatter (`Xy`), category bars and heatmap
-//!   (`Field`) series over columns registered through
-//!   [`ColumnSource`](renderer::ColumnSource).
-//! - [`PreparedChart`]: the escape hatch that paints any chart the host
-//!   prepares itself.
+//! - [`Plot`]: lines, points, bars and heatmaps
+//!   ([`Line`], [`Points`], [`BarChart`], [`Heatmap`]). An item takes the
+//!   host's data as any [`ColumnSource`](renderer::ColumnSource), such as
+//!   `&[f64]`; the plot uploads it to the GPU on first use and again only
+//!   when the item's `revision` or length changes.
+//! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views. A
+//!   [`MonotonicGroup`] lends the host's
+//!   [`MonotonicSource`](renderer::monotonic::MonotonicSource) for the
+//!   frame; the plot keeps no samples.
+//! - [`PreparedChart`]: the escape hatch for a chart the host prepares
+//!   itself.
 //! - [`FiggyStyle`]: chart colours, fonts and grids that follow
-//!   [`egui::Visuals`], or one of figgy's named theme families.
+//!   [`egui::Visuals`], or one of figgy's theme families.
 //!
-//! [`FiggyContext::new`] installs one [`renderer::Renderer`] in egui-wgpu's
-//! `CallbackResources`. Each widget paints through an egui-wgpu paint
-//! callback: the callback's `prepare` opens a frame guard, prepares the
-//! widget's chart and keeps the widget's own `PreparedFrame` token, and its
-//! `paint` records that token.
+//! Install the renderer once, then build plots every frame:
 //!
 //! ```no_run
-//! # fn demo(render_state: &egui_wgpu::RenderState, ui: &mut egui::Ui) -> Result<(), figgy_egui::Error> {
-//! use figgy_egui::{FiggyContext, FiggyOptions, MonotonicPlot};
-//! use renderer::{MonotonicGroupRef, MonotonicRange, SeriesConfig};
-//! use renderer::monotonic::MonotonicSlices;
-//!
-//! let figgy = FiggyContext::new(render_state, FiggyOptions::default())?;
-//! let series = vec![SeriesConfig::monotonic_line("ch0", "daq", 0)];
-//! let mut plot = MonotonicPlot::new(&figgy, renderer::default::default_config(), series)?;
-//!
-//! // The host's samples, lent to each call that reads them.
-//! let samples: Vec<f32> = (0..10_000).map(|i| (i as f32 * 0.01).sin()).collect();
-//! let channels = [samples.as_slice()];
-//! let source = MonotonicSlices::new(0.0, 1e-3, &channels);
-//! plot.set_monotonic("daq", &source, MonotonicRange::Autoscale)?;
-//!
-//! // Every frame: the rect may have changed, so `show` takes the sources.
-//! let response = plot.show(ui, &[MonotonicGroupRef::new("daq", &source)]);
-//! if let Some(hovered) = &response.hovered {
-//!     println!("hovering {hovered:?}");
-//! }
+//! # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), figgy_egui::Error> {
+//! let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
+//! figgy_egui::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
 //! # Ok(()) }
+//! # fn ui(ui: &mut egui::Ui, xs: &[f64], ys: &[f64]) {
+//! use figgy_egui::{Legend, Line, Plot};
+//! Plot::new("signal").legend(Legend::default()).show(ui, |plot_ui| {
+//!     plot_ui.line(Line::new("signal", xs, ys));
+//! });
+//! # }
 //! ```
+//!
+//! Each plot's state (bounds, selection, hidden items) lives in egui's
+//! memory under its id; its chart, view and GPU columns live in the figgy
+//! context, in egui-wgpu's `CallbackResources`. Each plot paints through an
+//! egui-wgpu paint callback whose `prepare` opens a frame guard, prepares
+//! the plot's chart and keeps the plot's own `PreparedFrame` token, and
+//! whose `paint` records that token.
 //!
 //! The crate is native only: on `wasm32` the library is empty, and the
 //! browser product is the `figgy` crate.
@@ -54,19 +48,31 @@ mod context;
 mod error;
 mod export;
 mod input;
+mod items;
+mod monotonic;
+mod options;
 mod paint;
+mod plot;
+mod prepared;
 mod response;
+mod shell;
 mod slot;
 mod style;
-mod widgets;
 
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;
-pub use response::{DataIndex, FiggyResponse};
+pub use items::{BarChart, Heatmap, Line, LineStyle, MarkerShape, Points};
+pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
+pub use options::{Corner, Legend};
+pub use plot::{Plot, PlotUi, export_png};
+pub use prepared::{PrepareChart, PreparedChart};
+pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
-pub use widgets::{Chart, MonotonicPlot, PrepareChart, PreparedChart};
+
+/// Colour maps for [`Heatmap::colormap`].
+pub use renderer::ColorMap;
 
 /// The renderer this crate draws with, re-exported so hosts name the same
-/// version.
+/// version (for a [`PrepareChart`] and the data source traits).
 pub use renderer;

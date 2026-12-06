@@ -1,115 +1,111 @@
 # figgy-egui
 
-figgy charts as [egui](https://github.com/emilk/egui) widgets, drawn by the
-[figgy renderer](../renderer/README.md) inside egui-wgpu paint callbacks.
+figgy charts in [egui](https://github.com/emilk/egui), used as egui_plot's
+plots are, drawn by the [figgy renderer](../renderer/README.md) inside
+egui-wgpu paint callbacks. The crate's name is provisional.
 
 | Dark | Light |
 |---|---|
 | ![Live dashboard, dark](assets/egui-dashboard-dark.png) | ![Live dashboard, light](assets/egui-dashboard-light.png) |
 
 *The `live_dashboard` example: three channels at 2 kHz sliding through a
-monotonic plot, beside a bar chart, following egui's visuals.*
+`MonotonicPlot`, beside a bar `Plot`, following egui's visuals.*
 
-## What it covers
+## Usage
 
-- **`MonotonicPlot`**: live telemetry, oscilloscope and sensor views
-  through figgy's monotonic chart. Your samples stay in your memory: lend
-  them as a `MonotonicSource` to `set_monotonic` (the whole data, the x
-  range or autoscale), `append_monotonic` (new samples only; a sliding
-  append scrolls the window), `show` (a resize of the egui rect reduces
-  from them) and `export_png`. The plot keeps no copy; a frame costs the
-  plot's width, not the sample count.
-- **`Chart`**: line and scatter (`Xy`), category bar and heatmap (`Field`)
-  series over columns you register with `FiggyContext::add_column`.
-- **`PreparedChart`**: the escape hatch for any other chart (polar, 3D,
-  radial, a streamed display): you prepare it in `PrepareChart::prepare`
-  and the widget paints it.
-- **`FiggyStyle`**: `FiggyStyle::from_visuals(&visuals)` (or
-  `from_style(&style)`) maps egui's panel fill, text colour, strokes and
-  text size into the chart's document; `FiggyStyle::named(ThemeFamily)`
-  picks one of figgy's theme families.
+Install the renderer once, from eframe's wgpu render state:
 
-`egui` and `egui-wgpu` 0.38 use wgpu 30, the same major as figgy. The crate
-is native only; the browser product is the `figgy` crate.
+```rust,ignore
+let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
+figgy_egui::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+```
 
-## Quick start
+Then build plots every frame, as with egui_plot:
 
-```rust,no_run
-use figgy_egui::{FiggyContext, FiggyOptions, FiggyStyle, MonotonicPlot};
-use figgy_egui::renderer::{default, MonotonicGroupRef, MonotonicRange, SeriesConfig};
-use figgy_egui::renderer::monotonic::{MonotonicAppend, MonotonicSlices};
+```rust,ignore
+use figgy_egui::{BarChart, Legend, Line, Plot, Points};
 
-struct App {
-    figgy: FiggyContext,
-    plot: MonotonicPlot,
-    window: Vec<f32>, // your samples
+let response = Plot::new("signal")
+    .legend(Legend::default())
+    .x_axis_label("t [s]")
+    .show(ui, |plot_ui| {
+        plot_ui.line(Line::new("signal", &xs[..], &ys[..]).width(2.0).revision(revision));
+        plot_ui.points(Points::new("peaks", &px[..], &py[..]).radius(4.0));
+    });
+if let Some(hovered) = &response.hovered {
+    ui.label(format!("{hovered:?}"));
 }
+```
 
-impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, figgy_egui::Error> {
-        let render_state = cc.wgpu_render_state.as_ref().expect("the wgpu renderer");
-        let figgy = FiggyContext::new(render_state, FiggyOptions::default())?;
-        let series = vec![SeriesConfig::monotonic_line("ch0", "daq", 0).label("channel 0")];
-        let plot = MonotonicPlot::new(&figgy, default::default_config(), series)?;
-        let window: Vec<f32> = (0..10_000).map(|i| (i as f32 * 0.01).sin()).collect();
-        plot.set_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &[window.as_slice()]),
-            MonotonicRange::Autoscale)?;
-        Ok(Self { figgy, plot, window })
-    }
-}
+- **Items**: `Line`, `Points`, `BarChart` and `Heatmap`, styled as in
+  egui_plot (`color`, `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
+  of yours. The plot uploads it to the GPU on first use and again only
+  when the item's `revision` or length changes; the GPU pool holds the only
+  copy. A streamed source is not a `ColumnSource`, so it cannot be given.
+- **State**: bounds, selection and hidden items live in egui's memory
+  under the plot's id; the chart and its columns live in the figgy
+  context. The host keeps no handle.
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // New samples: only they are lent to the append.
-        let fresh: Vec<f32> = vec![0.0; 33];
-        let _ = self.plot.append_monotonic("daq", &MonotonicSlices::new(0.0, 1e-3, &[fresh.as_slice()]),
-            MonotonicAppend::sliding());
-        self.window.drain(..fresh.len());
-        self.window.extend_from_slice(&fresh);
+### Live plots
 
-        self.plot.set_style(FiggyStyle::from_style(&ui.ctx().global_style()));
-        let start = 0.0; // the x of the window's first sample
-        let source = MonotonicSlices::new(start, 1e-3, &[self.window.as_slice()]);
-        let response = self.plot.show(ui, &[MonotonicGroupRef::new("daq", &source)]);
-        if let Some(hovered) = &response.hovered {
-            ui.label(format!("{hovered:?}"));
-        }
-        ui.ctx().request_repaint();
-    }
+`MonotonicPlot` draws large, evenly spaced signals (telemetry, oscilloscope
+and sensor views) at display resolution, whatever the sample count. A
+`MonotonicGroup` lends the host's `MonotonicSource` for the frame; the plot
+keeps no samples. Move the group's revision on by one and give the new
+samples with `appended`: only they are reduced, and the window slides.
 
-    fn on_exit(&mut self) {
-        let _ = self.figgy.shutdown();
-    }
-}
+```rust,ignore
+use figgy_egui::{MonotonicGroup, MonotonicLine, MonotonicPlot};
+use figgy_egui::renderer::monotonic::MonotonicSlices;
+
+let channels = [window.as_slice()];
+let source = MonotonicSlices::new(start, 1e-3, &channels);
+let new = [fresh.as_slice()];
+let appended = MonotonicSlices::new(0.0, 1e-3, &new);
+MonotonicPlot::new("sensors").show(ui, |plot_ui| {
+    plot_ui.group(
+        MonotonicGroup::new("daq", &source)
+            .revision(revision)
+            .appended(&appended)
+            .line(MonotonicLine::new("pressure")),
+    );
+});
 ```
 
 ## Interactions
 
-Each widget maps egui's pointer and keys to figgy's own interactions, as
-the browser wrapper does:
-
 | Input | What it does |
 |---|---|
-| Hover | A GPU data pick, polled each frame: `FiggyResponse::hovered` and a tooltip |
-| Click on data | Selects the datum (`Config::picked_data`), highlighted by the renderer: `FiggyResponse::selected` |
-| Click on the plot elsewhere | Selects the plot area, with its resize handles |
-| Drag | Moves the title, legend, axes, tick labels, axis titles, the plot area, a bar's value label, or (on the active annotation layer) an annotation; snaps to guides, Alt turns snapping off |
-| Drag a resize handle | Resizes the plot area or an annotation; a monotonic plot applies the resize with the sources on release |
-| Arrow keys (focused) | `step_selection` |
-| Escape (focused) | Clears the selection |
+| Drag the plot | Pans (`allow_drag`; `allow_plot_area_edit` moves and resizes the plot area instead) |
+| Scroll | Pans (`allow_scroll`) |
+| Ctrl + scroll, pinch | Zooms around the pointer (`allow_zoom`) |
+| Secondary-button drag | Zooms to the box (`allow_boxed_zoom`) |
+| Double click | Returns to the automatic bounds (`allow_double_click_reset`) |
+| Click a legend entry | Hides or shows its item |
+| `link_axis`, `link_cursor` | Plots of one group share their bounds, or draw each other's cursor |
+| Hover | A GPU pick: `PlotResponse::hovered`, and a tooltip with the datum or the pointer's coordinates |
+| Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
+| Arrow keys, Escape | Step the selection, clear it |
+| Drag the title, legend, axes, labels | Moves them |
 
-Positions are taken from `egui::Context::pixels_per_point`: the chart's
-document is drawn in the display's physical pixels, and `ExportScale::X1`
-exports it at the widget's size in points, `X2` at twice that.
+On a live plot, a pan or zoom of x reduces the visible samples from the
+lent source at the new range.
 
-## Frames
+## Styles, DPI and export
 
-`FiggyContext::new` installs one renderer in egui-wgpu's
-`CallbackResources`; no lock is added. Each widget's paint callback
-prepares its chart inside its own frame guard and keeps its own
-`PreparedFrame` token, since egui runs every prepare before any paint.
-The raw pattern is described in
-[USAGE.md, "egui integration pattern"](../renderer/USAGE.md#egui-integration-pattern-summary).
+`.style(FiggyStyle::from_visuals(&visuals))` maps egui's panel fill, text
+colour, strokes and text size into the chart; `FiggyStyle::named(..)` picks
+one of figgy's theme families. The chart is drawn in the display's
+physical pixels (`pixels_per_point`). `figgy_egui::export_png(ctx,
+response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
+at twice that; `MonotonicPlot::export_png` takes the groups' sources.
+
+## Escape hatch
+
+`PreparedChart::new(id).show(ui, || MyChart::new())` paints any chart a
+`PrepareChart` implementation prepares itself (polar, 3D, radial, a
+streamed display); the host owns its interactions.
 
 ## Examples
 

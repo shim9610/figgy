@@ -34,6 +34,9 @@ pub(crate) struct Events {
     pub(crate) snap_modifier: bool,
     /// The pick reach around drawn ink, in physical pixels.
     pub(crate) reach_px: f32,
+    /// A drag that starts on the plot pans the view (the plot's
+    /// `allow_drag`) instead of moving the plot area.
+    pub(crate) plot_drag_pans: bool,
 }
 
 /// What the input asks of the widget after it was applied.
@@ -43,6 +46,8 @@ pub(crate) struct Outcome {
     pub(crate) plot_resize: Option<renderer::layout::Rect>,
     /// A pick is pending: draw again to read it.
     pub(crate) repaint: bool,
+    /// How far a drag on the plot panned, in physical pixels.
+    pub(crate) pan: [f32; 2],
 }
 
 /// Applies one frame of input to a registered widget.
@@ -68,7 +73,8 @@ pub(crate) fn handle(
         && let Some([dx, dy]) = events.drag
         && (dx != 0.0 || dy != 0.0)
     {
-        drag(renderer, slot, target, dx, dy)?;
+        let pan = drag(renderer, slot, target, dx, dy, events.plot_drag_pans)?;
+        outcome.pan = [outcome.pan[0] + pan[0], outcome.pan[1] + pan[1]];
     }
     if slot.pointer.pressed && events.release {
         slot.pointer.pressed = false;
@@ -271,24 +277,31 @@ fn press(
     Ok(())
 }
 
+/// Applies one move of the drag in progress. Returns how far it panned the
+/// view, in physical pixels.
 fn drag(
     renderer: &mut Renderer,
     slot: &mut WidgetSlot,
     target: Target,
     dx: f32,
     dy: f32,
-) -> Result<(), Error> {
+    plot_drag_pans: bool,
+) -> Result<[f32; 2], Error> {
     let pointer = &mut slot.pointer;
     match std::mem::replace(&mut pointer.gesture, Gesture::Idle) {
         Gesture::Idle => {}
+        Gesture::Pan => {
+            pointer.gesture = Gesture::Pan;
+            return Ok([dx, dy]);
+        }
         Gesture::Annotation { index, handle } => {
             pointer.gesture = Gesture::Annotation { index, handle };
             let Some(view) = slot.view.as_ref() else {
-                return Ok(());
+                return Ok([0.0; 2]);
             };
             let map = view.annotation_map();
             let Some(id) = map.find(index) else {
-                return Ok(());
+                return Ok([0.0; 2]);
             };
             let mut config = target.config(renderer)?.clone();
             let moved = match handle {
@@ -320,7 +333,7 @@ fn drag(
                 at: [at[0] + dx, at[1] + dy],
             };
             let Some(resizable) = pointer.hitmap.get(id).and_then(|el| el.as_resizable()) else {
-                return Ok(());
+                return Ok([0.0; 2]);
             };
             let config = target.config(renderer)?;
             let measure = CpuTextMeasure::for_style(&config.draw_style);
@@ -363,7 +376,7 @@ fn drag(
                 .and_then(|el| el.as_draggable())
                 .is_none()
             {
-                return Ok(());
+                return Ok([0.0; 2]);
             }
             let mut config = target.config(renderer)?.clone();
             let measure = CpuTextMeasure::for_style(&config.draw_style);
@@ -388,7 +401,12 @@ fn drag(
             move_value_label(renderer, target, dx, dy)?;
         }
         Gesture::Plot { data_area, at, .. } => {
-            // The press turned into a drag: it moves the plot area.
+            // The press turned into a drag: it pans the view, or moves the
+            // plot area where the plot allows that instead.
+            if plot_drag_pans {
+                pointer.gesture = Gesture::Pan;
+                return Ok([dx, dy]);
+            }
             if let Some(id) = data_area {
                 if target.selection(renderer)? != Some(id) {
                     target.set_selection(renderer, Some(id))?;
@@ -398,11 +416,11 @@ fn drag(
                     handle: None,
                     at,
                 };
-                return drag(renderer, slot, target, dx, dy);
+                return drag(renderer, slot, target, dx, dy, plot_drag_pans);
             }
         }
     }
-    Ok(())
+    Ok([0.0; 2])
 }
 
 /// Applies the config a drag moved. A monotonic plot's editor refuses a

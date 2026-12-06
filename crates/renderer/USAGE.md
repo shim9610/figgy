@@ -397,10 +397,10 @@ an edit.
 ### egui integration pattern (summary)
 
 Most egui apps use the [figgy-egui](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
-crate instead (#566): `MonotonicPlot` for live monotonic plots, `Chart` for
-line, scatter, bar and heatmap charts, and `PreparedChart` for any chart the
-host prepares itself, with egui's input mapped to figgy's interactions and
-styles that follow `egui::Visuals`. The crate is built on the pattern below,
+crate instead (#566), used as egui_plot's plots are: `Plot` for lines, points,
+bars and heatmaps, `MonotonicPlot` for live monotonic plots, and
+`PreparedChart` for any chart the host prepares itself, with egui_plot's
+navigation and figgy's interactions, and styles that follow `egui::Visuals`. The crate is built on the pattern below,
 which stays the low-level path for hosts that drive the renderer
 themselves.
 
@@ -1754,9 +1754,9 @@ cargo run --locked --release --manifest-path examples/egui/Cargo.toml --example 
 ### egui 통합 패턴 (요약)
 
 대부분의 egui 앱은 [figgy-egui](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
-크레이트를 쓰면 된다(#566). 실시간 단조 플롯은 `MonotonicPlot`, 선·산점·막대·히트맵은 `Chart`,
-호스트가 직접 준비하는 차트는 `PreparedChart`로 그린다. egui 입력은 figgy 상호작용으로
-연결되고, 스타일은 `egui::Visuals`를 따른다. 이 크레이트는 아래 패턴 위에 만들었으며,
+크레이트를 쓰면 된다(#566). egui_plot처럼 쓴다. 실시간 단조 플롯은 `MonotonicPlot`, 선·산점·막대·히트맵은 `Plot`,
+호스트가 직접 준비하는 차트는 `PreparedChart`로 그린다. egui_plot의 이동·확대 기능과
+figgy 상호작용을 함께 지원하고, 스타일은 `egui::Visuals`를 따른다. 이 크레이트는 아래 패턴 위에 만들었으며,
 렌더러를 직접 다루는 호스트에게는 아래 패턴이 저수준 경로로 남는다.
 
 호스트의 콜백 구조에 맞춰 프레임 준비와 명령 기록을 나눈다. 상태 변경은 `Renderer::prepare`가 `&mut self`로 수행하고, `Renderer::paint_prepared`는 `&self`로 그리기 명령만 기록한다. 따라서 paint 콜백에서 렌더러를 `Mutex`로 감쌀 필요가 없다.

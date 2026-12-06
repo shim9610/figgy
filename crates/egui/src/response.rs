@@ -129,33 +129,73 @@ impl DataIndex {
     }
 }
 
-/// A widget's [`egui::Response`] with what figgy reports: the hovered and
-/// selected data and the error of a refused call. It dereferences to the
-/// egui response, so `response.clicked()` and friends work as usual.
+/// The data bounds a plot shows: `min` and `max` are `[x, y]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlotBounds {
+    /// The lower x and y.
+    pub min: [f64; 2],
+    /// The upper x and y.
+    pub max: [f64; 2],
+}
+
+impl PlotBounds {
+    /// The bounds `x` by `y`.
+    pub fn from_ranges(x: [f64; 2], y: [f64; 2]) -> Self {
+        Self {
+            min: [x[0], y[0]],
+            max: [x[1], y[1]],
+        }
+    }
+
+    /// The x range.
+    pub fn x(&self) -> [f64; 2] {
+        [self.min[0], self.max[0]]
+    }
+
+    /// The y range.
+    pub fn y(&self) -> [f64; 2] {
+        [self.min[1], self.max[1]]
+    }
+
+    /// Whether both ranges are finite and increasing.
+    pub fn is_valid(&self) -> bool {
+        (0..2).all(|axis| {
+            let (min, max) = (self.min[axis], self.max[axis]);
+            min.is_finite() && max.is_finite() && min < max
+        })
+    }
+}
+
+/// What a plot's `show` returns: the closure's value, the egui response of
+/// the plot's rect, and what figgy reports.
 #[derive(Debug)]
-pub struct FiggyResponse {
-    /// The egui response of the widget's rect.
+pub struct PlotResponse<R> {
+    /// What the closure returned.
+    pub inner: R,
+    /// The egui response of the plot's rect.
     pub response: egui::Response,
+    /// The plot's id, for [`export_png`](crate::export_png) and
+    /// [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub id: egui::Id,
+    /// The plot (data) area, in egui points: where `bounds` is drawn.
+    pub plot_rect: Option<egui::Rect>,
+    /// The bounds shown this frame.
+    pub bounds: Option<PlotBounds>,
+    /// The pointer over the plot, in data coordinates.
+    pub pointer: Option<[f64; 2]>,
     /// The datum under the pointer, from the last resolved hover pick.
     pub hovered: Option<DataIndex>,
-    /// The selected datum (`Config::picked_data`), set by a click or by
-    /// the arrow keys.
+    /// The selected datum, set by a click or by the arrow keys.
     pub selected: Option<DataIndex>,
-    /// The error of a call this frame refused. The widget keeps drawing
-    /// the chart as it was.
+    /// The error of a call this frame refused. The plot keeps drawing the
+    /// chart as it was.
     pub error: Option<Error>,
 }
 
-impl std::ops::Deref for FiggyResponse {
+impl<R> std::ops::Deref for PlotResponse<R> {
     type Target = egui::Response;
 
     fn deref(&self) -> &egui::Response {
         &self.response
-    }
-}
-
-impl From<FiggyResponse> for egui::Response {
-    fn from(response: FiggyResponse) -> Self {
-        response.response
     }
 }

@@ -30,7 +30,7 @@ cargo run --locked --manifest-path examples/egui/Cargo.toml --example constellat
 
 | Example | What it shows |
 | --- | --- |
-| `egui_embed` | Three `figgy_egui::Chart` widgets with pointer and key input, a dark / light switch and PNG export at 1x and 2x. On Vulkan it saves the renderer's pipeline cache on exit and loads it on the next run (`RendererDevice::with_pipeline_cache`, `pipeline_cache_data`), in a `figgy-egui-example` folder under the system temporary directory |
+| `egui_embed` | Three `figgy_egui::Plot`s, used as egui_plot's plots are: pan, zoom, a legend that hides items, picks, a linked cursor, a dark / light switch and PNG export at 1x and 2x. On Vulkan it saves the renderer's pipeline cache on exit and loads it on the next run (`RendererDevice::with_pipeline_cache`, `pipeline_cache_data`), in a `figgy-egui-example` folder under the system temporary directory |
 | `radial_editor` | Selecting, editing and dragging the parts of a radial chart |
 | `ssot_lab` | Four charts edited live, one per draw style, sharing one X column |
 | `streaming_capacity_demo` | Lazily generated data through `ColumnSource`; add `-- --benchmark` for timings |

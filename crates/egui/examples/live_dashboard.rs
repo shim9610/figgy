@@ -2,11 +2,11 @@
 //! as new samples arrive, beside a bar chart of each channel's level, with
 //! a dark / light switch and PNG export.
 //!
-//! The host keeps the samples: one window buffer per channel, and every
-//! frame appends the new samples to it and drops the oldest. The plot gets
-//! only the new samples through `append_monotonic` (a sliding append), and
-//! `show` lends the whole window for a resize. The bar values are
-//! registered columns, replaced from the host once a second.
+//! The host keeps the samples: one window buffer per channel. Every frame
+//! appends the new samples to it, drops the oldest and moves the revision
+//! on by one; the plot gets the window and the new samples, and merges only
+//! the new ones. The bar values are the host's too, re-uploaded once a
+//! second when their revision moves.
 //!
 //! Run with:
 //! `cargo run -p figgy-egui --example live_dashboard`
@@ -15,13 +15,11 @@
 //! (egui_kittest on a software adapter) and writes `egui-dashboard-dark.png`
 //! and `egui-dashboard-light.png` to `<dir>`: the gallery images.
 
-use egui_wgpu::RenderState;
-use figgy_egui::renderer::config::Category;
-use figgy_egui::renderer::monotonic::{MonotonicAppend, MonotonicSlices};
-use figgy_egui::renderer::{
-    self, Color, LayoutState, MonotonicGroupRef, MonotonicRange, SeriesConfig,
+use figgy_egui::renderer::monotonic::MonotonicSlices;
+use figgy_egui::{
+    BarChart, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Legend, MonotonicGroup,
+    MonotonicLine, MonotonicPlot, Plot,
 };
-use figgy_egui::{Chart, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, MonotonicPlot};
 
 /// Samples per second of the simulated sensors.
 const RATE: f64 = 2000.0;
@@ -31,6 +29,11 @@ const WINDOW: usize = 10_000;
 const PER_FRAME: usize = 33;
 const CHANNELS: usize = 3;
 const NAMES: [&str; CHANNELS] = ["Pressure", "Flow", "Vibration"];
+const COLORS: [egui::Color32; CHANNELS] = [
+    egui::Color32::from_rgb(66, 133, 244),
+    egui::Color32::from_rgb(52, 168, 83),
+    egui::Color32::from_rgb(234, 67, 53),
+];
 
 /// The simulated sensors: deterministic, so the captures repeat.
 struct Sensors {
@@ -38,6 +41,13 @@ struct Sensors {
     produced: usize,
     /// The last `WINDOW` samples of each channel.
     window: [Vec<f32>; CHANNELS],
+    /// The samples of the last frame.
+    fresh: [Vec<f32>; CHANNELS],
+    /// Moves on by one with every frame of new samples.
+    revision: u64,
+    /// The mean of each channel over the last second, and its revision.
+    levels: Vec<f64>,
+    levels_revision: u64,
 }
 
 impl Sensors {
@@ -45,9 +55,13 @@ impl Sensors {
         let mut sensors = Self {
             produced: 0,
             window: [Vec::new(), Vec::new(), Vec::new()],
+            fresh: [Vec::new(), Vec::new(), Vec::new()],
+            revision: 0,
+            levels: Vec::new(),
+            levels_revision: 0,
         };
-        let fresh = sensors.produce(WINDOW);
-        sensors.window = fresh;
+        sensors.window = sensors.produce(WINDOW);
+        sensors.levels = sensors.levels();
         sensors
     }
 
@@ -73,6 +87,21 @@ impl Sensors {
         })
     }
 
+    /// One frame of new samples: the window slides, the revision moves on.
+    fn advance(&mut self) {
+        let fresh = self.produce(PER_FRAME);
+        for (window, new) in self.window.iter_mut().zip(&fresh) {
+            window.drain(..PER_FRAME);
+            window.extend_from_slice(new);
+        }
+        self.fresh = fresh;
+        self.revision += 1;
+        if self.revision.is_multiple_of(60) {
+            self.levels = self.levels();
+            self.levels_revision += 1;
+        }
+    }
+
     /// The x of the window's first sample.
     fn window_start(&self) -> f64 {
         (self.produced - WINDOW) as f64 / RATE
@@ -92,110 +121,20 @@ impl Sensors {
 }
 
 struct Dashboard {
-    figgy: FiggyContext,
-    plot: MonotonicPlot,
-    bars: Chart,
     sensors: Sensors,
     dark: bool,
-    frame: u64,
+    live: bool,
     status: String,
 }
 
-const COLORS: [Color; CHANNELS] = [
-    Color::from_rgb8(66, 133, 244),
-    Color::from_rgb8(52, 168, 83),
-    Color::from_rgb8(234, 67, 53),
-];
-
 impl Dashboard {
-    fn new(render_state: &RenderState) -> Result<Self, figgy_egui::Error> {
-        let figgy = FiggyContext::new(render_state, FiggyOptions::default())?;
-        let sensors = Sensors::new();
-
-        // The live plot: one monotonic line per channel, all in group
-        // "sensors".
-        let mut config = renderer::default::default_config();
-        config.chart_title.text = renderer::text::RichText::plain(
-            "Live sensors (5 s window, 2 kHz)",
-            Color::BLACK,
-            16.0,
-            "sans-serif",
-        );
-        config.bottom_x.title_option.text =
-            renderer::text::RichText::plain("t [s]", Color::BLACK, 13.0, "sans-serif");
-        let series = (0..CHANNELS)
-            .map(|channel| {
-                SeriesConfig::monotonic_line(NAMES[channel], "sensors", channel)
-                    .label(NAMES[channel])
-                    .color(COLORS[channel])
-                    .width(1.5)
-            })
-            .collect();
-        let plot = MonotonicPlot::new(&figgy, config, series)?;
-        let channels = sensors.window.each_ref().map(Vec::as_slice);
-        plot.set_monotonic(
-            "sensors",
-            &MonotonicSlices::new(sensors.window_start(), 1.0 / RATE, &channels),
-            MonotonicRange::Autoscale,
-        )?;
-
-        // The levels: one bar per channel over a categorical axis.
-        figgy.add_column("level_pos", &vec![0.0_f64, 1.0, 2.0])?;
-        figgy.add_column("level_val", &sensors.levels())?;
-        let mut config = renderer::default::default_config();
-        config.layout_state = LayoutState::Fitted;
-        config.legend.visible = false;
-        config.chart_title.text = renderer::text::RichText::plain(
-            "Level (last second)",
-            Color::BLACK,
-            16.0,
-            "sans-serif",
-        );
-        config.bottom_x.categories = Some(
-            NAMES
-                .iter()
-                .enumerate()
-                .map(|(i, name)| Category::new(format!("c{i}"), *name))
-                .collect(),
-        );
-        let bars = Chart::new(
-            &figgy,
-            config,
-            vec![SeriesConfig::category_bars("level", "level_pos", "level_val").color(COLORS[0])],
-        )?;
-        Ok(Self {
-            figgy,
-            plot,
-            bars,
-            sensors,
+    fn new() -> Self {
+        Self {
+            sensors: Sensors::new(),
             dark: true,
-            frame: 0,
+            live: true,
             status: String::new(),
-        })
-    }
-
-    /// One frame of new samples: the host's window slides, and the plot
-    /// gets only the new samples.
-    fn advance(&mut self) -> Result<(), figgy_egui::Error> {
-        let fresh = self.sensors.produce(PER_FRAME);
-        for (window, new) in self.sensors.window.iter_mut().zip(&fresh) {
-            window.drain(..PER_FRAME);
-            window.extend_from_slice(new);
         }
-        let new = fresh.each_ref().map(Vec::as_slice);
-        self.plot.append_monotonic(
-            "sensors",
-            &MonotonicSlices::new(0.0, 1.0 / RATE, &new),
-            MonotonicAppend::sliding(),
-        )?;
-        // The bar values are registered columns: replace them once a second.
-        if self.frame.is_multiple_of(60) {
-            self.figgy.with_renderer(|renderer| {
-                renderer.upsert_column("level_val", &self.sensors.levels())
-            })??;
-        }
-        self.frame += 1;
-        Ok(())
     }
 
     fn ui(&mut self, ui: &mut egui::Ui) {
@@ -206,43 +145,65 @@ impl Dashboard {
         };
         ui.ctx().set_visuals(visuals.clone());
         let style = FiggyStyle::from_visuals(&visuals);
-        self.plot.set_style(style.clone());
-        self.bars.set_style(style);
-        if let Err(error) = self.advance() {
-            self.status = error.to_string();
+        if self.live {
+            self.sensors.advance();
         }
+        let mut export = None;
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("figgy-egui live dashboard");
-                if ui
-                    .selectable_label(self.dark, if self.dark { "Dark" } else { "Light" })
-                    .clicked()
-                {
-                    self.dark = !self.dark;
-                }
+                ui.checkbox(&mut self.dark, "Dark");
+                ui.checkbox(&mut self.live, "Live");
                 for (label, scale) in [("PNG 1x", ExportScale::X1), ("PNG 2x", ExportScale::X2)] {
                     if ui.button(label).clicked() {
-                        self.status = self.export(scale);
+                        export = Some(scale);
                     }
                 }
                 ui.label(&self.status);
             });
         });
+        let sensors = &self.sensors;
+        let channels = sensors.window.each_ref().map(Vec::as_slice);
+        let source = MonotonicSlices::new(sensors.window_start(), 1.0 / RATE, &channels);
+        let new = sensors.fresh.each_ref().map(Vec::as_slice);
+        let appended = MonotonicSlices::new(0.0, 1.0 / RATE, &new);
+        let mut plot_id = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            let channels = self.sensors.window.each_ref().map(Vec::as_slice);
-            let source = MonotonicSlices::new(self.sensors.window_start(), 1.0 / RATE, &channels);
-            let groups = [MonotonicGroupRef::new("sensors", &source)];
-            let width = ui.available_width();
-            let height = ui.available_height();
+            let (width, height) = (ui.available_width(), ui.available_height());
             ui.horizontal(|ui| {
-                let plot = ui
-                    .allocate_ui(egui::vec2(width * 0.68, height), |ui| {
-                        self.plot.show(ui, &groups)
-                    })
-                    .inner;
-                let bars = ui
-                    .allocate_ui(ui.available_size(), |ui| self.bars.show(ui))
-                    .inner;
+                let plot = MonotonicPlot::new("sensors")
+                    .title("Live sensors (5 s window, 2 kHz)")
+                    .x_axis_label("t [s]")
+                    .legend(Legend::default())
+                    .style(style.clone())
+                    .width(width * 0.68)
+                    .height(height)
+                    .show(ui, |plot_ui| {
+                        let mut group = MonotonicGroup::new("sensors", &source)
+                            .revision(sensors.revision)
+                            .appended(&appended);
+                        for channel in 0..CHANNELS {
+                            group = group.line(
+                                MonotonicLine::new(NAMES[channel])
+                                    .color(COLORS[channel])
+                                    .width(1.5),
+                            );
+                        }
+                        plot_ui.group(group);
+                    });
+                plot_id = Some(plot.id);
+                let bars = Plot::new("levels")
+                    .title("Level (last second)")
+                    .height(height)
+                    .style(style)
+                    .show(ui, |plot_ui| {
+                        plot_ui.bar_chart(
+                            BarChart::new("level", sensors.levels.as_slice())
+                                .categories(NAMES)
+                                .color(COLORS[0])
+                                .revision(sensors.levels_revision),
+                        );
+                    });
                 if let Some(hovered) = plot.hovered.as_ref().or(bars.hovered.as_ref()) {
                     self.status = format!("hovering {hovered:?}");
                 }
@@ -251,55 +212,40 @@ impl Dashboard {
                 }
             });
         });
-        // A live view: draw the next frame.
-        ui.ctx().request_repaint();
-    }
-
-    fn export(&self, scale: ExportScale) -> String {
-        let channels = self.sensors.window.each_ref().map(Vec::as_slice);
-        let source = MonotonicSlices::new(self.sensors.window_start(), 1.0 / RATE, &channels);
-        let path = std::env::temp_dir().join(format!("figgy-egui-plot-{scale:?}.png"));
-        match self
-            .plot
-            .export_png(scale, &[MonotonicGroupRef::new("sensors", &source)])
+        if let (Some(scale), Some(id)) = (export, plot_id) {
+            let path = std::env::temp_dir().join(format!("figgy-egui-plot-{scale:?}.png"));
+            self.status = match MonotonicPlot::export_png(
+                ui.ctx(),
+                id,
+                scale,
+                &[MonotonicGroup::new("sensors", &source)],
+            )
             .map_err(|error| error.to_string())
             .and_then(|png| std::fs::write(&path, png).map_err(|error| error.to_string()))
-        {
-            Ok(()) => format!("saved {}", path.display()),
-            Err(error) => error,
+            {
+                Ok(()) => format!("saved {}", path.display()),
+                Err(error) => error,
+            };
+        }
+        // A live view: draw the next frame.
+        if self.live {
+            ui.ctx().request_repaint();
         }
     }
 }
 
 struct App {
-    dashboard: Result<Dashboard, String>,
-}
-
-impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let dashboard = match cc.wgpu_render_state.as_ref() {
-            Some(render_state) => Dashboard::new(render_state).map_err(|error| error.to_string()),
-            None => Err("eframe's wgpu renderer is required".to_owned()),
-        };
-        Self { dashboard }
-    }
+    dashboard: Dashboard,
+    error: Option<String>,
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        match &mut self.dashboard {
-            Ok(dashboard) => dashboard.ui(ui),
-            Err(error) => {
+        match &self.error {
+            Some(error) => {
                 ui.label(error.as_str());
             }
-        }
-    }
-
-    fn on_exit(&mut self) {
-        if let Ok(dashboard) = &self.dashboard
-            && let Err(error) = dashboard.figgy.shutdown()
-        {
-            eprintln!("figgy shutdown: {error}");
+            None => self.dashboard.ui(ui),
         }
     }
 }
@@ -311,13 +257,25 @@ fn capture(dir: &std::path::Path) -> Result<(), String> {
     for dark in [true, false] {
         let render_state =
             create_render_state(default_wgpu_setup(), egui_wgpu::RendererOptions::default());
-        let mut dashboard = Dashboard::new(&render_state).map_err(|error| error.to_string())?;
+        let installed = render_state.clone();
+        let mut dashboard = Dashboard::new();
         dashboard.dark = dark;
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1100.0, 480.0))
             .with_pixels_per_point(2.0)
             .renderer(WgpuTestRenderer::from_render_state(render_state))
-            .build_ui_state(|ui, dashboard: &mut Dashboard| dashboard.ui(ui), dashboard);
+            .build_ui_state(
+                move |ui, dashboard: &mut Dashboard| {
+                    if FiggyContext::get(ui.ctx()).is_none()
+                        && let Err(error) =
+                            FiggyContext::install(ui.ctx(), &installed, FiggyOptions::default())
+                    {
+                        dashboard.status = error.to_string();
+                    }
+                    dashboard.ui(ui);
+                },
+                dashboard,
+            );
         // Three seconds of live data, then the captured frame.
         harness.run_steps(180);
         let image = harness.render()?;
@@ -345,7 +303,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eframe::run_native(
         "figgy-egui live dashboard",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(|cc| {
+            let error = match cc.wgpu_render_state.as_ref() {
+                Some(render_state) => {
+                    FiggyContext::install(&cc.egui_ctx, render_state, FiggyOptions::default())
+                        .err()
+                        .map(|error| error.to_string())
+                }
+                None => Some("eframe's wgpu renderer is required".to_owned()),
+            };
+            Ok(Box::new(App {
+                dashboard: Dashboard::new(),
+                error,
+            }))
+        }),
     )?;
     Ok(())
 }

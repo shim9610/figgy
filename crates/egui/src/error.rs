@@ -31,6 +31,8 @@ pub enum Error {
         /// The series.
         series_id: String,
     },
+    /// The automatic bounds could not be fitted.
+    Extent(renderer::GpuExtentError),
     /// The style could not be applied to the chart.
     Theme(renderer::theme::ThemeError),
     /// The widget key counter is exhausted; a key is never reused.
@@ -53,6 +55,7 @@ impl std::fmt::Display for Error {
                 f,
                 "series {series_id:?} is not an Xy, category bar or Field series; draw it through PreparedChart"
             ),
+            Self::Extent(error) => write!(f, "the bounds could not be fitted: {error}"),
             Self::Theme(error) => write!(f, "the style could not be applied: {error}"),
             Self::CounterExhausted => f.write_str("the widget key counter is exhausted"),
         }

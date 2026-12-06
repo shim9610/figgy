@@ -37,17 +37,20 @@ impl VisualsStyle {
     }
 }
 
-/// How a widget styles its chart: following egui's visuals, or one of
-/// figgy's theme families.
+/// How a plot is styled: following egui's visuals, or one of figgy's theme
+/// families.
 ///
-/// A widget applies its style once, and again whenever the style or the
+/// A plot applies its style once, and again whenever the style or the
 /// display's `pixels_per_point` changes, by writing the chart's document
-/// (configuration only; data is untouched, rule 2). Set a new style on a
-/// theme switch:
+/// (configuration only; data is untouched, rule 2). Pass the current visuals
+/// every frame, and a theme switch restyles the plot:
 ///
 /// ```no_run
-/// # fn demo(ctx: &egui::Context, chart: &mut figgy_egui::Chart) {
-/// chart.set_style(figgy_egui::FiggyStyle::from_style(&ctx.global_style()));
+/// # fn ui(ui: &mut egui::Ui, xs: &[f64], ys: &[f64]) {
+/// use figgy_egui::{FiggyStyle, Line, Plot};
+/// Plot::new("styled")
+///     .style(FiggyStyle::from_style(&ui.ctx().global_style()))
+///     .show(ui, |plot_ui| plot_ui.line(Line::new("y", xs, ys)));
 /// # }
 /// ```
 #[derive(Clone, Debug, PartialEq)]
