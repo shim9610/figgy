@@ -2729,13 +2729,15 @@ The fragment first reads every depth sample of its pixel
 depth; an uncovered pixel is discarded. The outline compares, at four
 axes, the step to each neighbour at the outline radius with the slope the
 other side shows (`(d_a − d_c) − |d_b − d_c|`), and inks the pixel where
-one side lies farther by more than the threshold: the near side of each
+one side lies farther by more than the threshold (the larger of a few
+output pixels and 2 % of the box's half-diagonal in output pixels, so parts
+that touch are not each outlined): the near side of each
 silhouette and depth discontinuity, never a plane at any angle, and not
 the middle of a part thinner than two outline widths. Its ink is scaled by
 the coverage. The occlusion is the depth buffer's unsharp mask: at four
 rings up to the radius and eight axes each (each ring turned from the
 last), how far the pixel lies behind its two neighbours' mean, relative to
-the ring, faded out for occluders more than the radius in front. All
+the ring, faded out for occluders between two and six radii in front. All
 bounds are WGSL constants: 8 outline and 64 occlusion taps. The pass blends
 `One, OneMinusSrcAlpha` on colour and `Zero, One` on alpha, writing
 `(outline·ink, 1 − (1 − ink·a)·ao)`: outline over the composite darkened by

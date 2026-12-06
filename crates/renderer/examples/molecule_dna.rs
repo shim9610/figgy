@@ -215,7 +215,13 @@ fn dna_scene(r: &mut Renderer, out: &Path) -> Result {
             // The publication look (#564): far parts fade, silhouettes and
             // overlaps are outlined, and packed parts darken.
             .with_depth_cue(Some(DepthCue::new()))
-            .with_outline(Some(Outline3d::new()))
+            // A thin grey line: ball-and-stick atoms stand apart on the
+            // background, so every atom has a silhouette.
+            .with_outline(Some(
+                Outline3d::new()
+                    .with_width(0.5)
+                    .with_color(renderer::Color::rgb(0.35, 0.35, 0.38)),
+            ))
             .with_ambient_occlusion(Some(AmbientOcclusion::new())),
     ));
     let series = vec![
@@ -227,8 +233,8 @@ fn dna_scene(r: &mut Renderer, out: &Path) -> Result {
                         MoleculeStyle::new()
                             .with_atom_scale(0.3)
                             .with_bond_radius(0.18)
-                            .with_material(Material::Ceramic)
-                            .with_gloss(0.6),
+                            .with_material(Material::Matte)
+                            .with_gloss(0.15),
                     )),
             ),
         ),

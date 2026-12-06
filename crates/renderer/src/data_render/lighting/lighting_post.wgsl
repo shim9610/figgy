@@ -21,10 +21,9 @@
 //   left to its colour.
 // - Ambient occlusion: "unsharp masking the depth buffer". At eight axes
 //   and four radii up to the occlusion radius, each ring turned from the
-//   last, how far the pixel lies
-//   behind its two neighbours' mean, relative to the radius, faded out for
-//   occluders much farther in front. Creases, pockets and packed parts
-//   darken; convex faces and silhouettes against the background do not.
+//   last, how far the pixel lies behind its two neighbours' mean, relative
+//   to the ring, faded out for occluders between two and six radii in
+//   front. Creases, pockets and packed parts darken; convex faces and silhouettes against the background do not.
 //   Depth only: no normal texture.
 //
 // Fixed work per pixel, set by `const` bounds: the pixel's depth samples,
@@ -131,7 +130,7 @@ fn fs_lighting(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 let o = vec2<i32>(round(vec2<f32>(cos(a), sin(a)) * rr));
                 let behind = dc - 0.5 * (lighting_tap(p + o) + lighting_tap(p - o));
                 let near = smoothstep(0.05 * rr, rr, behind);
-                let reach = 1.0 - smoothstep(0.5 * radius, 1.5 * radius, behind);
+                let reach = 1.0 - smoothstep(2.0 * radius, 6.0 * radius, behind);
                 occlusion = occlusion + near * reach;
             }
         }

@@ -1456,9 +1456,9 @@ inside each take the defaults shown:
 {
   "view_3d": { "azimuth_degrees": 30.0, "elevation_degrees": 16.0,
                "distance": 3.0, "projection": "Orthographic",
-               "depth_cue": { "start": 0.3, "strength": 0.6 },
+               "depth_cue": { "start": 0.45, "strength": 0.4 },
                "outline": { "width": 1.0, "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } },
-               "ambient_occlusion": { "radius": 12.0, "strength": 0.7 } }
+               "ambient_occlusion": { "radius": 24.0, "strength": 0.9 } }
 }
 ```
 

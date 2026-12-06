@@ -94,8 +94,8 @@ fn complex_scene(r: &mut Renderer, out: &Path) -> Result {
                     .with_style(Some(
                         CartoonStyle::new()
                             .with_color(CartoonColor::Structure)
-                            .with_material(Material::Ceramic)
-                            .with_gloss(0.6),
+                            .with_material(Material::Matte)
+                            .with_gloss(0.15),
                     )),
             ),
         ),

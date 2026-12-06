@@ -128,7 +128,8 @@ pub(crate) fn lighting_params(
             outline_px,
             radius_px,
             strength,
-            OUTLINE_STEP_PX * scale + OUTLINE_STEP_PER_RADIUS * outline_px,
+            (OUTLINE_STEP_PX * scale + OUTLINE_STEP_PER_RADIUS * outline_px)
+                .max(OUTLINE_STEP_PER_BOX * pixels),
         ],
         outline_color: color,
         depth: [
@@ -147,6 +148,11 @@ const OUTLINE_STEP_PX: f32 = 2.0;
 /// compares farther neighbours, whose second difference on a curved face
 /// is larger.
 const OUTLINE_STEP_PER_RADIUS: f32 = 0.75;
+/// The smallest step an outline marks as a fraction of the box's
+/// half-diagonal in output pixels: a display parameter from the box, so
+/// parts that touch (an atom against its bonded neighbour) are not each
+/// outlined, while real depth gaps and silhouettes are.
+const OUTLINE_STEP_PER_BOX: f32 = 0.02;
 
 /// Group 0 of the pass: the depth (binding 0, multisampled on a
 /// multisampled target) and the parameters (binding 1).
