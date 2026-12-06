@@ -1,0 +1,184 @@
+//! Chart styles that follow egui's visuals, or figgy's named themes.
+
+use renderer::theme::{ChartKind, ChromeTheme, Theme, ThemeFamily, ThemeScope};
+use renderer::{Color, Config, LayerRef, SeriesConfig};
+
+use crate::Error;
+
+/// The colours and text size [`FiggyStyle::from_visuals`] reads from
+/// [`egui::Visuals`]. Sizes are in egui points; the widget writes them in
+/// the document's physical pixels (`points × pixels_per_point`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisualsStyle {
+    /// The chart background: the panel fill.
+    pub background: egui::Color32,
+    /// The plot background: the panel fill too, so the chart sits flat in
+    /// the panel.
+    pub plot_background: egui::Color32,
+    /// Titles, tick labels and legend text.
+    pub text: egui::Color32,
+    /// Axis lines and ticks.
+    pub axis: egui::Color32,
+    /// Major grid lines.
+    pub grid: egui::Color32,
+    /// Minor grid lines.
+    pub minor_grid: egui::Color32,
+    /// The legend's fill.
+    pub legend_fill: egui::Color32,
+    /// The body text size, in points: tick labels and the legend. Titles
+    /// are drawn larger.
+    pub font_size: f32,
+}
+
+impl VisualsStyle {
+    /// The style with another body text size, in points.
+    pub fn with_font_size(self, font_size: f32) -> Self {
+        Self { font_size, ..self }
+    }
+}
+
+/// How a widget styles its chart: following egui's visuals, or one of
+/// figgy's theme families.
+///
+/// A widget applies its style once, and again whenever the style or the
+/// display's `pixels_per_point` changes, by writing the chart's document
+/// (configuration only; data is untouched, rule 2). Set a new style on a
+/// theme switch:
+///
+/// ```no_run
+/// # fn demo(ctx: &egui::Context, chart: &mut figgy_egui::Chart) {
+/// chart.set_style(figgy_egui::FiggyStyle::from_style(&ctx.global_style()));
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum FiggyStyle {
+    /// Colours and text size from egui's visuals, over a palette derived
+    /// for the panel's background ([`Theme::dashboard_on`]). Writes the
+    /// chart's chrome only: series colours stay as the host set them.
+    Visuals(VisualsStyle),
+    /// A figgy theme family's member for the chart's kind: chrome and
+    /// series.
+    Named(ThemeFamily),
+}
+
+/// The body text size egui uses by default, in points.
+const DEFAULT_FONT_SIZE: f32 = 12.5;
+
+impl FiggyStyle {
+    /// The style of `visuals`: the panel fill as the background, egui's
+    /// text colour for every text, its widget strokes for the axes and
+    /// grid, and egui's default body text size.
+    pub fn from_visuals(visuals: &egui::Visuals) -> Self {
+        let widgets = &visuals.widgets.noninteractive;
+        Self::Visuals(VisualsStyle {
+            background: visuals.panel_fill,
+            plot_background: visuals.panel_fill,
+            text: visuals.text_color(),
+            axis: widgets.fg_stroke.color,
+            grid: widgets.bg_stroke.color,
+            minor_grid: visuals.faint_bg_color,
+            legend_fill: visuals.window_fill,
+            font_size: DEFAULT_FONT_SIZE,
+        })
+    }
+
+    /// [`Self::from_visuals`] with the body text size of `style`.
+    pub fn from_style(style: &egui::Style) -> Self {
+        let size = style
+            .text_styles
+            .get(&egui::TextStyle::Body)
+            .map_or(DEFAULT_FONT_SIZE, |font| font.size);
+        match Self::from_visuals(&style.visuals) {
+            Self::Visuals(visuals) => Self::Visuals(visuals.with_font_size(size)),
+            named => named,
+        }
+    }
+
+    /// A figgy theme family by its value.
+    pub fn named(family: ThemeFamily) -> Self {
+        Self::Named(family)
+    }
+
+    /// Writes the style into `config` and `series` for a document drawn at
+    /// `pixels_per_point` physical pixels per egui point.
+    pub(crate) fn apply(
+        &self,
+        config: &mut Config,
+        series: &mut [SeriesConfig],
+        pixels_per_point: f32,
+    ) -> Result<(), Error> {
+        let kind = ChartKind::of(config, series, LayerRef::Base).unwrap_or(ChartKind::Line);
+        let scale = if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+            pixels_per_point
+        } else {
+            1.0
+        };
+        match self {
+            Self::Visuals(visuals) => {
+                let mut theme = Theme::dashboard_on(color(visuals.background), kind);
+                write_visuals(&mut theme.chrome, visuals);
+                scale_chrome(&mut theme.chrome, scale);
+                theme.apply_chrome(config, series, ThemeScope::All)
+            }
+            Self::Named(family) => {
+                let mut theme = family.theme(kind);
+                scale_chrome(&mut theme.chrome, scale);
+                let lines = &mut theme.series.lines;
+                lines.line_width *= scale;
+                lines.marker_size *= scale;
+                theme.apply(config, series, ThemeScope::All)
+            }
+        }
+        .map_err(Error::Theme)
+    }
+}
+
+/// egui's sRGB colour as a figgy colour.
+fn color(color: egui::Color32) -> Color {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    Color::from_rgba8(r, g, b, a)
+}
+
+fn write_visuals(chrome: &mut ChromeTheme, visuals: &VisualsStyle) {
+    let text = color(visuals.text);
+    let axis = color(visuals.axis);
+    chrome.background = Some(color(visuals.background));
+    chrome.plot_background = Some(color(visuals.plot_background));
+    chrome.ink = text;
+    chrome.label_ink = text;
+    chrome.legend_ink = Some(text);
+    chrome.frame_ink = axis;
+    chrome.legend_fill = color(visuals.legend_fill);
+    chrome.legend_border = axis;
+    let grid = color(visuals.grid);
+    let minor = color(visuals.minor_grid);
+    chrome.grid.major_x.color = grid;
+    chrome.grid.major_y.color = grid;
+    chrome.grid.minor_x.color = minor;
+    chrome.grid.minor_y.color = minor;
+    let size = visuals.font_size;
+    chrome.tick_label_size = size;
+    chrome.legend_size = size;
+    chrome.axis_title_size = size * 1.1;
+    chrome.title_size = size * 1.3;
+}
+
+/// Sizes in points to the document's physical pixels.
+fn scale_chrome(chrome: &mut ChromeTheme, scale: f32) {
+    chrome.title_size *= scale;
+    chrome.axis_title_size *= scale;
+    chrome.tick_label_size *= scale;
+    chrome.legend_size *= scale;
+    chrome.axis_width *= scale;
+    chrome.major_tick_length *= scale;
+    chrome.minor_tick_length *= scale;
+    for line in [
+        &mut chrome.grid.major_x,
+        &mut chrome.grid.major_y,
+        &mut chrome.grid.minor_x,
+        &mut chrome.grid.minor_y,
+    ] {
+        line.width *= scale;
+    }
+}

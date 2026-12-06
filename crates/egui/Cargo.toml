@@ -1,0 +1,29 @@
+[package]
+name = "figgy-egui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "figgy charts as egui widgets: monotonic live plots, line, scatter, bar and heatmap charts, and styles that follow egui's visuals."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/shim9610/figgy"
+readme = "README.md"
+include = ["/Cargo.toml", "/README.md", "/LICENSE-*", "/src/**", "/tests/**", "/examples/**"]
+keywords = ["egui", "chart", "plot", "wgpu", "visualization"]
+categories = ["gui", "visualization"]
+
+[lib]
+name = "figgy_egui"
+
+# Native only: the widgets paint through egui-wgpu's paint callbacks and
+# export through the renderer's blocking calls. On wasm32 the library is
+# empty; the browser product is the `figgy` crate (`crates/web`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.1" }
+egui = { version = "0.38", default-features = false }
+egui-wgpu = { version = "0.38", default-features = false }
+wgpu = "30"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts"] }
+egui_kittest = { version = "0.38", features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

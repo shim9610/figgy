@@ -62,10 +62,11 @@ host crates you use (the repository's egui examples are a separate
 # winit standalone
 winit = "0.30"
 
-# egui embedded
-eframe    = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui      = "0.37"
-egui-wgpu = "0.37"
+# egui embedded: the figgy-egui widgets (crates/egui), or the raw pattern below
+figgy-egui = "0.1"
+eframe     = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland"] }
+egui       = "0.38"
+egui-wgpu  = "0.38"
 ```
 
 The X11/Wayland features above enable Linux window creation; select the Linux
@@ -395,14 +396,22 @@ an edit.
 
 ### egui integration pattern (summary)
 
+Most egui apps use the [figgy-egui](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
+crate instead (#566): `MonotonicPlot` for live monotonic plots, `Chart` for
+line, scatter, bar and heatmap charts, and `PreparedChart` for any chart the
+host prepares itself, with egui's input mapped to figgy's interactions and
+styles that follow `egui::Visuals`. The crate is built on the pattern below,
+which stays the low-level path for hosts that drive the renderer
+themselves.
+
 The frame is split to match host callback shapes: every mutation lives in
 `Renderer::prepare` (`&mut self`), pure command recording lives in
 `Renderer::paint_prepared` (`&self`) — so the paint callback needs no
 `Mutex` around the renderer:
 
 ```rust
-// Sketch: parameter types are elided; see examples/egui/examples/egui_embed.rs
-// in the repository for the full code.
+// Sketch: parameter types are elided; see crates/egui/src/paint.rs in the
+// repository for the full code.
 // stored in CallbackResources as plain FiggyState
 struct FiggyState { renderer: renderer::Renderer, panels: Vec<PanelEntry> }
 struct PanelEntry { /* chart, view, … */ prepared: Option<renderer::PreparedFrame> }
@@ -509,7 +518,8 @@ The one-shot `Renderer::paint(&mut self, …)` is for hosts that own
 the renderer exclusively during their frame (winit loop, wasm wrapper): it
 runs both phases back to back.
 
-Full version: [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs). Every
+Full version: figgy-egui's [paint callback](https://github.com/shim9610/figgy/blob/master/crates/egui/src/paint.rs),
+and the raw [ssot_lab.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/ssot_lab.rs). Every
 egui example prepares each panel inside its own frame guard, dropped at the
 end of the callback: egui records no figgy command until every callback has
 prepared and submits each frame before the next one prepares, so nothing
@@ -1474,10 +1484,11 @@ wgpu     = "30"
 # winit standalone
 winit = "0.30"
 
-# egui 임베드
-eframe    = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui      = "0.37"
-egui-wgpu = "0.37"
+# egui 임베드: figgy-egui 위젯(crates/egui) 또는 아래의 직접 통합 패턴
+figgy-egui = "0.1"
+eframe     = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland"] }
+egui       = "0.38"
+egui-wgpu  = "0.38"
 ```
 
 위 egui 설정의 `x11`·`wayland` 기능은 Linux에서 창을 만들 때 쓴다. 호스트 환경에 맞는
@@ -1742,11 +1753,17 @@ cargo run --locked --release --manifest-path examples/egui/Cargo.toml --example 
 
 ### egui 통합 패턴 (요약)
 
+대부분의 egui 앱은 [figgy-egui](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
+크레이트를 쓰면 된다(#566). 실시간 단조 플롯은 `MonotonicPlot`, 선·산점·막대·히트맵은 `Chart`,
+호스트가 직접 준비하는 차트는 `PreparedChart`로 그린다. egui 입력은 figgy 상호작용으로
+연결되고, 스타일은 `egui::Visuals`를 따른다. 이 크레이트는 아래 패턴 위에 만들었으며,
+렌더러를 직접 다루는 호스트에게는 아래 패턴이 저수준 경로로 남는다.
+
 호스트의 콜백 구조에 맞춰 프레임 준비와 명령 기록을 나눈다. 상태 변경은 `Renderer::prepare`가 `&mut self`로 수행하고, `Renderer::paint_prepared`는 `&self`로 그리기 명령만 기록한다. 따라서 paint 콜백에서 렌더러를 `Mutex`로 감쌀 필요가 없다.
 
 ```rust
 // 개요 코드다. 매개변수 타입은 생략했으며 전체 코드는 저장소의
-// examples/egui/examples/egui_embed.rs에 있다.
+// crates/egui/src/paint.rs에 있다.
 // FiggyState를 Mutex 없이 CallbackResources에 그대로 저장한다
 struct FiggyState { renderer: renderer::Renderer, panels: Vec<PanelEntry> }
 struct PanelEntry { /* chart, view, … */ prepared: Option<renderer::PreparedFrame> }
@@ -1795,7 +1812,7 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 
 토큰으로 기록한 명령 버퍼는 그 토큰의 `ChartView`를 다시 바꾸기 전에 제출해야 한다. `refresh_axis`, `update_transform`, 같은 뷰로 실행하는 다음 `prepare`가 여기에 해당한다. 렌더러는 기록하기 전에 오래된 입력을 거부하지만, 호스트에 넘어간 명령 버퍼는 검사하거나 순서를 정할 수 없다.
 
-winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 예제는 [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs)를 참고한다. egui 예제는 모두 패널마다 프레임 가드 안에서 prepare하고 콜백이 끝날 때 가드를 해제한다. egui는 모든 콜백의 prepare가 끝나기 전에는 figgy 명령을 기록하지 않고, 다음 프레임을 준비하기 전에 각 프레임을 제출하므로 가드가 회수하는 자원을 참조하는 기록은 없다. 자기 `queue.submit` 뒤에 프레임을 끝내는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
+winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 코드는 figgy-egui의 [paint 콜백](https://github.com/shim9610/figgy/blob/master/crates/egui/src/paint.rs)과 직접 통합 패턴을 쓰는 [ssot_lab.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/ssot_lab.rs)를 참고한다. egui 예제는 모두 패널마다 프레임 가드 안에서 prepare하고 콜백이 끝날 때 가드를 해제한다. egui는 모든 콜백의 prepare가 끝나기 전에는 figgy 명령을 기록하지 않고, 다음 프레임을 준비하기 전에 각 프레임을 제출하므로 가드가 회수하는 자원을 참조하는 기록은 없다. 자기 `queue.submit` 뒤에 프레임을 끝내는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
 
 ### GPU 결과: 비동기, 동기, 확인
 

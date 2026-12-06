@@ -1,6 +1,10 @@
 //! figgy SSoT live-edit lab — a runtime proof of the prepare/paint_prepared
 //! split, at column-pool scale.
 //!
+//! It keeps the raw egui pattern (USAGE.md, "egui integration pattern")
+//! rather than the figgy-egui widgets: it measures that split itself, with
+//! host-owned `Chart` objects edited every frame.
+//!
 //! Four chart panels in a 2×2 grid, one per draw style (Precise with a
 //! dashed line, Sketch, Milkyway, Constellation). All four series read the
 //! SAME x column from the pool — 5 columns total (1× x + 4× y), so at the

@@ -1,5 +1,8 @@
 //! Interactive exact-streaming capacity demo.
 //!
+//! It keeps the raw egui pattern: the figgy-egui widgets refuse streamed
+//! sources (rule 8), and streaming is not extended.
+//!
 //! The selected logical data size is generated lazily through `ColumnSource`;
 //! the demo never allocates a dataset-sized CPU buffer. Every point is drawn.
 //!
