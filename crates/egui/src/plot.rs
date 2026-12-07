@@ -420,7 +420,8 @@ impl PlotKind for General<'_> {
         }
         // Box plots read records, which the GPU fit does not take: a plot
         // with box plots fits from the pool's cached statistics of its
-        // columns and records, as the renderer's box plot documents do.
+        // columns and records, as the renderer's box plot documents do
+        // (#570).
         if renderer
             .chart(id)?
             .series()

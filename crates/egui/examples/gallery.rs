@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
 use egui_figure::{
-    Arrows, Band, BarChart, BoxPlot, Candles, FiggyContext, FiggyOptions, FiggyStyle, HLine,
-    Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine, MonotonicPlot,
-    Note, Plot, Points, Span,
+    Arrows, Band, BarChart, BoxPlot, Candles, Corner, FiggyContext, FiggyOptions, FiggyStyle,
+    HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine,
+    MonotonicPlot, Note, Plot, Points, Span,
 };
 
 const LIVE_WINDOW: usize = 1_000_000;
@@ -117,8 +117,10 @@ impl Data {
             upper: (0..60)
                 .map(|d| 20.0 + 6.0 * (f64::from(d) * 0.12).sin() + 1.0 + 0.06 * f64::from(d))
                 .collect(),
-            arrow_from: vec![[9.0, 0.75]],
-            arrow_to: vec![[3.6, 0.78]],
+            // From the note to the first peak of exp(-0.15 x) sin(2 x), at
+            // x = atan(2 / 0.15) / 2 ≈ 0.75.
+            arrow_from: vec![[9.0, 0.86]],
+            arrow_to: vec![[0.95, 0.89]],
         }
     }
 }
@@ -318,7 +320,7 @@ impl Gallery {
                     });
                 Plot::new("band")
                     .title("Band")
-                    .legend(Legend::default())
+                    .legend(Legend::default().position(Corner::LeftBottom))
                     .width(width)
                     .height(height)
                     .style(style.clone())
