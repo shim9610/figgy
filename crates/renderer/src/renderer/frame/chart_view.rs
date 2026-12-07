@@ -29,6 +29,10 @@ pub struct ChartView {
     /// document's area (#414), the panel rect on a view without subplots.
     pub(in crate::renderer) annotation_rect: Rect,
     pub(in crate::renderer) layer_stamps: ChartViewLayerStamps,
+    /// The texel rectangles the last grid or decoration refresh uploaded,
+    /// per slot: what a test reads to see which parts were redrawn (#569).
+    #[cfg(test)]
+    pub(in crate::renderer) raster_uploads: Vec<(crate::sink::Slot, Rect)>,
     pub(in crate::renderer) transform_buffer: TrackedBuffer,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     /// Moves on every content change, so a prepared token can tell it is
@@ -140,6 +144,16 @@ pub(in crate::renderer) struct PanelRasterKey {
 }
 
 impl PanelRasterKey {
+    /// Whether textures rastered under `self` can be redrawn in place for
+    /// `next` (#569): the same panel rect, scale, font generation and
+    /// selection, so only the config's chrome may differ.
+    pub(in crate::renderer) fn redraws_in_place(&self, next: &Self) -> bool {
+        self.panel_rect == next.panel_rect
+            && self.scale == next.scale
+            && self.font_generation == next.font_generation
+            && self.selection == next.selection
+    }
+
     /// The annotation layer has its own rasters and revision, so it is not
     /// part of the axis key: an annotation edit keeps every panel's cache.
     pub(in crate::renderer) fn new(

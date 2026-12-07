@@ -142,6 +142,121 @@ pub(crate) fn raster_panel_layers(
     ))
 }
 
+/// One layer of a dirty-region raster ([`raster_panel_layers_dirty`]): the
+/// full-size raster, correct inside `region`, and the region to upload.
+pub(crate) struct DirtyLayer {
+    pub(crate) rgba: Vec<u8>,
+    pub(crate) region: crate::decoration_render::DirtyRegion,
+}
+
+/// The grid and decoration rasters of one panel redrawn where `config`'s
+/// chrome differs from `held`'s, the config the panel's textures were
+/// rastered from with the same `selection` and `scale` (#569). `None` when
+/// the dirty-region raster does not apply and the caller rasters in full:
+/// a style other than Precise (the sketch stroke and the Milkyway glow and
+/// backdrop are excluded), another chart-area size, or prints that could
+/// not be kept. A layer with nothing to redraw comes back `None`; the
+/// texture keeps what it holds. The tick warnings come from the new emit,
+/// as [`raster_panel_layers`] reads them.
+///
+/// Inside its region a layer's bytes are those [`raster_panel_layers`]
+/// writes: every call whose pixels can reach a dirty texel is drawn, in
+/// emit order, on a full-size canvas in the raster's own coordinates.
+/// Outside it, the old and the new emit hold the same calls, so the texture
+/// already holds those bytes.
+pub(crate) fn raster_panel_layers_dirty(
+    held: &Config,
+    config: &Config,
+    selection: &[SelectionBox],
+    scale: f32,
+) -> crate::Result<Option<DirtyRaster>> {
+    use crate::config::DrawStyle;
+    use crate::decoration_render::{FilterSink, PrintSink, dirty_regions};
+    if !matches!(config.draw_style, DrawStyle::Precise)
+        || !matches!(held.draw_style, DrawStyle::Precise)
+        || held.chart_area.0.width != config.chart_area.0.width
+        || held.chart_area.0.height != config.chart_area.0.height
+    {
+        return Ok(None);
+    }
+    let held_cfg = raster_frame_config(held)?;
+    let raster_cfg = raster_frame_config(config)?;
+    let (w, h) = (
+        raster_cfg.chart_area.0.width,
+        raster_cfg.chart_area.0.height,
+    );
+    let fp = FontPolicy::for_style(&raster_cfg.draw_style);
+    let measure = CpuTextMeasure::with_policy(fp);
+    // The prints of both emits: one entry per chrome draw call (grid lines,
+    // ticks, labels), a size set by the chrome, not the data.
+    let mut old = Vec::new();
+    let mut new = Vec::new();
+    let print = |cfg: &Config, prints: &mut Vec<_>| {
+        let mut sink = PrintSink::new(prints);
+        let planned = emit_chart_chrome(cfg, &measure, &mut sink, scale);
+        (!sink.failed).then_some(planned)
+    };
+    let Some(_) = print(&held_cfg, &mut old) else {
+        return Ok(None);
+    };
+    let Some(planned) = print(&raster_cfg, &mut new) else {
+        return Ok(None);
+    };
+    let [below_region, above_region] = dirty_regions(&mut old, &mut new, (w, h));
+    let warnings = raster_tick_warnings(&raster_cfg, planned);
+    if below_region.is_empty() && above_region.is_empty() {
+        return Ok(Some(DirtyRaster {
+            below: None,
+            above: None,
+            warnings,
+        }));
+    }
+    let allocation_failed = || crate::FiggyError::RasterWrapFailed {
+        reason: format!("raster target allocation failed for {w}x{h}"),
+    };
+    let mut below = if below_region.is_empty() {
+        None
+    } else {
+        Some(Canvas::new(w, h).ok_or_else(allocation_failed)?)
+    };
+    let mut above = if above_region.is_empty() {
+        None
+    } else {
+        Some(Canvas::new(w, h).ok_or_else(allocation_failed)?)
+    };
+    let stroker = DecoStroker::from_style(&raster_cfg.draw_style);
+    let mut canvas_sink =
+        CanvasSink::new(below.as_mut(), above.as_mut(), stroker, fp).carrying(scale);
+    let mut filter = FilterSink {
+        inner: &mut canvas_sink,
+        regions: [below_region, above_region],
+    };
+    emit_chart_chrome(&raster_cfg, &measure, &mut filter, scale);
+    canvas_sink.finish()?;
+    if let Some(canvas) = above.as_mut() {
+        finish_decoration_layer(canvas, config, &raster_cfg, selection);
+    }
+    let layer = |canvas: Option<Canvas>, region| {
+        canvas.map(|canvas| DirtyLayer {
+            rgba: canvas.into_rgba(),
+            region,
+        })
+    };
+    Ok(Some(DirtyRaster {
+        below: layer(below, below_region),
+        above: layer(above, above_region),
+        warnings,
+    }))
+}
+
+/// The layers [`raster_panel_layers_dirty`] redrew, below and above the
+/// data, and the panel's tick warnings.
+pub(crate) struct DirtyRaster {
+    pub(crate) below: Option<DirtyLayer>,
+    pub(crate) above: Option<DirtyLayer>,
+    pub(crate) warnings: Vec<RenderWarning>,
+}
+
 /// The style post-processing and the selection overlay of a decoration
 /// raster: the Milkyway glow runs before the selection so interaction chrome
 /// stays crisp, and the selection boxes move from absolute chart-surface

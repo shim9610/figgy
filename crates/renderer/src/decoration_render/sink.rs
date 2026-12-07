@@ -447,3 +447,435 @@ pub fn draw_selection_boxes(
         draw_selection_box(canvas, b, origin, scale);
     }
 }
+
+// The dirty-region raster of a panel (#569).
+//
+// A chrome edit that keeps the panel's size, scale, font, selection and the
+// Precise style (a slide of a monotonic chart moves only the x range) is
+// redrawn where it changed. Both emits, the one the textures hold and the
+// new one, pass through a [`PrintSink`]: each draw call becomes its slot, a
+// fingerprint of its full parameters and a conservative extent, the pixels
+// it can paint. The calls in one emit and not the other mark the dirty
+// boxes ([`DirtyRegion`]). The new emit is then drawn through a
+// [`FilterSink`] onto a full-size cleared canvas, every call whose extent
+// meets a dirty box, in emit order, and only the boxes are uploaded. Every
+// texel of a box sees the same calls in the same order as a full raster,
+// and every texel outside them the same calls as the raster the texture
+// already holds, so the bytes are those of a full raster.
+
+/// The antialiasing fringe added to every extent, in raster pixels.
+const AA_PAD: f32 = 2.0;
+
+/// One draw call of an emit as the dirty-region pass reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PartPrint {
+    pub(crate) slot: Slot,
+    /// A 128-bit fingerprint of the call's full `Debug` form: its kind,
+    /// geometry, style, tag and text.
+    pub(crate) hash: u128,
+    /// The pixels the call can paint, conservatively.
+    pub(crate) extent: RectF,
+}
+
+impl PartPrint {
+    fn key(&self) -> (bool, u128) {
+        (self.slot == Slot::Above, self.hash)
+    }
+}
+
+/// Both halves of a fingerprint, fed the same `Debug` text.
+struct PrintHasher(
+    std::collections::hash_map::DefaultHasher,
+    std::collections::hash_map::DefaultHasher,
+);
+
+impl std::fmt::Write for PrintHasher {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        use std::hash::Hasher;
+        self.0.write(s.as_bytes());
+        self.1.write(s.as_bytes());
+        Ok(())
+    }
+}
+
+fn fingerprint(args: std::fmt::Arguments<'_>) -> u128 {
+    use std::fmt::Write;
+    use std::hash::Hasher;
+    let mut hasher = PrintHasher(Default::default(), Default::default());
+    // The second half starts from another state, so the halves differ.
+    hasher.1.write_u8(0x5a);
+    // Writing into a hasher cannot fail.
+    let _ = hasher.write_fmt(args);
+    (u128::from(hasher.0.finish()) << 64) | u128::from(hasher.1.finish())
+}
+
+/// The extent of `points` stroked `width` across: the bounding box, a
+/// miter join's reach (twice the width at tiny-skia's limit of 4) and the
+/// antialiasing fringe.
+fn stroked_points_extent(points: impl IntoIterator<Item = [f32; 2]>, width: f32) -> RectF {
+    let mut lo = [f32::INFINITY; 2];
+    let mut hi = [f32::NEG_INFINITY; 2];
+    for p in points {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    if lo[0] > hi[0] || lo[1] > hi[1] {
+        // No points: nothing is painted.
+        return RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        };
+    }
+    RectF {
+        x: lo[0],
+        y: lo[1],
+        width: hi[0] - lo[0],
+        height: hi[1] - lo[1],
+    }
+    .expanded(width.max(0.0) * 2.0 + AA_PAD)
+}
+
+/// The pixels a placed text block can paint: its rotated box, padded by
+/// half its line height for glyph overhang, its outline and the fringe.
+fn text_extent(text: &PlacedText<'_>) -> RectF {
+    let outline = text.outline.map_or(0.0, |o| o.width.max(0.0));
+    text.rect()
+        .expanded(text.extents.height().abs() * 0.5 + outline + AA_PAD)
+}
+
+fn rect_extent(rect: RectF, border: Option<f32>) -> RectF {
+    rect.expanded(border.map_or(0.0, |w| w.max(0.0) * 2.0) + AA_PAD)
+}
+
+/// Records every draw call of an emit as a [`PartPrint`]; draws nothing.
+pub(crate) struct PrintSink<'a> {
+    prints: &'a mut Vec<PartPrint>,
+    /// Set when `prints` could not grow; the caller falls back to a full
+    /// raster.
+    pub(crate) failed: bool,
+}
+
+impl<'a> PrintSink<'a> {
+    pub(crate) fn new(prints: &'a mut Vec<PartPrint>) -> Self {
+        Self {
+            prints,
+            failed: false,
+        }
+    }
+
+    fn push(&mut self, slot: Slot, hash: u128, extent: RectF) {
+        if self.prints.try_reserve(1).is_err() {
+            self.failed = true;
+            return;
+        }
+        self.prints.push(PartPrint { slot, hash, extent });
+    }
+}
+
+impl Sink for PrintSink<'_> {
+    fn text(&mut self, slot: Slot, text: &PlacedText<'_>) {
+        let hash = fingerprint(format_args!("text{text:?}"));
+        self.push(slot, hash, text_extent(text));
+    }
+
+    fn stroke(&mut self, slot: Slot, a: [f32; 2], b: [f32; 2], style: &StrokeStyle<'_>) {
+        let hash = fingerprint(format_args!("stroke{a:?}{b:?}{style:?}"));
+        self.push(slot, hash, stroked_points_extent([a, b], style.width));
+    }
+
+    fn rect(&mut self, slot: Slot, rect: RectF, fill: Option<Color>, border: Option<Border<'_>>) {
+        let hash = fingerprint(format_args!("rect{rect:?}{fill:?}{border:?}"));
+        self.push(slot, hash, rect_extent(rect, border.map(|b| b.width)));
+    }
+
+    fn triangle(&mut self, slot: Slot, points: [[f32; 2]; 3], color: Color) {
+        let hash = fingerprint(format_args!("triangle{points:?}{color:?}"));
+        self.push(slot, hash, stroked_points_extent(points, 0.0));
+    }
+
+    fn path(&mut self, slot: Slot, segments: &[crate::sink::PathSegment], style: &StrokeStyle<'_>) {
+        let hash = fingerprint(format_args!("path{segments:?}{style:?}"));
+        let points = segments.iter().flat_map(crate::sink::PathSegment::points);
+        self.push(slot, hash, stroked_points_extent(points, style.width));
+    }
+
+    fn polygon(
+        &mut self,
+        slot: Slot,
+        points: &[[f32; 2]],
+        fill: Option<Color>,
+        border: Option<&StrokeStyle<'_>>,
+    ) {
+        let hash = fingerprint(format_args!("polygon{points:?}{fill:?}{border:?}"));
+        let width = border.map_or(0.0, |b| b.width);
+        self.push(
+            slot,
+            hash,
+            stroked_points_extent(points.iter().copied(), width),
+        );
+    }
+
+    fn ramp(&mut self, slot: Slot, rect: RectF, bar: &ColorBarOptions) {
+        let hash = fingerprint(format_args!("ramp{rect:?}{bar:?}"));
+        self.push(slot, hash, rect_extent(rect, None));
+    }
+}
+
+/// How many boxes a [`DirtyRegion`] keeps. Extents beyond it merge into
+/// the box they grow least: a bound on the boxes, not on what is drawn.
+const DIRTY_BOXES: usize = 4;
+
+/// The texels of one raster layer a dirty-region raster redraws and
+/// uploads: up to [`DIRTY_BOXES`] disjoint boxes, in whole texels, inside
+/// the raster.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DirtyRegion {
+    size: (u32, u32),
+    boxes: [Option<crate::layout::Rect>; DIRTY_BOXES],
+}
+
+fn rect_union(a: crate::layout::Rect, b: crate::layout::Rect) -> crate::layout::Rect {
+    let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+    let x1 = (a.x + a.width).max(b.x + b.width);
+    let y1 = (a.y + a.height).max(b.y + b.height);
+    crate::layout::Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    }
+}
+
+fn rects_meet(a: crate::layout::Rect, b: crate::layout::Rect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+fn rect_area(r: crate::layout::Rect) -> u64 {
+    u64::from(r.width) * u64::from(r.height)
+}
+
+impl DirtyRegion {
+    /// No dirty texel in a `width × height` raster.
+    pub(crate) fn empty(size: (u32, u32)) -> Self {
+        Self {
+            size,
+            boxes: [None; DIRTY_BOXES],
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.boxes.iter().all(Option::is_none)
+    }
+
+    /// The boxes, each a texel rectangle inside the raster.
+    pub(crate) fn boxes(&self) -> impl Iterator<Item = crate::layout::Rect> + '_ {
+        self.boxes.iter().flatten().copied()
+    }
+
+    fn whole(&self) -> crate::layout::Rect {
+        crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width: self.size.0,
+            height: self.size.1,
+        }
+    }
+
+    /// The texels `extent` covers, outward to whole texels and clipped to
+    /// the raster; the whole raster for an extent that is not finite.
+    fn texels(&self, extent: RectF) -> Option<crate::layout::Rect> {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let x0 = extent.x;
+        let y0 = extent.y;
+        let x1 = extent.x + extent.width;
+        let y1 = extent.y + extent.height;
+        if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+            return Some(self.whole());
+        }
+        let x0 = x0.floor().clamp(0.0, w);
+        let y0 = y0.floor().clamp(0.0, h);
+        let x1 = x1.ceil().clamp(0.0, w);
+        let y1 = y1.ceil().clamp(0.0, h);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        Some(crate::layout::Rect {
+            x: x0 as u32,
+            y: y0 as u32,
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
+        })
+    }
+
+    /// Marks the texels `extent` covers dirty.
+    pub(crate) fn add(&mut self, extent: RectF) {
+        let Some(mut rect) = self.texels(extent) else {
+            return;
+        };
+        // Merge every box the new one meets, until none does.
+        loop {
+            let hit = self
+                .boxes
+                .iter()
+                .position(|b| b.is_some_and(|b| rects_meet(b, rect)));
+            match hit {
+                Some(index) => {
+                    if let Some(b) = self.boxes[index].take() {
+                        rect = rect_union(b, rect);
+                    }
+                }
+                None => break,
+            }
+        }
+        if let Some(free) = self.boxes.iter_mut().find(|b| b.is_none()) {
+            *free = Some(rect);
+            return;
+        }
+        // Every box is taken: grow the one that grows least, then merge
+        // what it now meets.
+        let grown = self
+            .boxes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.map(|b| (i, rect_area(rect_union(b, rect)) - rect_area(b))))
+            .min_by_key(|&(_, growth)| growth)
+            .map(|(i, _)| i);
+        if let Some(index) = grown
+            && let Some(b) = self.boxes[index].take()
+        {
+            self.add_rect(rect_union(b, rect));
+        }
+    }
+
+    fn add_rect(&mut self, rect: crate::layout::Rect) {
+        self.add(RectF::from_rect(&rect));
+    }
+
+    /// Covers the whole raster when the boxes cover more than half of it:
+    /// one upload of the whole layer then costs no more.
+    pub(crate) fn settle(&mut self) {
+        let dirty: u64 = self.boxes().map(rect_area).sum();
+        if dirty * 2 > rect_area(self.whole()) {
+            self.boxes = [None; DIRTY_BOXES];
+            self.boxes[0] = Some(self.whole());
+        }
+    }
+
+    /// Whether a call painting within `extent` can touch a dirty texel.
+    pub(crate) fn meets(&self, extent: RectF) -> bool {
+        match self.texels(extent) {
+            Some(rect) => self.boxes().any(|b| rects_meet(b, rect)),
+            None => false,
+        }
+    }
+}
+
+/// The dirty regions of the two slots from the prints of the emit the
+/// textures hold (`old`) and of the new emit (`new`): the extents of the
+/// calls in one and not in the other, counted as multisets per slot. Sorts
+/// both lists.
+pub(crate) fn dirty_regions(
+    old: &mut [PartPrint],
+    new: &mut [PartPrint],
+    size: (u32, u32),
+) -> [DirtyRegion; 2] {
+    let mut regions = [DirtyRegion::empty(size); 2];
+    let slot_index = |slot: Slot| usize::from(slot == Slot::Above);
+    old.sort_unstable_by_key(PartPrint::key);
+    new.sort_unstable_by_key(PartPrint::key);
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        match (old.get(i), new.get(j)) {
+            (Some(a), Some(b)) if a.key() == b.key() => {
+                i += 1;
+                j += 1;
+            }
+            (Some(a), Some(b)) if a.key() < b.key() => {
+                regions[slot_index(a.slot)].add(a.extent);
+                i += 1;
+            }
+            (Some(a), None) => {
+                regions[slot_index(a.slot)].add(a.extent);
+                i += 1;
+            }
+            (_, Some(b)) => {
+                regions[slot_index(b.slot)].add(b.extent);
+                j += 1;
+            }
+            (None, None) => break,
+        }
+    }
+    for region in &mut regions {
+        region.settle();
+    }
+    regions
+}
+
+/// Forwards to `inner` only the calls whose extent meets the dirty region
+/// of their slot: the redraw of a dirty-region raster. The extents are the
+/// ones [`PrintSink`] records.
+pub(crate) struct FilterSink<'a, 's> {
+    pub(crate) inner: &'a mut CanvasSink<'s>,
+    /// The dirty regions below and above the data.
+    pub(crate) regions: [DirtyRegion; 2],
+}
+
+impl FilterSink<'_, '_> {
+    fn meets(&self, slot: Slot, extent: RectF) -> bool {
+        self.regions[usize::from(slot == Slot::Above)].meets(extent)
+    }
+}
+
+impl Sink for FilterSink<'_, '_> {
+    fn text(&mut self, slot: Slot, text: &PlacedText<'_>) {
+        if self.meets(slot, text_extent(text)) {
+            self.inner.text(slot, text);
+        }
+    }
+
+    fn stroke(&mut self, slot: Slot, a: [f32; 2], b: [f32; 2], style: &StrokeStyle<'_>) {
+        if self.meets(slot, stroked_points_extent([a, b], style.width)) {
+            self.inner.stroke(slot, a, b, style);
+        }
+    }
+
+    fn rect(&mut self, slot: Slot, rect: RectF, fill: Option<Color>, border: Option<Border<'_>>) {
+        if self.meets(slot, rect_extent(rect, border.map(|b| b.width))) {
+            self.inner.rect(slot, rect, fill, border);
+        }
+    }
+
+    fn triangle(&mut self, slot: Slot, points: [[f32; 2]; 3], color: Color) {
+        if self.meets(slot, stroked_points_extent(points, 0.0)) {
+            self.inner.triangle(slot, points, color);
+        }
+    }
+
+    fn path(&mut self, slot: Slot, segments: &[crate::sink::PathSegment], style: &StrokeStyle<'_>) {
+        let points = segments.iter().flat_map(crate::sink::PathSegment::points);
+        if self.meets(slot, stroked_points_extent(points, style.width)) {
+            self.inner.path(slot, segments, style);
+        }
+    }
+
+    fn polygon(
+        &mut self,
+        slot: Slot,
+        points: &[[f32; 2]],
+        fill: Option<Color>,
+        border: Option<&StrokeStyle<'_>>,
+    ) {
+        let width = border.map_or(0.0, |b| b.width);
+        if self.meets(slot, stroked_points_extent(points.iter().copied(), width)) {
+            self.inner.polygon(slot, points, fill, border);
+        }
+    }
+
+    fn ramp(&mut self, slot: Slot, rect: RectF, bar: &ColorBarOptions) {
+        if self.meets(slot, rect_extent(rect, None)) {
+            self.inner.ramp(slot, rect, bar);
+        }
+    }
+}

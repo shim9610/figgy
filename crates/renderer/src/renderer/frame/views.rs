@@ -227,6 +227,8 @@ impl Renderer {
                 decoration: 1,
                 annotations: 1,
             },
+            #[cfg(test)]
+            raster_uploads: Vec::new(),
             transform_buffer,
             transform_bg,
             content_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -362,6 +364,13 @@ impl Renderer {
         view.annotation_key = None;
         let raster =
             annotation_raster_for_chart(chart, view.annotation_selected, view.annotation_guides)?;
+        // A layer that drew nothing and still draws nothing writes no
+        // texture, so its stamp stays (#569): a slide of a chart without
+        // annotations moves the anchor space but uploads nothing.
+        let written = view.annotation_underlay.is_some()
+            || view.annotation_overlay.is_some()
+            || raster.underlay.is_some()
+            || raster.overlay.is_some();
         self.refresh_optional_layer(
             &mut view.annotation_underlay,
             raster.underlay.as_deref(),
@@ -376,7 +385,9 @@ impl Renderer {
         )?;
         view.annotation_map = raster.map;
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
-        view.layer_stamps.annotations += 1;
+        if written {
+            view.layer_stamps.annotations += 1;
+        }
         view.annotation_key = Some(key);
         view.rebuild_render_warnings();
         Ok(())
@@ -601,6 +612,14 @@ impl Renderer {
             return Ok(());
         }
 
+        // A chrome edit at the same size, scale, font and selection (a
+        // slide moves only the x range) is redrawn where it changed (#569).
+        if self.refresh_panel_view_in_place(view, config, &key, selection, w, h)? {
+            return Ok(());
+        }
+        #[cfg(test)]
+        view.raster_uploads.clear();
+
         // One placement pass lays out both layers; a base panel in the
         // Milkyway style takes its grid texture from the cached backdrop
         // instead of a grid raster.
@@ -631,6 +650,9 @@ impl Renderer {
             )?;
             view.grid_space_gen = None;
             view.layer_stamps.grid += 1;
+            #[cfg(test)]
+            view.raster_uploads
+                .push((crate::sink::Slot::Below, whole(w, h)));
         }
 
         self.refresh_one_layer(
@@ -641,11 +663,112 @@ impl Renderer {
             h,
         )?;
         view.layer_stamps.decoration += 1;
+        #[cfg(test)]
+        view.raster_uploads
+            .push((crate::sink::Slot::Above, whole(w, h)));
         view.panel_rect = panel_rect;
         view.tick_warnings = tick_warnings;
         view.raster_key = Some(key);
         view.raster_generation = view.raster_generation.wrapping_add(1);
 
+        Ok(())
+    }
+
+    /// The dirty-region refresh of one panel (#569): when the textures were
+    /// rastered from `view.raster_key`'s config at the same panel rect,
+    /// scale, font and selection as `key`, and in the Precise style, only
+    /// the texels where the chrome changed are redrawn and uploaded
+    /// ([`axis_render::raster_panel_layers_dirty`]). A layer with no
+    /// changed texel is not written and keeps its stamp. Returns `false`,
+    /// having changed nothing, when it does not apply.
+    fn refresh_panel_view_in_place(
+        &self,
+        view: &mut ChartView,
+        config: &Config,
+        key: &PanelRasterKey,
+        selection: &[crate::select::SelectionBox],
+        w: u32,
+        h: u32,
+    ) -> Result<bool> {
+        let sized = |texture: &TrackedTexture| texture.width() == w && texture.height() == h;
+        let Some(held) = view.raster_key.as_ref().filter(|held| {
+            held.redraws_in_place(key)
+                && view.panel_rect == key.panel_rect
+                && view.grid_space_gen.is_none()
+                && sized(&view.grid_texture)
+                && sized(&view.decoration_texture)
+        }) else {
+            return Ok(false);
+        };
+        let Some(dirty) =
+            axis_render::raster_panel_layers_dirty(&held.config, config, selection, key.scale)?
+        else {
+            return Ok(false);
+        };
+        view.advance_content_revision()?;
+        #[cfg(test)]
+        view.raster_uploads.clear();
+        let wrote = dirty.below.is_some() || dirty.above.is_some();
+        if let Some(layer) = &dirty.below {
+            self.refresh_layer_region(&view.grid_texture, layer, w)?;
+            view.layer_stamps.grid += 1;
+            #[cfg(test)]
+            view.raster_uploads
+                .extend(layer.region.boxes().map(|b| (crate::sink::Slot::Below, b)));
+        }
+        if let Some(layer) = &dirty.above {
+            self.refresh_layer_region(&view.decoration_texture, layer, w)?;
+            view.layer_stamps.decoration += 1;
+            #[cfg(test)]
+            view.raster_uploads
+                .extend(layer.region.boxes().map(|b| (crate::sink::Slot::Above, b)));
+        }
+        view.tick_warnings = dirty.warnings;
+        view.raster_key = Some(key.clone());
+        if wrote {
+            view.raster_generation = view.raster_generation.wrapping_add(1);
+        }
+        Ok(true)
+    }
+
+    /// Upload the dirty boxes of `layer`, a full-size raster `w` texels
+    /// wide, into `tex` at their own place.
+    fn refresh_layer_region(
+        &self,
+        tex: &TrackedTexture,
+        layer: &axis_render::DirtyLayer,
+        w: u32,
+    ) -> Result<()> {
+        if layer.rgba.len() as u64 != u64::from(w) * u64::from(tex.height()) * 4 {
+            return Err(FiggyError::internal(
+                "a dirty-region raster has its texture's size",
+            ));
+        }
+        for rect in layer.region.boxes() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: rect.x,
+                        y: rect.y,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &layer.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: (u64::from(rect.y) * u64::from(w) + u64::from(rect.x)) * 4,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: rect.width,
+                    height: rect.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         Ok(())
     }
 
@@ -756,5 +879,16 @@ impl Renderer {
             *bg = new_bg;
         }
         Ok(())
+    }
+}
+
+/// A whole `w × h` raster, as the test record of uploads names it.
+#[cfg(test)]
+fn whole(w: u32, h: u32) -> Rect {
+    Rect {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
     }
 }
