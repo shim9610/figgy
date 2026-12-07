@@ -153,7 +153,8 @@ Plot3D::new("terrain")
   (orthographic by default) and `box_aspect`. `.publication(true)` gives
   figgy's publication look (depth cue, outlines, ambient occlusion).
 - The colour bar fits the values it colours and sits next to the box,
-  following an orbit, until the user drags it; x, y and z fit the data.
+  following an orbit, until the user drags it (the widget places it until
+  #578); x, y and z fit the data.
 - `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
   between ticks. The box axes draw every tick the fit plans whatever their
   length on screen (#576), so a small plot may need a longer step.
