@@ -581,9 +581,10 @@ impl<'a> Points3D<'a> {
 /// plot the box leaves a wide empty band before the bar. The bar moves left
 /// until it sits its own gap past the box's right-most ink (the box, its
 /// axes, tick labels and axis titles) at the camera shown, so it follows
-/// an orbit; it never moves right of its place in the layout. The bar's offset does
-/// not reflow the layout. Once the user drags the bar, it stays where they
-/// put it. Placement only (rule 1).
+/// an orbit; it never moves right of its place in the layout. The bar's
+/// offset does not reflow the layout. Once the user drags the bar, it stays
+/// where they put it. Placement only (rule 1). A workaround until the
+/// renderer anchors a 3D chart's colour bar to the box (#578).
 pub(crate) fn fit_box_inset(
     renderer: &mut renderer::Renderer,
     id: renderer::ChartId,
