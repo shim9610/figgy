@@ -427,10 +427,25 @@ fn label_pixel(pixel: vec2<f32>) -> vec4<f32> {
     }
     return text;
 }
-@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32> {
-    let p=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));return vec4(p[i],0.0,1.0);
+// The fullscreen triangle over the viewport, which is the frame's region of
+// the target (#572), with its position in the region as a fraction of it.
+struct RegionVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) region: vec2<f32>,
 }
-@fragment fn fs(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {
+@vertex fn vs(@builtin(vertex_index) i:u32)->RegionVertex {
+    let p=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));
+    return RegionVertex(vec4(p[i],0.0,1.0),vec2(p[i].x+1.0,1.0-p[i].y)*0.5);
+}
+// The frame pixel of attachment pixel `at`: the region's integer origin,
+// recovered from the interpolated fraction (its error is far below half a
+// pixel), subtracted exactly. At origin 0 this is `at` itself.
+fn frame_pixel(at:vec4<f32>,region:vec2<f32>)->vec4<f32> {
+    let origin=round(at.xy-region*globals.size.xy);
+    return vec4(at.xy-origin,at.zw);
+}
+@fragment fn fs(@builtin(position) at:vec4<f32>,@location(0) region:vec2<f32>)->@location(0) vec4<f32> {
+    let p=frame_pixel(at,region);
     var color=vec4(0.0);let grid=u32(globals.size.w);
     // The samples lie within 0.48 px of the center (a 3x3 grid's corner);
     // 0.75 px covers that times sqrt(2). The choice of path is uniform (it

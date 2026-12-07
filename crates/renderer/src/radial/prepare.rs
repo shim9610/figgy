@@ -234,6 +234,7 @@ impl RadialCache {
             gpu: self.gpu.clone(),
             size: (width, height),
             pipeline: self.pipelines.pipeline.clone(),
+            target: self.pipelines.target.clone(),
             bind_group,
             pick_pipeline: self.pipelines.pick_pipeline.clone(),
             pick_layout: self.pipelines.pick_layout.clone(),

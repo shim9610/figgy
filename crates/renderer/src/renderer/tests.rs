@@ -17789,6 +17789,68 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
     );
 }
 
+/// The radial pipelines live in the target pipeline set and follow the
+/// target's sample count (#572): a target change drops them, the next
+/// radial call creates them for the new target (never the prewarm), a
+/// frame prepared then draws with the multisampled pipeline, and the
+/// export still renders single-sample, byte for byte as before.
+#[test]
+fn radial_pipelines_follow_the_target_sample_count() {
+    let mut renderer = Renderer::try_new(
+        figgy_requested_bundle(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1024 * 1024,
+    )
+    .expect("required GPU test: renderer initialization failed");
+    let mut chart = crate::radial::RadialChart::new().with_slices(vec![
+        crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
+        crate::radial::RadialSlice::new("B", 2.0, crate::Color::WHITE),
+    ]);
+    chart.format_labels();
+    let id = renderer.register_radial_chart(chart).unwrap();
+    let held = |r: &Renderer| r.pipelines.radial.as_ref().map(|p| p.sample_count);
+    assert_eq!(held(&renderer), Some(1));
+    let options = crate::ExportOptions::document(1.0);
+    let before = renderer
+        .radial_chart(id)
+        .unwrap()
+        .export_rgba_blocking((320, 240), options)
+        .unwrap();
+    let single = renderer
+        .radial_chart(id)
+        .unwrap()
+        .prepare((320, 240), 1.0)
+        .unwrap();
+    assert!(!single.draws_multisampled());
+
+    assert!(
+        renderer
+            .ensure_target(wgpu::TextureFormat::Rgba8Unorm, 4)
+            .unwrap()
+    );
+    assert_eq!(held(&renderer), None, "a target change drops them");
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    assert_eq!(held(&renderer), None, "the prewarm leaves them out");
+    let multi = renderer
+        .radial_chart(id)
+        .unwrap()
+        .prepare((320, 240), 1.0)
+        .unwrap();
+    assert_eq!(held(&renderer), Some(4));
+    assert!(multi.draws_multisampled());
+    let after = renderer
+        .radial_chart(id)
+        .unwrap()
+        .export_rgba_blocking((320, 240), options)
+        .unwrap();
+    assert!(
+        before.rgba == after.rgba,
+        "the export changed under a 4x target"
+    );
+}
+
 /// A bundle starts with an empty pipeline cache on a device with the
 /// feature, takes a saved one, ignores bytes that are not a cache and can
 /// turn the cache off (#478).

@@ -554,9 +554,14 @@ impl TargetPipelines {
             bar_envelope: None,
             // A compute pipeline: the target's format does not enter it.
             category_stack_fit: source.category_stack_fit.clone(),
+            // Built for this same target; a prepare never creates it.
+            radial: source.radial.clone(),
         }
     }
     fn merge_preparation(&mut self, other: Self) {
+        if self.radial.is_none() {
+            self.radial = other.radial;
+        }
         if self.ternary_region_scan.is_none() {
             self.ternary_region_scan = other.ternary_region_scan;
         }

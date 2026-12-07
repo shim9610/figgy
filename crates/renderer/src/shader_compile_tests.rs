@@ -101,11 +101,12 @@ fn all_shader_compilation_times_and_entry_coverage() {
         );
     }
     // The radial pipelines, created with a renderer's first radial chart
-    // (#512).
+    // (#512), single-sample and for a 4x target (#572).
     crate::radial::RadialPipelines::create(
         &device,
         gpu.pipeline_cache(),
         wgpu::TextureFormat::Rgba8Unorm,
+        4,
     )
     .unwrap();
     // The pool's compact upload expansion (#317), created on the first
