@@ -3,8 +3,9 @@
 //! annotation layer.
 //!
 //! The plot writes them into its chart's annotation layer when they change.
-//! The user can select an annotation and drag it (or a note's handles); the
-//! moved position stays in the plot until the host changes that plot's
+//! The user can select an annotation and drag it (or the ends of a span,
+//! a line's value or an arrow's end points); the moved position stays in
+//! the plot, across restyles, until the host changes that plot's
 //! annotations, and [`PlotResponse::selected_annotation`] names the
 //! selected one.
 //!
@@ -311,13 +312,15 @@ pub(crate) enum Mark<'a> {
 
 /// The plot's text style: the tick labels' colour, size and font, and the
 /// legend's box.
-struct Ink<'c> {
-    color: Color,
-    font_size: f32,
-    font: &'c str,
-    fill: Color,
-    border: Color,
-    pixels_per_point: f32,
+pub(crate) struct Ink<'c> {
+    pub(crate) color: Color,
+    pub(crate) font_size: f32,
+    pub(crate) font: &'c str,
+    pub(crate) fill: Color,
+    pub(crate) border: Color,
+    pub(crate) pixels_per_point: f32,
+    /// Positions are fractions of the plot area.
+    pub(crate) ratio: bool,
 }
 
 impl Ink<'_> {
@@ -353,8 +356,17 @@ fn align(anchor: egui::Align2) -> NoteAlign {
     }
 }
 
-fn data([x, y]: [f64; 2]) -> Anchor {
-    Anchor::Data { x, y }
+impl Ink<'_> {
+    fn anchor(&self, [x, y]: [f64; 2]) -> Anchor {
+        if self.ratio {
+            Anchor::Ratio {
+                x: x as f32,
+                y: y as f32,
+            }
+        } else {
+            Anchor::Data { x, y }
+        }
+    }
 }
 
 impl Mark<'_> {
@@ -362,7 +374,7 @@ impl Mark<'_> {
     /// name, and the arrow's index for [`Arrows`]).
     fn write(&self, ink: &Ink<'_>, out: &mut Vec<Annotation>) {
         let text = |text: &Text, box_style: Option<BoxStyle>| AnnotationKind::Text {
-            anchor: data(text.position),
+            anchor: ink.anchor(text.position),
             text: ink.text(&text.text, text.color, text.font_size),
             box_style,
             align: align(text.anchor),
@@ -434,8 +446,8 @@ impl Mark<'_> {
                 for (index, (from, to)) in arrows.origins.iter().zip(arrows.tips).enumerate() {
                     out.push(
                         Annotation::new(AnnotationKind::Arrow {
-                            from: data(*from),
-                            to: data(*to),
+                            from: ink.anchor(*from),
+                            to: ink.anchor(*to),
                             style: style.clone(),
                             text: None,
                         })
@@ -524,7 +536,15 @@ fn reference(
 
 /// Writes `marks` as `config`'s annotation layer, in the colour and font of
 /// its tick labels, with notes boxed as its legend is.
-pub(crate) fn write_layer(config: &mut Config, marks: &[Mark<'_>], pixels_per_point: f32) {
+///
+/// With `ratio`, positions are fractions of the plot area (`[0, 0]` its
+/// top-left corner): the anchors polar axes draw.
+pub(crate) fn write_layer(
+    config: &mut Config,
+    marks: &[Mark<'_>],
+    pixels_per_point: f32,
+    ratio: bool,
+) {
     let labels = &config.left_y.label_style;
     let font = labels.label_font.clone();
     let ink = Ink {
@@ -534,11 +554,60 @@ pub(crate) fn write_layer(config: &mut Config, marks: &[Mark<'_>], pixels_per_po
         fill: config.legend.bg_color,
         border: config.legend.border_color,
         pixels_per_point,
+        ratio,
     };
+    config.annotations.visible = true;
+    config.annotations.items = layer_items(marks, &ink);
+}
+
+/// The annotations `marks` write in `ink`.
+pub(crate) fn layer_items(marks: &[Mark<'_>], ink: &Ink<'_>) -> Vec<Annotation> {
     let mut items = Vec::new();
     for mark in marks {
-        mark.write(&ink, &mut items);
+        mark.write(ink, &mut items);
     }
-    config.annotations.visible = true;
-    config.annotations.items = items;
+    items
+}
+
+/// Copies each annotation's place (its anchor, value, span or end points)
+/// from `placed` into `written`, item by item where the ids match: a
+/// restyle rewrites the ink and font and keeps what the user dragged.
+pub(crate) fn keep_places(placed: &[Annotation], written: &mut [Annotation]) {
+    for (old, new) in placed.iter().zip(written.iter_mut()) {
+        if old.id != new.id {
+            continue;
+        }
+        match (&old.kind, &mut new.kind) {
+            (AnnotationKind::Text { anchor: was, .. }, AnnotationKind::Text { anchor, .. }) => {
+                *anchor = *was;
+            }
+            (
+                AnnotationKind::ReferenceLine { value: was, .. },
+                AnnotationKind::ReferenceLine { value, .. },
+            ) => *value = *was,
+            (
+                AnnotationKind::Span {
+                    from: was_from,
+                    to: was_to,
+                    ..
+                },
+                AnnotationKind::Span { from, to, .. },
+            ) => {
+                *from = *was_from;
+                *to = *was_to;
+            }
+            (
+                AnnotationKind::Arrow {
+                    from: was_from,
+                    to: was_to,
+                    ..
+                },
+                AnnotationKind::Arrow { from, to, .. },
+            ) => {
+                *from = *was_from;
+                *to = *was_to;
+            }
+            _ => {}
+        }
+    }
 }

@@ -644,6 +644,86 @@ impl<'a> Band<'a> {
     }
 }
 
+/// A radar polygon: `values[i]` on the radius at category `i` of its
+/// [`RadarChart`](crate::RadarChart).
+pub struct RadarPolygon<'a> {
+    pub(crate) name: String,
+    pub(crate) values: Source<'a>,
+    color: Option<egui::Color32>,
+    width: f32,
+    fill: bool,
+    marker: Option<renderer::RadarMarker>,
+    marker_size: f32,
+    labels: Option<(Vec<String>, bool)>,
+    revision: u64,
+}
+
+impl<'a> RadarPolygon<'a> {
+    /// A polygon named `name` over the host's `values`, one per category.
+    pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
+        Self {
+            name: name.into(),
+            values: borrow(values),
+            color: None,
+            width: 2.0,
+            fill: true,
+            marker: Some(renderer::RadarMarker::Circle),
+            marker_size: 7.0,
+            labels: None,
+            revision: 0,
+        }
+    }
+
+    /// The polygon's colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The outline width in points (default 2; 0 draws none).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Fills the polygon with its colour, faint (default on).
+    pub fn fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// The marker at each vertex (default: circles; `None` draws none).
+    pub fn marker(mut self, marker: Option<renderer::RadarMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// The marker size in points (default 7).
+    pub fn marker_size(mut self, size: f32) -> Self {
+        self.marker_size = size;
+        self
+    }
+
+    /// A value label at each vertex, reading the host's text (one per
+    /// category, drawn as given). With `only_selected`, a polygon shows its
+    /// labels only while one of its vertices is selected.
+    pub fn value_labels<S: AsRef<str>>(
+        mut self,
+        text: impl IntoIterator<Item = S>,
+        only_selected: bool,
+    ) -> Self {
+        let text = text.into_iter().map(|t| t.as_ref().to_owned()).collect();
+        self.labels = Some((text, only_selected));
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
 /// What an item uploads under one id: a column, or a record of named
 /// columns (a box plot's summaries).
 pub(crate) enum Upload<'s> {
@@ -671,6 +751,7 @@ pub(crate) enum Item<'a> {
     BoxPlot(BoxPlot<'a>),
     Candles(Candles<'a>),
     Band(Band<'a>),
+    Radar(RadarPolygon<'a>),
 }
 
 impl<'a> Item<'a> {
@@ -684,6 +765,7 @@ impl<'a> Item<'a> {
             Self::BoxPlot(item) => &item.name,
             Self::Candles(item) => &item.name,
             Self::Band(item) => &item.name,
+            Self::Radar(item) => &item.name,
         }
     }
 
@@ -697,6 +779,7 @@ impl<'a> Item<'a> {
             Self::BoxPlot(item) => item.revision,
             Self::Candles(item) => item.revision,
             Self::Band(item) => item.revision,
+            Self::Radar(item) => item.revision,
         }
     }
 
@@ -739,6 +822,10 @@ impl<'a> Item<'a> {
                 column(Role::Open, candles.open.as_ref());
                 column(Role::Low, candles.low.as_ref());
                 column(Role::High, candles.high.as_ref());
+            }
+            Self::Radar(polygon) => {
+                column(Role::X, &Positions(polygon.values.len()));
+                column(Role::Y, polygon.values.as_ref());
             }
             Self::Band(band) => {
                 column(Role::X, band.x.as_ref());
@@ -820,6 +907,15 @@ impl<'a> Item<'a> {
                 candles.width.to_bits().hash(hasher);
                 candles.up.hash(hasher);
                 candles.down.hash(hasher);
+            }
+            Self::Radar(polygon) => {
+                8_u8.hash(hasher);
+                polygon.color.hash(hasher);
+                polygon.width.to_bits().hash(hasher);
+                polygon.fill.hash(hasher);
+                polygon.marker.map(|m| format!("{m:?}")).hash(hasher);
+                polygon.marker_size.to_bits().hash(hasher);
+                polygon.labels.hash(hasher);
             }
             Self::Band(band) => {
                 7_u8.hash(hasher);
@@ -924,6 +1020,37 @@ impl<'a> Item<'a> {
                         total: None,
                     };
                     bars.slot_width = Some(candles.slot);
+                }
+                series
+            }
+            Self::Radar(polygon) => {
+                let ink = paint(polygon.color);
+                let mut series = SeriesConfig::radar(series_id, id(Role::X), id(Role::Y))
+                    .label(&polygon.name)
+                    .color(ink);
+                if let renderer::data_config::DataRenderType::Radar(radar) = &mut series.render_type
+                {
+                    radar.style = renderer::RadarSeriesStyle::new()
+                        .with_line_width_px(Some(
+                            (polygon.width * pixels_per_point).clamp(0.0, 12.0),
+                        ))
+                        .with_fill(if polygon.fill {
+                            None
+                        } else {
+                            Some(Color::from_rgba8(0, 0, 0, 0))
+                        })
+                        .with_marker(Some(polygon.marker.unwrap_or(renderer::RadarMarker::None)))
+                        .with_marker_size_px(Some(
+                            (polygon.marker_size * pixels_per_point).clamp(1.0, 24.0),
+                        ));
+                    if let Some((text, only_selected)) = &polygon.labels {
+                        radar.labels.placement = if *only_selected {
+                            renderer::RadarLabels::Emphasized
+                        } else {
+                            renderer::RadarLabels::Values
+                        };
+                        radar.labels.text = text.clone();
+                    }
                 }
                 series
             }

@@ -10,6 +10,10 @@
 //!   item takes the host's data as any [`ColumnSource`], such as `&[f64]`;
 //!   the plot uploads it to the GPU on first use and again only when the
 //!   item's `revision` or length changes.
+//! - [`PolarPlot`] and [`RadarChart`]: polar lines, points, roses and
+//!   annular heatmaps, and radar polygons ([`RadarPolygon`]).
+//! - [`PieChart`]: pie, donut and sunburst charts of the host's
+//!   [`Slice`]s.
 //! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views. A
 //!   [`MonotonicGroup`] lends the host's [`MonotonicSource`] for the frame;
 //!   the plot keeps no samples.
@@ -52,7 +56,9 @@ mod items;
 mod monotonic;
 mod options;
 mod paint;
+mod pie;
 mod plot;
+mod polar;
 mod response;
 mod shell;
 mod slot;
@@ -64,10 +70,13 @@ pub use error::Error;
 pub use export::ExportScale;
 pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points,
+    RadarPolygon,
 };
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{Corner, Legend};
+pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
 pub use plot::{Plot, PlotUi, export_png};
+pub use polar::{PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 
@@ -77,6 +86,8 @@ pub use renderer::ColorMap;
 pub use renderer::monotonic::{MonotonicSlices, MonotonicSource};
 /// figgy's theme families, for [`FiggyStyle::named`].
 pub use renderer::theme::ThemeFamily;
+/// Polar axes' angle unit and grid shape, and a radar polygon's marker.
+pub use renderer::{AngleUnit, GridShape, RadarMarker};
 /// The host data an item takes: implemented for `[f64]`, `[f32]` and
 /// other slices, and implementable for a host type.
 pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnSource};

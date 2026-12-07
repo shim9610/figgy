@@ -10,6 +10,7 @@ use crate::items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Upload,
 };
 use crate::options::{Options, plot_builders};
+use crate::polar::PolarSpec;
 use crate::response::{PlotBounds, PlotResponse};
 use crate::shell::{self, Frame, PlotKind};
 use crate::slot::{ColumnGeneration, Target, WidgetSlot};
@@ -79,11 +80,7 @@ impl Plot {
             marks: Vec::new(),
         };
         let inner = build(&mut plot_ui);
-        let mut kind = General {
-            items: plot_ui.items,
-            marks: plot_ui.marks,
-            created: false,
-        };
+        let mut kind = General::new(plot_ui.items, plot_ui.marks, None);
         shell::show(ui, self.id, &self.options, &mut kind, inner)
     }
 }
@@ -169,11 +166,28 @@ impl<'a> PlotUi<'a> {
 }
 
 /// A general plot's frame.
-struct General<'a> {
+pub(crate) struct General<'a> {
     items: Vec<Item<'a>>,
     marks: Vec<Mark<'a>>,
+    /// The polar axes of a polar plot or radar chart.
+    polar: Option<PolarSpec>,
     /// The chart was registered this frame, with the columns uploaded.
     created: bool,
+}
+
+impl<'a> General<'a> {
+    pub(crate) fn new(
+        items: Vec<Item<'a>>,
+        marks: Vec<Mark<'a>>,
+        polar: Option<PolarSpec>,
+    ) -> Self {
+        Self {
+            items,
+            marks,
+            polar,
+            created: false,
+        }
+    }
 }
 
 /// The internal id of an item's column: never shown to the host.
@@ -248,6 +262,19 @@ impl General<'_> {
                 colorbar.colormap = map.clone();
             }
             config.colorbar = Some(colorbar);
+        }
+        // A polar plot's axes; a radar chart's categories run around them.
+        if let Some(polar) = &self.polar {
+            if let Some(names) = &polar.categories {
+                let names: Vec<renderer::config::Category> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| renderer::config::Category::new(format!("c{i}"), name.clone()))
+                    .collect();
+                config.bottom_x.categories = Some(names.into());
+            }
+            let current = config.polar().cloned();
+            config.set_polar(Some(polar.options(current.as_ref())));
         }
         shell::write_chrome(&mut config, frame.options, &legend);
         let series = all
@@ -360,6 +387,9 @@ impl PlotKind for General<'_> {
             for item in &self.items {
                 item.hash_style(hasher);
             }
+            if let Some(polar) = &self.polar {
+                polar.hash(hasher);
+            }
         });
         let placed = renderer.chart(id)?.config().chart_area.0 == frame.panel;
         if slot.spec != Some(spec) || !placed {
@@ -392,12 +422,31 @@ impl PlotKind for General<'_> {
             }
             frame.pixels_per_point.to_bits().hash(hasher);
         });
-        if slot.annotations != Some(marks) || restyled {
+        let changed = slot.annotations != Some(marks);
+        if changed || restyled {
             let mut config = renderer.chart(id)?.config().clone();
-            annotations::write_layer(&mut config, &self.marks, frame.pixels_per_point);
+            if changed {
+                annotations::write_layer(
+                    &mut config,
+                    &self.marks,
+                    frame.pixels_per_point,
+                    self.polar.is_some(),
+                );
+                slot.pointer.selected_annotation = None;
+            } else {
+                // Only the style moved: the new ink and font, where the user
+                // left each annotation.
+                let placed = std::mem::take(&mut config.annotations.items);
+                annotations::write_layer(
+                    &mut config,
+                    &self.marks,
+                    frame.pixels_per_point,
+                    self.polar.is_some(),
+                );
+                annotations::keep_places(&placed, &mut config.annotations.items);
+            }
             renderer.chart_mut(id)?.set_config(config)?;
             slot.annotations = Some(marks);
-            slot.pointer.selected_annotation = None;
         }
         Ok(())
     }
@@ -411,7 +460,8 @@ impl PlotKind for General<'_> {
         }
         // Box plots read records, which the GPU fit does not take: a plot
         // with box plots fits from the pool's cached statistics of its
-        // columns and records, as the renderer's box plot documents do.
+        // columns and records, as the renderer's box plot documents do
+        // (#570).
         if renderer
             .chart(id)?
             .series()
@@ -435,6 +485,9 @@ impl PlotKind for General<'_> {
         let ticket = renderer.chart(id)?.begin_auto_fit_all(0.05)?;
         let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
         renderer.commit_auto_fit_all(resolved)?;
+        if let Some(polar) = &self.polar {
+            fit_polar(renderer, id, polar)?;
+        }
         Ok(())
     }
 
@@ -479,6 +532,9 @@ pub fn export_png(
     plot: egui::Id,
     scale: ExportScale,
 ) -> Result<Vec<u8>, Error> {
+    if let Some(png) = crate::pie::export_png(ctx, plot, scale) {
+        return png;
+    }
     let figgy = FiggyContext::get(ctx).ok_or(Error::NotInstalled)?;
     figgy.with_state(|state| {
         let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
@@ -490,4 +546,40 @@ pub fn export_png(
             .renderer
             .export_png_blocking(ExportSource::Registered(id), options)?)
     })?
+}
+
+/// A polar plot's display ranges after the fit: the angle axis shows the
+/// sector or one turn (a categorical one keeps its window), the radius
+/// starts at 0 unless the data goes below it (or takes a radar chart's
+/// fixed range), and the radius labels are placed for the fitted plot.
+fn fit_polar(
+    renderer: &mut Renderer,
+    id: renderer::ChartId,
+    polar: &PolarSpec,
+) -> Result<(), Error> {
+    let config = renderer.chart(id)?.config();
+    let categorical = config.bottom_x.categories.is_some();
+    let mut view = renderer.chart(id)?.view_state();
+    if !categorical {
+        let [from, to] = polar.angle_range();
+        view.bottom_x.min = from;
+        view.bottom_x.max = to;
+    }
+    match polar.radius {
+        Some([min, max]) => {
+            view.left_y.min = min;
+            view.left_y.max = max;
+        }
+        None => view.left_y.min = view.left_y.min.min(0.0),
+    }
+    renderer.chart_mut(id)?.set_view_state(view)?;
+    // A numeric angle axis ticks every twelfth of a turn (30°), which the
+    // view's range sets back to automatic.
+    if !categorical {
+        let mut config = renderer.chart(id)?.config().clone();
+        config.bottom_x.major_spacing = polar.turn() / 12.0;
+        renderer.chart_mut(id)?.set_config(config)?;
+    }
+    renderer.chart_mut(id)?.fit_radial_labels()?;
+    Ok(())
 }
