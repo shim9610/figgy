@@ -906,6 +906,69 @@ mod tests {
         (cfg, da)
     }
 
+    /// A 3D chart's colour bar sits `gap_px` past the box and its axes'
+    /// bands for the current camera (#578), not at the edge of a wide data
+    /// area: at rest and after an orbit, on either side, with the user
+    /// offset on top. The data area, the bar's length and its position
+    /// along its side do not move, and the bar never moves out past its
+    /// band. On a 2D chart the bar stays where `colorbar_rect` puts it.
+    #[test]
+    fn a_3d_colorbar_sits_gap_px_past_the_box() {
+        for side in [Side::Right, Side::Left] {
+            let (mut cfg, _) = colorbar_config(side.clone());
+            cfg.chart_area = ChartArea(Rect {
+                x: 0,
+                y: 0,
+                width: 760,
+                height: 360,
+            });
+            let flat = visible_colorbar_rect(&cfg).expect("2D bar").1;
+            let da = cfg.data_area().expect("data area");
+            assert_eq!(flat, rect_of(&cfg, &da), "a 2D bar does not move");
+            cfg.set_view_3d(Some(crate::defaults::view3d()));
+            for orbit in [0.0, 40.0, 90.0] {
+                cfg.orbit_view(orbit, 0.0);
+                assert_eq!(cfg.data_area().expect("data area"), da);
+                let anchored = rect_of(&cfg, &da);
+                let (bar, placed) = visible_colorbar_rect(&cfg).expect("3D bar");
+                let [x0, _, x1, _] = cfg.box_band_extent().expect("box extent");
+                let inner = match side {
+                    Side::Right => placed.x - (x1 + bar.gap_px),
+                    _ => (x0 - bar.gap_px) - (placed.x + placed.width),
+                };
+                assert!(inner.abs() < 1e-3, "{side:?} orbit {orbit}: {inner}");
+                assert!(
+                    (placed.x - anchored.x).abs() > 50.0,
+                    "{side:?}: the bar moved in from its band"
+                );
+                assert_eq!(
+                    (placed.y, placed.width, placed.height),
+                    (anchored.y, anchored.width, anchored.height)
+                );
+                let mut dragged = cfg.clone();
+                dragged.colorbar.as_mut().expect("bar").offset_x = 7.0;
+                let moved = visible_colorbar_rect(&dragged).expect("3D bar").1;
+                assert!((moved.x - placed.x - 7.0).abs() < 1e-3);
+            }
+            // The bar only ever moves in from its band, never out past it.
+            for (width, height) in [(300, 600), (420, 330), (1200, 300)] {
+                cfg.chart_area = ChartArea(Rect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                });
+                let da = cfg.data_area().expect("data area");
+                let anchored = rect_of(&cfg, &da);
+                let placed = visible_colorbar_rect(&cfg).expect("3D bar").1;
+                match side {
+                    Side::Right => assert!(placed.x <= anchored.x, "{width}x{height}"),
+                    _ => assert!(placed.x >= anchored.x, "{width}x{height}"),
+                }
+            }
+        }
+    }
+
     fn rect_of(cfg: &crate::config::Config, da: &DataArea) -> RectF {
         colorbar_rect(
             &cfg.chart_area,

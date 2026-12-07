@@ -11,8 +11,38 @@ pub(crate) fn visible_colorbar_rect(cfg: &Config) -> Option<(&ColorBarOptions, R
         return None;
     }
     let da = cfg.data_area().ok()?;
-    let rect = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, bar);
+    let rect = placed_colorbar_rect(cfg, &da, bar);
     (rect.width > 0.0 && rect.height > 0.0).then_some((bar, rect))
+}
+
+/// The colourbar strip's rectangle as `cfg` draws it: [`colorbar_rect`],
+/// and on a 3D chart moved in from its band to `gap_px` past the box and
+/// its axes' bands for the current camera (#578). The box stays centred
+/// in the data area and the fitted layout keeps reserving the bar's band,
+/// so an orbit moves the bar with the box and never reflows the data area.
+/// The bar only moves inward: where the box already reaches the band, it
+/// stays where [`colorbar_rect`] puts it. `offset_x` / `offset_y` stay a
+/// user offset on top.
+pub(crate) fn placed_colorbar_rect(cfg: &Config, da: &DataArea, bar: &ColorBarOptions) -> RectF {
+    let rect = colorbar_rect(&cfg.chart_area, da, cfg.chart_title.top_margin, bar);
+    let Some([x0, y0, x1, y1]) = cfg.box_band_extent() else {
+        return rect;
+    };
+    let gap = bar.gap_px.max(0.0);
+    // The strip's inner edge as anchored, before the user offset.
+    let shift = match bar.side {
+        Side::Right => ((x1 + gap) - (rect.x - bar.offset_x)).min(0.0),
+        Side::Left => ((x0 - gap) - (rect.x - bar.offset_x + rect.width)).max(0.0),
+        Side::Bottom => ((y1 + gap) - (rect.y - bar.offset_y)).min(0.0),
+        Side::Top => ((y0 - gap) - (rect.y - bar.offset_y + rect.height)).max(0.0),
+    };
+    if !shift.is_finite() {
+        return rect;
+    }
+    match bar.side {
+        Side::Left | Side::Right => rect.translated(shift, 0.0),
+        Side::Top | Side::Bottom => rect.translated(0.0, shift),
+    }
 }
 
 /// The room [`colorbar_title_placement`] keeps between the colourbar's

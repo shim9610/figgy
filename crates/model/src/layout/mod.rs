@@ -16,7 +16,7 @@ pub use geometry::{
 };
 pub(crate) use geometry::{
     LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, chart_title_placement_in,
-    screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
+    placed_colorbar_rect, screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
 };
 pub use nudge::{Element, NudgeReject, NudgeResult};
 pub use rect::{ChartArea, DataArea, Rect, RectF, inset_paint_order, inset_parent};
