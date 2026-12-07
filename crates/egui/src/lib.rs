@@ -3,15 +3,16 @@
 //! The crate's name is provisional. It embeds the figgy renderer in an egui
 //! app that draws with `egui-wgpu` (eframe's `wgpu` renderer):
 //!
-//! - [`Plot`]: lines, points, bars and heatmaps
-//!   ([`Line`], [`Points`], [`BarChart`], [`Heatmap`]). An item takes the
-//!   host's data as any [`ColumnSource`](renderer::ColumnSource), such as
-//!   `&[f64]`; the plot uploads it to the GPU on first use and again only
-//!   when the item's `revision` or length changes.
+//! - [`Plot`]: lines, points, bars, histograms, heatmaps, box plots,
+//!   candles and bands ([`Line`], [`Points`], [`BarChart`], [`Histogram`],
+//!   [`Heatmap`], [`BoxPlot`], [`Candles`], [`Band`]), with annotations
+//!   ([`Text`], [`Note`], [`HLine`], [`VLine`], [`Span`], [`Arrows`]). An
+//!   item takes the host's data as any [`ColumnSource`], such as `&[f64]`;
+//!   the plot uploads it to the GPU on first use and again only when the
+//!   item's `revision` or length changes.
 //! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views. A
-//!   [`MonotonicGroup`] lends the host's
-//!   [`MonotonicSource`] for the
-//!   frame; the plot keeps no samples.
+//!   [`MonotonicGroup`] lends the host's [`MonotonicSource`] for the frame;
+//!   the plot keeps no samples.
 //! - [`FiggyStyle`]: chart colours, fonts and grids that follow
 //!   [`egui::Visuals`], or one of figgy's theme families.
 //!

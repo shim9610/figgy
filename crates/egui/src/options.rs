@@ -261,8 +261,9 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// The style: egui's visuals ([`FiggyStyle::from_visuals`]) or a
-            /// figgy theme family.
+            /// The style: egui's visuals
+            /// ([`FiggyStyle::from_visuals`](crate::FiggyStyle::from_visuals))
+            /// or a figgy theme family.
             pub fn style(mut self, style: $crate::FiggyStyle) -> Self {
                 self.options.style = Some(style);
                 self

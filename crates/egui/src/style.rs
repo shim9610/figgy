@@ -122,6 +122,18 @@ impl FiggyStyle {
                 let mut theme = Theme::dashboard_on(color(visuals.background), kind);
                 write_visuals(&mut theme.chrome, visuals);
                 scale_chrome(&mut theme.chrome, scale);
+                // Box strokes (outline, median, whiskers) are ink on the
+                // plot's background, as the axes are.
+                let ink = color(visuals.text);
+                for item in series.iter_mut() {
+                    if let renderer::data_config::DataRenderType::BoxPlot(boxes) =
+                        &mut item.render_type
+                    {
+                        boxes.style.outline_color = ink;
+                        boxes.style.median_color = ink;
+                        boxes.style.whisker_color = ink;
+                    }
+                }
                 theme.apply_chrome(config, series, ThemeScope::All)
             }
             Self::Named(family) => {

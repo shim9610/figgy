@@ -13,10 +13,11 @@ as at a hundred million, and the plot keeps no copy of them (see
 |---|---|
 | ![Gallery, dark](assets/egui-gallery-dark.png) | ![Gallery, light](assets/egui-gallery-light.png) |
 
-*The `gallery` example in an eframe window: lines with a filled area and a
-dashed line, points with error bars, bars, a histogram the host binned, a
-heatmap, and a `MonotonicPlot` sliding through a million samples, following
-egui's visuals.*
+*The `gallery` example in an eframe window: lines with a filled area and
+annotations (a span, a reference line, an arrow and a boxed note), points
+with error bars, bars, a histogram the host binned, a heatmap, a
+`MonotonicPlot` sliding through a million samples, box plots of the host's
+summaries, candlesticks and a band, following egui's visuals.*
 
 ## Usage
 
@@ -45,9 +46,16 @@ if let Some(hovered) = &response.hovered {
 ```
 
 - **Items**: `Line` (with `fill` for an area), `Points` (with `x_errors`
-  and `y_errors`), `BarChart`, `Histogram` (bins the host computed) and
-  `Heatmap`, styled as in egui_plot (`color`, `width`, `style`, `radius`,
-  `shape`, `fill`, …).
+  and `y_errors`), `BarChart`, `Histogram` (bins the host computed),
+  `Heatmap`, `BoxPlot` (the host's five-number summaries, egui_plot's
+  `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
+  lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
+  `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
+  and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
+  and drawn on figgy's annotation layer. A click selects one
+  (`PlotResponse::selected_annotation` names it) and a drag moves it; the
+  moved position stays until the host changes the plot's annotations.
 - **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
   of yours. The plot uploads it to the GPU on first use and again only
   when the item's `revision` or length changes; the GPU pool holds the only
@@ -66,7 +74,7 @@ samples with `appended`: only they are reduced, and the window slides.
 
 ```rust,ignore
 use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot};
-use egui_figure::renderer::monotonic::MonotonicSlices;
+use egui_figure::MonotonicSlices;
 
 let channels = [window.as_slice()];
 let source = MonotonicSlices::new(start, 1e-3, &channels);
@@ -102,8 +110,11 @@ example only).
 appended samples are reduced and the rest of the window is not read again.
 egui_plot tessellates every point in view each frame, so its frame time and
 memory grow with N. At 1M egui_plot is slightly faster here: on a software
-rasteriser, `MonotonicPlot`'s frame is dominated by redrawing the grid and
-axes after each slide, not by the data.
+rasteriser, `MonotonicPlot`'s frame is dominated by re-rasterising the
+grid, axes and labels after each slide (about 20 ms of the 38 ms frame at
+1M; the append itself takes 0.6 ms), not by the data. The renderer change
+that removes it is tracked in
+[#569](https://github.com/shim9610/figgy/issues/569).
 
 **Method.**
 
@@ -150,6 +161,7 @@ monotonic_bench -- --demo --samples 10000000`.
 | Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
 | Arrow keys, Escape | Step the selection, clear it |
 | Drag the title, legend, axes, labels | Moves them |
+| Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; a note's handles resize it |
 
 On a live plot, a pan or zoom of x reduces the visible samples from the
 lent source at the new range.

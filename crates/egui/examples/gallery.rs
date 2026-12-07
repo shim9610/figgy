@@ -1,6 +1,7 @@
-//! What egui_figure draws inside egui: lines and areas, points with error
-//! bars, bars, a histogram of host-binned data, a heatmap and a live plot
-//! of a million samples, in one eframe window.
+//! What egui_figure draws inside egui, in one eframe window: lines and
+//! areas with annotations, points with error bars, bars, a histogram of
+//! host-binned data, a heatmap, box plots of host summaries, candlesticks,
+//! a band, and a live plot of a million samples.
 //!
 //! Run with:
 //! `cargo run -p egui_figure --example gallery`
@@ -8,7 +9,7 @@
 //! `-- --capture <dir>` takes the window's own screenshots
 //! (`ViewportCommand::Screenshot`) in dark and light, writes
 //! `egui-gallery-dark.png` and `egui-gallery-light.png` to `<dir>`, and
-//! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x900x24"
+//! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1100x24"
 //! cargo run -p egui_figure --example gallery -- --capture <dir>`.
 
 use std::sync::Arc;
@@ -16,8 +17,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
 use egui_figure::{
-    BarChart, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Histogram, Legend, Line, LineStyle,
-    MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, Points,
+    Arrows, Band, BarChart, BoxPlot, Candles, FiggyContext, FiggyOptions, FiggyStyle, HLine,
+    Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine, MonotonicPlot,
+    Note, Plot, Points, Span,
 };
 
 const LIVE_WINDOW: usize = 1_000_000;
@@ -39,6 +41,17 @@ struct Data {
     field: Vec<Vec<f64>>,
     live: Vec<f32>,
     frame: usize,
+    /// Box plot summaries the host computed: whiskers, quartiles, median.
+    boxes: [Vec<f64>; 5],
+    /// Daily candles: time, open, high, low, close.
+    candles: [Vec<f64>; 5],
+    /// A forecast with its band.
+    days: Vec<f64>,
+    forecast: Vec<f64>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    arrow_from: Vec<[f64; 2]>,
+    arrow_to: Vec<[f64; 2]>,
 }
 
 impl Data {
@@ -92,8 +105,49 @@ impl Data {
             field,
             live,
             frame: 0,
+            boxes: summaries(),
+            candles: candles(),
+            days: (0..60).map(f64::from).collect(),
+            forecast: (0..60)
+                .map(|d| 20.0 + 6.0 * (f64::from(d) * 0.12).sin())
+                .collect(),
+            lower: (0..60)
+                .map(|d| 20.0 + 6.0 * (f64::from(d) * 0.12).sin() - 1.0 - 0.06 * f64::from(d))
+                .collect(),
+            upper: (0..60)
+                .map(|d| 20.0 + 6.0 * (f64::from(d) * 0.12).sin() + 1.0 + 0.06 * f64::from(d))
+                .collect(),
+            arrow_from: vec![[9.0, 0.75]],
+            arrow_to: vec![[3.6, 0.78]],
         }
     }
+}
+
+/// Five-number summaries of five groups, as a host computes them.
+fn summaries() -> [Vec<f64>; 5] {
+    let centre = [4.0, 5.5, 3.2, 6.1, 4.8];
+    let spread = [1.0, 1.6, 0.7, 1.2, 2.0];
+    let at = |k: f64| -> Vec<f64> { centre.iter().zip(spread).map(|(c, s)| c + k * s).collect() };
+    [at(-2.2), at(-0.7), at(0.0), at(0.8), at(2.4)]
+}
+
+/// Forty days of synthetic prices.
+fn candles() -> [Vec<f64>; 5] {
+    let (mut t, mut open, mut high, mut low, mut close) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut price = 100.0_f64;
+    for day in 0..40 {
+        let d = f64::from(day);
+        let o = price;
+        let c = o + 2.2 * (d * 0.7).sin() + 0.8 * (d * 0.23).cos();
+        t.push(d);
+        open.push(o);
+        close.push(c);
+        high.push(o.max(c) + 0.6 + 0.4 * (d * 1.3).sin().abs());
+        low.push(o.min(c) - 0.6 - 0.4 * (d * 0.9).cos().abs());
+        price = c;
+    }
+    [t, open, high, low, close]
 }
 
 struct Gallery {
@@ -126,7 +180,7 @@ impl Gallery {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            let height = (ui.available_height() - 8.0) / 2.0;
+            let height = (ui.available_height() - 16.0) / 3.0;
             let width = (ui.available_width() - 16.0) / 3.0;
             ui.horizontal(|ui| {
                 Plot::new("lines")
@@ -145,6 +199,14 @@ impl Gallery {
                             Line::new("envelope", data.xs.as_slice(), data.envelope.as_slice())
                                 .style(LineStyle::Dashed),
                         );
+                        plot_ui.span(Span::new("settling", 12.0..=20.0));
+                        plot_ui.hline(HLine::new("zero", 0.0).style(LineStyle::Dotted));
+                        plot_ui.arrows(Arrows::new(
+                            "peak",
+                            data.arrow_from.as_slice(),
+                            data.arrow_to.as_slice(),
+                        ));
+                        plot_ui.note(Note::new("first peak", [9.2, 0.92], "first peak"));
                     });
                 Plot::new("points")
                     .title("Points with error bars")
@@ -207,13 +269,69 @@ impl Gallery {
                     .title("Live: 1M samples in view")
                     .width(width)
                     .height(height)
-                    .style(style)
+                    .style(style.clone())
                     .show(ui, |plot_ui| {
                         plot_ui.group(
                             MonotonicGroup::new("live", &source)
                                 .revision(data.frame as u64)
                                 .appended(&appended)
                                 .line(MonotonicLine::new("signal")),
+                        );
+                    });
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let [low, q1, median, q3, high] = &data.boxes;
+                Plot::new("boxes")
+                    .title("Box plots (host summaries)")
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot_ui| {
+                        plot_ui.box_plot(
+                            BoxPlot::new(
+                                "groups",
+                                low.as_slice(),
+                                q1.as_slice(),
+                                median.as_slice(),
+                                q3.as_slice(),
+                                high.as_slice(),
+                            )
+                            .categories(["A", "B", "C", "D", "E"]),
+                        );
+                    });
+                let [t, open, high, low, close] = &data.candles;
+                Plot::new("candles")
+                    .title("Candles")
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot_ui| {
+                        plot_ui.candles(Candles::new(
+                            "price",
+                            t.as_slice(),
+                            open.as_slice(),
+                            high.as_slice(),
+                            low.as_slice(),
+                            close.as_slice(),
+                        ));
+                    });
+                Plot::new("band")
+                    .title("Band")
+                    .legend(Legend::default())
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot_ui| {
+                        plot_ui.band(Band::new(
+                            "80% interval",
+                            data.days.as_slice(),
+                            data.lower.as_slice(),
+                            data.upper.as_slice(),
+                        ));
+                        plot_ui.line(
+                            Line::new("forecast", data.days.as_slice(), data.forecast.as_slice())
+                                .width(2.0),
                         );
                     });
             });
@@ -278,7 +396,7 @@ fn main() -> eframe::Result<()> {
         .map(|at| std::path::PathBuf::from(args.get(at + 1).map_or(".", String::as_str)));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1320.0, 760.0])
+            .with_inner_size([1320.0, 1060.0])
             .with_title("egui_figure gallery"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
