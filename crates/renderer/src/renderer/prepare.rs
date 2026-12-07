@@ -1153,13 +1153,10 @@ pub(super) fn draw_panel_composite(
             CompositeSteps::Fills => data_render::issue_series_fills(pass, list),
             CompositeSteps::Bodies => data_render::issue_series_bodies_without_fills(pass, list),
         };
-    let three_d = series.piece(0).iter().any(|s| {
-        s.surface.is_some()
-            || s.floor.is_some()
-            || s.line_3d.is_some()
-            || s.scatter_3d.is_some()
-            || s.vector_3d.is_some()
-    });
+    let three_d = series
+        .piece(0)
+        .iter()
+        .any(data_render::SeriesLayers::draws_3d);
     // A flat panel with the stencil attachment (a ternary chart with a
     // region fill) draws in two passes: the region fills into the stencil,
     // then its bodies with the 2D pipelines, which carry no depth-stencil
