@@ -392,12 +392,21 @@ impl PlotKind for General<'_> {
             }
             frame.pixels_per_point.to_bits().hash(hasher);
         });
-        if slot.annotations != Some(marks) || restyled {
+        let changed = slot.annotations != Some(marks);
+        if changed || restyled {
             let mut config = renderer.chart(id)?.config().clone();
-            annotations::write_layer(&mut config, &self.marks, frame.pixels_per_point);
+            if changed {
+                annotations::write_layer(&mut config, &self.marks, frame.pixels_per_point);
+                slot.pointer.selected_annotation = None;
+            } else {
+                // Only the style moved: the new ink and font, where the user
+                // left each annotation.
+                let placed = std::mem::take(&mut config.annotations.items);
+                annotations::write_layer(&mut config, &self.marks, frame.pixels_per_point);
+                annotations::keep_places(&placed, &mut config.annotations.items);
+            }
             renderer.chart_mut(id)?.set_config(config)?;
             slot.annotations = Some(marks);
-            slot.pointer.selected_annotation = None;
         }
         Ok(())
     }

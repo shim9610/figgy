@@ -1041,6 +1041,8 @@ fn histogram_and_error_bars_draw() {
 
 struct Marked {
     data: Data,
+    /// A Visuals style, dark or light; `None` leaves the plot unstyled.
+    dark: Option<bool>,
     note_at: [f64; 2],
     origins: Vec<[f64; 2]>,
     tips: Vec<[f64; 2]>,
@@ -1048,30 +1050,36 @@ struct Marked {
 
 fn show_marked(ui: &mut egui::Ui, marked: &mut Marked) {
     let data = &marked.data;
-    let response = Plot::new("marked")
-        .include_y(-1.5)
-        .include_y(1.5)
-        .show(ui, |plot_ui| {
-            plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()));
-            plot_ui.span(Span::new("window", 30.0..=36.0).fill(BLUE));
-            plot_ui.hline(HLine::new("limit", 1.2).color(RED).width(2.0));
-            plot_ui.vline(
-                VLine::new("event", 10.0)
-                    .color(RED)
-                    .style(LineStyle::Dashed),
-            );
-            plot_ui.text(Text::new("label", [40.0, -1.0], "valley"));
-            plot_ui.arrows(Arrows::new(
-                "pointers",
-                marked.origins.as_slice(),
-                marked.tips.as_slice(),
-            ));
-            plot_ui.note(
-                Note::new("note", marked.note_at, "A boxed note")
-                    .fill(GREEN)
-                    .font_size(16.0),
-            );
-        });
+    let mut plot = Plot::new("marked").include_y(-1.5).include_y(1.5);
+    if let Some(dark) = marked.dark {
+        let visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        plot = plot.style(FiggyStyle::from_visuals(&visuals));
+    }
+    let response = plot.show(ui, |plot_ui| {
+        plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()));
+        plot_ui.span(Span::new("window", 30.0..=36.0).fill(BLUE));
+        plot_ui.hline(HLine::new("limit", 1.2).color(RED).width(2.0));
+        plot_ui.vline(
+            VLine::new("event", 10.0)
+                .color(RED)
+                .style(LineStyle::Dashed),
+        );
+        plot_ui.text(Text::new("label", [40.0, -1.0], "valley"));
+        plot_ui.arrows(Arrows::new(
+            "pointers",
+            marked.origins.as_slice(),
+            marked.tips.as_slice(),
+        ));
+        plot_ui.note(
+            Note::new("note", marked.note_at, "A boxed note")
+                .fill(GREEN)
+                .font_size(16.0),
+        );
+    });
     marked.data.seen.record(&response);
 }
 
@@ -1097,6 +1105,7 @@ fn annotations_draw_select_drag_and_export() {
         show_marked,
         Marked {
             data: sine(50),
+            dark: None,
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2], [22.0, -1.2]],
             tips: vec![[24.0, -0.4], [26.0, -0.4]],
@@ -1199,6 +1208,7 @@ fn an_arrow_selects_by_its_index() {
         show_marked,
         Marked {
             data: sine(50),
+            dark: None,
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2], [30.0, -1.2]],
             tips: vec![[20.0, 0.8], [30.0, 0.8]],
@@ -1437,4 +1447,67 @@ fn candles_and_bands_draw_pick_and_hide() {
     let fill = hidden.get_pixel(band_px.x as u32, band_px.y as u32).0;
     assert!(fill[2] <= fill[0] + 20, "the band is hidden: {fill:?}");
     assert!(harness.state().seen.errors.is_empty());
+}
+
+/// Whether the note's green fill covers the area around `at`.
+fn note_at(image: &image::RgbaImage, at: egui::Pos2) -> bool {
+    let (x, y) = (at.x as i64, at.y as i64);
+    let fill = (x - 20..x + 20)
+        .flat_map(|px| (y - 6..y + 6).map(move |py| (px, py)))
+        .filter(|&(px, py)| {
+            px >= 0
+                && py >= 0
+                && (px as u32) < image.width()
+                && (py as u32) < image.height()
+                && close(*image.get_pixel(px as u32, py as u32), GREEN, 40)
+        })
+        .count();
+    fill > 120
+}
+
+#[test]
+fn a_restyle_keeps_a_dragged_annotation() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (640.0, 400.0),
+        1.0,
+        show_marked,
+        Marked {
+            data: sine(50),
+            dark: Some(true),
+            note_at: [3.0, -0.6],
+            origins: vec![[20.0, -1.2]],
+            tips: vec![[24.0, -0.4]],
+        },
+    );
+    harness.run_steps(3);
+    let corner = to_screen(&harness.state().data.seen, harness.state().note_at);
+    let inside = corner + egui::vec2(30.0, 10.0);
+    click(&mut harness, inside);
+    let shift = egui::vec2(160.0, -120.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        inside,
+        inside + shift,
+        6,
+    );
+    harness.run_steps(2);
+    let dark = harness.render().expect("render");
+    assert!(note_at(&dark, inside + shift), "the note was dragged");
+
+    // The theme switch restyles the plot and its annotations' ink; the
+    // note stays where the user left it.
+    harness.state_mut().dark = Some(false);
+    harness.run_steps(3);
+    let light = harness.render().expect("render");
+    assert_ne!(dark.as_raw(), light.as_raw(), "the plot restyled");
+    assert!(note_at(&light, inside + shift), "the note kept its place");
+    assert!(!note_at(&light, inside), "the note did not jump back");
+    assert!(
+        harness.state().data.seen.errors.is_empty(),
+        "{:?}",
+        harness.state().data.seen.errors
+    );
 }

@@ -55,7 +55,8 @@ if let Some(hovered) = &response.hovered {
   and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
   and drawn on figgy's annotation layer. A click selects one
   (`PlotResponse::selected_annotation` names it) and a drag moves it; the
-  moved position stays until the host changes the plot's annotations.
+  moved position stays, across restyles, until the host changes the plot's
+  annotations.
 - **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
   of yours. The plot uploads it to the GPU on first use and again only
   when the item's `revision` or length changes; the GPU pool holds the only
@@ -161,7 +162,7 @@ monotonic_bench -- --demo --samples 10000000`.
 | Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
 | Arrow keys, Escape | Step the selection, clear it |
 | Drag the title, legend, axes, labels | Moves them |
-| Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; a note's handles resize it |
+| Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
 
 On a live plot, a pan or zoom of x reduces the visible samples from the
 lent source at the new range.

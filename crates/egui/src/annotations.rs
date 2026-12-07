@@ -3,8 +3,9 @@
 //! annotation layer.
 //!
 //! The plot writes them into its chart's annotation layer when they change.
-//! The user can select an annotation and drag it (or a note's handles); the
-//! moved position stays in the plot until the host changes that plot's
+//! The user can select an annotation and drag it (or the ends of a span,
+//! a line's value or an arrow's end points); the moved position stays in
+//! the plot, across restyles, until the host changes that plot's
 //! annotations, and [`PlotResponse::selected_annotation`] names the
 //! selected one.
 //!
@@ -541,4 +542,47 @@ pub(crate) fn write_layer(config: &mut Config, marks: &[Mark<'_>], pixels_per_po
     }
     config.annotations.visible = true;
     config.annotations.items = items;
+}
+
+/// Copies each annotation's place (its anchor, value, span or end points)
+/// from `placed` into `written`, item by item where the ids match: a
+/// restyle rewrites the ink and font and keeps what the user dragged.
+pub(crate) fn keep_places(placed: &[Annotation], written: &mut [Annotation]) {
+    for (old, new) in placed.iter().zip(written.iter_mut()) {
+        if old.id != new.id {
+            continue;
+        }
+        match (&old.kind, &mut new.kind) {
+            (AnnotationKind::Text { anchor: was, .. }, AnnotationKind::Text { anchor, .. }) => {
+                *anchor = *was;
+            }
+            (
+                AnnotationKind::ReferenceLine { value: was, .. },
+                AnnotationKind::ReferenceLine { value, .. },
+            ) => *value = *was,
+            (
+                AnnotationKind::Span {
+                    from: was_from,
+                    to: was_to,
+                    ..
+                },
+                AnnotationKind::Span { from, to, .. },
+            ) => {
+                *from = *was_from;
+                *to = *was_to;
+            }
+            (
+                AnnotationKind::Arrow {
+                    from: was_from,
+                    to: was_to,
+                    ..
+                },
+                AnnotationKind::Arrow { from, to, .. },
+            ) => {
+                *from = *was_from;
+                *to = *was_to;
+            }
+            _ => {}
+        }
+    }
 }
