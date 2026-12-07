@@ -1,0 +1,374 @@
+//! [`PolarPlot`] and [`RadarChart`]: polar axes, drawn by figgy as
+//! registered polar charts through the same pipeline as [`Plot`](crate::Plot).
+//!
+//! The angle is x and the radius is y. The angle axis only picks which
+//! angle ticks and spokes draw (the data always maps one turn from the zero
+//! angle), so navigation acts on the radius: a scroll, a pinch or Ctrl +
+//! scroll zooms it and a double click resets it. Annotations sit at
+//! fractions of the plot area (`[0, 0]` its top-left corner), the anchors
+//! the renderer draws on polar axes.
+
+use std::hash::{Hash, Hasher};
+
+use renderer::{AngleUnit, GridShape, PolarOptions};
+
+use crate::annotations::{Arrows, Mark, Note, Text};
+use crate::items::{BarChart, Heatmap, Item, Line, Points, RadarPolygon};
+use crate::options::{Options, plot_builders};
+use crate::plot::General;
+use crate::response::PlotResponse;
+use crate::shell;
+
+/// The polar options a polar plot or radar chart writes into its
+/// document.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PolarSpec {
+    zero: f64,
+    clockwise: bool,
+    unit: AngleUnit,
+    sector: Option<[f64; 2]>,
+    inner: f32,
+    grid: Option<GridShape>,
+    /// A radar chart's categories: the angle axis' names.
+    pub(crate) categories: Option<Vec<String>>,
+    /// A radar chart's fixed radius range.
+    pub(crate) radius: Option<[f64; 2]>,
+}
+
+impl PolarSpec {
+    fn polar() -> Self {
+        Self {
+            zero: 0.0,
+            clockwise: false,
+            unit: AngleUnit::Degrees,
+            sector: None,
+            inner: 0.0,
+            grid: None,
+            categories: None,
+            radius: None,
+        }
+    }
+
+    fn radar(categories: Vec<String>) -> Self {
+        Self {
+            zero: 90.0,
+            clockwise: true,
+            grid: Some(GridShape::Polygon),
+            categories: Some(categories),
+            ..Self::polar()
+        }
+    }
+
+    /// The document's polar options, keeping what the user dragged in
+    /// `current` (the radius label ray's angle).
+    pub(crate) fn options(&self, current: Option<&PolarOptions>) -> PolarOptions {
+        let mut options = PolarOptions::new()
+            .with_zero_angle_degrees(self.zero)
+            .with_clockwise(self.clockwise)
+            .with_angle_unit(self.unit)
+            .with_sector(self.sector)
+            .with_inner_radius_fraction(self.inner)
+            .with_grid_shape(self.grid);
+        if let Some(current) = current {
+            options.radial_label_angle_degrees = current.radial_label_angle_degrees;
+        }
+        options
+    }
+
+    /// The angle values of one full turn.
+    pub(crate) fn turn(&self) -> f64 {
+        match self.unit {
+            AngleUnit::Radians => std::f64::consts::TAU,
+            _ => 360.0,
+        }
+    }
+
+    /// The angle range the angle axis shows: the sector, or one turn.
+    pub(crate) fn angle_range(&self) -> [f64; 2] {
+        self.sector.unwrap_or([0.0, self.turn()])
+    }
+
+    pub(crate) fn hash(&self, hasher: &mut impl Hasher) {
+        self.zero.to_bits().hash(hasher);
+        self.clockwise.hash(hasher);
+        matches!(self.unit, AngleUnit::Radians).hash(hasher);
+        self.sector.map(|s| s.map(f64::to_bits)).hash(hasher);
+        self.inner.to_bits().hash(hasher);
+        self.grid
+            .map(|grid| matches!(grid, GridShape::Polygon))
+            .hash(hasher);
+        self.categories.hash(hasher);
+        self.radius.map(|r| r.map(f64::to_bits)).hash(hasher);
+    }
+}
+
+/// A plot on polar axes: lines, points, roses (bars on a categorical
+/// angle axis) and annular heatmaps, used as [`Plot`](crate::Plot) is.
+///
+/// ```no_run
+/// # fn ui(ui: &mut egui::Ui, theta: &[f64], r: &[f64]) {
+/// use egui_figure::{Line, PolarPlot};
+///
+/// PolarPlot::new("antenna")
+///     .zero_angle(90.0)
+///     .clockwise(true)
+///     .show(ui, |plot_ui| {
+///         plot_ui.line(Line::new("gain", theta, r).fill(0.0));
+///     });
+/// # }
+/// ```
+///
+/// A scroll, a pinch or Ctrl + scroll zooms the radius and a double click
+/// resets it; hover, click selection, the arrow keys, the legend and the
+/// decoration drags (the title, the legend, the radius label ray, the tick
+/// labels, a rose's category labels and, with `allow_plot_area_edit`, the
+/// plot area) work as on [`Plot`](crate::Plot).
+#[derive(Clone, Debug)]
+pub struct PolarPlot {
+    id: egui::Id,
+    pub(crate) options: Options,
+    polar: PolarSpec,
+}
+
+plot_builders!(PolarPlot);
+
+impl PolarPlot {
+    /// A polar plot with the id `id_salt` (unique among the app's plots).
+    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+        Self {
+            id: egui::Id::unique(id_salt),
+            options: Options::default(),
+            polar: PolarSpec::polar(),
+        }
+    }
+
+    /// The plot's id, for [`export_png`](crate::export_png) and
+    /// [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(&self) -> egui::Id {
+        self.id
+    }
+
+    /// Where angle 0 points, in degrees counterclockwise from the right
+    /// (default 0; 90 points up).
+    pub fn zero_angle(mut self, degrees: f64) -> Self {
+        self.polar.zero = degrees;
+        self
+    }
+
+    /// Angles grow clockwise (default: counterclockwise).
+    pub fn clockwise(mut self, clockwise: bool) -> Self {
+        self.polar.clockwise = clockwise;
+        self
+    }
+
+    /// The unit of the angle column (default: degrees).
+    pub fn angle_unit(mut self, unit: AngleUnit) -> Self {
+        self.polar.unit = unit;
+        self
+    }
+
+    /// Shows only the angles in `range` (at most one turn).
+    pub fn sector(mut self, range: std::ops::RangeInclusive<f64>) -> Self {
+        self.polar.sector = Some([*range.start(), *range.end()]);
+        self
+    }
+
+    /// A hole at the centre, as a share of the radius (`0..=0.9`).
+    pub fn inner_radius(mut self, share: f32) -> Self {
+        self.polar.inner = share;
+        self
+    }
+
+    /// Circular grid rings (default), or polygons over a rose's categories.
+    pub fn grid_shape(mut self, shape: GridShape) -> Self {
+        self.polar.grid = Some(shape);
+        self
+    }
+
+    /// Shows the plot with the items `build` adds.
+    pub fn show<'a, R>(
+        self,
+        ui: &mut egui::Ui,
+        build: impl FnOnce(&mut PolarPlotUi<'a>) -> R,
+    ) -> PlotResponse<R> {
+        let mut plot_ui = PolarPlotUi {
+            items: Vec::new(),
+            marks: Vec::new(),
+        };
+        let inner = build(&mut plot_ui);
+        let mut options = self.options;
+        options.polar = true;
+        let mut kind = General::new(plot_ui.items, plot_ui.marks, Some(self.polar));
+        shell::show(ui, self.id, &options, &mut kind, inner)
+    }
+}
+
+/// The items of one frame of a [`PolarPlot`]: the kinds the renderer draws
+/// on polar axes.
+pub struct PolarPlotUi<'a> {
+    items: Vec<Item<'a>>,
+    marks: Vec<Mark<'a>>,
+}
+
+impl<'a> PolarPlotUi<'a> {
+    /// Adds a line: x is the angle, y the radius.
+    pub fn line(&mut self, line: Line<'a>) {
+        self.items.push(Item::Line(line));
+    }
+
+    /// Adds markers: x is the angle, y the radius.
+    pub fn points(&mut self, points: Points<'a>) {
+        self.items.push(Item::Points(points));
+    }
+
+    /// Adds a rose: one bar per category around the turn.
+    pub fn bar_chart(&mut self, bars: BarChart<'a>) {
+        self.items.push(Item::Bars(bars));
+    }
+
+    /// Adds a heatmap of annular cells: x is the angle, y the radius.
+    pub fn heatmap(&mut self, heatmap: Heatmap<'a>) {
+        self.items.push(Item::Heatmap(heatmap));
+    }
+
+    /// Adds text at a fraction of the plot area.
+    pub fn text(&mut self, text: Text) {
+        self.marks.push(Mark::Text(text));
+    }
+
+    /// Adds a boxed note at a fraction of the plot area.
+    pub fn note(&mut self, note: Note) {
+        self.marks.push(Mark::Note(note));
+    }
+
+    /// Adds arrows between fractions of the plot area.
+    pub fn arrows(&mut self, arrows: Arrows<'a>) {
+        self.marks.push(Mark::Arrows(arrows));
+    }
+}
+
+/// A radar (spider) chart: one polygon per series over named categories
+/// around the turn, all on one radius.
+///
+/// ```no_run
+/// # fn ui(ui: &mut egui::Ui, a: &[f64]) {
+/// use egui_figure::{RadarChart, RadarPolygon};
+///
+/// RadarChart::new("skills")
+///     .categories(["Speed", "Power", "Range", "Cost", "Comfort"])
+///     .show(ui, |radar| {
+///         radar.polygon(RadarPolygon::new("Model A", a).fill(true));
+///     });
+/// # }
+/// ```
+///
+/// A hover or click reports the category row of a vertex, outline or fill
+/// ([`DataIndex::Point`](crate::DataIndex::Point)); the arrow keys step
+/// along the categories and across the polygons. The radius zooms as on a
+/// [`PolarPlot`], value labels drag, and the decorations (the title, the
+/// legend, the radius label ray and each category label) drag.
+#[derive(Clone, Debug)]
+pub struct RadarChart {
+    id: egui::Id,
+    pub(crate) options: Options,
+    polar: PolarSpec,
+}
+
+plot_builders!(RadarChart);
+
+impl RadarChart {
+    /// A radar chart with the id `id_salt` (unique among the app's plots).
+    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+        Self {
+            id: egui::Id::unique(id_salt),
+            options: Options::default(),
+            polar: PolarSpec::radar(Vec::new()),
+        }
+    }
+
+    /// The chart's id.
+    pub fn id(&self) -> egui::Id {
+        self.id
+    }
+
+    /// The category names around the turn, one per polygon value.
+    pub fn categories<S: AsRef<str>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.polar.categories = Some(
+            names
+                .into_iter()
+                .map(|name| name.as_ref().to_owned())
+                .collect(),
+        );
+        self
+    }
+
+    /// A fixed radius range (default: fitted to the data, from 0).
+    pub fn range(mut self, range: std::ops::RangeInclusive<f64>) -> Self {
+        self.polar.radius = Some([*range.start(), *range.end()]);
+        self
+    }
+
+    /// Where the first category points, in degrees counterclockwise from
+    /// the right (default 90: up).
+    pub fn zero_angle(mut self, degrees: f64) -> Self {
+        self.polar.zero = degrees;
+        self
+    }
+
+    /// The categories run clockwise (default) or counterclockwise.
+    pub fn clockwise(mut self, clockwise: bool) -> Self {
+        self.polar.clockwise = clockwise;
+        self
+    }
+
+    /// Polygon grid rings (default) or circles.
+    pub fn grid_shape(mut self, shape: GridShape) -> Self {
+        self.polar.grid = Some(shape);
+        self
+    }
+
+    /// Shows the chart with the polygons `build` adds.
+    pub fn show<'a, R>(
+        self,
+        ui: &mut egui::Ui,
+        build: impl FnOnce(&mut RadarUi<'a>) -> R,
+    ) -> PlotResponse<R> {
+        let mut radar = RadarUi {
+            items: Vec::new(),
+            marks: Vec::new(),
+        };
+        let inner = build(&mut radar);
+        let mut options = self.options;
+        options.polar = true;
+        let mut kind = General::new(radar.items, radar.marks, Some(self.polar));
+        shell::show(ui, self.id, &options, &mut kind, inner)
+    }
+}
+
+/// The polygons and annotations of one frame of a [`RadarChart`].
+pub struct RadarUi<'a> {
+    items: Vec<Item<'a>>,
+    marks: Vec<Mark<'a>>,
+}
+
+impl<'a> RadarUi<'a> {
+    /// Adds a polygon.
+    pub fn polygon(&mut self, polygon: RadarPolygon<'a>) {
+        self.items.push(Item::Radar(polygon));
+    }
+
+    /// Adds text at a fraction of the plot area.
+    pub fn text(&mut self, text: Text) {
+        self.marks.push(Mark::Text(text));
+    }
+
+    /// Adds a boxed note at a fraction of the plot area.
+    pub fn note(&mut self, note: Note) {
+        self.marks.push(Mark::Note(note));
+    }
+
+    /// Adds arrows between fractions of the plot area.
+    pub fn arrows(&mut self, arrows: Arrows<'a>) {
+        self.marks.push(Mark::Arrows(arrows));
+    }
+}

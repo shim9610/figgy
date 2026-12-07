@@ -7,7 +7,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
-use egui_figure::{Arrows, Band, BoxPlot, Candles, HLine, LineStyle, Note, Span, Text, VLine};
+use egui_figure::{
+    Arrows, Band, BoxPlot, Candles, HLine, LineStyle, Note, PolarPlot, RadarChart, RadarPolygon,
+    Span, Text, VLine,
+};
 use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
     Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
@@ -1510,4 +1513,340 @@ fn a_restyle_keeps_a_dragged_annotation() {
         "{:?}",
         harness.state().data.seen.errors
     );
+}
+
+// ---- polar plots and radar charts ----
+
+struct Polar {
+    theta: Vec<f64>,
+    r: Vec<f64>,
+    ptheta: Vec<f64>,
+    pr: Vec<f64>,
+    seen: Seen,
+}
+
+fn polar_data() -> Polar {
+    let theta: Vec<f64> = (0..=360).map(f64::from).collect();
+    let r = theta
+        .iter()
+        .map(|t| 2.0 + (3.0 * t.to_radians()).cos())
+        .collect();
+    let ptheta: Vec<f64> = (0..12).map(|i| f64::from(i) * 30.0).collect();
+    let pr = ptheta.iter().map(|_| 2.0).collect();
+    Polar {
+        theta,
+        r,
+        ptheta,
+        pr,
+        seen: Seen::default(),
+    }
+}
+
+fn show_polar(ui: &mut egui::Ui, p: &mut Polar) {
+    let response = PolarPlot::new("polar")
+        .legend(Legend::default())
+        .title("Polar")
+        .show(ui, |plot_ui| {
+            plot_ui.line(
+                Line::new("rose", p.theta.as_slice(), p.r.as_slice())
+                    .color(RED)
+                    .width(2.0),
+            );
+            plot_ui.points(
+                Points::new("ring", p.ptheta.as_slice(), p.pr.as_slice())
+                    .color(BLUE)
+                    .radius(5.0),
+            );
+            plot_ui.note(Note::new("unit", [0.02, 0.02], "unit: m").fill(GREEN));
+        });
+    p.seen.record(&response);
+}
+
+#[test]
+fn a_polar_plot_draws_picks_zooms_and_exports() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    assert!(count_color(&image, RED, 60) > 400, "the line draws");
+    assert!(count_color(&image, BLUE, 60) > 200, "the points draw");
+    assert!(
+        count_color(&image, GREEN, 40) > 200,
+        "the ratio-anchored note draws"
+    );
+    let bounds = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(bounds.x(), [0.0, 360.0], "the angle axis shows one turn");
+    assert!(bounds.min[1] <= 0.0, "the radius starts at 0: {bounds:?}");
+
+    // The point at angle 0 (radius 2) sits right of the centre.
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let center = plot.center();
+    let radius_px = plot.width().min(plot.height()) / 2.0;
+    // Find the blue marker along the 0° spoke.
+    let image = harness.render().expect("render");
+    let x = (0..radius_px as i32 + 10)
+        .map(|d| center.x + d as f32)
+        .find(|&x| close(*image.get_pixel(x as u32, center.y as u32), BLUE, 60))
+        .expect("the marker at angle 0");
+    let at = egui::pos2(x + 4.0, center.y);
+    harness.hover_at(at);
+    harness.run_steps(4);
+    match &harness.state().seen.hovered {
+        Some(DataIndex::Point { index, .. }) => assert_eq!(*index, 0),
+        other => panic!("point 0 hovered, got {other:?}"),
+    }
+    click(&mut harness, at);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Point { index, .. }) => assert_eq!(*index, 0),
+        other => panic!("point 0 selected, got {other:?}"),
+    }
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Point { index, .. }) => assert_eq!(*index, 1),
+        other => panic!("point 1 selected, got {other:?}"),
+    }
+
+    // A zoom acts on the radius only; a double click resets it.
+    harness.hover_at(center + egui::vec2(10.0, 10.0));
+    harness.step();
+    harness.event(egui::Event::Zoom(2.0));
+    harness.run_steps(3);
+    let zoomed = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(zoomed.x(), [0.0, 360.0], "the angle axis does not move");
+    assert!(
+        zoomed.max[1] < bounds.max[1],
+        "the radius zoomed in: {zoomed:?} from {bounds:?}"
+    );
+    // Half a second on, so the earlier click does not make a triple click.
+    harness.run_steps(30);
+    double_click(&mut harness, plot.left_bottom() + egui::vec2(8.0, -8.0));
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().seen.bounds,
+        Some(bounds),
+        "a double click resets"
+    );
+
+    // PNG export at 1x and 2x.
+    let id = harness.state().seen.id.expect("id");
+    let ctx = harness.ctx.clone();
+    let one = egui_figure::export_png(&ctx, id, ExportScale::X1).expect("1x");
+    let two = egui_figure::export_png(&ctx, id, ExportScale::X2).expect("2x");
+    let (w1, h1) = png_size(&one);
+    assert_eq!(png_size(&two), (w1 * 2, h1 * 2));
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+#[test]
+fn a_polar_plot_hides_items_and_drags_its_note() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    harness.run_steps(3);
+    let before = harness.render().expect("render");
+    // The legend's "ring" row hides the points.
+    let rect = harness.state().seen.rect.expect("rect");
+    let swatch = (0..rect.height() as u32 / 3)
+        .flat_map(|y| (rect.width() as u32 * 2 / 3..rect.width() as u32).map(move |x| (x, y)))
+        .find(|&(x, y)| close(*before.get_pixel(x, y), BLUE, 40))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("the ring's legend swatch");
+    click(&mut harness, swatch);
+    harness.run_steps(2);
+    let hidden = harness.render().expect("render");
+    assert!(
+        count_color(&hidden, BLUE, 60) < count_color(&before, BLUE, 60) / 4,
+        "the points are hidden"
+    );
+    click(&mut harness, swatch);
+    harness.run_steps(2);
+    let shown = harness.render().expect("render");
+    assert!(count_color(&shown, BLUE, 60) > 200, "the points are back");
+
+    // The note, at a fraction of the plot area, selects and drags.
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let note = plot.min + egui::vec2(0.02 * plot.width() + 20.0, 0.02 * plot.height() + 8.0);
+    click(&mut harness, note);
+    assert_eq!(
+        harness.state().seen.selected_annotation.as_deref(),
+        Some("unit")
+    );
+    let shift = egui::vec2(60.0, 300.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        note,
+        note + shift,
+        6,
+    );
+    harness.run_steps(2);
+    let moved = harness.render().expect("render");
+    assert!(note_at(&moved, note + shift), "the note moved");
+    assert!(!note_at(&moved, note), "the note left its place");
+}
+
+/// The radius label ray turns when dragged.
+#[test]
+fn a_polar_plot_turns_its_radius_labels() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    harness.run_steps(3);
+    let before = harness.render().expect("render");
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let center = plot.center();
+    let radius_px = plot.width().min(plot.height()) / 2.0;
+    // The radius labels' ink: the darkest pixels near the upward spoke,
+    // above the centre.
+    let at = (0..(radius_px as i32 * 3 / 4))
+        .flat_map(|d| (-12..=12).map(move |dx| (center.x as i32 + dx, center.y as i32 - 20 - d)))
+        .min_by_key(|&(x, y)| {
+            let p = before.get_pixel(x as u32, y as u32).0;
+            u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+        })
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("radius label ink");
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        at,
+        egui::pos2(center.x + radius_px * 0.5, center.y + radius_px * 0.4),
+        8,
+    );
+    harness.run_steps(2);
+    let after = harness.render().expect("render");
+    assert_ne!(before.as_raw(), after.as_raw(), "the ray turned");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+struct Radar {
+    a: Vec<f64>,
+    b: Vec<f64>,
+    seen: Seen,
+}
+
+fn show_radar(ui: &mut egui::Ui, radar: &mut Radar) {
+    let labels: Vec<String> = radar.a.iter().map(|v| format!("{v:.0}")).collect();
+    let response = RadarChart::new("radar")
+        .categories(["Speed", "Power", "Range", "Cost", "Comfort", "Safety"])
+        .range(0.0..=10.0)
+        .legend(Legend::default())
+        .show(ui, |r| {
+            r.polygon(
+                RadarPolygon::new("A", radar.a.as_slice())
+                    .color(RED)
+                    .value_labels(&labels, false),
+            );
+            r.polygon(
+                RadarPolygon::new("B", radar.b.as_slice())
+                    .color(BLUE)
+                    .fill(false),
+            );
+        });
+    radar.seen.record(&response);
+}
+
+#[test]
+fn a_radar_chart_draws_picks_steps_and_exports() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (560.0, 480.0),
+        1.0,
+        show_radar,
+        Radar {
+            a: vec![8.0, 6.0, 7.0, 4.0, 9.0, 5.0],
+            b: vec![5.0, 9.0, 4.0, 8.0, 3.0, 7.0],
+            seen: Seen::default(),
+        },
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    assert!(count_color(&image, RED, 70) > 300, "polygon A draws");
+    assert!(count_color(&image, BLUE, 70) > 200, "polygon B draws");
+    let bounds = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(bounds.y(), [0.0, 10.0], "the fixed radius range");
+
+    // Category 1 (Power) points 60° clockwise from up: polygon B's vertex
+    // there is at radius 9 of 10 (A's, at 6, carries a value label).
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let center = plot.center();
+    // B's Power vertex is its rightmost ink above the centre.
+    // (The legend, in the top-right corner, is left out.)
+    let right = (plot.right() - 0.18 * plot.width()) as u32;
+    let vertex = (0..center.y as u32)
+        .flat_map(|y| (0..right).map(move |x| (x, y)))
+        .filter(|&(x, y)| close(*image.get_pixel(x, y), BLUE, 60))
+        .max_by_key(|&(x, _)| x)
+        .map(|(x, y)| egui::pos2(x as f32 - 2.0, y as f32))
+        .expect("B's Power vertex");
+    harness.hover_at(vertex);
+    harness.run_steps(4);
+    match &harness.state().seen.hovered {
+        Some(DataIndex::Point { index, .. }) => assert_eq!(*index, 1),
+        other => panic!("B's vertex 1 hovered, got {other:?}"),
+    }
+    click(&mut harness, vertex);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Point { series_id, index }) => {
+            assert_eq!(*index, 1);
+            assert_eq!(series_id, "item1");
+        }
+        other => panic!("B's vertex 1 selected, got {other:?}"),
+    }
+    // The arrow keys step along the categories and across the polygons.
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Point { index, .. }) => assert_eq!(*index, 2),
+        other => panic!("vertex 2 selected, got {other:?}"),
+    }
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run_steps(2);
+    let across = harness.state().seen.selected.clone();
+    assert!(
+        matches!(&across, Some(DataIndex::Point { series_id, .. }) if series_id == "item0"),
+        "the step crossed to polygon A: {across:?}"
+    );
+    // A's value label at Power drags: it sits by A's vertex, on the
+    // spoke between the centre and B's vertex.
+    let label = center + (vertex - center) * (6.0 / 9.0);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(30);
+    let before = harness.render().expect("render");
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        label,
+        label + egui::vec2(40.0, 30.0),
+        5,
+    );
+    harness.run_steps(2);
+    let after = harness.render().expect("render");
+    assert_ne!(before.as_raw(), after.as_raw(), "the value label moved");
+    // PNG export at 1x and 2x.
+    let id = harness.state().seen.id.expect("id");
+    let ctx = harness.ctx.clone();
+    let one = egui_figure::export_png(&ctx, id, ExportScale::X1).expect("1x");
+    let two = egui_figure::export_png(&ctx, id, ExportScale::X2).expect("2x");
+    let (w1, h1) = png_size(&one);
+    assert_eq!(png_size(&two), (w1 * 2, h1 * 2));
+    assert!(harness.state().seen.errors.is_empty());
 }

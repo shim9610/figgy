@@ -53,6 +53,7 @@ mod monotonic;
 mod options;
 mod paint;
 mod plot;
+mod polar;
 mod response;
 mod shell;
 mod slot;
@@ -64,10 +65,12 @@ pub use error::Error;
 pub use export::ExportScale;
 pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points,
+    RadarPolygon,
 };
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{Corner, Legend};
 pub use plot::{Plot, PlotUi, export_png};
+pub use polar::{PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 
@@ -77,6 +80,8 @@ pub use renderer::ColorMap;
 pub use renderer::monotonic::{MonotonicSlices, MonotonicSource};
 /// figgy's theme families, for [`FiggyStyle::named`].
 pub use renderer::theme::ThemeFamily;
+/// Polar axes' angle unit and grid shape, and a radar polygon's marker.
+pub use renderer::{AngleUnit, GridShape, RadarMarker};
 /// The host data an item takes: implemented for `[f64]`, `[f32]` and
 /// other slices, and implementable for a host type.
 pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnSource};

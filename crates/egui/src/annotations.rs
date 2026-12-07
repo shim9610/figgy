@@ -319,6 +319,8 @@ struct Ink<'c> {
     fill: Color,
     border: Color,
     pixels_per_point: f32,
+    /// Positions are fractions of the plot area.
+    ratio: bool,
 }
 
 impl Ink<'_> {
@@ -354,8 +356,17 @@ fn align(anchor: egui::Align2) -> NoteAlign {
     }
 }
 
-fn data([x, y]: [f64; 2]) -> Anchor {
-    Anchor::Data { x, y }
+impl Ink<'_> {
+    fn anchor(&self, [x, y]: [f64; 2]) -> Anchor {
+        if self.ratio {
+            Anchor::Ratio {
+                x: x as f32,
+                y: y as f32,
+            }
+        } else {
+            Anchor::Data { x, y }
+        }
+    }
 }
 
 impl Mark<'_> {
@@ -363,7 +374,7 @@ impl Mark<'_> {
     /// name, and the arrow's index for [`Arrows`]).
     fn write(&self, ink: &Ink<'_>, out: &mut Vec<Annotation>) {
         let text = |text: &Text, box_style: Option<BoxStyle>| AnnotationKind::Text {
-            anchor: data(text.position),
+            anchor: ink.anchor(text.position),
             text: ink.text(&text.text, text.color, text.font_size),
             box_style,
             align: align(text.anchor),
@@ -435,8 +446,8 @@ impl Mark<'_> {
                 for (index, (from, to)) in arrows.origins.iter().zip(arrows.tips).enumerate() {
                     out.push(
                         Annotation::new(AnnotationKind::Arrow {
-                            from: data(*from),
-                            to: data(*to),
+                            from: ink.anchor(*from),
+                            to: ink.anchor(*to),
                             style: style.clone(),
                             text: None,
                         })
@@ -525,7 +536,15 @@ fn reference(
 
 /// Writes `marks` as `config`'s annotation layer, in the colour and font of
 /// its tick labels, with notes boxed as its legend is.
-pub(crate) fn write_layer(config: &mut Config, marks: &[Mark<'_>], pixels_per_point: f32) {
+///
+/// With `ratio`, positions are fractions of the plot area (`[0, 0]` its
+/// top-left corner): the anchors polar axes draw.
+pub(crate) fn write_layer(
+    config: &mut Config,
+    marks: &[Mark<'_>],
+    pixels_per_point: f32,
+    ratio: bool,
+) {
     let labels = &config.left_y.label_style;
     let font = labels.label_font.clone();
     let ink = Ink {
@@ -535,6 +554,7 @@ pub(crate) fn write_layer(config: &mut Config, marks: &[Mark<'_>], pixels_per_po
         fill: config.legend.bg_color,
         border: config.legend.border_color,
         pixels_per_point,
+        ratio,
     };
     let mut items = Vec::new();
     for mark in marks {

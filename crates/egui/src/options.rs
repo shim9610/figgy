@@ -61,6 +61,8 @@ pub(crate) struct Options {
     pub(crate) height: Option<f32>,
     pub(crate) view_aspect: Option<f32>,
     pub(crate) style: Option<FiggyStyle>,
+    /// The plot is on polar axes: navigation acts on the radius only.
+    pub(crate) polar: bool,
 }
 
 impl Default for Options {
@@ -88,6 +90,7 @@ impl Default for Options {
             height: None,
             view_aspect: None,
             style: None,
+            polar: false,
         }
     }
 }

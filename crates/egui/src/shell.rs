@@ -197,7 +197,7 @@ pub(crate) fn show<R, K: PlotKind>(
         &response,
         rect,
         pixels_per_point,
-        options.allow_drag && !options.allow_plot_area_edit,
+        options.allow_drag && !options.allow_plot_area_edit && !options.polar,
     );
     let panel = panel_px(rect, pixels_per_point);
     let clicked_at = response
@@ -255,7 +255,12 @@ pub(crate) fn show<R, K: PlotKind>(
             .hover
             .zip(config.and_then(|config| config.data_area().ok()))
             .zip(bounds)
-            .map(|((at, area), bounds)| px_to_data(at, area.0, bounds));
+            .and_then(
+                |((at, area), bounds)| match config.and_then(Config::polar) {
+                    Some(_) => config.and_then(|config| polar_to_data(config, at)),
+                    None => Some(px_to_data(at, area.0, bounds)),
+                },
+            );
         let hovered = slot.pointer.hovered.as_ref().map(DataIndex::from_picked);
         let tooltip = options
             .show_tooltip
@@ -302,21 +307,24 @@ pub(crate) fn show<R, K: PlotKind>(
             data.insert_temp(group, LinkMemory { bounds, generation });
         });
     }
-    let cursor = options.link_cursor.map(|(group, axes)| {
-        let shared: Option<CursorMemory> = ui.ctx().data(|data| data.get_temp(group));
-        if shown.pointer.is_some() || shared.is_some_and(|shared| shared.owner == id) {
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(
-                    group,
-                    CursorMemory {
-                        owner: id,
-                        at: shown.pointer,
-                    },
-                );
-            });
-        }
-        (shared, axes)
-    });
+    let cursor = options
+        .link_cursor
+        .filter(|_| !options.polar)
+        .map(|(group, axes)| {
+            let shared: Option<CursorMemory> = ui.ctx().data(|data| data.get_temp(group));
+            if shown.pointer.is_some() || shared.is_some_and(|shared| shared.owner == id) {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        group,
+                        CursorMemory {
+                            owner: id,
+                            at: shown.pointer,
+                        },
+                    );
+                });
+            }
+            (shared, axes)
+        });
     ui.ctx()
         .data_mut(|data| data.insert_temp(id, memory.clone()));
 
@@ -428,11 +436,22 @@ fn update<K: PlotKind>(
             outcome.pan[1] + nav.scroll[1],
         ];
         let mut next = current;
-        if pan != [0.0, 0.0] {
-            next = panned(next, area, pan);
-        }
-        if let Some((factor, at)) = nav.zoom {
-            next = zoomed(next, area, factor, at);
+        if config.polar().is_some() {
+            // The radius zooms about the centre; the angle axis only picks
+            // its ticks.
+            if let Some((factor, _)) = nav.zoom {
+                let f = f64::from(factor[1]);
+                if f > 0.0 && f.is_finite() {
+                    next.max[1] = next.min[1] + (next.max[1] - next.min[1]) / f;
+                }
+            }
+        } else {
+            if pan != [0.0, 0.0] {
+                next = panned(next, area, pan);
+            }
+            if let Some((factor, at)) = nav.zoom {
+                next = zoomed(next, area, factor, at);
+            }
         }
         if let Some([x0, y0, x1, y1]) = nav.boxed {
             let a = px_to_data([x0, y0], area, current);
@@ -503,11 +522,15 @@ fn navigation(
         let at = [at.x * pixels_per_point, at.y * pixels_per_point];
         if options.allow_zoom && zoom != egui::Vec2::splat(1.0) {
             nav.zoom = Some(([zoom.x, zoom.y], at));
+        } else if options.polar && options.allow_zoom && scroll.y != 0.0 {
+            // On polar axes a scroll zooms the radius: there is nothing
+            // linear to pan.
+            nav.zoom = Some(([1.0, (scroll.y / 200.0).exp()], at));
         } else if options.allow_scroll && scroll != egui::Vec2::ZERO {
             nav.scroll = [scroll.x * pixels_per_point, scroll.y * pixels_per_point];
         }
     }
-    if options.allow_boxed_zoom {
+    if options.allow_boxed_zoom && !options.polar {
         let secondary = egui::PointerButton::Secondary;
         if response.drag_started_by(secondary) {
             memory.box_start = response.interact_pointer_pos();
@@ -593,6 +616,31 @@ fn adjust(fitted: PlotBounds, options: &Options) -> PlotBounds {
         y = [y[0].min(min), y[1].max(max)];
     }
     PlotBounds::from_ranges(x, y)
+}
+
+/// A physical pixel in a polar plot's data coordinates, `[angle,
+/// radius]`: the inverse of the display mapping through the document's
+/// polar geometry and options.
+fn polar_to_data(config: &Config, at: [f32; 2]) -> Option<[f64; 2]> {
+    let polar = config.polar()?;
+    let geometry = config.polar_geometry()?;
+    let dx = f64::from(at[0] - geometry.center[0]);
+    let dy = f64::from(geometry.center[1] - at[1]);
+    let span = f64::from(geometry.radius - geometry.inner_radius).max(1e-9);
+    let fraction = (dx.hypot(dy) - f64::from(geometry.inner_radius)) / span;
+    let (r0, r1) = config.left_y.data_range();
+    let screen = dy.atan2(dx).to_degrees();
+    let degrees = if polar.clockwise {
+        polar.zero_angle_degrees - screen
+    } else {
+        screen - polar.zero_angle_degrees
+    }
+    .rem_euclid(360.0);
+    let turn = match polar.angle_unit {
+        renderer::AngleUnit::Radians => std::f64::consts::TAU,
+        _ => 360.0,
+    };
+    Some([degrees / 360.0 * turn, r0 + fraction * (r1 - r0)])
 }
 
 /// A physical pixel in data coordinates.
