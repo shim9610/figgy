@@ -1,8 +1,8 @@
 //! What egui_figure draws inside egui, in one eframe window: lines and
 //! areas with annotations, points with error bars, bars, a histogram of
 //! host-binned data, a heatmap, box plots of host summaries, candlesticks,
-//! a band, a live plot of a million samples, a polar plot, a radar chart
-//! and a sunburst.
+//! a band, a live plot of a million samples, a polar plot, a radar chart,
+//! a sunburst, and 3D surfaces, lines and points.
 //!
 //! Run with:
 //! `cargo run -p egui_figure --example gallery`
@@ -10,7 +10,7 @@
 //! `-- --capture <dir>` takes the window's own screenshots
 //! (`ViewportCommand::Screenshot`) in dark and light, writes
 //! `egui-gallery-dark.png` and `egui-gallery-light.png` to `<dir>`, and
-//! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1450x24"
+//! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1850x24"
 //! cargo run -p egui_figure --example gallery -- --capture <dir>`.
 
 use std::sync::Arc;
@@ -22,7 +22,10 @@ use egui_figure::{
     HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine,
     MonotonicPlot, Note, Plot, Points, Span,
 };
-use egui_figure::{PieChart, PolarPlot, RadarChart, RadarPolygon, Slice};
+use egui_figure::{
+    Line3D, PieChart, Plot3D, Points3D, PolarPlot, Projection3d, RadarChart, RadarPolygon, Slice,
+    Surface,
+};
 
 const LIVE_WINDOW: usize = 1_000_000;
 const LIVE_STEP: usize = 5_000;
@@ -62,6 +65,14 @@ struct Data {
     /// Two models' scores over six categories.
     model_a: Vec<f64>,
     model_b: Vec<f64>,
+    /// A terrain grid, one column of heights per x, with a trail over it.
+    grid: Vec<f64>,
+    terrain: Vec<Vec<f64>>,
+    trail: [Vec<f64>; 3],
+    /// A point cloud: three clusters.
+    cloud: [Vec<f64>; 3],
+    /// A wave surface.
+    wave: Vec<Vec<f64>>,
 }
 
 impl Data {
@@ -147,8 +158,67 @@ impl Data {
                 .collect(),
             model_a: vec![8.0, 6.5, 7.0, 4.5, 9.0, 6.0],
             model_b: vec![5.5, 9.0, 4.5, 8.0, 5.0, 7.5],
+            grid: (0..40).map(|i| f64::from(i) / 39.0 * 6.0 - 3.0).collect(),
+            terrain: (0..40)
+                .map(|i| {
+                    let x = f64::from(i) / 39.0 * 6.0 - 3.0;
+                    (0..40)
+                        .map(|j| {
+                            let y = f64::from(j) / 39.0 * 6.0 - 3.0;
+                            terrain(x, y)
+                        })
+                        .collect()
+                })
+                .collect(),
+            trail: {
+                let t: Vec<f64> = (0..60).map(|i| f64::from(i) / 59.0).collect();
+                let x: Vec<f64> = t.iter().map(|t| -2.4 + 4.4 * t).collect();
+                let y: Vec<f64> = t
+                    .iter()
+                    .map(|t| -1.8 + 2.6 * t + 0.8 * (6.0 * t).sin())
+                    .collect();
+                let z = x
+                    .iter()
+                    .zip(&y)
+                    .map(|(x, y)| terrain(*x, *y) + 0.05)
+                    .collect();
+                [x, y, z]
+            },
+            cloud: {
+                let centers = [[-1.0, -1.0, 0.5], [1.2, 0.4, 1.8], [-0.2, 1.4, 3.0]];
+                let mut out = [Vec::new(), Vec::new(), Vec::new()];
+                for i in 0..360 {
+                    let c = centers[i % 3];
+                    let f = i as f64;
+                    let jitter =
+                        |k: f64| ((f * 12.9898 + k * 78.233).sin() * 43758.5453).fract() - 0.5;
+                    for axis in 0..3 {
+                        out[axis].push(c[axis] + 0.9 * jitter(axis as f64 + 1.0));
+                    }
+                }
+                out
+            },
+            wave: (0..40)
+                .map(|i| {
+                    let x = f64::from(i) / 39.0 * 6.0 - 3.0;
+                    (0..40)
+                        .map(|j| {
+                            let y = f64::from(j) / 39.0 * 6.0 - 3.0;
+                            let r = (x * x + y * y).sqrt();
+                            (2.0 * r).cos() * (-0.25 * r).exp()
+                        })
+                        .collect()
+                })
+                .collect(),
         }
     }
+}
+
+/// A terrain's height: two hills and a valley.
+fn terrain(x: f64, y: f64) -> f64 {
+    let hill =
+        |cx: f64, cy: f64, h: f64, w: f64| h * (-((x - cx).powi(2) + (y - cy).powi(2)) / w).exp();
+    hill(-1.0, -0.6, 1.6, 1.4) + hill(1.4, 1.0, 1.1, 0.9) - hill(0.6, -1.6, 0.5, 0.8)
 }
 
 /// Five-number summaries of five groups, as a host computes them.
@@ -208,7 +278,9 @@ impl Gallery {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            let height = (ui.available_height() - 24.0) / 4.0;
+            // The last row stays inside the window: a 3D plot past its edge
+            // draws no data until #573 is fixed.
+            let height = (ui.available_height() - 48.0) / 5.0;
             let width = (ui.available_width() - 16.0) / 3.0;
             ui.horizontal(|ui| {
                 Plot::new("lines")
@@ -422,6 +494,70 @@ impl Gallery {
                         pie.slice(Slice::new("Other", 12.0));
                     });
             });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                Plot3D::new("terrain")
+                    .title("3D surface (publication look)")
+                    .publication(true)
+                    .azimuth(-58.0)
+                    .elevation(28.0)
+                    .distance(2.6)
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot| {
+                        plot.surface(
+                            Surface::new(
+                                "terrain",
+                                data.grid.as_slice(),
+                                data.grid.as_slice(),
+                                data.terrain.iter().map(Vec::as_slice),
+                            )
+                            .contours((-4..=16).map(|k| f64::from(k) * 0.1)),
+                        );
+                        let [x, y, z] = &data.trail;
+                        plot.line(
+                            Line3D::new("trail", x.as_slice(), y.as_slice(), z.as_slice())
+                                .color(egui::Color32::from_rgb(230, 60, 60))
+                                .width(2.5),
+                        );
+                    });
+                let [cx, cy, cz] = &data.cloud;
+                Plot3D::new("cloud")
+                    .title("3D points, coloured by height")
+                    .azimuth(-40.0)
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot| {
+                        plot.points(
+                            Points3D::new("samples", cx.as_slice(), cy.as_slice(), cz.as_slice())
+                                .radius(3.0)
+                                .color_by_z(true)
+                                .colormap(egui_figure::ColorMap::Viridis),
+                        );
+                    });
+                Plot3D::new("wave")
+                    .title("Perspective wireframe")
+                    .projection(Projection3d::Perspective)
+                    .elevation(35.0)
+                    .distance(2.4)
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot| {
+                        plot.surface(
+                            Surface::new(
+                                "wave",
+                                data.grid.as_slice(),
+                                data.grid.as_slice(),
+                                data.wave.iter().map(Vec::as_slice),
+                            )
+                            .colormap(egui_figure::ColorMap::Magma)
+                            .wireframe(true),
+                        );
+                    });
+            });
         });
         ui.ctx().request_repaint();
         self.capture_frames(ui.ctx());
@@ -483,7 +619,7 @@ fn main() -> eframe::Result<()> {
         .map(|at| std::path::PathBuf::from(args.get(at + 1).map_or(".", String::as_str)));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1320.0, 1400.0])
+            .with_inner_size([1320.0, 1760.0])
             .with_title("egui_figure gallery"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

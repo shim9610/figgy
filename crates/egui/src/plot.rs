@@ -7,7 +7,7 @@ use renderer::{ExportOptions, ExportSource, LayoutState, Renderer, SeriesConfig}
 
 use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
 use crate::items::{
-    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Upload,
+    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Role, Upload,
 };
 use crate::options::{Options, plot_builders};
 use crate::plot3d::View3dSpec;
@@ -176,6 +176,8 @@ pub(crate) struct General<'a> {
     view_3d: Option<View3dSpec>,
     /// The chart was registered this frame, with the columns uploaded.
     created: bool,
+    /// The plot's id, from this frame's sync.
+    plot: Option<egui::Id>,
 }
 
 impl<'a> General<'a> {
@@ -190,6 +192,7 @@ impl<'a> General<'a> {
             polar,
             view_3d: None,
             created: false,
+            plot: None,
         }
     }
 
@@ -206,6 +209,43 @@ fn column_id(plot: egui::Id, index: usize, role: crate::items::Role) -> String {
 }
 
 impl General<'_> {
+    /// Fits the colour bar to the values it colours (a heatmap's or a
+    /// surface's cells, the heights of points coloured by height) from the
+    /// pool's statistics of their columns: a display range, as the axes'
+    /// fit is.
+    fn fit_colorbar(&self, renderer: &mut Renderer, id: renderer::ChartId) -> Result<(), Error> {
+        let Some(plot) = self.plot else {
+            return Ok(());
+        };
+        if renderer.chart(id)?.config().colorbar.is_none() {
+            return Ok(());
+        }
+        let mut extent = renderer::FitExtent::EMPTY;
+        let mut missing = None;
+        for (index, item) in self.items.iter().enumerate() {
+            item.for_each_upload(|role, _| {
+                let colored = match (item, role) {
+                    (Item::Heatmap(_) | Item::Surface(_), Role::Matrix(_)) => true,
+                    (Item::Points3D(points), Role::Z) => points.colors_by_z(),
+                    _ => false,
+                };
+                if colored {
+                    match renderer::Chart::slot_extent(&*renderer, &column_id(plot, index, role)) {
+                        Ok(column) => extent.union(&column),
+                        Err(error) => missing = Some(error),
+                    }
+                }
+            });
+        }
+        if let Some(error) = missing {
+            return Err(Error::Figgy(error));
+        }
+        let mut chart = renderer::Chart::as_given(renderer.chart(id)?.config().clone());
+        chart.auto_fit_colorbar_extent(&extent, 0.0);
+        renderer.chart_mut(id)?.set_config(chart.config().clone())?;
+        Ok(())
+    }
+
     /// The document and the visible series, written from the builders and
     /// items over `base`.
     fn document(
@@ -264,7 +304,7 @@ impl General<'_> {
         let colormap = self.items.iter().find_map(|item| match item {
             Item::Heatmap(heatmap) => Some(heatmap.colormap.as_ref()),
             Item::Surface(surface) => Some(surface.colormap.as_ref()),
-            Item::Points3D(points) if points.colors_by_z() => Some(None),
+            Item::Points3D(points) if points.colors_by_z() => Some(points.colormap.as_ref()),
             _ => None,
         });
         if let Some(map) = colormap {
@@ -383,6 +423,7 @@ impl PlotKind for General<'_> {
         let Target::Chart(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
+        self.plot = Some(frame.id);
         if self.created {
             // The columns `create` uploaded: record their generations.
             for (index, item) in self.items.iter().enumerate() {
@@ -446,6 +487,23 @@ impl PlotKind for General<'_> {
             shell::apply_style(renderer, Target::Chart(id), style, frame.pixels_per_point)?;
             slot.applied_style = Some((style.clone(), frame.pixels_per_point));
             restyled = true;
+            // The style writes its theme's colour map; one the host named
+            // on a heatmap, a surface or points coloured by height stays.
+            let named = self.items.iter().find_map(|item| match item {
+                Item::Heatmap(heatmap) => heatmap.colormap.as_ref(),
+                Item::Surface(surface) => surface.colormap.as_ref(),
+                Item::Points3D(points) if points.colors_by_z() => points.colormap.as_ref(),
+                _ => None,
+            });
+            if let Some(map) = named {
+                let mut config = renderer.chart(id)?.config().clone();
+                if let Some(bar) = config.colorbar.as_mut()
+                    && bar.colormap != *map
+                {
+                    bar.colormap = map.clone();
+                    renderer.chart_mut(id)?.set_config(config)?;
+                }
+            }
         }
         // The annotations, written after the style so they take its text
         // colour and font. A user's drag stays until the host changes them.
@@ -519,6 +577,7 @@ impl PlotKind for General<'_> {
         let ticket = renderer.chart(id)?.begin_auto_fit_all(0.05)?;
         let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
         renderer.commit_auto_fit_all(resolved)?;
+        self.fit_colorbar(renderer, id)?;
         if let Some(polar) = &self.polar {
             fit_polar(renderer, id, polar)?;
         }

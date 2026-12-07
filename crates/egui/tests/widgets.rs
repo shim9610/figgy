@@ -2430,3 +2430,49 @@ fn a_3d_plot_drags_its_title_and_note_and_keeps_its_camera_across_a_restyle() {
         harness.state().scene.seen.errors
     );
 }
+
+#[test]
+fn a_styled_surface_keeps_its_colour_map_and_its_colour_bar_fits_the_heights() {
+    // Heights from 10 to 11: a colour bar left at 0..1 would paint every
+    // cell with the map's top colour, and the style's theme would swap the
+    // named map for its own.
+    let mut data = scene();
+    for column in &mut data.heights {
+        for z in column.iter_mut() {
+            *z += 10.0;
+        }
+    }
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (560.0, 460.0),
+        1.0,
+        |ui, s: &mut Scene| {
+            let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+            Plot3D::new("styled surface").style(style).show(ui, |plot| {
+                plot.surface(
+                    Surface::new(
+                        "raised",
+                        s.gx.as_slice(),
+                        s.gy.as_slice(),
+                        s.heights.iter().map(Vec::as_slice),
+                    )
+                    .colormap(egui_figure::ColorMap::Viridis),
+                );
+            });
+        },
+        data,
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    let low = egui::Color32::from_rgb(68, 1, 84);
+    let high = egui::Color32::from_rgb(253, 231, 37);
+    assert!(
+        count_color(&image, low, 40) > 200,
+        "the low end of viridis is drawn"
+    );
+    assert!(
+        count_color(&image, high, 40) > 20,
+        "the high end of viridis is drawn"
+    );
+}

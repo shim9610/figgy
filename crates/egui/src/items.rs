@@ -949,11 +949,7 @@ impl<'a> Item<'a> {
             Self::Heatmap(heatmap) => {
                 3_u8.hash(hasher);
                 heatmap.columns.len().hash(hasher);
-                heatmap
-                    .colormap
-                    .as_ref()
-                    .map(|map| format!("{map:?}"))
-                    .hash(hasher);
+                hash_colormap(heatmap.colormap.as_ref(), hasher);
             }
         }
     }
@@ -1139,5 +1135,23 @@ impl std::fmt::Display for Role {
             Self::Record => f.write_str("record"),
             Self::Z => f.write_str("z"),
         }
+    }
+}
+
+/// Hashes a colour map by its debug form, written straight into `hasher`
+/// without building a string.
+pub(crate) fn hash_colormap(map: Option<&ColorMap>, hasher: &mut impl Hasher) {
+    struct Feed<'h, H: Hasher>(&'h mut H);
+    impl<H: Hasher> std::fmt::Write for Feed<'_, H> {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    map.is_some().hash(hasher);
+    if let Some(map) = map {
+        // Writing into a hasher cannot fail; the result is hashed too.
+        let written = std::fmt::Write::write_fmt(&mut Feed(hasher), format_args!("{map:?}"));
+        written.is_ok().hash(hasher);
     }
 }

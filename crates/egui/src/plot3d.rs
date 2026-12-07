@@ -14,7 +14,7 @@ use renderer::view3d::Projection3d;
 use renderer::{ColorMap, ColumnSource, Config, SeriesConfig, View3d};
 
 use crate::annotations::{Arrows, Mark, Note, Text};
-use crate::items::{Item, MarkerShape, Role, Source, borrow, color};
+use crate::items::{Item, MarkerShape, Role, Source, borrow, color, hash_colormap};
 use crate::options::{Options, plot_builders};
 use crate::plot::General;
 use crate::response::PlotResponse;
@@ -308,14 +308,11 @@ impl<'a> Surface<'a> {
 
     pub(crate) fn hash_style(&self, hasher: &mut impl Hasher) {
         self.columns.len().hash(hasher);
-        self.colormap
-            .as_ref()
-            .map(|m| format!("{m:?}"))
-            .hash(hasher);
-        self.levels
-            .as_ref()
-            .map(|levels| levels.iter().map(|l| l.to_bits()).collect::<Vec<_>>())
-            .hash(hasher);
+        hash_colormap(self.colormap.as_ref(), hasher);
+        self.levels.as_ref().map(Vec::len).hash(hasher);
+        for level in self.levels.iter().flatten() {
+            level.to_bits().hash(hasher);
+        }
         self.wireframe.hash(hasher);
     }
 
@@ -432,6 +429,7 @@ pub struct Points3D<'a> {
     radius: f32,
     shape: MarkerShape,
     by_z: bool,
+    pub(crate) colormap: Option<ColorMap>,
     pub(crate) revision: u64,
 }
 
@@ -452,6 +450,7 @@ impl<'a> Points3D<'a> {
             radius: 3.0,
             shape: MarkerShape::default(),
             by_z: false,
+            colormap: None,
             revision: 0,
         }
     }
@@ -480,6 +479,13 @@ impl<'a> Points3D<'a> {
         self
     }
 
+    /// The colour map of the heights when the markers are coloured by
+    /// height (default: the style's).
+    pub fn colormap(mut self, colormap: ColorMap) -> Self {
+        self.colormap = Some(colormap);
+        self
+    }
+
     /// The data's revision ([`Line::revision`](crate::Line::revision)).
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = revision;
@@ -502,6 +508,7 @@ impl<'a> Points3D<'a> {
         self.radius.to_bits().hash(hasher);
         self.shape.hash(hasher);
         self.by_z.hash(hasher);
+        hash_colormap(self.colormap.as_ref(), hasher);
     }
 
     pub(crate) fn series(
