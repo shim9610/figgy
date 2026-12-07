@@ -10,6 +10,10 @@
 //!   item takes the host's data as any [`ColumnSource`], such as `&[f64]`;
 //!   the plot uploads it to the GPU on first use and again only when the
 //!   item's `revision` or length changes.
+//! - [`PolarPlot`] and [`RadarChart`]: polar lines, points, roses and
+//!   annular heatmaps, and radar polygons ([`RadarPolygon`]).
+//! - [`PieChart`]: pie, donut and sunburst charts of the host's
+//!   [`Slice`]s.
 //! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views. A
 //!   [`MonotonicGroup`] lends the host's [`MonotonicSource`] for the frame;
 //!   the plot keeps no samples.

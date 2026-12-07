@@ -398,8 +398,9 @@ an edit.
 
 Most egui apps use the [egui_figure](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
 crate instead (#566), used as egui_plot's plots are: `Plot` for lines, points,
-bars, box plots, candles, bands, histograms, heatmaps and annotations, and
-`MonotonicPlot` for live monotonic plots, with egui_plot's navigation and
+bars, box plots, candles, bands, histograms, heatmaps and annotations,
+`PolarPlot`, `RadarChart` and `PieChart` for polar axes, radar polygons and
+pies, and `MonotonicPlot` for live monotonic plots, with egui_plot's navigation and
 figgy's interactions, and styles that follow `egui::Visuals`. The crate is built on the pattern below,
 which stays the low-level path for hosts that drive the renderer
 themselves.
@@ -1754,7 +1755,7 @@ cargo run --locked --release --manifest-path examples/egui/Cargo.toml --example 
 ### egui 통합 패턴 (요약)
 
 대부분의 egui 앱은 [egui_figure](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
-크레이트를 쓰면 된다(#566). egui_plot처럼 쓴다. 실시간 단조 플롯은 `MonotonicPlot`으로, 선·산점·막대·상자 그림·캔들·밴드·히스토그램·히트맵·주석은 `Plot`으로 그린다. egui_plot의 이동·확대 기능과
+크레이트를 쓰면 된다(#566). egui_plot처럼 쓴다. 실시간 단조 플롯은 `MonotonicPlot`으로, 선·산점·막대·상자 그림·캔들·밴드·히스토그램·히트맵·주석은 `Plot`으로, 극좌표·레이더·파이 차트는 `PolarPlot`·`RadarChart`·`PieChart`로 그린다. egui_plot의 이동·확대 기능과
 figgy 상호작용을 함께 지원하고, 스타일은 `egui::Visuals`를 따른다. 이 크레이트는 아래 패턴 위에 만들었으며,
 렌더러를 직접 다루는 호스트에게는 아래 패턴이 저수준 경로로 남는다.
 

@@ -17,7 +17,8 @@ as at a hundred million, and the plot keeps no copy of them (see
 annotations (a span, a reference line, an arrow and a boxed note), points
 with error bars, bars, a histogram the host binned, a heatmap, a
 `MonotonicPlot` sliding through a million samples, box plots of the host's
-summaries, candlesticks and a band, following egui's visuals.*
+summaries, candlesticks, a band, a `PolarPlot` of an antenna pattern, a
+`RadarChart` and a `PieChart` sunburst, following egui's visuals.*
 
 ## Usage
 
@@ -90,6 +91,35 @@ MonotonicPlot::new("sensors").show(ui, |plot_ui| {
     );
 });
 ```
+
+### Polar plots, radar charts and pies
+
+```rust,ignore
+use egui_figure::{Line, PieChart, PolarPlot, RadarChart, RadarPolygon, Slice};
+
+PolarPlot::new("antenna").zero_angle(90.0).clockwise(true).show(ui, |plot_ui| {
+    plot_ui.line(Line::new("gain", &bearing[..], &gain[..]).fill(0.0));
+});
+RadarChart::new("models")
+    .categories(["Speed", "Power", "Range", "Cost"])
+    .show(ui, |radar| radar.polygon(RadarPolygon::new("A", &scores[..])));
+PieChart::new("share").donut(0.4).show(ui, |pie| {
+    pie.slice(Slice::new("Compute", 42.0).children([Slice::new("GPU", 30.0), Slice::new("CPU", 12.0)]));
+    pie.slice(Slice::new("Storage", 28.0));
+});
+```
+
+- **`PolarPlot`** takes `Line`, `Points`, a rose `BarChart` and a
+  `Heatmap` with the angle as x and the radius as y (`zero_angle`,
+  `clockwise`, `angle_unit`, `sector`, `inner_radius`, `grid_shape`).
+- **`RadarChart`** takes `RadarPolygon`s over its `categories`, on one
+  radius (`range` fixes it), with value labels carrying the host's text.
+- **`PieChart`** takes `Slice`s (children make a sunburst), as a pie or a
+  donut, with labels inside or outside. Its slices are the chart's
+  document: figgy's radial chart holds at most 64 slices per ring and 8
+  rings. A hover or click reports `DataIndex::Slice { ring, index }`.
+- On these three, annotations (`Text`, `Note`, `Arrows`) sit at fractions
+  of the plot area, the anchors polar axes and pies draw.
 
 ## Performance
 
@@ -165,7 +195,12 @@ monotonic_bench -- --demo --samples 10000000`.
 | Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
 
 On a live plot, a pan or zoom of x reduces the visible samples from the
-lent source at the new range.
+lent source at the new range. On a `PolarPlot` or `RadarChart` a zoom or
+a scroll zooms the radius and a double click resets it (the angle has
+nothing linear to pan); the radius label ray turns when dragged and each
+category label drags. On a `PieChart`, a hover lifts the slice, a click
+selects it, the arrow keys step ring by ring, and the title, the pie
+(moved, or resized by its handles) and the slice labels drag.
 
 ## Styles, DPI and export
 
@@ -179,9 +214,8 @@ at twice that; `MonotonicPlot::export_png` takes the groups' sources.
 ## Planned widgets
 
 Each chart kind gets its own widget in egui_plot's style; the crate does
-not hand out the renderer or the chart document (#566). Next:
-`PolarPlot`, `RadarChart` and `PieChart` (pie, donut and sunburst), then
-`Plot3D` (scatter, line and surface with orbit and zoom).
+not hand out the renderer or the chart document (#566). Next: `Plot3D`
+(scatter, line and surface with orbit and zoom).
 
 ## Examples
 

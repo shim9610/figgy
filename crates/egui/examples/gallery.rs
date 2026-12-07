@@ -1,7 +1,8 @@
 //! What egui_figure draws inside egui, in one eframe window: lines and
 //! areas with annotations, points with error bars, bars, a histogram of
 //! host-binned data, a heatmap, box plots of host summaries, candlesticks,
-//! a band, and a live plot of a million samples.
+//! a band, a live plot of a million samples, a polar plot, a radar chart
+//! and a sunburst.
 //!
 //! Run with:
 //! `cargo run -p egui_figure --example gallery`
@@ -9,7 +10,7 @@
 //! `-- --capture <dir>` takes the window's own screenshots
 //! (`ViewportCommand::Screenshot`) in dark and light, writes
 //! `egui-gallery-dark.png` and `egui-gallery-light.png` to `<dir>`, and
-//! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1100x24"
+//! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1450x24"
 //! cargo run -p egui_figure --example gallery -- --capture <dir>`.
 
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use egui_figure::{
     HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine,
     MonotonicPlot, Note, Plot, Points, Span,
 };
+use egui_figure::{PieChart, PolarPlot, RadarChart, RadarPolygon, Slice};
 
 const LIVE_WINDOW: usize = 1_000_000;
 const LIVE_STEP: usize = 5_000;
@@ -52,6 +54,14 @@ struct Data {
     upper: Vec<f64>,
     arrow_from: Vec<[f64; 2]>,
     arrow_to: Vec<[f64; 2]>,
+    /// An antenna's gain pattern over the turn, and its measured points.
+    bearing: Vec<f64>,
+    gain: Vec<f64>,
+    probe_bearing: Vec<f64>,
+    probe_gain: Vec<f64>,
+    /// Two models' scores over six categories.
+    model_a: Vec<f64>,
+    model_b: Vec<f64>,
 }
 
 impl Data {
@@ -121,6 +131,22 @@ impl Data {
             // x = atan(2 / 0.15) / 2 ≈ 0.75.
             arrow_from: vec![[9.0, 0.86]],
             arrow_to: vec![[0.95, 0.89]],
+            bearing: (0..=360).map(f64::from).collect(),
+            gain: (0..=360)
+                .map(|d| {
+                    let t = f64::from(d).to_radians();
+                    1.0 + 9.0 * (t.cos() * 0.5 + 0.5).powi(4) + 1.5 * (3.0 * t).cos().abs()
+                })
+                .collect(),
+            probe_bearing: (0..12).map(|i| f64::from(i) * 30.0).collect(),
+            probe_gain: (0..12)
+                .map(|i| {
+                    let t = (f64::from(i) * 30.0).to_radians();
+                    1.0 + 9.0 * (t.cos() * 0.5 + 0.5).powi(4) + 1.5 * (3.0 * t).cos().abs() + 0.6
+                })
+                .collect(),
+            model_a: vec![8.0, 6.5, 7.0, 4.5, 9.0, 6.0],
+            model_b: vec![5.5, 9.0, 4.5, 8.0, 5.0, 7.5],
         }
     }
 }
@@ -182,7 +208,7 @@ impl Gallery {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            let height = (ui.available_height() - 16.0) / 3.0;
+            let height = (ui.available_height() - 24.0) / 4.0;
             let width = (ui.available_width() - 16.0) / 3.0;
             ui.horizontal(|ui| {
                 Plot::new("lines")
@@ -337,6 +363,60 @@ impl Gallery {
                         );
                     });
             });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                PolarPlot::new("polar")
+                    .title("Polar")
+                    .legend(Legend::default())
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |plot_ui| {
+                        plot_ui.line(
+                            Line::new("gain [dBi]", data.bearing.as_slice(), data.gain.as_slice())
+                                .width(2.0)
+                                .fill(0.0),
+                        );
+                        plot_ui.points(
+                            Points::new(
+                                "measured",
+                                data.probe_bearing.as_slice(),
+                                data.probe_gain.as_slice(),
+                            )
+                            .radius(3.5),
+                        );
+                    });
+                RadarChart::new("radar")
+                    .title("Radar")
+                    .categories(["Speed", "Power", "Range", "Cost", "Comfort", "Safety"])
+                    .range(0.0..=10.0)
+                    .legend(Legend::default())
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |radar| {
+                        radar.polygon(RadarPolygon::new("Model A", data.model_a.as_slice()));
+                        radar.polygon(RadarPolygon::new("Model B", data.model_b.as_slice()));
+                    });
+                PieChart::new("pie")
+                    .title("Sunburst")
+                    .donut(0.3)
+                    .width(width)
+                    .height(height)
+                    .style(style.clone())
+                    .show(ui, |pie| {
+                        pie.slice(
+                            Slice::new("Compute", 42.0)
+                                .children([Slice::new("GPU", 30.0), Slice::new("CPU", 12.0)]),
+                        );
+                        pie.slice(
+                            Slice::new("Storage", 28.0)
+                                .children([Slice::new("SSD", 18.0), Slice::new("HDD", 10.0)]),
+                        );
+                        pie.slice(Slice::new("Network", 18.0));
+                        pie.slice(Slice::new("Other", 12.0));
+                    });
+            });
         });
         ui.ctx().request_repaint();
         self.capture_frames(ui.ctx());
@@ -398,7 +478,7 @@ fn main() -> eframe::Result<()> {
         .map(|at| std::path::PathBuf::from(args.get(at + 1).map_or(".", String::as_str)));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1320.0, 1060.0])
+            .with_inner_size([1320.0, 1400.0])
             .with_title("egui_figure gallery"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

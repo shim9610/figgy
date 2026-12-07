@@ -388,7 +388,7 @@ animations and interactive examples.
 |---|---|
 | Draw in a native window | [winit_simple.rs](crates/renderer/examples/winit_simple.rs) |
 | Draw in a window and pick what is clicked | [winit_pick.rs](crates/renderer/examples/winit_pick.rs) |
-| Embed in egui | The [egui_figure](crates/egui/README.md) widgets: live monotonic plots, line, scatter, bar and heatmap charts, styles from `egui::Visuals`; [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
+| Embed in egui | The [egui_figure](crates/egui/README.md) widgets: live monotonic plots, line, scatter, bar, box, candle and heatmap charts with annotations, polar plots, radar charts and pies, styles from `egui::Visuals`; [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
 | Edit pies or donuts | [Native editors](crates/renderer/examples/README.md#interactive-examples) |
 | Connect picking, dragging and plot-area resizing | [Interaction guide](crates/renderer/INTERACTION.md) |
 | Fit margins, title offsets and label formats so labels and titles do not overlap | `layout::auto_layout` in the [convenience helpers](crates/renderer/API.md#direct-ssot-edits-and-convenience-helpers); `autoLayout(config)` in the browser |
