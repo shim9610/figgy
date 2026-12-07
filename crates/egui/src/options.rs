@@ -63,6 +63,8 @@ pub(crate) struct Options {
     pub(crate) style: Option<FiggyStyle>,
     /// The plot is on polar axes: navigation acts on the radius only.
     pub(crate) polar: bool,
+    /// The plot is a 3D box: a drag orbits, a zoom moves the camera.
+    pub(crate) three_d: bool,
 }
 
 impl Default for Options {
@@ -91,6 +93,7 @@ impl Default for Options {
             view_aspect: None,
             style: None,
             polar: false,
+            three_d: false,
         }
     }
 }

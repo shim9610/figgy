@@ -52,9 +52,9 @@ impl<S: ColumnSource + ?Sized> ColumnSource for Borrowed<'_, S> {
     }
 }
 
-type Source<'a> = Box<dyn ColumnSource + 'a>;
+pub(crate) type Source<'a> = Box<dyn ColumnSource + 'a>;
 
-fn borrow<'a, S: ColumnSource + ?Sized>(source: &'a S) -> Source<'a> {
+pub(crate) fn borrow<'a, S: ColumnSource + ?Sized>(source: &'a S) -> Source<'a> {
     Box::new(Borrowed(source))
 }
 
@@ -110,7 +110,7 @@ pub enum MarkerShape {
 }
 
 impl MarkerShape {
-    fn shape(self, filled: bool) -> ScatterShape {
+    pub(crate) fn shape(self, filled: bool) -> ScatterShape {
         match (self, filled) {
             (Self::Circle, true) => ScatterShape::CircleFilled,
             (Self::Circle, false) => ScatterShape::Circle,
@@ -752,6 +752,9 @@ pub(crate) enum Item<'a> {
     Candles(Candles<'a>),
     Band(Band<'a>),
     Radar(RadarPolygon<'a>),
+    Surface(crate::plot3d::Surface<'a>),
+    Line3D(crate::plot3d::Line3D<'a>),
+    Points3D(crate::plot3d::Points3D<'a>),
 }
 
 impl<'a> Item<'a> {
@@ -766,6 +769,9 @@ impl<'a> Item<'a> {
             Self::Candles(item) => &item.name,
             Self::Band(item) => &item.name,
             Self::Radar(item) => &item.name,
+            Self::Surface(item) => &item.name,
+            Self::Line3D(item) => &item.name,
+            Self::Points3D(item) => &item.name,
         }
     }
 
@@ -780,6 +786,9 @@ impl<'a> Item<'a> {
             Self::Candles(item) => item.revision,
             Self::Band(item) => item.revision,
             Self::Radar(item) => item.revision,
+            Self::Surface(item) => item.revision,
+            Self::Line3D(item) => item.revision,
+            Self::Points3D(item) => item.revision,
         }
     }
 
@@ -827,6 +836,9 @@ impl<'a> Item<'a> {
                 column(Role::X, &Positions(polygon.values.len()));
                 column(Role::Y, polygon.values.as_ref());
             }
+            Self::Surface(surface) => surface.visit(&mut column),
+            Self::Line3D(line) => line.visit(&mut column),
+            Self::Points3D(points) => points.visit(&mut column),
             Self::Band(band) => {
                 column(Role::X, band.x.as_ref());
                 column(Role::Y, band.upper.as_ref());
@@ -908,6 +920,18 @@ impl<'a> Item<'a> {
                 candles.up.hash(hasher);
                 candles.down.hash(hasher);
             }
+            Self::Surface(surface) => {
+                9_u8.hash(hasher);
+                surface.hash_style(hasher);
+            }
+            Self::Line3D(line) => {
+                10_u8.hash(hasher);
+                line.hash_style(hasher);
+            }
+            Self::Points3D(points) => {
+                11_u8.hash(hasher);
+                points.hash_style(hasher);
+            }
             Self::Radar(polygon) => {
                 8_u8.hash(hasher);
                 polygon.color.hash(hasher);
@@ -925,11 +949,7 @@ impl<'a> Item<'a> {
             Self::Heatmap(heatmap) => {
                 3_u8.hash(hasher);
                 heatmap.columns.len().hash(hasher);
-                heatmap
-                    .colormap
-                    .as_ref()
-                    .map(|map| format!("{map:?}"))
-                    .hash(hasher);
+                hash_colormap(heatmap.colormap.as_ref(), hasher);
             }
         }
     }
@@ -1023,6 +1043,9 @@ impl<'a> Item<'a> {
                 }
                 series
             }
+            Self::Surface(surface) => surface.series(series_id, &id),
+            Self::Line3D(line) => line.series(series_id, &id, paint(None), pixels_per_point),
+            Self::Points3D(points) => points.series(series_id, &id, paint(None), pixels_per_point),
             Self::Radar(polygon) => {
                 let ink = paint(polygon.color);
                 let mut series = SeriesConfig::radar(series_id, id(Role::X), id(Role::Y))
@@ -1094,6 +1117,7 @@ pub(crate) enum Role {
     High,
     Lower,
     Record,
+    Z,
 }
 
 impl std::fmt::Display for Role {
@@ -1109,6 +1133,25 @@ impl std::fmt::Display for Role {
             Self::High => f.write_str("high"),
             Self::Lower => f.write_str("lower"),
             Self::Record => f.write_str("record"),
+            Self::Z => f.write_str("z"),
         }
+    }
+}
+
+/// Hashes a colour map by its debug form, written straight into `hasher`
+/// without building a string.
+pub(crate) fn hash_colormap(map: Option<&ColorMap>, hasher: &mut impl Hasher) {
+    struct Feed<'h, H: Hasher>(&'h mut H);
+    impl<H: Hasher> std::fmt::Write for Feed<'_, H> {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    map.is_some().hash(hasher);
+    if let Some(map) = map {
+        // Writing into a hasher cannot fail; the result is hashed too.
+        let written = std::fmt::Write::write_fmt(&mut Feed(hasher), format_args!("{map:?}"));
+        written.is_ok().hash(hasher);
     }
 }

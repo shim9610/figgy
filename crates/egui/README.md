@@ -18,7 +18,10 @@ annotations (a span, a reference line, an arrow and a boxed note), points
 with error bars, bars, a histogram the host binned, a heatmap, a
 `MonotonicPlot` sliding through a million samples, box plots of the host's
 summaries, candlesticks, a band, a `PolarPlot` of an antenna pattern, a
-`RadarChart` and a `PieChart` sunburst, following egui's visuals.*
+`RadarChart`, a `PieChart` sunburst, and three `Plot3D`s: a terrain in
+figgy's publication look with floor contours and a trail over it, points
+coloured by height, and a perspective wireframe, following egui's
+visuals.*
 
 ## Usage
 
@@ -121,6 +124,43 @@ PieChart::new("share").donut(0.4).show(ui, |pie| {
 - On these three, annotations (`Text`, `Note`, `Arrows`) sit at fractions
   of the plot area, the anchors polar axes and pies draw.
 
+### 3D plots
+
+```rust,ignore
+use egui_figure::{ColorMap, Line3D, Plot3D, Points3D, Projection3d, Surface};
+
+Plot3D::new("terrain")
+    .azimuth(-58.0)
+    .elevation(28.0)
+    .projection(Projection3d::Perspective)
+    .publication(true)
+    .z_axis_label("height")
+    .show(ui, |plot| {
+        plot.surface(Surface::new("terrain", &x[..], &y[..], heights.iter().map(Vec::as_slice))
+            .colormap(ColorMap::Viridis)
+            .contours(levels.iter().copied()));
+        plot.line(Line3D::new("trail", &tx[..], &ty[..], &tz[..]).width(2.0));
+        plot.points(Points3D::new("stops", &px[..], &py[..], &pz[..]).color_by_z(true));
+    });
+```
+
+- **`Surface`** is a heightmap with one host column per x position, as
+  `Heatmap` takes it: `.colormap`, `.contours` (isolines on the floor at
+  the host's levels), `.wireframe`.
+- **`Line3D`** and **`Points3D`** take x, y and z columns. Points colour by
+  their height through the colour bar with `.color_by_z(true)`.
+- The camera: `azimuth`, `elevation` (degrees), `distance`, `projection`
+  (orthographic by default) and `box_aspect`. `.publication(true)` gives
+  figgy's publication look (depth cue, outlines, ambient occlusion).
+- The colour bar fits the values it colours and sits next to the box,
+  following an orbit, until the user drags it; x, y and z fit the data.
+- `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
+  between ticks. The box axes draw every tick the fit plans whatever their
+  length on screen (#576), so a small plot may need a longer step.
+- Annotations sit at fractions of the plot area, as on polar plots.
+- Until #573 is fixed, a `Plot3D` draws no data while its rect reaches past
+  the window's edge; keep it inside the window.
+
 ## Performance
 
 A window of N samples slides by 10,000 new samples every frame, drawn by
@@ -217,7 +257,14 @@ a scroll zooms the radius and a double click resets it (the angle has
 nothing linear to pan); the radius label ray turns when dragged and each
 category label drags. On a `PieChart`, a hover lifts the slice, a click
 selects it, the arrow keys step ring by ring, and the title, the pie
-(moved, or resized by its handles) and the slice labels drag.
+(moved, or resized by its handles) and the slice labels drag. On a
+`Plot3D` a drag orbits the camera, a scroll or a pinch moves it closer or
+farther, and a double click returns to the builder's camera and the fitted
+ranges. A hover or click picks what the pixel shows: a surface cell
+(`DataIndex::Cell`), a point or a line vertex (`DataIndex::Point`) or a
+floor contour; the arrow keys step the selection, and the title, legend,
+colour bar, axes and labels drag. Linked axes and cursors do not apply to
+3D plots.
 
 ## Styles, DPI and export
 
@@ -228,11 +275,12 @@ physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
 response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
 at twice that; `MonotonicPlot::export_png` takes the groups' sources.
 
-## Planned widgets
+## Widgets
 
 Each chart kind gets its own widget in egui_plot's style; the crate does
-not hand out the renderer or the chart document (#566). Next: `Plot3D`
-(scatter, line and surface with orbit and zoom).
+not hand out the renderer or the chart document (#566). The planned
+widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
+`PieChart` and `Plot3D`. Follow-ups are tracked on #566.
 
 ## Examples
 
