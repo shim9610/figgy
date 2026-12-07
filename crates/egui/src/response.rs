@@ -20,8 +20,8 @@ pub enum DataIndex {
         /// The point's row.
         index: usize,
     },
-    /// A bar of a category bar series (its category row), or a histogram
-    /// bin.
+    /// A bar of a bar chart or a box of a box plot (its category row), a
+    /// candle (its row), or a histogram bin.
     Bin {
         /// The series.
         series_id: String,

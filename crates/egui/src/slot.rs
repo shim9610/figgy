@@ -181,6 +181,8 @@ pub(crate) struct WidgetSlot {
 pub(crate) struct ColumnGeneration {
     pub(crate) revision: u64,
     pub(crate) len: usize,
+    /// A record of named columns (a box plot's summaries), not a column.
+    pub(crate) record: bool,
 }
 
 impl WidgetSlot {
@@ -214,8 +216,12 @@ impl WidgetSlot {
             Target::Chart(id) => renderer.chart_mut(id)?.remove()?,
             Target::Monotonic(id) => renderer.monotonic_chart(id)?.remove()?,
         }
-        for column in self.columns.keys() {
-            renderer.remove_column(column)?;
+        for (column, generation) in &self.columns {
+            if generation.record {
+                renderer.remove_record(column)?;
+            } else {
+                renderer.remove_column(column)?;
+            }
         }
         Ok(())
     }

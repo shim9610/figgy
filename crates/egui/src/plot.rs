@@ -6,7 +6,9 @@ use renderer::layout::Rect;
 use renderer::{ExportOptions, ExportSource, LayoutState, Renderer, SeriesConfig};
 
 use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
-use crate::items::{BarChart, Heatmap, Histogram, Item, Line, Points};
+use crate::items::{
+    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Upload,
+};
 use crate::options::{Options, plot_builders};
 use crate::response::{PlotBounds, PlotResponse};
 use crate::shell::{self, Frame, PlotKind};
@@ -120,6 +122,21 @@ impl<'a> PlotUi<'a> {
         self.items.push(Item::Heatmap(heatmap));
     }
 
+    /// Adds box plots of host summaries.
+    pub fn box_plot(&mut self, boxes: BoxPlot<'a>) {
+        self.items.push(Item::BoxPlot(boxes));
+    }
+
+    /// Adds candlesticks.
+    pub fn candles(&mut self, candles: Candles<'a>) {
+        self.items.push(Item::Candles(candles));
+    }
+
+    /// Adds a band between two lines.
+    pub fn band(&mut self, band: Band<'a>) {
+        self.items.push(Item::Band(band));
+    }
+
     /// Adds text at a data position.
     pub fn text(&mut self, text: Text) {
         self.marks.push(Mark::Text(text));
@@ -173,36 +190,45 @@ impl General<'_> {
         frame: &Frame<'_>,
     ) -> (renderer::Config, Vec<SeriesConfig>) {
         let mut config = base;
-        let all: Vec<(SeriesConfig, bool)> = self
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let series = item.series(index, frame.pixels_per_point, |role| {
-                    column_id(frame.id, index, role)
-                });
-                let hidden = frame.hidden.iter().any(|name| name == item.name());
-                (series, hidden)
-            })
-            .collect();
-        // Bars run along the first bar chart's categories; a heatmap reads
-        // its colour bar.
-        let bars = self.items.iter().find_map(|item| match item {
-            Item::Bars(bars) => Some(bars),
+        // Every series, with whether its item is hidden, and the legend's
+        // entries: each item's own (first) series.
+        let mut all: Vec<(SeriesConfig, bool)> = Vec::new();
+        let mut legend: Vec<(SeriesConfig, bool)> = Vec::new();
+        let mut written = Vec::new();
+        for (index, item) in self.items.iter().enumerate() {
+            item.write_series(
+                index,
+                frame.pixels_per_point,
+                |role| column_id(frame.id, index, role),
+                &mut written,
+            );
+            let hidden = frame.hidden.iter().any(|name| name == item.name());
+            if let Some(own) = written.first() {
+                legend.push((own.clone(), hidden));
+            }
+            all.extend(written.drain(..).map(|series| (series, hidden)));
+        }
+        // Bars and boxes run along the first bar or box chart's categories;
+        // a heatmap reads its colour bar.
+        let categories = self.items.iter().find_map(|item| match item {
+            Item::Bars(bars) => Some((bars.values.len(), bars.categories.as_ref())),
+            Item::BoxPlot(boxes) => Some((boxes.len(), boxes.categories.as_ref())),
             _ => None,
         });
-        config.bottom_x.categories = bars.map(|bars| {
-            let names: Vec<renderer::config::Category> = (0..bars.values.len())
+        config.bottom_x.categories = categories.map(|(count, names)| {
+            let names: Vec<renderer::config::Category> = (0..count)
                 .map(|i| {
-                    let name = bars
-                        .categories
-                        .as_ref()
+                    let name = names
                         .and_then(|names| names.get(i).cloned())
                         .unwrap_or_else(|| i.to_string());
                     renderer::config::Category::new(format!("c{i}"), name)
                 })
                 .collect();
             names.into()
+        });
+        let bars = self.items.iter().find_map(|item| match item {
+            Item::Bars(bars) => Some(bars),
+            _ => None,
         });
         if let Some(width) = bars.and_then(|bars| bars.width) {
             config.set_bar_groups(Some(
@@ -223,7 +249,7 @@ impl General<'_> {
             }
             config.colorbar = Some(colorbar);
         }
-        shell::write_chrome(&mut config, frame.options, &all);
+        shell::write_chrome(&mut config, frame.options, &legend);
         let series = all
             .into_iter()
             .filter(|(_, hidden)| !hidden)
@@ -245,14 +271,15 @@ impl General<'_> {
         let mut error = None;
         for (index, item) in self.items.iter().enumerate() {
             let revision = item.revision();
-            item.for_each_column(|role, source| {
+            item.for_each_upload(|role, upload| {
                 if error.is_some() {
                     return;
                 }
                 let id = column_id(plot, index, role);
                 let generation = ColumnGeneration {
                     revision,
-                    len: source.len(),
+                    len: upload.len(),
+                    record: matches!(upload, Upload::Record(_)),
                 };
                 let known = columns
                     .as_ref()
@@ -261,8 +288,12 @@ impl General<'_> {
                 if known == Some(generation) {
                     return;
                 }
-                match renderer.upsert_column(id.as_str(), source) {
-                    Ok(_) => {
+                let result = match upload {
+                    Upload::Column(source) => renderer.upsert_column(id.as_str(), source).map(drop),
+                    Upload::Record(record) => renderer.upsert_record(id.as_str(), record).map(drop),
+                };
+                match result {
+                    Ok(()) => {
                         uploaded = true;
                         fresh.push((id, generation));
                     }
@@ -308,12 +339,13 @@ impl PlotKind for General<'_> {
             // The columns `create` uploaded: record their generations.
             for (index, item) in self.items.iter().enumerate() {
                 let revision = item.revision();
-                item.for_each_column(|role, source| {
+                item.for_each_upload(|role, upload| {
                     slot.columns.insert(
                         column_id(frame.id, index, role),
                         ColumnGeneration {
                             revision,
-                            len: source.len(),
+                            len: upload.len(),
+                            record: matches!(upload, Upload::Record(_)),
                         },
                     );
                 });
@@ -375,6 +407,26 @@ impl PlotKind for General<'_> {
             return Err(Error::UnknownWidget);
         };
         if renderer.chart(id)?.series().is_empty() {
+            return Ok(());
+        }
+        // Box plots read records, which the GPU fit does not take: a plot
+        // with box plots fits from the pool's cached statistics of its
+        // columns and records, as the renderer's box plot documents do.
+        if renderer
+            .chart(id)?
+            .series()
+            .iter()
+            .any(|series| series.render_type.box_plot().is_some())
+        {
+            let series = renderer.chart(id)?.series().to_vec();
+            let mut chart = renderer::Chart::as_given(renderer.chart(id)?.config().clone());
+            chart.auto_fit_layer_union(&*renderer, renderer::LayerRef::Base, &series, 0.05)?;
+            // The categorical axis keeps its window, as in the GPU fit.
+            let fitted = chart.config();
+            let mut view = renderer.chart(id)?.view_state();
+            view.left_y.min = fitted.left_y.min;
+            view.left_y.max = fitted.left_y.max;
+            renderer.chart_mut(id)?.set_view_state(view)?;
             return Ok(());
         }
         // The fit reduces the columns on the GPU: its engine is created on

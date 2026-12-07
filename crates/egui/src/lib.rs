@@ -61,7 +61,9 @@ pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;
-pub use items::{BarChart, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points};
+pub use items::{
+    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points,
+};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{Corner, Legend};
 pub use plot::{Plot, PlotUi, export_png};

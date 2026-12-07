@@ -575,10 +575,11 @@ fn overlays(
 
 /// The bounds the document shows: its bottom x and left y ranges.
 pub(crate) fn bounds_of(config: &Config) -> PlotBounds {
-    PlotBounds::from_ranges(
-        [config.bottom_x.min, config.bottom_x.max],
-        [config.left_y.min, config.left_y.max],
-    )
+    // A categorical axis shows its category window, in category
+    // coordinates (category `i` at `i`).
+    let (x0, x1) = config.bottom_x.data_range();
+    let (y0, y1) = config.left_y.data_range();
+    PlotBounds::from_ranges([x0, x1], [y0, y1])
 }
 
 /// Fitted bounds with the builders' default bounds and included values.

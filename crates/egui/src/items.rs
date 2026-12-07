@@ -428,6 +428,239 @@ impl<'a> Heatmap<'a> {
     }
 }
 
+/// Box plots of the host's five-number summaries, one box per category,
+/// in egui_plot's `BoxSpread` order. The host computes the summaries
+/// (rule 1); the plot draws them.
+pub struct BoxPlot<'a> {
+    pub(crate) name: String,
+    lower_whisker: Source<'a>,
+    q1: Source<'a>,
+    median: Source<'a>,
+    q3: Source<'a>,
+    upper_whisker: Source<'a>,
+    mean: Option<Source<'a>>,
+    pub(crate) categories: Option<Vec<String>>,
+    color: Option<egui::Color32>,
+    revision: u64,
+}
+
+impl<'a> BoxPlot<'a> {
+    /// Boxes named `name`: box `i` spans `q1[i]..q3[i]` with its median at
+    /// `median[i]` and whiskers to `lower_whisker[i]` and
+    /// `upper_whisker[i]`.
+    pub fn new<L, Q1, M, Q3, U>(
+        name: impl Into<String>,
+        lower_whisker: &'a L,
+        q1: &'a Q1,
+        median: &'a M,
+        q3: &'a Q3,
+        upper_whisker: &'a U,
+    ) -> Self
+    where
+        L: ColumnSource + ?Sized,
+        Q1: ColumnSource + ?Sized,
+        M: ColumnSource + ?Sized,
+        Q3: ColumnSource + ?Sized,
+        U: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            lower_whisker: borrow(lower_whisker),
+            q1: borrow(q1),
+            median: borrow(median),
+            q3: borrow(q3),
+            upper_whisker: borrow(upper_whisker),
+            mean: None,
+            categories: None,
+            color: None,
+            revision: 0,
+        }
+    }
+
+    /// The host's mean of each box, drawn as a marker.
+    pub fn means<V: ColumnSource + ?Sized>(mut self, means: &'a V) -> Self {
+        self.mean = Some(borrow(means));
+        self
+    }
+
+    /// The category names, one per box (default: `0`, `1`, …).
+    pub fn categories<S: AsRef<str>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.categories = Some(
+            names
+                .into_iter()
+                .map(|name| name.as_ref().to_owned())
+                .collect(),
+        );
+        self
+    }
+
+    /// The boxes' colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.median.len()
+    }
+}
+
+/// Candlesticks (OHLC): at each `x`, a body from `open` to `close` and a
+/// wick from `low` to `high`, coloured by direction. Drawn as figgy's range
+/// bars.
+pub struct Candles<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    open: Source<'a>,
+    high: Source<'a>,
+    low: Source<'a>,
+    close: Source<'a>,
+    slot: f64,
+    width: f32,
+    up: egui::Color32,
+    down: egui::Color32,
+    revision: u64,
+}
+
+impl<'a> Candles<'a> {
+    /// Candles named `name` over the host's `x`, `open`, `high`, `low` and
+    /// `close` columns.
+    pub fn new<X, O, H, L, C>(
+        name: impl Into<String>,
+        x: &'a X,
+        open: &'a O,
+        high: &'a H,
+        low: &'a L,
+        close: &'a C,
+    ) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        O: ColumnSource + ?Sized,
+        H: ColumnSource + ?Sized,
+        L: ColumnSource + ?Sized,
+        C: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            open: borrow(open),
+            high: borrow(high),
+            low: borrow(low),
+            close: borrow(close),
+            slot: 1.0,
+            width: 0.7,
+            up: egui::Color32::from_rgb(38, 166, 91),
+            down: egui::Color32::from_rgb(234, 57, 67),
+            revision: 0,
+        }
+    }
+
+    /// The x distance between neighbouring candles, in data units
+    /// (default 1): one candle's slot.
+    pub fn spacing(mut self, spacing: f64) -> Self {
+        self.slot = spacing;
+        self
+    }
+
+    /// The share of its slot a body fills, `0..=1` (default 0.7).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// The colour of a candle that closes at or above its open.
+    pub fn up_color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.up = color.into();
+        self
+    }
+
+    /// The colour of a candle that closes below its open.
+    pub fn down_color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.down = color.into();
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// The area between two lines over the same `x`: egui_plot's
+/// `FilledArea`, as a band.
+pub struct Band<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    lower: Source<'a>,
+    upper: Source<'a>,
+    color: Option<egui::Color32>,
+    edge: f32,
+    revision: u64,
+}
+
+impl<'a> Band<'a> {
+    /// The band named `name` from `lower` to `upper` at each `x`.
+    pub fn new<X, L, U>(name: impl Into<String>, x: &'a X, lower: &'a L, upper: &'a U) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        L: ColumnSource + ?Sized,
+        U: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            lower: borrow(lower),
+            upper: borrow(upper),
+            color: None,
+            edge: 1.0,
+            revision: 0,
+        }
+    }
+
+    /// The band's colour; the fill is the colour at a quarter of its alpha
+    /// (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The width of the band's two edge lines in points (default 1).
+    pub fn edge_width(mut self, width: f32) -> Self {
+        self.edge = width;
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// What an item uploads under one id: a column, or a record of named
+/// columns (a box plot's summaries).
+pub(crate) enum Upload<'s> {
+    Column(&'s dyn ColumnSource),
+    Record(&'s renderer::RecordSource<'s>),
+}
+
+impl Upload<'_> {
+    /// The rows the upload holds.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Column(source) => source.len(),
+            Self::Record(record) => record.fields.first().map_or(0, |(_, field)| field.len()),
+        }
+    }
+}
+
 /// An item as the plot collects it.
 pub(crate) enum Item<'a> {
     Line(Line<'a>),
@@ -435,6 +668,9 @@ pub(crate) enum Item<'a> {
     Bars(BarChart<'a>),
     Histogram(Histogram<'a>),
     Heatmap(Heatmap<'a>),
+    BoxPlot(BoxPlot<'a>),
+    Candles(Candles<'a>),
+    Band(Band<'a>),
 }
 
 impl<'a> Item<'a> {
@@ -445,6 +681,9 @@ impl<'a> Item<'a> {
             Self::Bars(item) => &item.name,
             Self::Histogram(item) => &item.name,
             Self::Heatmap(item) => &item.name,
+            Self::BoxPlot(item) => &item.name,
+            Self::Candles(item) => &item.name,
+            Self::Band(item) => &item.name,
         }
     }
 
@@ -455,40 +694,86 @@ impl<'a> Item<'a> {
             Self::Bars(item) => item.revision,
             Self::Histogram(item) => item.revision,
             Self::Heatmap(item) => item.revision,
+            Self::BoxPlot(item) => item.revision,
+            Self::Candles(item) => item.revision,
+            Self::Band(item) => item.revision,
         }
     }
 
-    /// Visits each column of the item with its role.
-    pub(crate) fn for_each_column(&self, mut visit: impl FnMut(Role, &dyn ColumnSource)) {
+    /// Visits each upload of the item with its role.
+    pub(crate) fn for_each_upload(&self, mut visit: impl FnMut(Role, Upload<'_>)) {
+        let mut column = |role, source: &dyn ColumnSource| visit(role, Upload::Column(source));
         match self {
             Self::Line(Line { x, y, .. }) => {
-                visit(Role::X, x.as_ref());
-                visit(Role::Y, y.as_ref());
+                column(Role::X, x.as_ref());
+                column(Role::Y, y.as_ref());
             }
             Self::Points(points) => {
-                visit(Role::X, points.x.as_ref());
-                visit(Role::Y, points.y.as_ref());
+                column(Role::X, points.x.as_ref());
+                column(Role::Y, points.y.as_ref());
                 if let Some(errors) = &points.x_errors {
-                    visit(Role::XErrors, errors.as_ref());
+                    column(Role::XErrors, errors.as_ref());
                 }
                 if let Some(errors) = &points.y_errors {
-                    visit(Role::YErrors, errors.as_ref());
+                    column(Role::YErrors, errors.as_ref());
                 }
             }
             Self::Histogram(histogram) => {
-                visit(Role::X, histogram.edges.as_ref());
-                visit(Role::Y, histogram.counts.as_ref());
+                column(Role::X, histogram.edges.as_ref());
+                column(Role::Y, histogram.counts.as_ref());
             }
             Self::Bars(bars) => {
-                visit(Role::X, &Positions(bars.values.len()));
-                visit(Role::Y, bars.values.as_ref());
+                column(Role::X, &Positions(bars.values.len()));
+                column(Role::Y, bars.values.as_ref());
             }
             Self::Heatmap(heatmap) => {
-                visit(Role::X, heatmap.x.as_ref());
-                visit(Role::Y, heatmap.y.as_ref());
-                for (index, column) in heatmap.columns.iter().enumerate() {
-                    visit(Role::Matrix(index), column.as_ref());
+                column(Role::X, heatmap.x.as_ref());
+                column(Role::Y, heatmap.y.as_ref());
+                for (index, matrix) in heatmap.columns.iter().enumerate() {
+                    column(Role::Matrix(index), matrix.as_ref());
                 }
+            }
+            Self::Candles(candles) => {
+                column(Role::X, candles.x.as_ref());
+                column(Role::Y, candles.close.as_ref());
+                column(Role::Open, candles.open.as_ref());
+                column(Role::Low, candles.low.as_ref());
+                column(Role::High, candles.high.as_ref());
+            }
+            Self::Band(band) => {
+                column(Role::X, band.x.as_ref());
+                column(Role::Y, band.upper.as_ref());
+                column(Role::Lower, band.lower.as_ref());
+            }
+            Self::BoxPlot(boxes) => {
+                column(Role::X, &Positions(boxes.len()));
+                let summary: [(&str, &dyn ColumnSource); 5] = [
+                    ("median", boxes.median.as_ref()),
+                    ("q1", boxes.q1.as_ref()),
+                    ("q3", boxes.q3.as_ref()),
+                    ("whisker_low", boxes.lower_whisker.as_ref()),
+                    ("whisker_high", boxes.upper_whisker.as_ref()),
+                ];
+                let with_mean: [(&str, &dyn ColumnSource); 6];
+                let fields: &[(&str, &dyn ColumnSource)] = match &boxes.mean {
+                    Some(mean) => {
+                        with_mean = [
+                            summary[0],
+                            summary[1],
+                            summary[2],
+                            summary[3],
+                            summary[4],
+                            ("mean", mean.as_ref()),
+                        ];
+                        &with_mean
+                    }
+                    None => &summary,
+                };
+                let record = renderer::RecordSource {
+                    schema: renderer::BOX_PLOT_RECORD,
+                    fields,
+                };
+                visit(Role::Record, Upload::Record(&record));
             }
         }
     }
@@ -523,6 +808,24 @@ impl<'a> Item<'a> {
                 4_u8.hash(hasher);
                 histogram.color.hash(hasher);
             }
+            Self::BoxPlot(boxes) => {
+                5_u8.hash(hasher);
+                boxes.color.hash(hasher);
+                boxes.categories.hash(hasher);
+                boxes.mean.is_some().hash(hasher);
+            }
+            Self::Candles(candles) => {
+                6_u8.hash(hasher);
+                candles.slot.to_bits().hash(hasher);
+                candles.width.to_bits().hash(hasher);
+                candles.up.hash(hasher);
+                candles.down.hash(hasher);
+            }
+            Self::Band(band) => {
+                7_u8.hash(hasher);
+                band.color.hash(hasher);
+                band.edge.to_bits().hash(hasher);
+            }
             Self::Heatmap(heatmap) => {
                 3_u8.hash(hasher);
                 heatmap.columns.len().hash(hasher);
@@ -536,18 +839,20 @@ impl<'a> Item<'a> {
     }
 
     /// The item's series over the columns `id` names, styled for a
-    /// document drawn at `pixels_per_point`. `index` picks the default
-    /// palette colour.
-    pub(crate) fn series(
+    /// document drawn at `pixels_per_point`, appended to `out`: the item's
+    /// own series first (its legend entry), then any it draws with (a
+    /// band's lower edge). `index` picks the default palette colour.
+    pub(crate) fn write_series(
         &self,
         index: usize,
         pixels_per_point: f32,
         id: impl Fn(Role) -> String,
-    ) -> SeriesConfig {
+        out: &mut Vec<SeriesConfig>,
+    ) {
         let series_id = format!("item{index}");
         let paint =
             |explicit: Option<egui::Color32>| explicit.map_or_else(|| palette(index), color);
-        match self {
+        let series = match self {
             Self::Line(line) => {
                 let mut series = SeriesConfig::line(series_id, id(Role::X), id(Role::Y))
                     .label(&line.name)
@@ -595,7 +900,57 @@ impl<'a> Item<'a> {
                 ),
             )
             .label(&heatmap.name),
-        }
+            Self::BoxPlot(boxes) => {
+                SeriesConfig::box_plot(series_id, id(Role::X), id(Role::Record))
+                    .label(&boxes.name)
+                    .color(paint(boxes.color))
+            }
+            Self::Candles(candles) => {
+                let mut series =
+                    SeriesConfig::range_bars(series_id, id(Role::X), id(Role::Open), id(Role::Y))
+                        .label(&candles.name)
+                        .color(color(candles.up));
+                if let renderer::data_config::DataRenderType::RangeBars(bars) =
+                    &mut series.render_type
+                {
+                    bars.whiskers = Some(renderer::data_config::RangeWhiskers::new(
+                        id(Role::Low),
+                        id(Role::High),
+                        pixels_per_point,
+                    ));
+                    bars.color_by = renderer::data_config::RangeColor::Direction {
+                        up: color(candles.up),
+                        down: color(candles.down),
+                        total: None,
+                    };
+                    bars.slot_width = Some(candles.slot);
+                }
+                series
+            }
+            Self::Band(band) => {
+                let ink = paint(band.color);
+                let lower_id = format!("item{index}.lower");
+                let upper = SeriesConfig::line(series_id, id(Role::X), id(Role::Y))
+                    .label(&band.name)
+                    .color(ink)
+                    .width(band.edge * pixels_per_point);
+                let mut upper = upper;
+                if let renderer::data_config::DataRenderType::Xy(xy) = &mut upper.render_type
+                    && let Some(line) = xy.line.as_mut()
+                {
+                    line.fill = Some(renderer::data_config::LineFill::ToSeries(lower_id.clone()));
+                }
+                out.push(upper);
+                out.push(
+                    SeriesConfig::line(lower_id, id(Role::X), id(Role::Lower))
+                        .label(&band.name)
+                        .color(ink)
+                        .width(band.edge * pixels_per_point),
+                );
+                return;
+            }
+        };
+        out.push(series);
     }
 }
 
@@ -607,6 +962,11 @@ pub(crate) enum Role {
     XErrors,
     YErrors,
     Matrix(usize),
+    Open,
+    Low,
+    High,
+    Lower,
+    Record,
 }
 
 impl std::fmt::Display for Role {
@@ -617,6 +977,11 @@ impl std::fmt::Display for Role {
             Self::XErrors => f.write_str("xe"),
             Self::YErrors => f.write_str("ye"),
             Self::Matrix(index) => write!(f, "m{index}"),
+            Self::Open => f.write_str("open"),
+            Self::Low => f.write_str("low"),
+            Self::High => f.write_str("high"),
+            Self::Lower => f.write_str("lower"),
+            Self::Record => f.write_str("record"),
         }
     }
 }

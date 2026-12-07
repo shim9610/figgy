@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
-use egui_figure::{Arrows, HLine, LineStyle, Note, Span, Text, VLine};
+use egui_figure::{Arrows, Band, BoxPlot, Candles, HLine, LineStyle, Note, Span, Text, VLine};
 use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
     Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
@@ -1211,4 +1211,230 @@ fn an_arrow_selects_by_its_index() {
         harness.state().data.seen.selected_annotation.as_deref(),
         Some("pointers#1")
     );
+}
+
+// ---- box plots, candles and bands ----
+
+struct Summaries {
+    low: Vec<f64>,
+    q1: Vec<f64>,
+    median: Vec<f64>,
+    q3: Vec<f64>,
+    high: Vec<f64>,
+    revision: u64,
+    seen: Seen,
+}
+
+fn summaries(n: usize) -> Summaries {
+    let base = |i: usize| 2.0 + (i % 7) as f64;
+    Summaries {
+        low: (0..n).map(|i| base(i) - 2.0).collect(),
+        q1: (0..n).map(|i| base(i) - 1.0).collect(),
+        median: (0..n).map(base).collect(),
+        q3: (0..n).map(|i| base(i) + 1.0).collect(),
+        high: (0..n).map(|i| base(i) + 2.5).collect(),
+        revision: 0,
+        seen: Seen::default(),
+    }
+}
+
+fn show_boxes(ui: &mut egui::Ui, s: &mut Summaries) {
+    let response = Plot::new("boxes").show(ui, |plot_ui| {
+        plot_ui.box_plot(
+            BoxPlot::new(
+                "groups",
+                s.low.as_slice(),
+                s.q1.as_slice(),
+                s.median.as_slice(),
+                s.q3.as_slice(),
+                s.high.as_slice(),
+            )
+            .color(BLUE)
+            .revision(s.revision),
+        );
+    });
+    s.seen.record(&response);
+}
+
+#[test]
+fn box_plots_draw_pick_and_reupload() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 360.0), 1.0, show_boxes, summaries(5));
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    assert!(count_color(&image, BLUE, 70) > 1500, "the boxes draw");
+    // A click on box 3's body selects its category row.
+    let at = to_screen(
+        &harness.state().seen,
+        [3.0, harness.state().median[3] + 0.5],
+    );
+    click(&mut harness, at);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Bin { index, .. }) => assert_eq!(*index, 3),
+        other => panic!("box 3 selected, got {other:?}"),
+    }
+    // The arrow keys step through the boxes.
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Bin { index, .. }) => assert_eq!(*index, 4),
+        other => panic!("box 4 selected, got {other:?}"),
+    }
+    // New summaries under a new revision re-upload and redraw.
+    {
+        let s = harness.state_mut();
+        for v in s.median.iter_mut() {
+            *v += 3.0;
+        }
+        for v in
+            s.q1.iter_mut()
+                .chain(s.q3.iter_mut())
+                .chain(s.low.iter_mut())
+                .chain(s.high.iter_mut())
+        {
+            *v += 3.0;
+        }
+        s.revision += 1;
+    }
+    harness.run_steps(3);
+    let moved = harness.render().expect("render");
+    assert_ne!(image.as_raw(), moved.as_raw(), "the boxes moved");
+    assert!(harness.state().seen.errors.is_empty());
+}
+
+/// Rule 10: box plots of many categories draw.
+#[test]
+fn many_boxes_draw() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (900.0, 360.0),
+        1.0,
+        show_boxes,
+        summaries(3000),
+    );
+    harness.run_steps(3);
+    harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+struct Market {
+    t: Vec<f64>,
+    open: Vec<f64>,
+    high: Vec<f64>,
+    low: Vec<f64>,
+    close: Vec<f64>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    seen: Seen,
+}
+
+fn market(n: usize) -> Market {
+    let mut m = Market {
+        t: Vec::new(),
+        open: Vec::new(),
+        high: Vec::new(),
+        low: Vec::new(),
+        close: Vec::new(),
+        lower: Vec::new(),
+        upper: Vec::new(),
+        seen: Seen::default(),
+    };
+    for i in 0..n {
+        let base = 10.0 + 3.0 * (i as f64 * 0.4).sin();
+        let up = i % 2 == 0;
+        let (o, c) = if up {
+            (base - 1.0, base + 1.0)
+        } else {
+            (base + 1.0, base - 1.0)
+        };
+        m.t.push(i as f64);
+        m.open.push(o);
+        m.close.push(c);
+        m.low.push(base - 2.0);
+        m.high.push(base + 2.0);
+        m.lower.push(base - 4.0);
+        m.upper.push(base + 4.0);
+    }
+    m
+}
+
+fn show_market(ui: &mut egui::Ui, m: &mut Market) {
+    let response = Plot::new("market")
+        .legend(Legend::default())
+        .show(ui, |plot_ui| {
+            plot_ui.band(
+                Band::new(
+                    "range",
+                    m.t.as_slice(),
+                    m.lower.as_slice(),
+                    m.upper.as_slice(),
+                )
+                .color(BLUE),
+            );
+            plot_ui.candles(
+                Candles::new(
+                    "price",
+                    m.t.as_slice(),
+                    m.open.as_slice(),
+                    m.high.as_slice(),
+                    m.low.as_slice(),
+                    m.close.as_slice(),
+                )
+                .up_color(GREEN)
+                .down_color(RED),
+            );
+        });
+    m.seen.record(&response);
+}
+
+#[test]
+fn candles_and_bands_draw_pick_and_hide() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (640.0, 400.0), 1.0, show_market, market(20));
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    assert!(count_color(&image, GREEN, 50) > 300, "rising candles draw");
+    assert!(count_color(&image, RED, 50) > 300, "falling candles draw");
+    // The band's fill: the blue at a quarter alpha over the background.
+    let band_px = to_screen(&harness.state().seen, [5.0, harness.state().upper[5] - 0.5]);
+    let fill = image.get_pixel(band_px.x as u32, band_px.y as u32).0;
+    assert!(fill[2] > fill[0] + 20, "the band fills: {fill:?}");
+    // A click on candle 4's body selects its row.
+    let m = harness.state();
+    let at = to_screen(&m.seen, [4.0, 0.5 * (m.open[4] + m.close[4])]);
+    click(&mut harness, at);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Bin { index, .. }) => assert_eq!(*index, 4),
+        other => panic!("candle 4 selected, got {other:?}"),
+    }
+    // Hiding the band from the legend hides both of its edges and its fill.
+    let rect = harness.state().seen.rect.expect("rect");
+    let before = harness.render().expect("render");
+    let entry = (0..rect.height() as u32 / 2)
+        .flat_map(|y| (rect.width() as u32 / 2..rect.width() as u32).map(move |x| (x, y)))
+        .find(|&(x, y)| close(*before.get_pixel(x, y), BLUE, 40))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32));
+    // The band's legend swatch is its first blue pixel in the legend corner.
+    let swatch = entry.expect("legend swatch");
+    click(&mut harness, swatch);
+    harness.run_steps(2);
+    let hidden = harness.render().expect("render");
+    let fill = hidden.get_pixel(band_px.x as u32, band_px.y as u32).0;
+    assert!(fill[2] <= fill[0] + 20, "the band is hidden: {fill:?}");
+    assert!(harness.state().seen.errors.is_empty());
 }
