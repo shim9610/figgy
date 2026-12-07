@@ -10,6 +10,7 @@ use crate::items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Upload,
 };
 use crate::options::{Options, plot_builders};
+use crate::plot3d::View3dSpec;
 use crate::polar::PolarSpec;
 use crate::response::{PlotBounds, PlotResponse};
 use crate::shell::{self, Frame, PlotKind};
@@ -171,6 +172,8 @@ pub(crate) struct General<'a> {
     marks: Vec<Mark<'a>>,
     /// The polar axes of a polar plot or radar chart.
     polar: Option<PolarSpec>,
+    /// The box and camera of a 3D plot.
+    view_3d: Option<View3dSpec>,
     /// The chart was registered this frame, with the columns uploaded.
     created: bool,
 }
@@ -185,8 +188,15 @@ impl<'a> General<'a> {
             items,
             marks,
             polar,
+            view_3d: None,
             created: false,
         }
+    }
+
+    /// The general plot as a 3D plot.
+    pub(crate) fn with_view_3d(mut self, view: View3dSpec) -> Self {
+        self.view_3d = Some(view);
+        self
     }
 }
 
@@ -249,19 +259,27 @@ impl General<'_> {
                 renderer::data_config::BarGroups::new().with_group_width(width),
             ));
         }
-        let heatmap = self.items.iter().find_map(|item| match item {
-            Item::Heatmap(heatmap) => Some(heatmap),
+        // A heatmap, a surface or points coloured by height read the
+        // colour bar.
+        let colormap = self.items.iter().find_map(|item| match item {
+            Item::Heatmap(heatmap) => Some(heatmap.colormap.as_ref()),
+            Item::Surface(surface) => Some(surface.colormap.as_ref()),
+            Item::Points3D(points) if points.colors_by_z() => Some(None),
             _ => None,
         });
-        if let Some(heatmap) = heatmap {
+        if let Some(map) = colormap {
             let mut colorbar = config
                 .colorbar
                 .take()
                 .unwrap_or_else(renderer::default::default_colorbar_options);
-            if let Some(map) = &heatmap.colormap {
+            if let Some(map) = map {
                 colorbar.colormap = map.clone();
             }
             config.colorbar = Some(colorbar);
+        }
+        // A 3D plot's box and camera (the one the user orbited to).
+        if let Some(view) = &self.view_3d {
+            view.write(&mut config);
         }
         // A polar plot's axes; a radar chart's categories run around them.
         if let Some(polar) = &self.polar {
@@ -277,11 +295,14 @@ impl General<'_> {
             config.set_polar(Some(polar.options(current.as_ref())));
         }
         shell::write_chrome(&mut config, frame.options, &legend);
-        let series = all
+        let mut series: Vec<SeriesConfig> = all
             .into_iter()
             .filter(|(_, hidden)| !hidden)
             .map(|(series, _)| series)
             .collect();
+        if self.view_3d.as_ref().is_some_and(|view| view.publication) {
+            config.apply_publication_3d(&mut series);
+        }
         (config, series)
     }
 
@@ -390,6 +411,9 @@ impl PlotKind for General<'_> {
             if let Some(polar) = &self.polar {
                 polar.hash(hasher);
             }
+            if let Some(view) = &self.view_3d {
+                view.hash(hasher);
+            }
         });
         let placed = renderer.chart(id)?.config().chart_area.0 == frame.panel;
         if slot.spec != Some(spec) || !placed {
@@ -401,6 +425,16 @@ impl PlotKind for General<'_> {
                 slot.applied_style = None;
             }
             slot.spec = Some(spec);
+        }
+        // A 3D plot's camera: the builder's when it changed (the first
+        // show, or the host moved it); the user's orbit otherwise.
+        if let Some(view) = &self.view_3d
+            && slot.camera != Some(view.camera())
+        {
+            let mut config = renderer.chart(id)?.config().clone();
+            config.set_view_3d(Some(view.view(view.camera())));
+            renderer.chart_mut(id)?.set_config(config)?;
+            slot.camera = Some(view.camera());
         }
         let mut restyled = false;
         if let Some(style) = &frame.options.style
@@ -430,7 +464,7 @@ impl PlotKind for General<'_> {
                     &mut config,
                     &self.marks,
                     frame.pixels_per_point,
-                    self.polar.is_some(),
+                    self.polar.is_some() || self.view_3d.is_some(),
                 );
                 slot.pointer.selected_annotation = None;
             } else {
@@ -441,7 +475,7 @@ impl PlotKind for General<'_> {
                     &mut config,
                     &self.marks,
                     frame.pixels_per_point,
-                    self.polar.is_some(),
+                    self.polar.is_some() || self.view_3d.is_some(),
                 );
                 annotations::keep_places(&placed, &mut config.annotations.items);
             }
@@ -488,6 +522,15 @@ impl PlotKind for General<'_> {
         if let Some(polar) = &self.polar {
             fit_polar(renderer, id, polar)?;
         }
+        Ok(())
+    }
+
+    fn reset(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
+        // A 3D plot's camera returns to the builder's.
+        if self.view_3d.is_some() {
+            slot.camera = None;
+        }
+        let _ = renderer;
         Ok(())
     }
 

@@ -57,6 +57,12 @@ pub(crate) trait PlotKind {
 
     /// The item names in legend order.
     fn item_names(&self) -> Vec<&str>;
+
+    /// A double click's reset of what the kind keeps beyond the bounds (a
+    /// 3D plot's camera); the automatic bounds are fitted again after it.
+    fn reset(&mut self, _renderer: &mut Renderer, _slot: &mut WidgetSlot) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 /// What a plot type's calls read about this frame.
@@ -403,6 +409,8 @@ fn update<K: PlotKind>(
     if nav.reset {
         memory.bounds = None;
         slot.fitted = None;
+        kind.reset(renderer, slot)?;
+        kind.sync(renderer, slot, frame)?;
     }
     match memory.bounds {
         None => {
@@ -438,7 +446,22 @@ fn update<K: PlotKind>(
             outcome.pan[1] + nav.scroll[1],
         ];
         let mut next = current;
-        if config.polar().is_some() {
+        if config.view_3d().is_some() {
+            // A drag orbits the camera (by egui points), a zoom moves it;
+            // the box keeps its ranges.
+            let mut view = config.clone();
+            let ppp = frame.pixels_per_point.max(1e-3);
+            let mut moved = false;
+            if pan != [0.0, 0.0] {
+                moved |= view.orbit_view(pan[0] / ppp, pan[1] / ppp);
+            }
+            if let Some((factor, _)) = nav.zoom {
+                moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
+            }
+            if moved {
+                target.write_config(renderer, view)?;
+            }
+        } else if config.polar().is_some() {
             // The radius zooms about the centre; the angle axis only picks
             // its ticks.
             if let Some((factor, _)) = nav.zoom {
@@ -524,7 +547,7 @@ fn navigation(
         let at = [at.x * pixels_per_point, at.y * pixels_per_point];
         if options.allow_zoom && zoom != egui::Vec2::splat(1.0) {
             nav.zoom = Some(([zoom.x, zoom.y], at));
-        } else if options.polar && options.allow_zoom && scroll.y != 0.0 {
+        } else if (options.polar || options.three_d) && options.allow_zoom && scroll.y != 0.0 {
             // On polar axes a scroll zooms the radius: there is nothing
             // linear to pan.
             nav.zoom = Some(([1.0, (scroll.y / 200.0).exp()], at));
@@ -532,7 +555,7 @@ fn navigation(
             nav.scroll = [scroll.x * pixels_per_point, scroll.y * pixels_per_point];
         }
     }
-    if options.allow_boxed_zoom && !options.polar {
+    if options.allow_boxed_zoom && !options.polar && !options.three_d {
         let secondary = egui::PointerButton::Secondary;
         if response.drag_started_by(secondary) {
             memory.box_start = response.interact_pointer_pos();

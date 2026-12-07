@@ -174,6 +174,8 @@ pub(crate) struct WidgetSlot {
     pub(crate) groups: HashMap<String, u64>,
     /// A fingerprint of the annotations the layer was last written from.
     pub(crate) annotations: Option<u64>,
+    /// A 3D plot's builder camera last written (the user orbits from it).
+    pub(crate) camera: Option<[f64; 3]>,
 }
 
 /// What a column was last uploaded from.
@@ -207,6 +209,7 @@ impl WidgetSlot {
             fitted: None,
             groups: HashMap::new(),
             annotations: None,
+            camera: None,
         }
     }
 

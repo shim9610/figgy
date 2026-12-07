@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
 use egui_figure::{
-    Arrows, Band, BoxPlot, Candles, HLine, LineStyle, Note, PieChart, PolarPlot, RadarChart,
-    RadarPolygon, Slice, Span, Text, VLine,
+    Arrows, Band, BoxPlot, Candles, HLine, Line3D, LineStyle, Note, PieChart, Plot3D, Points3D,
+    PolarPlot, RadarChart, RadarPolygon, Slice, Span, Surface, Text, VLine,
 };
 use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
@@ -40,10 +40,15 @@ struct Seen {
     hovered: Option<DataIndex>,
     selected: Option<DataIndex>,
     selected_annotation: Option<String>,
+    pointer: Option<[f64; 2]>,
     errors: Vec<String>,
 }
 
 impl Seen {
+    fn pointer_is_none(&self) -> bool {
+        self.pointer.is_none()
+    }
+
     fn record<R>(&mut self, response: &egui_figure::PlotResponse<R>) {
         self.id = Some(response.id);
         self.rect = Some(response.response.rect);
@@ -52,6 +57,7 @@ impl Seen {
         self.hovered = response.hovered.clone();
         self.selected = response.selected.clone();
         self.selected_annotation = response.selected_annotation.clone();
+        self.pointer = response.pointer;
         if let Some(error) = &response.error {
             self.errors.push(error.to_string());
         }
@@ -2081,5 +2087,346 @@ fn a_pie_chart_drags_its_title_area_and_note_and_restyles() {
         harness.state().seen.errors.is_empty(),
         "{:?}",
         harness.state().seen.errors
+    );
+}
+
+// ---- 3D plots ----
+
+struct Scene {
+    gx: Vec<f64>,
+    gy: Vec<f64>,
+    heights: Vec<Vec<f64>>,
+    px: Vec<f64>,
+    py: Vec<f64>,
+    pz: Vec<f64>,
+    publication: bool,
+    seen: Seen,
+}
+
+fn scene() -> Scene {
+    let gx: Vec<f64> = (0..24).map(|i| f64::from(i) / 23.0 * 4.0 - 2.0).collect();
+    let gy = gx.clone();
+    let heights = gx
+        .iter()
+        .map(|x| gy.iter().map(|y| (-(x * x + y * y) / 1.5).exp()).collect())
+        .collect();
+    let px: Vec<f64> = (0..8).map(|i| -1.5 + f64::from(i) * 0.4).collect();
+    let py = px.iter().map(|x| -x).collect();
+    let pz = px.iter().map(|_| 1.4).collect();
+    Scene {
+        gx,
+        gy,
+        heights,
+        px,
+        py,
+        pz,
+        publication: false,
+        seen: Seen::default(),
+    }
+}
+
+fn show_scene(ui: &mut egui::Ui, s: &mut Scene) {
+    let response = Plot3D::new("scene")
+        .legend(Legend::default())
+        .publication(s.publication)
+        .z_axis_label("height")
+        .show(ui, |plot| {
+            plot.surface(Surface::new(
+                "bump",
+                s.gx.as_slice(),
+                s.gy.as_slice(),
+                s.heights.iter().map(Vec::as_slice),
+            ));
+            plot.line(
+                Line3D::new("ridge", s.px.as_slice(), s.py.as_slice(), s.pz.as_slice())
+                    .color(GREEN),
+            );
+            plot.points(
+                Points3D::new("stops", s.px.as_slice(), s.py.as_slice(), s.pz.as_slice())
+                    .color(RED)
+                    .radius(5.0),
+            );
+        });
+    s.seen.record(&response);
+}
+
+#[test]
+fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 460.0), 1.0, show_scene, scene());
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    assert!(count_color(&image, RED, 60) > 200, "the points draw");
+    assert!(count_color(&image, GREEN, 60) > 50, "the line draws");
+    assert_eq!(harness.state().seen.pointer_is_none(), true);
+
+    // A marker: the centroid of the red ink.
+    let red = centroid(&image, RED, 60).expect("red markers");
+    harness.hover_at(red);
+    harness.run_steps(4);
+    assert!(
+        matches!(&harness.state().seen.hovered, Some(DataIndex::Point { series_id, .. }) if series_id == "item2"),
+        "a marker is hovered: {:?}",
+        harness.state().seen.hovered
+    );
+    click(&mut harness, red);
+    let picked = harness.state().seen.selected.clone();
+    let Some(DataIndex::Point { index, .. }) = picked else {
+        panic!("a marker is selected: {picked:?}");
+    };
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Point { index: next, .. }) => assert_eq!(*next, (index + 1).min(7)),
+        other => panic!("the step moved along the markers, got {other:?}"),
+    }
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+
+    // A click on the surface's low ground (viridis' deep purple) picks a
+    // grid cell.
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let floor = centroid(&image, egui::Color32::from_rgb(68, 1, 84), 30).expect("the low ground");
+    harness.run_steps(30);
+    click(&mut harness, floor);
+    assert!(
+        matches!(&harness.state().seen.selected, Some(DataIndex::Cell { .. })),
+        "a surface cell is selected: {:?}",
+        harness.state().seen.selected
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(30);
+    let rest = harness.render().expect("render");
+
+    // A drag orbits; a zoom moves the camera; a double click resets both.
+    let start = plot.center() + egui::vec2(-60.0, 80.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        start,
+        start + egui::vec2(120.0, -30.0),
+        6,
+    );
+    harness.run_steps(2);
+    let orbited = harness.render().expect("render");
+    assert_ne!(
+        rest.as_raw(),
+        orbited.as_raw(),
+        "the drag orbited the camera"
+    );
+    harness.hover_at(start);
+    harness.step();
+    harness.event(egui::Event::Zoom(1.5));
+    harness.run_steps(3);
+    let zoomed = harness.render().expect("render");
+    assert_ne!(
+        orbited.as_raw(),
+        zoomed.as_raw(),
+        "the zoom moved the camera"
+    );
+    harness.run_steps(30);
+    double_click(&mut harness, plot.min + egui::vec2(30.0, 40.0));
+    // The pointer back where it was for `rest` (the harness draws it).
+    harness.hover_at(floor);
+    harness.run_steps(4);
+    let reset = harness.render().expect("render");
+    // The camera is back: the image matches the resting one but for the
+    // plot area's selection box (a click on an empty spot selects the plot
+    // area, as on a Plot), far closer than the orbit.
+    let differing = |a: &image::RgbaImage, b: &image::RgbaImage| {
+        a.pixels()
+            .zip(b.pixels())
+            .filter(|(p, q)| (0..3).any(|c| (i32::from(p.0[c]) - i32::from(q.0[c])).abs() > 24))
+            .count()
+    };
+    let back = differing(&rest, &reset);
+    let away = differing(&rest, &orbited);
+    assert!(
+        back * 5 < away,
+        "a double click restores the camera: {back} pixels differ, {away} after the orbit"
+    );
+
+    // PNG export at 1x and 2x.
+    let id = harness.state().seen.id.expect("id");
+    let ctx = harness.ctx.clone();
+    let one = egui_figure::export_png(&ctx, id, ExportScale::X1).expect("1x");
+    let two = egui_figure::export_png(&ctx, id, ExportScale::X2).expect("2x");
+    let (w1, h1) = png_size(&one);
+    assert_eq!(png_size(&two), (w1 * 2, h1 * 2));
+
+    // The publication look changes the shading, not the data.
+    harness.state_mut().publication = true;
+    harness.run_steps(3);
+    let published = harness.render().expect("render");
+    assert_ne!(
+        reset.as_raw(),
+        published.as_raw(),
+        "the publication look draws"
+    );
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+#[test]
+fn a_3d_plot_hides_items_from_its_legend() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 460.0), 1.0, show_scene, scene());
+    harness.run_steps(3);
+    let before = harness.render().expect("render");
+    let rect = harness.state().seen.rect.expect("rect");
+    // The "stops" row: the legend's red swatch, in the top right.
+    let swatch = (0..rect.height() as u32 / 3)
+        .flat_map(|y| (rect.width() as u32 / 2..rect.width() as u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| close(*before.get_pixel(x, y), RED, 60))
+        .min_by_key(|&(_, y)| y)
+        .map(|(x, y)| egui::pos2(x as f32, y as f32 + 1.0));
+    // The markers are the red ink outside the legend.
+    let markers = count_color(&before, RED, 60);
+    let swatch = swatch.expect("the legend swatch");
+    click(&mut harness, swatch);
+    harness.run_steps(2);
+    let hidden = harness.render().expect("render");
+    assert!(
+        count_color(&hidden, RED, 60) < markers / 4,
+        "the markers are hidden"
+    );
+}
+
+/// The centre of `color`'s ink, if any.
+fn centroid(image: &image::RgbaImage, color: egui::Color32, tolerance: i32) -> Option<egui::Pos2> {
+    let (sum, n) = image
+        .enumerate_pixels()
+        .filter(|(_, _, p)| close(**p, color, tolerance))
+        .fold((egui::Vec2::ZERO, 0.0), |(sum, n), (x, y, _)| {
+            (sum + egui::vec2(x as f32, y as f32), n + 1.0)
+        });
+    (n > 0.0).then(|| (sum / n).to_pos2())
+}
+
+struct Styled3d {
+    scene: Scene,
+    dark: bool,
+}
+
+fn show_styled_3d(ui: &mut egui::Ui, s: &mut Styled3d) {
+    let visuals = if s.dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    let scene = &s.scene;
+    let response = Plot3D::new("styled")
+        .title("Scene")
+        .style(FiggyStyle::from_visuals(&visuals))
+        .show(ui, |plot| {
+            plot.surface(Surface::new(
+                "bump",
+                scene.gx.as_slice(),
+                scene.gy.as_slice(),
+                scene.heights.iter().map(Vec::as_slice),
+            ));
+            plot.note(Note::new("note", [0.04, 0.85], "a note").fill(GREEN));
+        });
+    s.scene.seen.record(&response);
+}
+
+#[test]
+fn a_3d_plot_drags_its_title_and_note_and_keeps_its_camera_across_a_restyle() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (560.0, 460.0),
+        1.0,
+        show_styled_3d,
+        Styled3d {
+            scene: scene(),
+            dark: true,
+        },
+    );
+    harness.run_steps(3);
+    let before = harness.render().expect("render");
+    assert!(
+        harness.state().scene.seen.errors.is_empty(),
+        "{:?}",
+        harness.state().scene.seen.errors
+    );
+    let rect = harness.state().scene.seen.rect.expect("rect");
+
+    // The title drags.
+    let title = egui::pos2(rect.center().x, rect.top() + 16.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        title,
+        title + egui::vec2(-150.0, 0.0),
+        5,
+    );
+    harness.run_steps(2);
+    let moved = harness.render().expect("render");
+    assert_ne!(before.as_raw(), moved.as_raw(), "the title moved");
+
+    // The note, at a fraction of the plot area, selects and drags.
+    let note = centroid(&moved, GREEN, 40).expect("the note");
+    click(&mut harness, note);
+    assert_eq!(
+        harness.state().scene.seen.selected_annotation.as_deref(),
+        Some("note")
+    );
+    let shift = egui::vec2(200.0, -40.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        note,
+        note + shift,
+        6,
+    );
+    harness.run_steps(2);
+    let dragged = harness.render().expect("render");
+    assert!(note_at(&dragged, note + shift), "the note moved");
+
+    // An orbit, then a restyle: the camera and the note stay.
+    let plot = harness.state().scene.seen.plot_rect.expect("plot rect");
+    let start = plot.center() + egui::vec2(0.0, 60.0);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(30);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        start,
+        start + egui::vec2(90.0, 0.0),
+        5,
+    );
+    harness.run_steps(2);
+    let orbited_dark = harness.render().expect("render");
+    harness.state_mut().dark = false;
+    harness.run_steps(3);
+    let light = harness.render().expect("render");
+    assert!(note_at(&light, note + shift), "the note kept its place");
+    // Back to dark: the same image as before the restyle, camera included
+    // (the pointer rests where it was).
+    harness.state_mut().dark = true;
+    harness.run_steps(3);
+    let dark_again = harness.render().expect("render");
+    let differing = orbited_dark
+        .pixels()
+        .zip(dark_again.pixels())
+        .filter(|(p, q)| (0..3).any(|c| (i32::from(p.0[c]) - i32::from(q.0[c])).abs() > 24))
+        .count();
+    assert!(
+        differing < 500,
+        "the camera kept its orbit: {differing} pixels differ"
+    );
+    assert!(
+        harness.state().scene.seen.errors.is_empty(),
+        "{:?}",
+        harness.state().scene.seen.errors
     );
 }
