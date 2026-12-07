@@ -3819,3 +3819,244 @@ fn filled_overlays_and_subplots_match_the_full_fill() {
             .expect("remove");
     }
 }
+
+// ---------------------------------------------------------------------------
+// #569: what a long-lived view draws across slides
+// ---------------------------------------------------------------------------
+
+/// A view of monotonic chart `id` at its chart area.
+fn chart_view(r: &mut Renderer, id: MonotonicChartId) -> renderer::ChartView {
+    let config = r.monotonic_chart_ref(id).expect("chart").config().clone();
+    r.create_chart_view(
+        &renderer::Chart::new(config.clone()),
+        config.chart_area.0,
+        renderer::ViewOptions::new(),
+    )
+    .expect("view")
+}
+
+/// What the screen shows of monotonic chart `id` drawn through `view`.
+fn shown(r: &mut Renderer, id: MonotonicChartId, view: &mut renderer::ChartView) -> RasterImage {
+    let area = r
+        .monotonic_chart_ref(id)
+        .expect("chart")
+        .config()
+        .chart_area
+        .0;
+    let prepared = r
+        .prepare_monotonic(&mut [renderer::MonotonicChartDrawItem { chart: id, view }])
+        .expect("prepare");
+    harness::capture_prepared(r, &prepared, (area.x + area.width, area.y + area.height))
+}
+
+/// What the screen shows of monotonic chart `id` through a view made now.
+fn shown_fresh(r: &mut Renderer, id: MonotonicChartId) -> RasterImage {
+    let mut view = chart_view(r, id);
+    shown(r, id, &mut view)
+}
+
+/// A monotonic chart with every chrome layer drawn (grid, title, legend),
+/// `per_column` samples per pixel column over its window, and the samples
+/// that follow the window.
+fn chromed(
+    per_column: usize,
+    extra_columns: usize,
+) -> (Renderer, MonotonicChartId, Vec<f64>, usize) {
+    let mut config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
+    config.legend.visible = true;
+    config.grid.show_major_x = true;
+    config.grid.show_major_y = true;
+    config.chart_title.text = renderer::text::RichText::plain("slide", Color::BLACK, 14.0, "");
+    config.chart_title.visible = true;
+    let window = config.data_area().expect("area").0.width as usize * per_column;
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = window as f64;
+    let values = signal_values(0..window + extra_columns * per_column);
+    let mut r = renderer();
+    let id = r
+        .register_monotonic_chart(config, vec![monotonic_series(1.0).label("m")])
+        .expect("chart");
+    set(&mut r, id, &values[..window], 0.0, 1.0);
+    (r, id, values, window)
+}
+
+/// The sliding append of `values` to group `g` of chart `id`.
+fn slide(r: &mut Renderer, id: MonotonicChartId, values: &[f64]) {
+    let piece = [values];
+    r.monotonic_chart(id)
+        .expect("monotonic chart")
+        .append_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &piece),
+            MonotonicAppend::sliding(),
+        )
+        .expect("slide");
+}
+
+/// A slide re-rasters the grid and the decoration of a long-lived view but
+/// writes no annotation texture when the chart has no annotations (#569),
+/// and the view shows what a view made after the slide shows, byte for
+/// byte. So do a full call at another range and a resize, and the exports
+/// at 1x and 2x are those of the same document and samples on a fresh
+/// renderer.
+#[test]
+fn a_long_lived_view_draws_slides_as_a_fresh_view() {
+    let per_column = 10;
+    let (mut r, id, values, window) = chromed(per_column, 30);
+    let mut view = chart_view(&mut r, id);
+    let first = shown(&mut r, id, &mut view);
+    assert_identical(&first, &shown_fresh(&mut r, id), "the first frame");
+    let mut stamps = view.layer_stamps();
+    let mut at = window;
+    for columns in [1, 3, 7] {
+        let k = columns * per_column;
+        slide(&mut r, id, &values[at..at + k]);
+        at += k;
+        let frame = shown(&mut r, id, &mut view);
+        let now = view.layer_stamps();
+        assert_eq!(
+            now.annotations, stamps.annotations,
+            "slid by {columns} columns: an empty annotation layer is not written"
+        );
+        assert_eq!(now.grid, stamps.grid + 1, "slid by {columns} columns");
+        assert_eq!(
+            now.decoration,
+            stamps.decoration + 1,
+            "slid by {columns} columns"
+        );
+        assert!(
+            differing(&frame, &first) > 0,
+            "slid by {columns} columns: the image moved"
+        );
+        assert_identical(
+            &frame,
+            &shown_fresh(&mut r, id),
+            &format!("slid by {columns} columns"),
+        );
+        stamps = now;
+    }
+
+    // A full call at another range.
+    let (from, to) = ((at - window / 2) as f64, at as f64);
+    set_range(
+        &mut r,
+        id,
+        &values[..at],
+        0.0,
+        1.0,
+        MonotonicRange::X { min: from, max: to },
+    )
+    .expect("full call");
+    let frame = shown(&mut r, id, &mut view);
+    assert_eq!(
+        view.layer_stamps().annotations,
+        stamps.annotations,
+        "full call"
+    );
+    assert_identical(&frame, &shown_fresh(&mut r, id), "a full call");
+
+    // A resize of the chart area.
+    let narrower = renderer::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 480,
+        height: 260,
+    };
+    lent(&values[..at], |groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .resize(narrower, None, None, groups)
+    })
+    .expect("resize");
+    let frame = shown(&mut r, id, &mut view);
+    assert_eq!(
+        view.layer_stamps().annotations,
+        stamps.annotations,
+        "resize"
+    );
+    assert_eq!((frame.width, frame.height), (480, 260));
+    assert_identical(&frame, &shown_fresh(&mut r, id), "a resize");
+
+    // The exports at 1x and 2x: the same document and samples on a fresh
+    // renderer, which never drew a view.
+    let config = r.monotonic_chart_ref(id).expect("chart").config().clone();
+    let range = x_range(&r, id);
+    let mut fresh = renderer();
+    let twin = fresh
+        .register_monotonic_chart(config, vec![monotonic_series(1.0).label("m")])
+        .expect("twin");
+    set_range(&mut fresh, twin, &values[..at], 0.0, 1.0, range).expect("twin full call");
+    for scale in [1.0, 2.0] {
+        let (ours, theirs) = lent(&values[..at], |groups| {
+            (
+                export_with(&mut r, id, scale, groups),
+                export_with(&mut fresh, twin, scale, groups),
+            )
+        });
+        assert_identical(&ours, &theirs, &format!("export at {scale}x"));
+    }
+}
+
+/// With an annotation anchored in the data, a slide moves it, so the
+/// annotation layer is written on every slide; removing the annotation
+/// writes it once more (its textures go), and the slides after that leave
+/// it alone (#569). Each frame is a fresh view's, byte for byte.
+#[test]
+fn a_slide_writes_the_annotation_layer_only_while_it_draws() {
+    let per_column = 10;
+    let (mut r, id, values, window) = chromed(per_column, 30);
+    let mut config = r.monotonic_chart_ref(id).expect("chart").config().clone();
+    config
+        .annotations
+        .items
+        .push(renderer::Annotation::new(renderer::AnnotationKind::Span {
+            axis: renderer::AnnotationAxis::X,
+            from: (window / 2) as f64,
+            to: (window / 2 + window / 8) as f64,
+            fill: Color::new(1.0, 0.0, 0.0, 0.4),
+        }));
+    edit(&mut r, id, config).expect("annotate");
+    let mut view = chart_view(&mut r, id);
+    shown(&mut r, id, &mut view);
+    let mut stamps = view.layer_stamps();
+    let mut at = window;
+    for columns in [2, 5] {
+        let k = columns * per_column;
+        slide(&mut r, id, &values[at..at + k]);
+        at += k;
+        let frame = shown(&mut r, id, &mut view);
+        let now = view.layer_stamps();
+        assert_eq!(
+            now.annotations,
+            stamps.annotations + 1,
+            "slid by {columns} columns: the span moved"
+        );
+        assert_identical(
+            &frame,
+            &shown_fresh(&mut r, id),
+            &format!("annotated, slid by {columns} columns"),
+        );
+        stamps = now;
+    }
+
+    let mut config = r.monotonic_chart_ref(id).expect("chart").config().clone();
+    config.annotations.items.clear();
+    edit(&mut r, id, config).expect("remove the annotation");
+    let frame = shown(&mut r, id, &mut view);
+    assert_eq!(
+        view.layer_stamps().annotations,
+        stamps.annotations + 1,
+        "dropping the textures writes the layer"
+    );
+    assert_identical(&frame, &shown_fresh(&mut r, id), "annotation removed");
+    stamps = view.layer_stamps();
+
+    slide(&mut r, id, &values[at..at + 4 * per_column]);
+    let frame = shown(&mut r, id, &mut view);
+    assert_eq!(
+        view.layer_stamps().annotations,
+        stamps.annotations,
+        "an emptied layer is not written on a slide"
+    );
+    assert_identical(&frame, &shown_fresh(&mut r, id), "emptied, then slid");
+}

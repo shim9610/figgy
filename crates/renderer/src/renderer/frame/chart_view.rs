@@ -163,7 +163,9 @@ impl PanelRasterKey {
 
 /// How many times each raster layer of a [`ChartView`] has been written,
 /// starting at 1 for the view's creation. Lets a host or a test prove that a
-/// refresh touched only the layer it was asked for.
+/// refresh touched only the layer it was asked for. A refresh that writes
+/// no texture leaves its layer's count alone: an annotation layer that
+/// draws nothing before and after a refresh keeps `annotations` (#569).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChartViewLayerStamps {
     pub grid: u64,
