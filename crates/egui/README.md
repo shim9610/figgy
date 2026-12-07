@@ -1,0 +1,201 @@
+# egui_figure
+
+GPU plots for [egui](https://github.com/emilk/egui) with the egui_plot API,
+drawn by the [figgy renderer](../renderer/README.md) inside egui-wgpu paint
+callbacks. The crate's name is provisional.
+
+**Live signals at any length.** `MonotonicPlot` draws an evenly spaced
+signal at display resolution: the frame costs the same at a million samples
+as at a hundred million, and the plot keeps no copy of them (see
+[Performance](#performance)).
+
+| Dark | Light |
+|---|---|
+| ![Gallery, dark](assets/egui-gallery-dark.png) | ![Gallery, light](assets/egui-gallery-light.png) |
+
+*The `gallery` example in an eframe window: lines with a filled area and
+annotations (a span, a reference line, an arrow and a boxed note), points
+with error bars, bars, a histogram the host binned, a heatmap, a
+`MonotonicPlot` sliding through a million samples, box plots of the host's
+summaries, candlesticks and a band, following egui's visuals.*
+
+## Usage
+
+Install the renderer once, from eframe's wgpu render state:
+
+```rust,ignore
+let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
+egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+```
+
+Then build plots every frame, as with egui_plot:
+
+```rust,ignore
+use egui_figure::{BarChart, Legend, Line, Plot, Points};
+
+let response = Plot::new("signal")
+    .legend(Legend::default())
+    .x_axis_label("t [s]")
+    .show(ui, |plot_ui| {
+        plot_ui.line(Line::new("signal", &xs[..], &ys[..]).width(2.0).revision(revision));
+        plot_ui.points(Points::new("peaks", &px[..], &py[..]).radius(4.0));
+    });
+if let Some(hovered) = &response.hovered {
+    ui.label(format!("{hovered:?}"));
+}
+```
+
+- **Items**: `Line` (with `fill` for an area), `Points` (with `x_errors`
+  and `y_errors`), `BarChart`, `Histogram` (bins the host computed),
+  `Heatmap`, `BoxPlot` (the host's five-number summaries, egui_plot's
+  `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
+  lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
+  `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
+  and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
+  and drawn on figgy's annotation layer. A click selects one
+  (`PlotResponse::selected_annotation` names it) and a drag moves it; the
+  moved position stays until the host changes the plot's annotations.
+- **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
+  of yours. The plot uploads it to the GPU on first use and again only
+  when the item's `revision` or length changes; the GPU pool holds the only
+  copy. A streamed source is not a `ColumnSource`, so it cannot be given.
+- **State**: bounds, selection and hidden items live in egui's memory
+  under the plot's id; the chart and its columns live in the figgy
+  context. The host keeps no handle.
+
+### Live plots
+
+`MonotonicPlot` draws large, evenly spaced signals (telemetry, oscilloscope
+and sensor views) at display resolution, whatever the sample count. A
+`MonotonicGroup` lends the host's `MonotonicSource` for the frame; the plot
+keeps no samples. Move the group's revision on by one and give the new
+samples with `appended`: only they are reduced, and the window slides.
+
+```rust,ignore
+use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot};
+use egui_figure::MonotonicSlices;
+
+let channels = [window.as_slice()];
+let source = MonotonicSlices::new(start, 1e-3, &channels);
+let new = [fresh.as_slice()];
+let appended = MonotonicSlices::new(0.0, 1e-3, &new);
+MonotonicPlot::new("sensors").show(ui, |plot_ui| {
+    plot_ui.group(
+        MonotonicGroup::new("daq", &source)
+            .revision(revision)
+            .appended(&appended)
+            .line(MonotonicLine::new("pressure")),
+    );
+});
+```
+
+## Performance
+
+A window of N samples slides by 10,000 new samples every frame, drawn by
+`MonotonicPlot` and, beside it, by egui_plot's `Line` on the same data
+(`examples/monotonic_bench.rs`; egui_plot is a dev-dependency of that
+example only).
+
+| Samples in view | Plot | First frame | Median frame | p95 frame | Host data | Peak RSS beyond the data | figgy GPU memory |
+|---|---|---|---|---|---|---|---|
+| 1M | `MonotonicPlot` | 99–129 ms | 47–48 ms | 52–56 ms | 6 MiB | 163 MiB | 29 MiB |
+| 1M | egui_plot `Line` | 59 ms | 42 ms | 46 ms | 17 MiB | 144 MiB | – |
+| 10M | `MonotonicPlot` | 115–122 ms | 56–59 ms | 69–72 ms | 41 MiB | 163 MiB | 29 MiB |
+| 10M | egui_plot `Line` | 269 ms | 269 ms | 353 ms | 155 MiB | 202 MiB | – |
+| 100M | `MonotonicPlot` | 116–155 ms | 63–66 ms | 70–75 ms | 384 MiB | 164 MiB | 29 MiB |
+| 100M | egui_plot `Line` | 2,485 ms | 2,339 ms | 2,519 ms | 1,528 MiB | 888 MiB | – |
+
+`MonotonicPlot`'s frame time and memory stay flat as the window grows; the
+appended samples are reduced and the rest of the window is not read again.
+egui_plot tessellates every point in view each frame, so its frame time and
+memory grow with N. At 1M egui_plot is slightly faster here: on a software
+rasteriser, `MonotonicPlot`'s frame is dominated by re-rasterising the
+grid, axes and labels after each slide (about 20 ms of the 38 ms frame at
+1M; the append itself takes 0.6 ms), not by the data. The renderer change
+that removes it is tracked in
+[#569](https://github.com/shim9610/figgy/issues/569).
+
+**Method.**
+
+- lavapipe (llvmpipe, LLVM 20, 4 cores), a release build, a 1280×720 frame
+  at 1 pixel per point, rendered headlessly through egui_kittest's wgpu
+  renderer.
+- A frame time is egui's frame, the plot's work, the GPU's work and the
+  readback of the frame together, measured after two settling frames.
+- `MonotonicPlot`: 3 runs of 60 sliding frames each (the ranges above);
+  egui_plot: 1 run of 10 frames.
+- Each case runs in its own process. Memory is read from
+  `/proc/self/status` (`VmHWM`, peak resident set) less the host's own
+  sample buffer and the process's memory before the run. The host buffer
+  holds the window and the samples still to come: `f32` for figgy,
+  egui_plot's `PlotPoint` (two `f64`) for egui_plot, lent by borrow to both.
+- figgy GPU memory is the renderer's own count of live buffers and
+  textures.
+
+Reproduce:
+
+```sh
+cargo run --release -p egui_figure --example monotonic_bench -- \
+    --case figure --samples 10000000 --step 10000 --frames 60
+cargo run --release -p egui_figure --example monotonic_bench -- \
+    --case egui_plot --samples 10000000 --step 10000 --frames 10
+```
+
+`--demo` opens the same stream in an eframe window, with the frame time
+above the plot: `cargo run --release -p egui_figure --example
+monotonic_bench -- --demo --samples 10000000`.
+
+## Interactions
+
+| Input | What it does |
+|---|---|
+| Drag the plot | Pans (`allow_drag`; `allow_plot_area_edit` moves and resizes the plot area instead) |
+| Scroll | Pans (`allow_scroll`) |
+| Ctrl + scroll, pinch | Zooms around the pointer (`allow_zoom`) |
+| Secondary-button drag | Zooms to the box (`allow_boxed_zoom`) |
+| Double click | Returns to the automatic bounds (`allow_double_click_reset`) |
+| Click a legend entry | Hides or shows its item |
+| `link_axis`, `link_cursor` | Plots of one group share their bounds, or draw each other's cursor |
+| Hover | A GPU pick: `PlotResponse::hovered`, and a tooltip with the datum or the pointer's coordinates |
+| Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
+| Arrow keys, Escape | Step the selection, clear it |
+| Drag the title, legend, axes, labels | Moves them |
+| Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; a note's handles resize it |
+
+On a live plot, a pan or zoom of x reduces the visible samples from the
+lent source at the new range.
+
+## Styles, DPI and export
+
+`.style(FiggyStyle::from_visuals(&visuals))` maps egui's panel fill, text
+colour, strokes and text size into the chart; `FiggyStyle::named(..)` picks
+one of figgy's theme families. The chart is drawn in the display's
+physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
+response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
+at twice that; `MonotonicPlot::export_png` takes the groups' sources.
+
+## Planned widgets
+
+Each chart kind gets its own widget in egui_plot's style; the crate does
+not hand out the renderer or the chart document (#566). Next:
+`PolarPlot`, `RadarChart` and `PieChart` (pie, donut and sunburst), then
+`Plot3D` (scatter, line and surface with orbit and zoom).
+
+## Examples
+
+```sh
+cargo run -p egui_figure --example gallery
+cargo run -p egui_figure --example live_dashboard
+cargo run --release -p egui_figure --example monotonic_bench -- --demo
+cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
+```
+
+`gallery -- --capture <dir>` takes the window's own screenshots in dark
+and light (the images above; under a virtual display, run it with
+`xvfb-run`). `live_dashboard -- --capture <dir>` renders a dashboard of
+three channels at 2 kHz headlessly in dark and light.
+
+## License
+
+MIT OR Apache-2.0.

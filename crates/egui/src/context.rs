@@ -1,0 +1,211 @@
+//! The figgy state installed in egui-wgpu's `CallbackResources`, and the
+//! handle on it kept in egui's memory.
+
+use std::collections::HashMap;
+
+use renderer::{Renderer, RendererDevice};
+
+use crate::Error;
+use crate::slot::WidgetSlot;
+
+/// How [`FiggyContext::install`] builds the renderer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FiggyOptions {
+    /// The initial size of the GPU column pool, in bytes. The pool grows
+    /// past it as columns are registered; this is a starting size, not a
+    /// limit.
+    pub column_pool_bytes: u64,
+}
+
+impl FiggyOptions {
+    /// The options with another initial column pool size.
+    pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
+        Self { column_pool_bytes }
+    }
+}
+
+impl Default for FiggyOptions {
+    fn default() -> Self {
+        Self {
+            column_pool_bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+
+/// Everything figgy keeps in egui-wgpu's `CallbackResources`: the renderer
+/// and the plot registry. Stored as a plain value: a paint callback's
+/// `prepare` gets `&mut` access and its `paint` `&` access, and the split
+/// frame API needs no more, so the crate adds no lock (rule 4).
+pub(crate) struct FiggyState {
+    pub(crate) renderer: Renderer,
+    /// The plot registry, the one container the plan names: each plot's
+    /// chart, view, prepared token and pointer state, by the plot's egui
+    /// [`egui::Id`].
+    pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
+}
+
+/// The figgy renderer installed in an egui-wgpu render state.
+///
+/// Install it once, from eframe's `wgpu_render_state()` (or any
+/// [`egui_wgpu::RenderState`]), with [`FiggyContext::install`]: the handle is
+/// kept in the egui context's memory, and every plot finds it there, so the
+/// host keeps no handle.
+///
+/// ```no_run
+/// # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), egui_figure::Error> {
+/// let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
+/// egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+/// # Ok(()) }
+/// ```
+///
+/// The renderer lives in the render state's `CallbackResources`; host code
+/// reaches it through egui-wgpu's own guard on its renderer, as the paint
+/// callbacks do. Do not call these methods from inside an egui-wgpu paint
+/// callback.
+#[derive(Clone)]
+pub struct FiggyContext {
+    render_state: egui_wgpu::RenderState,
+}
+
+impl std::fmt::Debug for FiggyContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FiggyContext")
+            .field("target_format", &self.render_state.target_format)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where the handle is kept in egui's memory.
+fn memory_id() -> egui::Id {
+    egui::Id::unique("egui_figure::FiggyContext")
+}
+
+impl FiggyContext {
+    /// Installs the figgy renderer in `render_state`'s `CallbackResources`,
+    /// built on its device, queue and target format (or finds the one
+    /// already installed there), and keeps the handle in `ctx`'s memory for
+    /// the plots.
+    pub fn install(
+        ctx: &egui::Context,
+        render_state: &egui_wgpu::RenderState,
+        options: FiggyOptions,
+    ) -> Result<Self, Error> {
+        let figgy = Self::create(render_state, options, || {
+            // `wgpu::Device` and `wgpu::Queue` are reference-counted handles:
+            // the clones share the render state's device and queue.
+            RendererDevice::new(render_state.device.clone(), render_state.queue.clone())
+        })?;
+        figgy.keep_in(ctx);
+        Ok(figgy)
+    }
+
+    /// [`Self::install`] with a pipeline cache an earlier run saved from
+    /// [`Self::pipeline_cache_data`] on the same adapter, so the plots'
+    /// pipelines compile faster. `None`, or data the driver does not
+    /// accept, starts an empty cache.
+    pub fn install_with_pipeline_cache(
+        ctx: &egui::Context,
+        render_state: &egui_wgpu::RenderState,
+        saved: Option<&[u8]>,
+        options: FiggyOptions,
+    ) -> Result<Self, Error> {
+        let figgy = Self::create(render_state, options, || {
+            Ok(
+                RendererDevice::new(render_state.device.clone(), render_state.queue.clone())?
+                    .with_pipeline_cache(saved),
+            )
+        })?;
+        figgy.keep_in(ctx);
+        Ok(figgy)
+    }
+
+    /// The context installed in `ctx`, if any.
+    pub fn get(ctx: &egui::Context) -> Option<Self> {
+        ctx.data(|data| data.get_temp::<Self>(memory_id()))
+    }
+
+    fn keep_in(&self, ctx: &egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(memory_id(), self.clone()));
+    }
+
+    fn create(
+        render_state: &egui_wgpu::RenderState,
+        options: FiggyOptions,
+        gpu: impl FnOnce() -> renderer::Result<RendererDevice>,
+    ) -> Result<Self, Error> {
+        let mut egui_renderer = render_state.renderer.write();
+        if egui_renderer
+            .callback_resources
+            .get::<FiggyState>()
+            .is_none()
+        {
+            let gpu = gpu()?;
+            let renderer =
+                Renderer::try_new(gpu, render_state.target_format, options.column_pool_bytes)?;
+            egui_renderer.callback_resources.insert(FiggyState {
+                renderer,
+                widgets: HashMap::new(),
+            });
+        }
+        drop(egui_renderer);
+        Ok(Self {
+            render_state: render_state.clone(),
+        })
+    }
+
+    /// The render state this context is installed in.
+    pub fn render_state(&self) -> &egui_wgpu::RenderState {
+        &self.render_state
+    }
+
+    /// The pipeline cache's data to save for the next run's
+    /// [`Self::install_with_pipeline_cache`], where the adapter keeps one.
+    pub fn pipeline_cache_data(&self) -> Result<Option<Vec<u8>>, Error> {
+        self.with_state(|state| state.renderer.renderer_device().pipeline_cache_data())
+    }
+
+    /// The bytes of GPU memory the plots' charts, views and columns hold.
+    pub fn gpu_memory_bytes(&self) -> Result<u64, Error> {
+        self.with_state(|state| state.renderer.gpu_memory_usage().live_bytes())
+    }
+
+    /// Removes the plot `id`'s chart, its columns and its registry entry.
+    /// A plot shown again is created afresh.
+    pub fn forget(&self, id: egui::Id) -> Result<(), Error> {
+        self.with_state(|state| {
+            if let Some(slot) = state.widgets.remove(&id) {
+                slot.release(&mut state.renderer)
+            } else {
+                Ok(())
+            }
+        })?
+    }
+
+    /// Waits for the GPU and removes the renderer and every plot from the
+    /// render state, and the handle from `ctx`'s memory. Call it from
+    /// `eframe::App::on_exit`.
+    pub fn shutdown(&self, ctx: &egui::Context) -> Result<(), Error> {
+        ctx.data_mut(|data| data.remove::<Self>(memory_id()));
+        let removed = self
+            .render_state
+            .renderer
+            .write()
+            .callback_resources
+            .remove::<FiggyState>();
+        match removed {
+            Some(state) => state.renderer.wait_idle().map_err(Error::from),
+            None => Ok(()),
+        }
+    }
+
+    /// Runs `f` with the installed state.
+    pub(crate) fn with_state<R>(&self, f: impl FnOnce(&mut FiggyState) -> R) -> Result<R, Error> {
+        let mut egui_renderer = self.render_state.renderer.write();
+        let state = egui_renderer
+            .callback_resources
+            .get_mut::<FiggyState>()
+            .ok_or(Error::NotInstalled)?;
+        Ok(f(state))
+    }
+}

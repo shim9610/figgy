@@ -1,0 +1,907 @@
+//! What [`Plot`](crate::Plot) and [`MonotonicPlot`](crate::MonotonicPlot)
+//! share: the rect, egui_plot's navigation (drag pan, scroll, zoom, box
+//! zoom, double-click reset, legend toggling, linked axes and cursors),
+//! figgy's own interactions, the per-plot memory, and the paint callback.
+
+use std::hash::{Hash, Hasher};
+
+use renderer::layout::{ChartArea, Rect};
+use renderer::{Config, CpuTextMeasure, Renderer, SelectionGeometry};
+
+use crate::input::{self, Events};
+use crate::options::Options;
+use crate::paint::FiggyPaint;
+use crate::response::{DataIndex, PlotBounds, PlotResponse};
+use crate::slot::{Target, WidgetSlot};
+use crate::{Error, FiggyContext, FiggyStyle};
+
+/// How far from drawn ink a hover or click still picks it, in egui points.
+const PICK_REACH_POINTS: f32 = 6.0;
+
+/// What one plot type does in the shared `show`.
+pub(crate) trait PlotKind {
+    /// Registers the plot's chart on its first show.
+    fn create(&mut self, renderer: &mut Renderer, frame: &Frame<'_>) -> Result<Target, Error>;
+
+    /// Uploads or reduces the frame's data and writes the document when the
+    /// builders, items or hidden items changed. Bumps
+    /// `slot.data_generation` when the automatic bounds must be fitted
+    /// again.
+    fn sync(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        frame: &Frame<'_>,
+    ) -> Result<(), Error>;
+
+    /// Fits the automatic bounds to the data.
+    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error>;
+
+    /// Shows `bounds`.
+    fn set_bounds(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        bounds: PlotBounds,
+    ) -> Result<(), Error>;
+
+    /// Applies a plot-area resize the pointer proposed (a monotonic plot's
+    /// takes the sources; a general chart's was applied by the drag).
+    fn resize_plot(
+        &mut self,
+        renderer: &mut Renderer,
+        target: Target,
+        panel: Rect,
+        plot: Rect,
+    ) -> Result<(), Error>;
+
+    /// The item names in legend order.
+    fn item_names(&self) -> Vec<&str>;
+}
+
+/// What a plot type's calls read about this frame.
+pub(crate) struct Frame<'a> {
+    pub(crate) id: egui::Id,
+    pub(crate) options: &'a Options,
+    pub(crate) panel: Rect,
+    pub(crate) pixels_per_point: f32,
+    pub(crate) hidden: &'a [String],
+    /// The bounds the user chose (`None`: automatic).
+    pub(crate) manual: Option<PlotBounds>,
+}
+
+/// Per-plot state in egui's memory, by the plot's id: the bounds the user
+/// chose, the hidden items and the gesture in progress.
+#[derive(Clone, Debug, Default)]
+struct PlotMemory {
+    bounds: Option<PlotBounds>,
+    /// The names of the hidden items: the plot's hidden-item list.
+    hidden: Vec<String>,
+    box_start: Option<egui::Pos2>,
+    /// The link group generation this plot last adopted or wrote.
+    link_seen: u64,
+}
+
+/// The bounds a link group shares, by the group's id.
+#[derive(Clone, Copy, Debug)]
+struct LinkMemory {
+    bounds: PlotBounds,
+    generation: u64,
+}
+
+/// The pointer a cursor group shares, by the group's id.
+#[derive(Clone, Copy, Debug)]
+struct CursorMemory {
+    owner: egui::Id,
+    at: Option<[f64; 2]>,
+}
+
+/// egui_plot's navigation input of one frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct Nav {
+    /// Zoom factors in x and y around a point, in physical pixels.
+    zoom: Option<([f32; 2], [f32; 2])>,
+    /// A scroll that pans, in physical pixels.
+    scroll: [f32; 2],
+    /// A finished box zoom, in physical pixels.
+    boxed: Option<[f32; 4]>,
+    reset: bool,
+}
+
+/// What the locked part of `show` reports.
+struct Shown {
+    error: Option<Error>,
+    bounds: Option<PlotBounds>,
+    pointer: Option<[f64; 2]>,
+    hovered: Option<DataIndex>,
+    selected: Option<DataIndex>,
+    selected_annotation: Option<String>,
+    tooltip: Option<String>,
+    repaint: bool,
+    /// The data area in egui points, for the overlays.
+    plot_rect: Option<egui::Rect>,
+}
+
+/// The shared `show`.
+pub(crate) fn show<R, K: PlotKind>(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    options: &Options,
+    kind: &mut K,
+    inner: R,
+) -> PlotResponse<R> {
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let available = ui.available_size();
+    let width = options.width.unwrap_or(available.x).max(1.0);
+    let height = options
+        .height
+        .or_else(|| options.view_aspect.map(|aspect| width / aspect.max(1e-3)))
+        .unwrap_or(available.y)
+        .max(1.0);
+    let (rect, mut response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
+    if response.clicked() || response.drag_started() {
+        response.request_focus();
+    }
+    if response.has_focus() {
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+    let Some(figgy) = FiggyContext::get(ui.ctx()) else {
+        return PlotResponse {
+            inner,
+            response,
+            id,
+            plot_rect: None,
+            bounds: None,
+            pointer: None,
+            hovered: None,
+            selected: None,
+            selected_annotation: None,
+            error: Some(Error::NotInstalled),
+        };
+    };
+
+    let mut memory: PlotMemory = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
+    // A linked plot adopts the bounds another plot of its group wrote.
+    let link = options.link_axis.map(|(group, axes)| {
+        let shared: Option<LinkMemory> = ui.ctx().data(|data| data.get_temp(group));
+        (group, axes, shared)
+    });
+    if let Some((_, axes, Some(shared))) = link
+        && shared.generation > memory.link_seen
+    {
+        memory.link_seen = shared.generation;
+        let mut bounds = memory.bounds.unwrap_or(shared.bounds);
+        for (axis, linked) in axes.into_iter().enumerate() {
+            if linked {
+                bounds.min[axis] = shared.bounds.min[axis];
+                bounds.max[axis] = shared.bounds.max[axis];
+            }
+        }
+        memory.bounds = Some(bounds);
+    }
+
+    let nav = navigation(ui, &response, rect, pixels_per_point, options, &mut memory);
+    let events = gather(
+        ui,
+        &response,
+        rect,
+        pixels_per_point,
+        options.allow_drag && !options.allow_plot_area_edit,
+    );
+    let panel = panel_px(rect, pixels_per_point);
+    let clicked_at = response
+        .clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .map(|pos| [pos.x * pixels_per_point, pos.y * pixels_per_point]);
+    let hidden = std::mem::take(&mut memory.hidden);
+    let mut toggled: Option<String> = None;
+    let mut wrote_bounds = false;
+
+    let shown = figgy.with_state(|state| {
+        let crate::context::FiggyState { renderer, widgets } = state;
+        let frame = Frame {
+            id,
+            options,
+            panel,
+            pixels_per_point,
+            hidden: &hidden,
+            manual: memory.bounds,
+        };
+        let slot = match widgets.entry(id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let target = match kind.create(renderer, &frame) {
+                    Ok(target) => target,
+                    Err(error) => return failed(error),
+                };
+                entry.insert(WidgetSlot::new(target))
+            }
+        };
+        slot.pixels_per_point = pixels_per_point;
+        slot.panel_px = panel;
+        let error = slot.prepare_error.take().map(Error::Figgy);
+        let updated = update(
+            renderer,
+            slot,
+            kind,
+            &frame,
+            &mut memory,
+            &nav,
+            &events,
+            clicked_at,
+            &mut toggled,
+            &mut wrote_bounds,
+        );
+        let target = slot.target;
+        let repaint = slot.prepared.is_none() || matches!(updated, Ok(true));
+        let config = target.config(renderer).ok();
+        let bounds = config.map(bounds_of);
+        let plot_rect = config
+            .and_then(|config| config.data_area().ok())
+            .map(|area| px_to_points(area.0, pixels_per_point));
+        let pointer = events
+            .hover
+            .zip(config.and_then(|config| config.data_area().ok()))
+            .zip(bounds)
+            .map(|((at, area), bounds)| px_to_data(at, area.0, bounds));
+        let hovered = slot.pointer.hovered.as_ref().map(DataIndex::from_picked);
+        let tooltip = options
+            .show_tooltip
+            .then(|| tooltip_text(renderer, target, hovered.as_ref(), pointer))
+            .flatten();
+        let (selected, selected_error) = match selected(renderer, target) {
+            Ok(selected) => (selected, None),
+            Err(error) => (None, Some(error)),
+        };
+        let selected_annotation = slot.pointer.selected_annotation.and_then(|index| {
+            let config = target.config(renderer).ok()?;
+            let item = config.annotations.items.get(index)?;
+            Some(item.id.clone())
+        });
+        Shown {
+            error: error.or(updated.err()).or(selected_error),
+            bounds,
+            pointer,
+            hovered,
+            selected,
+            selected_annotation,
+            tooltip,
+            repaint,
+            plot_rect,
+        }
+    });
+    let shown = shown.unwrap_or_else(failed);
+
+    // The memory: hidden items, the link group and the cursor group.
+    memory.hidden = hidden;
+    if let Some(name) = toggled {
+        match memory.hidden.iter().position(|hidden| *hidden == name) {
+            Some(index) => {
+                memory.hidden.remove(index);
+            }
+            None => memory.hidden.push(name),
+        }
+        ui.ctx().request_repaint();
+    }
+    if let (Some((group, _, shared)), true, Some(bounds)) = (link, wrote_bounds, memory.bounds) {
+        let generation = shared.map_or(0, |shared| shared.generation) + 1;
+        memory.link_seen = generation;
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(group, LinkMemory { bounds, generation });
+        });
+    }
+    let cursor = options.link_cursor.map(|(group, axes)| {
+        let shared: Option<CursorMemory> = ui.ctx().data(|data| data.get_temp(group));
+        if shown.pointer.is_some() || shared.is_some_and(|shared| shared.owner == id) {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    group,
+                    CursorMemory {
+                        owner: id,
+                        at: shown.pointer,
+                    },
+                );
+            });
+        }
+        (shared, axes)
+    });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(id, memory.clone()));
+
+    if shown.repaint {
+        ui.ctx().request_repaint();
+    }
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        FiggyPaint { key: id },
+    ));
+    overlays(
+        ui,
+        rect,
+        &memory,
+        &response,
+        shown.plot_rect,
+        shown.bounds,
+        cursor,
+        id,
+    );
+    if let Some(text) = &shown.tooltip
+        && response.hovered()
+    {
+        response = response.on_hover_text_at_pointer(text);
+    }
+    PlotResponse {
+        inner,
+        response,
+        id,
+        plot_rect: shown.plot_rect,
+        bounds: shown.bounds,
+        pointer: shown.pointer,
+        hovered: shown.hovered,
+        selected: shown.selected,
+        selected_annotation: shown.selected_annotation,
+        error: shown.error,
+    }
+}
+
+fn failed(error: Error) -> Shown {
+    Shown {
+        error: Some(error),
+        bounds: None,
+        pointer: None,
+        hovered: None,
+        selected: None,
+        selected_annotation: None,
+        tooltip: None,
+        repaint: false,
+        plot_rect: None,
+    }
+}
+
+/// The locked part of `show`: data, document, bounds, input. `true` when
+/// the plot should draw again (a pick is pending).
+#[allow(clippy::too_many_arguments)]
+fn update<K: PlotKind>(
+    renderer: &mut Renderer,
+    slot: &mut WidgetSlot,
+    kind: &mut K,
+    frame: &Frame<'_>,
+    memory: &mut PlotMemory,
+    nav: &Nav,
+    events: &Events,
+    clicked_at: Option<[f32; 2]>,
+    toggled: &mut Option<String>,
+    wrote_bounds: &mut bool,
+) -> Result<bool, Error> {
+    let target = slot.target;
+    kind.sync(renderer, slot, frame)?;
+
+    // The bounds: automatic ones are fitted once per data and document;
+    // the user's are applied when the chart drifted from them.
+    if nav.reset {
+        memory.bounds = None;
+        slot.fitted = None;
+    }
+    match memory.bounds {
+        None => {
+            let key = (slot.data_generation, slot.spec.unwrap_or(0));
+            if slot.fitted != Some(key) {
+                kind.auto_fit(renderer, slot)?;
+                let fitted = bounds_of(target.config(renderer)?);
+                let adjusted = adjust(fitted, frame.options);
+                if adjusted != fitted && adjusted.is_valid() {
+                    kind.set_bounds(renderer, slot, adjusted)?;
+                }
+                slot.fitted = Some(key);
+            }
+        }
+        Some(bounds) => {
+            if bounds_of(target.config(renderer)?) != bounds && bounds.is_valid() {
+                kind.set_bounds(renderer, slot, bounds)?;
+            }
+        }
+    }
+
+    // figgy's interactions, then egui_plot's navigation on what they left.
+    let outcome = input::handle(renderer, slot, events)?;
+    if let Some(plot) = outcome.plot_resize {
+        kind.resize_plot(renderer, target, frame.panel, plot)?;
+    }
+    let config = target.config(renderer)?;
+    let current = bounds_of(config);
+    let area = config.data_area().ok().map(|area| area.0);
+    if let Some(area) = area {
+        let pan = [
+            outcome.pan[0] + nav.scroll[0],
+            outcome.pan[1] + nav.scroll[1],
+        ];
+        let mut next = current;
+        if pan != [0.0, 0.0] {
+            next = panned(next, area, pan);
+        }
+        if let Some((factor, at)) = nav.zoom {
+            next = zoomed(next, area, factor, at);
+        }
+        if let Some([x0, y0, x1, y1]) = nav.boxed {
+            let a = px_to_data([x0, y0], area, current);
+            let b = px_to_data([x1, y1], area, current);
+            next = PlotBounds::from_ranges(
+                [a[0].min(b[0]), a[0].max(b[0])],
+                [a[1].min(b[1]), a[1].max(b[1])],
+            );
+        }
+        if next != current && next.is_valid() {
+            memory.bounds = Some(next);
+            kind.set_bounds(renderer, slot, next)?;
+            *wrote_bounds = true;
+        }
+    }
+    // A click on a legend entry hides or shows its item.
+    if let (Some(at), Some(_)) = (clicked_at, frame.options.legend) {
+        let names = kind.item_names();
+        *toggled = legend_entry_at(target.config(renderer)?, slot, at, names.len())
+            .and_then(|entry| names.get(entry).map(|name| (*name).to_owned()));
+    }
+    Ok(outcome.repaint)
+}
+
+/// The legend entry under `at`, by row: the legend box split into one row
+/// per item (`count`, hidden items included).
+fn legend_entry_at(
+    config: &Config,
+    slot: &WidgetSlot,
+    at: [f32; 2],
+    count: usize,
+) -> Option<usize> {
+    let hitmap = &slot.pointer.hitmap;
+    let id = hitmap.find("legend")?;
+    let measure = CpuTextMeasure::for_style(&config.draw_style);
+    let bounds = hitmap.get(id)?.bounds(config, &measure)?;
+    let inside = at[0] >= bounds.x
+        && at[0] <= bounds.x + bounds.width
+        && at[1] >= bounds.y
+        && at[1] <= bounds.y + bounds.height;
+    if !inside || count == 0 {
+        return None;
+    }
+    let padding = config.legend.padding;
+    let rows = (bounds.height - 2.0 * padding).max(1.0);
+    let row = ((at[1] - bounds.y - padding) / rows * count as f32).floor();
+    (row >= 0.0).then_some((row as usize).min(count - 1))
+}
+
+/// egui_plot's navigation: scroll pans, Ctrl + scroll or a pinch zooms, a
+/// secondary-button drag zooms to its box, a double click resets.
+fn navigation(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: egui::Rect,
+    pixels_per_point: f32,
+    options: &Options,
+    memory: &mut PlotMemory,
+) -> Nav {
+    let mut nav = Nav {
+        reset: options.allow_double_click_reset && response.double_clicked(),
+        ..Nav::default()
+    };
+    let hovered = response.hovered();
+    let hover = response.hover_pos();
+    let (zoom, scroll) = ui.input(|input| (input.zoom_delta_2d(), input.smooth_scroll_delta));
+    if hovered && let Some(at) = hover {
+        let at = [at.x * pixels_per_point, at.y * pixels_per_point];
+        if options.allow_zoom && zoom != egui::Vec2::splat(1.0) {
+            nav.zoom = Some(([zoom.x, zoom.y], at));
+        } else if options.allow_scroll && scroll != egui::Vec2::ZERO {
+            nav.scroll = [scroll.x * pixels_per_point, scroll.y * pixels_per_point];
+        }
+    }
+    if options.allow_boxed_zoom {
+        let secondary = egui::PointerButton::Secondary;
+        if response.drag_started_by(secondary) {
+            memory.box_start = response.interact_pointer_pos();
+        }
+        if response.drag_stopped_by(secondary)
+            && let (Some(start), Some(end)) =
+                (memory.box_start.take(), response.interact_pointer_pos())
+        {
+            let a = start.clamp(rect.min, rect.max);
+            let b = end.clamp(rect.min, rect.max);
+            if (a.x - b.x).abs() > 4.0 && (a.y - b.y).abs() > 4.0 {
+                nav.boxed = Some([
+                    a.x * pixels_per_point,
+                    a.y * pixels_per_point,
+                    b.x * pixels_per_point,
+                    b.y * pixels_per_point,
+                ]);
+            }
+        }
+    }
+    nav
+}
+
+/// The box zoom in progress and the linked cursor.
+#[allow(clippy::too_many_arguments)]
+fn overlays(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    memory: &PlotMemory,
+    response: &egui::Response,
+    plot_rect: Option<egui::Rect>,
+    bounds: Option<PlotBounds>,
+    cursor: Option<(Option<CursorMemory>, [bool; 2])>,
+    id: egui::Id,
+) {
+    let painter = ui.painter_at(rect);
+    let stroke = ui.visuals().widgets.active.fg_stroke;
+    if let (Some(start), Some(now)) = (memory.box_start, response.hover_pos())
+        && response.dragged_by(egui::PointerButton::Secondary)
+    {
+        let boxed = egui::Rect::from_two_pos(start, now);
+        painter.rect_stroke(boxed, 0.0, stroke, egui::StrokeKind::Inside);
+    }
+    if let (Some((Some(shared), axes)), Some(plot), Some(bounds)) = (cursor, plot_rect, bounds)
+        && shared.owner != id
+        && let Some([x, y]) = shared.at
+    {
+        let weak = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+        if axes[0] {
+            let t = ((x - bounds.min[0]) / (bounds.max[0] - bounds.min[0])) as f32;
+            let px = plot.left() + t * plot.width();
+            if (plot.left()..=plot.right()).contains(&px) {
+                painter.vline(px, plot.y_range(), weak);
+            }
+        }
+        if axes[1] {
+            let t = ((y - bounds.min[1]) / (bounds.max[1] - bounds.min[1])) as f32;
+            let py = plot.bottom() - t * plot.height();
+            if (plot.top()..=plot.bottom()).contains(&py) {
+                painter.hline(plot.x_range(), py, weak);
+            }
+        }
+    }
+}
+
+/// The bounds the document shows: its bottom x and left y ranges.
+pub(crate) fn bounds_of(config: &Config) -> PlotBounds {
+    // A categorical axis shows its category window, in category
+    // coordinates (category `i` at `i`).
+    let (x0, x1) = config.bottom_x.data_range();
+    let (y0, y1) = config.left_y.data_range();
+    PlotBounds::from_ranges([x0, x1], [y0, y1])
+}
+
+/// Fitted bounds with the builders' default bounds and included values.
+fn adjust(fitted: PlotBounds, options: &Options) -> PlotBounds {
+    let mut x = options.default_x.unwrap_or(fitted.x());
+    let mut y = options.default_y.unwrap_or(fitted.y());
+    if let Some([min, max]) = options.include_x {
+        x = [x[0].min(min), x[1].max(max)];
+    }
+    if let Some([min, max]) = options.include_y {
+        y = [y[0].min(min), y[1].max(max)];
+    }
+    PlotBounds::from_ranges(x, y)
+}
+
+/// A physical pixel in data coordinates.
+fn px_to_data(at: [f32; 2], area: Rect, bounds: PlotBounds) -> [f64; 2] {
+    let tx = f64::from(at[0] - area.x as f32) / f64::from(area.width.max(1));
+    let ty = f64::from(at[1] - area.y as f32) / f64::from(area.height.max(1));
+    [
+        bounds.min[0] + tx * (bounds.max[0] - bounds.min[0]),
+        bounds.max[1] - ty * (bounds.max[1] - bounds.min[1]),
+    ]
+}
+
+fn panned(bounds: PlotBounds, area: Rect, pan: [f32; 2]) -> PlotBounds {
+    let dx = f64::from(pan[0]) / f64::from(area.width.max(1)) * (bounds.max[0] - bounds.min[0]);
+    let dy = f64::from(pan[1]) / f64::from(area.height.max(1)) * (bounds.max[1] - bounds.min[1]);
+    PlotBounds {
+        min: [bounds.min[0] - dx, bounds.min[1] + dy],
+        max: [bounds.max[0] - dx, bounds.max[1] + dy],
+    }
+}
+
+fn zoomed(bounds: PlotBounds, area: Rect, factor: [f32; 2], at: [f32; 2]) -> PlotBounds {
+    let center = px_to_data(at, area, bounds);
+    let mut next = bounds;
+    for axis in 0..2 {
+        let f = f64::from(factor[axis]);
+        if f > 0.0 && f.is_finite() {
+            next.min[axis] = center[axis] - (center[axis] - bounds.min[axis]) / f;
+            next.max[axis] = center[axis] + (bounds.max[axis] - center[axis]) / f;
+        }
+    }
+    next
+}
+
+fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(
+            rect.x as f32 / pixels_per_point,
+            rect.y as f32 / pixels_per_point,
+        ),
+        egui::vec2(
+            rect.width as f32 / pixels_per_point,
+            rect.height as f32 / pixels_per_point,
+        ),
+    )
+}
+
+/// `rect` in the target's physical pixels.
+pub(crate) fn panel_px(rect: egui::Rect, pixels_per_point: f32) -> Rect {
+    let x0 = (rect.min.x * pixels_per_point).round().max(0.0);
+    let y0 = (rect.min.y * pixels_per_point).round().max(0.0);
+    let x1 = (rect.max.x * pixels_per_point).round().max(x0 + 1.0);
+    let y1 = (rect.max.y * pixels_per_point).round().max(y0 + 1.0);
+    Rect {
+        x: x0 as u32,
+        y: y0 as u32,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+    }
+}
+
+/// The chart area moved to `panel`, with the parent's insets followed.
+pub(crate) fn place(config: &mut Config, panel: Rect) {
+    let before = config.has_insets().then(|| config.clone());
+    config.chart_area = ChartArea(panel);
+    if let Some(before) = before {
+        config.follow_parent_areas(&before, None);
+    }
+}
+
+/// The frame's figgy input over the plot, in physical pixels.
+fn gather(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: egui::Rect,
+    pixels_per_point: f32,
+    plot_drag_pans: bool,
+) -> Events {
+    let px = |pos: egui::Pos2| [pos.x * pixels_per_point, pos.y * pixels_per_point];
+    // Read from the response before `ui.input` locks the context: the
+    // response reads it too.
+    let focused = response.has_focus();
+    let hovered = response.hovered();
+    let hover = response.hover_pos().map(px);
+    ui.input(|input| {
+        let pointer = &input.pointer;
+        let press = pointer
+            .primary_pressed()
+            .then(|| pointer.press_origin())
+            .flatten()
+            .filter(|origin| hovered && rect.contains(*origin))
+            .map(px);
+        let delta = pointer.delta();
+        let key = |key: egui::Key| focused && input.key_pressed(key);
+        let step = if key(egui::Key::ArrowLeft) {
+            Some((-1, 0))
+        } else if key(egui::Key::ArrowRight) {
+            Some((1, 0))
+        } else if key(egui::Key::ArrowUp) {
+            Some((0, -1))
+        } else if key(egui::Key::ArrowDown) {
+            Some((0, 1))
+        } else {
+            None
+        };
+        Events {
+            press,
+            drag: pointer
+                .primary_down()
+                .then_some([delta.x * pixels_per_point, delta.y * pixels_per_point]),
+            release: pointer.primary_released(),
+            hover,
+            step,
+            escape: key(egui::Key::Escape),
+            snap_modifier: input.modifiers.alt,
+            reach_px: PICK_REACH_POINTS * pixels_per_point,
+            plot_drag_pans,
+        }
+    })
+}
+
+/// Applies `style` to the document and series of `target`.
+pub(crate) fn apply_style(
+    renderer: &mut Renderer,
+    target: Target,
+    style: &FiggyStyle,
+    pixels_per_point: f32,
+) -> Result<(), Error> {
+    let mut config = target.config(renderer)?.clone();
+    let mut series = target.series(renderer)?.to_vec();
+    style.apply(&mut config, &mut series, pixels_per_point)?;
+    match target {
+        Target::Chart(id) => renderer.chart_mut(id)?.set_state(config, series)?,
+        Target::Monotonic(_) => {
+            // The style's tick lengths and axis widths change the margins,
+            // and so the plot's width: the x-to-pixel mapping, which only
+            // the calls that take the sources move (M4). The styled
+            // document keeps the current mapping here, and the `fit_layout`
+            // that follows a restyle fits the margins with the sources.
+            keep_mapping(target.config(renderer)?, &mut config);
+            target.write_series(renderer, series)?;
+            target.write_config(renderer, config)?;
+        }
+    }
+    Ok(())
+}
+
+/// `styled` with the x-to-pixel mapping of `current`: its chart area, its
+/// x axes' ranges and scales, and margins that leave the plot where it is.
+pub(crate) fn keep_mapping(current: &Config, styled: &mut Config) {
+    styled.chart_area = current.chart_area.clone();
+    let (before, after) = (current.margins(), styled.margins());
+    styled.left_y.out_margin -= after.left - before.left;
+    styled.right_y.out_margin -= after.right - before.right;
+    styled.top_x.out_margin -= after.top - before.top;
+    styled.bottom_x.out_margin -= after.bottom - before.bottom;
+    let keep_x = |from: &renderer::config::AxisOptions, to: &mut renderer::config::AxisOptions| {
+        to.min = from.min;
+        to.max = from.max;
+        to.scale = from.scale.clone();
+        to.inverted = from.inverted;
+        to.breaks = from.breaks.clone();
+        to.categories = from.categories.clone();
+        to.category_window = from.category_window;
+    };
+    keep_x(&current.bottom_x, &mut styled.bottom_x);
+    for (from, to) in current.overlays.iter().zip(styled.overlays.iter_mut()) {
+        keep_x(&from.x_axis, &mut to.x_axis);
+    }
+}
+
+/// The selected datum of `target`.
+pub(crate) fn selected(renderer: &Renderer, target: Target) -> Result<Option<DataIndex>, Error> {
+    Ok(target
+        .config(renderer)?
+        .picked_data
+        .as_ref()
+        .and_then(|picked| picked.refs.first())
+        .map(DataIndex::from_ref))
+}
+
+/// The hover readout: the picked datum (with a monotonic sample's kept
+/// `(x, y)`) and the pointer's data coordinates.
+fn tooltip_text(
+    renderer: &Renderer,
+    target: Target,
+    hovered: Option<&DataIndex>,
+    pointer: Option<[f64; 2]>,
+) -> Option<String> {
+    let datum = hovered.map(|hovered| {
+        let series_id = hovered.series_id();
+        let name = target
+            .series(renderer)
+            .ok()
+            .and_then(|series| series.iter().find(|s| s.series_id == series_id))
+            .and_then(|series| series.label.as_ref())
+            .map(|label| {
+                label
+                    .segments
+                    .iter()
+                    .map(|segment| segment.text)
+                    .collect::<String>()
+            })
+            .unwrap_or_else(|| series_id.to_owned());
+        let kept = match (target, hovered) {
+            (Target::Monotonic(id), DataIndex::Point { index, .. }) => renderer
+                .monotonic_chart_ref(id)
+                .and_then(|chart| chart.kept_point(series_id, *index))
+                .ok()
+                .flatten(),
+            _ => None,
+        };
+        match (hovered, kept) {
+            (DataIndex::Point { index, .. }, Some((x, y))) => {
+                format!("{name} #{index}\nx = {x:.6}\ny = {y:.6}")
+            }
+            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
+            | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),
+            (DataIndex::Cell { x, y, .. }, _) => format!("{name} [{x}, {y}]"),
+            (DataIndex::ContourLevel { level, .. }, _) => format!("{name} level {level}"),
+            _ => name,
+        }
+    });
+    match (datum, pointer) {
+        (Some(datum), _) => Some(datum),
+        (None, Some([x, y])) => Some(format!("x = {x:.4}\ny = {y:.4}")),
+        (None, None) => None,
+    }
+}
+
+/// The document's chrome from the builders, and the legend over the items
+/// (hidden items dimmed), written into `config`.
+pub(crate) fn write_chrome(
+    config: &mut Config,
+    options: &Options,
+    entries: &[(renderer::SeriesConfig, bool)],
+) {
+    let text = |current: &renderer::text::RichText, text: &str| {
+        renderer::text::RichText::plain(
+            text,
+            current.color,
+            current.font_size,
+            current.font.clone(),
+        )
+    };
+    config.chart_title.visible = options.title.is_some();
+    if let Some(title) = &options.title {
+        config.chart_title.text = text(&config.chart_title.text, title);
+    }
+    config.bottom_x.title_option.visible = options.x_label.is_some();
+    if let Some(label) = &options.x_label {
+        config.bottom_x.title_option.text = text(&config.bottom_x.title_option.text, label);
+    }
+    config.left_y.title_option.visible = options.y_label.is_some();
+    if let Some(label) = &options.y_label {
+        config.left_y.title_option.text = text(&config.left_y.title_option.text, label);
+    }
+    config.grid.show_major_x = options.show_grid;
+    config.grid.show_major_y = options.show_grid;
+    config.legend.visible = options.legend.is_some() && !entries.is_empty();
+    if let Some(legend) = options.legend {
+        config.legend.corner = match legend.position {
+            crate::Corner::LeftTop => renderer::legend::LegendCorner::TopLeft,
+            crate::Corner::RightTop => renderer::legend::LegendCorner::TopRight,
+            crate::Corner::LeftBottom => renderer::legend::LegendCorner::BottomLeft,
+            crate::Corner::RightBottom => renderer::legend::LegendCorner::BottomRight,
+        };
+        let colormap = config.colorbar.as_ref().map(|bar| bar.colormap.clone());
+        let mut content = config.legend.content.clone();
+        content.segments.clear();
+        for (series, hidden) in entries {
+            // The entry holds the series' symbol and label (`series_legend_entry`).
+            if !content.segments.is_empty() {
+                content
+                    .segments
+                    .push(renderer::text::RichSegment::plain('\n'));
+            }
+            let start = content.segments.len();
+            content
+                .segments
+                .extend(renderer::legend::series_legend_entry(
+                    series,
+                    colormap.as_ref(),
+                ));
+            if *hidden {
+                let base = content.color;
+                for segment in content.segments.iter_mut().skip(start) {
+                    let mut ink = segment.color.unwrap_or(base);
+                    ink.a *= 0.3;
+                    segment.color = Some(ink);
+                }
+            }
+        }
+        config.legend.content = content;
+    }
+}
+
+/// A fingerprint of `value`.
+pub(crate) fn fingerprint(
+    write: impl FnOnce(&mut std::collections::hash_map::DefaultHasher),
+) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    write(&mut hasher);
+    hasher.finish()
+}
+
+/// Hashes the parts of a frame every plot's document depends on.
+pub(crate) fn hash_frame(frame: &Frame<'_>, hasher: &mut impl Hasher) {
+    frame.options.hash_document(hasher);
+    frame.hidden.hash(hasher);
+    frame.pixels_per_point.to_bits().hash(hasher);
+}

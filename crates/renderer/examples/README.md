@@ -193,7 +193,9 @@ dependency. Its README lists the commands, for example
 from the repository root.
 
 - **winit_simple** and **egui_embed** draw three panels in a host window and
-  handle pointer input. `winit_simple` also selects, drags and resizes chart
+  handle pointer input. `egui_embed` uses the
+  [egui_figure](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
+  widgets. `winit_simple` also selects, drags and resizes chart
   elements.
 - **winit_pick** draws a registered chart (bars and a line) in a window and
   picks the bar or point under a click with `pick_window_data`, then

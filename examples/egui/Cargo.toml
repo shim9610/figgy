@@ -7,13 +7,15 @@ publish = false
 description = "figgy charts embedded in egui/eframe hosts (examples only)."
 
 # Standalone example crate (#459): not a workspace member and not a renderer
-# feature, so figgy-renderer carries no egui dependency. It only consumes the
-# renderer's public API. egui-wgpu must use the same wgpu major as figgy.
+# feature, so figgy-renderer carries no egui dependency. `egui_embed` uses
+# the egui_figure widgets (#566); the labs use the renderer's public API
+# directly. egui-wgpu must use the same wgpu major as figgy.
 [workspace]
 
 [dependencies]
 renderer = { package = "figgy-renderer", path = "../../crates/renderer" }
-eframe = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui = "0.37"
-egui-wgpu = "0.37"
+egui_figure = { path = "../../crates/egui" }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland"] }
+egui = "0.38"
+egui-wgpu = "0.38"
 wgpu = "30"
