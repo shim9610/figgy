@@ -38,7 +38,7 @@ renderer = { package = "figgy-renderer", version = "0.19", default-features = fa
 ```
 
 The Cargo package is **`figgy-renderer`**; the Rust import is **`renderer`**.
-This README describes 0.19.2 (with figgy-model 0.13.1). To build against the
+This README describes 0.19.2 (with figgy-model 0.13.2). To build against the
 repository's default branch, `master`, replace `version` with
 `git = "https://github.com/shim9610/figgy"`, or, for a local checkout, with
 `path = "../figgy/crates/renderer"`. Code written for 0.18

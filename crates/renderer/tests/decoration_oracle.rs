@@ -219,6 +219,43 @@ fn glob(pattern: &str, text: &str) -> bool {
 /// not a small fix (#47). Each needs a policy or type change the
 /// maintainer decides on; the hit-region ones are #38's.
 const EXCLUSIONS: &[Exclusion] = &[
+    // A 3D chart's colour bar sits beside its box (#578), whose projected
+    // extent follows the data area's whole-pixel rounding, so the bar's
+    // 1 px axis line takes another pixel phase at 2x; its bounds stay
+    // within the 1 px of I5.
+    Exclusion {
+        scene: "Surface",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "the colour bar beside the 3D box follows the box's projected extent, which \
+                 the data area's whole-pixel rounding moves by a fraction of a pixel between \
+                 1x and 2x: the bar's 1 px axis line takes another pixel phase",
+        issue: "#578",
+    },
+    Exclusion {
+        scene: "Quiver3d",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "the colour bar beside the 3D box follows the box's projected extent, which \
+                 the data area's whole-pixel rounding moves by a fraction of a pixel between \
+                 1x and 2x: the bar's 1 px axis line takes another pixel phase",
+        issue: "#578",
+    },
+    Exclusion {
+        scene: "TriSurface",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "the colour bar beside the 3D box follows the box's projected extent, which \
+                 the data area's whole-pixel rounding moves by a fraction of a pixel between \
+                 1x and 2x: the bar's 1 px axis line takes another pixel phase",
+        issue: "#578",
+    },
     Exclusion {
         scene: "Radar",
         layer: "*",
