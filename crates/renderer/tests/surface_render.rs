@@ -3070,3 +3070,128 @@ fn a_3d_colour_bar_sits_beside_the_box_in_a_wide_panel() {
         );
     }
 }
+
+/// The drawn boxes of the tick labels of box axis `side` of `config` whose
+/// pixel values carry the display or export `scale`, as the raster draws
+/// them.
+fn box_tick_label_boxes(
+    config: &Config,
+    side: renderer::layout::Side,
+    scale: f32,
+) -> Vec<renderer::layout::RectF> {
+    let mut out = Vec::new();
+    assert!(renderer::chrome::emit_part_of(
+        config,
+        &renderer::layout::Element::AxisLabel(side),
+        &harness::measure(config),
+        &mut renderer::sink::Parts(&mut |part| {
+            if let renderer::layout::DrawnPart::Text(r) = part {
+                out.push(r);
+            }
+        }),
+        scale,
+    ));
+    out
+}
+
+// #576: in a 425 x 335 panel the fit's spacing (about ten intervals)
+// packed the box axes' labels on their short projected edges. Fitted to a
+// point cloud over x, y in -2.4..2.2 and z in -0.6..3.4, and to a
+// wireframed surface whose z runs over -0.6..0.9, no two tick labels of
+// one box axis overlap at any of a few cameras, at 1x and 2x: neighbours
+// keep half an em apart across or along the screen, as a Cartesian axis'
+// thinned labels do, and every axis keeps at least two labels.
+#[test]
+fn box_axis_tick_labels_do_not_overlap_on_short_edges() {
+    use renderer::layout::{RectF, Side};
+    let mut r = renderer();
+    // A cloud over the issue's ranges, its coordinates spread apart.
+    let n = 360;
+    let spread = |lo: f64, hi: f64, k: usize| {
+        (0..n)
+            .map(|i| lo + (hi - lo) * ((i * k) % n) as f64 / (n - 1) as f64)
+            .collect::<Vec<f64>>()
+    };
+    r.add_column("cx", &spread(-2.4, 2.2, 1)).unwrap();
+    r.add_column("cy", &spread(-2.4, 2.2, 7)).unwrap();
+    r.add_column("cz", &spread(-0.6, 3.4, 13)).unwrap();
+    upload_grid(&mut r, 16, 16, |x, y| -0.6 + 1.5 * ridge(x, y));
+    for (id, lo, hi) in [("gx", -2.4, 2.2), ("gy", -2.4, 2.2)] {
+        let _ = r.remove_column(id);
+        r.add_column(
+            id,
+            &col((0..16).map(|i| lo + (hi - lo) * i as f64 / 15.0).collect()),
+        )
+        .unwrap();
+    }
+    let cloud = SeriesConfig::scatter("samples", "cx", "cy").z("cz");
+    let wire = surface_series(
+        16,
+        Shading::Interpolated,
+        Some(SurfaceStyle::new().with_wireframe(Some(SurfaceWireframe::new()))),
+    );
+    // Whether two boxes come closer than `gap` both across and along.
+    let within = |a: &RectF, b: &RectF, gap: f32| {
+        a.x < b.x + b.width + gap
+            && b.x < a.x + a.width + gap
+            && a.y < b.y + b.height + gap
+            && b.y < a.y + a.height + gap
+    };
+    let mut crowded = Vec::new();
+    for (name, series, z) in [("cloud", cloud, (-0.6, 3.4)), ("wire", wire, (-0.6, 0.9))] {
+        for (az, el) in [
+            (-40.0, 30.0),
+            (-55.0, 32.0),
+            (30.0, 20.0),
+            (135.0, 45.0),
+            (-120.0, 10.0),
+        ] {
+            let mut chart = Chart::sized(425, 335);
+            chart.config_mut().set_view_3d(Some(
+                View3d::new()
+                    .with_azimuth_degrees(az)
+                    .with_elevation_degrees(el),
+            ));
+            // The z axis (`right_y`) shows its labels, as a 3D host's does.
+            let z_labels = &mut chart.config_mut().right_y.label_style;
+            z_labels.visible = true;
+            z_labels.label_visible = true;
+            let mut series = [series.clone()];
+            r.fit_ranges(&mut chart, &mut series).unwrap();
+            let config = chart.config().clone();
+            let (lo, hi) = config.right_y.data_range();
+            assert!(
+                lo <= z.0 + 1e-9 && hi >= z.1 - 1e-9,
+                "{name}: z fitted to {lo}..{hi}"
+            );
+            for (shown, scale) in [(config.clone(), 1.0), (config.scaled(2.0), 2.0)] {
+                for (side, font) in [
+                    (Side::Bottom, shown.bottom_x.label_style.font_size),
+                    (Side::Left, shown.left_y.label_style.font_size),
+                    (Side::Right, shown.right_y.label_style.font_size),
+                ] {
+                    let boxes = box_tick_label_boxes(&shown, side.clone(), scale);
+                    assert!(
+                        boxes.len() >= 2,
+                        "{name} az {az} el {el} {scale}x {side:?}: {boxes:?}"
+                    );
+                    for (i, a) in boxes.iter().enumerate() {
+                        for (j, b) in boxes.iter().enumerate().skip(i + 1) {
+                            // Half an em, less a rounding allowance.
+                            let gap = if j == i + 1 { font * 0.5 - 0.01 } else { 0.0 };
+                            if within(a, b, gap) {
+                                crowded.push((name, az, el, scale, side.clone(), *a, *b));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        crowded.is_empty(),
+        "{} crowded label pairs, first: {:?}",
+        crowded.len(),
+        crowded.first()
+    );
+}

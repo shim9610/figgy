@@ -212,8 +212,16 @@ fn centred_box(center: (f32, f32), m: TextExtents, font: f32) -> RectF {
 
 /// Every tick label [`emit_box_labels`] draws for axis `k`: its text, its
 /// centre, its extents and its centre at rest (before the label offsets a
-/// drag writes). Where the z edge meets the floor, a z label
-/// whose box overlaps a label of the x or y axis yields to it (#272) while
+/// drag writes). The labels are thinned for the edge's projected length
+/// (#576) as a Cartesian axis' and a polar ray's are
+/// ([`prune_numeric_labels`]): when two kept neighbours' drawn boxes come
+/// closer than half an em both across and along the screen, every 2nd,
+/// 5th, 10th... label is kept. The thinning reads the current camera's
+/// projection on every walk, so an orbit re-plans it, and it never changes
+/// the axis' stored spacing: the ticks and the grid keep every major,
+/// whether the fit or the host chose the spacing. Where the z edge meets
+/// the floor, a z label of the thinned set whose box overlaps a drawn
+/// label of the x or y axis yields to it (#272) while
 /// the z axis keeps at least two labels, as a
 /// Cartesian y label yields to the x label at the corner
 /// ([`super::yields_corner`]): the floor's labels name the floor corner.
@@ -249,17 +257,38 @@ fn each_box_label(
         .then(|| config.box_axis_edge(0))
         .flatten()
         .map(|x_edge| x_edge.t0[1]);
-    let place = |value: f64| {
-        let f = fraction(axis, value)
-            .filter(|f| shared.is_none_or(|corner| (f - corner).abs() > 1e-6))?;
-        let (text, m) = super::polar::tick_text(axis, value, measure);
+    // A label's centre at rest and drawn, for its tick at `tick` on the
+    // edge: past the tick gap and half its extent along the normal.
+    let centre = |tick: (f32, f32), m: TextExtents| {
         let half = n[0].abs() * m.width * 0.5 + n[1].abs() * (m.ascent + m.descent) * 0.5;
-        let at = edge.point(f as f32, gap + half);
+        let at = (tick.0 + n[0] * (gap + half), tick.1 + n[1] * (gap + half));
         let center = (
-            at[0] + along[0] * ls.label_offset_x + n[0] * ls.label_offset_y,
-            at[1] + along[1] * ls.label_offset_x + n[1] * ls.label_offset_y,
+            at.0 + along[0] * ls.label_offset_x + n[0] * ls.label_offset_y,
+            at.1 + along[1] * ls.label_offset_x + n[1] * ls.label_offset_y,
         );
-        Some((text, center, m, (at[0], at[1])))
+        (center, at)
+    };
+    // Thinned where the drawn boxes of neighbours collide on the projected
+    // edge (#576). The floor corner's y label takes part, so the y axis
+    // keeps the cadence of its walk, and is dropped after.
+    let labels = super::prune_numeric_labels(
+        axis,
+        measure,
+        &majors,
+        |value| {
+            fraction(axis, value).map_or((f32::NAN, f32::NAN), |f| {
+                let [x, y] = edge.point(f as f32, 0.0);
+                (x, y)
+            })
+        },
+        |tick, m| super::polar::centered_rect(centre(tick, m).0, m),
+    );
+    let place = |label: &NumericTickLabel| {
+        fraction(axis, label.value)
+            .filter(|f| shared.is_none_or(|corner| (f - corner).abs() > 1e-6))?;
+        let (text, m) = super::polar::tick_text(axis, label.value, measure);
+        let (center, rest) = centre(label.position, m);
+        Some((text, center, m, rest))
     };
     // Whether a z label at rest touches a label of the floor's axes at
     // rest: a drag moves a label set as one.
@@ -281,16 +310,16 @@ fn each_box_label(
     // corner never does.
     let yields = k == 2 && ls.clearance == LabelClearanceMode::Auto && {
         let (mut count, mut yielding) = (0usize, 0usize);
-        for value in &majors {
-            if let Some((_, _, m, rest)) = place(*value) {
+        for label in &labels {
+            if let Some((_, _, m, rest)) = place(label) {
                 count += 1;
                 yielding += usize::from(touching(rest, m));
             }
         }
         yielding > 0 && count - yielding >= 2
     };
-    for value in majors {
-        let Some((text, center, m, rest)) = place(value) else {
+    for label in &labels {
+        let Some((text, center, m, rest)) = place(label) else {
             continue;
         };
         if yields && touching(rest, m) {
