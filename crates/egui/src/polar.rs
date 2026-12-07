@@ -33,6 +33,10 @@ pub(crate) struct PolarSpec {
     pub(crate) categories: Option<Vec<String>>,
     /// A radar chart's fixed radius range.
     pub(crate) radius: Option<[f64; 2]>,
+    /// The host's screen angle for the radius labels' ray.
+    ray: Option<f64>,
+    /// How many of the innermost radius labels are left out.
+    skipped: Option<u32>,
 }
 
 impl PolarSpec {
@@ -46,6 +50,8 @@ impl PolarSpec {
             grid: None,
             categories: None,
             radius: None,
+            ray: None,
+            skipped: None,
         }
     }
 
@@ -68,11 +74,27 @@ impl PolarSpec {
             .with_angle_unit(self.unit)
             .with_sector(self.sector)
             .with_inner_radius_fraction(self.inner)
-            .with_grid_shape(self.grid);
-        if let Some(current) = current {
-            options.radial_label_angle_degrees = current.radial_label_angle_degrees;
-        }
+            .with_grid_shape(self.grid)
+            // The centre's label sits on the data drawn there.
+            .with_hide_first_radius_label(true);
+        // The radius labels' ray: where the user dragged it, or half a spoke
+        // past the top, off the 90° spoke's label (a radar's first
+        // category) and between two spokes.
+        options.radial_label_angle_degrees = current
+            .and_then(|current| current.radial_label_angle_degrees)
+            .or(self.ray)
+            .or(Some(90.0 + self.spoke_degrees() / 2.0));
+        options.radius_labels_skipped = self.skipped;
         options
+    }
+
+    /// The screen angle between neighbouring spokes: a twelfth of the turn,
+    /// or one category of a radar chart.
+    fn spoke_degrees(&self) -> f64 {
+        match &self.categories {
+            Some(names) if !names.is_empty() => 360.0 / names.len() as f64,
+            _ => 30.0,
+        }
     }
 
     /// The angle values of one full turn.
@@ -99,6 +121,8 @@ impl PolarSpec {
             .hash(hasher);
         self.categories.hash(hasher);
         self.radius.map(|r| r.map(f64::to_bits)).hash(hasher);
+        self.ray.map(f64::to_bits).hash(hasher);
+        self.skipped.hash(hasher);
     }
 }
 
@@ -182,6 +206,21 @@ impl PolarPlot {
     /// Circular grid rings (default), or polygons over a rose's categories.
     pub fn grid_shape(mut self, shape: GridShape) -> Self {
         self.polar.grid = Some(shape);
+        self
+    }
+
+    /// The screen direction of the radius labels' ray, in degrees
+    /// counterclockwise from the right (default: half a spoke past the
+    /// top). The user can turn it by dragging the labels.
+    pub fn radius_label_angle(mut self, degrees: f64) -> Self {
+        self.polar.ray = Some(degrees);
+        self
+    }
+
+    /// Leaves out the `count` innermost radius labels, where they would sit
+    /// on the data near the centre (their rings still draw).
+    pub fn skip_inner_radius_labels(mut self, count: u32) -> Self {
+        self.polar.skipped = Some(count);
         self
     }
 
@@ -324,6 +363,21 @@ impl RadarChart {
     /// Polygon grid rings (default) or circles.
     pub fn grid_shape(mut self, shape: GridShape) -> Self {
         self.polar.grid = Some(shape);
+        self
+    }
+
+    /// The screen direction of the radius labels' ray, in degrees
+    /// counterclockwise from the right (default: half a spoke past the
+    /// top). The user can turn it by dragging the labels.
+    pub fn radius_label_angle(mut self, degrees: f64) -> Self {
+        self.polar.ray = Some(degrees);
+        self
+    }
+
+    /// Leaves out the `count` innermost radius labels, where they would sit
+    /// on the data near the centre (their rings still draw).
+    pub fn skip_inner_radius_labels(mut self, count: u32) -> Self {
+        self.polar.skipped = Some(count);
         self
     }
 

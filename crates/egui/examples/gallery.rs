@@ -367,6 +367,7 @@ impl Gallery {
             ui.horizontal(|ui| {
                 PolarPlot::new("polar")
                     .title("Polar")
+                    .skip_inner_radius_labels(3)
                     .legend(Legend::default())
                     .width(width)
                     .height(height)
@@ -388,6 +389,10 @@ impl Gallery {
                     });
                 RadarChart::new("radar")
                     .title("Radar")
+                    // Between Range and Cost, where both polygons stay
+                    // inside the 6 ring.
+                    .radius_label_angle(-60.0)
+                    .skip_inner_radius_labels(3)
                     .categories(["Speed", "Power", "Range", "Cost", "Comfort", "Safety"])
                     .range(0.0..=10.0)
                     .legend(Legend::default())

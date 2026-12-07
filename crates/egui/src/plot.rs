@@ -581,5 +581,36 @@ fn fit_polar(
         renderer.chart_mut(id)?.set_config(config)?;
     }
     renderer.chart_mut(id)?.fit_radial_labels()?;
+    keep_legend_off_the_circle(renderer, id)?;
+    Ok(())
+}
+
+/// The distance a legend box keeps from the data area's inner corner,
+/// in pixels (the model's legend inset).
+const LEGEND_INSET: f32 = 6.0;
+
+/// Moves a polar plot's legend, while the user has not moved it, past the
+/// data area's right edge: the fitted layout then keeps room for it beside
+/// the circle instead of over it.
+fn keep_legend_off_the_circle(renderer: &mut Renderer, id: renderer::ChartId) -> Result<(), Error> {
+    let config = renderer.chart(id)?.config();
+    let legend = &config.legend;
+    if !legend.visible || legend.offset_x != 0.0 || legend.offset_y != 0.0 {
+        return Ok(());
+    }
+    use renderer::SelectionGeometry;
+    let hitmap = renderer::HitMap::for_active_layer(config);
+    let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
+    let Some(width) = hitmap
+        .find("legend")
+        .and_then(|legend| hitmap.get(legend))
+        .and_then(|legend| legend.bounds(config, &measure))
+        .map(|bounds| bounds.width)
+    else {
+        return Ok(());
+    };
+    let mut config = config.clone();
+    config.legend.offset_x = width + 2.0 * LEGEND_INSET;
+    renderer.chart_mut(id)?.set_config(config)?;
     Ok(())
 }
