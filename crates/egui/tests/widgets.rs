@@ -2282,9 +2282,10 @@ fn a_3d_plot_hides_items_from_its_legend() {
     harness.run_steps(3);
     let before = harness.render().expect("render");
     let rect = harness.state().seen.rect.expect("rect");
-    // The "stops" row: the legend's red swatch, in the top right.
+    // The "stops" row: the legend's red swatch, the top-most red ink (the
+    // legend sits in a top corner, clear of the colour bar).
     let swatch = (0..rect.height() as u32 / 3)
-        .flat_map(|y| (rect.width() as u32 / 2..rect.width() as u32).map(move |x| (x, y)))
+        .flat_map(|y| (0..rect.width() as u32).map(move |x| (x, y)))
         .filter(|&(x, y)| close(*before.get_pixel(x, y), RED, 60))
         .min_by_key(|&(_, y)| y)
         .map(|(x, y)| egui::pos2(x as f32, y as f32 + 1.0));
@@ -2474,5 +2475,128 @@ fn a_styled_surface_keeps_its_colour_map_and_its_colour_bar_fits_the_heights() {
     assert!(
         count_color(&image, high, 40) > 20,
         "the high end of viridis is drawn"
+    );
+}
+
+/// The gap in pixels between a 3D plot's colour bar strip and the grey ink
+/// of its box, axes and labels to the left of it.
+fn colour_bar_gap(image: &image::RgbaImage) -> Option<u32> {
+    let coloured = |p: &image::Rgba<u8>| {
+        let [r, g, b, _] = p.0.map(i32::from);
+        (r - g).abs().max((g - b).abs()).max((r - b).abs()) > 40
+    };
+    let (w, h) = image.dimensions();
+    // The strip: the left-most column with a long coloured run.
+    let strip =
+        (0..w).find(|&x| (0..h).filter(|&y| coloured(image.get_pixel(x, y))).count() > 120)?;
+    // The panel's fill, above the plot; colours compare without alpha.
+    let background = *image.get_pixel(w / 2, 4);
+    // Past the strip's own border.
+    let ink = (0..strip.saturating_sub(4)).rev().find(|&x| {
+        (0..h).any(|y| {
+            let p = image.get_pixel(x, y);
+            !coloured(p)
+                && p.0[..3]
+                    .iter()
+                    .zip(&background.0[..3])
+                    .any(|(a, b)| a.abs_diff(*b) > 40)
+        })
+    })?;
+    Some(strip - 4 - ink)
+}
+
+#[test]
+fn a_3d_plot_keeps_its_colour_bar_next_to_the_box_through_an_orbit() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (760.0, 360.0),
+        1.0,
+        |ui, s: &mut Scene| {
+            let response = Plot3D::new("wide cloud")
+                .x_tick_spacing(1.0)
+                .y_tick_spacing(1.0)
+                .z_tick_spacing(1.0)
+                .show(ui, |plot| {
+                    plot.points(
+                        Points3D::new(
+                            "cloud",
+                            s.px.as_slice(),
+                            s.py.as_slice(),
+                            s.heights[0].as_slice(),
+                        )
+                        .color_by_z(true)
+                        .colormap(egui_figure::ColorMap::Viridis),
+                    );
+                });
+            s.seen.record(&response);
+        },
+        {
+            let mut data = scene();
+            data.heights[0].truncate(data.px.len());
+            data
+        },
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    let gap = colour_bar_gap(&image).expect("a colour bar");
+    assert!(gap < 50, "the bar sits next to the box ({gap} px)");
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        plot.center(),
+        plot.center() + egui::vec2(60.0, 0.0),
+        6,
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    let orbited = colour_bar_gap(&image).expect("a colour bar");
+    assert!(
+        (8..50).contains(&orbited),
+        "after an orbit the bar is still next to the box and clear of it ({orbited} px)"
+    );
+}
+
+#[test]
+fn a_3d_plot_takes_the_host_tick_spacing() {
+    let draw = |spacing: Option<f64>| {
+        let render_state = render_state();
+        let mut harness = harness(
+            &render_state,
+            (480.0, 380.0),
+            1.0,
+            move |ui, s: &mut Scene| {
+                let mut plot = Plot3D::new("ticks");
+                if let Some(step) = spacing {
+                    plot = plot.x_tick_spacing(step).y_tick_spacing(step);
+                }
+                plot.show(ui, |plot| {
+                    plot.surface(Surface::new(
+                        "bump",
+                        s.gx.as_slice(),
+                        s.gy.as_slice(),
+                        s.heights.iter().map(Vec::as_slice),
+                    ));
+                });
+            },
+            scene(),
+        );
+        harness.run_steps(3);
+        harness.render().expect("render")
+    };
+    let fitted = draw(None);
+    let host = draw(Some(2.0));
+    let ink = |image: &image::RgbaImage| {
+        let text = egui::Color32::from_gray(200);
+        count_color(image, text, 60)
+    };
+    // A step of 2 over -2..2 draws three labels on each floor axis, fewer
+    // than the fit's 0.5 step.
+    assert!(
+        ink(&host) < ink(&fitted),
+        "fewer tick labels: {} against {}",
+        ink(&host),
+        ink(&fitted)
     );
 }

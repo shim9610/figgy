@@ -152,7 +152,11 @@ Plot3D::new("terrain")
 - The camera: `azimuth`, `elevation` (degrees), `distance`, `projection`
   (orthographic by default) and `box_aspect`. `.publication(true)` gives
   figgy's publication look (depth cue, outlines, ambient occlusion).
-- The colour bar fits the values it colours; x, y and z fit the data.
+- The colour bar fits the values it colours and sits next to the box,
+  following an orbit, until the user drags it; x, y and z fit the data.
+- `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
+  between ticks. The box axes draw every tick the fit plans whatever their
+  length on screen (#576), so a small plot may need a longer step.
 - Annotations sit at fractions of the plot area, as on polar plots.
 - Until #573 is fixed, a `Plot3D` draws no data while its rect reaches past
   the window's edge; keep it inside the window.

@@ -176,6 +176,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) annotations: Option<u64>,
     /// A 3D plot's builder camera last written (the user orbits from it).
     pub(crate) camera: Option<[f64; 3]>,
+    /// How far a 3D plot moved its colour bar toward the box
+    /// (`plot3d::fit_box_inset`), the camera it was measured at, and the
+    /// bar's offset it left: a different offset is the user's drag, which
+    /// stays.
+    pub(crate) box_inset: f32,
+    pub(crate) box_camera: Option<[f64; 3]>,
+    pub(crate) bar_offset: Option<f32>,
 }
 
 /// What a column was last uploaded from.
@@ -210,6 +217,9 @@ impl WidgetSlot {
             groups: HashMap::new(),
             annotations: None,
             camera: None,
+            box_inset: 0.0,
+            box_camera: None,
+            bar_offset: None,
         }
     }
 

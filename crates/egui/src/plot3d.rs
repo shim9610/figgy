@@ -30,6 +30,8 @@ pub(crate) struct View3dSpec {
     box_aspect: Option<[f64; 3]>,
     pub(crate) publication: bool,
     pub(crate) z_label: Option<String>,
+    /// The host's tick spacing on x, y and z.
+    spacing: [Option<f64>; 3],
 }
 
 impl View3dSpec {
@@ -42,6 +44,7 @@ impl View3dSpec {
             box_aspect: None,
             publication: false,
             z_label: None,
+            spacing: [None; 3],
         }
     }
 
@@ -69,6 +72,7 @@ impl View3dSpec {
             .map(|view| [view.azimuth_degrees, view.elevation_degrees, view.distance])
             .unwrap_or_else(|| self.camera());
         config.set_view_3d(Some(self.view(camera)));
+        self.write_spacing(config);
         config.right_y.title_option.visible = self.z_label.is_some();
         if let Some(label) = &self.z_label {
             let current = &config.right_y.title_option.text;
@@ -81,8 +85,30 @@ impl View3dSpec {
         }
     }
 
+    /// Writes the host's tick spacing into the box axes; the fit picks the
+    /// others.
+    pub(crate) fn write_spacing(&self, config: &mut Config) -> bool {
+        let mut changed = false;
+        for (k, spacing) in self.spacing.iter().enumerate() {
+            let Some(spacing) = spacing else {
+                continue;
+            };
+            let axis = match k {
+                0 => &mut config.bottom_x,
+                1 => &mut config.left_y,
+                _ => &mut config.right_y,
+            };
+            if axis.major_spacing != *spacing {
+                axis.major_spacing = *spacing;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn hash(&self, hasher: &mut impl Hasher) {
-        format!("{:?}", self.projection).hash(hasher);
+        std::mem::discriminant(&self.projection).hash(hasher);
+        self.spacing.map(|s| s.map(f64::to_bits)).hash(hasher);
         self.box_aspect.map(|a| a.map(f64::to_bits)).hash(hasher);
         self.publication.hash(hasher);
         self.z_label.hash(hasher);
@@ -175,6 +201,26 @@ impl Plot3D {
     /// The z axis' label.
     pub fn z_axis_label(mut self, label: impl Into<String>) -> Self {
         self.view.z_label = Some(label.into());
+        self
+    }
+
+    /// The step between the x axis' ticks, in data units (default: the
+    /// fit's). The box axes draw every tick, so a short axis may need a
+    /// longer step than the fit picks (#576).
+    pub fn x_tick_spacing(mut self, step: f64) -> Self {
+        self.view.spacing[0] = (step.is_finite() && step > 0.0).then_some(step);
+        self
+    }
+
+    /// The step between the y axis' ticks ([`Self::x_tick_spacing`]).
+    pub fn y_tick_spacing(mut self, step: f64) -> Self {
+        self.view.spacing[1] = (step.is_finite() && step > 0.0).then_some(step);
+        self
+    }
+
+    /// The step between the z axis' ticks ([`Self::x_tick_spacing`]).
+    pub fn z_tick_spacing(mut self, step: f64) -> Self {
+        self.view.spacing[2] = (step.is_finite() && step > 0.0).then_some(step);
         self
     }
 
@@ -528,4 +574,97 @@ impl<'a> Points3D<'a> {
         }
         series
     }
+}
+
+/// Moves a 3D plot's colour bar next to its box. The renderer fits the
+/// box by its projected size and centres it in the data area, so on a wide
+/// plot the box leaves a wide empty band before the bar. The bar moves left
+/// until it sits its own gap past the box's right-most ink (the box, its
+/// axes, tick labels and axis titles) at the camera shown, so it follows
+/// an orbit; it never moves right of its place in the layout. The bar's offset does
+/// not reflow the layout. Once the user drags the bar, it stays where they
+/// put it. Placement only (rule 1).
+pub(crate) fn fit_box_inset(
+    renderer: &mut renderer::Renderer,
+    id: renderer::ChartId,
+    slot: &mut crate::slot::WidgetSlot,
+    force: bool,
+) -> Result<(), crate::Error> {
+    let config = renderer.chart(id)?.config();
+    let camera = config
+        .view_3d()
+        .map(|view| [view.azimuth_degrees, view.elevation_degrees, view.distance]);
+    let Some(offset) = config.colorbar.as_ref().map(|bar| bar.offset_x) else {
+        return Ok(());
+    };
+    // The user dragged the bar: it stays where they put it.
+    if slot
+        .bar_offset
+        .is_some_and(|left| (left - offset).abs() > 1e-3)
+    {
+        return Ok(());
+    }
+    if !force && camera == slot.box_camera {
+        return Ok(());
+    }
+    slot.box_camera = camera;
+    let inset = box_inset(config, slot.box_inset).unwrap_or(0.0);
+    if (inset - slot.box_inset).abs() < 0.5 {
+        slot.bar_offset = Some(offset);
+        return Ok(());
+    }
+    let mut config = config.clone();
+    let moved = offset - (inset - slot.box_inset);
+    if let Some(bar) = config.colorbar.as_mut() {
+        bar.offset_x = moved;
+    }
+    renderer.chart_mut(id)?.set_config(config)?;
+    slot.box_inset = inset;
+    slot.bar_offset = Some(moved);
+    Ok(())
+}
+
+/// How far left of its place in the layout the colour bar of `config`
+/// (now moved left by `moved`) sits its gap past the box's right-most ink.
+fn box_inset(config: &Config, moved: f32) -> Option<f32> {
+    use renderer::SelectionGeometry;
+    let hitmap = renderer::HitMap::for_active_layer(config);
+    let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
+    let right = |name: &str| {
+        hitmap
+            .find(name)
+            .and_then(|hit| hitmap.get(hit))
+            .and_then(|element| element.bounds(config, &measure))
+            .filter(|bounds| bounds.width > 0.0)
+            .map(|bounds| bounds.x + bounds.width)
+    };
+    let bar = hitmap
+        .find("colorbar")
+        .and_then(|hit| hitmap.get(hit))
+        .and_then(|element| element.bounds(config, &measure))?;
+    let matrix = config.view_matrix()?;
+    let mut ink = f32::MIN;
+    for corner in View3d::corners() {
+        ink = ink.max(matrix.project(corner)?[0] as f32);
+    }
+    // The box axes' elements: x on the bottom slot, y on the left, z on
+    // the right.
+    for name in [
+        "axis_bottom",
+        "axis_left",
+        "axis_right",
+        "tick_labels_bottom",
+        "tick_labels_left",
+        "tick_labels_right",
+        "axis_title_bottom",
+        "axis_title_left",
+        "axis_title_right",
+    ] {
+        if let Some(edge) = right(name) {
+            ink = ink.max(edge);
+        }
+    }
+    let gap = config.colorbar.as_ref()?.gap_px.max(0.0);
+    let rest = bar.x + moved;
+    Some((rest - ink - gap).max(0.0))
 }

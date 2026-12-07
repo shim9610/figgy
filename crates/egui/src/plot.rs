@@ -457,7 +457,8 @@ impl PlotKind for General<'_> {
             }
         });
         let placed = renderer.chart(id)?.config().chart_area.0 == frame.panel;
-        if slot.spec != Some(spec) || !placed {
+        let rewritten = slot.spec != Some(spec) || !placed;
+        if rewritten {
             let mut base = renderer.chart(id)?.config().clone();
             shell::place(&mut base, frame.panel);
             let (config, series) = self.document(base, frame);
@@ -469,8 +470,12 @@ impl PlotKind for General<'_> {
         }
         // A 3D plot's camera: the builder's when it changed (the first
         // show, or the host moved it); the user's orbit otherwise.
+        let camera_written = self
+            .view_3d
+            .as_ref()
+            .is_some_and(|view| slot.camera != Some(view.camera()));
         if let Some(view) = &self.view_3d
-            && slot.camera != Some(view.camera())
+            && camera_written
         {
             let mut config = renderer.chart(id)?.config().clone();
             config.set_view_3d(Some(view.view(view.camera())));
@@ -504,6 +509,12 @@ impl PlotKind for General<'_> {
                     renderer.chart_mut(id)?.set_config(config)?;
                 }
             }
+        }
+        // A 3D plot's colour bar sits next to its box, measured again when
+        // the document, the style or the camera shown changed.
+        if self.view_3d.is_some() {
+            let force = rewritten || restyled || camera_written;
+            crate::plot3d::fit_box_inset(renderer, id, slot, force)?;
         }
         // The annotations, written after the style so they take its text
         // colour and font. A user's drag stays until the host changes them.
@@ -578,6 +589,15 @@ impl PlotKind for General<'_> {
         let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
         renderer.commit_auto_fit_all(resolved)?;
         self.fit_colorbar(renderer, id)?;
+        // The host's tick spacing on a 3D plot's axes outlasts the fit, and
+        // the colour bar follows the fitted layout.
+        if let Some(view) = &self.view_3d {
+            let mut config = renderer.chart(id)?.config().clone();
+            if view.write_spacing(&mut config) {
+                renderer.chart_mut(id)?.set_config(config)?;
+            }
+            crate::plot3d::fit_box_inset(renderer, id, slot, true)?;
+        }
         if let Some(polar) = &self.polar {
             fit_polar(renderer, id, polar)?;
         }
