@@ -16556,6 +16556,73 @@ fn whole_chart_auto_fit_fits_the_union_and_reuses_unchanged_extents() {
     assert_eq!(renderer.chart_config(chart).unwrap().left_y.max, 20.0);
 }
 
+/// A whole-chart fit takes a series whose `y_column` names a record (#570):
+/// a box plot over a record fits through `begin_auto_fit_all` /
+/// `commit_auto_fit_all` to its whiskers, as `Chart::auto_fit_layer_union`
+/// fits it, and a re-upload of the record invalidates the fit's stamp.
+#[test]
+fn whole_chart_auto_fit_takes_a_record_backed_box_plot() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer
+        .add_column("pos", &col_f64(vec![0.0, 1.0, 2.0]))
+        .unwrap();
+    let upsert = |renderer: &mut Renderer, high: f64| {
+        let fields: [(&str, Vec<f64>); 5] = [
+            ("median", vec![4.0, 5.0, 3.0]),
+            ("q1", vec![3.0, 4.0, 2.5]),
+            ("q3", vec![5.0, 6.5, 3.5]),
+            ("whisker_low", vec![1.0, 2.0, 2.0]),
+            ("whisker_high", vec![7.0, high, 4.5]),
+        ];
+        let sources: Vec<(&str, &dyn ColumnSource)> = fields
+            .iter()
+            .map(|(name, column)| (*name, column as &dyn ColumnSource))
+            .collect();
+        renderer
+            .upsert_record(
+                "boxes",
+                &RecordSource {
+                    schema: data_render::BOX_PLOT_RECORD,
+                    fields: &sources,
+                },
+            )
+            .unwrap();
+    };
+    upsert(&mut renderer, 8.0);
+    let mut config = crate::default::default_config();
+    config.bottom_x.categories = Some(
+        (0..3)
+            .map(|i| crate::config::Category::new(format!("c{i}"), format!("{i}")))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let chart = renderer
+        .register_chart(
+            config,
+            vec![crate::SeriesConfig::box_plot("b", "pos", "boxes")],
+        )
+        .unwrap();
+    crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
+
+    let ticket = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    let resolved = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer.commit_auto_fit_all(resolved).unwrap();
+    let config = renderer.chart_config(chart).unwrap();
+    assert_eq!((config.left_y.min, config.left_y.max), (1.0, 8.0));
+
+    // A fit begun before the record is uploaded again is stale at commit.
+    let stale = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    upsert(&mut renderer, 12.0);
+    let resolved = crate::test_gpu::block_on(stale.resolve()).unwrap();
+    assert!(renderer.commit_auto_fit_all(resolved).is_err());
+    let ticket = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    let resolved = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer.commit_auto_fit_all(resolved).unwrap();
+    assert_eq!(renderer.chart_config(chart).unwrap().left_y.max, 12.0);
+}
+
 /// A fit whose columns change while it resolves is refused, and leaves the
 /// axes and the extent cache as they were.
 #[test]
