@@ -210,7 +210,9 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut wrote_bounds = false;
 
     let shown = figgy.with_state(|state| {
-        let crate::context::FiggyState { renderer, widgets } = state;
+        let crate::context::FiggyState {
+            renderer, widgets, ..
+        } = state;
         let frame = Frame {
             id,
             options,

@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
 use egui_figure::{
-    Arrows, Band, BoxPlot, Candles, HLine, LineStyle, Note, PolarPlot, RadarChart, RadarPolygon,
-    Span, Text, VLine,
+    Arrows, Band, BoxPlot, Candles, HLine, LineStyle, Note, PieChart, PolarPlot, RadarChart,
+    RadarPolygon, Slice, Span, Text, VLine,
 };
 use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
@@ -1849,4 +1849,237 @@ fn a_radar_chart_draws_picks_steps_and_exports() {
     let (w1, h1) = png_size(&one);
     assert_eq!(png_size(&two), (w1 * 2, h1 * 2));
     assert!(harness.state().seen.errors.is_empty());
+}
+
+// ---- pie charts ----
+
+struct Pie {
+    sunburst: bool,
+    dark: bool,
+    seen: Seen,
+}
+
+fn show_pie(ui: &mut egui::Ui, pie: &mut Pie) {
+    let visuals = if pie.dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    let response = PieChart::new("pie")
+        .title("Share")
+        .donut(0.45)
+        .style(FiggyStyle::from_visuals(&visuals))
+        .show(ui, |p| {
+            p.slice(Slice::new("Red", 40.0).color(RED));
+            if pie.sunburst {
+                p.slice(
+                    Slice::new("Blue", 35.0)
+                        .color(BLUE)
+                        .children([Slice::new("Blue 1", 20.0), Slice::new("Blue 2", 15.0)]),
+                );
+            } else {
+                p.slice(Slice::new("Blue", 35.0).color(BLUE));
+            }
+            p.slice(Slice::new("Green", 25.0).color(GREEN));
+            p.note(Note::new("source", [0.02, 0.9], "source: test").fill(GREEN));
+        });
+    pie.seen.record(&response);
+}
+
+#[test]
+fn a_pie_chart_draws_picks_steps_and_exports() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (520.0, 420.0),
+        1.0,
+        show_pie,
+        Pie {
+            sunburst: false,
+            dark: true,
+            seen: Seen::default(),
+        },
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    let red = count_color(&image, RED, 70);
+    let blue = count_color(&image, BLUE, 70);
+    assert!(
+        red > 2000 && blue > 1500,
+        "the slices draw: red {red}, blue {blue}"
+    );
+
+    // The red slice runs clockwise from the top: right of the centre.
+    let plot = harness.state().seen.plot_rect.expect("rect");
+    let red_at = (0..image.width())
+        .flat_map(|x| (0..image.height()).map(move |y| (x, y)))
+        .filter(|&(x, y)| close(*image.get_pixel(x, y), RED, 70))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .fold((egui::Vec2::ZERO, 0.0), |(sum, n), p| {
+            (sum + p.to_vec2(), n + 1.0)
+        });
+    let red_at = (red_at.0 / red_at.1).to_pos2();
+    let blue_at = (0..image.width())
+        .flat_map(|x| (0..image.height()).map(move |y| (x, y)))
+        .filter(|&(x, y)| close(*image.get_pixel(x, y), BLUE, 70))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .fold((egui::Vec2::ZERO, 0.0), |(sum, n), p| {
+            (sum + p.to_vec2(), n + 1.0)
+        });
+    let blue_at = (blue_at.0 / blue_at.1).to_pos2();
+    assert!(plot.contains(red_at));
+    harness.hover_at(red_at);
+    harness.run_steps(4);
+    assert_eq!(
+        harness.state().seen.hovered,
+        Some(DataIndex::Slice { ring: 0, index: 0 }),
+        "the red slice is hovered"
+    );
+    // The hover lifts the slice: the frame changes while it animates.
+    let lifted = harness.render().expect("render");
+    assert_ne!(image.as_raw(), lifted.as_raw(), "the hover lift draws");
+
+    click(&mut harness, blue_at);
+    assert_eq!(
+        harness.state().seen.selected,
+        Some(DataIndex::Slice { ring: 0, index: 1 }),
+        "a click selects the blue slice"
+    );
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().seen.selected,
+        Some(DataIndex::Slice { ring: 0, index: 2 }),
+        "the arrow key steps"
+    );
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().seen.selected,
+        Some(DataIndex::Slice { ring: 0, index: 0 }),
+        "the step wraps"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert_eq!(harness.state().seen.selected, None, "Escape clears it");
+
+    // PNG export at 1x and 2x.
+    let id = harness.state().seen.id.expect("id");
+    let ctx = harness.ctx.clone();
+    let one = egui_figure::export_png(&ctx, id, ExportScale::X1).expect("1x");
+    let two = egui_figure::export_png(&ctx, id, ExportScale::X2).expect("2x");
+    let (w1, h1) = png_size(&one);
+    assert_eq!(png_size(&two), (w1 * 2, h1 * 2));
+    assert!(w1 >= 160 && h1 >= 160);
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+#[test]
+fn a_pie_chart_drags_its_title_area_and_note_and_restyles() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (520.0, 420.0),
+        1.0,
+        show_pie,
+        Pie {
+            sunburst: true,
+            dark: true,
+            seen: Seen::default(),
+        },
+    );
+    harness.run_steps(3);
+    let before = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    // The sunburst's outer ring: a child of the blue slice is hovered.
+    let rect = harness.state().seen.rect.expect("rect");
+
+    // The title drags.
+    let title = egui::pos2(rect.center().x, rect.top() + 36.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        title,
+        title + egui::vec2(-120.0, 10.0),
+        5,
+    );
+    harness.run_steps(2);
+    let moved = harness.render().expect("render");
+    assert_ne!(before.as_raw(), moved.as_raw(), "the title moved");
+
+    // The note drags: its fill is the green in the chart's lowest fifth.
+    let low = (rect.bottom() - 0.2 * rect.height()) as u32;
+    let (sum, n) = (0..moved.width())
+        .flat_map(|x| (low..moved.height()).map(move |y| (x, y)))
+        .filter(|&(x, y)| close(*moved.get_pixel(x, y), GREEN, 40))
+        .fold((egui::Vec2::ZERO, 0.0), |(sum, n), (x, y)| {
+            (sum + egui::vec2(x as f32, y as f32), n + 1.0)
+        });
+    assert!(n > 200.0, "the note draws");
+    let note = (sum / n).to_pos2();
+    assert!(note_at(&moved, note), "the note is where it was placed");
+    click(&mut harness, note);
+    assert_eq!(
+        harness.state().seen.selected_annotation.as_deref(),
+        Some("source")
+    );
+    let shift = egui::vec2(260.0, -40.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        note,
+        note + shift,
+        6,
+    );
+    harness.run_steps(2);
+    let dragged = harness.render().expect("render");
+    assert!(note_at(&dragged, note + shift), "the note moved");
+
+    // The pie area moves: a drag from the donut's hole, where no slice is.
+    let hole = rect.center() + egui::vec2(0.0, 10.0);
+    let before_area = harness.render().expect("render");
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        hole,
+        hole + egui::vec2(-60.0, 0.0),
+        5,
+    );
+    harness.run_steps(2);
+    let area_moved = harness.render().expect("render");
+    assert_ne!(
+        before_area.as_raw(),
+        area_moved.as_raw(),
+        "the pie area moved"
+    );
+    assert_eq!(
+        harness.state().seen.selected,
+        None,
+        "the drag selected no slice"
+    );
+
+    // A restyle keeps the note where it was dragged.
+    harness.state_mut().dark = false;
+    harness.run_steps(3);
+    let light = harness.render().expect("render");
+    assert_ne!(dragged.as_raw(), light.as_raw(), "the chart restyled");
+    assert!(note_at(&light, note + shift), "the note kept its place");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
 }

@@ -312,15 +312,15 @@ pub(crate) enum Mark<'a> {
 
 /// The plot's text style: the tick labels' colour, size and font, and the
 /// legend's box.
-struct Ink<'c> {
-    color: Color,
-    font_size: f32,
-    font: &'c str,
-    fill: Color,
-    border: Color,
-    pixels_per_point: f32,
+pub(crate) struct Ink<'c> {
+    pub(crate) color: Color,
+    pub(crate) font_size: f32,
+    pub(crate) font: &'c str,
+    pub(crate) fill: Color,
+    pub(crate) border: Color,
+    pub(crate) pixels_per_point: f32,
     /// Positions are fractions of the plot area.
-    ratio: bool,
+    pub(crate) ratio: bool,
 }
 
 impl Ink<'_> {
@@ -556,12 +556,17 @@ pub(crate) fn write_layer(
         pixels_per_point,
         ratio,
     };
+    config.annotations.visible = true;
+    config.annotations.items = layer_items(marks, &ink);
+}
+
+/// The annotations `marks` write in `ink`.
+pub(crate) fn layer_items(marks: &[Mark<'_>], ink: &Ink<'_>) -> Vec<Annotation> {
     let mut items = Vec::new();
     for mark in marks {
-        mark.write(&ink, &mut items);
+        mark.write(ink, &mut items);
     }
-    config.annotations.visible = true;
-    config.annotations.items = items;
+    items
 }
 
 /// Copies each annotation's place (its anchor, value, span or end points)

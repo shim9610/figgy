@@ -52,6 +52,7 @@ mod items;
 mod monotonic;
 mod options;
 mod paint;
+mod pie;
 mod plot;
 mod polar;
 mod response;
@@ -69,6 +70,7 @@ pub use items::{
 };
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{Corner, Legend};
+pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
 pub use plot::{Plot, PlotUi, export_png};
 pub use polar::{PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};

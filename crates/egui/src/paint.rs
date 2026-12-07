@@ -22,7 +22,9 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
         let Some(state) = callback_resources.get_mut::<FiggyState>() else {
             return Vec::new();
         };
-        let FiggyState { renderer, widgets } = state;
+        let FiggyState {
+            renderer, widgets, ..
+        } = state;
         let Some(slot) = widgets.get_mut(&self.key) else {
             return Vec::new();
         };

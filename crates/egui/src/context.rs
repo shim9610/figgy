@@ -43,6 +43,9 @@ pub(crate) struct FiggyState {
     /// chart, view, prepared token and pointer state, by the plot's egui
     /// [`egui::Id`].
     pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
+    /// The pie charts, by id: each its radial chart, last frame and
+    /// offscreen texture.
+    pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
 }
 
 /// The figgy renderer installed in an egui-wgpu render state.
@@ -146,6 +149,7 @@ impl FiggyContext {
             egui_renderer.callback_resources.insert(FiggyState {
                 renderer,
                 widgets: HashMap::new(),
+                pies: HashMap::new(),
             });
         }
         drop(egui_renderer);
@@ -173,7 +177,10 @@ impl FiggyContext {
     /// Removes the plot `id`'s chart, its columns and its registry entry.
     /// A plot shown again is created afresh.
     pub fn forget(&self, id: egui::Id) -> Result<(), Error> {
-        self.with_state(|state| {
+        self.with_state_and_egui(|state, egui_renderer| {
+            if let Some(pie) = state.pies.remove(&id) {
+                pie.release(&mut state.renderer, egui_renderer)?;
+            }
             if let Some(slot) = state.widgets.remove(&id) {
                 slot.release(&mut state.renderer)
             } else {
@@ -187,16 +194,34 @@ impl FiggyContext {
     /// `eframe::App::on_exit`.
     pub fn shutdown(&self, ctx: &egui::Context) -> Result<(), Error> {
         ctx.data_mut(|data| data.remove::<Self>(memory_id()));
-        let removed = self
-            .render_state
-            .renderer
-            .write()
-            .callback_resources
-            .remove::<FiggyState>();
+        let mut egui_renderer = self.render_state.renderer.write();
+        let removed = egui_renderer.callback_resources.remove::<FiggyState>();
+        // The pies' textures live in egui-wgpu's renderer.
+        for pie in removed.iter().flat_map(|state| state.pies.values()) {
+            pie.free_texture(&mut egui_renderer);
+        }
+        drop(egui_renderer);
         match removed {
             Some(state) => state.renderer.wait_idle().map_err(Error::from),
             None => Ok(()),
         }
+    }
+
+    /// Runs `f` with the installed state and egui-wgpu's renderer, for a
+    /// widget that registers its own texture: the state is taken out of the
+    /// renderer's `CallbackResources` for the call and put back after.
+    pub(crate) fn with_state_and_egui<R>(
+        &self,
+        f: impl FnOnce(&mut FiggyState, &mut egui_wgpu::Renderer) -> R,
+    ) -> Result<R, Error> {
+        let mut egui_renderer = self.render_state.renderer.write();
+        let mut state = egui_renderer
+            .callback_resources
+            .remove::<FiggyState>()
+            .ok_or(Error::NotInstalled)?;
+        let result = f(&mut state, &mut egui_renderer);
+        egui_renderer.callback_resources.insert(state);
+        Ok(result)
     }
 
     /// Runs `f` with the installed state.

@@ -51,6 +51,15 @@ pub enum DataIndex {
         /// The category row.
         index: usize,
     },
+    /// A slice of a [`PieChart`](crate::PieChart): its ring (0 the centre,
+    /// a sunburst's children further out) and its position on that ring,
+    /// in document order.
+    Slice {
+        /// The ring.
+        ring: usize,
+        /// The slice's position on the ring.
+        index: usize,
+    },
     /// Another kind of datum.
     Other {
         /// The series.
@@ -115,7 +124,7 @@ impl DataIndex {
         }
     }
 
-    /// The series the datum belongs to.
+    /// The series the datum belongs to (empty for a pie slice).
     pub fn series_id(&self) -> &str {
         match self {
             Self::Point { series_id, .. }
@@ -124,6 +133,8 @@ impl DataIndex {
             | Self::ContourLevel { series_id, .. }
             | Self::ValueLabel { series_id, .. }
             | Self::Other { series_id } => series_id,
+            // A pie has one series.
+            Self::Slice { .. } => "",
         }
     }
 }

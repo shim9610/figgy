@@ -532,6 +532,9 @@ pub fn export_png(
     plot: egui::Id,
     scale: ExportScale,
 ) -> Result<Vec<u8>, Error> {
+    if let Some(png) = crate::pie::export_png(ctx, plot, scale) {
+        return png;
+    }
     let figgy = FiggyContext::get(ctx).ok_or(Error::NotInstalled)?;
     figgy.with_state(|state| {
         let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
