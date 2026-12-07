@@ -74,7 +74,7 @@ pub enum LineStyle {
 }
 
 impl LineStyle {
-    fn preset(self) -> LineStylePreset {
+    pub(crate) fn preset(self) -> LineStylePreset {
         match self {
             Self::Solid => LineStylePreset::Solid,
             Self::Dashed => LineStylePreset::Dash,

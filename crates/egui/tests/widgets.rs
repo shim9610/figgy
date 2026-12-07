@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui_figure::MonotonicSlices;
+use egui_figure::{Arrows, HLine, LineStyle, Note, Span, Text, VLine};
 use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
     Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
@@ -17,6 +18,7 @@ use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_set
 
 const RED: egui::Color32 = egui::Color32::from_rgb(230, 40, 40);
 const BLUE: egui::Color32 = egui::Color32::from_rgb(20, 90, 250);
+const GREEN: egui::Color32 = egui::Color32::from_rgb(30, 200, 60);
 
 fn render_state() -> egui_wgpu::RenderState {
     create_render_state(
@@ -34,6 +36,7 @@ struct Seen {
     bounds: Option<PlotBounds>,
     hovered: Option<DataIndex>,
     selected: Option<DataIndex>,
+    selected_annotation: Option<String>,
     errors: Vec<String>,
 }
 
@@ -45,6 +48,7 @@ impl Seen {
         self.bounds = response.bounds;
         self.hovered = response.hovered.clone();
         self.selected = response.selected.clone();
+        self.selected_annotation = response.selected_annotation.clone();
         if let Some(error) = &response.error {
             self.errors.push(error.to_string());
         }
@@ -1030,5 +1034,181 @@ fn histogram_and_error_bars_draw() {
     assert!(
         count_color(&image, BLUE, 60) > 100,
         "the points and error bars draw"
+    );
+}
+
+// ---- annotations ----
+
+struct Marked {
+    data: Data,
+    note_at: [f64; 2],
+    origins: Vec<[f64; 2]>,
+    tips: Vec<[f64; 2]>,
+}
+
+fn show_marked(ui: &mut egui::Ui, marked: &mut Marked) {
+    let data = &marked.data;
+    let response = Plot::new("marked")
+        .include_y(-1.5)
+        .include_y(1.5)
+        .show(ui, |plot_ui| {
+            plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()));
+            plot_ui.span(Span::new("window", 30.0..=36.0).fill(BLUE));
+            plot_ui.hline(HLine::new("limit", 1.2).color(RED).width(2.0));
+            plot_ui.vline(
+                VLine::new("event", 10.0)
+                    .color(RED)
+                    .style(LineStyle::Dashed),
+            );
+            plot_ui.text(Text::new("label", [40.0, -1.0], "valley"));
+            plot_ui.arrows(Arrows::new(
+                "pointers",
+                marked.origins.as_slice(),
+                marked.tips.as_slice(),
+            ));
+            plot_ui.note(
+                Note::new("note", marked.note_at, "A boxed note")
+                    .fill(GREEN)
+                    .font_size(16.0),
+            );
+        });
+    marked.data.seen.record(&response);
+}
+
+/// The screen position of the data point `at` in the plot.
+fn to_screen(seen: &Seen, [x, y]: [f64; 2]) -> egui::Pos2 {
+    let rect = seen.plot_rect.expect("plot rect");
+    let bounds = seen.bounds.expect("bounds");
+    let fx = (x - bounds.min[0]) / (bounds.max[0] - bounds.min[0]);
+    let fy = (y - bounds.min[1]) / (bounds.max[1] - bounds.min[1]);
+    egui::pos2(
+        rect.left() + fx as f32 * rect.width(),
+        rect.bottom() - fy as f32 * rect.height(),
+    )
+}
+
+#[test]
+fn annotations_draw_select_drag_and_export() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (640.0, 400.0),
+        1.0,
+        show_marked,
+        Marked {
+            data: sine(50),
+            note_at: [3.0, -0.6],
+            origins: vec![[20.0, -1.2], [22.0, -1.2]],
+            tips: vec![[24.0, -0.4], [26.0, -0.4]],
+        },
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().data.seen.errors.is_empty(),
+        "{:?}",
+        harness.state().data.seen.errors
+    );
+    // The span, the reference lines and the note's box draw.
+    assert!(count_color(&image, BLUE, 40) > 2000, "the span draws");
+    let limit = to_screen(&harness.state().data.seen, [25.0, 1.2]).y.round() as u32;
+    let crosses = (limit - 3..=limit + 3)
+        .any(|y| color_runs(&image, y, RED).iter().any(|(a, b)| b - a > 200));
+    assert!(crosses, "the horizontal line crosses the plot");
+    let note_ink = count_color(&image, GREEN, 40);
+    assert!(note_ink > 300, "the note's box draws: {note_ink}");
+
+    // A click on the note selects it; a drag moves it.
+    let corner = to_screen(&harness.state().data.seen, harness.state().note_at);
+    let inside = corner + egui::vec2(30.0, 10.0);
+    click(&mut harness, inside);
+    assert_eq!(
+        harness.state().data.seen.selected_annotation.as_deref(),
+        Some("note")
+    );
+    let shift = egui::vec2(160.0, -120.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        inside,
+        inside + shift,
+        6,
+    );
+    harness.run_steps(2);
+    let moved = harness.render().expect("render");
+    // The note's fill around `at` (its text and the pointer cover some).
+    let green_at = |image: &image::RgbaImage, at: egui::Pos2| {
+        let (x, y) = (at.x as i64, at.y as i64);
+        let fill = (x - 20..x + 20)
+            .flat_map(|px| (y - 6..y + 6).map(move |py| (px, py)))
+            .filter(|&(px, py)| {
+                px >= 0
+                    && py >= 0
+                    && (px as u32) < image.width()
+                    && (py as u32) < image.height()
+                    && close(*image.get_pixel(px as u32, py as u32), GREEN, 40)
+            })
+            .count();
+        fill > 120
+    };
+    assert!(!green_at(&moved, inside), "the note left its place");
+    assert!(
+        green_at(&moved, inside + shift),
+        "the note is where it was dragged"
+    );
+    // The drag stays while the host keeps its annotations.
+    harness.run_steps(3);
+    let kept = harness.render().expect("render");
+    assert!(green_at(&kept, inside + shift), "the drag stays");
+
+    // A click elsewhere clears the selection.
+    let empty = to_screen(&harness.state().data.seen, [45.0, 1.4]);
+    click(&mut harness, empty);
+    assert_eq!(harness.state().data.seen.selected_annotation, None);
+
+    // The annotations export at 1x and 2x.
+    let id = harness.state().data.seen.id.expect("id");
+    let ctx = harness.ctx.clone();
+    let one = egui_figure::export_png(&ctx, id, ExportScale::X1).expect("1x");
+    let two = egui_figure::export_png(&ctx, id, ExportScale::X2).expect("2x");
+    let (w1, h1) = png_size(&one);
+    assert_eq!(png_size(&two), (w1 * 2, h1 * 2));
+
+    // The host moving its note rewrites the layer: the note is at the
+    // host's position again.
+    harness.state_mut().note_at = [3.0, 0.6];
+    harness.run_steps(3);
+    let rewritten = harness.render().expect("render");
+    let corner = to_screen(&harness.state().data.seen, [3.0, 0.6]);
+    assert!(green_at(&rewritten, corner + egui::vec2(30.0, 10.0)));
+    assert!(!green_at(&rewritten, inside + shift));
+    assert!(
+        harness.state().data.seen.errors.is_empty(),
+        "{:?}",
+        harness.state().data.seen.errors
+    );
+}
+
+#[test]
+fn an_arrow_selects_by_its_index() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (640.0, 400.0),
+        1.0,
+        show_marked,
+        Marked {
+            data: sine(50),
+            note_at: [3.0, -0.6],
+            origins: vec![[20.0, -1.2], [30.0, -1.2]],
+            tips: vec![[20.0, 0.8], [30.0, 0.8]],
+        },
+    );
+    harness.run_steps(3);
+    let mid = to_screen(&harness.state().data.seen, [30.0, -0.2]);
+    click(&mut harness, mid);
+    assert_eq!(
+        harness.state().data.seen.selected_annotation.as_deref(),
+        Some("pointers#1")
     );
 }

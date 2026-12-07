@@ -186,6 +186,10 @@ pub struct PlotResponse<R> {
     pub hovered: Option<DataIndex>,
     /// The selected datum, set by a click or by the arrow keys.
     pub selected: Option<DataIndex>,
+    /// The name of the selected annotation (an arrow of an
+    /// [`Arrows`](crate::Arrows) item is `"name#index"`), set by a click on
+    /// it; a drag moves it.
+    pub selected_annotation: Option<String>,
     /// The error of a call this frame refused. The plot keeps drawing the
     /// chart as it was.
     pub error: Option<Error>,

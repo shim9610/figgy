@@ -172,6 +172,8 @@ pub(crate) struct WidgetSlot {
     pub(crate) fitted: Option<(u64, u64)>,
     /// Each monotonic group's last revision, by group name.
     pub(crate) groups: HashMap<String, u64>,
+    /// A fingerprint of the annotations the layer was last written from.
+    pub(crate) annotations: Option<u64>,
 }
 
 /// What a column was last uploaded from.
@@ -202,6 +204,7 @@ impl WidgetSlot {
             data_generation: 0,
             fitted: None,
             groups: HashMap::new(),
+            annotations: None,
         }
     }
 

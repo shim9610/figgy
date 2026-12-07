@@ -115,6 +115,7 @@ struct Shown {
     pointer: Option<[f64; 2]>,
     hovered: Option<DataIndex>,
     selected: Option<DataIndex>,
+    selected_annotation: Option<String>,
     tooltip: Option<String>,
     repaint: bool,
     /// The data area in egui points, for the overlays.
@@ -165,6 +166,7 @@ pub(crate) fn show<R, K: PlotKind>(
             pointer: None,
             hovered: None,
             selected: None,
+            selected_annotation: None,
             error: Some(Error::NotInstalled),
         };
     };
@@ -263,12 +265,18 @@ pub(crate) fn show<R, K: PlotKind>(
             Ok(selected) => (selected, None),
             Err(error) => (None, Some(error)),
         };
+        let selected_annotation = slot.pointer.selected_annotation.and_then(|index| {
+            let config = target.config(renderer).ok()?;
+            let item = config.annotations.items.get(index)?;
+            Some(item.id.clone())
+        });
         Shown {
             error: error.or(updated.err()).or(selected_error),
             bounds,
             pointer,
             hovered,
             selected,
+            selected_annotation,
             tooltip,
             repaint,
             plot_rect,
@@ -343,6 +351,7 @@ pub(crate) fn show<R, K: PlotKind>(
         pointer: shown.pointer,
         hovered: shown.hovered,
         selected: shown.selected,
+        selected_annotation: shown.selected_annotation,
         error: shown.error,
     }
 }
@@ -354,6 +363,7 @@ fn failed(error: Error) -> Shown {
         pointer: None,
         hovered: None,
         selected: None,
+        selected_annotation: None,
         tooltip: None,
         repaint: false,
         plot_rect: None,

@@ -5,6 +5,7 @@ use std::hash::Hash;
 use renderer::layout::Rect;
 use renderer::{ExportOptions, ExportSource, LayoutState, Renderer, SeriesConfig};
 
+use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
 use crate::items::{BarChart, Heatmap, Histogram, Item, Line, Points};
 use crate::options::{Options, plot_builders};
 use crate::response::{PlotBounds, PlotResponse};
@@ -71,10 +72,14 @@ impl Plot {
         ui: &mut egui::Ui,
         build: impl FnOnce(&mut PlotUi<'a>) -> R,
     ) -> PlotResponse<R> {
-        let mut plot_ui = PlotUi { items: Vec::new() };
+        let mut plot_ui = PlotUi {
+            items: Vec::new(),
+            marks: Vec::new(),
+        };
         let inner = build(&mut plot_ui);
         let mut kind = General {
             items: plot_ui.items,
+            marks: plot_ui.marks,
             created: false,
         };
         shell::show(ui, self.id, &self.options, &mut kind, inner)
@@ -85,6 +90,8 @@ impl Plot {
 pub struct PlotUi<'a> {
     /// The frame's items, in drawing and legend order.
     items: Vec<Item<'a>>,
+    /// The frame's annotations, in drawing order.
+    marks: Vec<Mark<'a>>,
 }
 
 impl<'a> PlotUi<'a> {
@@ -112,11 +119,42 @@ impl<'a> PlotUi<'a> {
     pub fn heatmap(&mut self, heatmap: Heatmap<'a>) {
         self.items.push(Item::Heatmap(heatmap));
     }
+
+    /// Adds text at a data position.
+    pub fn text(&mut self, text: Text) {
+        self.marks.push(Mark::Text(text));
+    }
+
+    /// Adds a boxed note.
+    pub fn note(&mut self, note: Note) {
+        self.marks.push(Mark::Note(note));
+    }
+
+    /// Adds a horizontal line.
+    pub fn hline(&mut self, line: HLine) {
+        self.marks.push(Mark::HLine(line));
+    }
+
+    /// Adds a vertical line.
+    pub fn vline(&mut self, line: VLine) {
+        self.marks.push(Mark::VLine(line));
+    }
+
+    /// Adds a shaded span.
+    pub fn span(&mut self, span: Span) {
+        self.marks.push(Mark::Span(span));
+    }
+
+    /// Adds arrows.
+    pub fn arrows(&mut self, arrows: Arrows<'a>) {
+        self.marks.push(Mark::Arrows(arrows));
+    }
 }
 
 /// A general plot's frame.
 struct General<'a> {
     items: Vec<Item<'a>>,
+    marks: Vec<Mark<'a>>,
     /// The chart was registered this frame, with the columns uploaded.
     created: bool,
 }
@@ -302,6 +340,7 @@ impl PlotKind for General<'_> {
             }
             slot.spec = Some(spec);
         }
+        let mut restyled = false;
         if let Some(style) = &frame.options.style
             && slot
                 .applied_style
@@ -310,6 +349,23 @@ impl PlotKind for General<'_> {
         {
             shell::apply_style(renderer, Target::Chart(id), style, frame.pixels_per_point)?;
             slot.applied_style = Some((style.clone(), frame.pixels_per_point));
+            restyled = true;
+        }
+        // The annotations, written after the style so they take its text
+        // colour and font. A user's drag stays until the host changes them.
+        let marks = shell::fingerprint(|hasher| {
+            self.marks.len().hash(hasher);
+            for mark in &self.marks {
+                mark.hash(hasher);
+            }
+            frame.pixels_per_point.to_bits().hash(hasher);
+        });
+        if slot.annotations != Some(marks) || restyled {
+            let mut config = renderer.chart(id)?.config().clone();
+            annotations::write_layer(&mut config, &self.marks, frame.pixels_per_point);
+            renderer.chart_mut(id)?.set_config(config)?;
+            slot.annotations = Some(marks);
+            slot.pointer.selected_annotation = None;
         }
         Ok(())
     }

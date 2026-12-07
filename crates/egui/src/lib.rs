@@ -42,6 +42,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod annotations;
 mod context;
 mod error;
 mod export;
@@ -56,6 +57,7 @@ mod shell;
 mod slot;
 mod style;
 
+pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;

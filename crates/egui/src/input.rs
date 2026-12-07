@@ -8,8 +8,8 @@
 
 use renderer::layout::{Element, NudgeResult, SnapGuides};
 use renderer::{
-    AnnotationMap, Config, CpuTextMeasure, DataSelectionsConfig, GpuPickRequest, HitMap, LayerHit,
-    LayerRef, PickedData, Renderer, TryResolve,
+    Config, CpuTextMeasure, DataSelectionsConfig, GpuPickRequest, HitMap, LayerRef, PickedData,
+    Renderer, TryResolve,
 };
 
 use crate::Error;
@@ -177,8 +177,10 @@ fn press(
     pointer.gesture = Gesture::Idle;
     pointer.plot_resize = None;
     let config = target.config(renderer)?;
-    let routes_annotations =
-        AnnotationMap::receives_pointer(config.active_layer(), &config.annotations);
+    // A widget's annotations are its own items: they take the pointer
+    // whenever they are shown, over the chart's hit map, as the active
+    // annotation layer does in the document editors.
+    let routes_annotations = routes_annotations(config);
     // The active annotation layer: the selected item's handles, then the
     // item under the pointer.
     if let Some(view) = slot.view.as_ref() {
@@ -194,8 +196,11 @@ fn press(
             };
             return Ok(());
         }
-        if let Some(LayerHit::Annotation { index, .. }) =
-            view.hit_test_active_layer(config, &pointer.hitmap, at)
+        if routes_annotations
+            && let Some(index) = map
+                .hit_test(at)
+                .and_then(|id| map.element(id))
+                .map(|element| element.index)
         {
             pointer.drag_snap = new_drag_snap(config, pointer.snap_modifier);
             pointer.selected_annotation = Some(index);
@@ -602,4 +607,10 @@ fn hover(
         pointer.hover_stale = false;
     }
     Ok(pointer.hover_ticket.is_some())
+}
+
+/// Whether the widget's annotations take the pointer: the layer is shown
+/// and holds items.
+pub(crate) fn routes_annotations(config: &Config) -> bool {
+    config.annotations.visible && !config.annotations.items.is_empty()
 }
