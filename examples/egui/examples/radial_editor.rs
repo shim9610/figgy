@@ -1,6 +1,6 @@
 //! Native SSOT editor. Click a slice, change its color/style/label, or edit the chart.
 //! It keeps the raw egui pattern: the radial chart has no egui_figure widget
-//! (#566), and `egui_figure::PreparedChart` would only wrap the same calls.
+//! yet (`PieChart` is planned in #566).
 //! cargo run --locked --manifest-path examples/egui/Cargo.toml --example radial_editor
 use eframe::egui_wgpu::RenderState;
 use renderer::{

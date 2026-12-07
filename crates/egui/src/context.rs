@@ -100,17 +100,22 @@ impl FiggyContext {
         Ok(figgy)
     }
 
-    /// [`Self::install`] over a device bundle the host built on the render
-    /// state's device and queue, such as one that loads a saved pipeline
-    /// cache (`RendererDevice::with_pipeline_cache`). Save the cache on exit
-    /// from `with_renderer(|r| r.renderer_device().pipeline_cache_data())`.
-    pub fn install_with_device(
+    /// [`Self::install`] with a pipeline cache an earlier run saved from
+    /// [`Self::pipeline_cache_data`] on the same adapter, so the plots'
+    /// pipelines compile faster. `None`, or data the driver does not
+    /// accept, starts an empty cache.
+    pub fn install_with_pipeline_cache(
         ctx: &egui::Context,
         render_state: &egui_wgpu::RenderState,
-        gpu: RendererDevice,
+        saved: Option<&[u8]>,
         options: FiggyOptions,
     ) -> Result<Self, Error> {
-        let figgy = Self::create(render_state, options, || Ok(gpu))?;
+        let figgy = Self::create(render_state, options, || {
+            Ok(
+                RendererDevice::new(render_state.device.clone(), render_state.queue.clone())?
+                    .with_pipeline_cache(saved),
+            )
+        })?;
         figgy.keep_in(ctx);
         Ok(figgy)
     }
@@ -154,12 +159,15 @@ impl FiggyContext {
         &self.render_state
     }
 
-    /// Runs `f` with the renderer, for what the plots do not cover (a
-    /// [`PreparedChart`](crate::PreparedChart)'s own chart, a pipeline
-    /// cache). Refused with [`Error::NotInstalled`] after
-    /// [`Self::shutdown`].
-    pub fn with_renderer<R>(&self, f: impl FnOnce(&mut Renderer) -> R) -> Result<R, Error> {
-        self.with_state(|state| f(&mut state.renderer))
+    /// The pipeline cache's data to save for the next run's
+    /// [`Self::install_with_pipeline_cache`], where the adapter keeps one.
+    pub fn pipeline_cache_data(&self) -> Result<Option<Vec<u8>>, Error> {
+        self.with_state(|state| state.renderer.renderer_device().pipeline_cache_data())
+    }
+
+    /// The bytes of GPU memory the plots' charts, views and columns hold.
+    pub fn gpu_memory_bytes(&self) -> Result<u64, Error> {
+        self.with_state(|state| state.renderer.gpu_memory_usage().live_bytes())
     }
 
     /// Removes the plot `id`'s chart, its columns and its registry entry.

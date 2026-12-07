@@ -12,7 +12,7 @@ use crate::input::{self, Events};
 use crate::options::Options;
 use crate::paint::FiggyPaint;
 use crate::response::{DataIndex, PlotBounds, PlotResponse};
-use crate::slot::{SlotKind, Target, WidgetSlot};
+use crate::slot::{Target, WidgetSlot};
 use crate::{Error, FiggyContext, FiggyStyle};
 
 /// How far from drawn ink a hover or click still picks it, in egui points.
@@ -224,7 +224,7 @@ pub(crate) fn show<R, K: PlotKind>(
                     Ok(target) => target,
                     Err(error) => return failed(error),
                 };
-                entry.insert(WidgetSlot::new(SlotKind::Registered(target)))
+                entry.insert(WidgetSlot::new(target))
             }
         };
         slot.pixels_per_point = pixels_per_point;
@@ -242,9 +242,7 @@ pub(crate) fn show<R, K: PlotKind>(
             &mut toggled,
             &mut wrote_bounds,
         );
-        let Some(target) = slot.target() else {
-            return failed(Error::UnknownWidget);
-        };
+        let target = slot.target;
         let repaint = slot.prepared.is_none() || matches!(updated, Ok(true));
         let config = target.config(renderer).ok();
         let bounds = config.map(bounds_of);
@@ -377,9 +375,7 @@ fn update<K: PlotKind>(
     toggled: &mut Option<String>,
     wrote_bounds: &mut bool,
 ) -> Result<bool, Error> {
-    let Some(target) = slot.target() else {
-        return Err(Error::UnknownWidget);
-    };
+    let target = slot.target;
     kind.sync(renderer, slot, frame)?;
 
     // The bounds: automatic ones are fitted once per data and document;

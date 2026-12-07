@@ -263,7 +263,7 @@ impl PlotKind for General<'_> {
         slot: &mut WidgetSlot,
         frame: &Frame<'_>,
     ) -> Result<(), Error> {
-        let Some(Target::Chart(id)) = slot.target() else {
+        let Target::Chart(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         if self.created {
@@ -315,7 +315,7 @@ impl PlotKind for General<'_> {
     }
 
     fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
-        let Some(Target::Chart(id)) = slot.target() else {
+        let Target::Chart(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         if renderer.chart(id)?.series().is_empty() {
@@ -336,7 +336,7 @@ impl PlotKind for General<'_> {
         slot: &mut WidgetSlot,
         bounds: PlotBounds,
     ) -> Result<(), Error> {
-        let Some(Target::Chart(id)) = slot.target() else {
+        let Target::Chart(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         let mut view = renderer.chart(id)?.view_state();
@@ -374,7 +374,7 @@ pub fn export_png(
     let figgy = FiggyContext::get(ctx).ok_or(Error::NotInstalled)?;
     figgy.with_state(|state| {
         let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
-        let Some(Target::Chart(id)) = slot.target() else {
+        let Target::Chart(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));

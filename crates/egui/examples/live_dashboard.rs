@@ -15,7 +15,7 @@
 //! (egui_kittest on a software adapter) and writes `egui-dashboard-dark.png`
 //! and `egui-dashboard-light.png` to `<dir>`.
 
-use egui_figure::renderer::monotonic::MonotonicSlices;
+use egui_figure::MonotonicSlices;
 use egui_figure::{
     BarChart, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Legend, MonotonicGroup,
     MonotonicLine, MonotonicPlot, Plot,

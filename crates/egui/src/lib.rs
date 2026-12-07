@@ -10,10 +10,8 @@
 //!   when the item's `revision` or length changes.
 //! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views. A
 //!   [`MonotonicGroup`] lends the host's
-//!   [`MonotonicSource`](renderer::monotonic::MonotonicSource) for the
+//!   [`MonotonicSource`] for the
 //!   frame; the plot keeps no samples.
-//! - [`PreparedChart`]: the escape hatch for a chart the host prepares
-//!   itself.
 //! - [`FiggyStyle`]: chart colours, fonts and grids that follow
 //!   [`egui::Visuals`], or one of figgy's theme families.
 //!
@@ -53,7 +51,6 @@ mod monotonic;
 mod options;
 mod paint;
 mod plot;
-mod prepared;
 mod response;
 mod shell;
 mod slot;
@@ -66,13 +63,15 @@ pub use items::{BarChart, Heatmap, Histogram, Line, LineStyle, MarkerShape, Poin
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{Corner, Legend};
 pub use plot::{Plot, PlotUi, export_png};
-pub use prepared::{PrepareChart, PreparedChart};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 
 /// Colour maps for [`Heatmap::colormap`].
 pub use renderer::ColorMap;
-
-/// The renderer this crate draws with, re-exported so hosts name the same
-/// version (for a [`PrepareChart`] and the data source traits).
-pub use renderer;
+/// The live data a [`MonotonicGroup`] lends, and the slice-backed source.
+pub use renderer::monotonic::{MonotonicSlices, MonotonicSource};
+/// figgy's theme families, for [`FiggyStyle::named`].
+pub use renderer::theme::ThemeFamily;
+/// The host data an item takes: implemented for `[f64]`, `[f32]` and
+/// other slices, and implementable for a host type.
+pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnSource};

@@ -3,7 +3,7 @@
 use renderer::ViewOptions;
 
 use crate::context::FiggyState;
-use crate::slot::{SlotKind, WidgetSlot};
+use crate::slot::WidgetSlot;
 
 /// One widget's paint callback for one frame.
 pub(crate) struct FiggyPaint {
@@ -68,50 +68,36 @@ fn prepare_slot(
 ) -> Result<(), renderer::FiggyError> {
     slot.prepared = None;
     let panel = slot.panel_px;
-    match &mut slot.kind {
-        SlotKind::Registered(target) => {
-            let target = *target;
-            let view = match slot.view.as_mut() {
-                Some(view) => view,
-                None => {
-                    // The view is created once from the stored document;
-                    // later prepares redraw it from the stored chart when it
-                    // changed.
-                    let chart = renderer::Chart::as_given(target.config(renderer)?.clone());
-                    slot.view.insert(renderer.create_chart_view(
-                        &chart,
-                        panel,
-                        ViewOptions::new(),
-                    )?)
-                }
-            };
-            // The annotation overlay carries the widget's annotation
-            // selection and snap guides.
-            let pointer = &slot.pointer;
-            if view.annotation_selected() != pointer.selected_annotation
-                || view.annotation_snap_guides() != pointer.annotation_guides
-            {
-                let chart = renderer::Chart::as_given(target.config(renderer)?.clone());
-                renderer.refresh_annotations(
-                    view,
-                    &chart,
-                    panel,
-                    renderer::AnnotationRefresh::new()
-                        .with_selected(pointer.selected_annotation)
-                        .with_guides(pointer.annotation_guides),
-                )?;
-            }
-            let mut frame = renderer.begin_frame();
-            let prepared = target.prepare(&mut frame, view);
-            drop(frame);
-            slot.prepared = Some(prepared?);
+    let target = slot.target;
+    let view = match slot.view.as_mut() {
+        Some(view) => view,
+        None => {
+            // The view is created once from the stored document; later
+            // prepares redraw it from the stored chart when it changed.
+            let chart = renderer::Chart::as_given(target.config(renderer)?.clone());
+            slot.view
+                .insert(renderer.create_chart_view(&chart, panel, ViewOptions::new())?)
         }
-        SlotKind::Prepared(preparer) => {
-            let mut frame = renderer.begin_frame();
-            let prepared = preparer.prepare(&mut frame, panel);
-            drop(frame);
-            slot.prepared = Some(prepared?);
-        }
+    };
+    // The annotation overlay carries the widget's annotation selection and
+    // snap guides.
+    let pointer = &slot.pointer;
+    if view.annotation_selected() != pointer.selected_annotation
+        || view.annotation_snap_guides() != pointer.annotation_guides
+    {
+        let chart = renderer::Chart::as_given(target.config(renderer)?.clone());
+        renderer.refresh_annotations(
+            view,
+            &chart,
+            panel,
+            renderer::AnnotationRefresh::new()
+                .with_selected(pointer.selected_annotation)
+                .with_guides(pointer.annotation_guides),
+        )?;
     }
+    let mut frame = renderer.begin_frame();
+    let prepared = target.prepare(&mut frame, view);
+    drop(frame);
+    slot.prepared = Some(prepared?);
     Ok(())
 }

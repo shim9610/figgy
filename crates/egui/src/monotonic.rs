@@ -239,7 +239,7 @@ impl MonotonicPlot {
             groups.iter().map(MonotonicGroup::group_ref).collect();
         figgy.with_state(|state| {
             let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
-            let Some(Target::Monotonic(chart)) = slot.target() else {
+            let Target::Monotonic(chart) = slot.target else {
                 return Err(Error::UnknownWidget);
             };
             let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
@@ -345,7 +345,7 @@ impl PlotKind for Live<'_> {
         slot: &mut WidgetSlot,
         frame: &Frame<'_>,
     ) -> Result<(), Error> {
-        let Some(Target::Monotonic(id)) = slot.target() else {
+        let Target::Monotonic(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         let refs = self.refs();
@@ -444,7 +444,7 @@ impl PlotKind for Live<'_> {
     }
 
     fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
-        let Some(Target::Monotonic(id)) = slot.target() else {
+        let Target::Monotonic(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         let mut chart = renderer.monotonic_chart(id)?;
@@ -462,7 +462,7 @@ impl PlotKind for Live<'_> {
         slot: &mut WidgetSlot,
         bounds: PlotBounds,
     ) -> Result<(), Error> {
-        let Some(Target::Monotonic(id)) = slot.target() else {
+        let Target::Monotonic(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         let current = shell::bounds_of(renderer.monotonic_chart_ref(id)?.config());

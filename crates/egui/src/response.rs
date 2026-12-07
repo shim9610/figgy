@@ -51,8 +51,7 @@ pub enum DataIndex {
         /// The category row.
         index: usize,
     },
-    /// Another kind of datum (a chart drawn through
-    /// [`PreparedChart`](crate::PreparedChart) can hold any kind).
+    /// Another kind of datum.
     Other {
         /// The series.
         series_id: String,
@@ -61,12 +60,12 @@ pub enum DataIndex {
 
 impl DataIndex {
     /// The datum a data pick answered.
-    pub fn from_picked(picked: &PickedData) -> Self {
+    pub(crate) fn from_picked(picked: &PickedData) -> Self {
         Self::from_ref(&picked.to_ref())
     }
 
     /// The datum a stored data selection names.
-    pub fn from_ref(reference: &PickedDataRef) -> Self {
+    pub(crate) fn from_ref(reference: &PickedDataRef) -> Self {
         match reference {
             PickedDataRef::Point {
                 series_id,

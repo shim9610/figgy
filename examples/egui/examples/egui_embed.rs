@@ -5,9 +5,9 @@
 //!
 //! Flow:
 //!
-//! 1. `FiggyContext::install_with_device` installs the renderer in eframe's
-//!    `wgpu_render_state`, on a device bundle that loads the pipeline cache
-//!    an earlier run saved (#478). The handle is kept in egui's memory.
+//! 1. `FiggyContext::install_with_pipeline_cache` installs the renderer in
+//!    eframe's `wgpu_render_state` with the pipeline cache an earlier run
+//!    saved (#478). The handle is kept in egui's memory.
 //! 2. Each frame, `Plot::new(id).show(ui, |plot_ui| plot_ui.line(..))` lends
 //!    the host's columns: the plot uploads them to the GPU on first use and
 //!    again only when an item's `revision` moves. Its paint callback
@@ -70,12 +70,13 @@ impl DemoApp {
         let saved = pipeline_cache_file
             .as_ref()
             .and_then(|path| std::fs::read(path).ok());
-        let gpu = RendererDevice::new(render_state.device.clone(), render_state.queue.clone())
-            .map_err(|e| e.to_string())?
-            .with_pipeline_cache(saved.as_deref());
-        let figgy =
-            FiggyContext::install_with_device(&cc.egui_ctx, render_state, gpu, FiggyOptions::default())
-                .map_err(|e| e.to_string())?;
+        let figgy = FiggyContext::install_with_pipeline_cache(
+            &cc.egui_ctx,
+            render_state,
+            saved.as_deref(),
+            FiggyOptions::default(),
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Self {
             data: Data::new(),
             dark: true,
@@ -169,9 +170,9 @@ impl eframe::App for DemoApp {
 
     fn on_exit(&mut self) {
         if let Some(path) = self.pipeline_cache_file.take()
-            && let Ok(gpu) = self.figgy.with_renderer(|r| r.renderer_device())
+            && let Ok(Some(data)) = self.figgy.pipeline_cache_data()
         {
-            save_pipeline_cache(&gpu, &path);
+            save_pipeline_cache(&data, &path);
         }
         if let Err(error) = self.figgy.shutdown(&self.ctx) {
             eprintln!("figgy shutdown: {error}");
@@ -203,15 +204,12 @@ fn pipeline_cache_file(info: &wgpu::AdapterInfo) -> Option<std::path::PathBuf> {
 
 /// Save `gpu`'s pipeline cache to `path`: written beside it and renamed over
 /// it, so an interrupted save never leaves half a cache.
-fn save_pipeline_cache(gpu: &RendererDevice, path: &std::path::Path) {
-    let Some(data) = gpu.pipeline_cache_data() else {
-        return;
-    };
+fn save_pipeline_cache(data: &[u8], path: &std::path::Path) {
     let temp = path.with_extension("tmp");
     let saved = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&temp, &data))
+        .and_then(|()| std::fs::write(&temp, data))
         .and_then(|()| std::fs::rename(&temp, path));
     if let Err(error) = saved {
         eprintln!("pipeline cache not saved to {}: {error}", path.display());

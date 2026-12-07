@@ -25,7 +25,7 @@
 
 use std::time::Instant;
 
-use egui_figure::renderer::monotonic::MonotonicSlices;
+use egui_figure::MonotonicSlices;
 use egui_figure::{FiggyContext, FiggyOptions, MonotonicGroup, MonotonicLine, MonotonicPlot};
 
 struct Args {
@@ -220,11 +220,7 @@ fn run<S>(
     }
     times.sort_by(f64::total_cmp);
     let gpu = FiggyContext::get(&harness.ctx)
-        .and_then(|figgy| {
-            figgy
-                .with_renderer(|r| r.gpu_memory_usage().live_bytes())
-                .ok()
-        })
+        .and_then(|figgy| figgy.gpu_memory_bytes().ok())
         .unwrap_or(0);
     (first, times, gpu, adapter)
 }

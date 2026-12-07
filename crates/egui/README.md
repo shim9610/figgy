@@ -163,11 +163,12 @@ physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
 response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
 at twice that; `MonotonicPlot::export_png` takes the groups' sources.
 
-## Escape hatch
+## Planned widgets
 
-`PreparedChart::new(id).show(ui, || MyChart::new())` paints any chart a
-`PrepareChart` implementation prepares itself (polar, 3D, radial, a
-streamed display); the host owns its interactions.
+Each chart kind gets its own widget in egui_plot's style; the crate does
+not hand out the renderer or the chart document (#566). Next:
+`PolarPlot`, `RadarChart` and `PieChart` (pie, donut and sunburst), then
+`Plot3D` (scatter, line and surface with orbit and zoom).
 
 ## Examples
 

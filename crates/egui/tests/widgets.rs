@@ -6,12 +6,12 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use egui_figure::renderer::monotonic::MonotonicSlices;
-use egui_figure::renderer::{ColumnPairWriter, ColumnSource};
+use egui_figure::MonotonicSlices;
 use egui_figure::{
     BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
     Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
 };
+use egui_figure::{ColumnPairWriter, ColumnSource};
 use egui_kittest::Harness;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
 

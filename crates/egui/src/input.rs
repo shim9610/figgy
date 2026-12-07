@@ -56,9 +56,7 @@ pub(crate) fn handle(
     slot: &mut WidgetSlot,
     events: &Events,
 ) -> Result<Outcome, Error> {
-    let Some(target) = slot.target() else {
-        return Ok(Outcome::default());
-    };
+    let target = slot.target;
     let mut outcome = Outcome::default();
     sync_hitmap(renderer, target, &mut slot.pointer)?;
     set_snap_modifier(renderer, target, &mut slot.pointer, events.snap_modifier)?;

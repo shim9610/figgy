@@ -14,7 +14,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use egui_figure::renderer::monotonic::MonotonicSlices;
+use egui_figure::MonotonicSlices;
 use egui_figure::{
     BarChart, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Histogram, Legend, Line, LineStyle,
     MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, Points,

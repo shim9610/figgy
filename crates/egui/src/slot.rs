@@ -137,40 +137,9 @@ impl Target {
     }
 }
 
-/// A host-prepared chart, stored behind its concrete type so
-/// [`PreparedChart::with`](crate::PreparedChart::with) can lend it back.
-pub(crate) trait ErasedPreparer: Send + Sync {
-    fn prepare(
-        &mut self,
-        frame: &mut FrameGuard<'_>,
-        panel_px: renderer::layout::Rect,
-    ) -> renderer::Result<PreparedFrame>;
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
-}
-
-impl<T: crate::PrepareChart> ErasedPreparer for T {
-    fn prepare(
-        &mut self,
-        frame: &mut FrameGuard<'_>,
-        panel_px: renderer::layout::Rect,
-    ) -> renderer::Result<PreparedFrame> {
-        crate::PrepareChart::prepare(self, frame, panel_px)
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-/// What a widget draws.
-pub(crate) enum SlotKind {
-    Registered(Target),
-    Prepared(Box<dyn ErasedPreparer>),
-}
-
 /// One widget's entry in the registry.
 pub(crate) struct WidgetSlot {
-    pub(crate) kind: SlotKind,
+    pub(crate) target: Target,
     /// The panel's view, created on the first prepare from the chart's
     /// document (a registered chart's raster is redrawn from the stored
     /// chart whenever it changed).
@@ -213,9 +182,9 @@ pub(crate) struct ColumnGeneration {
 }
 
 impl WidgetSlot {
-    pub(crate) fn new(kind: SlotKind) -> Self {
+    pub(crate) fn new(target: Target) -> Self {
         Self {
-            kind,
+            target,
             view: None,
             prepared: None,
             panel_px: renderer::layout::Rect {
@@ -238,24 +207,14 @@ impl WidgetSlot {
 
     /// Removes the slot's chart and columns from the renderer.
     pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
-        match self.kind {
-            SlotKind::Registered(Target::Chart(id)) => renderer.chart_mut(id)?.remove()?,
-            SlotKind::Registered(Target::Monotonic(id)) => {
-                renderer.monotonic_chart(id)?.remove()?
-            }
-            SlotKind::Prepared(_) => {}
+        match self.target {
+            Target::Chart(id) => renderer.chart_mut(id)?.remove()?,
+            Target::Monotonic(id) => renderer.monotonic_chart(id)?.remove()?,
         }
         for column in self.columns.keys() {
             renderer.remove_column(column)?;
         }
         Ok(())
-    }
-
-    pub(crate) fn target(&self) -> Option<Target> {
-        match &self.kind {
-            SlotKind::Registered(target) => Some(*target),
-            SlotKind::Prepared(_) => None,
-        }
     }
 }
 
