@@ -140,12 +140,29 @@ example only).
 `MonotonicPlot`'s frame time and memory stay flat as the window grows; the
 appended samples are reduced and the rest of the window is not read again.
 egui_plot tessellates every point in view each frame, so its frame time and
-memory grow with N. At 1M egui_plot is slightly faster here: on a software
-rasteriser, `MonotonicPlot`'s frame is dominated by re-rasterising the
-grid, axes and labels after each slide (about 20 ms of the 38 ms frame at
-1M; the append itself takes 0.6 ms), not by the data. The renderer change
-that removes it is tracked in
-[#569](https://github.com/shim9610/figgy/issues/569).
+memory grow with N. At 1M egui_plot is slightly faster here. On a software
+rasteriser, most of `MonotonicPlot`'s frame is GPU work, not the data or
+the CPU raster. That GPU work includes the pick ink mask, which the
+renderer redraws after every slide (#381). The append itself takes about
+0.6 ms.
+
+**Where a slide's frame goes** ([#569](https://github.com/shim9610/figgy/issues/569)).
+These numbers were measured again on a slower lavapipe container (same
+method), before and after the renderer change for #569. That change stops
+an empty annotation layer from counting as written. The frame times did not
+change:
+
+| Samples in view | Median frame, before | Median frame, after | p95 frame, after |
+|---|---|---|---|
+| 1M | 59.6–61.4 ms | 58.9–62.9 ms | 68–81 ms |
+| 10M | 72.1–73.7 ms | 70.0–74.8 ms | 83–86 ms |
+| 100M | 80.2–86.8 ms | 80.5–85.9 ms | 91–100 ms |
+
+At 1M on that container, the CPU raster of the grid, axes and labels after
+a slide takes about 5 ms of the 60 ms frame. The ink mask redraw blocks the
+prepare for about 22–33 ms: turning it off for a test takes the frame to
+43 ms. A re-raster of only the changed tick bands was measured and was
+slower, so it is not used. The details are on the issue.
 
 **Method.**
 

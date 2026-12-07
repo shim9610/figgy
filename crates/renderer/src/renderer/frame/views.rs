@@ -362,6 +362,13 @@ impl Renderer {
         view.annotation_key = None;
         let raster =
             annotation_raster_for_chart(chart, view.annotation_selected, view.annotation_guides)?;
+        // A layer that drew nothing and still draws nothing writes no
+        // texture, so its stamp stays (#569): a slide of a chart without
+        // annotations moves the anchor space but uploads nothing.
+        let written = view.annotation_underlay.is_some()
+            || view.annotation_overlay.is_some()
+            || raster.underlay.is_some()
+            || raster.overlay.is_some();
         self.refresh_optional_layer(
             &mut view.annotation_underlay,
             raster.underlay.as_deref(),
@@ -376,7 +383,9 @@ impl Renderer {
         )?;
         view.annotation_map = raster.map;
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
-        view.layer_stamps.annotations += 1;
+        if written {
+            view.layer_stamps.annotations += 1;
+        }
         view.annotation_key = Some(key);
         view.rebuild_render_warnings();
         Ok(())
