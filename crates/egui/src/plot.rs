@@ -561,27 +561,6 @@ impl PlotKind for General<'_> {
         if renderer.chart(id)?.series().is_empty() {
             return Ok(());
         }
-        // Box plots read records, which the GPU fit does not take: a plot
-        // with box plots fits from the pool's cached statistics of its
-        // columns and records, as the renderer's box plot documents do
-        // (#570).
-        if renderer
-            .chart(id)?
-            .series()
-            .iter()
-            .any(|series| series.render_type.box_plot().is_some())
-        {
-            let series = renderer.chart(id)?.series().to_vec();
-            let mut chart = renderer::Chart::as_given(renderer.chart(id)?.config().clone());
-            chart.auto_fit_layer_union(&*renderer, renderer::LayerRef::Base, &series, 0.05)?;
-            // The categorical axis keeps its window, as in the GPU fit.
-            let fitted = chart.config();
-            let mut view = renderer.chart(id)?.view_state();
-            view.left_y.min = fitted.left_y.min;
-            view.left_y.max = fitted.left_y.max;
-            renderer.chart_mut(id)?.set_view_state(view)?;
-            return Ok(());
-        }
         // The fit reduces the columns on the GPU: its engine is created on
         // the first fit and kept.
         renderer.ensure_errorbar_extent_engine_blocking()?;

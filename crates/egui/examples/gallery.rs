@@ -278,8 +278,7 @@ impl Gallery {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            // The last row stays inside the window: a 3D plot past its edge
-            // draws no data until #573 is fixed.
+            // Five rows fill the window.
             let height = (ui.available_height() - 48.0) / 5.0;
             let width = (ui.available_width() - 16.0) / 3.0;
             ui.horizontal(|ui| {
@@ -523,14 +522,9 @@ impl Gallery {
                         );
                     });
                 let [cx, cy, cz] = &data.cloud;
-                // The box axes draw every tick the fit plans, whatever their
-                // length on screen, until #576: a step for each.
                 Plot3D::new("cloud")
                     .title("3D points, coloured by height")
                     .azimuth(-40.0)
-                    .x_tick_spacing(1.0)
-                    .y_tick_spacing(1.0)
-                    .z_tick_spacing(1.0)
                     .width(width)
                     .height(height)
                     .style(style.clone())
@@ -547,7 +541,6 @@ impl Gallery {
                     .projection(Projection3d::Perspective)
                     .elevation(35.0)
                     .distance(2.4)
-                    .z_tick_spacing(0.5)
                     .width(width)
                     .height(height)
                     .style(style.clone())

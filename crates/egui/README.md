@@ -156,11 +156,10 @@ Plot3D::new("terrain")
   following an orbit, until the user drags it (the widget places it until
   #578); x, y and z fit the data.
 - `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
-  between ticks. The box axes draw every tick the fit plans whatever their
-  length on screen (#576), so a small plot may need a longer step.
+  between ticks, where the host wants its own. The renderer thins the
+  labels of a box axis that is short on screen (#576), so a small plot
+  needs none.
 - Annotations sit at fractions of the plot area, as on polar plots.
-- Until #573 is fixed, a `Plot3D` draws no data while its rect reaches past
-  the window's edge; keep it inside the window.
 
 ## Performance
 

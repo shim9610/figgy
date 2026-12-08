@@ -2090,6 +2090,97 @@ fn a_pie_chart_drags_its_title_area_and_note_and_restyles() {
     );
 }
 
+/// A pie beside other widgets, at a size smaller than the window.
+fn show_placed_pie(ui: &mut egui::Ui, seen: &mut Seen) {
+    ui.add_space(37.0);
+    ui.horizontal(|ui| {
+        ui.add_space(51.0);
+        let response = PieChart::new("placed")
+            .donut(0.45)
+            .width(300.0)
+            .height(260.0)
+            .style(FiggyStyle::from_visuals(&egui::Visuals::dark()))
+            .show(ui, |p| {
+                p.slice(Slice::new("Red", 40.0).color(RED));
+                p.slice(Slice::new("Blue", 35.0).color(BLUE));
+                p.slice(Slice::new("Green", 25.0).color(GREEN));
+                p.note(Note::new("source", [0.02, 0.9], "source: test").fill(GREEN));
+            });
+        seen.record(&response);
+    });
+}
+
+/// The pie draws in egui's own pass, in its rectangle (#572): at 2 pixels
+/// per point its pixels are those of its 2x export, and nothing outside the
+/// rectangle is touched.
+#[test]
+fn a_pie_chart_draws_in_its_rectangle_of_the_egui_pass() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (640.0, 480.0),
+        2.0,
+        show_placed_pie,
+        Seen::default(),
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().errors.is_empty(),
+        "{:?}",
+        harness.state().errors
+    );
+    assert_eq!((image.width(), image.height()), (1280, 960));
+    let rect = harness.state().plot_rect.expect("rect");
+    let (x0, y0) = (
+        (rect.min.x * 2.0).round() as u32,
+        (rect.min.y * 2.0).round() as u32,
+    );
+    assert!(
+        x0 >= 100 && y0 >= 74,
+        "the pie is placed away from the corner"
+    );
+
+    // The 2x export is the same chart without egui around it.
+    let id = harness.state().id.expect("id");
+    let png = egui_figure::export_png(&harness.ctx.clone(), id, ExportScale::X2).expect("2x");
+    let export = image::load_from_memory(&png).expect("png").to_rgba8();
+    assert_eq!((export.width(), export.height()), (600, 520));
+
+    // Inside the rectangle: the export's pixels. A few edge antialiasing
+    // pixels may round differently at an odd offset.
+    let mut sum = 0u64;
+    let mut far = 0u32;
+    for (x, y, pixel) in export.enumerate_pixels() {
+        let drawn = image.get_pixel(x0 + x, y0 + y);
+        let worst = (0..3)
+            .map(|c| (i32::from(pixel.0[c]) - i32::from(drawn.0[c])).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        sum += u64::from(worst);
+        far += u32::from(worst > 24);
+    }
+    let pixels = u64::from(export.width() * export.height());
+    assert!(
+        sum * 100 < pixels * 20 && far * 200 < export.width() * export.height(),
+        "the widget draws its export: summed difference {sum} over {pixels} pixels, {far} far"
+    );
+    let red = count_color(&image, RED, 70);
+    assert!(red > 8000, "the slices draw at 2x: red {red}");
+
+    // Outside the rectangle: egui's panel, with no slice colour.
+    let outside = image
+        .enumerate_pixels()
+        .filter(|(x, y, _)| {
+            *x < x0 || *y < y0 || *x >= x0 + export.width() || *y >= y0 + export.height()
+        })
+        .filter(|(_, _, pixel)| {
+            close(**pixel, RED, 70) || close(**pixel, BLUE, 70) || close(**pixel, GREEN, 70)
+        })
+        .count();
+    assert_eq!(outside, 0, "nothing draws outside the pie's rectangle");
+}
+
 // ---- 3D plots ----
 
 struct Scene {
