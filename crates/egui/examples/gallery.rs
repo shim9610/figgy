@@ -12,6 +12,10 @@
 //! `egui-gallery-dark.png` and `egui-gallery-light.png` to `<dir>`, and
 //! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1850x24"
 //! cargo run -p egui_figure --example gallery -- --capture <dir>`.
+//!
+//! `-- --scroll` draws the same plots at a fixed size inside a scroll area
+//! that fills a smaller window, so scrolling cuts them at the window's
+//! edges: `cargo run -p egui_figure --example gallery -- --scroll`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -252,6 +256,8 @@ struct Gallery {
     data: Data,
     dark: bool,
     capture: Option<std::path::PathBuf>,
+    /// The plots at a fixed size inside a scroll area that fills the window.
+    scroll: bool,
     frames: u64,
     written: Arc<AtomicUsize>,
 }
@@ -271,6 +277,8 @@ impl Gallery {
             data.frame += 1;
         }
         let data = &*data;
+        let scroll = self.scroll;
+        let capturing = self.capture.is_some();
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("egui_figure gallery");
@@ -278,285 +286,318 @@ impl Gallery {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            // Five rows fill the window.
-            let height = (ui.available_height() - 48.0) / 5.0;
-            let width = (ui.available_width() - 16.0) / 3.0;
-            ui.horizontal(|ui| {
-                Plot::new("lines")
-                    .title("Lines and areas")
-                    .legend(Legend::default())
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.line(
-                            Line::new("damped", data.xs.as_slice(), data.damped.as_slice())
-                                .width(2.0)
-                                .fill(0.0),
-                        );
-                        plot_ui.line(
-                            Line::new("envelope", data.xs.as_slice(), data.envelope.as_slice())
-                                .style(LineStyle::Dashed),
-                        );
-                        plot_ui.span(Span::new("settling", 12.0..=20.0));
-                        plot_ui.hline(HLine::new("zero", 0.0).style(LineStyle::Dotted));
-                        plot_ui.arrows(Arrows::new(
-                            "peak",
-                            data.arrow_from.as_slice(),
-                            data.arrow_to.as_slice(),
-                        ));
-                        plot_ui.note(Note::new("first peak", [9.2, 0.92], "first peak"));
-                    });
-                Plot::new("points")
-                    .title("Points with error bars")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.points(
-                            Points::new("measured", data.px.as_slice(), data.py.as_slice())
-                                .radius(4.0)
-                                .y_errors(data.errors.as_slice()),
-                        );
-                    });
-                Plot::new("bars")
-                    .title("Bars")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.bar_chart(
-                            BarChart::new("sales", data.bars.as_slice())
-                                .categories(["Mon", "Tue", "Wed", "Thu", "Fri"]),
-                        );
-                    });
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                Plot::new("histogram")
-                    .title("Histogram (host-binned)")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.histogram(Histogram::new(
-                            "counts",
-                            data.edges.as_slice(),
-                            data.counts.as_slice(),
-                        ));
-                    });
-                Plot::new("heatmap")
-                    .title("Heatmap")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.heatmap(Heatmap::new(
-                            "field",
-                            data.hx.as_slice(),
-                            data.hy.as_slice(),
-                            data.field.iter().map(Vec::as_slice),
-                        ));
-                    });
-                let start = data.frame * LIVE_STEP;
-                let channels = [&data.live[start..start + LIVE_WINDOW]];
-                let source = MonotonicSlices::new(start as f64 * 1e-5, 1e-5, &channels);
-                let end = start + LIVE_WINDOW;
-                let new = [&data.live[end - LIVE_STEP..end]];
-                let appended = MonotonicSlices::new(0.0, 1e-5, &new);
-                MonotonicPlot::new("live")
-                    .title("Live: 1M samples in view")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.group(
-                            MonotonicGroup::new("live", &source)
-                                .revision(data.frame as u64)
-                                .appended(&appended)
-                                .line(MonotonicLine::new("signal")),
-                        );
-                    });
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let [low, q1, median, q3, high] = &data.boxes;
-                Plot::new("boxes")
-                    .title("Box plots (host summaries)")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.box_plot(
-                            BoxPlot::new(
-                                "groups",
-                                low.as_slice(),
-                                q1.as_slice(),
-                                median.as_slice(),
-                                q3.as_slice(),
+            // Five rows fill the window. With `--scroll` the plots keep a
+            // fixed size, larger than the window holds, inside a scroll
+            // area that fills it: scrolling cuts them at its edges.
+            let (width, height) = if scroll {
+                (560.0, 420.0)
+            } else {
+                (
+                    (ui.available_width() - 16.0) / 3.0,
+                    (ui.available_height() - 48.0) / 5.0,
+                )
+            };
+            let rows = |ui: &mut egui::Ui| {
+                ui.horizontal(|ui| {
+                    Plot::new("lines")
+                        .title("Lines and areas")
+                        .legend(Legend::default())
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.line(
+                                Line::new("damped", data.xs.as_slice(), data.damped.as_slice())
+                                    .width(2.0)
+                                    .fill(0.0),
+                            );
+                            plot_ui.line(
+                                Line::new("envelope", data.xs.as_slice(), data.envelope.as_slice())
+                                    .style(LineStyle::Dashed),
+                            );
+                            plot_ui.span(Span::new("settling", 12.0..=20.0));
+                            plot_ui.hline(HLine::new("zero", 0.0).style(LineStyle::Dotted));
+                            plot_ui.arrows(Arrows::new(
+                                "peak",
+                                data.arrow_from.as_slice(),
+                                data.arrow_to.as_slice(),
+                            ));
+                            plot_ui.note(Note::new("first peak", [9.2, 0.92], "first peak"));
+                        });
+                    Plot::new("points")
+                        .title("Points with error bars")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.points(
+                                Points::new("measured", data.px.as_slice(), data.py.as_slice())
+                                    .radius(4.0)
+                                    .y_errors(data.errors.as_slice()),
+                            );
+                        });
+                    Plot::new("bars")
+                        .title("Bars")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.bar_chart(
+                                BarChart::new("sales", data.bars.as_slice())
+                                    .categories(["Mon", "Tue", "Wed", "Thu", "Fri"]),
+                            );
+                        });
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    Plot::new("histogram")
+                        .title("Histogram (host-binned)")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.histogram(Histogram::new(
+                                "counts",
+                                data.edges.as_slice(),
+                                data.counts.as_slice(),
+                            ));
+                        });
+                    Plot::new("heatmap")
+                        .title("Heatmap")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.heatmap(Heatmap::new(
+                                "field",
+                                data.hx.as_slice(),
+                                data.hy.as_slice(),
+                                data.field.iter().map(Vec::as_slice),
+                            ));
+                        });
+                    let start = data.frame * LIVE_STEP;
+                    let channels = [&data.live[start..start + LIVE_WINDOW]];
+                    let source = MonotonicSlices::new(start as f64 * 1e-5, 1e-5, &channels);
+                    let end = start + LIVE_WINDOW;
+                    let new = [&data.live[end - LIVE_STEP..end]];
+                    let appended = MonotonicSlices::new(0.0, 1e-5, &new);
+                    MonotonicPlot::new("live")
+                        .title("Live: 1M samples in view")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.group(
+                                MonotonicGroup::new("live", &source)
+                                    .revision(data.frame as u64)
+                                    .appended(&appended)
+                                    .line(MonotonicLine::new("signal")),
+                            );
+                        });
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let [low, q1, median, q3, high] = &data.boxes;
+                    Plot::new("boxes")
+                        .title("Box plots (host summaries)")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.box_plot(
+                                BoxPlot::new(
+                                    "groups",
+                                    low.as_slice(),
+                                    q1.as_slice(),
+                                    median.as_slice(),
+                                    q3.as_slice(),
+                                    high.as_slice(),
+                                )
+                                .categories(["A", "B", "C", "D", "E"]),
+                            );
+                        });
+                    let [t, open, high, low, close] = &data.candles;
+                    Plot::new("candles")
+                        .title("Candles")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.candles(Candles::new(
+                                "price",
+                                t.as_slice(),
+                                open.as_slice(),
                                 high.as_slice(),
-                            )
-                            .categories(["A", "B", "C", "D", "E"]),
-                        );
-                    });
-                let [t, open, high, low, close] = &data.candles;
-                Plot::new("candles")
-                    .title("Candles")
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.candles(Candles::new(
-                            "price",
-                            t.as_slice(),
-                            open.as_slice(),
-                            high.as_slice(),
-                            low.as_slice(),
-                            close.as_slice(),
-                        ));
-                    });
-                Plot::new("band")
-                    .title("Band")
-                    .legend(Legend::default().position(Corner::LeftBottom))
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.band(Band::new(
-                            "80% interval",
-                            data.days.as_slice(),
-                            data.lower.as_slice(),
-                            data.upper.as_slice(),
-                        ));
-                        plot_ui.line(
-                            Line::new("forecast", data.days.as_slice(), data.forecast.as_slice())
+                                low.as_slice(),
+                                close.as_slice(),
+                            ));
+                        });
+                    Plot::new("band")
+                        .title("Band")
+                        .legend(Legend::default().position(Corner::LeftBottom))
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.band(Band::new(
+                                "80% interval",
+                                data.days.as_slice(),
+                                data.lower.as_slice(),
+                                data.upper.as_slice(),
+                            ));
+                            plot_ui.line(
+                                Line::new(
+                                    "forecast",
+                                    data.days.as_slice(),
+                                    data.forecast.as_slice(),
+                                )
                                 .width(2.0),
-                        );
-                    });
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                PolarPlot::new("polar")
-                    .title("Polar")
-                    .skip_inner_radius_labels(3)
-                    .legend(Legend::default())
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot_ui| {
-                        plot_ui.line(
-                            Line::new("gain [dBi]", data.bearing.as_slice(), data.gain.as_slice())
+                            );
+                        });
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    PolarPlot::new("polar")
+                        .title("Polar")
+                        .skip_inner_radius_labels(3)
+                        .legend(Legend::default())
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.line(
+                                Line::new(
+                                    "gain [dBi]",
+                                    data.bearing.as_slice(),
+                                    data.gain.as_slice(),
+                                )
                                 .width(2.0)
                                 .fill(0.0),
-                        );
-                        plot_ui.points(
-                            Points::new(
-                                "measured",
-                                data.probe_bearing.as_slice(),
-                                data.probe_gain.as_slice(),
-                            )
-                            .radius(3.5),
-                        );
-                    });
-                RadarChart::new("radar")
-                    .title("Radar")
-                    // Between Range and Cost, where both polygons stay
-                    // inside the 6 ring.
-                    .radius_label_angle(-60.0)
-                    .skip_inner_radius_labels(3)
-                    .categories(["Speed", "Power", "Range", "Cost", "Comfort", "Safety"])
-                    .range(0.0..=10.0)
-                    .legend(Legend::default())
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |radar| {
-                        radar.polygon(RadarPolygon::new("Model A", data.model_a.as_slice()));
-                        radar.polygon(RadarPolygon::new("Model B", data.model_b.as_slice()));
-                    });
-                PieChart::new("pie")
-                    .title("Sunburst")
-                    .donut(0.3)
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |pie| {
-                        pie.slice(
-                            Slice::new("Compute", 42.0)
-                                .children([Slice::new("GPU", 30.0), Slice::new("CPU", 12.0)]),
-                        );
-                        pie.slice(
-                            Slice::new("Storage", 28.0)
-                                .children([Slice::new("SSD", 18.0), Slice::new("HDD", 10.0)]),
-                        );
-                        pie.slice(Slice::new("Network", 18.0));
-                        pie.slice(Slice::new("Other", 12.0));
-                    });
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                Plot3D::new("terrain")
-                    .title("3D surface (publication look)")
-                    .publication(true)
-                    .azimuth(-58.0)
-                    .elevation(28.0)
-                    .distance(2.6)
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot| {
-                        plot.surface(
-                            Surface::new(
-                                "terrain",
-                                data.grid.as_slice(),
-                                data.grid.as_slice(),
-                                data.terrain.iter().map(Vec::as_slice),
-                            )
-                            .contours((-4..=16).map(|k| f64::from(k) * 0.1)),
-                        );
-                        let [x, y, z] = &data.trail;
-                        plot.line(
-                            Line3D::new("trail", x.as_slice(), y.as_slice(), z.as_slice())
-                                .color(egui::Color32::from_rgb(230, 60, 60))
-                                .width(2.5),
-                        );
-                    });
-                let [cx, cy, cz] = &data.cloud;
-                Plot3D::new("cloud")
-                    .title("3D points, coloured by height")
-                    .azimuth(-40.0)
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot| {
-                        plot.points(
-                            Points3D::new("samples", cx.as_slice(), cy.as_slice(), cz.as_slice())
+                            );
+                            plot_ui.points(
+                                Points::new(
+                                    "measured",
+                                    data.probe_bearing.as_slice(),
+                                    data.probe_gain.as_slice(),
+                                )
+                                .radius(3.5),
+                            );
+                        });
+                    RadarChart::new("radar")
+                        .title("Radar")
+                        // Between Range and Cost, where both polygons stay
+                        // inside the 6 ring.
+                        .radius_label_angle(-60.0)
+                        .skip_inner_radius_labels(3)
+                        .categories(["Speed", "Power", "Range", "Cost", "Comfort", "Safety"])
+                        .range(0.0..=10.0)
+                        .legend(Legend::default())
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |radar| {
+                            radar.polygon(RadarPolygon::new("Model A", data.model_a.as_slice()));
+                            radar.polygon(RadarPolygon::new("Model B", data.model_b.as_slice()));
+                        });
+                    PieChart::new("pie")
+                        .title("Sunburst")
+                        .donut(0.3)
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |pie| {
+                            pie.slice(
+                                Slice::new("Compute", 42.0)
+                                    .children([Slice::new("GPU", 30.0), Slice::new("CPU", 12.0)]),
+                            );
+                            pie.slice(
+                                Slice::new("Storage", 28.0)
+                                    .children([Slice::new("SSD", 18.0), Slice::new("HDD", 10.0)]),
+                            );
+                            pie.slice(Slice::new("Network", 18.0));
+                            pie.slice(Slice::new("Other", 12.0));
+                        });
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    Plot3D::new("terrain")
+                        .title("3D surface (publication look)")
+                        .publication(true)
+                        .azimuth(-58.0)
+                        .elevation(28.0)
+                        .distance(2.6)
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot| {
+                            plot.surface(
+                                Surface::new(
+                                    "terrain",
+                                    data.grid.as_slice(),
+                                    data.grid.as_slice(),
+                                    data.terrain.iter().map(Vec::as_slice),
+                                )
+                                .contours((-4..=16).map(|k| f64::from(k) * 0.1)),
+                            );
+                            let [x, y, z] = &data.trail;
+                            plot.line(
+                                Line3D::new("trail", x.as_slice(), y.as_slice(), z.as_slice())
+                                    .color(egui::Color32::from_rgb(230, 60, 60))
+                                    .width(2.5),
+                            );
+                        });
+                    let [cx, cy, cz] = &data.cloud;
+                    Plot3D::new("cloud")
+                        .title("3D points, coloured by height")
+                        .azimuth(-40.0)
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot| {
+                            plot.points(
+                                Points3D::new(
+                                    "samples",
+                                    cx.as_slice(),
+                                    cy.as_slice(),
+                                    cz.as_slice(),
+                                )
                                 .radius(3.0)
                                 .color_by_z(true)
                                 .colormap(egui_figure::ColorMap::Viridis),
-                        );
-                    });
-                Plot3D::new("wave")
-                    .title("Perspective wireframe")
-                    .projection(Projection3d::Perspective)
-                    .elevation(35.0)
-                    .distance(2.4)
-                    .width(width)
-                    .height(height)
-                    .style(style.clone())
-                    .show(ui, |plot| {
-                        plot.surface(
-                            Surface::new(
-                                "wave",
-                                data.grid.as_slice(),
-                                data.grid.as_slice(),
-                                data.wave.iter().map(Vec::as_slice),
-                            )
-                            .colormap(egui_figure::ColorMap::Magma)
-                            .wireframe(true),
-                        );
-                    });
-            });
+                            );
+                        });
+                    Plot3D::new("wave")
+                        .title("Perspective wireframe")
+                        .projection(Projection3d::Perspective)
+                        .elevation(35.0)
+                        .distance(2.4)
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot| {
+                            plot.surface(
+                                Surface::new(
+                                    "wave",
+                                    data.grid.as_slice(),
+                                    data.grid.as_slice(),
+                                    data.wave.iter().map(Vec::as_slice),
+                                )
+                                .colormap(egui_figure::ColorMap::Magma)
+                                .wireframe(true),
+                            );
+                        });
+                });
+            };
+            if scroll {
+                let mut area = egui::ScrollArea::both().auto_shrink(false);
+                if capturing {
+                    // A capture shows the plots cut at the top and left.
+                    area = area.scroll_offset(egui::vec2(260.0, 180.0));
+                }
+                area.show(ui, rows);
+            } else {
+                rows(ui);
+            }
         });
         ui.ctx().request_repaint();
         self.capture_frames(ui.ctx());
@@ -616,9 +657,15 @@ fn main() -> eframe::Result<()> {
         .iter()
         .position(|arg| arg == "--capture")
         .map(|at| std::path::PathBuf::from(args.get(at + 1).map_or(".", String::as_str)));
+    let scroll = args.iter().any(|arg| arg == "--scroll");
+    let size = if scroll {
+        [1100.0, 800.0]
+    } else {
+        [1320.0, 1760.0]
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1320.0, 1760.0])
+            .with_inner_size(size)
             .with_title("egui_figure gallery"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
@@ -638,6 +685,7 @@ fn main() -> eframe::Result<()> {
                     data: Data::new(),
                     dark: true,
                     capture,
+                    scroll,
                     frames: 0,
                     written: Arc::default(),
                 },
