@@ -135,6 +135,15 @@ follow-up.
 - **Streaming and new paths (rules 7 and 8).** Streamed sources are rejected
   with an explicit error, and every new path, binding, cache or module has the
   maintainer's approval in the issue.
+- **Shader compile cost.** A diff that touches WGSL (a fragment or a
+  `wgsl_module!` assembly), a pipeline or a bind group layout measures the
+  cost before and after, on lavapipe and on Chromium with SwiftShader, median
+  of three runs: each changed module's size (basic and full), the pipeline
+  count, the first complete frame, a later frame, the first pick, and the
+  process's peak memory (RSS) while the pipelines compile. The table goes
+  into `ci/shader-compilation.md` and the PR. A regression needs its reason
+  stated and the maintainer's approval before merge; "within noise" needs the
+  spread shown.
 
 ## Working rules
 
