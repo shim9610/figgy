@@ -12,6 +12,12 @@ impl Renderer {
     /// the renderer. Repeatable: the same token may be recorded into more
     /// than one pass (egui re-record, iced mid-frame pass restart).
     ///
+    /// `target_size` is the pixel size of the pass's colour attachment. A
+    /// host that draws inside a clipped region of its UI, or places a chart
+    /// partly left of or above the target, calls
+    /// [`Self::paint_prepared_to`] instead: this call is that one with no
+    /// clip and no offset.
+    ///
     /// All chart/view/series/style input comes from `prepared`; the host does
     /// not reconstruct or pass it again. Renderer-level stamps detect
     /// invalidating `&mut self` calls since `prepare`. On mismatch nothing is
@@ -25,9 +31,31 @@ impl Renderer {
         target_size: (u32, u32),
         prepared: &PreparedFrame,
     ) -> Result<()> {
+        self.paint_prepared_to(pass, data_render::PaintTarget::new(target_size), prepared)
+    }
+
+    /// [`Self::paint_prepared`] into a [`crate::PaintTarget`] (#581): the
+    /// target's size with the host's clip and a signed offset.
+    ///
+    /// Every scissor this call sets (the panels, their data areas, the
+    /// annotation overlay) is intersected with the clip, and no viewport
+    /// changes for it, so a chart in a clipped region of the host's UI is
+    /// cut, not squeezed, and nothing outside the clip is touched. The
+    /// offset moves every viewport and scissor, so a chart prepared at an
+    /// unsigned chart area is drawn partly left of or above the target and
+    /// cut by it; picks keep the prepared coordinates (a pointer at target
+    /// pixel `p` is `p - offset`). [`crate::PaintTarget::place`] gives the
+    /// chart area and the target for a signed corner. A target with neither
+    /// clip nor offset is [`Self::paint_prepared`].
+    pub fn paint_prepared_to(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: data_render::PaintTarget,
+        prepared: &PreparedFrame,
+    ) -> Result<()> {
         self.health.check()?;
         self.validate_prepared(prepared)?;
-        self.paint_prepared_items(pass, target_size, &prepared.items, true, &|_| {
+        self.paint_prepared_items(pass, target, &prepared.items, true, &|_| {
             super::composite::DataSteps::ALL
         })
     }
@@ -240,11 +268,12 @@ impl Renderer {
     pub(in crate::renderer) fn paint_prepared_items<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'_>,
-        target_size: (u32, u32),
+        target: data_render::PaintTarget,
         prepared: &'a [PreparedItem],
         chrome: bool,
         steps: &dyn Fn(usize) -> super::composite::DataSteps,
     ) -> Result<()> {
+        let target_size = target.size();
         for item in prepared {
             if let Some(display) = &item.stream_display
                 && display.size != target_size
@@ -299,17 +328,17 @@ impl Renderer {
                         // GPU data.
                         if slot == crate::sink::Slot::Below
                             && steps(index).gpu
-                            && let Some(panel) =
-                                data_render::clamp_rect_to_target(item.view.panel_rect, target_size)
+                            && let Some(panel) = target.clamp(item.view.panel_rect)
                         {
                             // D covers the whole target, unlike a panel-sized axis texture.
-                            pass.set_viewport(
-                                0.0,
-                                0.0,
-                                target_size.0 as f32,
-                                target_size.1 as f32,
-                                0.0,
-                                1.0,
+                            target.set_viewport(
+                                pass,
+                                crate::layout::Rect {
+                                    x: 0,
+                                    y: 0,
+                                    width: target_size.0,
+                                    height: target_size.1,
+                                },
                             );
                             pass.set_scissor_rect(panel.x, panel.y, panel.width, panel.height);
                             pass.set_pipeline(&item.axis_pipeline);
@@ -344,30 +373,20 @@ impl Renderer {
                     // untouched.
                     // Bundle every series's primitives for the panel into one call.
 
-                    // Cached bodies cover the whole panel; a flat panel the
-                    // target clips draws them directly, as before. A 3D
-                    // panel's data draws only through its composite, with
-                    // its depth, so it blits the composite clipped by the
-                    // target (#573).
-                    let cached = item
-                        .resident_display
-                        .as_ref()
-                        .filter(|_| {
-                            (panel_rect.x.checked_add(panel_rect.width) <= Some(target_size.0)
-                                && panel_rect.y.checked_add(panel_rect.height)
-                                    <= Some(target_size.1))
-                                || series_layers
-                                    .piece(0)
-                                    .iter()
-                                    .any(data_render::SeriesLayers::draws_3d)
-                        })
-                        .map(|display| AxisLayer {
-                            pipeline: &item.axis_pipeline,
-                            bind_group: &display.bind_group,
-                        });
+                    // Cached bodies cover the whole panel, and the panel's
+                    // viewport is the whole panel wherever the target or the
+                    // clip cuts it (#573, #581), so a cut panel blits them
+                    // as an uncut one does: the same pixels at any place.
+                    // Before #573 the viewport was the visible part of the
+                    // panel, which a panel-sized blit would have squeezed,
+                    // so a cut flat panel drew its bodies directly.
+                    let cached = item.resident_display.as_ref().map(|display| AxisLayer {
+                        pipeline: &item.axis_pipeline,
+                        bind_group: &display.bind_group,
+                    });
                     super::composite::draw_chart_panel(
                         pass,
-                        target_size,
+                        target,
                         panel_rect,
                         &item.data_pieces,
                         &super::composite::PanelChrome {
@@ -402,7 +421,7 @@ impl Renderer {
                 if let (_, Some(layer)) = item.view.annotation_layers(&item.axis_pipeline) {
                     super::composite::draw_annotation_overlay(
                         pass,
-                        target_size,
+                        target,
                         item.view.annotation_rect,
                         &layer,
                     );
