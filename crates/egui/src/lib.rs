@@ -50,6 +50,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod annotations;
+mod buffer;
 mod context;
 mod error;
 mod export;
@@ -68,6 +69,7 @@ mod slot;
 mod style;
 
 pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
+pub use buffer::MonotonicBuffer;
 #[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub use context::PlotStats;

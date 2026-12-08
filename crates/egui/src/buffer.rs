@@ -1,0 +1,392 @@
+//! [`MonotonicBuffer`]: a host-owned ring of evenly spaced samples that a
+//! [`MonotonicGroup`](crate::MonotonicGroup) lends as its source.
+
+use std::ops::Range;
+
+use renderer::monotonic::{MonotonicElement, MonotonicRun, MonotonicSource};
+
+/// A host's evenly spaced samples of a few channels, kept in one ring.
+///
+/// [`Self::push`] adds a chunk; past [`Self::retain`]'s cap the newest
+/// samples overwrite the oldest in place, so the buffer never grows past the
+/// cap, never shifts its samples and copies nothing but the chunk. Samples
+/// are stored frame by frame (one sample of every channel side by side), so
+/// a wrapped ring is lent as at most two contiguous runs.
+///
+/// It is a [`MonotonicSource`]: sample 0 is the oldest kept, at
+/// [`Self::start`]. [`MonotonicGroup::from_buffer`](crate::MonotonicGroup::from_buffer)
+/// lends it with its revision and the samples pushed since, so the plot
+/// merges a push with an append and reduces again only when it must.
+///
+/// ```
+/// use egui_figure::MonotonicBuffer;
+///
+/// let mut buffer = MonotonicBuffer::<f32>::new(2, 0.0, 1e-3).retain(4);
+/// buffer.push(&[&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0]]);
+/// buffer.push(&[&[4.0, 5.0], &[40.0, 50.0]]);
+/// // Five pushed, four kept: the first sample was dropped.
+/// assert_eq!(buffer.len(), 4);
+/// assert_eq!(buffer.start(), 1e-3);
+/// ```
+#[derive(Clone, Debug)]
+pub struct MonotonicBuffer<T> {
+    /// Frames in ring order: frame `k` of the ring is
+    /// `values[k * channels..(k + 1) * channels]`.
+    values: Vec<T>,
+    channels: usize,
+    /// The column of each channel in a frame: `0..channels`.
+    columns: Vec<usize>,
+    /// The most frames kept; `None` keeps every frame.
+    cap: Option<usize>,
+    /// The ring index of the oldest kept frame.
+    head: usize,
+    /// The frames kept.
+    len: usize,
+    /// Every frame ever pushed.
+    pushed: u64,
+    start: f64,
+    interval: f64,
+    revision: u64,
+    /// The frames the last push added, while they are all still kept.
+    fresh: usize,
+}
+
+impl<T: MonotonicElement> MonotonicBuffer<T> {
+    /// An empty buffer of `channels` channels whose first sample will be at
+    /// `start`, one sample every `interval`. It keeps every sample until
+    /// [`Self::retain`] caps it.
+    pub fn new(channels: usize, start: f64, interval: f64) -> Self {
+        let channels = channels.max(1);
+        Self {
+            values: Vec::new(),
+            channels,
+            columns: (0..channels).collect(),
+            cap: None,
+            head: 0,
+            len: 0,
+            pushed: 0,
+            start,
+            interval,
+            revision: 0,
+            fresh: 0,
+        }
+    }
+
+    /// Keeps at most `max_samples` samples per channel: a push past it
+    /// drops the oldest. The ring is reserved once, at the cap.
+    pub fn retain(mut self, max_samples: usize) -> Self {
+        let cap = max_samples.max(1);
+        self.cap = Some(cap);
+        self.values = Vec::with_capacity(cap.saturating_mul(self.channels));
+        self.head = 0;
+        self.len = 0;
+        self.fresh = 0;
+        self.revision += 2;
+        self
+    }
+
+    /// Adds one chunk: `chunk[c]` holds the new samples of channel `c`, all
+    /// of the same length (a longer one is cut to the shortest). Past the
+    /// cap, the oldest samples are dropped by overwriting them.
+    pub fn push(&mut self, chunk: &[&[T]]) {
+        let n = chunk.iter().map(|c| c.len()).min().unwrap_or(0);
+        if n == 0 || chunk.len() < self.channels {
+            return;
+        }
+        let channels = self.channels;
+        // A chunk longer than the cap keeps only its newest frames.
+        let skip = self.cap.map_or(0, |cap| n.saturating_sub(cap));
+        for i in skip..n {
+            let frame = (0..channels).map(|c| chunk[c][i]);
+            match self.cap {
+                Some(cap) if self.len == cap => {
+                    // Full: the new frame takes the oldest's place.
+                    let at = self.head * channels;
+                    for (slot, value) in self.values[at..at + channels].iter_mut().zip(frame) {
+                        *slot = value;
+                    }
+                    self.head = (self.head + 1) % cap;
+                }
+                _ => {
+                    self.values.extend(frame);
+                    self.len += 1;
+                }
+            }
+        }
+        self.pushed += n as u64;
+        // One push is one revision, merged by an append; a chunk that
+        // replaced every kept sample is not an append of the last view.
+        let appendable = n < self.len;
+        self.fresh = if appendable { n } else { 0 };
+        self.revision += if appendable { 1 } else { 2 };
+    }
+
+    /// The x of the oldest kept sample.
+    pub fn start(&self) -> f64 {
+        let dropped = self.pushed - self.len as u64;
+        self.start + dropped as f64 * self.interval
+    }
+
+    /// The x of the newest sample, or [`Self::start`] when empty.
+    pub fn newest(&self) -> f64 {
+        self.start() + self.len.saturating_sub(1) as f64 * self.interval
+    }
+
+    /// Samples kept per channel.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether no sample is kept.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The cap set by [`Self::retain`].
+    pub fn capacity(&self) -> Option<usize> {
+        self.cap
+    }
+
+    /// Every sample ever pushed, per channel.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
+    /// Moves on with every push: by one for a push the plot can merge, by
+    /// two when the kept samples were replaced.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The samples the last push added, when the plot can merge them.
+    pub fn fresh(&self) -> usize {
+        self.fresh
+    }
+
+    /// The host memory the ring holds, in bytes.
+    pub fn bytes(&self) -> usize {
+        self.values.capacity() * std::mem::size_of::<T>()
+    }
+
+    /// The kept samples `range` as ring runs: `(first sample, frames, ring
+    /// frame)`, at most two.
+    fn runs(&self, range: Range<usize>) -> [(usize, usize, usize); 2] {
+        let end = range.end.min(self.len);
+        let start = range.start.min(end);
+        let ring = self.cap.unwrap_or(self.len).max(1);
+        let first = (self.head + start) % ring;
+        let frames = end - start;
+        // The run up to the end of the ring, then the rest from its start.
+        let until_wrap = (ring - first).min(frames);
+        [
+            (start, until_wrap, first),
+            (start + until_wrap, frames - until_wrap, 0),
+        ]
+    }
+}
+
+impl<T: MonotonicElement> MonotonicSource for MonotonicBuffer<T> {
+    type Element = T;
+
+    fn start(&self) -> f64 {
+        MonotonicBuffer::start(self)
+    }
+
+    fn interval(&self) -> f64 {
+        self.interval
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn channel_count(&self) -> usize {
+        self.channels
+    }
+
+    fn lend(&self, range: Range<usize>, visit: &mut dyn FnMut(MonotonicRun<'_, T>)) {
+        for (first, frames, at) in self.runs(range) {
+            if frames > 0
+                && let Some(run) = MonotonicRun::interleaved(
+                    first,
+                    frames,
+                    &self.values,
+                    self.channels,
+                    &self.columns,
+                    at,
+                )
+            {
+                visit(run);
+            }
+        }
+    }
+}
+
+/// The last samples a push added to a [`MonotonicBuffer`], lent as an
+/// append: sample 0 is the first new one.
+struct Tail<'a, T> {
+    buffer: &'a MonotonicBuffer<T>,
+    frames: usize,
+}
+
+impl<T: MonotonicElement> Tail<'_, T> {
+    fn skipped(&self) -> usize {
+        self.buffer.len - self.len()
+    }
+}
+
+impl<T: MonotonicElement> MonotonicSource for Tail<'_, T> {
+    type Element = T;
+
+    fn start(&self) -> f64 {
+        self.buffer.start() + self.skipped() as f64 * self.buffer.interval
+    }
+
+    fn interval(&self) -> f64 {
+        self.buffer.interval
+    }
+
+    fn len(&self) -> usize {
+        self.frames.min(self.buffer.len)
+    }
+
+    fn channel_count(&self) -> usize {
+        self.buffer.channels
+    }
+
+    fn lend(&self, range: Range<usize>, visit: &mut dyn FnMut(MonotonicRun<'_, T>)) {
+        let skipped = self.skipped();
+        let end = range.end.min(self.len());
+        let start = range.start.min(end);
+        let buffer = self.buffer;
+        for (first, frames, at) in buffer.runs(skipped + start..skipped + end) {
+            if frames > 0
+                && let Some(run) = MonotonicRun::interleaved(
+                    first - skipped,
+                    frames,
+                    &buffer.values,
+                    buffer.channels,
+                    &buffer.columns,
+                    at,
+                )
+            {
+                visit(run);
+            }
+        }
+    }
+}
+
+/// A buffer whose element type is erased, as a group holds it: it appends
+/// the samples its last push added.
+pub(crate) trait ErasedTail: Sync {
+    fn append_fresh(
+        &self,
+        chart: &mut renderer::MonotonicChart<'_>,
+        group: &str,
+        options: renderer::monotonic::MonotonicAppend,
+    ) -> renderer::Result<renderer::monotonic::MonotonicUpdate>;
+}
+
+impl<T: MonotonicElement + Sync> ErasedTail for MonotonicBuffer<T> {
+    fn append_fresh(
+        &self,
+        chart: &mut renderer::MonotonicChart<'_>,
+        group: &str,
+        options: renderer::monotonic::MonotonicAppend,
+    ) -> renderer::Result<renderer::monotonic::MonotonicUpdate> {
+        let tail = Tail {
+            buffer: self,
+            frames: self.fresh,
+        };
+        chart.append_monotonic(group, &tail, options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Channel `c`'s kept samples in order, read through the ring.
+    fn kept(buffer: &MonotonicBuffer<f32>, c: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        for (_, frames, at) in buffer.runs(0..buffer.len) {
+            for k in at..at + frames {
+                out.push(buffer.values[k * buffer.channels + c]);
+            }
+        }
+        out
+    }
+
+    /// The runs `lend` gives for `range`: `(first, frames)`.
+    fn lent<S: MonotonicSource>(source: &S, range: Range<usize>) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        source.lend(range, &mut |run| out.push((run.first(), run.frames())));
+        out
+    }
+
+    fn values(from: usize, n: usize) -> Vec<f32> {
+        (from..from + n).map(|i| i as f32).collect()
+    }
+
+    #[test]
+    fn a_push_adds_samples_and_moves_the_revision_by_one() {
+        let mut buffer = MonotonicBuffer::<f32>::new(2, 10.0, 0.5);
+        let r0 = buffer.revision();
+        let (a, b) = (values(0, 3), values(100, 3));
+        buffer.push(&[&a, &b]);
+        assert_eq!(buffer.len(), 3);
+        assert_eq!(kept(&buffer, 0), a);
+        assert_eq!(kept(&buffer, 1), b);
+        assert_eq!(buffer.start(), 10.0);
+        assert_eq!(buffer.newest(), 11.0);
+        // The first push replaced everything (nothing was kept): not an
+        // append.
+        assert_eq!(buffer.revision(), r0 + 2);
+        assert_eq!(buffer.fresh(), 0);
+        let (a, b) = (values(3, 2), values(103, 2));
+        buffer.push(&[&a, &b]);
+        assert_eq!(buffer.revision(), r0 + 3, "a push is one revision");
+        assert_eq!(buffer.fresh(), 2, "and its samples are the fresh ones");
+        assert_eq!(lent(&buffer, 0..5), vec![(0, 5)]);
+    }
+
+    #[test]
+    fn a_push_past_the_cap_wraps_and_drops_the_oldest() {
+        let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1.0).retain(5);
+        let reserved = buffer.bytes();
+        buffer.push(&[&values(0, 4)]);
+        buffer.push(&[&values(4, 3)]);
+        assert_eq!(buffer.len(), 5);
+        assert_eq!(kept(&buffer, 0), values(2, 5), "the oldest two dropped");
+        assert_eq!(buffer.start(), 2.0);
+        assert_eq!(buffer.newest(), 6.0);
+        assert_eq!(buffer.pushed(), 7);
+        assert_eq!(buffer.bytes(), reserved, "the ring never grows");
+        // Wrapped: the kept samples are lent as two runs, numbered in order.
+        assert_eq!(lent(&buffer, 0..5), vec![(0, 3), (3, 2)]);
+        assert_eq!(lent(&buffer, 1..4), vec![(1, 2), (3, 1)]);
+        assert_eq!(lent(&buffer, 3..9), vec![(3, 2)]);
+        // A chunk longer than the cap keeps its newest samples and is no
+        // append.
+        let revision = buffer.revision();
+        buffer.push(&[&values(7, 12)]);
+        assert_eq!(kept(&buffer, 0), values(14, 5));
+        assert_eq!(buffer.revision(), revision + 2);
+        assert_eq!(buffer.fresh(), 0);
+    }
+
+    #[test]
+    fn the_fresh_samples_are_lent_from_zero_across_the_wrap() {
+        let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1.0).retain(5);
+        buffer.push(&[&values(0, 4)]);
+        buffer.push(&[&values(4, 3)]);
+        let tail = Tail {
+            buffer: &buffer,
+            frames: buffer.fresh(),
+        };
+        assert_eq!(MonotonicSource::len(&tail), 3);
+        assert_eq!(MonotonicSource::start(&tail), 4.0);
+        // The fresh samples 4, 5, 6 sit at ring frames 4, 0, 1.
+        assert_eq!(lent(&tail, 0..3), vec![(0, 1), (1, 2)]);
+    }
+}

@@ -108,7 +108,7 @@ GPU pool.
 cargo run --release -p egui_figure --example monotonic_bench -- --demo
 ```
 
-`--samples 1000000000` keeps a billion (4 GB), `--chunk 1000000` fills in
+The host keeps the samples in a `MonotonicBuffer`, a ring that drops the oldest in place. `--samples 1000000000` keeps a billion (4 GB), `--chunk 1000000` fills in
 1M chunks, `--rate 100000` slows the live samples. The gallery's live plot
 does the same with one channel of 100M.
 
