@@ -28,7 +28,9 @@ a change done, check the diff against every rule and report each in the PR's
 3. **No `Vec` that the plan does not name.** Prefer fixed-size data, borrowed
    slices or writing directly into mapped GPU memory. The PR lists every new
    `Vec`, `vec!` or `collect` outside tests.
-4. **No lock-based synchronization.** No `Mutex`, `RwLock` or similar.
+4. **No lock-based synchronization.** No `Mutex`, `RwLock` or similar of
+   our own. A host framework's lock around its own state (egui-wgpu's) is
+   the host's.
 5. **Per-point data enters only through `ColumnSource`.** No new data types
    or containers for incoming data. A new kind of data (for example vector
    components) extends `ColumnSource` and the pool's column types.
@@ -66,8 +68,10 @@ a change done, check the diff against every rule and report each in the PR's
     counts) still need the plan to name them (#107).
 11. **The host decides where a chart is drawn.** Every paint path draws only
     inside the region, target and clip the host gives, at the target's
-    sample count. A chart that reaches past them keeps its place and size
-    and is cut, never squeezed, moved or dropped (#572, #573, #581).
+    sample count. A chart that reaches past the target or the clip keeps
+    the place and size the host gave it and is cut, never squeezed, moved
+    or dropped (#572, #573, #581). Scaling a document to fit a surface is
+    done only where the host asks for it (`set_display`).
 
 ## Monotonic-x line series: rules M1–M7
 
