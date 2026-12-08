@@ -47,6 +47,14 @@
 //!   `--frames` changing frames (or as many as fit in 15 seconds) and then
 //!   idle frames.
 //!
+//! figgy keeps a context's columns in one GPU buffer, so the data a plot
+//! can hold is bounded by the device's `max_storage_buffer_binding_size`
+//! and `max_buffer_size`. The windowed modes ask the device for the
+//! adapter's own limits; `--default-limits` keeps eframe's (wgpu's
+//! defaults, 128 MiB: a line of 8.3M points). A plot that cannot upload
+//! draws nothing and reports it in `PlotResponse::error`, which every mode
+//! here prints, and the windows show in red.
+//!
 //! A windowed frame time is the time from one frame's start to the next,
 //! less the host's own update of its data. Peak memory is read from
 //! `/proc/self/status` and printed as `n/a` where there is none.
@@ -68,7 +76,7 @@
 //!
 //! egui_plot is a dev-dependency of this example only.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -116,6 +124,8 @@ struct Args {
     out: String,
     /// The host keeps its data in both plots' forms, so a demo can switch.
     both: bool,
+    /// The windowed modes keep eframe's default device limits.
+    default_limits: bool,
     /// Where to save the last measured frame, to look at what was drawn.
     png: Option<String>,
 }
@@ -134,6 +144,7 @@ fn args() -> Args {
         report: false,
         out: "realtime_report.md".to_owned(),
         both: false,
+        default_limits: false,
         png: None,
     };
     let list: Vec<String> = std::env::args().skip(1).collect();
@@ -161,6 +172,11 @@ fn args() -> Args {
             "--frames" => args.frames = value.parse().unwrap_or(args.frames),
             "--png" => args.png = Some(value),
             "--out" => args.out = value,
+            "--default-limits" => {
+                args.default_limits = true;
+                i += 1;
+                continue;
+            }
             "--report" => {
                 args.report = true;
                 i += 1;
@@ -337,9 +353,24 @@ struct Bench {
     frame: usize,
     revision: u64,
     probe: Probe,
+    /// What the plot's last frame reported in `PlotResponse::error`.
+    error: RefCell<Option<String>>,
+    /// Whether an error was printed.
+    reported: Cell<bool>,
 }
 
 impl Bench {
+    /// Keeps the frame's error, and prints the first one: a plot that
+    /// draws nothing says why.
+    fn note(&self, error: Option<String>) {
+        if let Some(error) = &error
+            && !self.reported.replace(true)
+        {
+            eprintln!("{}: {error}", self.describe());
+        }
+        *self.error.borrow_mut() = error;
+    }
+
     fn new(args: &Args, capacity: usize) -> Self {
         let figure = args.case != "egui_plot";
         // The forms the host keeps: its plot's, or both.
@@ -429,6 +460,8 @@ impl Bench {
             frame: 0,
             revision: 0,
             probe: Probe::default(),
+            error: RefCell::new(None),
+            reported: Cell::new(false),
         };
         bench.rewrite();
         bench
@@ -602,13 +635,16 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
     let probe = &bench.probe;
     let revision = bench.revision;
     let plot = Plot::new("bench");
+    let error;
     match &bench.host {
         Host::Scatter { x, y, .. } => {
             let (x, y) = (probe.timed(x.as_slice()), probe.timed(y.as_slice()));
-            plot.show(ui, |plot_ui| {
-                plot_ui.points(Points::new("cloud", &x, &y).radius(2.0).revision(revision));
-                probe.arm();
-            });
+            error = plot
+                .show(ui, |plot_ui| {
+                    plot_ui.points(Points::new("cloud", &x, &y).radius(2.0).revision(revision));
+                    probe.arm();
+                })
+                .error;
         }
         Host::Line {
             x,
@@ -620,17 +656,21 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
         } => {
             let range = bench.line_range(*window, *step, *slide);
             let (x, y) = (probe.timed(&x[range.clone()]), probe.timed(&y[range]));
-            plot.show(ui, |plot_ui| {
-                plot_ui.line(Line::new("signal", &x, &y).revision(revision));
-                probe.arm();
-            });
+            error = plot
+                .show(ui, |plot_ui| {
+                    plot_ui.line(Line::new("signal", &x, &y).revision(revision));
+                    probe.arm();
+                })
+                .error;
         }
         Host::Bars { values } => {
             let values = probe.timed(values.as_slice());
-            plot.show(ui, |plot_ui| {
-                plot_ui.bar_chart(BarChart::new("levels", &values).revision(revision));
-                probe.arm();
-            });
+            error = plot
+                .show(ui, |plot_ui| {
+                    plot_ui.bar_chart(BarChart::new("levels", &values).revision(revision));
+                    probe.arm();
+                })
+                .error;
         }
         Host::Heatmap {
             side, x, y, field, ..
@@ -640,10 +680,13 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
                 .chunks((*side).max(1))
                 .map(|column| probe.timed(column))
                 .collect();
-            plot.show(ui, |plot_ui| {
-                plot_ui.heatmap(Heatmap::new("field", &x, &y, columns.iter()).revision(revision));
-                probe.arm();
-            });
+            error = plot
+                .show(ui, |plot_ui| {
+                    plot_ui
+                        .heatmap(Heatmap::new("field", &x, &y, columns.iter()).revision(revision));
+                    probe.arm();
+                })
+                .error;
         }
         Host::Candles {
             x,
@@ -659,12 +702,14 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
             let high = probe.timed(&high[..end]);
             let low = probe.timed(&low[..end]);
             let close = probe.timed(&close[..end]);
-            plot.show(ui, |plot_ui| {
-                plot_ui.candles(
-                    Candles::new("price", &x, &open, &high, &low, &close).revision(revision),
-                );
-                probe.arm();
-            });
+            error = plot
+                .show(ui, |plot_ui| {
+                    plot_ui.candles(
+                        Candles::new("price", &x, &open, &high, &low, &close).revision(revision),
+                    );
+                    probe.arm();
+                })
+                .error;
         }
         Host::Polar {
             bearing,
@@ -677,36 +722,42 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
             let polar = PolarPlot::new("bench").zero_angle(90.0).clockwise(true);
             let level = probe.timed(level.as_slice());
             if *rose {
-                polar.show(ui, |plot_ui| {
-                    plot_ui.bar_chart(BarChart::new("level", &level).revision(revision));
-                    probe.arm();
-                });
+                error = polar
+                    .show(ui, |plot_ui| {
+                        plot_ui.bar_chart(BarChart::new("level", &level).revision(revision));
+                        probe.arm();
+                    })
+                    .error;
             } else {
                 let bearing = probe.timed(bearing.as_slice());
                 let source_bearing = probe.timed(source_bearing.as_slice());
                 let source_level = probe.timed(source_level.as_slice());
-                polar.show(ui, |plot_ui| {
-                    plot_ui.line(
-                        Line::new("level", &bearing, &level)
-                            .fill(0.0)
-                            .revision(revision),
-                    );
-                    plot_ui.points(
-                        Points::new("sources", &source_bearing, &source_level)
-                            .radius(5.0)
-                            .revision(revision),
-                    );
-                    probe.arm();
-                });
+                error = polar
+                    .show(ui, |plot_ui| {
+                        plot_ui.line(
+                            Line::new("level", &bearing, &level)
+                                .fill(0.0)
+                                .revision(revision),
+                        );
+                        plot_ui.points(
+                            Points::new("sources", &source_bearing, &source_level)
+                                .radius(5.0)
+                                .revision(revision),
+                        );
+                        probe.arm();
+                    })
+                    .error;
             }
         }
     }
+    bench.note(error.map(|error| error.to_string()));
 }
 
 /// egui_plot's frame on the same data. Its `BarChart` and `Heatmap` take
 /// their data by value, so the host builds a list for them every frame;
 /// that is part of the frame. It has no candle item.
 fn show_egui_plot(ui: &mut egui::Ui, bench: &Bench) {
+    bench.note(None);
     let plot = egui_plot::Plot::new("bench");
     match &bench.host {
         Host::Scatter { points, .. } => {
@@ -799,6 +850,7 @@ struct Measured {
     frames: Vec<FrameTimes>,
     gpu: u64,
     adapter: String,
+    error: Option<String>,
 }
 
 /// Renders the first frame, three settling frames and `args.frames`
@@ -875,11 +927,13 @@ fn run(args: &Args, bench: Bench) -> Measured {
     let gpu = FiggyContext::get(&harness.ctx)
         .and_then(|figgy| figgy.gpu_memory_bytes().ok())
         .unwrap_or(0);
+    let error = harness.state().error.borrow().clone();
     Measured {
         first,
         frames,
         gpu,
         adapter,
+        error,
     }
 }
 
@@ -920,7 +974,7 @@ fn main() {
         _ => ("n/a".to_owned(), "n/a".to_owned(), "n/a".to_owned()),
     };
     println!(
-        "case={} scenario={} n={} step={} mode={} update={} frames={} adapter=\"{}\" first_ms={:.1} median_ms={:.2} p95_ms={:.2} ui_ms={:.2} upload_ms={:.2} upload_p95_ms={:.2} write_ms={:.2} rest_ms={:.2} host_mib={} rss_mib={} peak_rss_mib={} beyond_host_peak_mib={} gpu_figure_mib={}",
+        "case={} scenario={} n={} step={} mode={} update={} frames={} adapter=\"{}\" first_ms={:.1} median_ms={:.2} p95_ms={:.2} ui_ms={:.2} upload_ms={:.2} upload_p95_ms={:.2} write_ms={:.2} rest_ms={:.2} host_mib={} rss_mib={} peak_rss_mib={} beyond_host_peak_mib={} gpu_figure_mib={} error=\"{}\"",
         args.case,
         args.scenario.name(),
         args.n,
@@ -942,6 +996,7 @@ fn main() {
         peak,
         beyond,
         mib(measured.gpu),
+        measured.error.as_deref().unwrap_or("none"),
     );
 }
 
@@ -1031,15 +1086,26 @@ fn adapter_name(cc: &eframe::CreationContext<'_>) -> String {
         || "no wgpu adapter".to_owned(),
         |state| {
             let info = state.adapter.get_info();
+            // The pool's ceiling: the smaller of the two limits.
+            let limits = state.device.limits();
+            let pool = limits
+                .max_buffer_size
+                .min(limits.max_storage_buffer_binding_size);
             format!(
-                "{} ({:?}, {:?}, {} {})",
-                info.name, info.backend, info.device_type, info.driver, info.driver_info
+                "{} ({:?}, {:?}, {} {}), column pool up to {} MiB",
+                info.name,
+                info.backend,
+                info.device_type,
+                info.driver,
+                info.driver_info,
+                pool / (1024 * 1024),
             )
         },
     )
 }
 
 fn install(cc: &eframe::CreationContext<'_>) {
+    eprintln!("adapter: {}", adapter_name(cc));
     if let Some(render_state) = cc.wgpu_render_state.as_ref()
         && let Err(error) =
             FiggyContext::install(&cc.egui_ctx, render_state, FiggyOptions::default())
@@ -1050,7 +1116,7 @@ fn install(cc: &eframe::CreationContext<'_>) {
 
 /// A 1280×720 window on eframe's wgpu renderer with vsync off, so a frame
 /// is not held to the display's refresh.
-fn window(title: String) -> eframe::NativeOptions {
+fn window(title: String, default_limits: bool) -> eframe::NativeOptions {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
@@ -1059,6 +1125,24 @@ fn window(title: String) -> eframe::NativeOptions {
         ..Default::default()
     };
     options.wgpu_options.surface.present_mode = wgpu::PresentMode::AutoNoVsync;
+    // figgy keeps every column of a context in one buffer, bound as one
+    // storage binding, so the pool holds what the device's
+    // `max_storage_buffer_binding_size` and `max_buffer_size` allow. eframe
+    // asks for wgpu's defaults, 128 MiB and 256 MiB: 16.7M values, a line
+    // of 8.3M points. Ask for what the adapter has instead.
+    if !default_limits
+        && let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
+    {
+        let base = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = base(adapter);
+            let adapter = adapter.limits();
+            let limits = &mut descriptor.required_limits;
+            limits.max_storage_buffer_binding_size = adapter.max_storage_buffer_binding_size;
+            limits.max_buffer_size = adapter.max_buffer_size;
+            descriptor
+        });
+    }
     options
 }
 
@@ -1076,6 +1160,9 @@ fn demo(args: &Args) {
             let mut switch = self.can_switch && ui.input(|input| input.key_pressed(egui::Key::Tab));
             egui::Panel::top("status").show(ui, |ui| {
                 ui.label(format!("{}, vsync off", self.adapter));
+                if let Some(error) = self.live.bench.error.borrow().as_ref() {
+                    ui.colored_label(egui::Color32::RED, format!("Plot error: {error}"));
+                }
                 ui.horizontal(|ui| {
                     let plot = if self.live.bench.figure {
                         "egui_figure"
@@ -1118,7 +1205,10 @@ fn demo(args: &Args) {
     let live = Live::new(Bench::new(&args, capacity), args.fixed);
     let result = eframe::run_native(
         "egui_figure realtime demo",
-        window(format!("egui_figure realtime: {}", args.scenario.name())),
+        window(
+            format!("egui_figure realtime: {}", args.scenario.name()),
+            args.default_limits,
+        ),
         Box::new(move |cc| {
             install(cc);
             Ok(Box::new(App {
@@ -1144,6 +1234,8 @@ struct Row {
     upload: f64,
     idle: f64,
     gpu: Option<u64>,
+    /// The plot's error, where it reported one.
+    error: Option<String>,
 }
 
 /// Every scenario and size, on `Plot` and then on egui_plot where it has
@@ -1172,6 +1264,7 @@ fn report_rows(args: &Args) -> Vec<Row> {
                 upload: f64::NAN,
                 idle: f64::NAN,
                 gpu: None,
+                error: None,
             });
         }
     };
@@ -1226,6 +1319,11 @@ fn report_text(header: &str, rows: &[Row]) -> String {
         let plot = if figure { "`Plot`" } else { "egui_plot" };
         if let Some(why) = row.skipped {
             text += &format!("| {scenario} | {size} | {plot} | {why} | | | | | |\n");
+            continue;
+        }
+        if let Some(error) = &row.error {
+            let error = error.replace('|', "/").replace('\n', " ");
+            text += &format!("| {scenario} | {size} | {plot} | error: {error} | | | | | |\n");
             continue;
         }
         if row.frames == 0 {
@@ -1338,6 +1436,7 @@ fn report(args: &Args) {
                     let row = &mut self.rows[self.index];
                     (row.frames, row.median, row.p95, row.upload) =
                         (live.frames.len(), median, p95, upload);
+                    row.error = live.bench.error.borrow().clone();
                     row.gpu = FiggyContext::get(ctx)
                         .filter(|_| live.bench.figure)
                         .and_then(|figgy| figgy.gpu_memory_bytes().ok());
@@ -1403,6 +1502,11 @@ fn report(args: &Args) {
                         },
                     ));
                 });
+                if let Some(error) = live.bench.error.borrow().as_ref() {
+                    egui::Panel::top("error").show(ui, |ui| {
+                        ui.colored_label(egui::Color32::RED, format!("Plot error: {error}"));
+                    });
+                }
                 egui::CentralPanel::default().show(ui, |ui| show(ui, &live.bench));
             }
             self.step(&ctx);
@@ -1413,7 +1517,10 @@ fn report(args: &Args) {
     let (frames, out) = (args.frames.max(4), args.out.clone());
     let result = eframe::run_native(
         "egui_figure realtime report",
-        window("egui_figure realtime report".to_owned()),
+        window(
+            "egui_figure realtime report".to_owned(),
+            args.default_limits,
+        ),
         Box::new(move |cc| {
             install(cc);
             Ok(Box::new(App {

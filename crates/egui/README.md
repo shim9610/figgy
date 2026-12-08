@@ -403,6 +403,20 @@ windowed modes measure a machine's own GPU instead, with vsync off, on any
 platform. A windowed frame time is the time from one frame's start to the
 next, less the host's own update of its data.
 
+A plot's data has a ceiling the host sets
+([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
+column of a context in one GPU buffer bound as one storage binding, 8
+bytes per value, so the context holds what the device's
+`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
+limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
+it the upload fails, `PlotResponse::error` says so and the plot draws
+nothing; a 10M-point line does that on any eframe app with default
+limits. A host that needs more raises `max_storage_buffer_binding_size`
+and `max_buffer_size` to the adapter's in its device descriptor
+(`WgpuSetupCreateNew::device_descriptor`), as the windowed modes here do;
+`--default-limits` keeps eframe's. Every mode prints the plot's error,
+and the windows show it in red and name the pool's ceiling in the top bar.
+
 `--report` runs every scenario and size for both plots in one window and
 writes one Markdown table to `realtime_report.md` (`--out <path>` for
 another file): the adapter and backend, then per row the median and p95
