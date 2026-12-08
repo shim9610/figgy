@@ -996,6 +996,11 @@ impl BoundedAnnotationFrame {
     /// scissor `area` clipped to the target. `area` has this layer's
     /// [`Self::size`]; another size records nothing and returns
     /// [`crate::FiggyError::StalePreparedFrame`].
+    ///
+    /// # See also
+    ///
+    /// [`Self::draw_overlay_to`], after [`crate::RadialFrame::draw_to`]:
+    /// for a region a host clips or places partly off the target.
     pub fn draw_overlay_in(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -1010,6 +1015,11 @@ impl BoundedAnnotationFrame {
     /// [`crate::RadialFrame::draw_to`]: the viewport is `area` moved by the
     /// target's offset, the scissor that rectangle cut by the target and its
     /// clip.
+    ///
+    /// # See also
+    ///
+    /// [`Self::draw_overlay_in`], after [`crate::RadialFrame::draw_in`]:
+    /// the same draw with the target's size alone.
     pub fn draw_overlay_to(
         &self,
         pass: &mut wgpu::RenderPass<'_>,

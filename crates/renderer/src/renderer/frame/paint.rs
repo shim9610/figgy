@@ -15,7 +15,8 @@ impl Renderer {
     /// `target_size` is the pixel size of the pass's colour attachment. A
     /// host that draws inside a clipped region of its UI, or places a chart
     /// partly left of or above the target, calls
-    /// [`Self::paint_prepared_to`] instead.
+    /// [`Self::paint_prepared_to`] instead: this call is that one with no
+    /// clip and no offset.
     ///
     /// All chart/view/series/style input comes from `prepared`; the host does
     /// not reconstruct or pass it again. Renderer-level stamps detect
@@ -43,8 +44,9 @@ impl Renderer {
     /// offset moves every viewport and scissor, so a chart prepared at an
     /// unsigned chart area is drawn partly left of or above the target and
     /// cut by it; picks keep the prepared coordinates (a pointer at target
-    /// pixel `p` is `p - offset`). A target with neither is
-    /// [`Self::paint_prepared`].
+    /// pixel `p` is `p - offset`). [`crate::PaintTarget::place`] gives the
+    /// chart area and the target for a signed corner. A target with neither
+    /// clip nor offset is [`Self::paint_prepared`].
     pub fn paint_prepared_to(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
