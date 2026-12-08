@@ -407,13 +407,20 @@ pub(crate) fn show<R, K: PlotKind>(
                     None => Some(px_to_data(at, area.0, bounds)),
                 },
             );
-        let hovered = slot.pointer.hovered.as_ref().map(DataIndex::from_picked);
+        let hovered = slot
+            .pointer
+            .hovered
+            .as_ref()
+            .map(|picked| DataIndex::from_picked(picked).summarized(&slot.summaries));
         let tooltip = options
             .show_tooltip
             .then(|| tooltip_text(renderer, target, hovered.as_ref(), pointer))
             .flatten();
         let (selected, selected_error) = match selected(renderer, target) {
-            Ok(selected) => (selected, None),
+            Ok(selected) => (
+                selected.map(|index| index.summarized(&slot.summaries)),
+                None,
+            ),
             Err(error) => (None, Some(error)),
         };
         let selected_annotation = slot.pointer.selected_annotation.and_then(|index| {
@@ -1233,6 +1240,7 @@ fn tooltip_text(
             (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
             | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),
             (DataIndex::Cell { x, y, .. }, _) => format!("{name} [{x}, {y}]"),
+            (DataIndex::Range { first, last, .. }, _) => format!("{name} #{first}..={last}"),
             (DataIndex::ContourLevel { level, .. }, _) => format!("{name} level {level}"),
             _ => name,
         }

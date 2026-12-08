@@ -4685,3 +4685,87 @@ fn a_buffer_draws_as_its_samples_do_across_the_wrap() {
 fn no_errors_in(seen: &Seen) {
     assert!(seen.errors.is_empty(), "{:?}", seen.errors);
 }
+
+/// Twenty thousand candles in 600 px are summarised: they draw, a click
+/// reports the host rows of the period it hit, and a zoom in far enough
+/// draws the host's own candles again.
+#[test]
+fn narrow_candles_are_summarised_into_periods() {
+    let mut harness = harness(
+        &render_state(),
+        (640.0, 400.0),
+        1.0,
+        |ui, m: &mut Market| {
+            let response = Plot::new("candles").show(ui, |plot_ui| {
+                plot_ui.candles(
+                    Candles::new(
+                        "price",
+                        m.t.as_slice(),
+                        m.open.as_slice(),
+                        m.high.as_slice(),
+                        m.low.as_slice(),
+                        m.close.as_slice(),
+                    )
+                    .up_color(GREEN)
+                    .down_color(RED),
+                );
+            });
+            m.seen.record(&response);
+        },
+        market(20_000),
+    );
+    harness.run_steps(4);
+    let image = harness.render().expect("render");
+    no_errors_in(&harness.state().seen);
+    assert!(count_color(&image, GREEN, 60) > 300, "the summary draws");
+    if let Ok(dir) = std::env::var("FIGGY_CAPTURE_DIR") {
+        image
+            .save(format!("{dir}/candles-summary.png"))
+            .expect("save");
+    }
+    let m = harness.state();
+    let at = to_screen(&m.seen, [10_000.0, m.open[10_000]]);
+    // The level: bodies of at least 3 px out of 0.7 of a period.
+    let plot = m.seen.plot_rect.expect("plot rect");
+    let bounds = m.seen.bounds.expect("bounds");
+    let candle_px = 0.7 * f64::from(plot.width()) / (bounds.max[0] - bounds.min[0]);
+    let level = (3.0 / candle_px).log2().ceil();
+    let period = 2f64.powf(level) as usize;
+    click(&mut harness, at);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Range { first, last, .. }) => {
+            assert_eq!(last - first + 1, period, "a whole period: {first}..={last}");
+            assert_eq!(first % period, 0, "aligned to the first candle");
+            assert!(
+                (first.saturating_sub(2 * period)..last + 2 * period).contains(&10_000),
+                "near the click: {first}..={last}"
+            );
+        }
+        other => panic!("a summary candle, got {other:?}"),
+    }
+    // Zoomed in to a few dozen candles: the host's own again.
+    harness.hover_at(at);
+    harness.step();
+    for _ in 0..2 {
+        harness.event(egui::Event::Zoom(16.0));
+        harness.run_steps(2);
+    }
+    let m = harness.state();
+    let bounds = m.seen.bounds.expect("bounds");
+    assert!(
+        bounds.max[0] - bounds.min[0] < 100.0,
+        "zoomed in: {bounds:?}"
+    );
+    // A candle in view whose body crosses the middle of the y range.
+    let y = 0.5 * (bounds.min[1] + bounds.max[1]);
+    let row = (bounds.min[0].ceil() as usize + 2..bounds.max[0] as usize - 2)
+        .find(|&i| m.open[i].min(m.close[i]) < y && y < m.open[i].max(m.close[i]))
+        .expect("a candle across the middle");
+    let at = to_screen(&m.seen, [row as f64, y]);
+    click(&mut harness, at);
+    match &harness.state().seen.selected {
+        Some(DataIndex::Bin { index, .. }) => assert_eq!(*index, row),
+        other => panic!("candle {row}, got {other:?}"),
+    }
+    no_errors_in(&harness.state().seen);
+}
