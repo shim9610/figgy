@@ -16556,6 +16556,73 @@ fn whole_chart_auto_fit_fits_the_union_and_reuses_unchanged_extents() {
     assert_eq!(renderer.chart_config(chart).unwrap().left_y.max, 20.0);
 }
 
+/// A whole-chart fit takes a series whose `y_column` names a record (#570):
+/// a box plot over a record fits through `begin_auto_fit_all` /
+/// `commit_auto_fit_all` to its whiskers, as `Chart::auto_fit_layer_union`
+/// fits it, and a re-upload of the record invalidates the fit's stamp.
+#[test]
+fn whole_chart_auto_fit_takes_a_record_backed_box_plot() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer
+        .add_column("pos", &col_f64(vec![0.0, 1.0, 2.0]))
+        .unwrap();
+    let upsert = |renderer: &mut Renderer, high: f64| {
+        let fields: [(&str, Vec<f64>); 5] = [
+            ("median", vec![4.0, 5.0, 3.0]),
+            ("q1", vec![3.0, 4.0, 2.5]),
+            ("q3", vec![5.0, 6.5, 3.5]),
+            ("whisker_low", vec![1.0, 2.0, 2.0]),
+            ("whisker_high", vec![7.0, high, 4.5]),
+        ];
+        let sources: Vec<(&str, &dyn ColumnSource)> = fields
+            .iter()
+            .map(|(name, column)| (*name, column as &dyn ColumnSource))
+            .collect();
+        renderer
+            .upsert_record(
+                "boxes",
+                &RecordSource {
+                    schema: data_render::BOX_PLOT_RECORD,
+                    fields: &sources,
+                },
+            )
+            .unwrap();
+    };
+    upsert(&mut renderer, 8.0);
+    let mut config = crate::default::default_config();
+    config.bottom_x.categories = Some(
+        (0..3)
+            .map(|i| crate::config::Category::new(format!("c{i}"), format!("{i}")))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let chart = renderer
+        .register_chart(
+            config,
+            vec![crate::SeriesConfig::box_plot("b", "pos", "boxes")],
+        )
+        .unwrap();
+    crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
+
+    let ticket = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    let resolved = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer.commit_auto_fit_all(resolved).unwrap();
+    let config = renderer.chart_config(chart).unwrap();
+    assert_eq!((config.left_y.min, config.left_y.max), (1.0, 8.0));
+
+    // A fit begun before the record is uploaded again is stale at commit.
+    let stale = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    upsert(&mut renderer, 12.0);
+    let resolved = crate::test_gpu::block_on(stale.resolve()).unwrap();
+    assert!(renderer.commit_auto_fit_all(resolved).is_err());
+    let ticket = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    let resolved = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer.commit_auto_fit_all(resolved).unwrap();
+    assert_eq!(renderer.chart_config(chart).unwrap().left_y.max, 12.0);
+}
+
 /// A fit whose columns change while it resolves is refused, and leaves the
 /// axes and the extent cache as they were.
 #[test]
@@ -17786,6 +17853,68 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
         captured.uncached,
         Vec::<String>::new(),
         "pipelines created without the bundle's cache"
+    );
+}
+
+/// The radial pipelines live in the target pipeline set and follow the
+/// target's sample count (#572): a target change drops them, the next
+/// radial call creates them for the new target (never the prewarm), a
+/// frame prepared then draws with the multisampled pipeline, and the
+/// export still renders single-sample, byte for byte as before.
+#[test]
+fn radial_pipelines_follow_the_target_sample_count() {
+    let mut renderer = Renderer::try_new(
+        figgy_requested_bundle(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1024 * 1024,
+    )
+    .expect("required GPU test: renderer initialization failed");
+    let mut chart = crate::radial::RadialChart::new().with_slices(vec![
+        crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
+        crate::radial::RadialSlice::new("B", 2.0, crate::Color::WHITE),
+    ]);
+    chart.format_labels();
+    let id = renderer.register_radial_chart(chart).unwrap();
+    let held = |r: &Renderer| r.pipelines.radial.as_ref().map(|p| p.sample_count);
+    assert_eq!(held(&renderer), Some(1));
+    let options = crate::ExportOptions::document(1.0);
+    let before = renderer
+        .radial_chart(id)
+        .unwrap()
+        .export_rgba_blocking((320, 240), options)
+        .unwrap();
+    let single = renderer
+        .radial_chart(id)
+        .unwrap()
+        .prepare((320, 240), 1.0)
+        .unwrap();
+    assert!(!single.draws_multisampled());
+
+    assert!(
+        renderer
+            .ensure_target(wgpu::TextureFormat::Rgba8Unorm, 4)
+            .unwrap()
+    );
+    assert_eq!(held(&renderer), None, "a target change drops them");
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    assert_eq!(held(&renderer), None, "the prewarm leaves them out");
+    let multi = renderer
+        .radial_chart(id)
+        .unwrap()
+        .prepare((320, 240), 1.0)
+        .unwrap();
+    assert_eq!(held(&renderer), Some(4));
+    assert!(multi.draws_multisampled());
+    let after = renderer
+        .radial_chart(id)
+        .unwrap()
+        .export_rgba_blocking((320, 240), options)
+        .unwrap();
+    assert!(
+        before.rgba == after.rgba,
+        "the export changed under a 4x target"
     );
 }
 

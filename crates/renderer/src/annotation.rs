@@ -806,7 +806,11 @@ pub(crate) struct LayerTexture {
 pub(crate) struct AnnotationPipeline {
     pub layout: wgpu::BindGroupLayout,
     pub sampler: wgpu::Sampler,
+    /// The single-sample pipeline: exports, and a single-sample host target.
     pub pipeline: wgpu::RenderPipeline,
+    /// The host target's pipeline when it is multisampled (#572), from the
+    /// same module.
+    pub target: Option<wgpu::RenderPipeline>,
 }
 
 impl AnnotationPipeline {
@@ -814,6 +818,7 @@ impl AnnotationPipeline {
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
         format: wgpu::TextureFormat,
+        sample_count: u32,
     ) -> Self {
         let layout = crate::data_render::create_texture_bind_group_layout(device);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -822,12 +827,19 @@ impl AnnotationPipeline {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let pipeline =
-            crate::data_render::create_fullscreen_textured_pipeline(device, cache, &layout, format);
+        let shader = crate::data_render::ShaderModules::fullscreen(device);
+        let pipeline = |samples| {
+            crate::data_render::create_fullscreen_textured_pipeline_with_sample_count(
+                device, cache, &shader, &layout, format, samples,
+            )
+        };
+        let target = (sample_count > 1).then(|| pipeline(sample_count));
+        let pipeline = pipeline(1);
         Self {
             layout,
             sampler,
             pipeline,
+            target,
         }
     }
 
@@ -900,15 +912,18 @@ pub(crate) struct AnnotationRasters {
 }
 
 /// The annotation layer of one radial chart frame: its texture and its hit
-/// map. Draw [`Self::draw_overlay`] after the chart frame, into the same
-/// attachment, with the same size and format as the frame; it is a no-op
-/// for a hidden layer and for a layer that draws nothing. The radial chart
-/// has no value axes, so the layer draws no span below the slices.
+/// map. Draw [`Self::draw_overlay`] (or [`Self::draw_overlay_in`]) after the
+/// chart frame, into the same attachment and the same region as the frame;
+/// it is a no-op for a hidden layer and for a layer that draws nothing. The
+/// radial chart has no value axes, so the layer draws no span below the
+/// slices.
 pub struct BoundedAnnotationFrame {
     rasters: Arc<AnnotationRasters>,
     /// `None` until the renderer has drawn an annotation; a layer with no
-    /// textures never needs the pipeline.
+    /// textures never needs the pipeline. The single-sample pipeline.
     pipeline: Option<wgpu::RenderPipeline>,
+    /// The host target's pipeline when it is multisampled (#572).
+    target: Option<wgpu::RenderPipeline>,
     visible: bool,
     size: (u32, u32),
 }
@@ -961,20 +976,80 @@ impl BoundedAnnotationFrame {
         Arc::ptr_eq(&self.rasters, &other.rasters)
     }
 
+    /// Draw the layer at the top-left corner of the pass's attachment, as
+    /// [`crate::RadialFrame::draw`] draws the frame: [`Self::draw_overlay_in`]
+    /// with the whole attachment as the region.
     pub fn draw_overlay(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.visible
-            && let Some(layer) = &self.rasters.overlay
-        {
-            self.draw(pass, layer);
+        let area = self.area_at_origin();
+        self.draw(pass, self.target.as_ref(), area, area);
+    }
+
+    /// Draw the layer into `area` of a target of `target_size` physical
+    /// pixels, the region its chart frame was drawn into with
+    /// [`crate::RadialFrame::draw_in`] (#572): the viewport is `area`, the
+    /// scissor `area` clipped to the target. `area` has this layer's
+    /// [`Self::size`]; another size records nothing and returns
+    /// [`crate::FiggyError::StalePreparedFrame`].
+    pub fn draw_overlay_in(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target_size: (u32, u32),
+        area: crate::layout::Rect,
+    ) -> crate::Result<()> {
+        if (area.width, area.height) != self.size {
+            return Err(crate::FiggyError::StalePreparedFrame {
+                reason: format!(
+                    "radial annotation layer of {}x{} px drawn into an area of {}x{} px",
+                    self.size.0, self.size.1, area.width, area.height
+                ),
+            });
+        }
+        if let Some(clip) = crate::data_render::clamp_rect_to_target(area, target_size) {
+            self.draw(pass, self.target.as_ref(), area, clip);
+        }
+        Ok(())
+    }
+
+    /// The export's draw into its own single-sample target.
+    pub(crate) fn draw_overlay_export(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let area = self.area_at_origin();
+        self.draw(pass, None, area, area);
+    }
+
+    fn area_at_origin(&self) -> crate::layout::Rect {
+        crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width: self.size.0,
+            height: self.size.1,
         }
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: &LayerTexture) {
-        let Some(pipeline) = &self.pipeline else {
+    /// Record the overlay with `target`, or the single-sample pipeline when
+    /// `None`, at `area` clipped to `clip`; nothing for a hidden layer or a
+    /// layer that draws nothing.
+    fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: Option<&wgpu::RenderPipeline>,
+        area: crate::layout::Rect,
+        clip: crate::layout::Rect,
+    ) {
+        let (Some(layer), Some(pipeline)) = (
+            self.rasters.overlay.as_ref().filter(|_| self.visible),
+            target.or(self.pipeline.as_ref()),
+        ) else {
             return;
         };
-        pass.set_viewport(0.0, 0.0, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
-        pass.set_scissor_rect(0, 0, self.size.0, self.size.1);
+        pass.set_viewport(
+            area.x as f32,
+            area.y as f32,
+            area.width as f32,
+            area.height as f32,
+            0.0,
+            1.0,
+        );
+        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &layer.bind_group, &[]);
         pass.draw(0..3, 0..1);
@@ -1035,15 +1110,17 @@ impl RasterKey {
 /// raster per distinct input, one frame per raster and visibility.
 pub(crate) struct RadialAnnotationCache {
     format: wgpu::TextureFormat,
+    sample_count: u32,
     pipeline: Option<AnnotationPipeline>,
     rasters: Option<(RasterKey, Arc<AnnotationRasters>)>,
     frame: Option<(RasterKey, bool, Arc<BoundedAnnotationFrame>)>,
 }
 
 impl RadialAnnotationCache {
-    pub fn new(format: wgpu::TextureFormat) -> Self {
+    pub fn new(format: wgpu::TextureFormat, sample_count: u32) -> Self {
         Self {
             format,
+            sample_count,
             pipeline: None,
             rasters: None,
             frame: None,
@@ -1145,6 +1222,7 @@ impl RadialAnnotationCache {
                                     &gpu.device(),
                                     gpu.pipeline_cache(),
                                     self.format,
+                                    self.sample_count,
                                 )
                             })
                             .upload(gpu, ledger, label, size, &rgba)
@@ -1166,6 +1244,7 @@ impl RadialAnnotationCache {
         let frame = Arc::new(BoundedAnnotationFrame {
             rasters,
             pipeline: self.pipeline.as_ref().map(|p| p.pipeline.clone()),
+            target: self.pipeline.as_ref().and_then(|p| p.target.clone()),
             visible: layer.visible,
             size,
         });

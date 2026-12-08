@@ -1104,3 +1104,201 @@ fn a_registered_draw_skips_a_series_without_a_resident_source() {
         "only the resident series is drawn"
     );
 }
+
+/// A chart (#573) at `panel` drawing one series of `kind`: on a 3D chart a
+/// surface, a 3D line or 3D markers, whose box takes the colour bar's range
+/// as its z range; `flat` is the rectangular chart's line with markers.
+/// `with_series` false registers the same chart without it.
+fn edge_chart(
+    r: &mut Renderer,
+    panel: Rect,
+    kind: &str,
+    with_series: bool,
+) -> (ChartId, ChartView) {
+    use crate::data_config::{
+        DataScatterStyleConfig, FieldFillConfig, FieldSeries, FillMode, MatrixOrientation,
+        MatrixRef, Shading, XySeries,
+    };
+    const GRID: usize = 9;
+    let grid: Vec<f32> = (0..GRID).map(|i| i as f32 / (GRID - 1) as f32).collect();
+    let mut matrix = Vec::with_capacity(GRID);
+    for (i, x) in grid.iter().enumerate() {
+        let id = format!("g{i}");
+        let column: Vec<f32> = grid
+            .iter()
+            .map(|y| (-((x - 0.5).powi(2) + (y - 0.5).powi(2)) * 6.0).exp())
+            .collect();
+        r.upsert_column(&id, &column).unwrap();
+        matrix.push(id);
+    }
+    r.upsert_column("g", &grid).unwrap();
+    let rising: Vec<f32> = grid.iter().map(|t| 0.2 + 0.6 * t).collect();
+    r.upsert_column("gz", &rising).unwrap();
+    let falling: Vec<f32> = grid.iter().map(|t| 0.9 - 0.8 * t).collect();
+    r.upsert_column("gw", &falling).unwrap();
+    let mut config = base_config();
+    config.chart_area = ChartArea(panel);
+    let mut colorbar = crate::default::default_colorbar_options();
+    colorbar.axis.min = 0.0;
+    colorbar.axis.max = 1.0;
+    config.colorbar = Some(colorbar);
+    if kind != "flat" {
+        config.set_view_3d(Some(crate::View3d::default()));
+    }
+    let line = DataLineStyleConfig::new()
+        .with_line_style(LineStylePreset::Solid)
+        .with_line_color(Color::new(0.1, 0.2, 0.6, 1.0))
+        .with_line_width(4.0)
+        .with_fill(None)
+        .with_fill_color(None)
+        .with_interpolation(crate::data_config::LineInterpolation::Linear);
+    let markers = DataScatterStyleConfig::new()
+        .with_point_color(Color::new(0.8, 0.2, 0.1, 1.0))
+        .with_point_shape(crate::ScatterShape::CircleFilled)
+        .with_point_size(12.0)
+        .with_point_style_table(None)
+        .with_point_style_index_column(None)
+        .with_point_style_overrides(None)
+        .with_point_color_map(None)
+        .with_point_size_map(None);
+    let series = match kind {
+        "surface" => SeriesConfig::new(
+            kind,
+            "g",
+            "g",
+            DataRenderType::Field(
+                FieldSeries::new(MatrixRef::new(
+                    matrix.into_iter().map(Into::into).collect(),
+                    MatrixOrientation::ColumnsAreX,
+                ))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Interpolated)
+                        .with_opacity(1.0),
+                )),
+            ),
+        ),
+        "line" => SeriesConfig::new(kind, "g", "gw", DataRenderType::Xy(XySeries::line(line)))
+            .with_z_column(Some("gz".into())),
+        "points" => SeriesConfig::new(
+            kind,
+            "g",
+            "gw",
+            DataRenderType::Xy(XySeries::new(Some(markers), None)),
+        )
+        .with_z_column(Some("gz".into())),
+        "flat" => series(kind, "a"),
+        _ => unreachable!("a series kind of the test"),
+    };
+    let series = if with_series {
+        vec![series]
+    } else {
+        Vec::new()
+    };
+    let id = r.register_chart(config.clone(), series).unwrap();
+    let view = r
+        .create_chart_view(&Chart::new(config), panel, crate::ViewOptions::new())
+        .unwrap();
+    (id, view)
+}
+
+// A 3D panel that reaches past the target's right or bottom edge, or both,
+// draws its data clipped to the target (#573): surfaces, 3D lines and 3D
+// markers alike, at 1x and 4x. Every pixel it covers, chrome and data, is
+// the pixel of the same frame painted into a target that holds the whole
+// panel, byte for byte, at an even and an odd offset, and a pick on the
+// visible part finds the series. A rectangular panel, which draws its
+// bodies directly when clipped, is clipped the same way.
+#[test]
+fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
+    let _fonts = font_lock();
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        r.enable_gpu_picking_now().unwrap();
+        for (x, y) in [(40, 30), (41, 33)] {
+            let panel = Rect {
+                x,
+                y,
+                width: PANEL.width,
+                height: PANEL.height,
+            };
+            let whole = (x + PANEL.width + 20, y + PANEL.height + 20);
+            let cut = (x + PANEL.width - 70, y + PANEL.height - 60);
+            for kind in ["surface", "line", "points", "flat"] {
+                let (id, mut view) = edge_chart(&mut r, panel, kind, true);
+                let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);
+                let mut frame = prepare(&mut r, id, &mut view);
+                assert!(
+                    frame
+                        .items
+                        .iter()
+                        .all(|item| item.resident_display.is_some()),
+                    "{kind}: the panel has its composite"
+                );
+                if kind == "flat" {
+                    // A clipped rectangular panel draws its bodies directly,
+                    // so the whole panel is drawn directly too: the cache
+                    // rounds a few levels apart from the direct draw.
+                    for item in &mut frame.items {
+                        item.resident_display = None;
+                    }
+                }
+                let bare_frame = prepare(&mut r, bare, &mut bare_view);
+                let full = try_paint(&r, &frame, samples, whole).unwrap();
+                for size in [(cut.0, whole.1), (whole.0, cut.1), cut] {
+                    let context = format!("{kind} at ({x}, {y}) {samples}x in {size:?}");
+                    let clipped = try_paint(&r, &frame, samples, size).unwrap();
+                    let without = try_paint(&r, &bare_frame, samples, size).unwrap();
+                    let row = |image: &[u8], width: u32, at: u32| {
+                        let start = (at * width * 4) as usize;
+                        image[start..start + (size.0 * 4) as usize].to_vec()
+                    };
+                    for at in 0..size.1 {
+                        assert!(
+                            row(&clipped, size.0, at) == row(&full, whole.0, at),
+                            "{context}: row {at} differs from the panel drawn whole"
+                        );
+                    }
+                    // The data is drawn: a pixel the series inks, with its
+                    // four neighbours, lies in the visible part.
+                    let inked = |px: u32, py: u32| {
+                        let i = ((py * size.0 + px) * 4) as usize;
+                        clipped[i..i + 4] != without[i..i + 4]
+                    };
+                    let (px, py) = (x + 1..size.0 - 1)
+                        .flat_map(|px| (y + 1..size.1 - 1).map(move |py| (px, py)))
+                        .find(|&(px, py)| {
+                            inked(px, py)
+                                && inked(px - 1, py)
+                                && inked(px + 1, py)
+                                && inked(px, py - 1)
+                                && inked(px, py + 1)
+                        })
+                        .unwrap_or_else(|| panic!("{context}: no data drawn"));
+                    let picked = r
+                        .pick_chart(
+                            id,
+                            GpuPickRequest::new(
+                                [px as f32 + 0.5, py as f32 + 0.5],
+                                panel,
+                                1.0,
+                                2.0,
+                            ),
+                        )
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    assert_eq!(
+                        picked.owner.map(|owner| owner.series_id).as_deref(),
+                        Some(kind),
+                        "{context}: the pick at ({px}, {py}) finds the series"
+                    );
+                }
+                drop((frame, bare_frame));
+                r.remove_chart(id).unwrap();
+                r.remove_chart(bare).unwrap();
+            }
+        }
+    }
+}

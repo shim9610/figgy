@@ -187,6 +187,14 @@ pub(super) fn push_fit_column_stamp(
             pool.allocation_epoch(id)
                 .map(FitColumnSourceStamp::ResidentAllocation)
         })
+        // A record, ragged or triangle column (a box plot's `y_column`,
+        // #570): stamped by its upload's allocation epoch, a generation
+        // (ARCHITECTURE "Identity and staleness checks"), so a re-upload
+        // invalidates the fit as a column's does.
+        .or_else(|| {
+            pool.composite_allocation_epoch(id)
+                .map(FitColumnSourceStamp::ResidentAllocation)
+        })
         .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
     columns.push(FitColumnStamp {
         role,
@@ -246,7 +254,26 @@ pub(super) fn build_fit_token_from_state(
         // A DataLess series reads no column (#203, #234): it fits from its
         // SSOT at commit, so it stamps none.
         // Range links read no column either (#357).
-        if !item.is_dataless() && item.render_type.range_links().is_none() {
+        if let Some(boxes) = item.render_type.box_plot() {
+            // A box plot reads its positions, its record (absent for a
+            // violin without boxes), its ragged outliers and violin curves
+            // and its plain columns (#570): each stamps the token, so a
+            // re-upload of any invalidates the fit.
+            push_fit_column_stamp(
+                pool,
+                streaming_sources,
+                &mut columns,
+                FIT_ROLE_X,
+                &item.x_column,
+            )?;
+            let read = std::iter::once(item.y_column.as_str())
+                .filter(|id| !id.is_empty())
+                .chain(boxes.ragged_columns())
+                .chain(boxes.plain_columns());
+            for id in read {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
+            }
+        } else if !item.is_dataless() && item.render_type.range_links().is_none() {
             push_fit_column_stamp(
                 pool,
                 streaming_sources,
@@ -1445,6 +1472,34 @@ impl Renderer {
                         own,
                         &state.series,
                         measured,
+                    )?;
+                    match direction {
+                        crate::data_config::CategoryBarDirection::Vertical if y => {
+                            y_extent.union(&extent)
+                        }
+                        crate::data_config::CategoryBarDirection::Horizontal if x => {
+                            x_extent.union(&extent)
+                        }
+                        _ => {}
+                    }
+                }
+                // A box plot fits its value axis to its record's, outliers'
+                // and points' statistics, as `Chart::auto_fit_layer_union`
+                // fits it (#570); its positions sit on a categorical axis.
+                for item in &state.series {
+                    if item.render_type.box_plot().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if !(x || y) {
+                        continue;
+                    }
+                    let own = state.config.layer_of_series(&item.series_id);
+                    let (extent, direction) = crate::chart::box_plot_value_extent(
+                        &self.pool,
+                        &state.config,
+                        own,
+                        std::slice::from_ref(item),
                     )?;
                     match direction {
                         crate::data_config::CategoryBarDirection::Vertical if y => {

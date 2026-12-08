@@ -118,6 +118,17 @@ impl SeriesLayers<'_> {
             energy_levels: None,
         }
     }
+
+    /// Whether the series draws through a 3D panel's composite with the
+    /// depth test (`issue_series_surfaces`): its surface, floor contour, 3D
+    /// arrows, lines or markers, which no direct draw issues.
+    pub(crate) fn draws_3d(&self) -> bool {
+        self.surface.is_some()
+            || self.floor.is_some()
+            || self.line_3d.is_some()
+            || self.scatter_3d.is_some()
+            || self.vector_3d.is_some()
+    }
 }
 
 /// Clamp a rect into `(0..target.0, 0..target.1)`. Returns `None` if the

@@ -344,15 +344,22 @@ impl Renderer {
                     // untouched.
                     // Bundle every series's primitives for the panel into one call.
 
-                    // Cached bodies cover the whole panel; a panel the target clips
-                    // draws them directly, as before.
+                    // Cached bodies cover the whole panel; a flat panel the
+                    // target clips draws them directly, as before. A 3D
+                    // panel's data draws only through its composite, with
+                    // its depth, so it blits the composite clipped by the
+                    // target (#573).
                     let cached = item
                         .resident_display
                         .as_ref()
                         .filter(|_| {
-                            panel_rect.x.checked_add(panel_rect.width) <= Some(target_size.0)
+                            (panel_rect.x.checked_add(panel_rect.width) <= Some(target_size.0)
                                 && panel_rect.y.checked_add(panel_rect.height)
-                                    <= Some(target_size.1)
+                                    <= Some(target_size.1))
+                                || series_layers
+                                    .piece(0)
+                                    .iter()
+                                    .any(data_render::SeriesLayers::draws_3d)
                         })
                         .map(|display| AxisLayer {
                             pipeline: &item.axis_pipeline,

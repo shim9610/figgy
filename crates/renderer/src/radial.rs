@@ -29,6 +29,8 @@ mod bind;
 mod create;
 mod frame;
 mod prepare;
+#[cfg(test)]
+mod region_tests;
 mod render;
 #[cfg(test)]
 mod snap_tests;
@@ -157,14 +159,18 @@ pub enum RadialExportBackground {
     Color(crate::Color),
 }
 
-/// Immutable GPU snapshot. Its shader draws straight into a same-format,
-/// single-sample target; four analytic subpixel samples provide edge AA.
-/// Labels are rasterized at the requested output resolution, never upscaled.
+/// Immutable GPU snapshot. Its shader draws straight into a region of a
+/// target of the renderer's format and sample count; analytic subpixel
+/// samples provide edge AA. Labels are rasterized at the requested output
+/// resolution, never upscaled.
 pub struct RadialFrame {
     decorations: crate::HitMap<RadialChart>,
     gpu: RendererDevice,
     size: (u32, u32),
+    /// The single-sample pipeline: exports, and a single-sample host target.
     pipeline: wgpu::RenderPipeline,
+    /// The host target's pipeline when it is multisampled (#572).
+    target: Option<wgpu::RenderPipeline>,
     bind_group: wgpu::BindGroup,
     pick_pipeline: wgpu::ComputePipeline,
     pick_layout: wgpu::BindGroupLayout,
@@ -358,7 +364,7 @@ mod shading_tolerance_tests {
     fn renderer() -> RadialCache {
         let (device, queue) = crate::test_gpu::device();
         let pipelines =
-            RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+            RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, 1).unwrap();
         RadialCache::new(
             RendererDevice::new(device, queue).expect("figgy poll thread"),
             &pipelines,

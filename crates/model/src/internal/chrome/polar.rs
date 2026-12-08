@@ -328,7 +328,7 @@ fn centered_origin(center: (f32, f32), m: TextExtents) -> (f32, f32) {
 }
 
 /// The box of `text` centred on `center` ([`label_rect`] at its origin).
-fn centered_rect(center: (f32, f32), m: TextExtents) -> RectF {
+pub(crate) fn centered_rect(center: (f32, f32), m: TextExtents) -> RectF {
     label_rect(centered_origin(center, m), m)
 }
 

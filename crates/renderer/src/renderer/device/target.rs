@@ -439,6 +439,9 @@ impl Renderer {
                 );
             }
         }
+        // The new set has no radial pipelines: the next radial call creates
+        // them for this target, and a format the radial chart cannot draw
+        // into is refused there, not here (#512, #572).
         self.surface_format = surface_format;
         self.target_sample_count = target_sample_count;
         self.target_pipeline_generation = target_pipeline_generation;
