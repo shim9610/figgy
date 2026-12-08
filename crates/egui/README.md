@@ -235,6 +235,140 @@ cargo run --release -p egui_figure --example monotonic_bench -- \
 above the plot: `cargo run --release -p egui_figure --example
 monotonic_bench -- --demo --samples 10000000`.
 
+### Realtime updates
+
+Data that is rewritten or appended every frame on the general `Plot`
+items, beside egui_plot where it has the item
+(`examples/realtime_bench.rs`; egui_plot is a dev-dependency of that
+example only). `Plot` uploads an item's columns again when its `revision`
+or length changes, whole columns each time.
+
+Frame times on lavapipe, a software rasteriser. "Idle" is the same plot
+with its data left alone.
+
+| Scenario | Size | `Plot` median | `Plot` p95 | Column upload | `Plot` idle | egui_plot median | egui_plot p95 |
+|---|---|---|---|---|---|---|---|
+| `Points`, all rewritten | 10k | 58.8 ms | 70.6 ms | 0.41 ms | 12.5 ms | 18.1 ms | 21.4 ms |
+| | 100k | 290 ms | 324 ms | 2.0 ms | 11.8 ms | 115 ms | 138 ms |
+| | 1M | 2,243 ms | 2,520 ms | 15.4 ms | 12.5 ms | 986 ms | 1,018 ms |
+| `Line`, 100 points appended | 10k | 64.5 ms | 85.3 ms | 0.38 ms | 11.4 ms | 15.5 ms | 20.2 ms |
+| | 100k | 214 ms | 259 ms | 2.0 ms | 12.4 ms | 20.0 ms | 24.3 ms |
+| | 1M | 1,479 ms | 1,693 ms | 17.0 ms | 12.3 ms | 45.0 ms | 49.0 ms |
+| `Line`, window sliding by 100 | 10k | 45.6 ms | 52.8 ms | 0.27 ms | | 17.0 ms | 22.1 ms |
+| | 100k | 215 ms | 267 ms | 1.8 ms | | 18.6 ms | 23.6 ms |
+| | 1M | 1,488 ms | 1,739 ms | 17.4 ms | | 46.7 ms | 56.0 ms |
+| `BarChart`, all values changing | 100 | 29.1 ms | 35.3 ms | 0.10 ms | 11.5 ms | 14.7 ms | 18.5 ms |
+| | 10k | 689 ms | 799 ms | 0.30 ms | 11.8 ms | 108 ms | 126 ms |
+| `Heatmap`, all rewritten | 256² | 123 ms | 141 ms | 41.6 ms | 12.0 ms | 76.0 ms | 87.0 ms |
+| | 1024² | 556 ms | 651 ms | 457 ms | 12.3 ms | 762 ms | 822 ms |
+| | 2048² | 1,928 ms | 2,206 ms | 1,819 ms | 12.3 ms | does not draw | |
+| `Candles`, one appended | 1k | 22.4 ms | 28.8 ms | 0.59 ms | 11.1 ms | no item | |
+| | 100k | 411 ms | 459 ms | 4.8 ms | 11.4 ms | no item | |
+
+Memory:
+
+| Scenario | Size | `Plot` host data | `Plot` peak RSS beyond the data | figgy GPU memory | egui_plot host data | egui_plot peak RSS beyond the data |
+|---|---|---|---|---|---|---|
+| `Points` | 10k | 0.1 MiB | 196 MiB | 29 MiB | 0.2 MiB | 127 MiB |
+| | 100k | 0.8 MiB | 264 MiB | 29 MiB | 1.5 MiB | 234 MiB |
+| | 1M | 7.6 MiB | 851 MiB | 45 MiB | 15.3 MiB | 1,200 MiB |
+| `Line`, appended | 10k | 0.3 MiB | 214 MiB | 29 MiB | 0.3 MiB | 115 MiB |
+| | 100k | 1.3 MiB | 297 MiB | 29 MiB | 1.7 MiB | 119 MiB |
+| | 1M | 11.6 MiB | 387 MiB | 45 MiB | 15.3 MiB | 127 MiB |
+| `BarChart` | 100 | under 0.1 MiB | 187 MiB | 29 MiB | under 0.1 MiB | 113 MiB |
+| | 10k | under 0.1 MiB | 217 MiB | 29 MiB | under 0.1 MiB | 133 MiB |
+| `Heatmap` | 256² | 0.3 MiB | 192 MiB | 29 MiB | 0.5 MiB | 172 MiB |
+| | 1024² | 4.0 MiB | 198 MiB | 29 MiB | 8.0 MiB | 692 MiB |
+| | 2048² | 16.0 MiB | 324 MiB | 77 MiB | | |
+| `Candles` | 1k | under 0.1 MiB | 187 MiB | 29 MiB | | |
+| | 100k | 2.3 MiB | 260 MiB | 29 MiB | | |
+
+What the numbers say:
+
+- **On this adapter egui_plot is faster in every scenario but the 1024²
+  heatmap**: about 2–3 times for the scatter, 4 times (10k) to 33 times
+  (1M) for the line, 2–6 times for the bars. These are software-rasteriser
+  numbers. `Plot` draws on the GPU, and here the GPU is the CPU: at 1M
+  points the main thread waits in the renderer's prepare (the pick ink
+  masks) and in the frame's submit. They do not say how the two compare on
+  a hardware GPU; the demo below measures that.
+- **A changed frame is a full redraw.** An idle `Plot` frame is about
+  12 ms at every size. A frame after a change is 22–65 ms at the smallest
+  sizes of the scatter, line, bars and candles, and grows with the size,
+  whatever the size of the change: one appended candle or 100 appended
+  points redraw the whole series.
+- **The upload is not the cost for items of a few columns.** Two columns
+  of 1M values upload in 15–17 ms, about 8 ns per value, of a 1.5–2.2 s
+  frame. At 1M, `Plot::show` as a whole takes 64–67 ms of the frame; the
+  part outside the upload was not broken down.
+- **The upload is the cost for a heatmap**
+  ([#588](https://github.com/shim9610/figgy/issues/588)). A heatmap's
+  field is one column per x position, so a frame replaces `W + 2` columns.
+  Writing the values takes 0.7 ms, 8.9 ms and 34 ms at the three sizes; the
+  rest of the 42 ms, 457 ms and 1,819 ms is per-call work in the
+  renderer's `upsert_column`, which copies the column pool's slot table on
+  every call. The cost grows with the square of the column count.
+- **A bar chart of 10k categories spends its frame on the category axis**
+  ([#589](https://github.com/shim9610/figgy/issues/589)): the upload is
+  0.3 ms, and the renderer measures and rasterizes the axis on the CPU
+  after every change.
+- **An item has one revision.** A change re-uploads every column of the
+  item: a scatter's x with its y, a heatmap's x and y with its field.
+- egui_plot's `Heatmap` does not draw the 2048² field: its 4.2M tiles need
+  a 336 MB vertex buffer, above wgpu's default 256 MiB buffer limit.
+  egui_plot has no candle item.
+
+**Method.**
+
+- lavapipe (llvmpipe, LLVM 20.1.2, 4 cores), a release build, a 1280×720
+  frame at 1 pixel per point, rendered headlessly through egui_kittest's
+  wgpu renderer. One run per row, each in its own process: 120 measured
+  frames after 3 settling frames; 20 frames for egui_plot at 1M points and
+  at 1024².
+- A frame time is egui's pass, the plot's work, the GPU's work and the
+  readback of the frame together. The host's own rewrite of its data runs
+  before the clock starts.
+- The column upload is the span from the plot's first look at an item's
+  column to the end of the last column's write into the renderer's staging
+  buffer, taken by wrapping the host's `ColumnSource`s. It covers every
+  `upsert_column` call of the frame but the last one's commit.
+- The host holds `f32` columns (`f64` for the line's and the candles' x)
+  for figgy and egui_plot's own types for egui_plot: borrowed
+  `PlotPoint`s, and a `Vec` of bars or of tile values built every frame,
+  as its `BarChart` and `Heatmap` take them by value.
+- Memory is read as for the live plot above: `VmHWM` less the host's data and
+  the process's memory before the run. An egui_plot case runs without
+  figgy installed. figgy GPU memory is the renderer's own count.
+
+Reproduce (`--scenario scatter|line|bars|heatmap|candles`, `--n` the
+size or a heatmap's side, `--mode append|slide` and `--step` for the line,
+`--static` for the idle frame, `--case egui_plot` for egui_plot):
+
+```sh
+cargo run --release -p egui_figure --example realtime_bench -- \
+    --scenario scatter --n 1000000 --frames 120
+cargo run --release -p egui_figure --example realtime_bench -- \
+    --scenario line --mode slide --n 1000000 --step 100 --frames 120
+cargo run --release -p egui_figure --example realtime_bench -- \
+    --scenario heatmap --n 1024 --frames 20 --case egui_plot
+```
+
+`--demo` opens a scenario in an eframe window on the machine's own GPU,
+with the frame time, the upload time and the host's own update time above
+the plot. In PowerShell, one line per scenario:
+
+```powershell
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario scatter --n 1000000
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --mode append --n 1000000 --step 100
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --mode slide --n 1000000 --step 100
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario bars --n 10000
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario candles --n 100000
+```
+
+Add `--case egui_plot` to see egui_plot on the same data, and `--static`
+for the idle frame.
+
 ## Interactions
 
 | Input | What it does |
@@ -289,6 +423,7 @@ widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
 cargo run -p egui_figure --example gallery
 cargo run -p egui_figure --example live_dashboard
 cargo run --release -p egui_figure --example monotonic_bench -- --demo
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario scatter
 cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 ```
 
