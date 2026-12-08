@@ -75,9 +75,9 @@ pub(crate) struct Options {
     pub(crate) include_y: Option<[f64; 2]>,
     pub(crate) default_x: Option<[f64; 2]>,
     pub(crate) default_y: Option<[f64; 2]>,
-    pub(crate) allow_zoom: bool,
-    pub(crate) allow_drag: bool,
-    pub(crate) allow_scroll: bool,
+    pub(crate) allow_zoom: egui::Vec2b,
+    pub(crate) allow_drag: egui::Vec2b,
+    pub(crate) allow_scroll: egui::Vec2b,
     pub(crate) allow_boxed_zoom: bool,
     pub(crate) allow_double_click_reset: bool,
     pub(crate) allow_plot_area_edit: bool,
@@ -99,6 +99,8 @@ pub(crate) struct Options {
     pub(crate) auto_fit: AutoFit,
     /// The user may select, move and resize the plot's typesetting.
     pub(crate) edit_decorations: bool,
+    /// The tool row in the plot's corner.
+    pub(crate) toolbox: bool,
 }
 
 impl Default for Options {
@@ -112,9 +114,9 @@ impl Default for Options {
             include_y: None,
             default_x: None,
             default_y: None,
-            allow_zoom: true,
-            allow_drag: true,
-            allow_scroll: true,
+            allow_zoom: egui::Vec2b::TRUE,
+            allow_drag: egui::Vec2b::TRUE,
+            allow_scroll: egui::Vec2b::TRUE,
             allow_boxed_zoom: true,
             allow_double_click_reset: true,
             allow_plot_area_edit: false,
@@ -131,6 +133,7 @@ impl Default for Options {
             follow: true,
             auto_fit: AutoFit::default(),
             edit_decorations: false,
+            toolbox: false,
         }
     }
 }
@@ -213,21 +216,39 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// Zoom with Ctrl + scroll or a pinch (default: on).
-            pub fn allow_zoom(mut self, on: bool) -> Self {
-                self.options.allow_zoom = on;
+            /// Zoom with Ctrl + scroll or a pinch (default: on), per axis:
+            /// a `bool` sets both, `[x, y]` each. Over an axis's tick
+            /// labels the zoom moves only that axis; inside the plot,
+            /// Ctrl + Shift + scroll zooms only x and Ctrl + Alt + scroll
+            /// only y (egui's horizontal and vertical scroll modifiers).
+            pub fn allow_zoom(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_zoom = on.into();
                 self
             }
 
-            /// Pan by dragging the plot (default: on).
-            pub fn allow_drag(mut self, on: bool) -> Self {
-                self.options.allow_drag = on;
+            /// Pan by dragging the plot (default: on), per axis as
+            /// [`Self::allow_zoom`].
+            pub fn allow_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_drag = on.into();
                 self
             }
 
-            /// Pan by scrolling (default: on).
-            pub fn allow_scroll(mut self, on: bool) -> Self {
-                self.options.allow_scroll = on;
+            /// Pan by scrolling (default: on), per axis as
+            /// [`Self::allow_zoom`].
+            pub fn allow_scroll(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_scroll = on.into();
+                self
+            }
+
+            /// A small row of tools in the plot's top right corner (default:
+            /// off): Pan, Box (a primary drag zooms to its box), X and Y (a
+            /// primary drag zooms that axis to its span) and Fit (back to
+            /// the automatic bounds). The chosen tool decides what a primary
+            /// drag does; the secondary drag's box zoom stays. Rectangular
+            /// plots only: a polar plot, a radar chart or a 3D plot shows
+            /// none.
+            pub fn toolbox(mut self, on: bool) -> Self {
+                self.options.toolbox = on;
                 self
             }
 

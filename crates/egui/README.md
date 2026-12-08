@@ -556,7 +556,14 @@ Add `--static` for the idle frame.
 | Drag the plot | Pans (`allow_drag`; `allow_plot_area_edit` moves and resizes the plot area instead) |
 | Scroll | Pans (`allow_scroll`) |
 | Ctrl + scroll, pinch | Zooms around the pointer (`allow_zoom`) |
+| Ctrl + scroll over an axis's tick labels | Zooms only that axis |
+| Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zooms only x, only y (egui's horizontal and vertical scroll modifiers) |
+| Toolbox (`.toolbox(true)`) | A row in the top right corner: Pan, Box (a primary drag zooms to its box), X and Y (a primary drag zooms that axis to its span), Fit (the automatic bounds) |
 | Secondary-button drag | Zooms to the box (`allow_boxed_zoom`) |
+
+`allow_zoom`, `allow_drag` and `allow_scroll` take a `bool` for both axes
+or `[x, y]`, as egui_plot's do. A y-only zoom never pauses a live plot's
+follow, and an x zoom keeps its right edge on the newest sample.
 | Double click | Returns to the automatic bounds (`allow_double_click_reset`) |
 | Click a legend entry | Hides or shows its item |
 | `link_axis`, `link_cursor` | Plots of one group share their bounds, or draw each other's cursor |

@@ -39,6 +39,11 @@ What to look at:
   as a drag on the plot does. Pan, zoom, box zoom, double click, hover,
   clicking data, the arrow keys and legend clicks work as before.
 - A host unlocks it with `.edit_decorations(true)` on the plot builder.
+- Hold Ctrl and scroll over the x axis's tick labels: only x zooms; over
+  the y axis's labels only y. Inside the plot, Ctrl + Shift + scroll zooms
+  only x and Ctrl + Alt + scroll only y.
+- A host adds a tool row with `.toolbox(true)`: Pan, Box, X, Y and Fit in
+  the plot's top right corner decide what a left drag does.
 
 ## The gallery in a scroll area
 
