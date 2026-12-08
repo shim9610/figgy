@@ -3,7 +3,7 @@ use crate::sink::Parts;
 use crate::text::MeasureText;
 
 use super::{
-    Config, RectF, Side, axis_anchor, axis_mut, axis_ref, placed_colorbar_rect, point_on_rect_side,
+    Config, RectF, Side, axis_anchor, axis_mut, axis_ref, colorbar_rect, point_on_rect_side,
     screen_offset_to_axis_title,
 };
 
@@ -870,7 +870,7 @@ impl Config {
         let Ok(da) = self.data_area() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
-        let rect = placed_colorbar_rect(self, &da, bar);
+        let rect = colorbar_rect(&self.chart_area, &da, self.chart_title.top_margin, bar);
         let new_offset = bar.axis.line_offset + d;
         // The axis runs along the strip's outer long edge, where
         // `point_on_rect_side` puts it.

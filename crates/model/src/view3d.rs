@@ -522,36 +522,6 @@ impl Config {
         })
     }
 
-    /// The screen rectangle the box and its axes' bands take for the
-    /// current camera, `[x0, y0, x1, y1]` in chart pixels: the projected
-    /// corners grown by the widest axis band, the band
-    /// [`Self::view_matrix`] keeps for the ticks, labels and titles when it
-    /// fits the box. The colour bar is anchored beside it (#578). `None`
-    /// when the chart is not 3D or a corner lies behind the eye.
-    pub(crate) fn box_band_extent(&self) -> Option<[f32; 4]> {
-        let m = self.view_matrix()?;
-        let band = (0..3)
-            .map(|k| axis_band(box_axis(self, k)))
-            .fold(0.0f32, f32::max);
-        let mut extent = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-        for t in View3d::corners() {
-            let p = m.project(t)?;
-            let (x, y) = (p[0] as f32, p[1] as f32);
-            extent = [
-                extent[0].min(x),
-                extent[1].min(y),
-                extent[2].max(x),
-                extent[3].max(y),
-            ];
-        }
-        Some([
-            extent[0] - band,
-            extent[1] - band,
-            extent[2] + band,
-            extent[3] + band,
-        ])
-    }
-
     /// The box edge axis `k` (0 x, 1 y, 2 z) is drawn on for the current
     /// camera: x and y on the floor edges nearest the eye, z on the
     /// vertical edge left-most on screen.
