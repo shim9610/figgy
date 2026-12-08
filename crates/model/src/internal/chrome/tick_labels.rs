@@ -243,6 +243,23 @@ pub fn each_category_tick_label(
     position: impl Fn(f64) -> (f32, f32),
     mut each: impl FnMut(TickText<'_>, (f32, f32)),
 ) {
+    each_measured_category_tick_label(axis, categories, side, measure, position, |text, at, _| {
+        each(text, at)
+    });
+}
+
+/// [`each_category_tick_label`] with the extents each label was measured
+/// with (#589): its own, and the tick row's ([`tick_row_extents`]), which
+/// its origin is placed from. A walk that places or boxes the labels reads
+/// them instead of measuring every label again.
+pub(crate) fn each_measured_category_tick_label(
+    axis: &AxisOptions,
+    categories: &[crate::config::Category],
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    mut each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) {
     let ls = &axis.label_style;
     if !(ls.visible && ls.label_visible) {
         return;
@@ -273,7 +290,7 @@ pub fn each_category_tick_label(
             TickText::Plain(plain) => plain.is_empty(),
             TickText::Power(rich) => rich.segments.is_empty(),
         };
-        (empty, position, label_rect(origin, metrics))
+        (empty, position, label_rect(origin, metrics), metrics)
     };
     // Only the categories centred in the axis' window are named (#205).
     let (from, to) = axis.data_range();
@@ -285,14 +302,15 @@ pub fn each_category_tick_label(
     // Each named label's box, measured once (#450): the row search
     // compares a label with the one `rows` on for every candidate row
     // count, which measured both again each time.
-    let boxes: Vec<(bool, (f32, f32), RectF)> = (first..end).map(placed).collect();
+    let boxes: Vec<(bool, (f32, f32), RectF, crate::text::TextExtents)> =
+        (first..end).map(placed).collect();
     let rows = stagger_rows(end - first, ls.font_size, |k| boxes[k].2);
     // One row's step away from the axis: the largest extent across it.
     let horizontal = matches!(side, Side::Top | Side::Bottom);
     let step = if rows > 1 {
         boxes
             .iter()
-            .map(|&(_, _, bounds)| {
+            .map(|&(_, _, bounds, _)| {
                 if horizontal {
                     bounds.height
                 } else {
@@ -305,7 +323,7 @@ pub fn each_category_tick_label(
     } else {
         0.0
     };
-    for (index, &(empty, position, bounds)) in (first..end).zip(&boxes) {
+    for (index, &(empty, position, bounds, extents)) in (first..end).zip(&boxes) {
         let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
             .into_iter()
             .all(f32::is_finite);
@@ -317,8 +335,38 @@ pub fn each_category_tick_label(
                 Side::Left => (position.0 - away, position.1),
                 Side::Right => (position.0 + away, position.1),
             };
-            each(text_of(index), position);
+            each(text_of(index), position, MeasuredTick { extents, row });
         }
+    }
+}
+
+/// The extents one tick label was measured with: its own, and the tick
+/// row's ([`tick_row_extents`]).
+#[derive(Clone, Copy)]
+pub(crate) struct MeasuredTick {
+    pub extents: crate::text::TextExtents,
+    pub row: crate::text::TextExtents,
+}
+
+impl MeasuredTick {
+    /// Where the label at `tick_pos` is drawn, as [`tick_label_placement`]
+    /// finds it from the same extents.
+    pub(crate) fn placement(
+        &self,
+        tick_pos: (f32, f32),
+        side: Side,
+        axis: &AxisOptions,
+    ) -> ((f32, f32), crate::text::TextExtents) {
+        let ls: &LabelStyle = &axis.label_style;
+        let origin = label_origin(
+            side,
+            tick_pos,
+            axis.major_tick_length,
+            (ls.label_offset_x, ls.label_offset_y),
+            self.extents,
+            self.row,
+        );
+        (origin, self.extents)
     }
 }
 
@@ -488,7 +536,19 @@ pub(crate) fn place_tick_text(
     offset: (f32, f32),
     sink: &mut dyn Sink,
 ) {
-    let (origin, extents) = tick_label_placement(text, tick_pos, side, axis, measure);
+    let placement = tick_label_placement(text, tick_pos, side, axis, measure);
+    place_tick_text_at(text, placement, axis, offset, sink);
+}
+
+/// [`place_tick_text`] of a label whose placement (its origin and extents,
+/// [`tick_label_placement`]) the caller already has.
+pub(crate) fn place_tick_text_at(
+    text: &TickText<'_>,
+    (origin, extents): ((f32, f32), crate::text::TextExtents),
+    axis: &AxisOptions,
+    offset: (f32, f32),
+    sink: &mut dyn Sink,
+) {
     let ls: &LabelStyle = &axis.label_style;
     let placed = PlacedText {
         text: match text {
@@ -551,33 +611,40 @@ pub(crate) fn colorbar_labels_reach(
     reach
 }
 
-/// Every tick label the axis on `side` draws, with its tick position, in
+/// Every tick label the axis on `side` draws, with its tick position and
+/// its placement ([`tick_label_placement`]: its origin and extents), in
 /// draw order, before the detached-axis translation. `majors` and `plan`
-/// are the axis' major ticks and timestamp plan in this pass (#444).
-pub(crate) fn each_axis_tick_label(
+/// are the axis' major ticks and timestamp plan in this pass (#444). A
+/// categorical axis hands out the extents its walk measured (#589); every
+/// other label is measured here, once.
+pub(crate) fn each_placed_axis_tick_label(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
     measure: &dyn MeasureText,
     majors: &[f64],
     plan: Option<&crate::chrome::time::TimestampTickPlan>,
-    mut each: impl FnMut(TickText<'_>, (f32, f32)),
+    mut each: impl FnMut(TickText<'_>, (f32, f32), ((f32, f32), crate::text::TextExtents)),
 ) {
     let ls = &axis.label_style;
     if !(ls.visible && ls.label_visible) {
         return;
     }
     if let Some(categories) = &axis.categories {
-        each_category_tick_label(
+        each_measured_category_tick_label(
             axis,
             categories,
             side.clone(),
             measure,
             |value| value_to_screen(value, axis, side.clone(), plot),
-            each,
+            |text, at, measured| each(text, at, measured.placement(at, side.clone(), axis)),
         );
         return;
     }
+    let mut each = |text: TickText<'_>, at: (f32, f32)| {
+        let placement = tick_label_placement(&text, at, side.clone(), axis, measure);
+        each(text, at, placement);
+    };
     if let LabelFormat::Timestamp(_) = &ls.format {
         for label in visible_timestamp_labels(axis, side.clone(), plot, measure, majors, plan) {
             let pos = value_to_screen(label.value, axis, side.clone(), plot);
@@ -814,11 +881,12 @@ mod category_stagger_tests {
         fn ramp(&mut self, _: crate::sink::Slot, _: RectF, _: &crate::config::ColorBarOptions) {}
     }
 
-    /// #450: placing a crowded categorical axis measures each label a
-    /// constant number of times, at 5 000 and 50 000 categories: the
-    /// staggered rows are searched on boxes measured once. Its own labels
-    /// (the bottom axis) and the corner a numeric left axis yields to
-    /// (which walks the bottom labels again) are each one placement.
+    /// #450, #589: placing a crowded categorical axis measures each label
+    /// once, at 5 000 and 50 000 categories: the staggered rows are
+    /// searched on boxes measured once, and the placement reads the same
+    /// extents. Its own labels (the bottom axis) and the corner a numeric
+    /// left axis yields to (which walks the bottom labels again) are each
+    /// one placement.
     #[test]
     fn a_crowded_axis_measures_each_label_a_constant_number_of_times() {
         let plot = RectF {
@@ -867,10 +935,11 @@ mod category_stagger_tests {
                 &mut Nothing,
             );
             let across = measure.0.get();
-            // One measure for the row search, one where the label is placed.
-            assert!(own <= 2 * n, "{n} categories: {own} measures of the labels");
-            // One for the row search, one for the resting box.
-            assert!(across <= 2 * n, "{n} categories: {across} measures across");
+            // One measure per label (#589): the row search, the placement
+            // and the resting box read the extents measured once. Before,
+            // each walk measured every label twice.
+            assert_eq!(own, n, "{n} categories: measures of the labels");
+            assert_eq!(across, n, "{n} categories: measures across");
         }
     }
 

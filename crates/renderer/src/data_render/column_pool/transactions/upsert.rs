@@ -2,6 +2,14 @@
 
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    /// Test support (#588): how many times an upsert on this thread copied
+    /// the slot and allocation epoch tables. Only a compaction does.
+    pub(in crate::data_render::column_pool) static UPSERT_TABLE_CLONES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 impl ColumnPool {
     pub(in crate::data_render::column_pool) fn begin_upsert_column_pairs_with<'a>(
         &'a mut self,
@@ -137,12 +145,15 @@ impl ColumnPool {
 
         let old_slot = self.slots.get(&id).cloned();
         let replaced_existing = old_slot.is_some();
-        let mut planned_slots = self.slots.clone();
         let mut planned_free = self.free.clone();
-        let mut planned_allocation_epochs = self.allocation_epochs.clone();
 
         let direct_offset = alloc_region_from(&mut planned_free, byte_size);
-        let (target, new_offset, mut command_encoder) = match direct_offset {
+        // The tables the provisional pool holds. A column that fits a free
+        // region leaves every other column where it is, so the live tables
+        // are edited and the rollback keeps the one entry the edit replaces
+        // (#588). Only a compaction, which moves every survivor, plans a
+        // second pair of tables.
+        let (target, new_offset, mut command_encoder, planned_tables) = match direct_offset {
             Ok(offset) => {
                 if let Some(old) = old_slot.as_ref() {
                     planned_free.push(FreeRegion {
@@ -151,10 +162,24 @@ impl ColumnPool {
                     });
                     Self::coalesce_free(&mut planned_free);
                 }
+                // Room for the one entry, so the inserts after the
+                // submission cannot allocate.
+                self.slots
+                    .try_reserve(1)
+                    .map_err(|error| AllocError::AllocationFailed {
+                        resource: "column registry",
+                        reason: error.to_string(),
+                    })?;
+                self.allocation_epochs.try_reserve(1).map_err(|error| {
+                    AllocError::AllocationFailed {
+                        resource: "allocation epoch registry",
+                        reason: error.to_string(),
+                    }
+                })?;
                 let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("figgy column atomic upsert"),
                 });
-                (PreparedUpsertTarget::InPlace, offset, encoder)
+                (PreparedUpsertTarget::InPlace, offset, encoder, None)
             }
             Err(direct_error) => {
                 let mut virtual_free = self.free.clone();
@@ -179,6 +204,10 @@ impl ColumnPool {
                 // caller's dependent batches are ready.  Pack survivors into
                 // a candidate instead; the old primary stays live in the
                 // rollback record until commit.
+                #[cfg(test)]
+                UPSERT_TABLE_CLONES.with(|count| count.set(count.get() + 1));
+                let mut planned_slots = self.slots.clone();
+                let planned_allocation_epochs = self.allocation_epochs.clone();
                 planned_slots.remove(&id);
                 let mut order: Vec<ColumnId> = planned_slots.keys().cloned().collect();
                 order.sort_by_key(|column_id| self.slots[column_id].offset);
@@ -223,7 +252,6 @@ impl ColumnPool {
                 } else {
                     None
                 };
-                if fresh_candidate.is_some() {}
                 let candidate = fresh_candidate.as_ref().or(self.backup.as_ref()).ok_or(
                     AllocError::Internal {
                         invariant: "atomic upsert candidate was prepared",
@@ -247,12 +275,19 @@ impl ColumnPool {
                     Some(candidate) => PreparedUpsertTarget::FreshCandidate(candidate),
                     None => PreparedUpsertTarget::BackupCandidate,
                 };
-                (target, offset, encoder)
+                (
+                    target,
+                    offset,
+                    encoder,
+                    Some((planned_slots, planned_allocation_epochs)),
+                )
             }
         };
 
         let relocates = !matches!(&target, PreparedUpsertTarget::InPlace);
         let invalidates_handles = replaced_existing || relocates;
+        // The pool's generation is the handles' (`handle_for`): moving it
+        // retires every handle issued before, with no per-column write.
         let next_generation = if invalidates_handles {
             self.checked_generation_successor()?
         } else {
@@ -263,31 +298,25 @@ impl ColumnPool {
         } else {
             self.layout_generation
         };
-        if invalidates_handles {
-            for slot in planned_slots.values_mut() {
-                slot.generation = next_generation;
-            }
-        }
 
         let slot = ColumnSlot {
             id: id.clone(),
             offset: new_offset,
             byte_size,
             len_values: n,
-            generation: next_generation,
             min,
             max,
             min_positive,
             uniform_step,
         };
         let handle = ColumnHandle {
-            generation: slot.generation,
+            generation: next_generation,
             offset: slot.offset,
             byte_size: slot.byte_size,
             len_values: slot.len_values,
         };
-        planned_allocation_epochs.insert(id.clone(), allocation_epoch);
-        planned_slots.insert(id, slot);
+        // The entry's keys, cloned while failing is still free.
+        let (slot_key, epoch_key) = (id.clone(), id.clone());
         let target_buffer = match &target {
             PreparedUpsertTarget::InPlace => &self.primary,
             PreparedUpsertTarget::FreshCandidate(candidate) => candidate,
@@ -340,11 +369,28 @@ impl ColumnPool {
                 }
             }
         };
-        let old_slots = std::mem::replace(&mut self.slots, planned_slots);
+        let tables_rollback = match planned_tables {
+            // The reserved capacity takes the entry: neither insert
+            // allocates.
+            None => UpsertTablesRollback::Entry {
+                id,
+                slot: self.slots.insert(slot_key, slot),
+                allocation_epoch: self.allocation_epochs.insert(epoch_key, allocation_epoch),
+            },
+            Some((mut planned_slots, mut planned_allocation_epochs)) => {
+                planned_allocation_epochs.insert(epoch_key, allocation_epoch);
+                planned_slots.insert(slot_key, slot);
+                UpsertTablesRollback::Snapshot {
+                    slots: std::mem::replace(&mut self.slots, planned_slots),
+                    allocation_epochs: std::mem::replace(
+                        &mut self.allocation_epochs,
+                        planned_allocation_epochs,
+                    ),
+                }
+            }
+        };
         let old_free = std::mem::replace(&mut self.free, planned_free);
         let old_generation = std::mem::replace(&mut self.generation, next_generation);
-        let old_allocation_epochs =
-            std::mem::replace(&mut self.allocation_epochs, planned_allocation_epochs);
         let old_allocation_epoch_counter =
             std::mem::replace(&mut self.allocation_epoch_counter, allocation_epoch);
         let old_layout_generation =
@@ -353,10 +399,9 @@ impl ColumnPool {
         Ok(ColumnUpsert {
             pool: self,
             rollback: Some(UpsertRollback {
-                slots: old_slots,
+                tables: tables_rollback,
                 free: old_free,
                 generation: old_generation,
-                allocation_epochs: old_allocation_epochs,
                 allocation_epoch_counter: old_allocation_epoch_counter,
                 layout_generation: old_layout_generation,
                 buffer: buffer_rollback,
@@ -529,14 +574,13 @@ impl ColumnPool {
             offset: region_offset,
             byte_size,
             len_values: n,
-            generation: self.generation,
             min,
             max,
             min_positive,
             uniform_step,
         };
         let handle = ColumnHandle {
-            generation: slot.generation,
+            generation: self.generation,
             offset: slot.offset,
             byte_size: slot.byte_size,
             len_values: slot.len_values,

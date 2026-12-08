@@ -211,12 +211,39 @@ impl Drop for ColumnUpsert<'_> {
             return;
         };
 
-        std::mem::swap(&mut self.pool.slots, &mut rollback.slots);
+        match &mut rollback.tables {
+            // The entry goes back in place, or out again: its key is in
+            // both tables, so neither write allocates.
+            UpsertTablesRollback::Entry {
+                id,
+                slot,
+                allocation_epoch,
+            } => {
+                match (slot.take(), self.pool.slots.get_mut(id.as_str())) {
+                    (Some(old), Some(live)) => *live = old,
+                    _ => {
+                        self.pool.slots.remove(id.as_str());
+                    }
+                }
+                match (
+                    allocation_epoch.take(),
+                    self.pool.allocation_epochs.get_mut(id.as_str()),
+                ) {
+                    (Some(old), Some(live)) => *live = old,
+                    _ => {
+                        self.pool.allocation_epochs.remove(id.as_str());
+                    }
+                }
+            }
+            UpsertTablesRollback::Snapshot {
+                slots,
+                allocation_epochs,
+            } => {
+                std::mem::swap(&mut self.pool.slots, slots);
+                std::mem::swap(&mut self.pool.allocation_epochs, allocation_epochs);
+            }
+        }
         std::mem::swap(&mut self.pool.free, &mut rollback.free);
-        std::mem::swap(
-            &mut self.pool.allocation_epochs,
-            &mut rollback.allocation_epochs,
-        );
         self.pool.generation = rollback.generation;
         self.pool.allocation_epoch_counter = rollback.allocation_epoch_counter;
         self.pool.layout_generation = rollback.layout_generation;
@@ -263,7 +290,7 @@ impl ColumnSourcesBatch<'_> {
         let mut missing = false;
         let handles = std::array::from_fn(|k| match self.candidate.slots.get(ids[k]) {
             Some(slot) => ColumnHandle {
-                generation: slot.generation,
+                generation: self.candidate.generation,
                 offset: slot.offset,
                 byte_size: slot.byte_size,
                 len_values: slot.len_values,

@@ -45,6 +45,16 @@ pub(crate) struct CanvasSink<'a> {
     text_error: Option<crate::FiggyError>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test support (#589): draw a text whose box is outside the canvas, as
+    /// before the skip.
+    pub(crate) static DRAW_OFF_CANVAS_TEXT: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Test support (#589): how many texts the sink skipped as off canvas.
+    pub(crate) static TEXTS_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<'a> CanvasSink<'a> {
     /// A sink in the raster's own frame (origin zero, scale one).
     pub(crate) fn new(
@@ -111,6 +121,38 @@ impl<'a> CanvasSink<'a> {
         output_rect(self.origin, self.scale, r)
     }
 
+    /// Whether `text` paints nothing on the canvas of `slot` and its draw
+    /// cannot fail, so the draw is skipped (#589): a plain text whose box,
+    /// grown by two ems and its outline, lies outside the canvas, at a size
+    /// and in a face that draw. A crowded categorical axis places most of
+    /// its staggered labels below the chart area. A rich text is always
+    /// drawn.
+    fn text_off_canvas(&mut self, slot: Slot, text: &PlacedText<'_>) -> bool {
+        let TextRef::Plain { family, size, .. } = text.text else {
+            return false;
+        };
+        let (scale, policy) = (self.scale, self.policy);
+        let rect = self.place_rect(text.rect());
+        let Some(canvas) = self.canvas(slot) else {
+            return false;
+        };
+        let size = size * scale;
+        let reach = 2.0 * size + 2.0 + text.outline.map_or(0.0, |o| o.width.max(0.0) * scale);
+        let (w, h) = canvas.size();
+        let outside = rect.x - reach > w as f32
+            || rect.x + rect.width + reach < 0.0
+            || rect.y - reach > h as f32
+            || rect.y + rect.height + reach < 0.0;
+        let skip = outside && crate::text_render::plain_text_draws(family, size, policy);
+        #[cfg(test)]
+        let skip = skip && !DRAW_OFF_CANVAS_TEXT.with(std::cell::Cell::get);
+        #[cfg(test)]
+        if skip {
+            TEXTS_SKIPPED.with(|count| count.set(count.get() + 1));
+        }
+        skip
+    }
+
     /// A stroke paint at the sink's scale. Dash patterns have at most eight
     /// entries, scaled into a fixed buffer.
     fn stroke_paint(&self, color: &Color, width: f32, dash: &[f32]) -> Paint {
@@ -132,6 +174,9 @@ impl<'a> CanvasSink<'a> {
 
 impl Sink for CanvasSink<'_> {
     fn text(&mut self, slot: Slot, text: &PlacedText<'_>) {
+        if self.text_off_canvas(slot, text) {
+            return;
+        }
         let origin = self.point([text.origin.0, text.origin.1]);
         let rotation = text
             .rotation

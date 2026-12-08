@@ -238,6 +238,8 @@ impl Renderer {
             resident_display_serial: 0,
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
+            #[cfg(any(test, feature = "test-internals"))]
+            ink_mask_draws: 0,
             monotonic: super::monotonic::MonotonicState::new(),
             field_cache: HashMap::new(),
             value_map_cache: HashMap::new(),
@@ -428,6 +430,8 @@ impl Renderer {
             resident_display_serial: 0,
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
+            #[cfg(any(test, feature = "test-internals"))]
+            ink_mask_draws: 0,
             monotonic: super::monotonic::MonotonicState::new(),
             field_cache: HashMap::new(),
             value_map_cache: HashMap::new(),

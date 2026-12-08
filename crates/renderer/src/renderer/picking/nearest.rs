@@ -335,7 +335,8 @@ impl Renderer {
 
     /// The pick of a registered chart (#381), [`ChartMut::pick`]: the
     /// nearest-datum pick of [`ChartMut::pick_nearest`], and a read of
-    /// the ink masks of the same layer group around the cursor. The cursor
+    /// the ink masks of the same layer group around the cursor, brought up
+    /// to date first ([`Self::refresh_ink_masks`], #569). The cursor
     /// hits when ink lies within `request.max_distance_px` canvas pixels
     /// of it; the series that owns the nearest inked texel decides the hit
     /// (an exact tie goes to the active layer, then to the panel and the
@@ -351,6 +352,11 @@ impl Renderer {
         if !reach.is_finite() || reach < 0.0 || !cursor.iter().all(|c| c.is_finite()) {
             return Ok(crate::gpu_pick::GpuPickTicket::from_nearest(nearest, None));
         }
+        // The masks are drawn on demand (#569): each panel whose data
+        // layer changed since its mask was drawn is drawn again here, and
+        // the passes are submitted before the read below.
+        self.refresh_ink_masks(id)
+            .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
         let state = self
             .chart_states
             .get(&id)
