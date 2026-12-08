@@ -237,14 +237,58 @@ monotonic_bench -- --demo --samples 10000000`.
 
 ### Realtime updates
 
-Data that is rewritten or appended every frame on the general `Plot`
-items, beside egui_plot where it has the item
-(`examples/realtime_bench.rs`; egui_plot is a dev-dependency of that
-example only). `Plot` uploads an item's columns again when its `revision`
-or length changes, whole columns each time.
+How the general widgets behave in the cases an app meets every frame,
+beside egui_plot where it has the item (`examples/realtime_bench.rs`;
+egui_plot is a dev-dependency of that example only). The common case is
+fixed data under a moving view; a growing series belongs in
+`MonotonicPlot`. Frame times are medians on lavapipe, a software
+rasteriser, headless at 1280×720, 20–30 frames per row; a real GPU's
+numbers come from `--report` below.
 
-Frame times on lavapipe, a software rasteriser. "Idle" is the same plot
-with its data left alone.
+**Fixed data, moving view.** The data is uploaded once; every frame the
+view moves by a scroll (pan) or a zoom of both axes, as a user's input
+does, so the bounds are manual.
+
+| Item | Points | `Plot` idle | `Plot` pan | `Plot` zoom | egui_plot idle | egui_plot pan | egui_plot zoom |
+|---|---|---|---|---|---|---|---|
+| `Points` | 10k | 14.8 ms | 54.7 ms | 44.2 ms | 23.3 ms | 24.7 ms | 20.4 ms |
+| | 1M | 16.0 ms | 1,907 ms | 1,273 ms | 1,031 ms | 985 ms | 772 ms |
+| `Line` | 10k | 13.6 ms | 45.4 ms | 44.3 ms | 16.3 ms | 17.9 ms | 17.0 ms |
+| | 1M | 13.6 ms | 1,432 ms | 1,346 ms | 48.2 ms | 54.8 ms | 552 ms |
+| | 10M | – | draws nothing (#592) | | | | |
+
+An idle `Plot` costs the same at 1M points as at 10k: nothing is redrawn.
+A moved view redraws every point, so on this adapter a pan of 1M points
+takes 1.4–1.9 s, while egui_plot's line pans 1M points in 55 ms. Where
+the time goes was broken down for changed data on #590 (the series draw
+and the pick ink mask, #569); a view change takes the same path. These
+are software-rasteriser numbers: the GPU work here runs on the CPU.
+
+**Live data: `MonotonicPlot`.** A window of N samples sliding by 100 new
+samples a frame (`examples/monotonic_bench.rs` goes further):
+
+| Samples in view | 10k | 1M | 10M |
+|---|---|---|---|
+| `MonotonicPlot` | 45.7 ms | 62.2 ms | 86.3 ms |
+
+**Polar spectrum.** An audio visualiser: a spectrum around the circle,
+every bin written again each frame, on a `PolarPlot` (egui_plot has no
+polar plot). The upload is 0.1–0.3 ms in every row.
+
+| Filled line, bins | 360 | 1,024 | 3,600 | | |
+|---|---|---|---|---|---|
+| | 32.4 ms | 38.0 ms | 46.7 ms | | |
+| **Rose, bars** | **16** | **36** | **64** | **128** | **256** |
+| | 31.2 ms | 34.9 ms | 31.7 ms | 42.8 ms | 60.5 ms |
+
+#### Worst case: every value replaced every frame
+
+Every value is written again each frame, which re-uploads whole columns.
+That happens when a simulation or a decoder produces a new frame of data
+each time; a series that only grows belongs in `MonotonicPlot`. These
+rows found #588 and #589. The rose rows of 360 and 3,600 bars are a
+scaling probe, not a use case. "Idle" is the same plot with its data left
+alone.
 
 | Scenario | Size | `Plot` median | `Plot` p95 | Column upload | `Plot` idle | egui_plot median | egui_plot p95 |
 |---|---|---|---|---|---|---|---|
@@ -383,18 +427,15 @@ What the numbers say:
   the process's memory before the run. An egui_plot case runs without
   figgy installed. figgy GPU memory is the renderer's own count.
 
-Reproduce (`--scenario scatter|line|bars|heatmap|candles|polar`, `--n`
-the size, a heatmap's side or the polar plot's bins, `--mode append|slide`
-and `--step` for the line, `--mode rose` for the polar plot's bars,
-`--static` for the idle frame, `--case egui_plot` for egui_plot):
+Reproduce one row headless (`--scenario
+scatter|line|bars|heatmap|candles|polar|monotonic`, `--n` the size,
+`--drive idle|pan|zoom-x|zoom|rewrite`, `--case egui_plot` for egui_plot):
 
 ```sh
 cargo run --release -p egui_figure --example realtime_bench -- \
-    --scenario scatter --n 1000000 --frames 120
+    --scenario line --n 1000000 --drive pan --frames 30
 cargo run --release -p egui_figure --example realtime_bench -- \
-    --scenario line --mode slide --n 1000000 --step 100 --frames 120
-cargo run --release -p egui_figure --example realtime_bench -- \
-    --scenario heatmap --n 1024 --frames 20 --case egui_plot
+    --scenario line --n 1000000 --drive pan --frames 20 --case egui_plot
 ```
 
 The runs above are headless, on the adapter egui_kittest picks, which is
@@ -403,13 +444,32 @@ windowed modes measure a machine's own GPU instead, with vsync off, on any
 platform. A windowed frame time is the time from one frame's start to the
 next, less the host's own update of its data.
 
-`--report` runs every scenario and size for both plots in one window and
-writes one Markdown table to `realtime_report.md` (`--out <path>` for
-another file): the adapter and backend, then per row the median and p95
-frame, the median upload, the idle frame and figgy's GPU memory. A row is
-up to `--frames` changing frames (120 by default), or as many as fit in
-15 seconds. On lavapipe its numbers agree with the headless ones above.
-In PowerShell:
+A plot's data has a ceiling the host sets
+([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
+column of a context in one GPU buffer bound as one storage binding, 8
+bytes per value, so the context holds what the device's
+`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
+limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
+it the upload fails, `PlotResponse::error` says so and the plot draws
+nothing; a 10M-point line does that on any eframe app with default
+limits. A host that needs more raises `max_storage_buffer_binding_size`
+and `max_buffer_size` to the adapter's in its device descriptor
+(`WgpuSetupCreateNew::device_descriptor`), as the windowed modes here do;
+`--default-limits` keeps eframe's. Every mode prints the plot's error,
+and the windows show it in red and name the pool's ceiling in the top bar.
+
+Host RAM: the 80M rows build the data in host memory first, a 640 MB
+`f64` x column alone, so allow about 4 GB free for them.
+
+`--report` runs every row, each in its own process and window: the view
+and idle rows for `Points` and `Line` at 10k, 1M, 10M and 80M points, the
+`MonotonicPlot` rows, the polar spectrum and the worst case, both plots
+where each has the item. It writes `realtime_report.md` (`--out <path>`
+for another file) with the adapter and its limits at the top, after every
+row, and prints the file's name at the end. A row is up to `--frames`
+frames (120) or `--seconds` (15); a refused upload, a panic or a row far
+over its time is written into the row, and the run goes on. In
+PowerShell:
 
 ```powershell
 git fetch origin bench/egui-realtime-566
@@ -417,24 +477,21 @@ git checkout bench/egui-realtime-566
 cargo run --release -p egui_figure --example realtime_bench -- --report
 ```
 
-`--demo` opens one scenario. Its top bar shows the adapter and backend,
-the scenario and size, the median and p95 frame time and the median upload
-time over the last 120 frames, and the host's own update time. Tab, or the
-button in the bar, switches between `Plot` and egui_plot on the same data
-where egui_plot has the item. One line per scenario:
+`--demo` opens one row and keeps it running. The top bar shows the
+adapter and the pool's ceiling, the row, and the median and p95 frame and
+the median upload over the last 120 frames. Tab, or the button, switches
+between `Plot` and egui_plot on the same data where egui_plot has the
+item; Space pauses the drive; D steps to the next drive:
 
 ```powershell
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario scatter --n 1000000
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --mode append --n 1000000 --step 100
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --mode slide --n 1000000 --step 100
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario bars --n 10000
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario candles --n 100000
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --n 360
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --mode rose --n 360
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --n 1000000 --drive pan
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario scatter --n 1000000 --drive zoom
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --n 10000000 --drive pan
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario monotonic --n 10000000
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --n 1024
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --mode rose --n 64
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024 --drive rewrite
 ```
-
-Add `--static` for the idle frame.
 
 ## Interactions
 
@@ -490,7 +547,7 @@ widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
 cargo run -p egui_figure --example gallery
 cargo run -p egui_figure --example live_dashboard
 cargo run --release -p egui_figure --example monotonic_bench -- --demo
-cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario scatter
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --drive pan
 cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 ```
 
