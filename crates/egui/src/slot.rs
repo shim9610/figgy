@@ -178,6 +178,9 @@ pub(crate) struct WidgetSlot {
     pub(crate) fitted: Option<(u64, u64)>,
     /// The fits the plot asked the renderer for and committed.
     pub(crate) fits: u64,
+    /// A live plot's full calls: each reduces the source's visible range
+    /// again, so a frame of appends should make none.
+    pub(crate) full_reductions: u64,
     /// The data's extents at the last fit, as the plot's kind reads them
     /// from the pool's column statistics: scalars only.
     pub(crate) fit_extents: Option<crate::shell::DataExtents>,
@@ -223,6 +226,7 @@ impl WidgetSlot {
             offset_px: [0, 0],
             pointer: Pointer::new(),
             fits: 0,
+            full_reductions: 0,
             fit_extents: None,
             reshaped: false,
             applied_style: None,

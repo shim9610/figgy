@@ -148,12 +148,34 @@ changes it). Size it by time or by memory: one `f32` channel at a rate of
 R samples per second costs 4·R bytes per second, so a minute at 1 kHz is
 240 kB and a minute at 1 MHz is 240 MB, per channel. Drop the oldest
 samples from the front as new ones arrive and keep moving the revision on
-by one with `appended`; the plot merges only the new samples. When the
-host drops samples, the next full reduction (after a resize, a zoom or
-pan, or a revision that is not one on) reduces from what is lent then, and
-a paused view over dropped samples shows nothing there until the user
-moves it. `live_dashboard` keeps a minute at about 1 kHz and shows 5 s;
-its top bar shows both spans.
+by one with `appended`; the plot merges only the new samples. An append
+never changes the x scale (M4), so a history that should grow on screen
+(a fill-up) is lent with a revision that is not one on and no `appended`:
+the plot reduces it all again, autoscaled while the user has not moved
+the view. When the host drops samples, the next full reduction (after a
+resize, a zoom or pan, or a revision that is not one on) reduces from what
+is lent then, and a paused view over dropped samples shows nothing there
+until the user moves it.
+
+The live examples keep 100 million samples per channel by default
+(`support/retained.rs`): the history fills in chunks of 10M a frame, drawn
+while it grows, then takes a million live samples a second and drops the
+oldest. `live_dashboard` keeps three channels (1.2 GB of f32 on the host;
+1259 MiB with the buffer's headroom), the gallery's live plot and
+`monotonic_bench --demo` one (420 MiB). The GPU pool stays at 16 to 50
+MiB: the plot keeps only its envelope. `--samples`, `--chunk` and
+`--rate` change the sizes. Measured headless on lavapipe with
+`monotonic_bench --case fill` (one channel, 100M, 1280×720):
+
+| | Frame time |
+|---|---|
+| Fill in 10M chunks (10 frames; each reduces the history so far) | median 164 ms, max 248 ms, plus 86 ms to generate a chunk |
+| Fill in 1M chunks (100 frames) | median 147 ms, max 247 ms, plus 9 ms to generate a chunk |
+| Live appends at 1M/s over the whole 100M shown | median 57 ms, p95 64 ms |
+| Zoom to an eighth, pan back and forth, zoom out to all of it | median 68 ms, max 228 ms |
+
+lavapipe draws any plot in about 40 ms a frame here; a GPU adapter draws
+the same frames in a fraction of that.
 
 ### Polar plots, radar charts and pies
 
@@ -288,12 +310,14 @@ cargo run --release -p egui_figure --example monotonic_bench -- \
     --case egui_plot --samples 10000000 --step 10000 --frames 10
 ```
 
-`--demo` opens a live stream in an eframe window: samples arrive at
-`--rate` per second (default 60,000), the host keeps the last `--retain`
-seconds (default 60) and lends all of them, and the plot first shows the
-newest `--samples`. The top bar shows the span kept, its memory, the span
-shown and the frame time: `cargo run --release -p egui_figure --example
-monotonic_bench -- --demo --rate 1000000 --samples 10000000`.
+`--demo` opens a live stream in an eframe window: the host's history
+fills up in chunks of `--chunk` (default 10M) to `--samples` (default
+100M), drawn as it grows, then live samples arrive at `--rate` per second
+(default 1M) and the oldest are dropped. The top bar shows the samples
+kept and the target, the spans kept and shown, the frame time, host
+memory and the GPU pool: `cargo run --release -p egui_figure --example
+monotonic_bench -- --demo`. `--case fill` runs it headless and prints the
+fill, live and navigation frame times (see "Retention").
 
 ### Realtime updates
 

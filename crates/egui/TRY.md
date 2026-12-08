@@ -64,10 +64,14 @@ What to look at:
 
 ## The live monotonic demo
 
-Three channels at about 1 kHz sliding as samples arrive, beside a bar
-chart of their levels, with a dark and light switch and PNG export. The
-host keeps a minute of history and the plot shows 5 s of it; the top bar
-shows both (`kept … s of 60 s, shown … s`).
+Three channels of 100 million samples each, beside a bar chart of their
+levels, with a dark and light switch and PNG export. The history fills up
+in chunks of 10M a frame, drawn while it grows; then a million new samples
+a second arrive per channel and the oldest are dropped. The second line of
+the top bar shows the samples kept and the target, the spans kept and
+shown, the frame time, host memory (about 1.2 GB) and the GPU pool (a few
+MiB: the plot keeps only its envelope). Use `--release`; `-- --samples
+10000000` keeps 10M per channel instead.
 
 ```powershell
 cargo run --release -p egui_figure --example live_dashboard
@@ -89,20 +93,24 @@ What to look at, here and in the window below:
 - Zoom out along x as far as you like: it stops when the whole kept
   history is shown. Drag back in time: it stops at the oldest kept sample.
   Nothing scrolls into empty space.
+- After the fill-up the whole 100 seconds are on screen, so new samples
+  move it slowly: zoom in along x to watch them arrive.
 
-## A million live samples in a window
+## 100 million live samples in a window
 
-The benchmark example's window mode: one `MonotonicPlot` showing a million
-samples first, with 60,000 new ones a second. The host keeps the last
-minute (3.6 million samples, 14 MB) and lends all of it; the top bar shows
-the span kept, its memory, the span shown and the frame time.
+The benchmark example's window mode: one `MonotonicPlot` whose history
+fills up to 100 million samples in 10M chunks, drawn as it grows, then
+takes a million new samples a second. The top bar shows samples kept and
+the target, the spans kept and shown, the frame time, host memory and the
+GPU pool.
 
 ```powershell
-cargo run --release -p egui_figure --example monotonic_bench -- --demo --samples 1000000
+cargo run --release -p egui_figure --example monotonic_bench -- --demo
 ```
 
-`--rate 1000000` streams a million samples a second (a minute is then
-240 MB), and `--retain 10` keeps ten seconds instead of a minute.
+`--samples 1000000000` keeps a billion (4 GB), `--chunk 1000000` fills in
+1M chunks, `--rate 100000` slows the live samples. The gallery's live plot
+does the same with one channel of 100M.
 
 Without `--demo` the example runs headless and prints one line of timings.
 Its memory figures are read from `/proc`, so they are Linux only.

@@ -476,6 +476,7 @@ impl PlotKind for Live<'_> {
                         group
                             .source
                             .full(&mut chart, &group.name, at_newest(shown))?;
+                        slot.full_reductions += 1;
                     } else {
                         slid?;
                     }
@@ -483,6 +484,7 @@ impl PlotKind for Live<'_> {
                 _ => match manual_x {
                     Some(x) if frame.following => {
                         group.source.full(&mut chart, &group.name, at_newest(x))?;
+                        slot.full_reductions += 1;
                     }
                     Some([min, max]) => {
                         group.source.full(
@@ -490,6 +492,7 @@ impl PlotKind for Live<'_> {
                             &group.name,
                             MonotonicRange::X { min, max },
                         )?;
+                        slot.full_reductions += 1;
                     }
                     // The automatic bounds reduce it with an autoscale.
                     None => reduced = true,
@@ -530,6 +533,7 @@ impl PlotKind for Live<'_> {
             group
                 .source
                 .full(&mut chart, &group.name, MonotonicRange::Autoscale)?;
+            slot.full_reductions += 1;
         }
         Ok(())
     }
@@ -557,6 +561,7 @@ impl PlotKind for Live<'_> {
                         max: bounds.max[0],
                     },
                 )?;
+                slot.full_reductions += 1;
             }
         }
         if current.y() != bounds.y() {
