@@ -4439,3 +4439,151 @@ fn a_live_plot_navigates_only_inside_its_source() {
     assert!(count_color(&image, RED, 40) > 100, "the line draws");
     no_errors(&harness, "navigating inside the source");
 }
+
+/// The gallery's heatmap and radar chart, set up as the gallery sets them
+/// up, stay locked: a click on the heatmap's colour bar or on the radar's
+/// plot area shows no selection box, and a drag from where a selected
+/// element's resize handle would be resizes nothing.
+#[test]
+fn the_gallery_heatmap_and_radar_lock_their_typesetting_by_default() {
+    struct Gallery {
+        radar: bool,
+        seen: Seen,
+    }
+    let hx: Vec<f64> = (0..48).map(f64::from).collect();
+    let hy: Vec<f64> = (0..32).map(f64::from).collect();
+    let field: Vec<Vec<f64>> = hx
+        .iter()
+        .map(|x| {
+            hy.iter()
+                .map(|y| ((x * 0.2).sin() * (y * 0.25).cos() + 0.02 * x).tanh())
+                .collect()
+        })
+        .collect();
+    let model_a = [8.0, 6.5, 7.0, 4.5, 9.0, 6.0];
+    let model_b = [5.5, 9.0, 4.5, 8.0, 5.0, 7.5];
+    let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+    for radar in [false, true] {
+        let (hx, hy, field, style) = (hx.clone(), hy.clone(), field.clone(), style.clone());
+        let mut harness = harness(
+            &render_state(),
+            (460.0, 340.0),
+            1.0,
+            move |ui, g: &mut Gallery| {
+                let (width, height) = (440.0, 320.0);
+                let response = if g.radar {
+                    RadarChart::new("radar")
+                        .title("Radar")
+                        .radius_label_angle(-60.0)
+                        .skip_inner_radius_labels(3)
+                        .categories(["Speed", "Power", "Range", "Cost", "Comfort", "Safety"])
+                        .range(0.0..=10.0)
+                        .legend(Legend::default())
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |radar| {
+                            radar.polygon(RadarPolygon::new("Model A", model_a.as_slice()));
+                            radar.polygon(RadarPolygon::new("Model B", model_b.as_slice()));
+                        })
+                } else {
+                    Plot::new("heatmap")
+                        .title("Heatmap")
+                        .width(width)
+                        .height(height)
+                        .style(style.clone())
+                        .show(ui, |plot_ui| {
+                            plot_ui.heatmap(Heatmap::new(
+                                "field",
+                                hx.as_slice(),
+                                hy.as_slice(),
+                                field.iter().map(Vec::as_slice),
+                            ));
+                        })
+                };
+                g.seen.record(&response);
+            },
+            Gallery {
+                radar,
+                seen: Seen::default(),
+            },
+        );
+        harness.run_steps(3);
+        let rect = harness.state().seen.rect.expect("rect");
+        let plot = harness.state().seen.plot_rect.expect("plot rect");
+        let corner = rect.max - egui::vec2(3.0, 3.0);
+        rest(&mut harness, corner);
+        let baseline = harness.render().expect("render");
+        let (name, at, handle) = if radar {
+            // The plot area, inside its rectangle and outside the polygons;
+            // its bottom right corner is where its handle would be.
+            (
+                "radar plot area",
+                plot.min + egui::vec2(6.0, 6.0),
+                plot.max - egui::vec2(1.0, 1.0),
+            )
+        } else {
+            // The colour bar: the right-most column with a long coloured
+            // run; its top end is where a handle would be.
+            let coloured = |p: &image::Rgba<u8>| {
+                let [r, g, b, _] = p.0.map(i32::from);
+                (r - g).abs().max((g - b).abs()).max((r - b).abs()) > 40
+            };
+            let x = (plot.right() as u32..baseline.width())
+                .rev()
+                .find(|&x| {
+                    (0..baseline.height())
+                        .filter(|&y| coloured(baseline.get_pixel(x, y)))
+                        .count()
+                        > 80
+                })
+                .expect("the colour bar");
+            let top = (0..baseline.height())
+                .find(|&y| coloured(baseline.get_pixel(x, y)))
+                .expect("the colour bar's top");
+            (
+                "heatmap colour bar",
+                egui::pos2(x as f32 - 2.0, plot.center().y),
+                egui::pos2(x as f32 - 2.0, top as f32),
+            )
+        };
+        click(&mut harness, at);
+        rest(&mut harness, corner);
+        let clicked = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == clicked.as_raw(),
+            "a click on the {name} shows no selection box"
+        );
+        for (from, shift) in [
+            (at, egui::vec2(-80.0, 40.0)),
+            (handle, egui::vec2(-60.0, 60.0)),
+        ] {
+            drag(
+                &mut harness,
+                egui::PointerButton::Primary,
+                from,
+                from + shift,
+                5,
+            );
+            harness.key_press(egui::Key::Escape);
+            rest(&mut harness, corner);
+            assert_eq!(
+                harness.state().seen.plot_rect,
+                Some(plot),
+                "a drag on the {name} resizes nothing"
+            );
+        }
+        if radar {
+            let dragged = harness.render().expect("render");
+            assert!(
+                baseline.as_raw() == dragged.as_raw(),
+                "a drag on the radar moves nothing"
+            );
+        }
+        assert!(
+            harness.state().seen.errors.is_empty(),
+            "{:?}",
+            harness.state().seen.errors
+        );
+    }
+}
