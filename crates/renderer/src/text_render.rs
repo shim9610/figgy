@@ -2614,6 +2614,20 @@ pub(crate) fn place_plain_text(
     }
 }
 
+/// Whether a regular plain text of `family` at `size` pixels draws without
+/// an error whatever its characters (#589): the size is one a glyph is
+/// rasterized at ([`MAX_GLYPH_PX`]) and a face resolves for the family, so
+/// [`glyph_font`] finds a face for every character. The canvas sink skips a
+/// text it would paint nowhere only then, so a text that fails to draw
+/// fails wherever it is placed.
+pub(crate) fn plain_text_draws(family: &str, size: f32, policy: FontPolicy) -> bool {
+    let hand = match policy {
+        FontPolicy::Handwritten => handwritten_font(false, false),
+        FontPolicy::Standard => None,
+    };
+    size <= MAX_GLYPH_PX && (hand.is_some() || resolve_font(family, false, false).is_some())
+}
+
 /// Return the advance width and measured vertical extent of single-style text.
 pub fn measure_plain_text(
     text: &str,

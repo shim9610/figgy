@@ -4088,7 +4088,7 @@ mod web {
                         slot.offset,
                         slot.byte_size,
                         slot.len_values,
-                        slot.generation,
+                        pool.generation(),
                         slot.min.to_bits(),
                         slot.max.to_bits(),
                         slot.min_positive.map(f64::to_bits),

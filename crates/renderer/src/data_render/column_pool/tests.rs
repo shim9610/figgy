@@ -889,7 +889,7 @@ fn pool_state(pool: &ColumnPool, id: &str) -> PoolState {
             offset: slot.offset,
             byte_size: slot.byte_size,
             len_values: slot.len_values,
-            generation: slot.generation,
+            generation: pool.generation(),
             min_bits: slot.min.to_bits(),
             max_bits: slot.max.to_bits(),
             min_positive_bits: slot.min_positive.map(f64::to_bits),
@@ -920,7 +920,7 @@ fn full_pool_state(pool: &ColumnPool) -> FullPoolState {
                 offset: slot.offset,
                 byte_size: slot.byte_size,
                 len_values: slot.len_values,
-                generation: slot.generation,
+                generation: pool.generation(),
                 min_bits: slot.min.to_bits(),
                 max_bits: slot.max.to_bits(),
                 min_positive_bits: slot.min_positive.map(f64::to_bits),
@@ -2768,9 +2768,6 @@ fn clear_and_counter_exhaustion_preserve_stamp_contracts() {
     assert!(pool.allocation_epoch("clear-a").unwrap() > old_epoch);
 
     pool.generation = u32::MAX;
-    for slot in pool.slots.values_mut() {
-        slot.generation = u32::MAX;
-    }
     let before_public_exhaustion = pool_state(&pool, "clear-a");
     assert_eq!(
         pool.remove_column("clear-a").unwrap_err(),
@@ -2904,9 +2901,6 @@ fn every_relocating_counter_failure_is_fail_closed() {
         .unwrap();
     }
     pool.generation = u32::MAX;
-    for slot in pool.slots.values_mut() {
-        slot.generation = u32::MAX;
-    }
     let before_public_compaction = pool_state(&pool, "public-compact-a");
     let public_compaction_error = match pool.begin_upsert_column(
         "public-compact-a".into(),
@@ -2972,9 +2966,6 @@ fn every_relocating_counter_failure_is_fail_closed() {
     }
     assert!(pool.remove_column("public-defrag-a").unwrap());
     pool.generation = u32::MAX;
-    for slot in pool.slots.values_mut() {
-        slot.generation = u32::MAX;
-    }
     let before_public_defrag = pool_state(&pool, "public-defrag-b");
     assert_eq!(
         pool.defragment(GpuAllocCtx::new(&device, &queue, &ledger))
@@ -5372,5 +5363,103 @@ fn compact_upload_timing_for_ten_million_f32_values() {
     assert!(
         compact_bytes == pair_bytes,
         "the compact upload wrote other bytes"
+    );
+}
+
+/// #588: an upsert into a free region edits the pool's tables in place.
+/// With thousands of columns resident it copies neither the slot table nor
+/// the allocation epoch table (the old code copied both on every call), a
+/// dropped guard leaves the pool exactly as it was, and a committed one
+/// changes its own entry only. Only a compaction, which moves every
+/// survivor, still takes a snapshot.
+#[test]
+fn an_in_place_upsert_copies_no_table_and_rolls_back_exactly() {
+    use transactions::UPSERT_TABLE_CLONES;
+    const COLUMNS: usize = 3000;
+    let Some((device, queue, ledger, mut pool)) = mk_pool((COLUMNS as u64 + 8) * ALIGN) else {
+        return;
+    };
+    pool.growth_policy = GrowthPolicy::Fixed;
+    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
+    let ids: Vec<ColumnId> = (0..COLUMNS).map(|i| format!("c{i}")).collect();
+    let values: Vec<Vec<f64>> = (0..COLUMNS).map(|i| vec![i as f64, 1.0, 2.0]).collect();
+    let batch: Vec<(&str, &dyn ColumnSource)> = ids
+        .iter()
+        .zip(&values)
+        .map(|(id, column)| (id.as_str(), column as &dyn ColumnSource))
+        .collect();
+    pool.add_columns(&batch, ctx()).unwrap();
+    let before = full_pool_state(&pool);
+    let kept = pool.handle_for("c7").unwrap();
+    UPSERT_TABLE_CLONES.with(|count| count.set(0));
+
+    // Dropped: a new id, a replacement of the same size, a larger one.
+    let same = col_f64(vec![-1.0, -2.0, -3.0]);
+    let larger = col_f64((0..100).map(f64::from).collect());
+    for (id, source) in [("new", &same), ("c7", &same), ("c7", &larger)] {
+        let pending = pool.begin_upsert_column(id.into(), source, ctx()).unwrap();
+        assert_eq!(pending.pool().slot(id).unwrap().len_values, source.len());
+        assert_eq!(
+            pending.pool().slots.len(),
+            COLUMNS + usize::from(id == "new")
+        );
+        drop(pending);
+        assert_eq!(
+            full_pool_state(&pool),
+            before,
+            "{id}: {} values",
+            source.len()
+        );
+        assert!(pool.is_valid_handle(&kept));
+        assert_eq!(read_column_values(ctx(), &pool, kept), values[7]);
+    }
+
+    // Committed: the entry changes, every other column stays where it is.
+    let handle = pool
+        .begin_upsert_column("c7".into(), &larger, ctx())
+        .unwrap()
+        .commit();
+    assert!(
+        !pool.is_valid_handle(&kept),
+        "a replacement retires handles"
+    );
+    assert_eq!(handle.generation(), pool.generation());
+    assert_eq!(read_column_values(ctx(), &pool, handle), larger);
+    let after = full_pool_state(&pool);
+    assert_eq!(after.slots.len(), COLUMNS);
+    for (was, is) in before.slots.iter().zip(&after.slots) {
+        assert_eq!(was.id, is.id);
+        if was.id != "c7" {
+            assert_eq!(
+                (was.slot.offset, was.slot.byte_size, was.slot.len_values),
+                (is.slot.offset, is.slot.byte_size, is.slot.len_values),
+                "{}",
+                was.id
+            );
+        }
+    }
+    let other = pool.handle_for("c8").unwrap();
+    assert_eq!(read_column_values(ctx(), &pool, other), values[8]);
+    assert_eq!(
+        UPSERT_TABLE_CLONES.with(std::cell::Cell::get),
+        0,
+        "an upsert that fits a free region copies no table"
+    );
+
+    // No single free region holds this one: the pool compacts into a
+    // candidate, and that path keeps its snapshot and its exact rollback.
+    let before = full_pool_state(&pool);
+    let free = pool.free_bytes();
+    assert!(pool.largest_free_region() < free, "the free space is split");
+    let filling = col_f64(vec![0.5; (free / COLUMN_VALUE_BYTES as u64) as usize]);
+    let pending = pool
+        .begin_upsert_column("c9".into(), &filling, ctx())
+        .unwrap();
+    assert_eq!(UPSERT_TABLE_CLONES.with(std::cell::Cell::get), 1);
+    drop(pending);
+    assert_eq!(full_pool_state(&pool), before);
+    assert_eq!(
+        read_column_values(ctx(), &pool, pool.handle_for("c8").unwrap()),
+        values[8]
     );
 }

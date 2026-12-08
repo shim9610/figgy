@@ -2957,3 +2957,83 @@ fn label_stride_asks_for_labels_within_the_count_only() {
         .is_empty()
     );
 }
+
+// ───── #589: the chrome of a crowded categorical axis ─────
+
+/// A 1280 x 720 chart whose bottom axis has the `n` categories `0..n`,
+/// with its grid lines and tick marks drawn.
+fn crowded_categories(n: usize) -> Config {
+    let mut config = default_config();
+    config.chart_area.0.width = 1280;
+    config.chart_area.0.height = 720;
+    config.bottom_x.categories = Some(
+        (0..n)
+            .map(|i| crate::config::Category::new(format!("c{i}"), format!("{i}")))
+            .collect(),
+    );
+    config.grid.show_major_x = true;
+    config.bottom_x.tick = TickVisibility::Outside;
+    config
+}
+
+/// Both layers of `config`.
+fn chrome_layers(config: &Config) -> (Vec<u8>, Vec<u8>) {
+    let (w, h) = (config.chart_area.0.width, config.chart_area.0.height);
+    let mut below = Canvas::new(w, h).unwrap();
+    let mut above = Canvas::new(w, h).unwrap();
+    draw_layers(Some(&mut below), Some(&mut above), config, 1.0).unwrap();
+    (below.into_rgba(), above.into_rgba())
+}
+
+/// #589: a plain label placed outside the canvas is not drawn, and the
+/// raster is byte-identical to the one that draws it. A crowded axis
+/// staggers its labels over hundreds of rows, of which a few are inside
+/// the chart area.
+#[test]
+fn off_canvas_labels_are_skipped_without_changing_a_pixel() {
+    use crate::decoration_render::{DRAW_OFF_CANVAS_TEXT, TEXTS_SKIPPED};
+    use crate::text::MeasureText;
+    let config = crowded_categories(10_000);
+    DRAW_OFF_CANVAS_TEXT.with(|draw| draw.set(true));
+    let drawn = chrome_layers(&config);
+    DRAW_OFF_CANVAS_TEXT.with(|draw| draw.set(false));
+    TEXTS_SKIPPED.with(|count| count.set(0));
+    let skipped = chrome_layers(&config);
+    let count = TEXTS_SKIPPED.with(std::cell::Cell::get);
+    assert!(count > 9_000, "{count} labels skipped of 10 000");
+    assert!(count < 10_000, "the rows inside the chart area are drawn");
+    assert!(drawn.1 == skipped.1, "the decoration layer changed");
+    assert!(drawn.0 == skipped.0);
+
+    // A label that reaches into the canvas from outside is drawn.
+    let mut canvas = Canvas::new(64, 64).unwrap();
+    let mut edge = Canvas::new(64, 64).unwrap();
+    for (canvas, x) in [(&mut canvas, 8.0), (&mut edge, -20.0)] {
+        let mut sink = CanvasSink::new(
+            None,
+            Some(canvas),
+            crate::sketch::DecoStroker::Precise,
+            FontPolicy::Standard,
+        );
+        let extents =
+            CpuTextMeasure::with_policy(FontPolicy::Standard).measure_plain("000000", "", 16.0);
+        sink.text(
+            Slot::Above,
+            &crate::sink::PlacedText {
+                text: crate::sink::TextRef::Plain {
+                    text: "000000",
+                    family: "",
+                    size: 16.0,
+                    color: Color::BLACK,
+                },
+                origin: (x, 32.0),
+                extents,
+                rotation: None,
+                outline: None,
+            },
+        );
+        sink.finish().unwrap();
+    }
+    assert!(canvas.into_rgba().chunks_exact(4).any(|px| px[3] > 0));
+    assert!(edge.into_rgba().chunks_exact(4).any(|px| px[3] > 0));
+}

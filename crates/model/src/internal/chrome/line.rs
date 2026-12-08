@@ -108,7 +108,7 @@ pub(crate) fn emit_axis_strokes(
 }
 
 /// The tick labels of `axis` on `side` (`Element::AxisLabel`): every label
-/// `each_axis_tick_label` walks, placed at its tick and moved by the
+/// `each_placed_axis_tick_label` walks, placed at its tick and moved by the
 /// detached-axis translation; a categorical axis' labels come from
 /// `emit_category_tick_labels`.
 pub fn emit_axis_tick_labels(
@@ -264,7 +264,7 @@ pub(crate) fn emit_axis_tick_labels_clear_of(
     );
 }
 
-/// Every tick label [`each_axis_tick_label`] walks for `axis` on `side`,
+/// Every tick label [`each_placed_axis_tick_label`] walks for `axis` on `side`,
 /// with its box where it rests: before the label offsets a drag writes
 /// (`label_offset_x`, `label_offset_y`) and the detached-axis translation,
 /// and with the fixed [`crate::layout::LABEL_GAP`] past the tick read as
@@ -295,15 +295,14 @@ pub(crate) fn each_kept_axis_tick_label(
 ) {
     let ls = &axis.label_style;
     let keep = ls.clearance == LabelClearanceMode::Keep;
-    each_axis_tick_label(
+    each_placed_axis_tick_label(
         axis,
         side.clone(),
         plot,
         measure,
         majors,
         plan,
-        |text, pos| {
-            let (origin, extents) = tick_label_placement(&text, pos, side.clone(), axis, measure);
+        |text, pos, (origin, extents)| {
             let gap_in = crate::layout::LABEL_GAP * (1.0 - ls.font_size / LABEL_GAP_FONT);
             let unscaled = match side {
                 Side::Bottom => (0.0, -gap_in),
@@ -480,13 +479,16 @@ pub(crate) fn emit_category_tick_labels(
     sink: &mut dyn Sink,
 ) {
     let offset = axis_offset(side.clone(), axis.line_offset);
-    each_category_tick_label(
+    each_measured_category_tick_label(
         axis,
         categories,
         side.clone(),
         measure,
         |value| value_to_screen(value, axis, side.clone(), plot),
-        |text, pos| place_tick_text(&text, pos, side.clone(), axis, measure, offset, sink),
+        |text, pos, measured| {
+            let placement = measured.placement(pos, side.clone(), axis);
+            place_tick_text_at(&text, placement, axis, offset, sink);
+        },
     );
 }
 

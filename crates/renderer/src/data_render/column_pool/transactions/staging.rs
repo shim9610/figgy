@@ -541,11 +541,29 @@ pub(in crate::data_render::column_pool) enum UpsertBufferRollback {
     },
 }
 
+/// What an upsert's rollback puts back in the slot and allocation epoch
+/// tables (#588).
+pub(in crate::data_render::column_pool) enum UpsertTablesRollback {
+    /// The upsert edited the live tables: the one entry it replaced, `None`
+    /// where the id was new. An upsert into a free region touches no other
+    /// column, so its rollback record does not grow with the pool.
+    Entry {
+        id: ColumnId,
+        slot: Option<ColumnSlot>,
+        allocation_epoch: Option<u64>,
+    },
+    /// The upsert compacted the pool into a candidate buffer and moved
+    /// every survivor: the tables as they were.
+    Snapshot {
+        slots: HashMap<ColumnId, ColumnSlot>,
+        allocation_epochs: HashMap<ColumnId, u64>,
+    },
+}
+
 pub(in crate::data_render::column_pool) struct UpsertRollback {
-    pub(in crate::data_render::column_pool) slots: HashMap<ColumnId, ColumnSlot>,
+    pub(in crate::data_render::column_pool) tables: UpsertTablesRollback,
     pub(in crate::data_render::column_pool) free: Vec<FreeRegion>,
     pub(in crate::data_render::column_pool) generation: u32,
-    pub(in crate::data_render::column_pool) allocation_epochs: HashMap<ColumnId, u64>,
     pub(in crate::data_render::column_pool) allocation_epoch_counter: u64,
     pub(in crate::data_render::column_pool) layout_generation: u64,
     pub(in crate::data_render::column_pool) buffer: UpsertBufferRollback,

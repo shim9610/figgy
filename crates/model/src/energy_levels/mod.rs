@@ -3490,14 +3490,14 @@ mod category_group_tests {
             width: 400.0,
             height: 300.0,
         };
-        crate::chrome::each_axis_tick_label(
+        crate::chrome::each_placed_axis_tick_label(
             &config.bottom_x,
             crate::layout::Side::Bottom,
             &plot,
             &Fixed,
             &[],
             None,
-            |text, _| {
+            |text, _, _| {
                 texts.push(matches!(text, crate::chrome::TickText::Power(_)));
             },
         );
