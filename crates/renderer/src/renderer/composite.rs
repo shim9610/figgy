@@ -271,10 +271,11 @@ pub(crate) struct PanelChrome<'a> {
 /// rects.
 ///
 /// `target` is the pixel size of the current color attachment, with the
-/// host's clip if it has one (#581). The viewport is the whole `panel_rect`,
-/// which may reach past it; the scissors (the panel and the data area) are
-/// clamped to it, so a panel that partially exits the surface or the clip
-/// is clipped, not squeezed (#573). The data
+/// host's clip and offset if it has them (#581). The viewport is the whole
+/// `panel_rect` moved by the offset, which may reach past the target on any
+/// side; the scissors (the panel and the data area) are clamped to the
+/// target and the clip, so a panel that partially exits either is clipped,
+/// not squeezed (#573). The data
 /// slot's fills and bodies come from `cached_bodies` when given: a
 /// panel-sized texture of exactly what `issue_series_bodies` draws. The
 /// picked highlights always come from `series_list`, so a selection never
@@ -300,7 +301,7 @@ pub(crate) fn draw_chart_panel(
     // The viewport is the whole panel, which may reach past the target: the
     // panel-sized layers and the data transforms keep their pixel grid, and
     // the scissors below clip them to the target (#573).
-    set_viewport_rect(pass, panel_rect);
+    target.set_viewport(pass, panel_rect);
     let panel_scissor = |pass: &mut wgpu::RenderPass<'_>| {
         pass.set_scissor_rect(
             panel_clamped.x,
@@ -335,9 +336,9 @@ pub(crate) fn draw_chart_panel(
             if let Some(layer) = &chrome.annotation_underlay {
                 // The underlay texture covers the document (#414): placed
                 // over it, clipped to this panel as before.
-                set_viewport_rect(pass, chrome.annotation_rect);
+                target.set_viewport(pass, chrome.annotation_rect);
                 blit(pass, layer);
-                set_viewport_rect(pass, panel_rect);
+                target.set_viewport(pass, panel_rect);
             }
 
             // The data slot, scissored to the data area (to each of its
@@ -401,19 +402,6 @@ pub(crate) fn draw_chart_panel(
     }
 }
 
-/// Set `pass`'s viewport to `rect`, which may reach past the target: a
-/// texture blitted into it keeps its pixel grid where the target clips it.
-fn set_viewport_rect(pass: &mut wgpu::RenderPass<'_>, rect: Rect) {
-    pass.set_viewport(
-        rect.x as f32,
-        rect.y as f32,
-        rect.width as f32,
-        rect.height as f32,
-        0.0,
-        1.0,
-    );
-}
-
 /// Draw the document's annotation overlay (#414): its lines, arrows, text,
 /// selection box and inset markers, over every panel of the document,
 /// subplots and insets included. `rect` is where its texture lies in target
@@ -428,7 +416,7 @@ pub(crate) fn draw_annotation_overlay(
     let Some(clip) = target.clamp(rect) else {
         return;
     };
-    set_viewport_rect(pass, rect);
+    target.set_viewport(pass, rect);
     pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
     pass.set_pipeline(layer.pipeline);
     pass.set_bind_group(0, layer.bind_group, &[]);
@@ -441,7 +429,7 @@ pub(crate) fn draw_annotation_overlay(
 #[cfg(any(test, feature = "test-internals"))]
 pub fn draw_chart_panel_columnar(
     pass: &mut wgpu::RenderPass<'_>,
-    target: impl Into<PaintTarget>,
+    target_size: (u32, u32),
     panel_rect: Rect,
     data_area: Rect,
     grid: AxisLayer<'_>,
@@ -450,7 +438,7 @@ pub fn draw_chart_panel_columnar(
     decoration: AxisLayer<'_>,
     annotation_overlay: Option<AxisLayer<'_>>,
 ) {
-    let target = target.into();
+    let target = PaintTarget::new(target_size);
     let chrome = PanelChrome {
         below: Some(grid),
         annotation_underlay,

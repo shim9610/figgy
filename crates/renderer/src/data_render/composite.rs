@@ -131,44 +131,60 @@ impl SeriesLayers<'_> {
     }
 }
 
-/// Where a paint call draws: the pixel size of the pass's colour attachment
-/// and, optionally, a clip the host's own region imposes (#581).
+/// Where a paint call draws (#581): the pixel size of the pass's colour
+/// attachment and, optionally, a clip the host's own region imposes and a
+/// signed offset that moves the chart.
 ///
 /// A paint call sets the pass's scissor itself, and a pass has one scissor,
 /// so a scissor the host set before the call is lost. A host that draws
 /// inside a clipped region (a scroll area of its UI) passes that region as
-/// the clip: every scissor of the call is intersected with it, the viewports
-/// stay as they are, so the pixels inside the clip are those of the
-/// unclipped draw and nothing outside it is touched. A clip that misses the
-/// target or the chart records nothing.
+/// the **clip**: every scissor of the call is intersected with it, the
+/// viewports stay as they are, so the pixels inside the clip are those of
+/// the unclipped draw and nothing outside it is touched. A clip that misses
+/// the target or the chart records nothing.
 ///
-/// A `(width, height)` pair converts into a target without a clip, so the
-/// paint calls take either:
+/// A chart area and a radial area are unsigned, so a chart whose corner
+/// lies left of or above the target (a widget scrolled out through the top
+/// of a window) cannot name its place. The host prepares it at an unsigned
+/// place and passes the difference as the **offset**: the paint moves
+/// every viewport and scissor by it, so the chart keeps its place and size
+/// and is cut by the target, as it is on the right and bottom. Picks and
+/// hit maps keep the prepared coordinates: map a pointer at target pixel
+/// `p` to `p - offset`.
 ///
 /// ```
 /// use renderer::PaintTarget;
 /// use renderer::layout::Rect;
 ///
-/// let whole: PaintTarget = (800, 600).into();
-/// assert_eq!(whole.clip(), None);
-/// let clipped = PaintTarget::new((800, 600)).with_clip(Rect {
-///     x: 0,
-///     y: 100,
-///     width: 800,
-///     height: 300,
-/// });
-/// assert_eq!(clipped.size(), (800, 600));
+/// // A chart prepared at (0, 40) and drawn 25 px left of the target,
+/// // inside a host region 300 px tall.
+/// let target = PaintTarget::new((800, 600))
+///     .with_offset([-25, 0])
+///     .with_clip(Rect {
+///         x: 0,
+///         y: 100,
+///         width: 800,
+///         height: 300,
+///     });
+/// assert_eq!(target.size(), (800, 600));
+/// assert_eq!(target.offset(), [-25, 0]);
+/// assert_eq!(PaintTarget::new((800, 600)).clip(), None);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaintTarget {
     size: (u32, u32),
     clip: Option<Rect>,
+    offset: [i32; 2],
 }
 
 impl PaintTarget {
-    /// A target of `size` physical pixels, with no clip.
+    /// A target of `size` physical pixels, with no clip and no offset.
     pub fn new(size: (u32, u32)) -> Self {
-        Self { size, clip: None }
+        Self {
+            size,
+            clip: None,
+            offset: [0, 0],
+        }
     }
 
     /// The target clipped to `clip`, a rectangle in physical target pixels;
@@ -178,6 +194,12 @@ impl PaintTarget {
             clip: Some(clip),
             ..self
         }
+    }
+
+    /// The target with everything the paint places moved by `offset`
+    /// physical pixels, which may be negative.
+    pub fn with_offset(self, offset: [i32; 2]) -> Self {
+        Self { offset, ..self }
     }
 
     /// The pixel size of the colour attachment.
@@ -190,22 +212,63 @@ impl PaintTarget {
         self.clip
     }
 
-    /// `r` clamped to the target and the clip: the scissor of a draw into
-    /// `r`. `None` when nothing of it is left, so callers skip the draw.
+    /// The offset the paint moves the chart by.
+    pub fn offset(&self) -> [i32; 2] {
+        self.offset
+    }
+
+    /// The corner of `r` moved by the offset: where its viewport starts,
+    /// which may lie left of or above the target.
+    pub(crate) fn origin(&self, r: Rect) -> [i64; 2] {
+        [
+            i64::from(r.x) + i64::from(self.offset[0]),
+            i64::from(r.y) + i64::from(self.offset[1]),
+        ]
+    }
+
+    /// Set `pass`'s viewport to `r` moved by the offset. It may reach past
+    /// the target on any side: what is drawn into it keeps its pixel grid
+    /// where the target cuts it (#573).
+    pub(crate) fn set_viewport(&self, pass: &mut wgpu::RenderPass<'_>, r: Rect) {
+        let [x, y] = self.origin(r);
+        pass.set_viewport(
+            x as f32,
+            y as f32,
+            r.width as f32,
+            r.height as f32,
+            0.0,
+            1.0,
+        );
+    }
+
+    /// Whether `r`, moved by the offset, lies wholly on the target.
+    pub(crate) fn holds(&self, r: Rect) -> bool {
+        let [x, y] = self.origin(r);
+        x >= 0
+            && y >= 0
+            && x + i64::from(r.width) <= i64::from(self.size.0)
+            && y + i64::from(r.height) <= i64::from(self.size.1)
+    }
+
+    /// `r` moved by the offset and cut by the target and the clip: the
+    /// scissor of a draw into `r`. `None` when nothing of it is left, so
+    /// callers skip the draw.
     pub(crate) fn clamp(&self, r: Rect) -> Option<Rect> {
-        let r = clamp_rect_to_target(r, self.size)?;
-        let Some(clip) = self.clip else {
-            return Some(r);
-        };
-        let x0 = r.x.max(clip.x);
-        let y0 = r.y.max(clip.y);
-        let x1 = (r.x + r.width).min(clip.x.saturating_add(clip.width));
-        let y1 = (r.y + r.height).min(clip.y.saturating_add(clip.height));
+        let [x, y] = self.origin(r);
+        let (mut x0, mut y0) = (x.max(0), y.max(0));
+        let mut x1 = (x + i64::from(r.width)).min(i64::from(self.size.0));
+        let mut y1 = (y + i64::from(r.height)).min(i64::from(self.size.1));
+        if let Some(clip) = self.clip {
+            x0 = x0.max(i64::from(clip.x));
+            y0 = y0.max(i64::from(clip.y));
+            x1 = x1.min(i64::from(clip.x) + i64::from(clip.width));
+            y1 = y1.min(i64::from(clip.y) + i64::from(clip.height));
+        }
         (x1 > x0 && y1 > y0).then(|| Rect {
-            x: x0,
-            y: y0,
-            width: x1 - x0,
-            height: y1 - y0,
+            x: x0 as u32,
+            y: y0 as u32,
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
         })
     }
 }

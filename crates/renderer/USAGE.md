@@ -438,16 +438,28 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
                 width: (clip.left_px + clip.width_px).max(0) as u32 - clip.left_px.max(0) as u32,
                 height: (clip.top_px + clip.height_px).max(0) as u32 - clip.top_px.max(0) as u32,
             });
-        state.renderer.paint_prepared(render_pass, target, prepared).unwrap();
+        state.renderer.paint_prepared_to(render_pass, target, prepared).unwrap();
     }
 }
 ```
 
-`paint_prepared` takes the target's `(width, height)` or a `PaintTarget`,
-which adds a host clip in physical target pixels. Every scissor the paint
-sets is intersected with the clip and no viewport changes, so the chart is
-cut and not squeezed, and nothing outside the clip is touched. A host whose
-pass has no clipped regions passes the size alone.
+`paint_prepared` takes the target's `(width, height)`. `paint_prepared_to`
+takes a `PaintTarget`, which adds two things a host with clipped or
+scrolled regions needs (#581):
+
+- **A clip**, in physical target pixels. Every scissor the paint sets is
+  intersected with it and no viewport changes, so the chart is cut and not
+  squeezed, and nothing outside the clip is touched.
+- **A signed offset** (`with_offset`). A chart area is unsigned, so a panel
+  whose corner lies left of or above the target is prepared at an unsigned
+  place (its true place with negative coordinates replaced by 0) and
+  painted with `offset = true place - prepared place`. The paint moves every
+  viewport and scissor by it: the panel keeps its place and size and is cut
+  by the target. Picks keep the prepared coordinates, so a pointer at target
+  pixel `p` is picked at `p - offset`.
+
+A radial chart takes the same target through `RadialFrame::draw_to` and
+`BoundedAnnotationFrame::draw_overlay_to`.
 
 #### Frames
 
@@ -1782,15 +1794,24 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
                 width: (clip.left_px + clip.width_px).max(0) as u32 - clip.left_px.max(0) as u32,
                 height: (clip.top_px + clip.height_px).max(0) as u32 - clip.top_px.max(0) as u32,
             });
-        state.renderer.paint_prepared(render_pass, target, prepared).unwrap();
+        state.renderer.paint_prepared_to(render_pass, target, prepared).unwrap();
     }
 }
 ```
 
-`paint_prepared`는 타깃의 `(너비, 높이)`나 `PaintTarget`을 받는다. `PaintTarget`은
-물리 픽셀 단위의 호스트 클립을 더한다. paint가 정하는 모든 scissor를 클립과 교차시키고
-뷰포트는 바꾸지 않으므로, 차트는 찌그러지지 않고 잘리며 클립 밖은 건드리지 않는다.
-패스에 잘린 영역이 없는 호스트는 크기만 넘긴다.
+`paint_prepared`는 타깃의 `(너비, 높이)`를 받는다. `paint_prepared_to`는 `PaintTarget`을
+받으며, 잘리거나 스크롤되는 영역이 있는 호스트에 필요한 두 가지를 더한다(#581).
+
+- **클립.** 물리 픽셀 단위다. paint가 정하는 모든 scissor를 클립과 교차시키고 뷰포트는
+  바꾸지 않으므로, 차트는 찌그러지지 않고 잘리며 클립 밖은 건드리지 않는다.
+- **부호 있는 오프셋**(`with_offset`). 차트 영역은 부호가 없어서, 모서리가 타깃의 왼쪽이나
+  위쪽 밖에 있는 패널은 부호 없는 위치(음수 좌표를 0으로 바꾼 위치)에서 준비하고
+  `오프셋 = 실제 위치 - 준비한 위치`로 그린다. paint가 모든 뷰포트와 scissor를 오프셋만큼
+  옮기므로 패널은 제 위치와 크기를 지키고 타깃에서 잘린다. 픽은 준비한 좌표를 그대로
+  쓰므로, 타깃 픽셀 `p`의 포인터는 `p - 오프셋`에서 픽한다.
+
+원형 차트는 `RadialFrame::draw_to`와 `BoundedAnnotationFrame::draw_overlay_to`로 같은
+타깃을 받는다.
 
 #### 프레임
 

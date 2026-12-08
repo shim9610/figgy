@@ -356,7 +356,15 @@ impl RadialFrame {
     /// count: [`Self::draw_in`] with the whole attachment as the region.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at([0, 0]);
-        self.record(pass, self.target_pipeline(), &self.bind_group, area, area);
+        let whole = crate::PaintTarget::new(self.size);
+        self.record(
+            pass,
+            self.target_pipeline(),
+            &self.bind_group,
+            whole,
+            area,
+            area,
+        );
     }
     /// Draw the frame into `area` of the pass's attachment, a target of
     /// `target_size` physical pixels with the renderer's format and target
@@ -365,9 +373,9 @@ impl RadialFrame {
     /// which may reach past the target, and the scissor is `area` clipped to
     /// the target. An area wholly outside the target records nothing.
     /// Nothing outside `area` is touched; the host decides the pass's
-    /// clear/load policy. `target` is the size, or a
-    /// [`crate::PaintTarget`] with the host's clip (#581), which the scissor
-    /// is intersected with.
+    /// clear/load policy. A host that draws inside a clipped region of its
+    /// UI, or places the chart partly left of or above the target, calls
+    /// [`Self::draw_to`] instead.
     ///
     /// `area` is in physical pixels and has this frame's [`Self::size`]:
     /// prepare the frame at the area's logical size and the host's scale.
@@ -380,12 +388,28 @@ impl RadialFrame {
     pub fn draw_in(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        target: impl Into<crate::PaintTarget>,
+        target_size: (u32, u32),
         area: crate::layout::Rect,
     ) -> crate::Result<()> {
-        let clip = self.placed(target.into(), area)?;
+        self.draw_to(pass, crate::PaintTarget::new(target_size), area)
+    }
+    /// [`Self::draw_in`] into a [`crate::PaintTarget`] (#581): the target's
+    /// size with the host's clip and a signed offset. The viewport is
+    /// `area` moved by the offset, which may start left of or above the
+    /// target, and the scissor is that rectangle cut by the target and the
+    /// clip, so the chart keeps its place and size and nothing outside the
+    /// clip is touched. A pointer at target pixel `p` maps through
+    /// `area` moved by the offset.
+    pub fn draw_to(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: crate::PaintTarget,
+        area: crate::layout::Rect,
+    ) -> crate::Result<()> {
+        let clip = self.placed(target, area)?;
         if let Some(clip) = clip {
-            self.record(pass, self.target_pipeline(), &self.bind_group, area, clip);
+            let pipeline = self.target_pipeline();
+            self.record(pass, pipeline, &self.bind_group, target, area, clip);
         }
         Ok(())
     }
@@ -400,7 +424,8 @@ impl RadialFrame {
     ) {
         let area = self.area_at([0, 0]);
         let bind_group = bind_group.unwrap_or(&self.bind_group);
-        self.record(pass, &self.pipeline, bind_group, area, area);
+        let whole = crate::PaintTarget::new(self.size);
+        self.record(pass, &self.pipeline, bind_group, whole, area, area);
     }
     /// The scissor of a draw of this frame into `area` of `target`: `None`
     /// when the area lies wholly outside the target or its clip, and an
@@ -445,17 +470,11 @@ impl RadialFrame {
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: &wgpu::RenderPipeline,
         bind_group: &wgpu::BindGroup,
+        target: crate::PaintTarget,
         area: crate::layout::Rect,
         clip: crate::layout::Rect,
     ) {
-        pass.set_viewport(
-            area.x as f32,
-            area.y as f32,
-            area.width as f32,
-            area.height as f32,
-            0.0,
-            1.0,
-        );
+        target.set_viewport(pass, area);
         pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);

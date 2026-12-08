@@ -158,7 +158,7 @@ fn try_paint(
             })],
             ..Default::default()
         });
-        r.paint_prepared(&mut pass, size, frame)
+        r.paint_prepared_to(&mut pass, size, frame)
     };
     r.queue.submit([encoder.finish()]);
     painted.map(|()| read_draw_target(r, &target))
@@ -1325,12 +1325,14 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
 // drawn directly), the decoration, the annotation overlay and a 3D panel's
 // composite are all cut, at 1x and 4x, at an even and an odd offset. A clip
 // that misses the panel, and one that misses the target, record nothing.
-// At 4x the one-pixel ring on the clip's edge is not compared.
+// At 4x on llvmpipe, which applies the scissor per sample, the one-pixel
+// ring on the clip's edge is not compared; every other adapter compares it.
 #[test]
 fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
     let _fonts = font_lock();
     for samples in [1, 4] {
         let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        let edge_ring = samples > 1 && r.device.adapter_info().name.contains("llvmpipe");
         for (x, y) in [(40, 30), (41, 33)] {
             let panel = Rect {
                 x,
@@ -1376,14 +1378,14 @@ fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
                             && px < clip.x + clip.width
                             && py >= clip.y
                             && py < clip.y + clip.height;
-                        // A software rasterizer applies a multisampled
-                        // pass's scissor per sample, half a pixel off, so
-                        // the ring of pixels on the clip's edge is left out
-                        // of the 4x comparison.
+                        // llvmpipe applies a multisampled pass's scissor
+                        // per sample when it is smaller than the viewport,
+                        // so there, and only there, the ring of pixels on
+                        // the clip's edge is left out of the 4x comparison.
                         let near = |v: u32, lo: u32, hi: u32| {
                             v + 1 == lo || v == lo || v + 1 == hi || v == hi
                         };
-                        if samples > 1
+                        if edge_ring
                             && px + 1 >= clip.x
                             && px <= clip.x + clip.width
                             && py + 1 >= clip.y
@@ -1442,6 +1444,154 @@ fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
                 drop(frame);
                 r.remove_chart(id).unwrap();
             }
+        }
+    }
+}
+
+// A chart placed partly left of or above the target (#581) keeps its place
+// and size and is cut by the target, as it is on the right and bottom
+// (#573): painted with a negative offset, every pixel left on the target is
+// the pixel of the same frame painted without one, moved by the offset, and
+// the rest of the target keeps its clear colour. Out through the top, the
+// left and both, at an even and an odd offset, 1x and 4x, for a rectangular
+// chart, an annotated one and 3D panels (a surface, 3D markers). A 3D
+// panel's pixels are the same byte for byte; a rectangular panel's direct
+// draw differs in edge antialiasing only, within the pinned mean and 99th
+// percentile. A pick at the prepared position of a visible data pixel
+// finds the series.
+#[test]
+fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
+    let _fonts = font_lock();
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        r.enable_gpu_picking_now().unwrap();
+        let panel = Rect {
+            x: 40,
+            y: 30,
+            width: PANEL.width,
+            height: PANEL.height,
+        };
+        let size = (panel.x + PANEL.width + 20, panel.y + PANEL.height + 20);
+        for kind in ["flat", "noted", "surface", "points"] {
+            let series = if kind == "noted" { "noted" } else { kind };
+            let (id, mut view) = edge_chart(&mut r, panel, kind, true);
+            let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);
+            let mut frame = prepare(&mut r, id, &mut view);
+            let bare_frame = prepare(&mut r, bare, &mut bare_view);
+            if kind == "flat" || kind == "noted" {
+                // A rectangular panel the target cuts draws its bodies
+                // directly, so the whole panel is drawn directly too: the
+                // cache rounds a few levels apart from the direct draw.
+                for item in &mut frame.items {
+                    item.resident_display = None;
+                }
+            }
+            let whole = try_paint(&r, &frame, samples, size).unwrap();
+            for (dx, dy) in [
+                (0, 110),
+                (130, 0),
+                (130, 110),
+                (131, 113),
+                (0, 113),
+                (131, 0),
+            ] {
+                let context = format!("{kind} moved by (-{dx}, -{dy}) {samples}x");
+                let to = crate::PaintTarget::new(size).with_offset([-(dx as i32), -(dy as i32)]);
+                let moved = try_paint(&r, &frame, samples, to).unwrap();
+                let without = try_paint(&r, &bare_frame, samples, to).unwrap();
+                let even = dx % 2 == 0 && dy % 2 == 0;
+                let (mut apart, mut far, mut compared, mut worst) = (0usize, 0usize, 0usize, 0u8);
+                let (mut sum, mut levels) = (0u64, [0usize; 256]);
+                for py in 0..size.1 {
+                    for px in 0..size.0 {
+                        let i = ((py * size.0 + px) * 4) as usize;
+                        let got = &moved[i..i + 4];
+                        if px + dx < size.0 && py + dy < size.1 {
+                            let j = (((py + dy) * size.0 + px + dx) * 4) as usize;
+                            let want = &whole[j..j + 4];
+                            let off = (0..4).map(|c| got[c].abs_diff(want[c])).max().unwrap();
+                            compared += 1;
+                            apart += usize::from(off > 0);
+                            far += usize::from(off > 48);
+                            worst = worst.max(off);
+                            sum += u64::from(off);
+                            levels[off as usize] += 1;
+                        } else {
+                            assert!(
+                                got == [255u8; 4],
+                                "{context}: pixel ({px}, {py}) beyond the moved target is clear"
+                            );
+                        }
+                    }
+                }
+                let mean = sum as f64 / compared as f64;
+                let p99 = {
+                    let mut left = compared / 100;
+                    (0..=255u8)
+                        .rev()
+                        .find(|&level| {
+                            let n = levels[level as usize];
+                            let found = n > left;
+                            left = left.saturating_sub(n);
+                            found
+                        })
+                        .unwrap_or(0)
+                };
+                // A 3D panel blits its composite: the same pixels. A flat
+                // panel the target cuts draws its bodies directly: at an
+                // even offset a handful of antialiased pixels round one
+                // or two levels apart, and at an odd one the GPU pairs its
+                // derivative quads differently, so the edge antialiasing
+                // of the series moves, and nothing else.
+                let flat = kind == "flat" || kind == "noted";
+                let (mean_limit, p99_limit, worst_limit) = match (flat, even) {
+                    (false, _) => (0.0, 0, 0),
+                    (true, true) => (0.001, 0, 2),
+                    (true, false) => (1.0, 16, 48),
+                };
+                assert!(
+                    mean <= mean_limit && p99 <= p99_limit && worst <= worst_limit && far == 0,
+                    "{context}: mean difference {mean}, 99th percentile {p99}, worst {worst}, \
+                     {apart} of {compared} pixels"
+                );
+                // A data pixel on the visible part, picked at its prepared
+                // position.
+                let inked = |px: u32, py: u32| {
+                    let i = ((py * size.0 + px) * 4) as usize;
+                    moved[i..i + 4] != without[i..i + 4]
+                };
+                let (px, py) = (1..size.0 - dx - 1)
+                    .flat_map(|px| (1..size.1 - dy - 1).map(move |py| (px, py)))
+                    .find(|&(px, py)| {
+                        inked(px, py)
+                            && inked(px - 1, py)
+                            && inked(px + 1, py)
+                            && inked(px, py - 1)
+                            && inked(px, py + 1)
+                    })
+                    .unwrap_or_else(|| panic!("{context}: no data drawn"));
+                let picked = r
+                    .pick_chart(
+                        id,
+                        GpuPickRequest::new(
+                            [(px + dx) as f32 + 0.5, (py + dy) as f32 + 0.5],
+                            panel,
+                            1.0,
+                            2.0,
+                        ),
+                    )
+                    .unwrap()
+                    .resolve_full_blocking()
+                    .unwrap();
+                assert_eq!(
+                    picked.owner.map(|owner| owner.series_id).as_deref(),
+                    Some(series),
+                    "{context}: the pick at ({px}, {py}) finds the series"
+                );
+            }
+            drop((frame, bare_frame));
+            r.remove_chart(id).unwrap();
+            r.remove_chart(bare).unwrap();
         }
     }
 }
