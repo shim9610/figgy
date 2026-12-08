@@ -197,20 +197,27 @@ pub(crate) fn show<R, K: PlotKind>(
         memory.bounds = Some(bounds);
     }
 
-    let nav = navigation(ui, &response, rect, pixels_per_point, options, &mut memory);
+    // Where the chart is prepared and how far the paint moves it: a widget
+    // scrolled out through the top or left of the window has a corner the
+    // unsigned chart area cannot name (`place_px`).
+    let (panel, offset) = place_px(rect, pixels_per_point);
+    let space = Space {
+        pixels_per_point,
+        offset,
+    };
+    let nav = navigation(ui, &response, rect, space, options, &mut memory);
     let events = gather(
         ui,
         &response,
         rect,
-        pixels_per_point,
+        space,
         options.allow_drag && !options.allow_plot_area_edit && !options.polar,
     );
-    let panel = panel_px(rect, pixels_per_point);
     let clicked_at = response
         .clicked()
         .then(|| response.interact_pointer_pos())
         .flatten()
-        .map(|pos| [pos.x * pixels_per_point, pos.y * pixels_per_point]);
+        .map(|pos| space.px(pos));
     let hidden = std::mem::take(&mut memory.hidden);
     let mut toggled: Option<String> = None;
     let mut wrote_bounds = false;
@@ -239,6 +246,7 @@ pub(crate) fn show<R, K: PlotKind>(
         };
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
+        slot.offset_px = offset;
         let error = slot.prepare_error.take().map(Error::Figgy);
         let updated = update(
             renderer,
@@ -258,7 +266,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let bounds = config.map(bounds_of);
         let plot_rect = config
             .and_then(|config| config.data_area().ok())
-            .map(|area| px_to_points(area.0, pixels_per_point));
+            .map(|area| space.points(area.0));
         let pointer = events
             .hover
             .zip(config.and_then(|config| config.data_area().ok()))
@@ -532,10 +540,11 @@ fn navigation(
     ui: &egui::Ui,
     response: &egui::Response,
     rect: egui::Rect,
-    pixels_per_point: f32,
+    space: Space,
     options: &Options,
     memory: &mut PlotMemory,
 ) -> Nav {
+    let pixels_per_point = space.pixels_per_point;
     let mut nav = Nav {
         reset: options.allow_double_click_reset && response.double_clicked(),
         ..Nav::default()
@@ -544,7 +553,7 @@ fn navigation(
     let hover = response.hover_pos();
     let (zoom, scroll) = ui.input(|input| (input.zoom_delta_2d(), input.smooth_scroll_delta));
     if hovered && let Some(at) = hover {
-        let at = [at.x * pixels_per_point, at.y * pixels_per_point];
+        let at = space.px(at);
         if options.allow_zoom && zoom != egui::Vec2::splat(1.0) {
             nav.zoom = Some(([zoom.x, zoom.y], at));
         } else if (options.polar || options.three_d) && options.allow_zoom && scroll.y != 0.0 {
@@ -567,12 +576,8 @@ fn navigation(
             let a = start.clamp(rect.min, rect.max);
             let b = end.clamp(rect.min, rect.max);
             if (a.x - b.x).abs() > 4.0 && (a.y - b.y).abs() > 4.0 {
-                nav.boxed = Some([
-                    a.x * pixels_per_point,
-                    a.y * pixels_per_point,
-                    b.x * pixels_per_point,
-                    b.y * pixels_per_point,
-                ]);
+                let (a, b) = (space.px(a), space.px(b));
+                nav.boxed = Some([a[0], a[1], b[0], b[1]]);
             }
         }
     }
@@ -713,17 +718,50 @@ fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
     )
 }
 
-/// `rect` in the target's physical pixels.
-pub(crate) fn panel_px(rect: egui::Rect, pixels_per_point: f32) -> Rect {
-    let x0 = (rect.min.x * pixels_per_point).round().max(0.0);
-    let y0 = (rect.min.y * pixels_per_point).round().max(0.0);
+/// Where the chart of a widget at `rect` is prepared, in the target's
+/// physical pixels, and the offset its paint moves it by.
+///
+/// A chart area is unsigned, and a widget scrolled out through the top or
+/// left of the window has a negative corner. The chart is prepared at its
+/// true size with the negative coordinates of its corner replaced by 0, and
+/// the paint moves it back by the difference (`PaintTarget::with_offset`,
+/// #581), so it keeps its place and size and the target cuts it.
+pub(crate) fn place_px(rect: egui::Rect, pixels_per_point: f32) -> (Rect, [i32; 2]) {
+    let x0 = (rect.min.x * pixels_per_point).round();
+    let y0 = (rect.min.y * pixels_per_point).round();
     let x1 = (rect.max.x * pixels_per_point).round().max(x0 + 1.0);
     let y1 = (rect.max.y * pixels_per_point).round().max(y0 + 1.0);
-    Rect {
-        x: x0 as u32,
-        y: y0 as u32,
+    let panel = Rect {
+        x: x0.max(0.0) as u32,
+        y: y0.max(0.0) as u32,
         width: (x1 - x0) as u32,
         height: (y1 - y0) as u32,
+    };
+    (panel, [x0.min(0.0) as i32, y0.min(0.0) as i32])
+}
+
+/// The chart's pixel space: the target's physical pixels, less the offset
+/// the paint moves the chart by. Pointer positions go into it before the
+/// renderer sees them, and its rectangles come back out to egui's points.
+#[derive(Clone, Copy)]
+struct Space {
+    pixels_per_point: f32,
+    offset: [i32; 2],
+}
+
+impl Space {
+    /// `pos` in the chart's pixels.
+    fn px(self, pos: egui::Pos2) -> [f32; 2] {
+        [
+            pos.x * self.pixels_per_point - self.offset[0] as f32,
+            pos.y * self.pixels_per_point - self.offset[1] as f32,
+        ]
+    }
+
+    /// `rect`, in the chart's pixels, in egui's points.
+    fn points(self, rect: Rect) -> egui::Rect {
+        let shift = egui::vec2(self.offset[0] as f32, self.offset[1] as f32);
+        px_to_points(rect, self.pixels_per_point).translate(shift / self.pixels_per_point)
     }
 }
 
@@ -741,10 +779,11 @@ fn gather(
     ui: &egui::Ui,
     response: &egui::Response,
     rect: egui::Rect,
-    pixels_per_point: f32,
+    space: Space,
     plot_drag_pans: bool,
 ) -> Events {
-    let px = |pos: egui::Pos2| [pos.x * pixels_per_point, pos.y * pixels_per_point];
+    let pixels_per_point = space.pixels_per_point;
+    let px = |pos: egui::Pos2| space.px(pos);
     // Read from the response before `ui.input` locks the context: the
     // response reads it too.
     let focused = response.has_focus();

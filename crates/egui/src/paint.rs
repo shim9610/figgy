@@ -39,23 +39,25 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &egui_wgpu::CallbackResources,
     ) {
-        // Shared access is enough: `paint_prepared` takes `&self`.
+        // Shared access is enough: `paint_prepared_to` takes `&self`.
         let Some(state) = callback_resources.get::<FiggyState>() else {
             return;
         };
-        let Some(prepared) = state
+        let Some((slot, prepared)) = state
             .widgets
             .get(&self.key)
-            .and_then(|slot| slot.prepared.as_ref())
+            .and_then(|slot| Some((slot, slot.prepared.as_ref()?)))
         else {
             return;
         };
-        let target = paint_target(&info);
+        let target = paint_target(&info).with_offset(slot.offset_px);
         // A stale token (an invalidating call between prepare and paint)
         // skips this frame; the next prepare issues a fresh one. The error
         // cannot reach the host from here, and the widget asks for the next
         // frame while it has no current token.
-        let _skipped_when_stale = state.renderer.paint_prepared(render_pass, target, prepared);
+        let _skipped_when_stale = state
+            .renderer
+            .paint_prepared_to(render_pass, target, prepared);
     }
 }
 

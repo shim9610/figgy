@@ -981,20 +981,39 @@ impl BoundedAnnotationFrame {
     /// with the whole attachment as the region.
     pub fn draw_overlay(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at_origin();
-        self.draw(pass, self.target.as_ref(), area, area);
+        self.draw(
+            pass,
+            self.target.as_ref(),
+            crate::PaintTarget::new(self.size),
+            area,
+            area,
+        );
     }
 
     /// Draw the layer into `area` of a target of `target_size` physical
     /// pixels, the region its chart frame was drawn into with
     /// [`crate::RadialFrame::draw_in`] (#572): the viewport is `area`, the
-    /// scissor `area` clipped to the target and to its clip when `target` is
-    /// a [`crate::PaintTarget`] with one (#581). `area` has this layer's
+    /// scissor `area` clipped to the target. `area` has this layer's
     /// [`Self::size`]; another size records nothing and returns
     /// [`crate::FiggyError::StalePreparedFrame`].
     pub fn draw_overlay_in(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        target: impl Into<crate::PaintTarget>,
+        target_size: (u32, u32),
+        area: crate::layout::Rect,
+    ) -> crate::Result<()> {
+        self.draw_overlay_to(pass, crate::PaintTarget::new(target_size), area)
+    }
+
+    /// [`Self::draw_overlay_in`] into a [`crate::PaintTarget`] (#581), the
+    /// one its chart frame was drawn into with
+    /// [`crate::RadialFrame::draw_to`]: the viewport is `area` moved by the
+    /// target's offset, the scissor that rectangle cut by the target and its
+    /// clip.
+    pub fn draw_overlay_to(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: crate::PaintTarget,
         area: crate::layout::Rect,
     ) -> crate::Result<()> {
         if (area.width, area.height) != self.size {
@@ -1005,8 +1024,8 @@ impl BoundedAnnotationFrame {
                 ),
             });
         }
-        if let Some(clip) = target.into().clamp(area) {
-            self.draw(pass, self.target.as_ref(), area, clip);
+        if let Some(clip) = target.clamp(area) {
+            self.draw(pass, self.target.as_ref(), target, area, clip);
         }
         Ok(())
     }
@@ -1014,7 +1033,7 @@ impl BoundedAnnotationFrame {
     /// The export's draw into its own single-sample target.
     pub(crate) fn draw_overlay_export(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at_origin();
-        self.draw(pass, None, area, area);
+        self.draw(pass, None, crate::PaintTarget::new(self.size), area, area);
     }
 
     fn area_at_origin(&self) -> crate::layout::Rect {
@@ -1033,6 +1052,7 @@ impl BoundedAnnotationFrame {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         target: Option<&wgpu::RenderPipeline>,
+        to: crate::PaintTarget,
         area: crate::layout::Rect,
         clip: crate::layout::Rect,
     ) {
@@ -1042,14 +1062,7 @@ impl BoundedAnnotationFrame {
         ) else {
             return;
         };
-        pass.set_viewport(
-            area.x as f32,
-            area.y as f32,
-            area.width as f32,
-            area.height as f32,
-            0.0,
-            1.0,
-        );
+        to.set_viewport(pass, area);
         pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &layer.bind_group, &[]);

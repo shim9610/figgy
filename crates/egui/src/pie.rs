@@ -7,7 +7,8 @@
 //!
 //! The pie draws in egui's own pass, as the plots do: a paint callback
 //! places the radial frame and its annotation layer in the widget's
-//! rectangle with `RadialFrame::draw_in` (#572). No texture is kept.
+//! rectangle with `RadialFrame::draw_to` (#572, #581), cut by egui's clip
+//! rectangle. No texture is kept.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -453,7 +454,7 @@ impl egui_wgpu::CallbackTrait for PiePaint {
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &egui_wgpu::CallbackResources,
     ) {
-        // Shared access is enough: `draw_in` takes `&self`.
+        // Shared access is enough: `draw_to` takes `&self`.
         let Some(slot) = callback_resources
             .get::<crate::context::FiggyState>()
             .and_then(|state| state.pies.get(&self.key))
@@ -464,30 +465,28 @@ impl egui_wgpu::CallbackTrait for PiePaint {
             return;
         };
         // The frame's region: its own size at the widget's corner in
-        // physical pixels. A corner left of or above the target has no
-        // region.
-        let corner = info.viewport_in_pixels();
-        let (Ok(x), Ok(y)) = (u32::try_from(corner.left_px), u32::try_from(corner.top_px)) else {
-            return;
-        };
+        // physical pixels. A radial area is unsigned, so a corner left of
+        // or above the target is placed at 0 and the paint moves the frame
+        // back by the difference (#581).
+        // egui's own pixel viewport is clamped to the screen, so the corner
+        // is taken from the callback's rectangle in points.
+        let left = (info.viewport.min.x * info.pixels_per_point).round() as i32;
+        let top = (info.viewport.min.y * info.pixels_per_point).round() as i32;
         let (width, height) = frame.size();
         let area = renderer::layout::Rect {
-            x,
-            y,
+            x: left.max(0) as u32,
+            y: top.max(0) as u32,
             width,
             height,
         };
-        let target = crate::paint::paint_target(&info);
-        // The frame is of the renderer that draws it and of the area's
-        // size, so the draw is not refused; nothing can be reported from
-        // here if it were.
-        if frame.draw_in(render_pass, target, area).is_err() {
+        let target = crate::paint::paint_target(&info).with_offset([left.min(0), top.min(0)]);
+        if frame.draw_to(render_pass, target, area).is_err() {
             return;
         }
         if let Some(annotations) = &slot.annotations
             && annotations.draws_overlay()
         {
-            let _same_area = annotations.draw_overlay_in(render_pass, target, area);
+            let _same_area = annotations.draw_overlay_to(render_pass, target, area);
         }
     }
 }

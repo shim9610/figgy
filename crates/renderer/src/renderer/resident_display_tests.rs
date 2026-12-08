@@ -158,7 +158,7 @@ fn try_paint(
             })],
             ..Default::default()
         });
-        r.paint_prepared(&mut pass, size, frame)
+        r.paint_prepared_to(&mut pass, size, frame)
     };
     r.queue.submit([encoder.finish()]);
     painted.map(|()| read_draw_target(r, &target))
@@ -576,7 +576,7 @@ fn each_layer_keeps_its_own_bodies() {
 }
 
 // The cache follows the panel, not the target: a target that clips the panel
-// draws the bodies directly, pixel for pixel; a styled panel has no cache;
+// blits the same bodies, cut, pixel for pixel; a styled panel has no cache;
 // a token painted after its bodies were drawn again is stale; dropping the
 // view retires its entry.
 #[test]
@@ -590,15 +590,20 @@ fn clipped_styled_stale_and_dropped_panels() {
         .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
 
-    // Clipped by a smaller target: the cached frame paints what the direct
-    // draw paints, exactly.
+    // Clipped by a smaller target: the panel blits its cached bodies as the
+    // uncut panel does (#581), so the visible part is the uncut paint's,
+    // exactly.
     {
-        let mut frame = prepare(&mut r, id, &mut view);
+        let frame = prepare(&mut r, id, &mut view);
         let clipped = try_paint(&r, &frame, 1, (200, 150)).unwrap();
-        for item in &mut frame.items {
-            item.resident_display = None;
+        let whole = try_paint(&r, &frame, 1, (PANEL.width, PANEL.height)).unwrap();
+        for (y, row) in clipped.chunks_exact(200 * 4).enumerate() {
+            let start = y * PANEL.width as usize * 4;
+            assert!(
+                row == &whole[start..start + 200 * 4],
+                "row {y} of the clipped panel is the uncut panel's"
+            );
         }
-        assert_eq!(clipped, try_paint(&r, &frame, 1, (200, 150)).unwrap());
     }
 
     // A frame prepared before the bodies were drawn again cannot paint.
@@ -1110,8 +1115,8 @@ fn a_registered_draw_skips_a_series_without_a_resident_source() {
 /// A chart (#573) at `panel` drawing one series of `kind`: on a 3D chart a
 /// surface, a 3D line or 3D markers, whose box takes the colour bar's range
 /// as its z range; `flat` is the rectangular chart's line with markers, and
-/// `lit` the surface with the panel's outline and ambient occlusion on
-/// (#564); `noted` is `flat` with an annotation. `with_series` false
+/// `noted` is `flat` with an annotation; `lit` is the surface with the
+/// panel's outline and ambient occlusion on (#564). `with_series` false
 /// registers the same chart without it.
 fn edge_chart(
     r: &mut Renderer,
@@ -1149,6 +1154,15 @@ fn edge_chart(
     if kind != "flat" && kind != "noted" {
         config.set_view_3d(Some(crate::View3d::default()));
     }
+    if kind == "lit" {
+        let view = config.view_3d_mut().unwrap();
+        view.outline = Some(crate::view3d::Outline3d::new().with_width(3.0));
+        view.ambient_occlusion = Some(
+            crate::view3d::AmbientOcclusion::new()
+                .with_radius(30.0)
+                .with_strength(1.0),
+        );
+    }
     if kind == "noted" {
         config.annotations.visible = true;
         config
@@ -1160,15 +1174,6 @@ fn edge_chart(
                 box_style: None,
                 align: Default::default(),
             }));
-    }
-    if kind == "lit" {
-        let view = config.view_3d_mut().unwrap();
-        view.outline = Some(crate::view3d::Outline3d::new().with_width(3.0));
-        view.ambient_occlusion = Some(
-            crate::view3d::AmbientOcclusion::new()
-                .with_radius(30.0)
-                .with_strength(1.0),
-        );
     }
     let line = DataLineStyleConfig::new()
         .with_line_style(LineStylePreset::Solid)
@@ -1233,8 +1238,8 @@ fn edge_chart(
 // markers alike, at 1x and 4x. Every pixel it covers, chrome and data, is
 // the pixel of the same frame painted into a target that holds the whole
 // panel, byte for byte, at an even and an odd offset, and a pick on the
-// visible part finds the series. A rectangular panel, which draws its
-// bodies directly when clipped, is clipped the same way.
+// visible part finds the series. A rectangular panel blits its cached
+// bodies the same way (#581), so it is the uncut draw byte for byte too.
 #[test]
 fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
     let _fonts = font_lock();
@@ -1253,7 +1258,7 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
             for kind in ["surface", "line", "points", "flat"] {
                 let (id, mut view) = edge_chart(&mut r, panel, kind, true);
                 let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);
-                let mut frame = prepare(&mut r, id, &mut view);
+                let frame = prepare(&mut r, id, &mut view);
                 assert!(
                     frame
                         .items
@@ -1261,14 +1266,6 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
                         .all(|item| item.resident_display.is_some()),
                     "{kind}: the panel has its composite"
                 );
-                if kind == "flat" {
-                    // A clipped rectangular panel draws its bodies directly,
-                    // so the whole panel is drawn directly too: the cache
-                    // rounds a few levels apart from the direct draw.
-                    for item in &mut frame.items {
-                        item.resident_display = None;
-                    }
-                }
                 let bare_frame = prepare(&mut r, bare, &mut bare_view);
                 let full = try_paint(&r, &frame, samples, whole).unwrap();
                 for size in [(cut.0, whole.1), (whole.0, cut.1), cut] {
@@ -1392,12 +1389,14 @@ fn a_lit_3d_panel_past_the_target_edge_draws_clipped_with_its_effects() {
 // drawn directly), the decoration, the annotation overlay and a 3D panel's
 // composite are all cut, at 1x and 4x, at an even and an odd offset. A clip
 // that misses the panel, and one that misses the target, record nothing.
-// At 4x the one-pixel ring on the clip's edge is not compared.
+// At 4x on llvmpipe, which applies the scissor per sample, the one-pixel
+// ring on the clip's edge is not compared; every other adapter compares it.
 #[test]
 fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
     let _fonts = font_lock();
     for samples in [1, 4] {
         let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        let edge_ring = samples > 1 && r.device.adapter_info().name.contains("llvmpipe");
         for (x, y) in [(40, 30), (41, 33)] {
             let panel = Rect {
                 x,
@@ -1444,14 +1443,14 @@ fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
                             && px < clip.x + clip.width
                             && py >= clip.y
                             && py < clip.y + clip.height;
-                        // A software rasterizer applies a multisampled
-                        // pass's scissor per sample, half a pixel off, so
-                        // the ring of pixels on the clip's edge is left out
-                        // of the 4x comparison.
+                        // llvmpipe applies a multisampled pass's scissor
+                        // per sample when it is smaller than the viewport,
+                        // so there, and only there, the ring of pixels on
+                        // the clip's edge is left out of the 4x comparison.
                         let near = |v: u32, lo: u32, hi: u32| {
                             v + 1 == lo || v == lo || v + 1 == hi || v == hi
                         };
-                        if samples > 1
+                        if edge_ring
                             && px + 1 >= clip.x
                             && px <= clip.x + clip.width
                             && py + 1 >= clip.y
@@ -1510,6 +1509,109 @@ fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
                 drop(frame);
                 r.remove_chart(id).unwrap();
             }
+        }
+    }
+}
+
+// A chart placed partly left of or above the target (#581) keeps its place
+// and size and is cut by the target, as it is on the right and bottom
+// (#573): painted with a negative offset, every pixel left on the target is
+// the pixel of the same frame painted without one, moved by the offset, and
+// the rest of the target keeps its clear colour. Out through the top, the
+// left and both, at an even and an odd offset, 1x and 4x, for a rectangular
+// chart, an annotated one and 3D panels (a surface, 3D markers), byte for
+// byte: every cut panel blits its cached bodies. A pick at the prepared
+// position of a visible data pixel finds the series.
+#[test]
+fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
+    let _fonts = font_lock();
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        r.enable_gpu_picking_now().unwrap();
+        let panel = Rect {
+            x: 40,
+            y: 30,
+            width: PANEL.width,
+            height: PANEL.height,
+        };
+        let size = (panel.x + PANEL.width + 20, panel.y + PANEL.height + 20);
+        for kind in ["flat", "noted", "surface", "points", "lit"] {
+            let series = if kind == "noted" { "noted" } else { kind };
+            let (id, mut view) = edge_chart(&mut r, panel, kind, true);
+            let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);
+            let frame = prepare(&mut r, id, &mut view);
+            let bare_frame = prepare(&mut r, bare, &mut bare_view);
+            let whole = try_paint(&r, &frame, samples, size).unwrap();
+            for (dx, dy) in [
+                (0, 110),
+                (130, 0),
+                (130, 110),
+                (131, 113),
+                (0, 113),
+                (131, 0),
+            ] {
+                let context = format!("{kind} moved by (-{dx}, -{dy}) {samples}x");
+                let to = crate::PaintTarget::new(size).with_offset([-(dx as i32), -(dy as i32)]);
+                let moved = try_paint(&r, &frame, samples, to).unwrap();
+                let without = try_paint(&r, &bare_frame, samples, to).unwrap();
+                for py in 0..size.1 {
+                    for px in 0..size.0 {
+                        let i = ((py * size.0 + px) * 4) as usize;
+                        let got = &moved[i..i + 4];
+                        if px + dx < size.0 && py + dy < size.1 {
+                            let j = (((py + dy) * size.0 + px + dx) * 4) as usize;
+                            let want = &whole[j..j + 4];
+                            assert!(
+                                got == want,
+                                "{context}: pixel ({px}, {py}) is the unmoved frame's: \
+                                 {got:?} for {want:?}"
+                            );
+                        } else {
+                            assert!(
+                                got == [255u8; 4],
+                                "{context}: pixel ({px}, {py}) beyond the moved target is clear"
+                            );
+                        }
+                    }
+                }
+                // A data pixel on the visible part, picked at its prepared
+                // position.
+                let inked = |px: u32, py: u32| {
+                    let i = ((py * size.0 + px) * 4) as usize;
+                    moved[i..i + 4] != without[i..i + 4]
+                };
+                let (px, py) = (1..size.0 - dx - 1)
+                    .flat_map(|px| (1..size.1 - dy - 1).map(move |py| (px, py)))
+                    .find(|&(px, py)| {
+                        inked(px, py)
+                            && inked(px - 1, py)
+                            && inked(px + 1, py)
+                            && inked(px, py - 1)
+                            && inked(px, py + 1)
+                    })
+                    .unwrap_or_else(|| panic!("{context}: no data drawn"));
+                let picked = r
+                    .pick_chart(
+                        id,
+                        GpuPickRequest::new(
+                            [(px + dx) as f32 + 0.5, (py + dy) as f32 + 0.5],
+                            panel,
+                            1.0,
+                            2.0,
+                        ),
+                    )
+                    .unwrap()
+                    .resolve_full_blocking()
+                    .unwrap();
+                assert_eq!(
+                    picked.owner.map(|owner| owner.series_id).as_deref(),
+                    Some(series),
+                    "{context}: the pick at ({px}, {py}) finds the series"
+                );
+            }
+            drop((frame, bare_frame));
+            r.remove_chart(id).unwrap();
+            r.remove_chart(bare).unwrap();
         }
     }
 }

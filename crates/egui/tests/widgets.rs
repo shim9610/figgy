@@ -2191,25 +2191,57 @@ enum Clipped {
     Pie,
 }
 
+/// How the widget is cut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cut {
+    /// Scrolled out through the top of a scroll area below a header.
+    Top,
+    /// Reaching out through the bottom of a scroll area above a footer.
+    Bottom,
+    /// Scrolled out through the top of a scroll area that fills the
+    /// window: the widget's corner is above the target.
+    WindowTop,
+    /// Scrolled out through the left of a scroll area that fills the
+    /// window: the widget's corner is left of the target.
+    WindowLeft,
+}
+
+/// What the scroll area holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Content {
+    /// The widget.
+    Widget,
+    /// Nothing, in the widget's place: what the clip's surroundings look
+    /// like untouched.
+    Blank,
+    /// The widget at this rectangle, with no scroll area: the reference.
+    Placed(egui::Rect),
+}
+
 struct Scrolled {
     kind: Clipped,
-    /// The widget's rectangle without a scroll area (the reference), or
-    /// `None` for the widget half-scrolled out of one.
-    placed: Option<egui::Rect>,
+    cut: Cut,
+    content: Content,
     values: Vec<f64>,
     /// The scroll area's clip.
     clip: Option<egui::Rect>,
     seen: Seen,
 }
 
+const CLIPPED_SIZE: egui::Vec2 = egui::vec2(360.0, 300.0);
+
 fn show_clipped_widget(ui: &mut egui::Ui, s: &mut Scrolled) {
+    if s.content == Content::Blank {
+        ui.allocate_exact_size(CLIPPED_SIZE, egui::Sense::hover());
+        return;
+    }
     let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
     match s.kind {
         Clipped::Bars => {
             let response = Plot::new("clipped")
                 .allow_drag(false)
-                .width(360.0)
-                .height(300.0)
+                .width(CLIPPED_SIZE.x)
+                .height(CLIPPED_SIZE.y)
                 .style(style)
                 .show(ui, |plot_ui| {
                     plot_ui.bar_chart(BarChart::new("bars", s.values.as_slice()).color(RED));
@@ -2218,8 +2250,8 @@ fn show_clipped_widget(ui: &mut egui::Ui, s: &mut Scrolled) {
         }
         Clipped::Pie => {
             let response = PieChart::new("clipped")
-                .width(360.0)
-                .height(300.0)
+                .width(CLIPPED_SIZE.x)
+                .height(CLIPPED_SIZE.y)
                 .style(style)
                 .show(ui, |p| {
                     p.slice(Slice::new("Red", 60.0).color(RED));
@@ -2232,26 +2264,41 @@ fn show_clipped_widget(ui: &mut egui::Ui, s: &mut Scrolled) {
 }
 
 fn show_scrolled(ui: &mut egui::Ui, s: &mut Scrolled) {
-    match s.placed {
-        Some(rect) => {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-                show_clipped_widget(ui, s);
-            });
-        }
-        None => {
-            // An empty header the scrolled-out half would draw over.
-            ui.add_space(170.0);
-            let output = egui::ScrollArea::vertical()
-                .max_height(180.0)
-                .auto_shrink(false)
-                .vertical_scroll_offset(140.0)
-                .show(ui, |ui| {
-                    show_clipped_widget(ui, s);
-                    ui.add_space(400.0);
-                });
-            s.clip = Some(output.inner_rect);
-        }
+    if let Content::Placed(rect) = s.content {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            show_clipped_widget(ui, s);
+        });
+        return;
     }
+    let (header, area, offset) = match s.cut {
+        Cut::Top => (
+            170.0,
+            egui::ScrollArea::vertical().max_height(180.0),
+            egui::vec2(0.0, 140.0),
+        ),
+        Cut::Bottom => (
+            20.0,
+            egui::ScrollArea::vertical().max_height(150.0),
+            egui::Vec2::ZERO,
+        ),
+        Cut::WindowTop => (0.0, egui::ScrollArea::vertical(), egui::vec2(0.0, 120.0)),
+        Cut::WindowLeft => (0.0, egui::ScrollArea::horizontal(), egui::vec2(100.0, 0.0)),
+    };
+    // An empty header the scrolled-out part would draw over.
+    ui.add_space(header);
+    let output = area
+        .auto_shrink(false)
+        .scroll_offset(offset)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    show_clipped_widget(ui, s);
+                    ui.add_space(500.0);
+                });
+                ui.add_space(700.0);
+            });
+        });
+    s.clip = Some(output.inner_rect);
 }
 
 /// A pixel of `color` in `within` whose neighbours three pixels away are
@@ -2262,6 +2309,13 @@ fn inside_color(
     color: egui::Color32,
 ) -> Option<egui::Pos2> {
     let is = |x: u32, y: u32| close(*image.get_pixel(x, y), color, 70);
+    let within = within.intersect(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(image.width() as f32, image.height() as f32),
+    ));
+    if within.width() < 10.0 || within.height() < 10.0 {
+        return None;
+    }
     let (x0, x1) = (within.min.x as u32 + 4, within.max.x as u32 - 4);
     let (y0, y1) = (within.min.y as u32 + 4, within.max.y as u32 - 4);
     (y0..y1)
@@ -2270,125 +2324,175 @@ fn inside_color(
         .map(|(x, y)| egui::pos2(x as f32, y as f32))
 }
 
-/// A widget half-scrolled out of a `ScrollArea` is cut by egui's clip
-/// rectangle (#581), on both paint paths: inside the clip its pixels are
-/// those of the same widget drawn there without a scroll area, so it is cut
-/// and not squeezed; outside the clip nothing of it is drawn; and the
-/// pointer over the scrolled-out part hovers nothing, while the visible
-/// part still answers.
+/// A widget egui clips is cut by egui's clip rectangle and keeps its place
+/// and size (#581), on both paint paths: scrolled out through the top of a
+/// scroll area, reaching out through its bottom, and scrolled out through
+/// the top and the left of a scroll area that fills the window, where the
+/// widget's corner is above or left of the target.
+///
+/// In each case the visible part is the same widget drawn whole in a larger
+/// window, pixel for pixel, so it is cut and neither squeezed nor moved;
+/// everything outside the clip is what the same layout draws with nothing
+/// in the widget's place; the pointer over a part outside the clip hovers
+/// nothing; and the visible part answers a hover with the datum the whole
+/// widget answers there.
 #[test]
-fn a_widget_scrolled_half_out_is_cut_by_the_clip() {
+fn a_clipped_widget_is_cut_by_the_clip_and_keeps_its_place() {
+    // The reference window is this much larger, and its widget this far in.
+    let lead = egui::vec2(200.0, 200.0);
+    let window = (520.0, 420.0);
     for kind in [Clipped::Bars, Clipped::Pie] {
-        let state = |placed| Scrolled {
-            kind,
-            placed,
-            values: vec![3.0, 5.0, 2.0, 4.0],
-            clip: None,
-            seen: Seen::default(),
-        };
-        let render_state = render_state();
-        let mut scrolled = harness(
-            &render_state,
-            (520.0, 420.0),
-            1.0,
-            show_scrolled,
-            state(None),
-        );
-        scrolled.run_steps(4);
-        let image = scrolled.render().expect("render");
-        assert!(
-            scrolled.state().seen.errors.is_empty(),
-            "{kind:?}: {:?}",
-            scrolled.state().seen.errors
-        );
-        let rect = scrolled.state().seen.rect.expect("rect");
-        let clip = scrolled.state().clip.expect("clip");
-        assert!(
-            rect.top() + 100.0 < clip.top() && rect.bottom() > clip.top() + 100.0,
-            "{kind:?}: the widget {rect:?} reaches out of the clip {clip:?}"
-        );
-        assert!(
-            rect.top() >= 0.0,
-            "{kind:?}: the widget starts on the target"
-        );
+        for cut in [Cut::Top, Cut::Bottom, Cut::WindowTop, Cut::WindowLeft] {
+            let context = format!("{kind:?} cut at {cut:?}");
+            let state = |content| Scrolled {
+                kind,
+                cut,
+                content,
+                values: vec![3.0, 5.0, 2.0, 4.0],
+                clip: None,
+                seen: Seen::default(),
+            };
+            let render = |content, size: (f32, f32)| {
+                let render_state = render_state();
+                let mut harness = harness(&render_state, size, 1.0, show_scrolled, state(content));
+                harness.run_steps(4);
+                let image = harness.render().expect("render");
+                assert!(
+                    harness.state().seen.errors.is_empty(),
+                    "{context}: {:?}",
+                    harness.state().seen.errors
+                );
+                (harness, image)
+            };
+            let (mut scrolled, image) = render(Content::Widget, window);
+            let rect = scrolled.state().seen.rect.expect("rect");
+            let clip = scrolled.state().clip.expect("clip");
+            let visible = rect.intersect(clip);
+            assert!(
+                visible.width() > 100.0
+                    && visible.height() > 100.0
+                    && visible.area() + 20_000.0 < rect.area(),
+                "{context}: the widget {rect:?} is partly outside the clip {clip:?}"
+            );
+            match cut {
+                Cut::WindowTop => assert!(rect.top() < -50.0, "{context}: {rect:?}"),
+                Cut::WindowLeft => assert!(rect.left() < -50.0, "{context}: {rect:?}"),
+                Cut::Top | Cut::Bottom => assert!(rect.min.x >= 0.0 && rect.min.y >= 0.0),
+            }
 
-        // The same widget at the same place with nothing clipping it.
-        let reference_state = self::render_state();
-        let mut reference = harness(
-            &reference_state,
-            (520.0, 420.0),
-            1.0,
-            show_scrolled,
-            state(Some(rect)),
-        );
-        reference.run_steps(4);
-        let whole = reference.render().expect("render");
-        assert_eq!(reference.state().seen.rect, Some(rect), "{kind:?}");
+            // The same layout with nothing in the widget's place, and the
+            // widget whole in a larger window.
+            let (_, blank) = render(Content::Blank, window);
+            let (mut reference, whole) = render(
+                Content::Placed(rect.translate(lead)),
+                (window.0 + 2.0 * lead.x, window.1 + 2.0 * lead.y),
+            );
+            assert_eq!(
+                reference.state().seen.rect,
+                Some(rect.translate(lead)),
+                "{context}"
+            );
 
-        // The panel's fill, above the widget.
-        let background = *image.get_pixel(rect.left() as u32 + 10, 20);
-        let (mut cut, mut kept) = (0usize, 0usize);
-        for y in rect.top() as u32..rect.bottom() as u32 {
-            for x in rect.left() as u32..rect.right() as u32 {
-                let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
-                let drawn = *image.get_pixel(x, y);
-                let unclipped = *whole.get_pixel(x, y);
-                if clip.contains(at) {
-                    // egui fades the content at a scrolled area's edges: the
-                    // strips next to them are not compared.
-                    if (at.y - clip.top()).min(clip.bottom() - at.y) < 24.0 {
-                        continue;
+            // egui fades the content at the edges of a scrolled area along
+            // its scroll axis: those strips are not compared.
+            let faded = |at: egui::Pos2| match cut {
+                Cut::WindowLeft => (at.x - clip.left()).min(clip.right() - at.x) < 24.0,
+                _ => (at.y - clip.top()).min(clip.bottom() - at.y) < 24.0,
+            };
+            let (mut kept, mut cut_ink) = (0usize, 0usize);
+            for y in 0..image.height() {
+                for x in 0..image.width() {
+                    let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+                    let drawn = *image.get_pixel(x, y);
+                    if !clip.contains(at) {
+                        assert_eq!(
+                            drawn,
+                            *blank.get_pixel(x, y),
+                            "{context}: pixel ({x}, {y}) outside the clip is untouched"
+                        );
+                        if rect.contains(at) {
+                            let unclipped = *whole.get_pixel(x + lead.x as u32, y + lead.y as u32);
+                            cut_ink += usize::from(unclipped != drawn);
+                        }
+                    } else if rect.contains(at) && !faded(at) {
+                        let unclipped = *whole.get_pixel(x + lead.x as u32, y + lead.y as u32);
+                        assert_eq!(
+                            drawn, unclipped,
+                            "{context}: pixel ({x}, {y}) in the clip is the whole widget's"
+                        );
+                        kept += usize::from(drawn != *blank.get_pixel(x, y));
                     }
-                    assert_eq!(
-                        drawn, unclipped,
-                        "{kind:?}: pixel ({x}, {y}) inside the clip is the unclipped widget's"
-                    );
-                    kept += usize::from(unclipped != background);
-                } else if at.y < clip.top() {
-                    assert_eq!(
-                        drawn, background,
-                        "{kind:?}: pixel ({x}, {y}) above the clip is untouched"
-                    );
-                    cut += usize::from(unclipped != background);
                 }
             }
-        }
-        assert!(
-            cut > 1000 && kept > 1000,
-            "{kind:?}: the clip cuts ink ({cut} px) and keeps ink ({kept} px)"
-        );
+            assert!(kept > 1000, "{context}: the clip keeps ink ({kept} px)");
+            if matches!(cut, Cut::Top | Cut::Bottom) {
+                assert!(
+                    cut_ink > 1000,
+                    "{context}: the clip cuts ink ({cut_ink} px)"
+                );
+            }
 
-        // The pointer over the scrolled-out part hovers nothing.
-        let above = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), clip.top() - 6.0));
-        let hidden = inside_color(&whole, above, RED).expect("data above the clip");
-        scrolled.hover_at(hidden);
-        scrolled.run_steps(4);
-        assert_eq!(
-            scrolled.state().seen.hovered,
-            None,
-            "{kind:?}: no hover at {hidden:?}, outside the clip"
-        );
-        assert!(scrolled.state().seen.pointer_is_none(), "{kind:?}");
-        // The same point on the unclipped widget is data.
-        reference.hover_at(hidden);
-        reference.run_steps(4);
-        assert!(
-            reference.state().seen.hovered.is_some(),
-            "{kind:?}: the unclipped widget hovers at {hidden:?}"
-        );
-        // The visible part still answers.
-        let visible = inside_color(&image, rect.intersect(clip), RED).expect("data in the clip");
-        scrolled.hover_at(visible);
-        scrolled.run_steps(4);
-        assert!(
-            scrolled.state().seen.hovered.is_some(),
-            "{kind:?}: the visible part hovers at {visible:?}"
-        );
-        assert!(
-            scrolled.state().seen.errors.is_empty(),
-            "{kind:?}: {:?}",
-            scrolled.state().seen.errors
-        );
+            // The pointer over a part outside the clip hovers nothing,
+            // where the whole widget has data.
+            let outside = match cut {
+                Cut::Top => Some(egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.right(), clip.top() - 6.0),
+                )),
+                Cut::Bottom => Some(egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), clip.bottom() + 6.0),
+                    rect.max,
+                )),
+                // The rest of the widget is off the window.
+                Cut::WindowTop | Cut::WindowLeft => None,
+            };
+            if let Some(outside) = outside {
+                let hidden = inside_color(&whole, outside.translate(lead), RED)
+                    .unwrap_or_else(|| panic!("{context}: data outside the clip"));
+                reference.hover_at(hidden);
+                reference.run_steps(4);
+                assert!(
+                    reference.state().seen.hovered.is_some(),
+                    "{context}: the whole widget hovers at {hidden:?}"
+                );
+                scrolled.hover_at(hidden - lead);
+                scrolled.run_steps(4);
+                assert_eq!(
+                    scrolled.state().seen.hovered,
+                    None,
+                    "{context}: no hover at {:?}, outside the clip",
+                    hidden - lead
+                );
+                assert!(scrolled.state().seen.pointer_is_none(), "{context}");
+            }
+
+            // The visible part answers with the datum the whole widget
+            // answers at the same place.
+            let mut inner = visible;
+            if cut == Cut::WindowLeft {
+                inner = inner.shrink2(egui::vec2(26.0, 0.0));
+            } else {
+                inner = inner.shrink2(egui::vec2(0.0, 26.0));
+            }
+            let shown = inside_color(&image, inner, RED)
+                .unwrap_or_else(|| panic!("{context}: data in the clip"));
+            reference.hover_at(shown + lead);
+            reference.run_steps(4);
+            let expected = reference.state().seen.hovered.clone();
+            assert!(expected.is_some(), "{context}: the whole widget hovers");
+            scrolled.hover_at(shown);
+            scrolled.run_steps(4);
+            assert_eq!(
+                scrolled.state().seen.hovered,
+                expected,
+                "{context}: the visible part hovers at {shown:?}"
+            );
+            assert!(
+                scrolled.state().seen.errors.is_empty(),
+                "{context}: {:?}",
+                scrolled.state().seen.errors
+            );
+        }
     }
 }
 

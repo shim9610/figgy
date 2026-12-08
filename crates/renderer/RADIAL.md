@@ -145,6 +145,14 @@ At an even offset the region holds the full-target image byte for byte; at
 an odd one the GPU pairs its 2×2 derivative quads differently, so a few edge
 antialiasing pixels round differently (no data, colour or pick changes).
 
+A host whose region is clipped (a scroll area) or lies partly left of or
+above the target draws with `frame.draw_to(&mut pass, target, area)` and
+`annotations.draw_overlay_to(&mut pass, target, area)` (#581), where
+`target` is a `PaintTarget`: the target's size, a clip the scissor is
+intersected with, and a signed offset that moves `area`. The chart keeps its
+place and size and is cut, and a pointer maps through `area` moved by the
+offset.
+
 On WASM, create the renderer with `Renderer::try_new_async(gpu, format, pool).await`
 and register the chart with `renderer.register_radial_chart_async(chart).await`,
 which compiles the radial pipelines through the browser's asynchronous
@@ -895,6 +903,12 @@ scissor는 타깃으로 자른 `area`이므로(`target_size`에 클립이 있는
 `((p.x - area.x) / scale, (p.y - area.y) / scale)`이다. 짝수 오프셋에서는 영역이 전체 타깃 이미지와
 바이트 단위로 같다. 홀수 오프셋에서는 GPU가 2×2 미분 쿼드를 다르게 묶으므로 가장자리
 안티에일리어싱 픽셀 몇 개의 반올림이 달라진다(데이터·색·픽은 그대로다).
+
+영역이 잘리거나(스크롤 영역) 타깃의 왼쪽·위쪽 밖으로 일부 나가는 호스트는
+`frame.draw_to(&mut pass, target, area)`와 `annotations.draw_overlay_to(&mut pass, target, area)`로
+그린다(#581). `target`은 `PaintTarget`으로, 타깃 크기와 scissor에 교차시킬 클립, `area`를 옮기는
+부호 있는 오프셋을 담는다. 차트는 제 위치와 크기를 지키며 잘리고, 포인터는 오프셋만큼 옮긴
+`area`를 기준으로 변환한다.
 
 WASM에서는 `Renderer::try_new_async(gpu, format, pool).await`로 렌더러를 만들고
 `renderer.register_radial_chart_async(chart).await`로 차트를 등록한다. 등록할 때 원형 파이프라인을

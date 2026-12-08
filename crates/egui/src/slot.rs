@@ -148,8 +148,13 @@ pub(crate) struct WidgetSlot {
     /// runs every callback's `prepare` before any `paint`: one shared
     /// token would be overwritten by the other widgets' prepares.
     pub(crate) prepared: Option<PreparedFrame>,
-    /// The widget's rect in the target's physical pixels.
+    /// Where the widget's chart is prepared, in the target's physical
+    /// pixels.
     pub(crate) panel_px: renderer::layout::Rect,
+    /// The offset the paint moves the chart by: the widget's true corner
+    /// less the prepared one, negative when the widget starts left of or
+    /// above the target.
+    pub(crate) offset_px: [i32; 2],
     /// Pointer and selection state of a registered chart.
     pub(crate) pointer: Pointer,
     /// The style last applied, with the pixels per point it was applied at.
@@ -206,6 +211,7 @@ impl WidgetSlot {
                 width: 1,
                 height: 1,
             },
+            offset_px: [0, 0],
             pointer: Pointer::new(),
             applied_style: None,
             prepare_error: None,
