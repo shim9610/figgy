@@ -12,8 +12,8 @@ use egui_figure::{
     PolarPlot, RadarChart, RadarPolygon, Slice, Span, Surface, Text, VLine,
 };
 use egui_figure::{
-    BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
-    Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
+    AutoFit, BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap,
+    Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
 };
 use egui_figure::{ColumnPairWriter, ColumnSource};
 use egui_kittest::Harness;
@@ -668,9 +668,12 @@ fn the_title_drags() {
         1.0,
         |ui, titled: &mut Titled| {
             let data = &titled.data;
-            let response = Plot::new("titled").title("Title text").show(ui, |plot_ui| {
-                plot_ui.line(Line::new("t", data.xs.as_slice(), data.ys.as_slice()));
-            });
+            let response = Plot::new("titled")
+                .title("Title text")
+                .edit_decorations(true)
+                .show(ui, |plot_ui| {
+                    plot_ui.line(Line::new("t", data.xs.as_slice(), data.ys.as_slice()));
+                });
             titled.seen.record(&response);
         },
         Titled {
@@ -1299,6 +1302,36 @@ fn a_live_plot_keeps_a_selection_that_slid_out_of_view() {
     no_errors(&harness, "stepping from an out-of-view selection");
 }
 
+/// A live plot's appends ask for no fit: the first data is fitted once,
+/// and sixty sliding appends, then sixty paused ones, add none.
+#[test]
+fn a_live_plot_appends_without_a_fit() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, live(4000));
+    harness.run_steps(3);
+    let id = harness.state().seen.id.expect("id");
+    let fits = |harness: &Harness<'_, Live>| {
+        FiggyContext::get(&harness.ctx)
+            .expect("installed")
+            .plot_stats(id)
+            .expect("state")
+            .expect("a shown plot")
+            .fits
+    };
+    assert_eq!(fits(&harness), 1, "one fit on the first data");
+    for _ in 0..60 {
+        arrive(&mut harness, 40);
+    }
+    assert_eq!(fits(&harness), 1, "sliding appends fit nothing");
+    MonotonicPlot::set_following(&harness.ctx.clone(), id, false);
+    harness.run_steps(2);
+    for _ in 0..60 {
+        arrive(&mut harness, 40);
+    }
+    assert_eq!(fits(&harness), 1, "paused appends fit nothing");
+    no_errors(&harness, "appending");
+}
+
 #[test]
 fn a_live_plot_area_resizes_with_the_sources() {
     let render_state = render_state();
@@ -1431,6 +1464,8 @@ fn histogram_and_error_bars_draw() {
 
 struct Marked {
     data: Data,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     /// A Visuals style, dark or light; `None` leaves the plot unstyled.
     dark: Option<bool>,
     note_at: [f64; 2],
@@ -1440,7 +1475,10 @@ struct Marked {
 
 fn show_marked(ui: &mut egui::Ui, marked: &mut Marked) {
     let data = &marked.data;
-    let mut plot = Plot::new("marked").include_y(-1.5).include_y(1.5);
+    let mut plot = Plot::new("marked")
+        .include_y(-1.5)
+        .include_y(1.5)
+        .edit_decorations(marked.edit);
     if let Some(dark) = marked.dark {
         let visuals = if dark {
             egui::Visuals::dark()
@@ -1495,6 +1533,7 @@ fn annotations_draw_select_drag_and_export() {
         show_marked,
         Marked {
             data: sine(50),
+            edit: true,
             dark: None,
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2], [22.0, -1.2]],
@@ -1598,6 +1637,7 @@ fn an_arrow_selects_by_its_index() {
         show_marked,
         Marked {
             data: sine(50),
+            edit: true,
             dark: None,
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2], [30.0, -1.2]],
@@ -1865,6 +1905,7 @@ fn a_restyle_keeps_a_dragged_annotation() {
         show_marked,
         Marked {
             data: sine(50),
+            edit: true,
             dark: Some(true),
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2]],
@@ -1909,6 +1950,8 @@ struct Polar {
     r: Vec<f64>,
     ptheta: Vec<f64>,
     pr: Vec<f64>,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     seen: Seen,
 }
 
@@ -1925,6 +1968,7 @@ fn polar_data() -> Polar {
         r,
         ptheta,
         pr,
+        edit: false,
         seen: Seen::default(),
     }
 }
@@ -1933,6 +1977,7 @@ fn show_polar(ui: &mut egui::Ui, p: &mut Polar) {
     let response = PolarPlot::new("polar")
         .legend(Legend::default())
         .title("Polar")
+        .edit_decorations(p.edit)
         .show(ui, |plot_ui| {
             plot_ui.line(
                 Line::new("rose", p.theta.as_slice(), p.r.as_slice())
@@ -2037,7 +2082,11 @@ fn a_polar_plot_draws_picks_zooms_and_exports() {
 #[test]
 fn a_polar_plot_hides_items_and_drags_its_note() {
     let render_state = render_state();
-    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    let unlocked = Polar {
+        edit: true,
+        ..polar_data()
+    };
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, unlocked);
     harness.run_steps(3);
     let before = harness.render().expect("render");
     // The legend's "ring" row hides the points.
@@ -2085,7 +2134,11 @@ fn a_polar_plot_hides_items_and_drags_its_note() {
 #[test]
 fn a_polar_plot_turns_its_radius_labels() {
     let render_state = render_state();
-    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    let unlocked = Polar {
+        edit: true,
+        ..polar_data()
+    };
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, unlocked);
     harness.run_steps(3);
     let before = harness.render().expect("render");
     let plot = harness.state().seen.plot_rect.expect("plot rect");
@@ -2242,6 +2295,8 @@ fn a_radar_chart_draws_picks_steps_and_exports() {
 
 struct Pie {
     sunburst: bool,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     dark: bool,
     seen: Seen,
 }
@@ -2255,6 +2310,7 @@ fn show_pie(ui: &mut egui::Ui, pie: &mut Pie) {
     let response = PieChart::new("pie")
         .title("Share")
         .donut(0.45)
+        .edit_decorations(pie.edit)
         .style(FiggyStyle::from_visuals(&visuals))
         .show(ui, |p| {
             p.slice(Slice::new("Red", 40.0).color(RED));
@@ -2283,6 +2339,7 @@ fn a_pie_chart_draws_picks_steps_and_exports() {
         show_pie,
         Pie {
             sunburst: false,
+            edit: false,
             dark: true,
             seen: Seen::default(),
         },
@@ -2380,6 +2437,7 @@ fn a_pie_chart_drags_its_title_area_and_note_and_restyles() {
         show_pie,
         Pie {
             sunburst: true,
+            edit: true,
             dark: true,
             seen: Seen::default(),
         },
@@ -2560,6 +2618,373 @@ fn a_pie_chart_draws_in_its_rectangle_of_the_egui_pass() {
         })
         .count();
     assert_eq!(outside, 0, "nothing draws outside the pie's rectangle");
+}
+
+// ---- the update path: a data change asks for no fit (#566) ----
+
+/// The widget a data revision goes through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Updated {
+    Points,
+    Line,
+    Bars,
+    Heatmap,
+    Polar,
+    Radar,
+    Space,
+    /// Points with both default bounds set by the host.
+    Fixed,
+}
+
+struct Moving {
+    kind: Updated,
+    policy: AutoFit,
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    zs: Vec<f64>,
+    cells: Vec<Vec<f64>>,
+    revision: u64,
+    seen: Seen,
+}
+
+fn moving(kind: Updated, policy: AutoFit) -> Moving {
+    let n = if kind == Updated::Radar { 6 } else { 48 };
+    let xs: Vec<f64> = (0..n).map(|i| f64::from(i) * 7.5).collect();
+    let ys: Vec<f64> = (0..n).map(|i| 2.0 + f64::from(i * 7 % 11) * 0.6).collect();
+    let zs: Vec<f64> = (0..n).map(|i| 1.0 + f64::from(i * 5 % 9) * 0.4).collect();
+    let cells = (0..12)
+        .map(|i| {
+            (0..10)
+                .map(|j| 1.0 + f64::from((i * 3 + j * 5) % 13))
+                .collect()
+        })
+        .collect();
+    Moving {
+        kind,
+        policy,
+        xs,
+        ys,
+        zs,
+        cells,
+        revision: 0,
+        seen: Seen::default(),
+    }
+}
+
+fn show_moving(ui: &mut egui::Ui, m: &mut Moving) {
+    let revision = m.revision;
+    let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+    let response = match m.kind {
+        Updated::Points | Updated::Line | Updated::Bars | Updated::Heatmap | Updated::Fixed => {
+            let mut plot = Plot::new("moving").auto_fit(m.policy).style(style);
+            if m.kind == Updated::Fixed {
+                plot = plot
+                    .default_x_bounds(-10.0, 400.0)
+                    .default_y_bounds(-5.0, 20.0);
+            }
+            let centres: Vec<f64> = (0..12).map(f64::from).collect();
+            plot.show(ui, |plot_ui| match m.kind {
+                Updated::Line => plot_ui
+                    .line(Line::new("data", m.xs.as_slice(), m.ys.as_slice()).revision(revision)),
+                Updated::Bars => {
+                    plot_ui.bar_chart(BarChart::new("data", m.ys.as_slice()).revision(revision));
+                }
+                Updated::Heatmap => plot_ui.heatmap(
+                    Heatmap::new(
+                        "data",
+                        &centres[..12],
+                        &centres[..10],
+                        m.cells.iter().map(Vec::as_slice),
+                    )
+                    .revision(revision),
+                ),
+                _ => plot_ui.points(
+                    Points::new("data", m.xs.as_slice(), m.ys.as_slice()).revision(revision),
+                ),
+            })
+        }
+        Updated::Polar => PolarPlot::new("moving")
+            .auto_fit(m.policy)
+            .style(style)
+            .show(ui, |plot_ui| {
+                plot_ui
+                    .line(Line::new("data", m.xs.as_slice(), m.ys.as_slice()).revision(revision));
+            }),
+        Updated::Radar => RadarChart::new("moving")
+            .categories(["a", "b", "c", "d", "e", "f"])
+            .auto_fit(m.policy)
+            .style(style)
+            .show(ui, |radar| {
+                radar.polygon(RadarPolygon::new("data", m.ys.as_slice()).revision(revision));
+            }),
+        Updated::Space => Plot3D::new("moving")
+            .auto_fit(m.policy)
+            .style(style)
+            .show(ui, |plot| {
+                plot.points(
+                    Points3D::new("data", m.xs.as_slice(), m.ys.as_slice(), m.zs.as_slice())
+                        .revision(revision),
+                );
+            }),
+    };
+    m.seen.record(&response);
+}
+
+/// One data-only revision: the same values in another order, so the data
+/// changes and its extent does not.
+fn revise(harness: &mut Harness<'_, Moving>) {
+    let m = harness.state_mut();
+    m.ys.rotate_left(1);
+    m.zs.rotate_left(1);
+    m.cells.rotate_left(1);
+    m.revision += 1;
+    harness.step();
+}
+
+fn stats(harness: &Harness<'_, Moving>) -> egui_figure::PlotStats {
+    let id = harness.state().seen.id.expect("id");
+    FiggyContext::get(&harness.ctx)
+        .expect("installed")
+        .plot_stats(id)
+        .expect("state")
+        .expect("a shown plot")
+}
+
+/// A data revision that stays inside the bounds shown costs its upload and
+/// its draw: across 60 of them no widget asks for a fit, and neither the
+/// grid nor the decoration is drawn again. Under the default policy a
+/// revision that leaves the bounds fits once, and the bounds then hold
+/// while the data moves inside them; they do not shrink back.
+#[test]
+fn a_data_revision_inside_the_bounds_asks_for_no_fit_and_draws_no_chrome() {
+    for kind in [
+        Updated::Points,
+        Updated::Line,
+        Updated::Bars,
+        Updated::Heatmap,
+        Updated::Polar,
+        Updated::Radar,
+        Updated::Space,
+    ] {
+        let render_state = render_state();
+        let mut harness = harness(
+            &render_state,
+            (480.0, 360.0),
+            1.0,
+            show_moving,
+            moving(kind, AutoFit::Grow),
+        );
+        harness.run_steps(4);
+        let first = stats(&harness);
+        assert_eq!(first.fits, 1, "{kind:?}: one fit on the first data");
+        let fitted = harness.state().seen.bounds;
+        for _ in 0..60 {
+            revise(&mut harness);
+        }
+        harness.run_steps(2);
+        assert_eq!(
+            stats(&harness),
+            first,
+            "{kind:?}: sixty data revisions fit nothing and draw no grid or decoration"
+        );
+        assert_eq!(
+            harness.state().seen.bounds,
+            fitted,
+            "{kind:?}: the bounds hold"
+        );
+        let image = harness.render().expect("render");
+        assert!(
+            image.pixels().any(|pixel| pixel.0[3] > 0),
+            "{kind:?}: the plot draws"
+        );
+
+        // The data leaves the bounds: one fit, then they hold again.
+        let before = harness.state().ys[0];
+        harness.state_mut().ys[0] = 500.0;
+        harness.state_mut().cells[0][0] = 500.0;
+        revise(&mut harness);
+        harness.run_steps(2);
+        let grown = stats(&harness);
+        if kind == Updated::Heatmap {
+            // A heatmap's values are its colours, not its axes: the colour
+            // bar takes the new range and the axes are not fitted.
+            assert_eq!(grown.fits, 1, "{kind:?}: a colour needs no axis fit");
+        } else {
+            assert_eq!(grown.fits, 2, "{kind:?}: leaving the bounds fits once");
+            assert!(
+                grown.decoration_rasters > first.decoration_rasters,
+                "{kind:?}: the fitted axes are drawn"
+            );
+        }
+        for _ in 0..60 {
+            revise(&mut harness);
+        }
+        harness.run_steps(2);
+        assert_eq!(
+            stats(&harness).fits,
+            grown.fits,
+            "{kind:?}: inside the grown bounds"
+        );
+
+        // Back to the first extent: the bounds do not shrink.
+        let at = harness
+            .state()
+            .ys
+            .iter()
+            .position(|v| *v == 500.0)
+            .expect("the peak");
+        harness.state_mut().ys[at] = before;
+        let held = harness.state().seen.bounds;
+        revise(&mut harness);
+        harness.run_steps(2);
+        assert_eq!(
+            stats(&harness).fits,
+            grown.fits,
+            "{kind:?}: Grow does not shrink"
+        );
+        assert_eq!(harness.state().seen.bounds, held, "{kind:?}");
+        assert!(
+            harness.state().seen.errors.is_empty(),
+            "{kind:?}: {:?}",
+            harness.state().seen.errors
+        );
+    }
+}
+
+/// The other policies and the host's bounds: `Always` fits when the data's
+/// extent changes, either way, and not when it stays; `Once` never fits
+/// after the first data; bounds the host fixed on both axes are never
+/// fitted and stay as given.
+#[test]
+fn the_fit_policy_and_fixed_bounds_decide_when_a_plot_fits() {
+    let grow_then_shrink = |harness: &mut Harness<'_, Moving>| {
+        let before = harness.state().ys[0];
+        harness.state_mut().ys[0] = 500.0;
+        revise(harness);
+        harness.run_steps(2);
+        let grown = stats(harness).fits;
+        for _ in 0..20 {
+            revise(harness);
+        }
+        let steady = stats(harness).fits;
+        let at = harness
+            .state()
+            .ys
+            .iter()
+            .position(|v| *v == 500.0)
+            .expect("the peak");
+        harness.state_mut().ys[at] = before;
+        revise(harness);
+        harness.run_steps(2);
+        (grown, steady, stats(harness).fits)
+    };
+    let start = |kind, policy| {
+        let render_state = render_state();
+        let mut harness = harness(
+            &render_state,
+            (480.0, 360.0),
+            1.0,
+            show_moving,
+            moving(kind, policy),
+        );
+        harness.run_steps(4);
+        for _ in 0..20 {
+            revise(&mut harness);
+        }
+        harness
+    };
+
+    let mut always = start(Updated::Points, AutoFit::Always);
+    assert_eq!(stats(&always).fits, 1, "a steady extent fits once");
+    assert_eq!(
+        grow_then_shrink(&mut always),
+        (2, 2, 3),
+        "Always: a fit when the extent grows, none while it holds, one when it shrinks"
+    );
+
+    let mut once = start(Updated::Points, AutoFit::Once);
+    let bounds = once.state().seen.bounds;
+    assert_eq!(
+        grow_then_shrink(&mut once),
+        (1, 1, 1),
+        "Once: only the first data"
+    );
+    assert_eq!(once.state().seen.bounds, bounds);
+
+    let mut fixed = start(Updated::Fixed, AutoFit::Always);
+    assert_eq!(stats(&fixed).fits, 0, "the host's bounds are not fitted");
+    assert_eq!(
+        grow_then_shrink(&mut fixed),
+        (0, 0, 0),
+        "whatever the data does"
+    );
+    let shown = fixed.state().seen.bounds.expect("bounds");
+    assert_eq!(
+        (shown.x(), shown.y()),
+        ([-10.0, 400.0], [-5.0, 20.0]),
+        "and stay as the host gave them"
+    );
+    let first = stats(&fixed);
+    for _ in 0..60 {
+        revise(&mut fixed);
+    }
+    fixed.run_steps(2);
+    assert_eq!(stats(&fixed), first, "sixty revisions draw no chrome");
+    assert!(
+        fixed.state().seen.errors.is_empty(),
+        "{:?}",
+        fixed.state().seen.errors
+    );
+}
+
+/// A heatmap is fitted tight: the outer edges of its first and last cells
+/// are the axis ends, so its cells reach all four edges of the plot area
+/// and no band without data is shown.
+#[test]
+fn a_heatmap_fills_the_plot_area_to_all_four_edges() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (480.0, 360.0),
+        1.0,
+        show_moving,
+        moving(Updated::Heatmap, AutoFit::Grow),
+    );
+    harness.run_steps(4);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    // Twelve cell centres 0..=11 along x and ten 0..=9 along y: the cells
+    // span half a cell beyond them.
+    let shown = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(
+        (shown.x(), shown.y()),
+        ([-0.5, 11.5], [-0.5, 9.5]),
+        "the axis ends are the outer cell edges"
+    );
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let rect = harness.state().seen.rect.expect("rect");
+    // The plot's background, read beside the plot area.
+    let background = *image.get_pixel(rect.left() as u32 + 3, rect.top() as u32 + 3);
+    let (left, right) = (plot.left() as u32 + 2, plot.right() as u32 - 3);
+    let (top, bottom) = (plot.top() as u32 + 2, plot.bottom() as u32 - 3);
+    let mut checked = 0;
+    for x in (left..=right).step_by(7) {
+        for y in [top, bottom] {
+            assert_ne!(*image.get_pixel(x, y), background, "a cell at ({x}, {y})");
+            checked += 1;
+        }
+    }
+    for y in (top..=bottom).step_by(7) {
+        for x in [left, right] {
+            assert_ne!(*image.get_pixel(x, y), background, "a cell at ({x}, {y})");
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "the edges were sampled ({checked})");
 }
 
 // ---- widgets egui clips (#581) ----
@@ -3089,6 +3514,8 @@ fn centroid(image: &image::RgbaImage, color: egui::Color32, tolerance: i32) -> O
 
 struct Styled3d {
     scene: Scene,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     dark: bool,
 }
 
@@ -3101,6 +3528,7 @@ fn show_styled_3d(ui: &mut egui::Ui, s: &mut Styled3d) {
     let scene = &s.scene;
     let response = Plot3D::new("styled")
         .title("Scene")
+        .edit_decorations(s.edit)
         .style(FiggyStyle::from_visuals(&visuals))
         .show(ui, |plot| {
             plot.surface(Surface::new(
@@ -3124,6 +3552,7 @@ fn a_3d_plot_drags_its_title_and_note_and_keeps_its_camera_across_a_restyle() {
         show_styled_3d,
         Styled3d {
             scene: scene(),
+            edit: true,
             dark: true,
         },
     );
@@ -3373,5 +3802,540 @@ fn a_3d_plot_takes_the_host_tick_spacing() {
         "fewer tick labels: {} against {}",
         ink(&host),
         ink(&fitted)
+    );
+}
+
+// ---- the typesetting lock ----
+
+/// Rests the pointer at `at` until the plot settles, so that two renders
+/// differ only by what the gestures between them changed.
+fn rest<S>(harness: &mut Harness<'_, S>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.run_steps(30);
+}
+
+/// The darkest pixel of `image` in the box around `center`: text ink.
+fn ink_near(image: &image::RgbaImage, center: egui::Pos2, half: egui::Vec2) -> egui::Pos2 {
+    let (x0, x1) = ((center.x - half.x) as u32, (center.x + half.x) as u32);
+    let (y0, y1) = ((center.y - half.y) as u32, (center.y + half.y) as u32);
+    (y0..=y1.min(image.height() - 1))
+        .flat_map(|y| (x0..=x1.min(image.width() - 1)).map(move |x| (x, y)))
+        .min_by_key(|&(x, y)| {
+            let p = image.get_pixel(x, y).0;
+            u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+        })
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("ink")
+}
+
+struct Typeset {
+    data: Data,
+    edit: bool,
+}
+
+fn show_typeset(ui: &mut egui::Ui, t: &mut Typeset) {
+    let data = &t.data;
+    let response = Plot::new("typeset")
+        .title("Title text")
+        .x_axis_label("time")
+        .y_axis_label("level")
+        .legend(Legend::default())
+        .include_y(-2.0)
+        .include_y(2.0)
+        .edit_decorations(t.edit)
+        .show(ui, |plot_ui| {
+            plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()).color(RED));
+            plot_ui.note(Note::new("note", [3.0, -1.2], "A boxed note").fill(GREEN));
+        });
+    t.data.seen.record(&response);
+}
+
+/// The places a pointer can land on a rectangular plot's typesetting.
+struct Places {
+    title: egui::Pos2,
+    legend: egui::Pos2,
+    y_ticks: egui::Pos2,
+    x_title: egui::Pos2,
+    note: egui::Pos2,
+    /// Empty plot area, away from the line.
+    empty: egui::Pos2,
+    /// Where the pointer rests: the chart's bottom right corner.
+    corner: egui::Pos2,
+}
+
+fn typeset(edit: bool) -> (Harness<'static, Typeset>, Places, image::RgbaImage) {
+    let mut harness = harness(
+        &render_state(),
+        (640.0, 420.0),
+        1.0,
+        show_typeset,
+        Typeset {
+            data: sine(50),
+            edit,
+        },
+    );
+    harness.run_steps(3);
+    let seen = &harness.state().data.seen;
+    let (rect, plot) = (seen.rect.expect("rect"), seen.plot_rect.expect("plot rect"));
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    let note = (to_screen(seen, [3.0, -1.2]) + egui::vec2(30.0, 10.0)).round();
+    let empty = to_screen(seen, [25.0, 1.6]).round();
+    rest(&mut harness, corner);
+    let image = harness.render().expect("render");
+    // The legend's row: its red swatch in the plot's top band, above the
+    // line; the row's text is to the right of it.
+    let swatch = (plot.top() as u32..plot.top() as u32 + 40)
+        .flat_map(|y| (plot.center().x as u32..plot.right() as u32).map(move |x| (x, y)))
+        .find(|&(x, y)| close(*image.get_pixel(x, y), RED, 110))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("the legend's swatch");
+    let places = Places {
+        title: ink_near(
+            &image,
+            egui::pos2(rect.center().x, (rect.top() + plot.top()) / 2.0),
+            egui::vec2(40.0, (plot.top() - rect.top()) / 2.0 - 2.0),
+        ),
+        legend: swatch + egui::vec2(30.0, 2.0),
+        y_ticks: ink_near(
+            &image,
+            egui::pos2(plot.left() - 16.0, plot.center().y),
+            egui::vec2(12.0, 60.0),
+        ),
+        x_title: ink_near(
+            &image,
+            egui::pos2(plot.center().x, rect.bottom() - 12.0),
+            egui::vec2(40.0, 9.0),
+        ),
+        note,
+        empty,
+        corner,
+    };
+    (harness, places, image)
+}
+
+/// Rule 6, locked by default: a rectangular plot's title, legend, axes,
+/// annotations and plot area take no pointer. A click on one selects
+/// nothing and a drag from one pans exactly as a drag from the plot does.
+#[test]
+fn a_plot_locks_its_typesetting_by_default() {
+    let shift = egui::vec2(40.0, 24.0);
+    let primary = egui::PointerButton::Primary;
+
+    // The reference: the same drag, started on the empty plot.
+    let (mut reference, places, _) = typeset(false);
+    let before = reference.state().data.seen.bounds.expect("bounds");
+    drag(
+        &mut reference,
+        primary,
+        places.empty,
+        places.empty + shift,
+        4,
+    );
+    rest(&mut reference, places.corner);
+    let panned = reference.render().expect("render");
+    let panned_bounds = reference.state().data.seen.bounds.expect("bounds");
+    assert_ne!(before, panned_bounds, "the drag pans");
+    drop(reference);
+
+    let starts = |p: &Places| {
+        [
+            ("title", p.title),
+            ("legend", p.legend),
+            ("y tick labels", p.y_ticks),
+            ("x axis title", p.x_title),
+            ("note", p.note),
+        ]
+    };
+    for (name, _) in starts(&places) {
+        let (mut harness, places, baseline) = typeset(false);
+        let at = starts(&places)
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("place")
+            .1;
+        // A click selects nothing: no selection box, no selected item.
+        click(&mut harness, at);
+        rest(&mut harness, places.corner);
+        if name != "legend" {
+            let clicked = harness.render().expect("render");
+            assert!(
+                baseline.as_raw() == clicked.as_raw(),
+                "a click on the {name} changes nothing"
+            );
+        } else {
+            // The legend's click still hides its item, and shows it again.
+            click(&mut harness, at);
+            rest(&mut harness, places.corner);
+        }
+        assert_eq!(harness.state().data.seen.selected_annotation, None);
+        // Escape has nothing to clear.
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, places.corner);
+        let escaped = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == escaped.as_raw(),
+            "Escape after a click on the {name} changes nothing"
+        );
+        // A drag from it pans the plot as a drag from the plot does.
+        drag(&mut harness, primary, at, at + shift, 4);
+        rest(&mut harness, places.corner);
+        let dragged = harness.render().expect("render");
+        assert_eq!(
+            harness.state().data.seen.bounds,
+            Some(panned_bounds),
+            "a drag from the {name} pans"
+        );
+        assert!(
+            panned.as_raw() == dragged.as_raw(),
+            "a drag from the {name} moves nothing but the view"
+        );
+        assert!(
+            harness.state().data.seen.errors.is_empty(),
+            "{:?}",
+            harness.state().data.seen.errors
+        );
+    }
+
+    // A click on the empty plot selects no plot area.
+    let (mut harness, places, baseline) = typeset(false);
+    click(&mut harness, places.empty);
+    rest(&mut harness, places.corner);
+    let clicked = harness.render().expect("render");
+    assert!(
+        baseline.as_raw() == clicked.as_raw(),
+        "a click on the plot shows no selection box"
+    );
+    drop(harness);
+
+    // The control: unlocked, the same gestures select and move.
+    let (mut harness, places, baseline) = typeset(true);
+    let bounds = harness.state().data.seen.bounds;
+    drag(&mut harness, primary, places.title, places.title + shift, 4);
+    harness.key_press(egui::Key::Escape);
+    rest(&mut harness, places.corner);
+    let moved = harness.render().expect("render");
+    assert_eq!(
+        harness.state().data.seen.bounds,
+        bounds,
+        "the title's drag does not pan"
+    );
+    assert!(baseline.as_raw() != moved.as_raw(), "the title moved");
+    click(&mut harness, places.note);
+    assert_eq!(
+        harness.state().data.seen.selected_annotation.as_deref(),
+        Some("note")
+    );
+    click(&mut harness, places.empty);
+    rest(&mut harness, places.corner);
+    let selected = harness.render().expect("render");
+    assert!(
+        moved.as_raw() != selected.as_raw(),
+        "the plot area shows its selection"
+    );
+}
+
+/// A polar plot's title, radius labels, note and plot area stay put.
+#[test]
+fn a_polar_plot_locks_its_typesetting_by_default() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    harness.run_steps(3);
+    let rect = harness.state().seen.rect.expect("rect");
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let baseline = harness.render().expect("render");
+    let center = plot.center();
+    let radius_px = plot.width().min(plot.height()) / 2.0;
+    let note = plot.min + egui::vec2(0.02 * plot.width() + 20.0, 0.02 * plot.height() + 8.0);
+    assert!(note_at(&baseline, note), "the note draws");
+    let places = [
+        (
+            "title",
+            ink_near(
+                &baseline,
+                egui::pos2(rect.center().x, rect.top() + 14.0),
+                egui::vec2(40.0, 12.0),
+            ),
+        ),
+        (
+            "radius labels",
+            ink_near(
+                &baseline,
+                egui::pos2(center.x, center.y - 20.0 - radius_px * 0.375),
+                egui::vec2(12.0, radius_px * 0.375),
+            ),
+        ),
+        ("note", note),
+        ("plot area", center + egui::vec2(6.0, 6.0)),
+    ];
+    for (name, at) in places {
+        click(&mut harness, at);
+        assert_eq!(
+            harness.state().seen.selected_annotation,
+            None,
+            "a click on the {name} selects no annotation"
+        );
+        harness.key_press(egui::Key::Escape);
+        drag(
+            &mut harness,
+            egui::PointerButton::Primary,
+            at,
+            at + egui::vec2(70.0, 50.0),
+            5,
+        );
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, corner);
+        let after = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == after.as_raw(),
+            "a click and a drag on the {name} change nothing"
+        );
+    }
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+/// A pie chart's title, note, slice labels and pie area stay put, and its
+/// slices still select.
+#[test]
+fn a_pie_chart_locks_its_typesetting_by_default() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (520.0, 420.0),
+        1.0,
+        show_pie,
+        Pie {
+            sunburst: false,
+            edit: false,
+            dark: true,
+            seen: Seen::default(),
+        },
+    );
+    harness.run_steps(3);
+    let rect = harness.state().seen.rect.expect("rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let baseline = harness.render().expect("render");
+    let low = (rect.bottom() - 0.2 * rect.height()) as u32;
+    let (sum, n) = (0..baseline.width())
+        .flat_map(|x| (low..baseline.height()).map(move |y| (x, y)))
+        .filter(|&(x, y)| close(*baseline.get_pixel(x, y), GREEN, 40))
+        .fold((egui::Vec2::ZERO, 0.0), |(sum, n), (x, y)| {
+            (sum + egui::vec2(x as f32, y as f32), n + 1.0)
+        });
+    assert!(n > 200.0, "the note draws");
+    let red = centroid(&baseline, RED, 70).expect("the red slice");
+    let places = [
+        ("title", egui::pos2(rect.center().x, rect.top() + 36.0)),
+        ("note", (sum / n).to_pos2()),
+        ("pie area", rect.center() + egui::vec2(0.0, 10.0)),
+        ("slice label", red),
+    ];
+    for (name, at) in places {
+        if name != "slice label" {
+            click(&mut harness, at);
+            assert_eq!(harness.state().seen.selected_annotation, None);
+            assert_eq!(harness.state().seen.selected, None);
+        }
+        drag(
+            &mut harness,
+            egui::PointerButton::Primary,
+            at,
+            at + egui::vec2(-90.0, 30.0),
+            5,
+        );
+        rest(&mut harness, corner);
+        let after = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == after.as_raw(),
+            "a click and a drag on the {name} change nothing"
+        );
+    }
+    // The data selection stays on.
+    click(&mut harness, red);
+    assert!(
+        harness.state().seen.selected.is_some(),
+        "a click still selects a slice"
+    );
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+fn styled_3d(edit: bool) -> (Harness<'static, Styled3d>, egui::Pos2, image::RgbaImage) {
+    let mut harness = harness(
+        &render_state(),
+        (560.0, 460.0),
+        1.0,
+        show_styled_3d,
+        Styled3d {
+            scene: scene(),
+            edit,
+            dark: true,
+        },
+    );
+    harness.run_steps(3);
+    let rect = harness.state().scene.seen.rect.expect("rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let image = harness.render().expect("render");
+    (harness, corner, image)
+}
+
+/// A 3D plot's title, colour bar and note stay put: a click on one selects
+/// nothing and shows no selection box, and a drag from one moves neither
+/// the title nor the note (it orbits the camera, as a drag from the box
+/// does, and the colour bar follows the box).
+#[test]
+fn a_3d_plot_locks_its_typesetting_by_default() {
+    let primary = egui::PointerButton::Primary;
+    let coloured = |p: &image::Rgba<u8>| {
+        let [r, g, b, _] = p.0.map(i32::from);
+        (r - g).abs().max((g - b).abs()).max((r - b).abs()) > 40
+    };
+    // The colour bar's strip: the right-most column with a long coloured
+    // run.
+    let strip = |image: &image::RgbaImage| {
+        (0..image.width()).rev().find(|&x| {
+            (0..image.height())
+                .filter(|&y| coloured(image.get_pixel(x, y)))
+                .count()
+                > 100
+        })
+    };
+    // The title's band: the rows above the box.
+    let title_band =
+        |image: &image::RgbaImage| image.as_raw()[..(40 * image.width() * 4) as usize].to_vec();
+    let places = |harness: &Harness<'_, Styled3d>, image: &image::RgbaImage| {
+        let rect = harness.state().scene.seen.rect.expect("rect");
+        let plot = harness.state().scene.seen.plot_rect.expect("plot rect");
+        [
+            ("title", egui::pos2(rect.center().x, rect.top() + 16.0)),
+            (
+                "colour bar",
+                egui::pos2(
+                    strip(image).expect("the colour bar") as f32 - 2.0,
+                    plot.center().y,
+                ),
+            ),
+            ("note", centroid(image, GREEN, 40).expect("the note")),
+        ]
+    };
+    let (harness, _, baseline) = styled_3d(false);
+    let names = places(&harness, &baseline).map(|(name, _)| name);
+    drop(harness);
+    for name in names {
+        let (mut harness, corner, baseline) = styled_3d(false);
+        let at = places(&harness, &baseline)
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("place")
+            .1;
+        let note = centroid(&baseline, GREEN, 40).expect("the note");
+        click(&mut harness, at);
+        assert_eq!(
+            harness.state().scene.seen.selected_annotation,
+            None,
+            "a click on the {name} selects no annotation"
+        );
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, corner);
+        let clicked = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == clicked.as_raw(),
+            "a click on the {name} changes nothing"
+        );
+        drag(&mut harness, primary, at, at + egui::vec2(60.0, 30.0), 4);
+        rest(&mut harness, corner);
+        let after = harness.render().expect("render");
+        assert!(
+            title_band(&baseline) == title_band(&after),
+            "after the {name}: the title stays"
+        );
+        let moved = centroid(&after, GREEN, 40).expect("the note");
+        assert!(
+            (moved - note).length() < 1.0,
+            "after the {name}: the note stays ({note:?} -> {moved:?})"
+        );
+        assert!(
+            harness.state().scene.seen.errors.is_empty(),
+            "{:?}",
+            harness.state().scene.seen.errors
+        );
+    }
+
+    // The control: unlocked, a drag from the title moves it.
+    let (mut harness, corner, baseline) = styled_3d(true);
+    let title = places(&harness, &baseline)[0].1;
+    drag(
+        &mut harness,
+        primary,
+        title,
+        title + egui::vec2(-150.0, 0.0),
+        5,
+    );
+    rest(&mut harness, corner);
+    let moved = harness.render().expect("render");
+    assert!(
+        title_band(&baseline) != title_band(&moved),
+        "the unlocked title moved"
+    );
+}
+
+/// A live plot's plot area and tick labels stay put.
+#[test]
+fn a_live_plot_locks_its_typesetting_by_default() {
+    let render_state = render_state();
+    let mut state = live(400);
+    state.window = vec![0.2; 400];
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, state);
+    harness.run_steps(3);
+    let rect = harness.state().seen.rect.expect("rect");
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let baseline = harness.render().expect("render");
+    // A click on the empty plot selects no plot area, and neither does one
+    // on the tick labels.
+    let ticks = ink_near(
+        &baseline,
+        egui::pos2(plot.left() - 16.0, plot.center().y),
+        egui::vec2(12.0, 60.0),
+    );
+    for at in [egui::pos2(plot.center().x, plot.top() + 20.0), ticks] {
+        click(&mut harness, at);
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, corner);
+        let clicked = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == clicked.as_raw(),
+            "a click at {at:?} changes nothing"
+        );
+    }
+    // A drag on the plot's right edge resizes nothing.
+    let edge = egui::pos2(plot.right(), plot.center().y);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        edge,
+        edge + egui::vec2(-80.0, 0.0),
+        4,
+    );
+    assert_eq!(
+        harness.state().seen.plot_rect,
+        Some(plot),
+        "the plot area kept its size"
+    );
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
     );
 }

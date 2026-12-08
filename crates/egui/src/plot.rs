@@ -13,7 +13,7 @@ use crate::options::{Options, plot_builders};
 use crate::plot3d::View3dSpec;
 use crate::polar::PolarSpec;
 use crate::response::{PlotBounds, PlotResponse};
-use crate::shell::{self, Frame, PlotKind};
+use crate::shell::{self, DataExtents, Frame, PlotKind};
 use crate::slot::{ColumnGeneration, Target, WidgetSlot};
 use crate::{Error, ExportScale, FiggyContext};
 
@@ -178,6 +178,9 @@ pub(crate) struct General<'a> {
     created: bool,
     /// The plot's id, from this frame's sync.
     plot: Option<egui::Id>,
+    /// The names of the hidden items, from this frame's sync: their data
+    /// takes no part in a fit.
+    hidden: Vec<String>,
 }
 
 impl<'a> General<'a> {
@@ -193,6 +196,7 @@ impl<'a> General<'a> {
             view_3d: None,
             created: false,
             plot: None,
+            hidden: Vec::new(),
         }
     }
 
@@ -209,40 +213,100 @@ fn column_id(plot: egui::Id, index: usize, role: crate::items::Role) -> String {
 }
 
 impl General<'_> {
-    /// Fits the colour bar to the values it colours (a heatmap's or a
-    /// surface's cells, the heights of points coloured by height) from the
-    /// pool's statistics of their columns: a display range, as the axes'
-    /// fit is.
-    fn fit_colorbar(&self, renderer: &mut Renderer, id: renderer::ChartId) -> Result<(), Error> {
-        let Some(plot) = self.plot else {
-            return Ok(());
-        };
-        if renderer.chart(id)?.config().colorbar.is_none() {
-            return Ok(());
-        }
-        let mut extent = renderer::FitExtent::EMPTY;
-        let mut missing = None;
+    /// The extents of the visible items' data on each axis and on the
+    /// colour scale, from the pool's statistics of their columns: scalars
+    /// the upload computed, no data read. `None` when a column has none
+    /// (a record's fields), so the caller fits.
+    fn extents(&self, renderer: &Renderer, hidden: &[String]) -> Option<DataExtents> {
+        let plot = self.plot?;
+        let mut all = DataExtents::EMPTY;
+        let mut known = true;
         for (index, item) in self.items.iter().enumerate() {
-            item.for_each_upload(|role, _| {
-                let colored = match (item, role) {
-                    (Item::Heatmap(_) | Item::Surface(_), Role::Matrix(_)) => true,
-                    (Item::Points3D(points), Role::Z) => points.colors_by_z(),
-                    _ => false,
+            if hidden.iter().any(|name| name == item.name()) {
+                continue;
+            }
+            // An error column widens its axis by its largest error.
+            let (mut x, mut y) = (shell::EMPTY_EXTENT, shell::EMPTY_EXTENT);
+            let (mut x_error, mut y_error) = (0.0_f64, 0.0_f64);
+            item.for_each_upload(|role, upload| {
+                if matches!(upload, Upload::Record(_)) {
+                    known = false;
+                    return;
+                }
+                let Ok(column) =
+                    renderer::Chart::slot_extent(renderer, &column_id(plot, index, role))
+                else {
+                    known = false;
+                    return;
                 };
-                if colored {
-                    match renderer::Chart::slot_extent(&*renderer, &column_id(plot, index, role)) {
-                        Ok(column) => extent.union(&column),
-                        Err(error) => missing = Some(error),
+                let range = [column.min, column.max];
+                match (item, role) {
+                    (_, Role::X) => x = shell::grown(x, range),
+                    (_, Role::Y | Role::Open | Role::Low | Role::High | Role::Lower) => {
+                        y = shell::grown(y, range);
                     }
+                    (_, Role::XErrors) => x_error = x_error.max(column.max.abs()),
+                    (_, Role::YErrors) => y_error = y_error.max(column.max.abs()),
+                    (Item::Heatmap(_), Role::Matrix(_)) => {
+                        all.color = shell::grown(all.color, range);
+                    }
+                    (_, Role::Matrix(_)) => {
+                        all.z = shell::grown(all.z, range);
+                        all.color = shell::grown(all.color, range);
+                    }
+                    (Item::Points3D(points), Role::Z) => {
+                        all.z = shell::grown(all.z, range);
+                        if points.colors_by_z() {
+                            all.color = shell::grown(all.color, range);
+                        }
+                    }
+                    (_, Role::Z) => all.z = shell::grown(all.z, range),
+                    (_, Role::Record) => known = false,
                 }
             });
+            all.x = shell::grown(all.x, [x[0] - x_error, x[1] + x_error]);
+            all.y = shell::grown(all.y, [y[0] - y_error, y[1] + y_error]);
         }
-        if let Some(error) = missing {
-            return Err(Error::Figgy(error));
+        known.then_some(all)
+    }
+
+    /// Shows `color` on the colour bar (a heatmap's or a surface's cells,
+    /// the heights of points coloured by height): a display range the
+    /// renderer rounds and ticks, as the axes' fit is. The document is
+    /// written only when the range changes.
+    fn write_colorbar(
+        renderer: &mut Renderer,
+        id: renderer::ChartId,
+        [min, max]: [f64; 2],
+    ) -> Result<(), Error> {
+        let current = renderer.chart(id)?.config();
+        let Some(before) = current
+            .colorbar
+            .as_ref()
+            .map(|bar| (bar.axis.min, bar.axis.max))
+        else {
+            return Ok(());
+        };
+        if min > max {
+            return Ok(());
         }
-        let mut chart = renderer::Chart::as_given(renderer.chart(id)?.config().clone());
-        chart.auto_fit_colorbar_extent(&extent, 0.0);
-        renderer.chart_mut(id)?.set_config(chart.config().clone())?;
+        let mut chart = renderer::Chart::as_given(current.clone());
+        chart.auto_fit_colorbar_extent(
+            &renderer::FitExtent {
+                min,
+                max,
+                min_positive: None,
+            },
+            0.0,
+        );
+        let after = chart
+            .config()
+            .colorbar
+            .as_ref()
+            .map(|bar| (bar.axis.min, bar.axis.max));
+        if after != Some(before) {
+            renderer.chart_mut(id)?.set_config(chart.config().clone())?;
+        }
         Ok(())
     }
 
@@ -344,6 +408,9 @@ impl General<'_> {
     }
 
     /// Uploads each column whose generation changed. `true` when one did.
+    /// A record, and a category or cell column that changed its length,
+    /// mark the slot `reshaped`: statistics cannot say the bounds still
+    /// hold.
     fn upload(
         &self,
         renderer: &mut Renderer,
@@ -351,8 +418,12 @@ impl General<'_> {
         plot: egui::Id,
     ) -> Result<bool, Error> {
         let mut uploaded = false;
+        let mut reshaped = false;
+        let (columns, mark) = match slot {
+            Some(slot) => (Some(&mut slot.columns), Some(&mut slot.reshaped)),
+            None => (None, None),
+        };
         let mut fresh = Vec::new();
-        let columns = slot.map(|slot| &mut slot.columns);
         let mut error = None;
         for (index, item) in self.items.iter().enumerate() {
             let revision = item.revision();
@@ -380,6 +451,20 @@ impl General<'_> {
                 match result {
                     Ok(()) => {
                         uploaded = true;
+                        // A record has no column statistics, and the length
+                        // of a category, cell or vertex column is the plot's
+                        // shape (its categories, its grid). The length of a
+                        // point or line column is only more data.
+                        let shaped = matches!(
+                            item,
+                            Item::Bars(_)
+                                | Item::BoxPlot(_)
+                                | Item::Heatmap(_)
+                                | Item::Surface(_)
+                                | Item::Radar(_)
+                        );
+                        reshaped |= generation.record
+                            || (shaped && known.is_some_and(|known| known.len != generation.len));
                         fresh.push((id, generation));
                     }
                     Err(e) => error = Some(e),
@@ -391,6 +476,9 @@ impl General<'_> {
         }
         if let Some(columns) = columns {
             columns.extend(fresh);
+        }
+        if let Some(mark) = mark {
+            *mark |= reshaped;
         }
         Ok(uploaded)
     }
@@ -421,6 +509,7 @@ impl PlotKind for General<'_> {
             return Err(Error::UnknownWidget);
         };
         self.plot = Some(frame.id);
+        frame.hidden.clone_into(&mut self.hidden);
         if self.created {
             // The columns `create` uploaded: record their generations.
             for (index, item) in self.items.iter().enumerate() {
@@ -551,20 +640,38 @@ impl PlotKind for General<'_> {
         Ok(())
     }
 
-    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
+    fn auto_fit(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        axes: bool,
+    ) -> Result<(), Error> {
         let Target::Chart(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         if renderer.chart(id)?.series().is_empty() {
             return Ok(());
         }
-        // The fit reduces the columns on the GPU: its engine is created on
-        // the first fit and kept.
-        renderer.ensure_errorbar_extent_engine_blocking()?;
-        let ticket = renderer.chart(id)?.begin_auto_fit_all(0.05)?;
-        let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
-        renderer.commit_auto_fit_all(resolved)?;
-        self.fit_colorbar(renderer, id)?;
+        if axes {
+            // The fit reduces the columns on the GPU: its engine is created
+            // on the first fit and kept.
+            renderer.ensure_errorbar_extent_engine_blocking()?;
+            // Points and lines get a margin around their extent. A field's
+            // extent is the outer edges of its cells, which the renderer's
+            // fit already takes: a margin would show area that holds no
+            // data, so a plot with a heatmap is fitted tight.
+            let field = self.items.iter().any(|item| {
+                matches!(item, Item::Heatmap(_))
+                    && !self.hidden.iter().any(|name| name == item.name())
+            });
+            let padding = if field { 0.0 } else { 0.05 };
+            let ticket = renderer.chart(id)?.begin_auto_fit_all(padding)?;
+            let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
+            renderer.commit_auto_fit_all(resolved)?;
+        }
+        if let Some(extents) = self.extents(renderer, &self.hidden) {
+            Self::write_colorbar(renderer, id, extents.color)?;
+        }
         // The host's tick spacing on a 3D plot's axes outlasts the fit, and
         // the colour bar follows the fitted layout.
         if let Some(view) = &self.view_3d {
@@ -578,6 +685,26 @@ impl PlotKind for General<'_> {
             fit_polar(renderer, id, polar)?;
         }
         Ok(())
+    }
+
+    fn data_extents(
+        &self,
+        renderer: &Renderer,
+        frame: &Frame<'_>,
+    ) -> Result<Option<DataExtents>, Error> {
+        Ok(self.extents(renderer, frame.hidden))
+    }
+
+    fn fit_colors(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        color: [f64; 2],
+    ) -> Result<(), Error> {
+        let Target::Chart(id) = slot.target else {
+            return Err(Error::UnknownWidget);
+        };
+        Self::write_colorbar(renderer, id, color)
     }
 
     fn reset(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {

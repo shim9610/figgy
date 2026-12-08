@@ -170,6 +170,7 @@ pub struct PieChart {
     height: Option<f32>,
     style: Option<FiggyStyle>,
     show_tooltip: bool,
+    edit_decorations: bool,
 }
 
 impl PieChart {
@@ -188,6 +189,7 @@ impl PieChart {
             height: None,
             style: None,
             show_tooltip: true,
+            edit_decorations: false,
         }
     }
 
@@ -263,6 +265,16 @@ impl PieChart {
     /// A tooltip naming the hovered slice (default on).
     pub fn show_tooltip(mut self, on: bool) -> Self {
         self.show_tooltip = on;
+        self
+    }
+
+    /// Let the user select, move and resize the chart's typesetting with
+    /// the pointer: the title, the pie's area, the slice labels and the
+    /// annotations (default: off). A chart is locked by default: a click or
+    /// drag on a label moves nothing. Hover, the slice selection and the
+    /// arrow keys work either way.
+    pub fn edit_decorations(mut self, on: bool) -> Self {
+        self.edit_decorations = on;
         self
     }
 
@@ -723,7 +735,14 @@ fn update(
     // The input, on the last frame's layout.
     let mut hovered = None;
     if let Some(frame) = slot.frame.clone() {
-        pointer(renderer, slot, &frame, input, &mut hovered)?;
+        pointer(
+            renderer,
+            slot,
+            &frame,
+            input,
+            pie.edit_decorations,
+            &mut hovered,
+        )?;
     }
 
     // The frame the paint callback draws.
@@ -770,11 +789,25 @@ fn pointer(
     slot: &mut PieSlot,
     frame: &Arc<RadialFrame>,
     input: &Input,
+    edit: bool,
     hovered: &mut Option<RadialTarget>,
 ) -> Result<(), Error> {
     let mut chart = renderer.radial_chart(slot.chart)?;
     let current = chart.chart()?.clone();
+    // A locked chart's typesetting takes no pointer: no annotation and no
+    // decoration is hit, and a selection left from when it was unlocked is
+    // dropped.
+    if !edit {
+        slot.selected_annotation = None;
+        slot.gesture = Gesture::Idle;
+        if current.decorations.selected.is_some() {
+            chart.edit_chart(|chart| chart.decorations.selected = None)?;
+        }
+    }
     let annotation_at = |at: [f32; 2]| {
+        if !edit {
+            return None;
+        }
         let map = slot.annotations.as_ref()?.annotations();
         let id = map.hit_test(at)?;
         map.element(id).map(|element| element.index)
@@ -782,7 +815,7 @@ fn pointer(
     // A press: an annotation, a selected decoration's handle, then any
     // decoration (the pie area only where no slice is under it, unless it
     // is selected already).
-    if let Some(at) = input.press {
+    if let Some(at) = input.press.filter(|_| edit) {
         slot.snap = DragSnap::new(1.0);
         slot.gesture = Gesture::Idle;
         if let Some(index) = annotation_at(at) {
@@ -856,6 +889,7 @@ fn pointer(
             let target = pick(frame, at, current.interaction.hovered);
             let decoration = frame
                 .decoration_at(&current, at)
+                .filter(|_| edit)
                 .and_then(|id| frame.decoration_id(&current, id))
                 .filter(|id| *id != DecorationId::DataArea || target.is_none());
             chart.edit_chart(|chart| {
@@ -885,9 +919,10 @@ fn pointer(
     *hovered = match input.hover {
         Some(at) if matches!(slot.gesture, Gesture::Idle) => {
             let over = annotation_at(at).is_some()
-                || frame.decoration_at(&current, at).is_some_and(|id| {
-                    frame.decoration_id(&current, id) != Some(DecorationId::DataArea)
-                });
+                || (edit
+                    && frame.decoration_at(&current, at).is_some_and(|id| {
+                        frame.decoration_id(&current, id) != Some(DecorationId::DataArea)
+                    }));
             if over {
                 None
             } else {

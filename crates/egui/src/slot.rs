@@ -173,8 +173,17 @@ pub(crate) struct WidgetSlot {
     pub(crate) spec: Option<u64>,
     /// Moves whenever a column is re-uploaded or a monotonic group reduced.
     pub(crate) data_generation: u64,
-    /// The data generation and spec the automatic bounds were fitted at.
+    /// The data generation and spec the automatic bounds were last checked
+    /// at (fitted, or found to need no fit).
     pub(crate) fitted: Option<(u64, u64)>,
+    /// The fits the plot asked the renderer for and committed.
+    pub(crate) fits: u64,
+    /// The data's extents at the last fit, as the plot's kind reads them
+    /// from the pool's column statistics: scalars only.
+    pub(crate) fit_extents: Option<crate::shell::DataExtents>,
+    /// A column changed its length, or a record was uploaded, since the
+    /// last fit: the statistics cannot say the bounds still hold.
+    pub(crate) reshaped: bool,
     /// Each monotonic group's last revision, by group name.
     pub(crate) groups: HashMap<String, u64>,
     /// A fingerprint of the annotations the layer was last written from.
@@ -213,6 +222,9 @@ impl WidgetSlot {
             },
             offset_px: [0, 0],
             pointer: Pointer::new(),
+            fits: 0,
+            fit_extents: None,
+            reshaped: false,
             applied_style: None,
             prepare_error: None,
             pixels_per_point: 1.0,

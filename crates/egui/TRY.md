@@ -31,6 +31,15 @@ plots.
 cargo run --release -p egui_figure --example gallery
 ```
 
+What to look at:
+
+- The typesetting is locked: click or drag a title, a legend, an axis, its
+  tick labels, a colour bar, a note or a pie's slice labels. Nothing is
+  selected or moves; a drag that starts on one pans (or orbits a 3D plot)
+  as a drag on the plot does. Pan, zoom, box zoom, double click, hover,
+  clicking data, the arrow keys and legend clicks work as before.
+- A host unlocks it with `.edit_decorations(true)` on the plot builder.
+
 ## The gallery in a scroll area
 
 The same plots at a fixed size inside a scroll area that fills a smaller
