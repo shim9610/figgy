@@ -12,6 +12,12 @@ impl Renderer {
     /// the renderer. Repeatable: the same token may be recorded into more
     /// than one pass (egui re-record, iced mid-frame pass restart).
     ///
+    /// `target` is the pixel size of the pass's colour attachment, or a
+    /// [`crate::PaintTarget`] that adds the host's clip (#581): every
+    /// scissor this call sets (the panels, their data areas, the annotation
+    /// overlay) is intersected with it, and no viewport changes, so a chart
+    /// in a clipped region of the host's UI is cut, not squeezed.
+    ///
     /// All chart/view/series/style input comes from `prepared`; the host does
     /// not reconstruct or pass it again. Renderer-level stamps detect
     /// invalidating `&mut self` calls since `prepare`. On mismatch nothing is
@@ -22,12 +28,12 @@ impl Renderer {
     pub fn paint_prepared(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        target_size: (u32, u32),
+        target: impl Into<data_render::PaintTarget>,
         prepared: &PreparedFrame,
     ) -> Result<()> {
         self.health.check()?;
         self.validate_prepared(prepared)?;
-        self.paint_prepared_items(pass, target_size, &prepared.items, true, &|_| {
+        self.paint_prepared_items(pass, target.into(), &prepared.items, true, &|_| {
             super::composite::DataSteps::ALL
         })
     }
@@ -240,11 +246,12 @@ impl Renderer {
     pub(in crate::renderer) fn paint_prepared_items<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'_>,
-        target_size: (u32, u32),
+        target: data_render::PaintTarget,
         prepared: &'a [PreparedItem],
         chrome: bool,
         steps: &dyn Fn(usize) -> super::composite::DataSteps,
     ) -> Result<()> {
+        let target_size = target.size();
         for item in prepared {
             if let Some(display) = &item.stream_display
                 && display.size != target_size
@@ -299,8 +306,7 @@ impl Renderer {
                         // GPU data.
                         if slot == crate::sink::Slot::Below
                             && steps(index).gpu
-                            && let Some(panel) =
-                                data_render::clamp_rect_to_target(item.view.panel_rect, target_size)
+                            && let Some(panel) = target.clamp(item.view.panel_rect)
                         {
                             // D covers the whole target, unlike a panel-sized axis texture.
                             pass.set_viewport(
@@ -367,7 +373,7 @@ impl Renderer {
                         });
                     super::composite::draw_chart_panel(
                         pass,
-                        target_size,
+                        target,
                         panel_rect,
                         &item.data_pieces,
                         &super::composite::PanelChrome {
@@ -402,7 +408,7 @@ impl Renderer {
                 if let (_, Some(layer)) = item.view.annotation_layers(&item.axis_pipeline) {
                     super::composite::draw_annotation_overlay(
                         pass,
-                        target_size,
+                        target,
                         item.view.annotation_rect,
                         &layer,
                     );

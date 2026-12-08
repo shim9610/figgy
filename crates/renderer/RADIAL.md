@@ -135,7 +135,8 @@ is placed by its chart area: `area` is a `layout::Rect` in physical pixels
 of the size `frame.size()` (prepare the frame at the region's logical size
 and the host's scale; another size is refused with
 `FiggyError::StalePreparedFrame` and nothing is recorded), the viewport is
-`area`, and the scissor is `area` clipped to the target, so nothing outside
+`area`, and the scissor is `area` clipped to the target (and to the host's
+clip, when `target_size` is a `PaintTarget` with one, #581), so nothing outside
 the region is touched. The annotation layer is drawn into the same region
 with `annotations.draw_overlay_in(&mut pass, target_size, area)`. Picks,
 hover and decorations keep taking chart-local logical pixels: a pointer at
@@ -888,7 +889,7 @@ std::fs::write("donut.png", encode_png(&image)?)?;
 차트를 차트 영역으로 배치하는 방식과 같다. `area`는 물리 픽셀 단위의 `layout::Rect`이고 크기는
 `frame.size()`와 같아야 한다(영역의 논리 크기와 호스트의 배율로 프레임을 준비한다. 크기가 다르면
 `FiggyError::StalePreparedFrame`으로 거절하고 아무것도 기록하지 않는다). viewport는 `area`,
-scissor는 타깃으로 자른 `area`이므로 영역 밖은 건드리지 않는다. 주석 층은
+scissor는 타깃으로 자른 `area`이므로(`target_size`에 클립이 있는 `PaintTarget`을 넘기면 그 클립으로도 자른다, #581) 영역 밖은 건드리지 않는다. 주석 층은
 `annotations.draw_overlay_in(&mut pass, target_size, area)`로 같은 영역에 그린다. 픽·호버·장식은
 계속 차트 기준 논리 픽셀을 받는다. 타깃 픽셀 `p`의 포인터는
 `((p.x - area.x) / scale, (p.y - area.y) / scale)`이다. 짝수 오프셋에서는 영역이 전체 타깃 이미지와

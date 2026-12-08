@@ -38,7 +38,7 @@
 //! the data slot is issued from the series layers or blitted from the
 //! resident composite that caches exactly its fills and bodies.
 
-use crate::data_render::{AxisLayer, SeriesLayers, clamp_rect_to_target};
+use crate::data_render::{AxisLayer, PaintTarget, SeriesLayers};
 use crate::layout::Rect;
 use crate::sink::Slot;
 
@@ -270,10 +270,11 @@ pub(crate) struct PanelChrome<'a> {
 /// function configures viewport and scissor itself, so callers only supply
 /// rects.
 ///
-/// `target_size` is the pixel size of the current color attachment. The
-/// viewport is the whole `panel_rect`, which may reach past it; the scissors
-/// (the panel and the data area) are clamped to it, so a panel that
-/// partially exits the surface is clipped, not squeezed (#573). The data
+/// `target` is the pixel size of the current color attachment, with the
+/// host's clip if it has one (#581). The viewport is the whole `panel_rect`,
+/// which may reach past it; the scissors (the panel and the data area) are
+/// clamped to it, so a panel that partially exits the surface or the clip
+/// is clipped, not squeezed (#573). The data
 /// slot's fills and bodies come from `cached_bodies` when given: a
 /// panel-sized texture of exactly what `issue_series_bodies` draws. The
 /// picked highlights always come from `series_list`, so a selection never
@@ -283,7 +284,7 @@ pub(crate) struct PanelChrome<'a> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_chart_panel(
     pass: &mut wgpu::RenderPass<'_>,
-    target_size: (u32, u32),
+    target: PaintTarget,
     panel_rect: Rect,
     data: &DataPieces,
     chrome: &PanelChrome<'_>,
@@ -292,7 +293,7 @@ pub(crate) fn draw_chart_panel(
     slot: Slot,
     steps: DataSteps,
 ) {
-    let Some(panel_clamped) = clamp_rect_to_target(panel_rect, target_size) else {
+    let Some(panel_clamped) = target.clamp(panel_rect) else {
         return;
     };
 
@@ -313,9 +314,10 @@ pub(crate) fn draw_chart_panel(
     };
     // Each piece with the series layers it is drawn with.
     let pieces = || {
-        data.rects().iter().enumerate().filter_map(|(k, &piece)| {
-            clamp_rect_to_target(piece, target_size).map(|rect| (rect, series.piece(k)))
-        })
+        data.rects()
+            .iter()
+            .enumerate()
+            .filter_map(|(k, &piece)| target.clamp(piece).map(|rect| (rect, series.piece(k))))
     };
     let blit = |pass: &mut wgpu::RenderPass<'_>, layer: &AxisLayer<'_>| {
         pass.set_pipeline(layer.pipeline);
@@ -416,14 +418,14 @@ fn set_viewport_rect(pass: &mut wgpu::RenderPass<'_>, rect: Rect) {
 /// selection box and inset markers, over every panel of the document,
 /// subplots and insets included. `rect` is where its texture lies in target
 /// pixels (`PanelChrome::annotation_rect`); the draw is clipped to the
-/// target.
+/// target and its clip.
 pub(crate) fn draw_annotation_overlay(
     pass: &mut wgpu::RenderPass<'_>,
-    target_size: (u32, u32),
+    target: PaintTarget,
     rect: Rect,
     layer: &AxisLayer<'_>,
 ) {
-    let Some(clip) = clamp_rect_to_target(rect, target_size) else {
+    let Some(clip) = target.clamp(rect) else {
         return;
     };
     set_viewport_rect(pass, rect);
@@ -439,7 +441,7 @@ pub(crate) fn draw_annotation_overlay(
 #[cfg(any(test, feature = "test-internals"))]
 pub fn draw_chart_panel_columnar(
     pass: &mut wgpu::RenderPass<'_>,
-    target_size: (u32, u32),
+    target: impl Into<PaintTarget>,
     panel_rect: Rect,
     data_area: Rect,
     grid: AxisLayer<'_>,
@@ -448,6 +450,7 @@ pub fn draw_chart_panel_columnar(
     decoration: AxisLayer<'_>,
     annotation_overlay: Option<AxisLayer<'_>>,
 ) {
+    let target = target.into();
     let chrome = PanelChrome {
         below: Some(grid),
         annotation_underlay,
@@ -458,7 +461,7 @@ pub fn draw_chart_panel_columnar(
     for slot in FRAME_SLOTS {
         draw_chart_panel(
             pass,
-            target_size,
+            target,
             panel_rect,
             // A host-issued panel draws its whole data area.
             &DataPieces::whole(data_area),

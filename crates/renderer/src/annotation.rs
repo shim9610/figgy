@@ -987,13 +987,14 @@ impl BoundedAnnotationFrame {
     /// Draw the layer into `area` of a target of `target_size` physical
     /// pixels, the region its chart frame was drawn into with
     /// [`crate::RadialFrame::draw_in`] (#572): the viewport is `area`, the
-    /// scissor `area` clipped to the target. `area` has this layer's
+    /// scissor `area` clipped to the target and to its clip when `target` is
+    /// a [`crate::PaintTarget`] with one (#581). `area` has this layer's
     /// [`Self::size`]; another size records nothing and returns
     /// [`crate::FiggyError::StalePreparedFrame`].
     pub fn draw_overlay_in(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        target_size: (u32, u32),
+        target: impl Into<crate::PaintTarget>,
         area: crate::layout::Rect,
     ) -> crate::Result<()> {
         if (area.width, area.height) != self.size {
@@ -1004,7 +1005,7 @@ impl BoundedAnnotationFrame {
                 ),
             });
         }
-        if let Some(clip) = crate::data_render::clamp_rect_to_target(area, target_size) {
+        if let Some(clip) = target.into().clamp(area) {
             self.draw(pass, self.target.as_ref(), area, clip);
         }
         Ok(())

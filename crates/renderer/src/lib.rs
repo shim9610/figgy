@@ -207,6 +207,8 @@ pub use data_render::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, GrowthPolicy,
     MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TriangleSource,
 };
+// Where a paint call draws: the target's size and the host's clip (#581).
+pub use data_render::PaintTarget;
 pub use drag::Draggable;
 pub use error::{FiggyError, FontRole, Result, SurfaceAcquireKind};
 pub use gpu_data_pick::{DataPickResult, GpuDataPickTicket};

@@ -138,9 +138,11 @@ fn try_paint(
     r: &Renderer,
     frame: &PreparedFrame,
     samples: u32,
-    size: (u32, u32),
+    size: impl Into<crate::PaintTarget>,
 ) -> Result<Vec<u8>> {
-    let target = target(r, samples, size);
+    // The target's size, with the host's clip when the test gives one.
+    let size = size.into();
+    let target = target(r, samples, size.size());
     let view = target.create_view(&Default::default());
     let mut encoder = r.device.create_command_encoder(&Default::default());
     let painted = {
@@ -1107,8 +1109,9 @@ fn a_registered_draw_skips_a_series_without_a_resident_source() {
 
 /// A chart (#573) at `panel` drawing one series of `kind`: on a 3D chart a
 /// surface, a 3D line or 3D markers, whose box takes the colour bar's range
-/// as its z range; `flat` is the rectangular chart's line with markers.
-/// `with_series` false registers the same chart without it.
+/// as its z range; `flat` is the rectangular chart's line with markers, and
+/// `noted` is `flat` with an annotation. `with_series` false registers the
+/// same chart without it.
 fn edge_chart(
     r: &mut Renderer,
     panel: Rect,
@@ -1142,8 +1145,20 @@ fn edge_chart(
     colorbar.axis.min = 0.0;
     colorbar.axis.max = 1.0;
     config.colorbar = Some(colorbar);
-    if kind != "flat" {
+    if kind != "flat" && kind != "noted" {
         config.set_view_3d(Some(crate::View3d::default()));
+    }
+    if kind == "noted" {
+        config.annotations.visible = true;
+        config
+            .annotations
+            .items
+            .push(Annotation::new(AnnotationKind::Text {
+                anchor: Anchor::Ratio { x: 0.45, y: 0.4 },
+                text: text("a note across the clip"),
+                box_style: None,
+                align: Default::default(),
+            }));
     }
     let line = DataLineStyleConfig::new()
         .with_line_style(LineStylePreset::Solid)
@@ -1188,7 +1203,7 @@ fn edge_chart(
             DataRenderType::Xy(XySeries::new(Some(markers), None)),
         )
         .with_z_column(Some("gz".into())),
-        "flat" => series(kind, "a"),
+        "flat" | "noted" => series(kind, "a"),
         _ => unreachable!("a series kind of the test"),
     };
     let series = if with_series {
@@ -1298,6 +1313,134 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
                 drop((frame, bare_frame));
                 r.remove_chart(id).unwrap();
                 r.remove_chart(bare).unwrap();
+            }
+        }
+    }
+}
+
+// A host clip (#581) cuts a paint, and changes nothing else: with a clip
+// inside the panel, across its data area, every pixel inside the clip is
+// the pixel of the unclipped paint, byte for byte, and every pixel outside
+// it keeps the target's clear colour. The grid, the series (cached and
+// drawn directly), the decoration, the annotation overlay and a 3D panel's
+// composite are all cut, at 1x and 4x, at an even and an odd offset. A clip
+// that misses the panel, and one that misses the target, record nothing.
+// At 4x the one-pixel ring on the clip's edge is not compared.
+#[test]
+fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
+    let _fonts = font_lock();
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        for (x, y) in [(40, 30), (41, 33)] {
+            let panel = Rect {
+                x,
+                y,
+                width: PANEL.width,
+                height: PANEL.height,
+            };
+            let size = (x + PANEL.width + 20, y + PANEL.height + 20);
+            let clip = Rect {
+                x: x + PANEL.width / 3 + 1,
+                y: y + PANEL.height / 4,
+                width: PANEL.width / 2,
+                height: PANEL.height / 2 + 1,
+            };
+            let blank = vec![255u8; (size.0 * size.1 * 4) as usize];
+            for (kind, direct) in [
+                ("flat", false),
+                ("flat", true),
+                ("noted", false),
+                ("surface", false),
+            ] {
+                let context = format!("{kind} (direct {direct}) at ({x}, {y}) {samples}x");
+                let (id, mut view) = edge_chart(&mut r, panel, kind, true);
+                let mut frame = prepare(&mut r, id, &mut view);
+                if direct {
+                    for item in &mut frame.items {
+                        item.resident_display = None;
+                    }
+                }
+                let whole = try_paint(&r, &frame, samples, size).unwrap();
+                let clipped = try_paint(
+                    &r,
+                    &frame,
+                    samples,
+                    crate::PaintTarget::new(size).with_clip(clip),
+                )
+                .unwrap();
+                let mut inked = 0usize;
+                for py in 0..size.1 {
+                    for px in 0..size.0 {
+                        let i = ((py * size.0 + px) * 4) as usize;
+                        let inside = px >= clip.x
+                            && px < clip.x + clip.width
+                            && py >= clip.y
+                            && py < clip.y + clip.height;
+                        // A software rasterizer applies a multisampled
+                        // pass's scissor per sample, half a pixel off, so
+                        // the ring of pixels on the clip's edge is left out
+                        // of the 4x comparison.
+                        let near = |v: u32, lo: u32, hi: u32| {
+                            v + 1 == lo || v == lo || v + 1 == hi || v == hi
+                        };
+                        if samples > 1
+                            && px + 1 >= clip.x
+                            && px <= clip.x + clip.width
+                            && py + 1 >= clip.y
+                            && py <= clip.y + clip.height
+                            && (near(px, clip.x, clip.x + clip.width)
+                                || near(py, clip.y, clip.y + clip.height))
+                        {
+                            continue;
+                        }
+                        let want = if inside {
+                            &whole[i..i + 4]
+                        } else {
+                            &blank[i..i + 4]
+                        };
+                        assert!(
+                            &clipped[i..i + 4] == want,
+                            "{context}: pixel ({px}, {py}), inside the clip: {inside}: {:?} for {want:?}, clip {clip:?}",
+                            &clipped[i..i + 4]
+                        );
+                        inked += usize::from(inside && whole[i..i + 4] != blank[i..i + 4]);
+                    }
+                }
+                assert!(inked > 1000, "{context}: the clip holds ink ({inked} px)");
+                // The paint above the clip: the whole panel still differs
+                // from the clipped one, so the clip did cut something.
+                assert!(whole != clipped, "{context}: the clip cut the panel");
+                for (name, miss) in [
+                    (
+                        "beside the panel",
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            width: x,
+                            height: size.1,
+                        },
+                    ),
+                    (
+                        "outside the target",
+                        Rect {
+                            x: size.0 + 5,
+                            y: 0,
+                            width: 50,
+                            height: 50,
+                        },
+                    ),
+                ] {
+                    let nothing = try_paint(
+                        &r,
+                        &frame,
+                        samples,
+                        crate::PaintTarget::new(size).with_clip(miss),
+                    )
+                    .unwrap();
+                    assert!(nothing == blank, "{context}: a clip {name} records nothing");
+                }
+                drop(frame);
+                r.remove_chart(id).unwrap();
             }
         }
     }

@@ -471,3 +471,103 @@ fn a_multisampled_target_draws_the_chart() {
         "the export changed under 4x"
     );
 }
+
+// A host clip (#581) cuts the frame and its annotation layer: inside the
+// clip the pixels are those of the unclipped region draw, byte for byte,
+// outside it the target keeps its clear colour, at 1x and 4x. A clip that
+// misses the region records nothing, and a wrong size is still refused.
+// At 4x the one-pixel ring on the clip's edge is not compared.
+#[test]
+fn a_host_clip_cuts_the_region_and_leaves_the_rest_untouched() {
+    let c = chart();
+    for samples in [1, 4] {
+        let mut r = cache(samples);
+        let frame = r.prepare(&c, SIZE, 1.0).unwrap();
+        let annotations = r.prepare_annotations(&c, SIZE, 1.0).unwrap();
+        let (w, h) = frame.size();
+        for (x, y) in [(40, 30), (41, 33)] {
+            let target = (x + w + 20, y + h + 20);
+            let area = Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            };
+            // Across the pie, the title and the annotation arrow.
+            let clip = Rect {
+                x: x + 11,
+                y: y + 20,
+                width: w / 2,
+                height: h - 31,
+            };
+            let draw = |r: &mut RadialCache, to: crate::PaintTarget| {
+                let record = |pass: &mut wgpu::RenderPass<'_>| {
+                    frame.draw_in(pass, to, area).unwrap();
+                    annotations.draw_overlay_in(pass, to, area).unwrap();
+                };
+                if samples == 1 {
+                    r.render_rgba_blocking(target, CLEAR, record).unwrap().rgba
+                } else {
+                    render_resolved(r, target, samples, record)
+                }
+            };
+            let whole = draw(&mut r, target.into());
+            let clipped = draw(&mut r, crate::PaintTarget::new(target).with_clip(clip));
+            let mut inked = 0usize;
+            for py in 0..target.1 {
+                for px_x in 0..target.0 {
+                    let inside = px_x >= clip.x
+                        && px_x < clip.x + clip.width
+                        && py >= clip.y
+                        && py < clip.y + clip.height;
+                    // A software rasterizer applies a multisampled pass's
+                    // scissor per sample, half a pixel off, so the ring of
+                    // pixels on the clip's edge is left out at 4x.
+                    let near =
+                        |v: u32, lo: u32, hi: u32| v + 1 == lo || v == lo || v + 1 == hi || v == hi;
+                    if samples > 1
+                        && px_x + 1 >= clip.x
+                        && px_x <= clip.x + clip.width
+                        && py + 1 >= clip.y
+                        && py <= clip.y + clip.height
+                        && (near(px_x, clip.x, clip.x + clip.width)
+                            || near(py, clip.y, clip.y + clip.height))
+                    {
+                        continue;
+                    }
+                    let got = px(&clipped, target.0, px_x, py);
+                    let want = if inside {
+                        px(&whole, target.0, px_x, py)
+                    } else {
+                        CLEAR_RGBA8
+                    };
+                    assert_eq!(got, want, "{samples}x at ({x}, {y}): pixel ({px_x}, {py})");
+                    inked += usize::from(inside && want != CLEAR_RGBA8);
+                }
+            }
+            assert!(inked > 1000, "the clip holds ink ({inked} px)");
+            let miss = Rect {
+                x: 0,
+                y: 0,
+                width: x,
+                height: target.1,
+            };
+            let nothing = draw(&mut r, crate::PaintTarget::new(target).with_clip(miss));
+            assert!(
+                nothing.chunks_exact(4).all(|p| p == CLEAR_RGBA8),
+                "a clip beside the region records nothing"
+            );
+        }
+        let wrong = Rect {
+            x: 0,
+            y: 0,
+            width: w + 1,
+            height: h,
+        };
+        let _ = render_resolved(&r, (w + 1, h), 4, |pass| {
+            let to = crate::PaintTarget::new((w + 1, h)).with_clip(wrong);
+            assert!(frame.draw_in(pass, to, wrong).is_err());
+            assert!(annotations.draw_overlay_in(pass, to, wrong).is_err());
+        });
+    }
+}
