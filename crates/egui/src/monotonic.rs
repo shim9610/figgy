@@ -1,0 +1,532 @@
+//! [`MonotonicPlot`]: the live plot of monotonic-x lines (rules M1–M7),
+//! used as [`Plot`](crate::Plot) is.
+
+use std::hash::Hash;
+
+use renderer::layout::Rect;
+use renderer::monotonic::{MonotonicAppend, MonotonicSource, MonotonicUpdate};
+use renderer::{
+    ExportOptions, ExportSource, MonotonicChart, MonotonicGroupRef, MonotonicRange, Renderer,
+    SeriesConfig,
+};
+
+use crate::items::color;
+use crate::options::{Options, plot_builders};
+use crate::response::{PlotBounds, PlotResponse};
+use crate::shell::{self, Frame, PlotKind};
+use crate::slot::{Target, WidgetSlot};
+use crate::{Error, ExportScale, FiggyContext};
+
+/// A host's `MonotonicSource` behind a reference the plot can hold for one
+/// frame: the source's element type is erased, never its data.
+pub(crate) trait ErasedSource: Sync {
+    fn full(
+        &self,
+        chart: &mut MonotonicChart<'_>,
+        group: &str,
+        range: MonotonicRange,
+    ) -> renderer::Result<MonotonicUpdate>;
+    fn append(
+        &self,
+        chart: &mut MonotonicChart<'_>,
+        group: &str,
+        options: MonotonicAppend,
+    ) -> renderer::Result<MonotonicUpdate>;
+    fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s>;
+}
+
+impl<S: MonotonicSource + Sync> ErasedSource for S {
+    fn full(
+        &self,
+        chart: &mut MonotonicChart<'_>,
+        group: &str,
+        range: MonotonicRange,
+    ) -> renderer::Result<MonotonicUpdate> {
+        chart.set_monotonic(group, self, range)
+    }
+
+    fn append(
+        &self,
+        chart: &mut MonotonicChart<'_>,
+        group: &str,
+        options: MonotonicAppend,
+    ) -> renderer::Result<MonotonicUpdate> {
+        chart.append_monotonic(group, self, options)
+    }
+
+    fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s> {
+        MonotonicGroupRef::new(name, self)
+    }
+}
+
+/// One channel of a [`MonotonicGroup`], drawn as a line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonotonicLine {
+    name: String,
+    channel: Option<usize>,
+    color: Option<egui::Color32>,
+    width: f32,
+    fill: Option<f32>,
+}
+
+impl MonotonicLine {
+    /// The line named `name` (its legend entry), for the group's next
+    /// channel.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            channel: None,
+            color: None,
+            width: 1.5,
+            fill: None,
+        }
+    }
+
+    /// The channel it draws (default: its order in the group).
+    pub fn channel(mut self, channel: usize) -> Self {
+        self.channel = Some(channel);
+        self
+    }
+
+    /// The line's colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The line's width, in points.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Fills between the line and `y = y_reference`.
+    pub fn fill(mut self, y_reference: f32) -> Self {
+        self.fill = Some(y_reference);
+        self
+    }
+}
+
+/// A group of channels on one x grid: the host's `MonotonicSource`, lent
+/// for the frame (M1).
+///
+/// The plot reduces the group from `source` when it first sees it, when the
+/// revision changes, and when the view or the plot's width changes. With
+/// [`Self::appended`], a revision one past the last merges only the new
+/// samples (M4): the window slides while the plot follows the data, and
+/// stays where it is while the user has panned or zoomed.
+pub struct MonotonicGroup<'a> {
+    name: String,
+    source: &'a dyn ErasedSource,
+    appended: Option<&'a dyn ErasedSource>,
+    revision: u64,
+    lines: Vec<MonotonicLine>,
+}
+
+impl<'a> MonotonicGroup<'a> {
+    /// The group `name` over the host's `source`: the whole window, with
+    /// its `start` and `interval`.
+    pub fn new<S: MonotonicSource + Sync>(name: impl Into<String>, source: &'a S) -> Self {
+        Self {
+            name: name.into(),
+            source,
+            appended: None,
+            revision: 0,
+            lines: Vec::new(),
+        }
+    }
+
+    /// The data's revision: change it when the samples change.
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+
+    /// The samples added since the previous revision, when the revision
+    /// moved by one: only they are reduced, and the window slides by their
+    /// span while the plot follows the data.
+    pub fn appended<S: MonotonicSource + Sync>(mut self, new: &'a S) -> Self {
+        self.appended = Some(new);
+        self
+    }
+
+    /// Draws a channel as `line`.
+    pub fn line(mut self, line: MonotonicLine) -> Self {
+        self.lines.push(line);
+        self
+    }
+
+    fn group_ref(&self) -> MonotonicGroupRef<'_> {
+        self.source.group(&self.name)
+    }
+}
+
+/// A live plot of monotonic-x lines: telemetry, oscilloscope and sensor
+/// views at display resolution, whatever the sample count.
+///
+/// Used as [`Plot`](crate::Plot) is, with groups in place of items:
+///
+/// ```no_run
+/// # fn ui(ui: &mut egui::Ui, window: &[f32], fresh: &[f32], start: f64, revision: u64) {
+/// use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot};
+/// use egui_figure::MonotonicSlices;
+///
+/// let channels = [window];
+/// let source = MonotonicSlices::new(start, 1e-3, &channels);
+/// let new = [fresh];
+/// let appended = MonotonicSlices::new(0.0, 1e-3, &new);
+/// MonotonicPlot::new("sensors").show(ui, |plot_ui| {
+///     plot_ui.group(
+///         MonotonicGroup::new("daq", &source)
+///             .revision(revision)
+///             .appended(&appended)
+///             .line(MonotonicLine::new("pressure")),
+///     );
+/// });
+/// # }
+/// ```
+///
+/// The plot keeps no samples (M3): each frame lends the sources, and the
+/// plot reduces from them only when they changed. Panning and zooming the x
+/// axis reduces the visible samples from the source at the new range.
+#[derive(Clone, Debug)]
+pub struct MonotonicPlot {
+    id: egui::Id,
+    pub(crate) options: Options,
+}
+
+plot_builders!(MonotonicPlot);
+
+impl MonotonicPlot {
+    /// A live plot with the id `id_salt`.
+    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+        Self {
+            id: egui::Id::unique(id_salt),
+            options: Options::default(),
+        }
+    }
+
+    /// The plot's id.
+    pub fn id(&self) -> egui::Id {
+        self.id
+    }
+
+    /// Shows the plot with the groups `build` adds.
+    pub fn show<'a, R>(
+        self,
+        ui: &mut egui::Ui,
+        build: impl FnOnce(&mut MonotonicPlotUi<'a>) -> R,
+    ) -> PlotResponse<R> {
+        let mut plot_ui = MonotonicPlotUi { groups: Vec::new() };
+        let inner = build(&mut plot_ui);
+        let mut kind = Live {
+            groups: plot_ui.groups,
+        };
+        shell::show(ui, self.id, &self.options, &mut kind, inner)
+    }
+
+    /// The plot `plot` as a PNG at `scale`. `groups` lends the sources: an
+    /// export at another mapping than the screen's reduces from them for
+    /// the export only.
+    pub fn export_png(
+        ctx: &egui::Context,
+        plot: egui::Id,
+        scale: ExportScale,
+        groups: &[MonotonicGroup<'_>],
+    ) -> Result<Vec<u8>, Error> {
+        let figgy = FiggyContext::get(ctx).ok_or(Error::NotInstalled)?;
+        let refs: Vec<MonotonicGroupRef<'_>> =
+            groups.iter().map(MonotonicGroup::group_ref).collect();
+        figgy.with_state(|state| {
+            let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
+            let Target::Monotonic(chart) = slot.target else {
+                return Err(Error::UnknownWidget);
+            };
+            let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
+            Ok(state.renderer.export_png_blocking(
+                ExportSource::Monotonic {
+                    chart,
+                    monotonic: &refs,
+                },
+                options,
+            )?)
+        })?
+    }
+}
+
+/// The groups of one frame of a [`MonotonicPlot`].
+pub struct MonotonicPlotUi<'a> {
+    groups: Vec<MonotonicGroup<'a>>,
+}
+
+impl<'a> MonotonicPlotUi<'a> {
+    /// Adds a group of channels.
+    pub fn group(&mut self, group: MonotonicGroup<'a>) {
+        self.groups.push(group);
+    }
+}
+
+/// A live plot's frame.
+struct Live<'a> {
+    groups: Vec<MonotonicGroup<'a>>,
+}
+
+impl Live<'_> {
+    /// Every line with its series, in legend order.
+    fn series(&self, pixels_per_point: f32) -> Vec<(SeriesConfig, &str)> {
+        let mut index = 0;
+        let mut all = Vec::new();
+        for group in &self.groups {
+            for (order, line) in group.lines.iter().enumerate() {
+                let channel = line.channel.unwrap_or(order);
+                let mut series = SeriesConfig::monotonic_line(
+                    format!("line{index}"),
+                    group.name.clone(),
+                    channel,
+                )
+                .label(&line.name)
+                .color(
+                    line.color
+                        .map_or_else(|| renderer::ColorCycle::DEFAULT.color(index), color),
+                )
+                .width(line.width * pixels_per_point);
+                if let Some(y) = line.fill {
+                    series = series.fill_to(f64::from(y));
+                }
+                all.push((series, line.name.as_str()));
+                index += 1;
+            }
+        }
+        all
+    }
+
+    fn refs(&self) -> Vec<MonotonicGroupRef<'_>> {
+        self.groups.iter().map(MonotonicGroup::group_ref).collect()
+    }
+
+    /// The document and the visible series over `base`.
+    fn document(
+        &self,
+        base: renderer::Config,
+        frame: &Frame<'_>,
+    ) -> (renderer::Config, Vec<SeriesConfig>) {
+        let mut config = base;
+        let all: Vec<(SeriesConfig, bool)> = self
+            .series(frame.pixels_per_point)
+            .into_iter()
+            .map(|(series, name)| {
+                let hidden = frame.hidden.iter().any(|hidden| hidden == name);
+                (series, hidden)
+            })
+            .collect();
+        shell::write_chrome(&mut config, frame.options, &all);
+        let visible = all
+            .into_iter()
+            .filter(|(_, hidden)| !hidden)
+            .map(|(series, _)| series)
+            .collect();
+        (config, visible)
+    }
+}
+
+impl PlotKind for Live<'_> {
+    fn create(&mut self, renderer: &mut Renderer, frame: &Frame<'_>) -> Result<Target, Error> {
+        let mut base = renderer::default::default_config();
+        base.chart_area = renderer::layout::ChartArea(frame.panel);
+        let (config, series) = self.document(base, frame);
+        Ok(Target::Monotonic(
+            renderer.register_monotonic_chart(config, series)?,
+        ))
+    }
+
+    fn sync(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        frame: &Frame<'_>,
+    ) -> Result<(), Error> {
+        let Target::Monotonic(id) = slot.target else {
+            return Err(Error::UnknownWidget);
+        };
+        let refs = self.refs();
+        // The document: series and chrome, written when they changed. The
+        // editor keeps the mapping; the layout fit below takes the sources.
+        let spec = shell::fingerprint(|hasher| {
+            shell::hash_frame(frame, hasher);
+            for group in &self.groups {
+                group.name.hash(hasher);
+                for line in &group.lines {
+                    line.name.hash(hasher);
+                    line.channel.hash(hasher);
+                    line.color.hash(hasher);
+                    line.width.to_bits().hash(hasher);
+                    line.fill.map(f32::to_bits).hash(hasher);
+                }
+            }
+        });
+        let respec = slot.spec != Some(spec);
+        if respec {
+            let current = renderer.monotonic_chart_ref(id)?.config().clone();
+            let (mut config, series) = self.document(current.clone(), frame);
+            shell::keep_mapping(&current, &mut config);
+            let mut chart = renderer.monotonic_chart(id)?;
+            chart.set_series(series)?;
+            chart
+                .edit_config(|editor| editor.assign(config))?
+                .map_err(|kind| renderer::FiggyError::InvalidConfig {
+                    field: "config",
+                    kind,
+                })?;
+            slot.spec = Some(spec);
+            slot.applied_style = None;
+        }
+        let restyle = frame.options.style.as_ref().filter(|style| {
+            slot.applied_style
+                .as_ref()
+                .is_none_or(|(applied, ppp)| applied != *style || *ppp != frame.pixels_per_point)
+        });
+        if let Some(style) = restyle {
+            shell::apply_style(
+                renderer,
+                Target::Monotonic(id),
+                style,
+                frame.pixels_per_point,
+            )?;
+            slot.applied_style = Some((style.clone(), frame.pixels_per_point));
+        }
+        // The data: a group never reduced, or whose revision moved, is
+        // reduced again; one revision on with the new samples given merges
+        // only them.
+        let manual_x = frame.manual.map(|bounds| bounds.x());
+        let mut reduced = false;
+        for group in &self.groups {
+            let last = slot.groups.get(&group.name).copied();
+            if last == Some(group.revision) {
+                continue;
+            }
+            let mut chart = renderer.monotonic_chart(id)?;
+            match (last, group.appended) {
+                (Some(last), Some(new)) if last.checked_add(1) == Some(group.revision) => {
+                    new.append(
+                        &mut chart,
+                        &group.name,
+                        MonotonicAppend::new(manual_x.is_none()),
+                    )?;
+                }
+                _ => match manual_x {
+                    Some([min, max]) => {
+                        group.source.full(
+                            &mut chart,
+                            &group.name,
+                            MonotonicRange::X { min, max },
+                        )?;
+                    }
+                    // The automatic bounds reduce it with an autoscale.
+                    None => reduced = true,
+                },
+            }
+            slot.groups.insert(group.name.clone(), group.revision);
+        }
+        if reduced {
+            slot.data_generation += 1;
+        }
+        // The placement: a moved or resized rect is a resize with every
+        // group's source, then a layout fit (M4).
+        let mut chart = renderer.monotonic_chart(id)?;
+        let placed = chart.config()?.chart_area.0 == frame.panel;
+        if !placed {
+            chart.resize(frame.panel, None, None, &refs)?;
+        }
+        if !placed || respec || restyle.is_some() {
+            chart.fit_layout(&refs)?;
+        }
+        Ok(())
+    }
+
+    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
+        let Target::Monotonic(id) = slot.target else {
+            return Err(Error::UnknownWidget);
+        };
+        let mut chart = renderer.monotonic_chart(id)?;
+        for group in &self.groups {
+            group
+                .source
+                .full(&mut chart, &group.name, MonotonicRange::Autoscale)?;
+        }
+        Ok(())
+    }
+
+    fn set_bounds(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        bounds: PlotBounds,
+    ) -> Result<(), Error> {
+        let Target::Monotonic(id) = slot.target else {
+            return Err(Error::UnknownWidget);
+        };
+        let current = shell::bounds_of(renderer.monotonic_chart_ref(id)?.config());
+        let mut chart = renderer.monotonic_chart(id)?;
+        if current.x() != bounds.x() {
+            // A pan or zoom of x is a full call at the new range, from the
+            // lent source (M4).
+            for group in &self.groups {
+                group.source.full(
+                    &mut chart,
+                    &group.name,
+                    MonotonicRange::X {
+                        min: bounds.min[0],
+                        max: bounds.max[0],
+                    },
+                )?;
+            }
+        }
+        if current.y() != bounds.y() {
+            chart
+                .edit_config(|editor| {
+                    editor
+                        .axis(renderer::layout::Side::Left)
+                        .set_range(bounds.min[1], bounds.max[1])
+                })?
+                .map_err(|kind| renderer::FiggyError::InvalidConfig {
+                    field: "left_y",
+                    kind,
+                })?;
+        }
+        Ok(())
+    }
+
+    fn resize_plot(
+        &mut self,
+        renderer: &mut Renderer,
+        target: Target,
+        panel: Rect,
+        plot: Rect,
+    ) -> Result<(), Error> {
+        let Target::Monotonic(id) = target else {
+            return Err(Error::UnknownWidget);
+        };
+        let refs = self.refs();
+        renderer
+            .monotonic_chart(id)?
+            .resize(panel, Some(plot), None, &refs)?;
+        Ok(())
+    }
+
+    fn item_names(&self) -> Vec<&str> {
+        self.groups
+            .iter()
+            .flat_map(|group| group.lines.iter().map(|line| line.name.as_str()))
+            .collect()
+    }
+}
+
+impl std::fmt::Debug for MonotonicGroup<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MonotonicGroup")
+            .field("name", &self.name)
+            .field("revision", &self.revision)
+            .field("lines", &self.lines)
+            .finish_non_exhaustive()
+    }
+}

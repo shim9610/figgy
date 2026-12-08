@@ -1,5 +1,8 @@
 //! Sparse constellation lab — live sliders over one figgy panel.
 //!
+//! It keeps the raw egui pattern: it drives a host-owned `Chart` through
+//! `Renderer::prepare` to show the draw style's uniform updates directly.
+//!
 //! Every `ConstellationOptions` field is bound to an egui slider; moving one
 //! rewrites `config.draw_style`, and `Renderer::prepare` (run each frame in
 //! the callback's prepare phase) rewrites the Transform uniform from the

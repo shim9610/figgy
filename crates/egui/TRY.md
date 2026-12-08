@@ -1,0 +1,92 @@
+# Trying egui_figure on Windows
+
+A preview branch for the maintainer. Nothing here is published: the crate's
+name is provisional, and it builds against the renderer in this checkout
+(`figgy-renderer` 0.19.3 with the host clip of #581, by path).
+
+`Plot3D::publication` is held back on this branch. It needs the lighting of
+#564, which is on `integration/0.20` only.
+
+Run each command on its own line in PowerShell, from any folder for the
+first two and from the checkout for the rest. The first build takes a few
+minutes.
+
+## Get the branch
+
+```powershell
+git clone --branch preview/egui-figure-0.19 https://github.com/shim9610/figgy.git figgy-preview
+```
+
+```powershell
+cd figgy-preview
+```
+
+## The gallery
+
+Every widget in one window: lines, points, bars, a histogram, a heatmap, a
+live plot, box plots, candles, a band, polar, radar, a sunburst and three 3D
+plots.
+
+```powershell
+cargo run --release -p egui_figure --example gallery
+```
+
+## The gallery in a scroll area
+
+The same plots at a fixed size inside a scroll area that fills a smaller
+window. Scroll with the wheel, or drag the scroll bars, in both directions.
+
+```powershell
+cargo run --release -p egui_figure --example gallery -- --scroll
+```
+
+What to look at:
+
+- A plot scrolled partly out of the window is cut at the scroll area's
+  edge. It is not squeezed, moved or dropped, and it does not draw over the
+  top bar.
+- A plot that goes out through the top or the left keeps its place: its
+  contents do not shift as its corner leaves the window.
+- Hover and click answer on the visible part of a cut plot, at the right
+  data.
+- The pie (sunburst) and the 3D plots behave as the others do.
+- egui fades the content at a scrolled area's edges by itself; that soft
+  band is egui's.
+
+## The live monotonic demo
+
+Three channels sliding as samples arrive, beside a bar chart of their
+levels, with a dark and light switch and PNG export.
+
+```powershell
+cargo run --release -p egui_figure --example live_dashboard
+```
+
+## The monotonic benchmark
+
+`MonotonicPlot` beside egui_plot at 1M to 100M samples. It prints its
+results and takes a while at the larger sizes.
+
+```powershell
+cargo run --release -p egui_figure --example monotonic_bench
+```
+
+## Captures from this branch
+
+Taken from the eframe window on a software adapter (lavapipe), not on a GPU:
+
+- `crates/egui/assets/egui-gallery-dark.png`, `egui-gallery-light.png`: the
+  gallery.
+- `crates/egui/assets/egui-gallery-scroll-dark.png`,
+  `egui-gallery-scroll-light.png`: the scroll mode, scrolled 260 points
+  right and 180 down.
+
+To take them again, into a folder of your choice:
+
+```powershell
+cargo run --release -p egui_figure --example gallery -- --capture captures
+```
+
+```powershell
+cargo run --release -p egui_figure --example gallery -- --scroll --capture captures
+```

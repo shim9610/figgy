@@ -1,0 +1,99 @@
+//! figgy charts as egui widgets (#566), used as egui_plot's plots are.
+//!
+//! The crate's name is provisional. It embeds the figgy renderer in an egui
+//! app that draws with `egui-wgpu` (eframe's `wgpu` renderer):
+//!
+//! - [`Plot`]: lines, points, bars, histograms, heatmaps, box plots,
+//!   candles and bands ([`Line`], [`Points`], [`BarChart`], [`Histogram`],
+//!   [`Heatmap`], [`BoxPlot`], [`Candles`], [`Band`]), with annotations
+//!   ([`Text`], [`Note`], [`HLine`], [`VLine`], [`Span`], [`Arrows`]). An
+//!   item takes the host's data as any [`ColumnSource`], such as `&[f64]`;
+//!   the plot uploads it to the GPU on first use and again only when the
+//!   item's `revision` or length changes.
+//! - [`PolarPlot`] and [`RadarChart`]: polar lines, points, roses and
+//!   annular heatmaps, and radar polygons ([`RadarPolygon`]).
+//! - [`Plot3D`]: surfaces, lines and points in a 3D box ([`Surface`],
+//!   [`Line3D`], [`Points3D`]), orbited by a drag.
+//! - [`PieChart`]: pie, donut and sunburst charts of the host's
+//!   [`Slice`]s.
+//! - [`MonotonicPlot`]: live telemetry, oscilloscope and sensor views. A
+//!   [`MonotonicGroup`] lends the host's [`MonotonicSource`] for the frame;
+//!   the plot keeps no samples.
+//! - [`FiggyStyle`]: chart colours, fonts and grids that follow
+//!   [`egui::Visuals`], or one of figgy's theme families.
+//!
+//! Install the renderer once, then build plots every frame:
+//!
+//! ```no_run
+//! # fn setup(cc: &eframe::CreationContext<'_>) -> Result<(), egui_figure::Error> {
+//! let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
+//! egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+//! # Ok(()) }
+//! # fn ui(ui: &mut egui::Ui, xs: &[f64], ys: &[f64]) {
+//! use egui_figure::{Legend, Line, Plot};
+//! Plot::new("signal").legend(Legend::default()).show(ui, |plot_ui| {
+//!     plot_ui.line(Line::new("signal", xs, ys));
+//! });
+//! # }
+//! ```
+//!
+//! Each plot's state (bounds, selection, hidden items) lives in egui's
+//! memory under its id; its chart, view and GPU columns live in the figgy
+//! context, in egui-wgpu's `CallbackResources`. Each plot paints through an
+//! egui-wgpu paint callback whose `prepare` opens a frame guard, prepares
+//! the plot's chart and keeps the plot's own `PreparedFrame` token, and
+//! whose `paint` records that token.
+//!
+//! The crate is native only: on `wasm32` the library is empty, and the
+//! browser product is the `figgy` crate.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+mod annotations;
+mod context;
+mod error;
+mod export;
+mod input;
+mod items;
+mod monotonic;
+mod options;
+mod paint;
+mod pie;
+mod plot;
+mod plot3d;
+mod polar;
+mod response;
+mod shell;
+mod slot;
+mod style;
+
+pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
+pub use context::{FiggyContext, FiggyOptions};
+pub use error::Error;
+pub use export::ExportScale;
+pub use items::{
+    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points,
+    RadarPolygon,
+};
+pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
+pub use options::{Corner, Legend};
+pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
+pub use plot::{Plot, PlotUi, export_png};
+pub use plot3d::{Line3D, Plot3D, Plot3DUi, Points3D, Surface};
+pub use polar::{PolarPlot, PolarPlotUi, RadarChart, RadarUi};
+pub use response::{DataIndex, PlotBounds, PlotResponse};
+pub use style::{FiggyStyle, VisualsStyle};
+
+/// Colour maps for [`Heatmap::colormap`].
+pub use renderer::ColorMap;
+/// The live data a [`MonotonicGroup`] lends, and the slice-backed source.
+pub use renderer::monotonic::{MonotonicSlices, MonotonicSource};
+/// figgy's theme families, for [`FiggyStyle::named`].
+pub use renderer::theme::ThemeFamily;
+/// A 3D plot's projection.
+pub use renderer::view3d::Projection3d;
+/// Polar axes' angle unit and grid shape, and a radar polygon's marker.
+pub use renderer::{AngleUnit, GridShape, RadarMarker};
+/// The host data an item takes: implemented for `[f64]`, `[f32]` and
+/// other slices, and implementable for a host type.
+pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnSource};

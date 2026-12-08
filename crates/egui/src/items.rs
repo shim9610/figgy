@@ -1,0 +1,1157 @@
+//! The plot items: [`Line`], [`Points`], [`BarChart`] and [`Heatmap`].
+//!
+//! An item borrows the host's data as [`ColumnSource`]s for one frame. The
+//! plot uploads a column to the renderer's GPU pool the first time it sees
+//! it, and again only when the item's revision or the column's length
+//! changes; the pool holds the only copy (rules 2 and 5).
+
+use std::hash::{Hash, Hasher};
+
+use renderer::data_config::{MatrixOrientation, MatrixRef, ScatterShape};
+use renderer::line::LineStylePreset;
+use renderer::{Color, ColorCycle, ColorMap, ColumnPairWriter, ColumnSource, SeriesConfig};
+
+/// A column of `0, 1, …, n - 1`: a bar chart's category positions, written
+/// straight into the upload without a list.
+pub(crate) struct Positions(pub(crate) usize);
+
+impl ColumnSource for Positions {
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
+        for index in 0..self.0 {
+            dst.write_value(index, index as f64);
+        }
+    }
+}
+
+/// A borrowed source, sized so it can be stored behind `dyn`.
+struct Borrowed<'a, S: ColumnSource + ?Sized>(&'a S);
+
+impl<S: ColumnSource + ?Sized> ColumnSource for Borrowed<'_, S> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
+        self.0.write_pairs(dst);
+    }
+
+    fn lanes(&self) -> renderer::ColumnLanes {
+        self.0.lanes()
+    }
+
+    fn write_pair_range(
+        &self,
+        start: u64,
+        dst: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), renderer::ColumnRangeWriteError> {
+        self.0.write_pair_range(start, dst)
+    }
+}
+
+pub(crate) type Source<'a> = Box<dyn ColumnSource + 'a>;
+
+pub(crate) fn borrow<'a, S: ColumnSource + ?Sized>(source: &'a S) -> Source<'a> {
+    Box::new(Borrowed(source))
+}
+
+/// How a [`Line`] is stroked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LineStyle {
+    /// A solid line.
+    #[default]
+    Solid,
+    /// Dashes.
+    Dashed,
+    /// Dots.
+    Dotted,
+    /// Dashes and dots.
+    DashDot,
+}
+
+impl LineStyle {
+    pub(crate) fn preset(self) -> LineStylePreset {
+        match self {
+            Self::Solid => LineStylePreset::Solid,
+            Self::Dashed => LineStylePreset::Dash,
+            Self::Dotted => LineStylePreset::Dot,
+            Self::DashDot => LineStylePreset::DashDot,
+        }
+    }
+}
+
+/// The shape of a [`Points`] marker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MarkerShape {
+    /// A circle.
+    #[default]
+    Circle,
+    /// A square.
+    Square,
+    /// A diamond.
+    Diamond,
+    /// A cross (×).
+    Cross,
+    /// A plus (+).
+    Plus,
+    /// A triangle pointing up.
+    Up,
+    /// A triangle pointing down.
+    Down,
+    /// A triangle pointing left.
+    Left,
+    /// A triangle pointing right.
+    Right,
+}
+
+impl MarkerShape {
+    pub(crate) fn shape(self, filled: bool) -> ScatterShape {
+        match (self, filled) {
+            (Self::Circle, true) => ScatterShape::CircleFilled,
+            (Self::Circle, false) => ScatterShape::Circle,
+            (Self::Square, true) => ScatterShape::SquareFilled,
+            (Self::Square, false) => ScatterShape::Square,
+            (Self::Diamond, true) => ScatterShape::DiamondFilled,
+            (Self::Diamond, false) => ScatterShape::Diamond,
+            (Self::Cross, _) => ScatterShape::Cross,
+            (Self::Plus, _) => ScatterShape::Plus,
+            (Self::Up, true) => ScatterShape::TriangleFilled,
+            (Self::Up, false) => ScatterShape::Triangle,
+            (Self::Down, _) => ScatterShape::TriangleDown,
+            (Self::Left, _) => ScatterShape::TriangleLeft,
+            (Self::Right, _) => ScatterShape::TriangleRight,
+        }
+    }
+}
+
+/// egui's colour as a figgy colour.
+pub(crate) fn color(color: egui::Color32) -> Color {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    Color::from_rgba8(r, g, b, a)
+}
+
+/// Colour `index` of figgy's default palette, for an item that sets none.
+fn palette(index: usize) -> Color {
+    ColorCycle::DEFAULT.color(index)
+}
+
+/// A line through `(x[i], y[i])`.
+pub struct Line<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    y: Source<'a>,
+    color: Option<egui::Color32>,
+    width: f32,
+    style: LineStyle,
+    fill: Option<f32>,
+    revision: u64,
+}
+
+impl<'a> Line<'a> {
+    /// A line named `name` (its legend entry) through the host's `x` and `y`
+    /// columns: slices such as `&[f64]` or `&[f32]`, or any type that
+    /// implements [`ColumnSource`].
+    pub fn new<X, Y>(name: impl Into<String>, x: &'a X, y: &'a Y) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        Y: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            y: borrow(y),
+            color: None,
+            width: 1.5,
+            style: LineStyle::Solid,
+            fill: None,
+            revision: 0,
+        }
+    }
+
+    /// The line's colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The line's width, in points.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// How the line is stroked.
+    pub fn style(mut self, style: LineStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Fills between the line and `y = y_reference`.
+    pub fn fill(mut self, y_reference: f32) -> Self {
+        self.fill = Some(y_reference);
+        self
+    }
+
+    /// The data's revision: change it when the values change in place. A
+    /// changed revision or length uploads the columns again; an unchanged
+    /// one uploads nothing.
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// Markers at `(x[i], y[i])`.
+pub struct Points<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    y: Source<'a>,
+    x_errors: Option<Source<'a>>,
+    y_errors: Option<Source<'a>>,
+    color: Option<egui::Color32>,
+    radius: f32,
+    shape: MarkerShape,
+    filled: bool,
+    revision: u64,
+}
+
+impl<'a> Points<'a> {
+    /// Markers named `name` at the host's `x` and `y` columns.
+    pub fn new<X, Y>(name: impl Into<String>, x: &'a X, y: &'a Y) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        Y: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            y: borrow(y),
+            x_errors: None,
+            y_errors: None,
+            color: None,
+            radius: 3.0,
+            shape: MarkerShape::Circle,
+            filled: true,
+            revision: 0,
+        }
+    }
+
+    /// The markers' colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The markers' radius, in points.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// The markers' shape.
+    pub fn shape(mut self, shape: MarkerShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// Symmetric error bars along y: `±errors[i]` at each point, from the
+    /// host's column.
+    pub fn y_errors<E: ColumnSource + ?Sized>(mut self, errors: &'a E) -> Self {
+        self.y_errors = Some(borrow(errors));
+        self
+    }
+
+    /// Symmetric error bars along x: `±errors[i]` at each point.
+    pub fn x_errors<E: ColumnSource + ?Sized>(mut self, errors: &'a E) -> Self {
+        self.x_errors = Some(borrow(errors));
+        self
+    }
+
+    /// Filled (the default) or outlined markers.
+    pub fn filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// One bar per category, `values[i]` high.
+pub struct BarChart<'a> {
+    pub(crate) name: String,
+    pub(crate) values: Source<'a>,
+    pub(crate) categories: Option<Vec<String>>,
+    color: Option<egui::Color32>,
+    pub(crate) width: Option<f32>,
+    revision: u64,
+}
+
+impl<'a> BarChart<'a> {
+    /// Bars named `name` of the host's `values` column, one per category.
+    pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
+        Self {
+            name: name.into(),
+            values: borrow(values),
+            categories: None,
+            color: None,
+            width: None,
+            revision: 0,
+        }
+    }
+
+    /// The category names, one per bar (default: `0`, `1`, …). The first
+    /// bar chart of a plot names the plot's categories.
+    pub fn categories<S: AsRef<str>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.categories = Some(
+            names
+                .into_iter()
+                .map(|name| name.as_ref().to_owned())
+                .collect(),
+        );
+        self
+    }
+
+    /// The bars' colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The share of a category's slot the bars fill, `0..=1`.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// A histogram of host-binned data: bin `i` spans `edges[i]..edges[i + 1]`
+/// and is `counts[i]` high. The host bins the data (rule 1); the plot draws
+/// the bins.
+pub struct Histogram<'a> {
+    pub(crate) name: String,
+    edges: Source<'a>,
+    counts: Source<'a>,
+    color: Option<egui::Color32>,
+    revision: u64,
+}
+
+impl<'a> Histogram<'a> {
+    /// A histogram named `name` over the host's bin `edges` (one more than
+    /// the bins) and `counts`.
+    pub fn new<E, C>(name: impl Into<String>, edges: &'a E, counts: &'a C) -> Self
+    where
+        E: ColumnSource + ?Sized,
+        C: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            edges: borrow(edges),
+            counts: borrow(counts),
+            color: None,
+            revision: 0,
+        }
+    }
+
+    /// The bins' colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// A heatmap: cell `(i, j)` at `(x[i], y[j])`, coloured by `columns[i][j]`
+/// through a colour map.
+pub struct Heatmap<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    y: Source<'a>,
+    columns: Vec<Source<'a>>,
+    pub(crate) colormap: Option<ColorMap>,
+    revision: u64,
+}
+
+impl<'a> Heatmap<'a> {
+    /// A heatmap named `name` over the cell centres `x` and `y`, with one
+    /// host column per x position holding that column's values along y.
+    pub fn new<X, Y, C>(
+        name: impl Into<String>,
+        x: &'a X,
+        y: &'a Y,
+        columns: impl IntoIterator<Item = &'a C>,
+    ) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        Y: ColumnSource + ?Sized,
+        C: ColumnSource + ?Sized + 'a,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            y: borrow(y),
+            columns: columns.into_iter().map(|column| borrow(column)).collect(),
+            colormap: None,
+            revision: 0,
+        }
+    }
+
+    /// The colour map (default: the colour bar's).
+    pub fn colormap(mut self, colormap: ColorMap) -> Self {
+        self.colormap = Some(colormap);
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// Box plots of the host's five-number summaries, one box per category,
+/// in egui_plot's `BoxSpread` order. The host computes the summaries
+/// (rule 1); the plot draws them.
+pub struct BoxPlot<'a> {
+    pub(crate) name: String,
+    lower_whisker: Source<'a>,
+    q1: Source<'a>,
+    median: Source<'a>,
+    q3: Source<'a>,
+    upper_whisker: Source<'a>,
+    mean: Option<Source<'a>>,
+    pub(crate) categories: Option<Vec<String>>,
+    color: Option<egui::Color32>,
+    revision: u64,
+}
+
+impl<'a> BoxPlot<'a> {
+    /// Boxes named `name`: box `i` spans `q1[i]..q3[i]` with its median at
+    /// `median[i]` and whiskers to `lower_whisker[i]` and
+    /// `upper_whisker[i]`.
+    pub fn new<L, Q1, M, Q3, U>(
+        name: impl Into<String>,
+        lower_whisker: &'a L,
+        q1: &'a Q1,
+        median: &'a M,
+        q3: &'a Q3,
+        upper_whisker: &'a U,
+    ) -> Self
+    where
+        L: ColumnSource + ?Sized,
+        Q1: ColumnSource + ?Sized,
+        M: ColumnSource + ?Sized,
+        Q3: ColumnSource + ?Sized,
+        U: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            lower_whisker: borrow(lower_whisker),
+            q1: borrow(q1),
+            median: borrow(median),
+            q3: borrow(q3),
+            upper_whisker: borrow(upper_whisker),
+            mean: None,
+            categories: None,
+            color: None,
+            revision: 0,
+        }
+    }
+
+    /// The host's mean of each box, drawn as a marker.
+    pub fn means<V: ColumnSource + ?Sized>(mut self, means: &'a V) -> Self {
+        self.mean = Some(borrow(means));
+        self
+    }
+
+    /// The category names, one per box (default: `0`, `1`, …).
+    pub fn categories<S: AsRef<str>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.categories = Some(
+            names
+                .into_iter()
+                .map(|name| name.as_ref().to_owned())
+                .collect(),
+        );
+        self
+    }
+
+    /// The boxes' colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.median.len()
+    }
+}
+
+/// Candlesticks (OHLC): at each `x`, a body from `open` to `close` and a
+/// wick from `low` to `high`, coloured by direction. Drawn as figgy's range
+/// bars.
+pub struct Candles<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    open: Source<'a>,
+    high: Source<'a>,
+    low: Source<'a>,
+    close: Source<'a>,
+    slot: f64,
+    width: f32,
+    up: egui::Color32,
+    down: egui::Color32,
+    revision: u64,
+}
+
+impl<'a> Candles<'a> {
+    /// Candles named `name` over the host's `x`, `open`, `high`, `low` and
+    /// `close` columns.
+    pub fn new<X, O, H, L, C>(
+        name: impl Into<String>,
+        x: &'a X,
+        open: &'a O,
+        high: &'a H,
+        low: &'a L,
+        close: &'a C,
+    ) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        O: ColumnSource + ?Sized,
+        H: ColumnSource + ?Sized,
+        L: ColumnSource + ?Sized,
+        C: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            open: borrow(open),
+            high: borrow(high),
+            low: borrow(low),
+            close: borrow(close),
+            slot: 1.0,
+            width: 0.7,
+            up: egui::Color32::from_rgb(38, 166, 91),
+            down: egui::Color32::from_rgb(234, 57, 67),
+            revision: 0,
+        }
+    }
+
+    /// The x distance between neighbouring candles, in data units
+    /// (default 1): one candle's slot.
+    pub fn spacing(mut self, spacing: f64) -> Self {
+        self.slot = spacing;
+        self
+    }
+
+    /// The share of its slot a body fills, `0..=1` (default 0.7).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// The colour of a candle that closes at or above its open.
+    pub fn up_color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.up = color.into();
+        self
+    }
+
+    /// The colour of a candle that closes below its open.
+    pub fn down_color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.down = color.into();
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// The area between two lines over the same `x`: egui_plot's
+/// `FilledArea`, as a band.
+pub struct Band<'a> {
+    pub(crate) name: String,
+    x: Source<'a>,
+    lower: Source<'a>,
+    upper: Source<'a>,
+    color: Option<egui::Color32>,
+    edge: f32,
+    revision: u64,
+}
+
+impl<'a> Band<'a> {
+    /// The band named `name` from `lower` to `upper` at each `x`.
+    pub fn new<X, L, U>(name: impl Into<String>, x: &'a X, lower: &'a L, upper: &'a U) -> Self
+    where
+        X: ColumnSource + ?Sized,
+        L: ColumnSource + ?Sized,
+        U: ColumnSource + ?Sized,
+    {
+        Self {
+            name: name.into(),
+            x: borrow(x),
+            lower: borrow(lower),
+            upper: borrow(upper),
+            color: None,
+            edge: 1.0,
+            revision: 0,
+        }
+    }
+
+    /// The band's colour; the fill is the colour at a quarter of its alpha
+    /// (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The width of the band's two edge lines in points (default 1).
+    pub fn edge_width(mut self, width: f32) -> Self {
+        self.edge = width;
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// A radar polygon: `values[i]` on the radius at category `i` of its
+/// [`RadarChart`](crate::RadarChart).
+pub struct RadarPolygon<'a> {
+    pub(crate) name: String,
+    pub(crate) values: Source<'a>,
+    color: Option<egui::Color32>,
+    width: f32,
+    fill: bool,
+    marker: Option<renderer::RadarMarker>,
+    marker_size: f32,
+    labels: Option<(Vec<String>, bool)>,
+    revision: u64,
+}
+
+impl<'a> RadarPolygon<'a> {
+    /// A polygon named `name` over the host's `values`, one per category.
+    pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
+        Self {
+            name: name.into(),
+            values: borrow(values),
+            color: None,
+            width: 2.0,
+            fill: true,
+            marker: Some(renderer::RadarMarker::Circle),
+            marker_size: 7.0,
+            labels: None,
+            revision: 0,
+        }
+    }
+
+    /// The polygon's colour (default: the next palette colour).
+    pub fn color(mut self, color: impl Into<egui::Color32>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// The outline width in points (default 2; 0 draws none).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Fills the polygon with its colour, faint (default on).
+    pub fn fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    /// The marker at each vertex (default: circles; `None` draws none).
+    pub fn marker(mut self, marker: Option<renderer::RadarMarker>) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// The marker size in points (default 7).
+    pub fn marker_size(mut self, size: f32) -> Self {
+        self.marker_size = size;
+        self
+    }
+
+    /// A value label at each vertex, reading the host's text (one per
+    /// category, drawn as given). With `only_selected`, a polygon shows its
+    /// labels only while one of its vertices is selected.
+    pub fn value_labels<S: AsRef<str>>(
+        mut self,
+        text: impl IntoIterator<Item = S>,
+        only_selected: bool,
+    ) -> Self {
+        let text = text.into_iter().map(|t| t.as_ref().to_owned()).collect();
+        self.labels = Some((text, only_selected));
+        self
+    }
+
+    /// The data's revision ([`Line::revision`]).
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+}
+
+/// What an item uploads under one id: a column, or a record of named
+/// columns (a box plot's summaries).
+pub(crate) enum Upload<'s> {
+    Column(&'s dyn ColumnSource),
+    Record(&'s renderer::RecordSource<'s>),
+}
+
+impl Upload<'_> {
+    /// The rows the upload holds.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Column(source) => source.len(),
+            Self::Record(record) => record.fields.first().map_or(0, |(_, field)| field.len()),
+        }
+    }
+}
+
+/// An item as the plot collects it.
+pub(crate) enum Item<'a> {
+    Line(Line<'a>),
+    Points(Points<'a>),
+    Bars(BarChart<'a>),
+    Histogram(Histogram<'a>),
+    Heatmap(Heatmap<'a>),
+    BoxPlot(BoxPlot<'a>),
+    Candles(Candles<'a>),
+    Band(Band<'a>),
+    Radar(RadarPolygon<'a>),
+    Surface(crate::plot3d::Surface<'a>),
+    Line3D(crate::plot3d::Line3D<'a>),
+    Points3D(crate::plot3d::Points3D<'a>),
+}
+
+impl<'a> Item<'a> {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Line(item) => &item.name,
+            Self::Points(item) => &item.name,
+            Self::Bars(item) => &item.name,
+            Self::Histogram(item) => &item.name,
+            Self::Heatmap(item) => &item.name,
+            Self::BoxPlot(item) => &item.name,
+            Self::Candles(item) => &item.name,
+            Self::Band(item) => &item.name,
+            Self::Radar(item) => &item.name,
+            Self::Surface(item) => &item.name,
+            Self::Line3D(item) => &item.name,
+            Self::Points3D(item) => &item.name,
+        }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        match self {
+            Self::Line(item) => item.revision,
+            Self::Points(item) => item.revision,
+            Self::Bars(item) => item.revision,
+            Self::Histogram(item) => item.revision,
+            Self::Heatmap(item) => item.revision,
+            Self::BoxPlot(item) => item.revision,
+            Self::Candles(item) => item.revision,
+            Self::Band(item) => item.revision,
+            Self::Radar(item) => item.revision,
+            Self::Surface(item) => item.revision,
+            Self::Line3D(item) => item.revision,
+            Self::Points3D(item) => item.revision,
+        }
+    }
+
+    /// Visits each upload of the item with its role.
+    pub(crate) fn for_each_upload(&self, mut visit: impl FnMut(Role, Upload<'_>)) {
+        let mut column = |role, source: &dyn ColumnSource| visit(role, Upload::Column(source));
+        match self {
+            Self::Line(Line { x, y, .. }) => {
+                column(Role::X, x.as_ref());
+                column(Role::Y, y.as_ref());
+            }
+            Self::Points(points) => {
+                column(Role::X, points.x.as_ref());
+                column(Role::Y, points.y.as_ref());
+                if let Some(errors) = &points.x_errors {
+                    column(Role::XErrors, errors.as_ref());
+                }
+                if let Some(errors) = &points.y_errors {
+                    column(Role::YErrors, errors.as_ref());
+                }
+            }
+            Self::Histogram(histogram) => {
+                column(Role::X, histogram.edges.as_ref());
+                column(Role::Y, histogram.counts.as_ref());
+            }
+            Self::Bars(bars) => {
+                column(Role::X, &Positions(bars.values.len()));
+                column(Role::Y, bars.values.as_ref());
+            }
+            Self::Heatmap(heatmap) => {
+                column(Role::X, heatmap.x.as_ref());
+                column(Role::Y, heatmap.y.as_ref());
+                for (index, matrix) in heatmap.columns.iter().enumerate() {
+                    column(Role::Matrix(index), matrix.as_ref());
+                }
+            }
+            Self::Candles(candles) => {
+                column(Role::X, candles.x.as_ref());
+                column(Role::Y, candles.close.as_ref());
+                column(Role::Open, candles.open.as_ref());
+                column(Role::Low, candles.low.as_ref());
+                column(Role::High, candles.high.as_ref());
+            }
+            Self::Radar(polygon) => {
+                column(Role::X, &Positions(polygon.values.len()));
+                column(Role::Y, polygon.values.as_ref());
+            }
+            Self::Surface(surface) => surface.visit(&mut column),
+            Self::Line3D(line) => line.visit(&mut column),
+            Self::Points3D(points) => points.visit(&mut column),
+            Self::Band(band) => {
+                column(Role::X, band.x.as_ref());
+                column(Role::Y, band.upper.as_ref());
+                column(Role::Lower, band.lower.as_ref());
+            }
+            Self::BoxPlot(boxes) => {
+                column(Role::X, &Positions(boxes.len()));
+                let summary: [(&str, &dyn ColumnSource); 5] = [
+                    ("median", boxes.median.as_ref()),
+                    ("q1", boxes.q1.as_ref()),
+                    ("q3", boxes.q3.as_ref()),
+                    ("whisker_low", boxes.lower_whisker.as_ref()),
+                    ("whisker_high", boxes.upper_whisker.as_ref()),
+                ];
+                let with_mean: [(&str, &dyn ColumnSource); 6];
+                let fields: &[(&str, &dyn ColumnSource)] = match &boxes.mean {
+                    Some(mean) => {
+                        with_mean = [
+                            summary[0],
+                            summary[1],
+                            summary[2],
+                            summary[3],
+                            summary[4],
+                            ("mean", mean.as_ref()),
+                        ];
+                        &with_mean
+                    }
+                    None => &summary,
+                };
+                let record = renderer::RecordSource {
+                    schema: renderer::BOX_PLOT_RECORD,
+                    fields,
+                };
+                visit(Role::Record, Upload::Record(&record));
+            }
+        }
+    }
+
+    /// The fingerprint of the item's appearance (not its data).
+    pub(crate) fn hash_style(&self, hasher: &mut impl Hasher) {
+        self.name().hash(hasher);
+        match self {
+            Self::Line(line) => {
+                0_u8.hash(hasher);
+                line.color.hash(hasher);
+                line.width.to_bits().hash(hasher);
+                line.style.hash(hasher);
+                line.fill.map(f32::to_bits).hash(hasher);
+            }
+            Self::Points(points) => {
+                1_u8.hash(hasher);
+                points.color.hash(hasher);
+                points.radius.to_bits().hash(hasher);
+                points.shape.hash(hasher);
+                points.filled.hash(hasher);
+                points.x_errors.is_some().hash(hasher);
+                points.y_errors.is_some().hash(hasher);
+            }
+            Self::Bars(bars) => {
+                2_u8.hash(hasher);
+                bars.color.hash(hasher);
+                bars.categories.hash(hasher);
+                bars.width.map(f32::to_bits).hash(hasher);
+            }
+            Self::Histogram(histogram) => {
+                4_u8.hash(hasher);
+                histogram.color.hash(hasher);
+            }
+            Self::BoxPlot(boxes) => {
+                5_u8.hash(hasher);
+                boxes.color.hash(hasher);
+                boxes.categories.hash(hasher);
+                boxes.mean.is_some().hash(hasher);
+            }
+            Self::Candles(candles) => {
+                6_u8.hash(hasher);
+                candles.slot.to_bits().hash(hasher);
+                candles.width.to_bits().hash(hasher);
+                candles.up.hash(hasher);
+                candles.down.hash(hasher);
+            }
+            Self::Surface(surface) => {
+                9_u8.hash(hasher);
+                surface.hash_style(hasher);
+            }
+            Self::Line3D(line) => {
+                10_u8.hash(hasher);
+                line.hash_style(hasher);
+            }
+            Self::Points3D(points) => {
+                11_u8.hash(hasher);
+                points.hash_style(hasher);
+            }
+            Self::Radar(polygon) => {
+                8_u8.hash(hasher);
+                polygon.color.hash(hasher);
+                polygon.width.to_bits().hash(hasher);
+                polygon.fill.hash(hasher);
+                polygon.marker.map(|m| format!("{m:?}")).hash(hasher);
+                polygon.marker_size.to_bits().hash(hasher);
+                polygon.labels.hash(hasher);
+            }
+            Self::Band(band) => {
+                7_u8.hash(hasher);
+                band.color.hash(hasher);
+                band.edge.to_bits().hash(hasher);
+            }
+            Self::Heatmap(heatmap) => {
+                3_u8.hash(hasher);
+                heatmap.columns.len().hash(hasher);
+                hash_colormap(heatmap.colormap.as_ref(), hasher);
+            }
+        }
+    }
+
+    /// The item's series over the columns `id` names, styled for a
+    /// document drawn at `pixels_per_point`, appended to `out`: the item's
+    /// own series first (its legend entry), then any it draws with (a
+    /// band's lower edge). `index` picks the default palette colour.
+    pub(crate) fn write_series(
+        &self,
+        index: usize,
+        pixels_per_point: f32,
+        id: impl Fn(Role) -> String,
+        out: &mut Vec<SeriesConfig>,
+    ) {
+        let series_id = format!("item{index}");
+        let paint =
+            |explicit: Option<egui::Color32>| explicit.map_or_else(|| palette(index), color);
+        let series = match self {
+            Self::Line(line) => {
+                let mut series = SeriesConfig::line(series_id, id(Role::X), id(Role::Y))
+                    .label(&line.name)
+                    .color(paint(line.color))
+                    .width(line.width * pixels_per_point)
+                    .dash(line.style.preset());
+                if let Some(y) = line.fill {
+                    series = series.fill_to(f64::from(y));
+                }
+                series
+            }
+            Self::Points(points) => {
+                let mut series = SeriesConfig::scatter(series_id, id(Role::X), id(Role::Y))
+                    .label(&points.name)
+                    .color(paint(points.color))
+                    .marker(
+                        points.shape.shape(points.filled),
+                        2.0 * points.radius * pixels_per_point,
+                    );
+                if points.x_errors.is_some() {
+                    series = series.x_errors(id(Role::XErrors));
+                }
+                if points.y_errors.is_some() {
+                    series = series.y_errors(id(Role::YErrors));
+                }
+                series
+            }
+            Self::Histogram(histogram) => {
+                SeriesConfig::histogram(series_id, id(Role::X), id(Role::Y))
+                    .label(&histogram.name)
+                    .color(paint(histogram.color))
+            }
+            Self::Bars(bars) => SeriesConfig::category_bars(series_id, id(Role::X), id(Role::Y))
+                .label(&bars.name)
+                .color(paint(bars.color)),
+            Self::Heatmap(heatmap) => SeriesConfig::heatmap(
+                series_id,
+                id(Role::X),
+                id(Role::Y),
+                MatrixRef::new(
+                    (0..heatmap.columns.len())
+                        .map(|index| id(Role::Matrix(index)))
+                        .collect(),
+                    MatrixOrientation::ColumnsAreX,
+                ),
+            )
+            .label(&heatmap.name),
+            Self::BoxPlot(boxes) => {
+                SeriesConfig::box_plot(series_id, id(Role::X), id(Role::Record))
+                    .label(&boxes.name)
+                    .color(paint(boxes.color))
+            }
+            Self::Candles(candles) => {
+                let mut series =
+                    SeriesConfig::range_bars(series_id, id(Role::X), id(Role::Open), id(Role::Y))
+                        .label(&candles.name)
+                        .color(color(candles.up));
+                if let renderer::data_config::DataRenderType::RangeBars(bars) =
+                    &mut series.render_type
+                {
+                    bars.whiskers = Some(renderer::data_config::RangeWhiskers::new(
+                        id(Role::Low),
+                        id(Role::High),
+                        pixels_per_point,
+                    ));
+                    bars.color_by = renderer::data_config::RangeColor::Direction {
+                        up: color(candles.up),
+                        down: color(candles.down),
+                        total: None,
+                    };
+                    bars.slot_width = Some(candles.slot);
+                }
+                series
+            }
+            Self::Surface(surface) => surface.series(series_id, &id),
+            Self::Line3D(line) => line.series(series_id, &id, paint(None), pixels_per_point),
+            Self::Points3D(points) => points.series(series_id, &id, paint(None), pixels_per_point),
+            Self::Radar(polygon) => {
+                let ink = paint(polygon.color);
+                let mut series = SeriesConfig::radar(series_id, id(Role::X), id(Role::Y))
+                    .label(&polygon.name)
+                    .color(ink);
+                if let renderer::data_config::DataRenderType::Radar(radar) = &mut series.render_type
+                {
+                    radar.style = renderer::RadarSeriesStyle::new()
+                        .with_line_width_px(Some(
+                            (polygon.width * pixels_per_point).clamp(0.0, 12.0),
+                        ))
+                        .with_fill(if polygon.fill {
+                            None
+                        } else {
+                            Some(Color::from_rgba8(0, 0, 0, 0))
+                        })
+                        .with_marker(Some(polygon.marker.unwrap_or(renderer::RadarMarker::None)))
+                        .with_marker_size_px(Some(
+                            (polygon.marker_size * pixels_per_point).clamp(1.0, 24.0),
+                        ));
+                    if let Some((text, only_selected)) = &polygon.labels {
+                        radar.labels.placement = if *only_selected {
+                            renderer::RadarLabels::Emphasized
+                        } else {
+                            renderer::RadarLabels::Values
+                        };
+                        radar.labels.text = text.clone();
+                    }
+                }
+                series
+            }
+            Self::Band(band) => {
+                let ink = paint(band.color);
+                let lower_id = format!("item{index}.lower");
+                let upper = SeriesConfig::line(series_id, id(Role::X), id(Role::Y))
+                    .label(&band.name)
+                    .color(ink)
+                    .width(band.edge * pixels_per_point);
+                let mut upper = upper;
+                if let renderer::data_config::DataRenderType::Xy(xy) = &mut upper.render_type
+                    && let Some(line) = xy.line.as_mut()
+                {
+                    line.fill = Some(renderer::data_config::LineFill::ToSeries(lower_id.clone()));
+                }
+                out.push(upper);
+                out.push(
+                    SeriesConfig::line(lower_id, id(Role::X), id(Role::Lower))
+                        .label(&band.name)
+                        .color(ink)
+                        .width(band.edge * pixels_per_point),
+                );
+                return;
+            }
+        };
+        out.push(series);
+    }
+}
+
+/// What a column is to its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Role {
+    X,
+    Y,
+    XErrors,
+    YErrors,
+    Matrix(usize),
+    Open,
+    Low,
+    High,
+    Lower,
+    Record,
+    Z,
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::X => f.write_str("x"),
+            Self::Y => f.write_str("y"),
+            Self::XErrors => f.write_str("xe"),
+            Self::YErrors => f.write_str("ye"),
+            Self::Matrix(index) => write!(f, "m{index}"),
+            Self::Open => f.write_str("open"),
+            Self::Low => f.write_str("low"),
+            Self::High => f.write_str("high"),
+            Self::Lower => f.write_str("lower"),
+            Self::Record => f.write_str("record"),
+            Self::Z => f.write_str("z"),
+        }
+    }
+}
+
+/// Hashes a colour map by its debug form, written straight into `hasher`
+/// without building a string.
+pub(crate) fn hash_colormap(map: Option<&ColorMap>, hasher: &mut impl Hasher) {
+    struct Feed<'h, H: Hasher>(&'h mut H);
+    impl<H: Hasher> std::fmt::Write for Feed<'_, H> {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    map.is_some().hash(hasher);
+    if let Some(map) = map {
+        // Writing into a hasher cannot fail; the result is hashed too.
+        let written = std::fmt::Write::write_fmt(&mut Feed(hasher), format_args!("{map:?}"));
+        written.is_ok().hash(hasher);
+    }
+}

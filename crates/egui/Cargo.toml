@@ -1,0 +1,35 @@
+# The package and library names are provisional (#566): a rename is this
+# file, the `egui_figure` paths in the docs, tests and examples, and the
+# `examples/egui` path dependency.
+[package]
+name = "egui_figure"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "GPU plots for egui with the egui_plot API, powered by figgy."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/shim9610/figgy"
+readme = "README.md"
+include = ["/Cargo.toml", "/README.md", "/LICENSE-*", "/src/**", "/tests/**", "/examples/**"]
+keywords = ["egui", "plot", "chart", "gpu", "figgy"]
+categories = ["gui", "visualization"]
+
+[lib]
+name = "egui_figure"
+
+# Native only: the widgets paint through egui-wgpu's paint callbacks and
+# export through the renderer's blocking calls. On wasm32 the library is
+# empty; the browser product is the `figgy` crate (`crates/web`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.3" }
+egui = { version = "0.38", default-features = false }
+egui-wgpu = { version = "0.38", default-features = false }
+wgpu = "30"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts"] }
+egui_kittest = { version = "0.38", features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The benchmark example draws the same data with egui_plot for comparison;
+# never a normal dependency.
+egui_plot = "0.39"

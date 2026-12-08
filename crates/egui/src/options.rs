@@ -1,0 +1,281 @@
+//! The builders [`Plot`](crate::Plot) and
+//! [`MonotonicPlot`](crate::MonotonicPlot) share, named as egui_plot names
+//! them where a figgy feature matches.
+
+use std::hash::{Hash, Hasher};
+
+use crate::FiggyStyle;
+
+/// Where the legend sits in the plot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Corner {
+    /// The top left corner.
+    LeftTop,
+    /// The top right corner.
+    #[default]
+    RightTop,
+    /// The bottom left corner.
+    LeftBottom,
+    /// The bottom right corner.
+    RightBottom,
+}
+
+/// The plot's legend: one entry per item. Click an entry to hide or show
+/// its item; drag the legend to move it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Legend {
+    pub(crate) position: Corner,
+}
+
+impl Legend {
+    /// The legend in `corner`.
+    pub fn position(mut self, corner: Corner) -> Self {
+        self.position = corner;
+        self
+    }
+}
+
+/// The builders' values.
+#[derive(Clone, Debug)]
+pub(crate) struct Options {
+    pub(crate) title: Option<String>,
+    pub(crate) x_label: Option<String>,
+    pub(crate) y_label: Option<String>,
+    pub(crate) legend: Option<Legend>,
+    pub(crate) include_x: Option<[f64; 2]>,
+    pub(crate) include_y: Option<[f64; 2]>,
+    pub(crate) default_x: Option<[f64; 2]>,
+    pub(crate) default_y: Option<[f64; 2]>,
+    pub(crate) allow_zoom: bool,
+    pub(crate) allow_drag: bool,
+    pub(crate) allow_scroll: bool,
+    pub(crate) allow_boxed_zoom: bool,
+    pub(crate) allow_double_click_reset: bool,
+    pub(crate) allow_plot_area_edit: bool,
+    pub(crate) show_grid: bool,
+    pub(crate) show_tooltip: bool,
+    pub(crate) link_axis: Option<(egui::Id, [bool; 2])>,
+    pub(crate) link_cursor: Option<(egui::Id, [bool; 2])>,
+    pub(crate) width: Option<f32>,
+    pub(crate) height: Option<f32>,
+    pub(crate) view_aspect: Option<f32>,
+    pub(crate) style: Option<FiggyStyle>,
+    /// The plot is on polar axes: navigation acts on the radius only.
+    pub(crate) polar: bool,
+    /// The plot is a 3D box: a drag orbits, a zoom moves the camera.
+    pub(crate) three_d: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            title: None,
+            x_label: None,
+            y_label: None,
+            legend: None,
+            include_x: None,
+            include_y: None,
+            default_x: None,
+            default_y: None,
+            allow_zoom: true,
+            allow_drag: true,
+            allow_scroll: true,
+            allow_boxed_zoom: true,
+            allow_double_click_reset: true,
+            allow_plot_area_edit: false,
+            show_grid: true,
+            show_tooltip: true,
+            link_axis: None,
+            link_cursor: None,
+            width: None,
+            height: None,
+            view_aspect: None,
+            style: None,
+            polar: false,
+            three_d: false,
+        }
+    }
+}
+
+impl Options {
+    /// The fingerprint of what the options write into the document.
+    pub(crate) fn hash_document(&self, hasher: &mut impl Hasher) {
+        self.title.hash(hasher);
+        self.x_label.hash(hasher);
+        self.y_label.hash(hasher);
+        self.legend.hash(hasher);
+        self.show_grid.hash(hasher);
+    }
+
+    /// `range` widened to hold `value`.
+    pub(crate) fn include(range: Option<[f64; 2]>, value: f64) -> Option<[f64; 2]> {
+        if !value.is_finite() {
+            return range;
+        }
+        Some(match range {
+            Some([min, max]) => [min.min(value), max.max(value)],
+            None => [value, value],
+        })
+    }
+}
+
+/// The builder methods of a plot type, generated for both plots.
+macro_rules! plot_builders {
+    ($plot:ty) => {
+        impl $plot {
+            /// A title above the plot.
+            pub fn title(mut self, title: impl Into<String>) -> Self {
+                self.options.title = Some(title.into());
+                self
+            }
+
+            /// The x axis' label.
+            pub fn x_axis_label(mut self, label: impl Into<String>) -> Self {
+                self.options.x_label = Some(label.into());
+                self
+            }
+
+            /// The y axis' label.
+            pub fn y_axis_label(mut self, label: impl Into<String>) -> Self {
+                self.options.y_label = Some(label.into());
+                self
+            }
+
+            /// Shows a legend.
+            pub fn legend(mut self, legend: $crate::Legend) -> Self {
+                self.options.legend = Some(legend);
+                self
+            }
+
+            /// Keeps `x` in the automatic bounds.
+            pub fn include_x(mut self, x: impl Into<f64>) -> Self {
+                self.options.include_x =
+                    $crate::options::Options::include(self.options.include_x, x.into());
+                self
+            }
+
+            /// Keeps `y` in the automatic bounds.
+            pub fn include_y(mut self, y: impl Into<f64>) -> Self {
+                self.options.include_y =
+                    $crate::options::Options::include(self.options.include_y, y.into());
+                self
+            }
+
+            /// The x bounds the plot starts at and resets to, instead of
+            /// fitting the data.
+            pub fn default_x_bounds(mut self, min: f64, max: f64) -> Self {
+                self.options.default_x = Some([min, max]);
+                self
+            }
+
+            /// The y bounds the plot starts at and resets to, instead of
+            /// fitting the data.
+            pub fn default_y_bounds(mut self, min: f64, max: f64) -> Self {
+                self.options.default_y = Some([min, max]);
+                self
+            }
+
+            /// Zoom with Ctrl + scroll or a pinch (default: on).
+            pub fn allow_zoom(mut self, on: bool) -> Self {
+                self.options.allow_zoom = on;
+                self
+            }
+
+            /// Pan by dragging the plot (default: on).
+            pub fn allow_drag(mut self, on: bool) -> Self {
+                self.options.allow_drag = on;
+                self
+            }
+
+            /// Pan by scrolling (default: on).
+            pub fn allow_scroll(mut self, on: bool) -> Self {
+                self.options.allow_scroll = on;
+                self
+            }
+
+            /// Zoom to a box dragged with the secondary button (default: on).
+            pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
+                self.options.allow_boxed_zoom = on;
+                self
+            }
+
+            /// Return to the automatic bounds on a double click (default: on).
+            pub fn allow_double_click_reset(mut self, on: bool) -> Self {
+                self.options.allow_double_click_reset = on;
+                self
+            }
+
+            /// Let a drag on the plot move the plot area, and its edges
+            /// resize it, instead of panning (default: off).
+            pub fn allow_plot_area_edit(mut self, on: bool) -> Self {
+                self.options.allow_plot_area_edit = on;
+                self
+            }
+
+            /// Shows the grid (default: on).
+            pub fn show_grid(mut self, on: bool) -> Self {
+                self.options.show_grid = on;
+                self
+            }
+
+            /// Shows the hover tooltip (default: on).
+            pub fn show_tooltip(mut self, on: bool) -> Self {
+                self.options.show_tooltip = on;
+                self
+            }
+
+            /// Links the bounds of the plots in group `group` on the axes
+            /// `axes` names (`[x, y]`): panning or zooming one moves the
+            /// others.
+            pub fn link_axis(
+                mut self,
+                group: impl std::hash::Hash + std::fmt::Debug,
+                axes: [bool; 2],
+            ) -> Self {
+                self.options.link_axis = Some((egui::Id::unique(group), axes));
+                self
+            }
+
+            /// Links the cursor of the plots in group `group` on the axes
+            /// `axes` names: the pointer over one draws a line in the others.
+            pub fn link_cursor(
+                mut self,
+                group: impl std::hash::Hash + std::fmt::Debug,
+                axes: [bool; 2],
+            ) -> Self {
+                self.options.link_cursor = Some((egui::Id::unique(group), axes));
+                self
+            }
+
+            /// The plot's width, in points (default: the space left).
+            pub fn width(mut self, width: f32) -> Self {
+                self.options.width = Some(width);
+                self
+            }
+
+            /// The plot's height, in points (default: the space left).
+            pub fn height(mut self, height: f32) -> Self {
+                self.options.height = Some(height);
+                self
+            }
+
+            /// The plot's width over its height, for a height that follows
+            /// the width.
+            pub fn view_aspect(mut self, aspect: f32) -> Self {
+                self.options.view_aspect = Some(aspect);
+                self
+            }
+
+            /// The style: egui's visuals
+            /// ([`FiggyStyle::from_visuals`](crate::FiggyStyle::from_visuals))
+            /// or a figgy theme family.
+            pub fn style(mut self, style: $crate::FiggyStyle) -> Self {
+                self.options.style = Some(style);
+                self
+            }
+        }
+    };
+}
+
+pub(crate) use plot_builders;
