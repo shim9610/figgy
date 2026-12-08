@@ -164,41 +164,59 @@ Linux and WASM; the model needs only the native default target. These builds do 
 pages from each published crate version after publication, not from master.
 Local rustdoc builds do not check what docs.rs hosts.
 
-Each backend's checks run as ten jobs at once (`--shard`; `SHARDS`,
-`LIB_SHARDS`, `MAIN_SHARDS` and `FILTER_SPLITS` in `verify.py`):
+Each backend's checks run as several jobs at once (`--shard` and `--layout`;
+`LAYOUTS` in `verify.py`). Every runner has these seven:
 
 | Shard | Runs |
 | --- | --- |
 | `static` | `verify.py static` |
 | `lib` | the library's `renderer::streaming_request_tests` |
 | `lib-rest` | every other library test: the same name filter, skipped |
-| `main` | half of the integration test binaries no other shard owns, the doctests, the GPU numeric and missing-adapter checks and the Dashboard Sans runs |
-| `main-rest` | the other half of those binaries |
+| `main` | the integration test binaries no other shard owns, the doctests, the GPU numeric and missing-adapter checks and the Dashboard Sans runs |
 | `scenes` | `theme_matrix` and `shader_set_scenes` |
-| `picks` | five tests of `pick_draw_agreement` (`PICK_TESTS`), about half of its time |
-| `picks-rest` | every other test of `pick_draw_agreement`: the same names, skipped |
-| `decorations` | `decoration_oracle` |
-| `vector-export` | `vector_export` |
+| `picks` | `pick_draw_agreement` |
+| `decorations` | `decoration_oracle` and `vector_export` |
+
+A runner splits further only where a job was long on it (#584), so the layouts
+differ:
+
+| Layout (`runner.os`) | Jobs | Extra shards |
+| --- | --- | --- |
+| `Linux` (lavapipe) | 7 | none: no job reached 26 minutes |
+| `macOS` (Metal) | 8 | `picks-rest`: `pick_draw_agreement` took 57 minutes |
+| `Windows` (WARP) | 11 | `picks-rest`, `main-rest`, `vector-export`, `shader-scenes` |
+
+- `picks-rest`: `picks` runs five tests of `pick_draw_agreement` (`PICK_TESTS`,
+  about half of its time) and `picks-rest` every other test, by skipping the
+  same names.
+- `main-rest`: `main` keeps half of its binaries and `main-rest` runs the
+  other half. A binary goes to one of them by the first byte of the SHA-256 of
+  its name (`main_shard`), so a new test file gets a shard without any list,
+  and adding one moves no other binary. The unowned binaries took 47 minutes
+  on WARP.
+- `vector-export` runs `vector_export` (29 minutes on WARP) and leaves
+  `decorations` with `decoration_oracle` (39 minutes).
+- `shader-scenes` runs `shader_set_scenes` (9 minutes on WARP) and leaves
+  `scenes` with `theme_matrix` (31 minutes).
 
 The `main` job keeps the name without a suffix (`ubuntu-24.04 / vulkan`,
 `windows-2025 / dx12`, `macos-15 / metal`), which the branch ruleset requires.
-A binary no named shard owns goes to `main` or `main-rest` by the first byte of
-the SHA-256 of its name (`main_shard`), so a new test file gets a shard without
-any list, and adding one moves no other binary. A filtered pair (`lib` and
-`lib-rest`, `picks` and `picks-rest`) passes the same strings to libtest, one as
-filters and one as `--skip`, so the two run each test once and a new or renamed
-test runs in the `-rest` shard. Before the split, one WARP job ran the library
-tests for 70 minutes and `theme_matrix` for 24; later `decoration_oracle` and
-`vector_export` took 39 and 29 minutes there, the unowned binaries 47, and
-`pick_draw_agreement` 57 minutes on Metal (#584).
+A filtered pair (`lib` and `lib-rest`, `picks` and `picks-rest`) passes the same
+strings to libtest, one as filters and one as `--skip`, so the two run each test
+once and a new or renamed test runs in the `-rest` shard. The workflow's matrix
+lists every shard and excludes the ones a runner does not have; `--layout`
+(the workflow passes `runner.os`; the default is the local platform) tells
+`verify.py` which set a shard belongs to, and a shard the layout lacks is an
+error.
 
-`ci/test_shards.py`, which the `static` stage runs, checks the split against the
-checkout's own targets: the shards' union is the library and every integration
-test binary, each runs whole in one shard or in one filtered pair, the checks of
-the whole run are in one shard, and the workflow's matrix names every shard. A
-shard binary missing from the packages fails the job, so a renamed suite cannot
-drop out, and so does a shard left without a binary, which Cargo would read as
-every target. `--shard all` (the default) runs everything in one job. Test builds optimize dependencies at `opt-level = 3` and the workspace crates
+`ci/test_shards.py`, which the `static` stage runs, checks each layout against
+the checkout's own targets: the layout's shards together run the library and
+every integration test binary, each runs whole in one shard or in one filtered
+pair, the checks of the whole run are in one shard, and each runner's part of
+the workflow's matrix is its layout. A shard binary missing from the packages
+fails the job, so a renamed suite cannot drop out, and so does a shard left
+without a binary, which Cargo would read as every target.
+`--shard all` (the default) runs everything in one job. Test builds optimize dependencies at `opt-level = 3` and the workspace crates
 at `opt-level = 1` (`[profile.test]` in the root manifest, and the same profile in
 the extracted workspace); debug assertions and overflow checks stay on. The jobs
 extract the packages to a fixed `FIGGY_PACKAGE_DIR` beside the checkout and cache
@@ -246,7 +264,7 @@ runs the other steps:
    build it), with the renderer's workspace-only test helpers. `lib` runs it
    with `--lib` and again with `--doc` (the unit tests of all three members
    and every doctest); `heavy` with `--test` for the five binaries the package
-   shards own (`pick_draw_agreement`, `decoration_oracle`, `vector_export`,
+   shards own (`HEAVY`: `pick_draw_agreement`, `decoration_oracle`, `vector_export`,
    `theme_matrix`, `shader_set_scenes`); `main` with `--test` for every other
    test binary, and it builds the examples with `cargo build --profile test
    --examples`, as the unsharded command does. Every command keeps
@@ -486,10 +504,11 @@ CI는 공개 저장소에서 `master`로 향하는 초안이 아닌 PR을 열거
 검토 준비 상태로 바꿀 때만 실행한다(수동 실행도 가능). 통합 브랜치로 향하는 PR에서는 실행하지 않는다.
 브랜치, master, 태그 push로는 시작하지 않는다. CodeQL은 대상 브랜치와 상관없이 초안이 아닌 PR에서 실행한다.
 로컬에서는 저장소 루트에서 `python3 ci/verify.py static`과 `python3 ci/verify.py packages`를
-실행한다. CI는 백엔드마다 검사를 열 작업(`static`, `lib`, `lib-rest`, `main`, `main-rest`, `scenes`,
-`picks`, `picks-rest`, `decorations`, `vector-export`)으로 나눠 동시에 돌리고, 테스트 빌드는 의존성을
-최적화하며 의존성 빌드 결과를 캐시한다. `ci/test_shards.py`는 이 작업들이 모든 테스트를 한 번씩 빠짐없이
-실행하는지 확인한다.
+실행한다. CI는 백엔드마다 검사를 일곱 작업(`static`, `lib`, `lib-rest`, `main`, `scenes`, `picks`,
+`decorations`)으로 나눠 동시에 돌리고, 작업이 길었던 러너에서만 더 나눈다. macOS는 `picks-rest`를,
+Windows는 `picks-rest`, `main-rest`, `vector-export`, `shader-scenes`를 추가로 실행한다. 테스트 빌드는
+의존성을 최적화하며 의존성 빌드 결과를 캐시한다. `ci/test_shards.py`는 러너마다 이 작업들이 모든 테스트를
+한 번씩 빠짐없이 실행하는지 확인한다.
 
 패키지 작업은 배포되는 압축본만 검사한다. 별도의 `repository` 작업은 Ubuntu와
 Vulkan(렌더 장치가 없으면 lavapipe)에서 체크아웃 자체를 검사한다. 이 작업도 세 작업(`main`, `lib`,

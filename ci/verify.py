@@ -16,17 +16,46 @@ from package_docs import audit_document_links, check_checkout
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("figgy-model", "figgy-renderer")
-# The package tests split across CI jobs that run at once (#584). Each named
-# shard runs only its integration test binaries; `main` and `main-rest` split
-# every other integration test between them, and `main` also runs the
-# doctests and the GPU numeric and missing-GPU checks; `lib` and `lib-rest`
-# split the library tests between them; `all` runs everything in one job.
-SHARDS = {
-    "picks": ("pick_draw_agreement",),
-    "picks-rest": ("pick_draw_agreement",),
-    "decorations": ("decoration_oracle",),
-    "vector-export": ("vector_export",),
-    "scenes": ("theme_matrix", "shader_set_scenes"),
+# The package tests split across CI jobs that run at once (#584). A named
+# shard runs only its integration test binaries; `main` runs every other
+# integration test, the doctests and the GPU numeric and missing-GPU checks;
+# `lib` and `lib-rest` split the library tests between them; `all` runs
+# everything in one job. Each runner has its own layout (`LAYOUTS`), split
+# only where a job was long there.
+#
+# The five slowest integration test binaries. Every layout's named shards
+# own exactly these, and the repository job's `heavy` shard runs them.
+HEAVY = ("decoration_oracle", "pick_draw_agreement", "shader_set_scenes",
+         "theme_matrix", "vector_export")
+# The named shards of each layout and their binaries, keyed by the runner's
+# `runner.os`. A layout with `picks-rest` splits `pick_draw_agreement` by
+# test name between `picks` and `picks-rest` (`FILTER_SPLITS`); one with
+# `main-rest` splits the unowned binaries between `main` and `main-rest`
+# (`main_shard`). On lavapipe no job reached 26 minutes unsplit. On Metal
+# only `pick_draw_agreement` was long (57 minutes). On WARP
+# `decoration_oracle` took 39 minutes, `theme_matrix` 31, `vector_export`
+# 29, `pick_draw_agreement` 40 and the unowned binaries 47.
+LAYOUTS = {
+    "Linux": {
+        "picks": ("pick_draw_agreement",),
+        "decorations": ("decoration_oracle", "vector_export"),
+        "scenes": ("theme_matrix", "shader_set_scenes"),
+    },
+    "macOS": {
+        "picks": ("pick_draw_agreement",),
+        "picks-rest": ("pick_draw_agreement",),
+        "decorations": ("decoration_oracle", "vector_export"),
+        "scenes": ("theme_matrix", "shader_set_scenes"),
+    },
+    "Windows": {
+        "main-rest": (),
+        "picks": ("pick_draw_agreement",),
+        "picks-rest": ("pick_draw_agreement",),
+        "decorations": ("decoration_oracle",),
+        "vector-export": ("vector_export",),
+        "scenes": ("theme_matrix",),
+        "shader-scenes": ("shader_set_scenes",),
+    },
 }
 # The library test modules the `lib` shard runs (libtest name filters,
 # substrings of a test's path); `lib-rest` runs every other library test by
@@ -35,10 +64,10 @@ SHARDS = {
 # lavapipe), so it runs alone.
 LIB_MODULES = ("renderer::streaming_request_tests::",)
 LIB_SHARDS = ("lib", "lib-rest")
-# The `pick_draw_agreement` tests the `picks` shard runs, split the same way:
-# `picks-rest` skips these strings, so a new or renamed test runs there. The
-# five are 27.5 of the binary's 57.4 minutes on Metal and 17.8 of 39.5 on
-# WARP.
+# The `pick_draw_agreement` tests the `picks` shard runs where the layout
+# has `picks-rest`, which skips these strings, so a new or renamed test runs
+# there. The five are 27.5 of the binary's 57.4 minutes on Metal and 17.8 of
+# 39.5 on WARP.
 PICK_TESTS = (
     "drawn_kinds_pick_where_they_paint_on_a_probability_axis",
     "area_fills_pick_where_they_paint",
@@ -47,20 +76,30 @@ PICK_TESTS = (
     "random_composite_markers_and_star_lines_pick_where_they_draw",
 )
 # A shard that runs only the tests matching its strings, and the shard that
-# runs the same binaries with the same strings skipped.
+# runs the same binaries with the same strings skipped. A pair is in force
+# in the layouts that have both shards.
 FILTER_SPLITS = {
     "lib": ("lib-rest", LIB_MODULES),
     "picks": ("picks-rest", PICK_TESTS),
 }
 # The shards that share the integration tests no named shard owns, each
-# binary going to one of them by a hash of its name (`main_shard`).
+# binary going to one of them by a hash of its name (`main_shard`), in the
+# layouts that have `main-rest`.
 MAIN_SHARDS = ("main", "main-rest")
 # The shards that also run the doctests, the GPU numeric tests, the
 # Dashboard Sans runs and the missing-GPU checks.
 WHOLE_SHARDS = ("all", "main")
-PACKAGE_SHARDS = ("all", *MAIN_SHARDS, *LIB_SHARDS, *SHARDS)
+
+
+def layout_shards(layout):
+    """The shards CI runs in `layout`, without `static`."""
+    return ["main", *LIB_SHARDS, *LAYOUTS[layout]]
+
+
+PACKAGE_SHARDS = ("all", *dict.fromkeys(shard for layout in LAYOUTS
+                                        for shard in layout_shards(layout)))
 # The repository job's shards (`repository_runs`): `lib` the library tests
-# and every doctest, `heavy` the binaries the package shards own, `main`
+# and every doctest, `heavy` the `HEAVY` binaries, `main`
 # every other target; `all` is the unsharded `cargo test --workspace`.
 REPOSITORY_SHARDS = ("all", "main", "lib", "heavy")
 # The cargo-semver-checks release the `semver` stage runs (#584). CI installs
@@ -391,19 +430,19 @@ def test_targets(extracted):
 
 
 def owned_targets(targets):
-    """The binaries the named shards own. One missing from `targets` is an
-    error, so a renamed suite cannot drop out of CI."""
-    owned = {name for names in SHARDS.values() for name in names}
-    missing = sorted(owned - set(targets))
+    """The binaries the named shards own (`HEAVY`). One missing from
+    `targets` is an error, so a renamed suite cannot drop out of CI."""
+    missing = sorted(set(HEAVY) - set(targets))
     if missing:
         raise RuntimeError(f"shard test binaries not found: {missing}")
-    return owned
+    return set(HEAVY)
 
 
 def main_shard(name):
-    """The `MAIN_SHARDS` entry that runs the unowned binary `name`: a hash
-    of the name alone, so a new test file gets a shard without any list and
-    no other binary moves when one is added, removed or renamed."""
+    """The `MAIN_SHARDS` entry that runs the unowned binary `name` where the
+    layout splits them: a hash of the name alone, so a new test file gets a
+    shard without any list and no other binary moves when one is added,
+    removed or renamed."""
     return MAIN_SHARDS[hashlib.sha256(name.encode()).digest()[0] % len(MAIN_SHARDS)]
 
 
@@ -415,31 +454,39 @@ def test_arguments(names):
     return [arg for name in names for arg in ("--test", name)]
 
 
-def shard_targets(shard, targets):
-    """The cargo target arguments `shard` runs out of `targets`: a named
-    shard its own binaries, `main` and `main-rest` their share of the
-    binaries no named shard owns, a library shard the library, `all`
-    everything."""
+def shard_targets(shard, targets, layout):
+    """The cargo target arguments `shard` runs out of `targets` in `layout`:
+    a named shard its own binaries, `main` the binaries no named shard owns
+    (its share of them where the layout has `main-rest`), a library shard
+    the library, `all` everything."""
     owned = owned_targets(targets)
     if shard == "all":
         return ["--lib", "--tests"]
+    if shard not in layout_shards(layout):
+        raise RuntimeError(f"the {layout} layout has no {shard} shard")
     if shard in LIB_SHARDS:
         return ["--lib"]
     if shard in MAIN_SHARDS:
-        return test_arguments([name for name in targets
-                               if name not in owned and main_shard(name) == shard])
-    return test_arguments(SHARDS[shard])
+        split = "main-rest" in LAYOUTS[layout]
+        return test_arguments([name for name in targets if name not in owned
+                               and (not split or main_shard(name) == shard)])
+    return test_arguments(LAYOUTS[layout][shard])
 
 
-def shard_filters(shard):
+def shard_filters(shard, layout):
     """The libtest arguments that pick a filtered shard's tests
-    (`FILTER_SPLITS`): `lib` and `picks` their strings as filters,
-    `lib-rest` and `picks-rest` the same strings skipped."""
+    (`FILTER_SPLITS`) where `layout` has both shards of the pair: `lib` and
+    `picks` their strings as filters, `lib-rest` and `picks-rest` the same
+    strings skipped."""
+    if shard == "all":
+        return []
+    shards = layout_shards(layout)
     for only, (rest, names) in FILTER_SPLITS.items():
-        if shard == only:
-            return list(names)
-        if shard == rest:
-            return [arg for name in names for arg in ("--skip", name)]
+        if only in shards and rest in shards:
+            if shard == only:
+                return list(names)
+            if shard == rest:
+                return [arg for name in names for arg in ("--skip", name)]
     return []
 
 
@@ -533,7 +580,7 @@ def package_directory():
     return Fixed()
 
 
-def packages(allow_dirty, shard="all"):
+def packages(allow_dirty, shard="all", layout=None):
     # Fetch the locked graph, including test dependencies, before offline extraction.
     run(["cargo", "fetch", "--locked"])
     metadata = json.loads(run(["cargo", "metadata", "--locked", "--no-deps",
@@ -591,7 +638,7 @@ def packages(allow_dirty, shard="all"):
         run(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
              "--features", "serde", "--test", "gpu_required", "--", "--nocapture",
              "--test-threads=1"], cwd=extracted)
-        targets = shard_targets(shard, test_targets(extracted))
+        targets = shard_targets(shard, test_targets(extracted), layout)
         whole = shard in WHOLE_SHARDS
         # The GPU numeric tests come first and a red one raises at once; the
         # full run below repeats them with the same binaries.
@@ -602,7 +649,7 @@ def packages(allow_dirty, shard="all"):
         # Collect failures, but keep the final exit nonzero.
         failures = []
         runs = [[*base, "--no-fail-fast", *targets, "--", "--test-threads=1", "--nocapture",
-                 *shard_filters(shard)]]
+                 *shard_filters(shard, layout)]]
         if whole:
             runs.append([*base, "--no-fail-fast", "--doc"])
             # The optional Figgy Dashboard Sans (#527) is off in the runs
@@ -641,8 +688,12 @@ def main():
     parser.add_argument("--shard", choices=sorted({*PACKAGE_SHARDS, *REPOSITORY_SHARDS}),
                         default="all",
                         help="the tests to run (packages and repository stages)")
+    parser.add_argument("--layout", choices=sorted(LAYOUTS),
+                        default={"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
+                        help="the runner's set of package shards (default: this platform's)")
     args = parser.parse_args()
-    shards = {"packages": PACKAGE_SHARDS, "repository": REPOSITORY_SHARDS}.get(args.stage, ("all",))
+    shards = {"packages": ("all", *layout_shards(args.layout)),
+              "repository": REPOSITORY_SHARDS}.get(args.stage, ("all",))
     if args.shard not in shards:
         parser.error(f"the {args.stage} stage has no {args.shard} shard")
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -664,7 +715,7 @@ def main():
             elif args.stage == "semver":
                 semver()
             else:
-                packages(args.allow_dirty, args.shard)
+                packages(args.allow_dirty, args.shard, args.layout)
         except Exception as error:
             report(f"FAIL: {error}")
             raise

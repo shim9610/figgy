@@ -35,17 +35,35 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
         # The checks in jobs per backend that run at once (`ci/verify.py`
-        # SHARDS, LIB_SHARDS, MAIN_SHARDS): `static` the formatting, native
-        # and WASM checks and API docs; `lib` and `lib-rest` the library
-        # tests, split by module; `main` and `main-rest` the other
-        # integration tests, split by a hash of the binary's name, with the
-        # doctests and the GPU numeric and missing-GPU checks in `main`;
-        # `scenes`, `picks` and `picks-rest` (one binary, split by test
-        # name), `decorations` and `vector-export` the slowest binaries. On
-        # WARP the library alone took 70 minutes and `theme_matrix` 24;
-        # `ci/test_shards.py` checks that the shards cover every test once
-        # and that this list names every shard (#584).
-        shard: [main, main-rest, lib, lib-rest, scenes, picks, picks-rest, decorations, vector-export, static]
+        # LAYOUTS): `static` the formatting, native and WASM checks and API
+        # docs; `lib` and `lib-rest` the library tests, split by module;
+        # `main` the other integration tests, the doctests and the GPU
+        # numeric and missing-GPU checks; `scenes`, `picks` and
+        # `decorations` the slowest binaries. A runner splits further only
+        # where a job was long there (#584), so the list below is every
+        # shard and `exclude` removes the ones a runner does not split
+        # into: `picks-rest` halves `pick_draw_agreement` by test name on
+        # Metal and WARP; on WARP `main-rest` takes half of `main`'s
+        # binaries, `vector-export` takes `vector_export` from
+        # `decorations` and `shader-scenes` takes `shader_set_scenes` from
+        # `scenes`. `ci/test_shards.py` checks that each runner's shards
+        # cover every test once and match `LAYOUTS`.
+        shard: [main, main-rest, lib, lib-rest, scenes, shader-scenes, picks, picks-rest, decorations, vector-export, static]
+        exclude:
+          - os: ubuntu-24.04
+            shard: main-rest
+          - os: ubuntu-24.04
+            shard: shader-scenes
+          - os: ubuntu-24.04
+            shard: picks-rest
+          - os: ubuntu-24.04
+            shard: vector-export
+          - os: macos-15
+            shard: main-rest
+          - os: macos-15
+            shard: shader-scenes
+          - os: macos-15
+            shard: vector-export
         include:
           - os: ubuntu-24.04
             backend: vulkan
@@ -118,10 +136,12 @@ jobs:
         if: steps.scope.outputs.checks == 'true' && matrix.shard != 'static'
         env:
           SHARD: ${{ matrix.shard }}
+          # The runner's set of shards: Linux, macOS or Windows.
+          LAYOUT: ${{ runner.os }}
         # bash on every OS, so `$SHARD` is the environment variable on the
         # Windows runner too (its default shell is PowerShell).
         shell: bash
-        run: python ci/verify.py packages --shard "$SHARD"
+        run: python ci/verify.py packages --shard "$SHARD" --layout "$LAYOUT"
       - name: Upload verification logs and rendered images
         if: always() && steps.scope.outputs.checks == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
