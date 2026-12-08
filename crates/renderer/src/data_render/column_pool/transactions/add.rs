@@ -220,7 +220,6 @@ impl ColumnPool {
                             offset: region_offset + chunk.region_offset + placement.region as u64,
                             byte_size,
                             len_values: source.len(),
-                            generation: self.generation,
                             min,
                             max,
                             min_positive,

@@ -488,7 +488,6 @@ impl ColumnPool {
             let old = &self.slots[id];
             let mut slot = old.clone();
             slot.offset = next_offset;
-            slot.generation = next_generation;
             planned_allocation_epochs.insert(
                 id.clone(),
                 *self.allocation_epochs.get(id).ok_or(AllocError::Internal {
@@ -528,7 +527,6 @@ impl ColumnPool {
                     offset,
                     byte_size: member.byte_size,
                     len_values: member.len_values,
-                    generation: next_generation,
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,

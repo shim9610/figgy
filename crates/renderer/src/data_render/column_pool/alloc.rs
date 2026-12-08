@@ -680,7 +680,6 @@ impl ColumnPool {
             for (id, &new_off) in order.iter().zip(new_offsets.iter()) {
                 if let Some(slot) = planned_slots.get_mut(id) {
                     slot.offset = new_off;
-                    slot.generation = next_generation;
                 }
             }
             let mut planned_free = Vec::with_capacity(usize::from(next < capacity));

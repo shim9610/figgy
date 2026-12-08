@@ -181,7 +181,6 @@ pub struct ColumnSlot {
     pub offset: u64,
     pub byte_size: u64,
     pub len_values: usize,
-    pub generation: u32,
     /// The finite range of the values written, recorded by the upload's
     /// `ColumnPairWriter` while they were written (`+inf` / `-inf` when none
     /// was finite), so auto-fit reads it without rescanning data that lives
@@ -848,7 +847,7 @@ impl ColumnPool {
 
     pub fn handle_for(&self, id: &str) -> Option<ColumnHandle> {
         self.slots.get(id).map(|s| ColumnHandle {
-            generation: s.generation,
+            generation: self.generation,
             offset: s.offset,
             byte_size: s.byte_size,
             len_values: s.len_values,

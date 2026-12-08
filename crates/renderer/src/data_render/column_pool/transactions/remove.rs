@@ -71,9 +71,6 @@ impl ColumnPool {
                 size: slot.byte_size,
             });
         }
-        for slot in planned_slots.values_mut() {
-            slot.generation = next_generation;
-        }
         let mut planned_free = self.free.clone();
         planned_free
             .try_reserve(removed_regions.len())
