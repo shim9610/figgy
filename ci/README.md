@@ -268,6 +268,28 @@ The selftest PNGs are uploaded as the `playground-selftest` artifact, including
 on failure, and kept for seven days, so a rendering change can be reviewed by
 comparing them with a previous run.
 
+## Semver check
+
+The `semver / ubuntu-24.04` job runs `python3 ci/verify.py semver` under the
+same triggers and scope check (#584): `cargo semver-checks` for `figgy-model`
+and `figgy-renderer`, each against its latest version on crates.io. The
+baseline is the published crate from the registry, not a git revision. The tool
+reads the release type from the two versions and applies its default rules: a
+breaking change to the public API fails when the version is unchanged or
+patch-bumped, and passes under a 0.x minor bump (`0.19.x` to `0.20.0`). It
+checks the API's shape (removed or renamed items, changed signatures and the
+like), not behaviour, and it does not flag additions.
+
+The tool's version is pinned: `SEMVER_CHECKS_VERSION` in `verify.py` and in the
+workflow, which `ci/test_shards.py` keeps equal, and the stage refuses another
+installed version. CI builds it with `cargo install --locked` and caches it
+with the job's build cache, so a later run skips the build. Locally:
+
+```sh
+cargo install --locked cargo-semver-checks --version 0.52.0
+python3 ci/verify.py semver
+```
+
 ## Browser tests
 
 The `browser` job runs every `*_browser` WASM test target of the workspace in
@@ -471,7 +493,8 @@ CI는 공개 저장소에서 `master`로 향하는 초안이 아닌 PR을 열거
 
 패키지 작업은 배포되는 압축본만 검사한다. 별도의 `repository` 작업은 Ubuntu와
 Vulkan(렌더 장치가 없으면 lavapipe)에서 체크아웃 자체를 검사한다. 이 작업도 세 작업(`main`, `lib`,
-`heavy`)으로 나뉘어 동시에 실행된다. 브라우저 래퍼 `crates/web`(패키지
+`heavy`)으로 나뉘어 동시에 실행된다. `semver` 작업은 `cargo semver-checks`로 `figgy-model`과
+`figgy-renderer`의 공개 API를 crates.io의 최신 배포 버전과 비교해, 패치 버전에서 호환성이 깨지면 실패한다. 브라우저 래퍼 `crates/web`(패키지
 `figgy`)을 포함한 워크스페이스 전체 테스트를 실행하고, 워크스페이스에 속하지 않는 `tools/playground`의
 selftest, `examples/egui`의 egui 예제 빌드 검사, `tools/loom-poller`의 loom 검사를 실행한다.
 `static` 단계는 이 독립 크레이트들의 `Cargo.lock`이 `--locked`로 여전히 해석되는지도 확인한다.

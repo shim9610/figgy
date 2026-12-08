@@ -130,6 +130,55 @@ jobs:
           path: target/ci-results/
           retention-days: 7
           if-no-files-found: warn
+  semver:
+    # The published packages' public API against their latest versions on
+    # crates.io (#584): a breaking change under a patch bump fails. A job of
+    # its own, so it lengthens no shard.
+    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
+    name: semver / ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SEMVER_CHECKS_VERSION: 0.52.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Decide whether the change needs the semver check
+        id: scope
+        run: python ci/change_scope.py
+      - name: Install Rust
+        if: steps.scope.outputs.checks == 'true'
+        run: rustup toolchain install 1.99.0 --profile minimal
+      - name: Install Linux build prerequisites
+        if: steps.scope.outputs.checks == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev
+      # The dependencies' build outputs and the installed tool (`~/.cargo/bin`).
+      - name: Restore the cargo build cache
+        if: steps.scope.outputs.checks == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: semver
+      - name: Install cargo-semver-checks at the pinned version
+        if: steps.scope.outputs.checks == 'true'
+        # No `-D warnings` for the tool's own build. Cargo skips the
+        # install when the cache restored this version.
+        env:
+          RUSTFLAGS: ''
+        run: cargo install --locked cargo-semver-checks --version "$SEMVER_CHECKS_VERSION"
+      - name: Public API against the latest crates.io versions
+        if: steps.scope.outputs.checks == 'true'
+        # The tool builds both versions' rustdoc JSON with its own flags.
+        env:
+          RUSTFLAGS: ''
+          RUSTDOCFLAGS: ''
+        run: python ci/verify.py semver
   browser:
     # The WASM browser tests (`*_browser` targets) in Chromium on SwiftShader
     # WebGPU (#482). The runner has no GPU, and headless Chromium cannot create a

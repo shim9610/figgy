@@ -63,6 +63,9 @@ PACKAGE_SHARDS = ("all", *MAIN_SHARDS, *LIB_SHARDS, *SHARDS)
 # and every doctest, `heavy` the binaries the package shards own, `main`
 # every other target; `all` is the unsharded `cargo test --workspace`.
 REPOSITORY_SHARDS = ("all", "main", "lib", "heavy")
+# The cargo-semver-checks release the `semver` stage runs (#584). CI installs
+# this version (`SEMVER_CHECKS_VERSION` in the workflow).
+SEMVER_CHECKS_VERSION = "0.52.0"
 # The extracted workspace's profile: the root manifest's (see Cargo.toml),
 # which `cargo package` does not carry.
 TEST_PROFILE = (
@@ -493,6 +496,20 @@ def repository(shard="all"):
     report(f"PASS: workspace tests of the repository {shard} shard")
 
 
+def semver():
+    """The public API of the published packages against their latest
+    versions on crates.io (cargo-semver-checks' default baseline, from the
+    registry and not from git). The tool reads the release type from the
+    two versions: a breaking change fails under a patch bump or an
+    unchanged version, and passes under a 0.x minor bump."""
+    installed = run(["cargo", "semver-checks", "--version"], capture=True).split()[-1]
+    if installed != SEMVER_CHECKS_VERSION:
+        raise RuntimeError(f"cargo-semver-checks {installed} is installed; "
+                           f"this stage runs {SEMVER_CHECKS_VERSION}")
+    run(["cargo", "semver-checks", *(arg for name in PACKAGES for arg in ("--package", name))])
+    report("PASS: no breaking change the versions do not allow, against crates.io")
+
+
 def package_directory():
     """Where the packages are extracted: `FIGGY_PACKAGE_DIR` when set (a
     fixed path, so CI can cache its `target/`; the sources are replaced and
@@ -618,7 +635,7 @@ def packages(allow_dirty, shard="all"):
 def main():
     global LOG
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("static", "packages", "repository"))
+    parser.add_argument("stage", choices=("static", "packages", "repository", "semver"))
     parser.add_argument("--allow-dirty", action="store_true",
                         help="allow local uncommitted sources when creating archives")
     parser.add_argument("--shard", choices=sorted({*PACKAGE_SHARDS, *REPOSITORY_SHARDS}),
@@ -644,6 +661,8 @@ def main():
                 static()
             elif args.stage == "repository":
                 repository(args.shard)
+            elif args.stage == "semver":
+                semver()
             else:
                 packages(args.allow_dirty, args.shard)
         except Exception as error:

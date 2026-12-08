@@ -204,6 +204,15 @@ class WorkflowMatrix(unittest.TestCase):
         [shards] = re.findall(r"^\s+shard: \[(.*)\]$", body, flags=re.M)
         return body, [shard.strip() for shard in shards.split(",")]
 
+    def test_the_semver_job_installs_the_version_the_stage_runs(self):
+        text = (verify.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        body = text.split("\n  semver:\n", 1)[1].split("\n  browser:\n", 1)[0]
+        self.assertEqual(re.findall(r"SEMVER_CHECKS_VERSION: (\S+)", body),
+                         [verify.SEMVER_CHECKS_VERSION])
+        self.assertIn('cargo install --locked cargo-semver-checks --version '
+                      '"$SEMVER_CHECKS_VERSION"', body)
+        self.assertIn("python ci/verify.py semver", body)
+
     def test_the_package_matrix_is_the_package_shards_and_static(self):
         body, shards = self.matrix("packages")
         self.assertEqual(sorted(shards), sorted([*CI_SHARDS, "static"]))
