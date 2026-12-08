@@ -28,6 +28,16 @@ pub enum DataIndex {
         /// The bar's row.
         index: usize,
     },
+    /// A summary candle: the host rows `first..=last` it summarises (see
+    /// [`Candles`](crate::Candles)).
+    Range {
+        /// The series.
+        series_id: String,
+        /// The first host row.
+        first: usize,
+        /// The last host row.
+        last: usize,
+    },
     /// A cell of a heatmap (`Field`) series.
     Cell {
         /// The series.
@@ -124,11 +134,41 @@ impl DataIndex {
         }
     }
 
+    /// A summary candle's pick as the host rows it covers.
+    pub(crate) fn summarized(
+        self,
+        summaries: &std::collections::HashMap<
+            String,
+            (
+                crate::summary::SummaryKey,
+                std::sync::Arc<crate::summary::Summary>,
+            ),
+        >,
+    ) -> Self {
+        match self {
+            Self::Bin { series_id, index } => {
+                match summaries
+                    .get(&series_id)
+                    .and_then(|(_, summary)| summary.rows.get(index))
+                {
+                    Some(&[first, last]) => Self::Range {
+                        series_id,
+                        first,
+                        last,
+                    },
+                    None => Self::Bin { series_id, index },
+                }
+            }
+            other => other,
+        }
+    }
+
     /// The series the datum belongs to (empty for a pie slice).
     pub fn series_id(&self) -> &str {
         match self {
             Self::Point { series_id, .. }
             | Self::Bin { series_id, .. }
+            | Self::Range { series_id, .. }
             | Self::Cell { series_id, .. }
             | Self::ContourLevel { series_id, .. }
             | Self::ValueLabel { series_id, .. }

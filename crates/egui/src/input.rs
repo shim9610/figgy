@@ -37,6 +37,13 @@ pub(crate) struct Events {
     /// A drag that starts on the plot pans the view (the plot's
     /// `allow_drag`) instead of moving the plot area.
     pub(crate) plot_drag_pans: bool,
+    /// The typesetting takes the pointer (the plot's `edit_decorations`):
+    /// the title, legend, axes, colour bar and annotations select, move and
+    /// resize. Off, none of them is hit: the press is on the plot.
+    pub(crate) edit: bool,
+    /// The plot area moves and resizes with the pointer (`edit`, or the
+    /// plot's `allow_plot_area_edit`).
+    pub(crate) plot_area_edit: bool,
 }
 
 /// What the input asks of the widget after it was applied.
@@ -63,9 +70,24 @@ pub(crate) fn handle(
     // Picks read the ink the chart's first prepare draws: nothing is picked
     // before the widget has a view.
     let drawn = slot.view.is_some();
+    if !events.edit {
+        // A locked plot holds no element or annotation selection: one left
+        // from when it was unlocked is dropped with its box and handles.
+        slot.pointer.selected_annotation = None;
+        let keeps_plot_area = events.plot_area_edit
+            && target.selection(renderer)?.is_some_and(|id| {
+                slot.pointer
+                    .hitmap
+                    .get(id)
+                    .is_some_and(|el| el.element_id() == "data_area")
+            });
+        if !keeps_plot_area && target.selection(renderer)?.is_some() {
+            target.set_selection(renderer, None)?;
+        }
+    }
     if let Some(at) = events.press {
         slot.pointer.pressed = true;
-        press(renderer, slot, target, at, events.reach_px, drawn)?;
+        press(renderer, slot, target, at, events, drawn)?;
     }
     if slot.pointer.pressed
         && let Some([dx, dy]) = events.drag
@@ -170,17 +192,18 @@ fn press(
     slot: &mut WidgetSlot,
     target: Target,
     at: [f32; 2],
-    reach_px: f32,
+    events: &Events,
     drawn: bool,
 ) -> Result<(), Error> {
+    let reach_px = events.reach_px;
     let pointer = &mut slot.pointer;
     pointer.gesture = Gesture::Idle;
     pointer.plot_resize = None;
     let config = target.config(renderer)?;
     // A widget's annotations are its own items: they take the pointer
-    // whenever they are shown, over the chart's hit map, as the active
-    // annotation layer does in the document editors.
-    let routes_annotations = routes_annotations(config);
+    // whenever they are shown and the plot is unlocked, over the chart's
+    // hit map, as the active annotation layer does in the document editors.
+    let routes_annotations = events.edit && routes_annotations(config);
     // The active annotation layer: the selected item's handles, then the
     // item under the pointer.
     if let Some(view) = slot.view.as_ref() {
@@ -216,7 +239,8 @@ fn press(
     }
     let measure = CpuTextMeasure::for_style(&config.draw_style);
     let selected = target.selection(renderer)?;
-    // The selected element's resize handles win over hit testing.
+    // The selected element's resize handles win over hit testing. On a
+    // locked plot only the plot area can be selected, where its edit is on.
     if let Some(id) = selected
         && let Some(resizable) = pointer.hitmap.get(id).and_then(|el| el.as_resizable())
         && let Some(handle) = resizable.hit_resize_handle(config, &measure, at[0], at[1])
@@ -235,6 +259,14 @@ fn press(
             .get(id)
             .is_some_and(|el| el.element_id() == "data_area")
     });
+    // A locked plot's typesetting takes no pointer: a press on the title,
+    // the legend or an axis is a press on the plot, and the plot area is an
+    // element only where its edit is on.
+    let (hit, on_plot) = if events.edit {
+        (hit, on_plot)
+    } else {
+        (hit.filter(|_| on_plot && events.plot_area_edit), true)
+    };
     pointer.drag_snap = new_drag_snap(config, pointer.snap_modifier);
     if routes_annotations || hit.is_some() {
         pointer.selected_annotation = None;
@@ -264,7 +296,9 @@ fn press(
     } else {
         None
     };
-    if let Some(picked @ PickedData::ValueLabel { .. }) = &picked {
+    if events.edit
+        && let Some(picked @ PickedData::ValueLabel { .. }) = &picked
+    {
         if selected.is_some() {
             target.set_selection(renderer, None)?;
         }

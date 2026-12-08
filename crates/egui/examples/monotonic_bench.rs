@@ -13,8 +13,11 @@
 //! ```
 //!
 //! Each prints one line of results. `--demo` opens an eframe window
-//! instead: `--samples` in the window, `--step` new samples streaming in
-//! every frame.
+//! instead: the host's history fills up in chunks of `--chunk` samples a
+//! frame (default 10M) to `--samples` (default 100M), drawn live as it
+//! grows, then live samples arrive at `--rate` per second (default 1M)
+//! while the oldest are dropped. `--case fill` runs the same headless and
+//! prints the frame times of the fill and of the live frames.
 //!
 //! The frames are rendered headlessly through egui_kittest's wgpu renderer
 //! on the adapter it picks (a software adapter where there is one), so a
@@ -34,6 +37,12 @@ struct Args {
     step: usize,
     frames: usize,
     demo: bool,
+    /// Whether `--samples` was given (the demo's default is 100M).
+    samples_given: bool,
+    /// The demo's live samples per second.
+    rate: f64,
+    /// The demo's fill-up chunk, in samples per frame.
+    chunk: usize,
 }
 
 fn args() -> Args {
@@ -43,6 +52,9 @@ fn args() -> Args {
         step: 10_000,
         frames: 60,
         demo: false,
+        samples_given: false,
+        rate: 1_000_000.0,
+        chunk: 10_000_000,
     };
     let list: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -50,9 +62,14 @@ fn args() -> Args {
         let value = list.get(i + 1).cloned().unwrap_or_default();
         match flag.as_str() {
             "--case" => args.case = value,
-            "--samples" => args.samples = value.parse().unwrap_or(args.samples),
+            "--samples" => {
+                args.samples = value.parse().unwrap_or(args.samples);
+                args.samples_given = true;
+            }
             "--step" => args.step = value.parse().unwrap_or(args.step),
             "--frames" => args.frames = value.parse().unwrap_or(args.frames),
+            "--rate" => args.rate = value.parse().unwrap_or(args.rate),
+            "--chunk" => args.chunk = value.parse().unwrap_or(args.chunk),
             "--demo" => {
                 args.demo = true;
                 i += 1;
@@ -230,6 +247,10 @@ fn run<S>(
 
 fn main() {
     let args = args();
+    if args.case == "fill" {
+        fill_report(&args);
+        return;
+    }
     if args.demo {
         demo(&args);
         return;
@@ -287,24 +308,169 @@ fn main() {
     );
 }
 
-/// The interactive demo: millions of samples streaming in, in a window.
+#[path = "support/retained.rs"]
+mod retained;
+
+use retained::Retained;
+
+/// The demo's target: `--samples`, else 100M.
+fn demo_target(args: &Args) -> usize {
+    if args.samples_given {
+        args.samples
+    } else {
+        100_000_000
+    }
+}
+
+/// The demo's frame: the plot over everything the host keeps. Returns the
+/// plot's follow state and the x span it shows.
+fn show_retained(ui: &mut egui::Ui, stream: &Retained<1>) -> (Option<bool>, Option<f64>) {
+    let group = stream.group("signal").line(MonotonicLine::new("signal"));
+    let response = MonotonicPlot::new("bench")
+        .x_axis_label("t [s]")
+        .show(ui, |plot_ui| plot_ui.group(group));
+    (
+        response.following,
+        response.bounds.map(|b| b.max[0] - b.min[0]),
+    )
+}
+
+/// `--case fill`: the demo headless on the adapter egui_kittest picks,
+/// printing the fill frames' times, then those of 120 live frames.
+fn fill_report(args: &Args) {
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+    let render_state =
+        create_render_state(default_wgpu_setup(), egui_wgpu::RendererOptions::default());
+    let adapter = render_state.adapter.get_info().name;
+    let installed = render_state.clone();
+    let stream = Retained::<1>::new(demo_target(args), args.chunk, args.rate);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1280.0, 720.0))
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0)
+        .renderer(WgpuTestRenderer::from_render_state(render_state))
+        .build_ui_state(
+            move |ui, stream: &mut Retained<1>| {
+                if FiggyContext::get(ui.ctx()).is_none()
+                    && let Err(error) =
+                        FiggyContext::install(ui.ctx(), &installed, FiggyOptions::default())
+                {
+                    eprintln!("figgy: {error}");
+                }
+                egui::CentralPanel::default().show(ui, |ui| show_retained(ui, stream));
+            },
+            stream,
+        );
+    let mut fill = Vec::new();
+    let mut live = Vec::new();
+    let mut generate = Vec::new();
+    while fill.len() + live.len() < 100_000 {
+        let filling = harness.state().filling();
+        let t = Instant::now();
+        harness.state_mut().step(1.0 / 60.0);
+        generate.push(t.elapsed().as_secs_f64() * 1e3);
+        let t = Instant::now();
+        harness.step();
+        if let Err(error) = harness.render() {
+            eprintln!("render: {error}");
+        }
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        if filling {
+            fill.push(ms);
+        } else {
+            live.push(ms);
+            if live.len() == 120 {
+                break;
+            }
+        }
+    }
+    // Navigation over the whole history, live samples still arriving: a
+    // zoom in to an eighth, a drag back in time and forward, a zoom out to
+    // all of it. Each moved frame is a full call over the range shown.
+    let mut navigate = Vec::new();
+    let center = egui::pos2(640.0, 360.0);
+    let mut timed = |harness: &mut egui_kittest::Harness<'_, Retained<1>>| {
+        harness.state_mut().step(1.0 / 60.0);
+        let t = Instant::now();
+        harness.step();
+        if let Err(error) = harness.render() {
+            eprintln!("render: {error}");
+        }
+        navigate.push(t.elapsed().as_secs_f64() * 1e3);
+    };
+    harness.hover_at(center);
+    harness.event(egui::Event::Zoom(8.0));
+    timed(&mut harness);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(button(center, true));
+    timed(&mut harness);
+    for k in 1..=60 {
+        let dx = if k <= 30 {
+            20.0 * k as f32
+        } else {
+            20.0 * (60 - k) as f32
+        };
+        harness.event(egui::Event::PointerMoved(center + egui::vec2(dx, 0.0)));
+        timed(&mut harness);
+    }
+    harness.event(button(center, false));
+    timed(&mut harness);
+    for _ in 0..4 {
+        harness.event(egui::Event::Zoom(0.25));
+        timed(&mut harness);
+    }
+    navigate.sort_by(f64::total_cmp);
+    let gpu = FiggyContext::get(&harness.ctx)
+        .and_then(|figgy| figgy.gpu_memory_bytes().ok())
+        .unwrap_or(0);
+    let stream = harness.state();
+    let generate_fill: f64 = generate[..fill.len()].iter().sum::<f64>() / fill.len().max(1) as f64;
+    fill.sort_by(f64::total_cmp);
+    live.sort_by(f64::total_cmp);
+    let (_, peak) = memory();
+    println!(
+        "fill {}M in {}M chunks on {adapter}: {} fill frames, median {:.1} ms, max {:.1} ms (+{:.1} ms to generate a chunk); live at {:.0}/s: median {:.2} ms, p95 {:.2} ms; zoom and pan over the history: median {:.1} ms, max {:.1} ms; host buffer {:.0} MiB, peak RSS {:.0} MiB, GPU pool {:.1} MiB",
+        stream.target / 1_000_000,
+        stream.chunk / 1_000_000,
+        fill.len(),
+        percentile(&fill, 0.5),
+        percentile(&fill, 1.0),
+        generate_fill,
+        stream.rate,
+        percentile(&live, 0.5),
+        percentile(&live, 0.95),
+        percentile(&navigate, 0.5),
+        percentile(&navigate, 1.0),
+        stream.host_bytes() as f64 / 1048576.0,
+        peak as f64 / 1048576.0,
+        gpu as f64 / 1048576.0,
+    );
+}
+
+/// The interactive demo: the history fills up chunk by chunk, drawn live,
+/// then live samples keep arriving.
 fn demo(args: &Args) {
     struct App {
-        state: Figure,
-        frames: usize,
+        stream: Retained<1>,
         last: Instant,
         frame_ms: f64,
         /// Whether the plot followed the newest samples last frame.
         following: bool,
+        /// The x span the plot showed last frame, in seconds.
+        shown: f64,
     }
     impl eframe::App for App {
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
             let now = Instant::now();
-            self.frame_ms = 0.9 * self.frame_ms + 0.1 * (now - self.last).as_secs_f64() * 1e3;
+            let dt = (now - self.last).as_secs_f64();
+            self.frame_ms = 0.9 * self.frame_ms + 0.1 * dt * 1e3;
             self.last = now;
-            if self.state.stream.frame + 1 < self.frames {
-                advance_figure(&mut self.state);
-            }
+            self.stream.step(dt);
             egui::Panel::top("status").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // Live while the plot follows the newest samples; a pan
@@ -318,29 +484,24 @@ fn demo(args: &Args) {
                         let plot = MonotonicPlot::new("bench").id();
                         MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
                     }
-                    ui.label(format!(
-                        "{} samples in view, {} new per frame, {:.1} ms per frame",
-                        self.state.stream.window, self.state.stream.step, self.frame_ms
-                    ));
+                    ui.label(self.stream.status(ui.ctx(), self.frame_ms, self.shown));
                 });
             });
-            let following = egui::CentralPanel::default()
-                .show(ui, |ui| show_figure(ui, &self.state))
+            let (following, shown) = egui::CentralPanel::default()
+                .show(ui, |ui| show_retained(ui, &self.stream))
                 .inner;
             self.following = following.unwrap_or(true);
+            if let Some(shown) = shown {
+                self.shown = shown;
+            }
             ui.ctx().request_repaint();
         }
     }
-    // An hour of frames at 60 per second, generated ahead.
-    let frames = 60 * 60;
-    let state = Figure {
-        stream: Stream::new(args.samples, args.step, frames, signal),
-        revision: 0,
-    };
+    let stream = Retained::<1>::new(demo_target(args), args.chunk, args.rate);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
-            .with_title("egui_figure: millions of samples, live"),
+            .with_title("egui_figure: 100 million samples, live"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
@@ -355,11 +516,11 @@ fn demo(args: &Args) {
                 eprintln!("figgy: {error}");
             }
             Ok(Box::new(App {
-                state,
-                frames,
+                stream,
                 last: Instant::now(),
                 frame_ms: 16.0,
                 following: true,
+                shown: 0.0,
             }))
         }),
     );

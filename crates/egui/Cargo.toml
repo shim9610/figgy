@@ -33,3 +33,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # The benchmark example draws the same data with egui_plot for comparison;
 # never a normal dependency.
 egui_plot = "0.39"
+# The crate's own tests and examples read its `test-internals` counters
+# (`FiggyContext::plot_stats`), as the renderer's tests enable its hooks.
+egui_figure = { path = ".", features = ["test-internals"] }
+
+[features]
+# Counters for the crate's tests and benchmark: what a plot asked of the
+# renderer. Not part of the API; a host must not depend on it.
+test-internals = []

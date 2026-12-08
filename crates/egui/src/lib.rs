@@ -50,6 +50,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod annotations;
+mod buffer;
 mod context;
 mod error;
 mod export;
@@ -66,8 +67,13 @@ mod response;
 mod shell;
 mod slot;
 mod style;
+mod summary;
 
 pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
+pub use buffer::MonotonicBuffer;
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
+pub use context::PlotStats;
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;
@@ -76,7 +82,7 @@ pub use items::{
     RadarPolygon,
 };
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
-pub use options::{Corner, Legend};
+pub use options::{AutoFit, Corner, Legend};
 pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
 pub use plot::{Plot, PlotUi, export_png};
 pub use plot3d::{Line3D, Plot3D, Plot3DUi, Points3D, Surface};

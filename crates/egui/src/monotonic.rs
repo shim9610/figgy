@@ -10,6 +10,7 @@ use renderer::{
     SeriesConfig,
 };
 
+use crate::buffer::{ErasedTail, MonotonicBuffer};
 use crate::items::color;
 use crate::options::{Options, plot_builders};
 use crate::response::{PlotBounds, PlotResponse};
@@ -35,6 +36,8 @@ pub(crate) trait ErasedSource: Sync {
     fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s>;
     /// The x of the source's last sample.
     fn newest_x(&self) -> f64;
+    /// The x of the source's first sample.
+    fn oldest_x(&self) -> f64;
 }
 
 impl<S: MonotonicSource + Sync> ErasedSource for S {
@@ -62,6 +65,10 @@ impl<S: MonotonicSource + Sync> ErasedSource for S {
 
     fn newest_x(&self) -> f64 {
         self.start() + self.len().saturating_sub(1) as f64 * self.interval()
+    }
+
+    fn oldest_x(&self) -> f64 {
+        self.start()
     }
 }
 
@@ -125,12 +132,36 @@ impl MonotonicLine {
 pub struct MonotonicGroup<'a> {
     name: String,
     source: &'a dyn ErasedSource,
-    appended: Option<&'a dyn ErasedSource>,
+    appended: Option<Appended<'a>>,
     revision: u64,
     lines: Vec<MonotonicLine>,
 }
 
+/// The new samples of a revision one on.
+#[derive(Clone, Copy)]
+enum Appended<'a> {
+    /// A source of only the new samples.
+    Source(&'a dyn ErasedSource),
+    /// The samples a buffer's last push added.
+    Buffer(&'a dyn ErasedTail),
+}
+
 impl<'a> MonotonicGroup<'a> {
+    /// The group `name` over the host's [`MonotonicBuffer`]: its revision
+    /// and the samples its last push added come with it, so a push is
+    /// merged as an append and a revision that moved by more is reduced
+    /// again.
+    pub fn from_buffer<T>(name: impl Into<String>, buffer: &'a MonotonicBuffer<T>) -> Self
+    where
+        T: renderer::monotonic::MonotonicElement + Sync,
+    {
+        let mut group = Self::new(name, buffer).revision(buffer.revision());
+        if buffer.fresh() > 0 {
+            group.appended = Some(Appended::Buffer(buffer));
+        }
+        group
+    }
+
     /// The group `name` over the host's `source`: the whole window, with
     /// its `start` and `interval`.
     pub fn new<S: MonotonicSource + Sync>(name: impl Into<String>, source: &'a S) -> Self {
@@ -153,7 +184,7 @@ impl<'a> MonotonicGroup<'a> {
     /// moved by one: only they are reduced, and the window slides by their
     /// span while the plot follows the data.
     pub fn appended<S: MonotonicSource + Sync>(mut self, new: &'a S) -> Self {
-        self.appended = Some(new);
+        self.appended = Some(Appended::Source(new));
         self
     }
 
@@ -457,11 +488,13 @@ impl PlotKind for Live<'_> {
             let mut chart = renderer.monotonic_chart(id)?;
             match (last, group.appended) {
                 (Some(last), Some(new)) if last.checked_add(1) == Some(group.revision) => {
-                    let slid = new.append(
-                        &mut chart,
-                        &group.name,
-                        MonotonicAppend::new(frame.following),
-                    );
+                    let options = MonotonicAppend::new(frame.following);
+                    let slid = match new {
+                        Appended::Source(new) => new.append(&mut chart, &group.name, options),
+                        Appended::Buffer(buffer) => {
+                            buffer.append_fresh(&mut chart, &group.name, options)
+                        }
+                    };
                     if slid.is_err() && frame.following {
                         // A slide the envelope cannot make (the window was
                         // paused while samples arrived beyond its edge): a
@@ -470,6 +503,7 @@ impl PlotKind for Live<'_> {
                         group
                             .source
                             .full(&mut chart, &group.name, at_newest(shown))?;
+                        slot.full_reductions += 1;
                     } else {
                         slid?;
                     }
@@ -477,6 +511,7 @@ impl PlotKind for Live<'_> {
                 _ => match manual_x {
                     Some(x) if frame.following => {
                         group.source.full(&mut chart, &group.name, at_newest(x))?;
+                        slot.full_reductions += 1;
                     }
                     Some([min, max]) => {
                         group.source.full(
@@ -484,6 +519,7 @@ impl PlotKind for Live<'_> {
                             &group.name,
                             MonotonicRange::X { min, max },
                         )?;
+                        slot.full_reductions += 1;
                     }
                     // The automatic bounds reduce it with an autoscale.
                     None => reduced = true,
@@ -507,15 +543,24 @@ impl PlotKind for Live<'_> {
         Ok(())
     }
 
-    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
+    fn auto_fit(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        axes: bool,
+    ) -> Result<(), Error> {
         let Target::Monotonic(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
+        // A live plot's fit is its full call: the group is reduced from the
+        // source either way, and the host's bounds are written after it.
+        let _ = axes;
         let mut chart = renderer.monotonic_chart(id)?;
         for group in &self.groups {
             group
                 .source
                 .full(&mut chart, &group.name, MonotonicRange::Autoscale)?;
+            slot.full_reductions += 1;
         }
         Ok(())
     }
@@ -543,6 +588,7 @@ impl PlotKind for Live<'_> {
                         max: bounds.max[0],
                     },
                 )?;
+                slot.full_reductions += 1;
             }
         }
         if current.y() != bounds.y() {
@@ -589,6 +635,13 @@ impl PlotKind for Live<'_> {
             .iter()
             .map(|group| group.source.newest_x())
             .reduce(f64::max)
+    }
+
+    fn oldest_x(&self) -> Option<f64> {
+        self.groups
+            .iter()
+            .map(|group| group.source.oldest_x())
+            .reduce(f64::min)
     }
 }
 

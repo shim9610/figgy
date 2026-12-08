@@ -55,12 +55,21 @@ if let Some(hovered) = &response.hovered {
   `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
   lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
   `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Candle summaries**: `Candles` takes the host's `&[f64]` slices (x
+  ascending, open, high, low, close). When candles would draw narrower
+  than about 3 physical pixels, the widget resamples them into periods of
+  a power of two of the spacing, aligned to the first candle (first open,
+  highest high, lowest low, last close), and uploads only those; the
+  legend shows the ratio (`price (64:1)`). The level follows the zoom, a
+  pan keeps it, and a pick of a summary candle reports
+  `DataIndex::Range { first, last }` of the host rows it covers.
+  `.summarize(false)` draws every candle.
 - **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
   and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
-  and drawn on figgy's annotation layer. A click selects one
-  (`PlotResponse::selected_annotation` names it) and a drag moves it; the
-  moved position stays, across restyles, until the host changes the plot's
-  annotations.
+  and drawn on figgy's annotation layer. With `.edit_decorations(true)` a
+  click selects one (`PlotResponse::selected_annotation` names it) and a
+  drag moves it; the moved position stays, across restyles, until the host
+  changes the plot's annotations.
 - **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
   of yours. The plot uploads it to the GPU on first use and again only
   when the item's `revision` or length changes; the GPU pool holds the only
@@ -68,6 +77,26 @@ if let Some(hovered) = &response.hovered {
 - **State**: bounds, selection and hidden items live in egui's memory
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
+- **Bounds and when they are fitted**: the renderer chooses automatic
+  bounds from the columns' statistics; the plot decides when to ask. A
+  data revision that stays inside the bounds shown costs its column upload
+  and its draw: no fit, and the grid and axis labels are not drawn again.
+  `.auto_fit(policy)` sets when a plot asks after its data changed:
+
+  | `AutoFit` | Fits again when |
+  |---|---|
+  | `Grow` (default) | the data leaves the bounds shown; the bounds grow and do not shrink until a double click, so the axes hold still |
+  | `Always` | the data's extent changes, growing or shrinking |
+  | `Once` | never; only the first data and a double click fit |
+
+  Bounds the host fixes with both `default_x_bounds` and
+  `default_y_bounds`, and bounds the user chose with a pan or zoom, are
+  never fitted. Every policy fits on the first data, on a double click and
+  when the plot's items change. A bar chart, radar polygon or heatmap
+  that changes its number of categories or cells, and a box plot's
+  summaries, always ask for a fit. A plot with a `Heatmap` is
+  fitted tight: its axis ends are the outer edges of its first and last
+  cells.
 
 ### Live plots
 
@@ -113,6 +142,69 @@ has one. A selected sample keeps its index when the window slides past it
 and loses its ring: `PlotResponse::selected_in_view` says so, and the plot
 never clears it itself. An arrow key from such a selection moves to the
 oldest sample the plot still keeps, just left of the window.
+
+x navigation stays inside the source the host lends, from its first
+sample to its newest: a zoom out stops when the whole source is shown, and
+a pan back stops at the oldest sample.
+
+`MonotonicBuffer` is a host-owned ring that does the bookkeeping:
+`MonotonicBuffer::new(channels, start, interval).retain(max_samples)`,
+`push(&[&chunk_of_channel_0, ...])` per chunk, and
+`MonotonicGroup::from_buffer(name, &buffer)` each frame. Past the cap a
+push overwrites the oldest samples in place (no growth, no shifting, no
+compaction); each push moves the buffer's revision on by one and is merged
+as an append, and a push that replaced everything moves it by two, which
+the plot reduces again.
+
+```rust,ignore
+let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1e-6).retain(100_000_000);
+// Every frame:
+buffer.push(&[new_samples.as_slice()]);
+MonotonicPlot::new("daq").show(ui, |plot_ui| {
+    plot_ui.group(
+        MonotonicGroup::from_buffer("daq", &buffer).line(MonotonicLine::new("ch0")),
+    );
+});
+```
+
+#### Retention
+
+The plot shows what the host lends and nothing more, so how far a user
+can look back is the host's choice. Keep a retention buffer apart from the
+span shown, lend all of it as the source, and let the plot's x range
+choose the view (`default_x_bounds` sets the first span; the plot's zoom
+changes it). Size it by time or by memory: one `f32` channel at a rate of
+R samples per second costs 4·R bytes per second, so a minute at 1 kHz is
+240 kB and a minute at 1 MHz is 240 MB, per channel. Drop the oldest
+samples from the front as new ones arrive and keep moving the revision on
+by one with `appended`; the plot merges only the new samples. An append
+never changes the x scale (M4), so a history that should grow on screen
+(a fill-up) is lent with a revision that is not one on and no `appended`:
+the plot reduces it all again, autoscaled while the user has not moved
+the view. When the host drops samples, the next full reduction (after a
+resize, a zoom or pan, or a revision that is not one on) reduces from what
+is lent then, and a paused view over dropped samples shows nothing there
+until the user moves it.
+
+The live examples keep 100 million samples per channel by default in a
+`MonotonicBuffer` (`support/retained.rs`): the history fills in chunks of 10M a frame, drawn
+while it grows, then takes a million live samples a second and drops the
+oldest. `live_dashboard` keeps three channels (1.2 GB of f32 on the host;
+1259 MiB with the generation scratch), the gallery's live plot and
+`monotonic_bench --demo` one (420 MiB). The GPU pool stays at 16 to 50
+MiB: the plot keeps only its envelope. `--samples`, `--chunk` and
+`--rate` change the sizes. Measured headless on lavapipe with
+`monotonic_bench --case fill` (one channel, 100M, 1280×720):
+
+| | Frame time |
+|---|---|
+| Fill in 10M chunks (10 frames; each reduces the history so far) | median 195 ms, max 322 ms, plus 129 ms to generate and push a chunk |
+| Fill in 1M chunks (100 frames) | median 178 ms, max 342 ms, plus 13 ms to generate and push a chunk |
+| Live appends at 1M/s over the whole 100M shown | median 49 ms, p95 60 ms |
+| Zoom to an eighth, pan back and forth, zoom out to all of it | median 76 ms, max 368 ms |
+
+lavapipe draws any plot in about 40 ms a frame here; a GPU adapter draws
+the same frames in a fraction of that.
 
 ### Polar plots, radar charts and pies
 
@@ -249,9 +341,14 @@ cargo run --release -p egui_figure --example monotonic_bench -- \
     --case egui_plot --samples 10000000 --step 10000 --frames 10
 ```
 
-`--demo` opens the same stream in an eframe window, with the frame time
-above the plot: `cargo run --release -p egui_figure --example
-monotonic_bench -- --demo --samples 10000000`.
+`--demo` opens a live stream in an eframe window: the host's history
+fills up in chunks of `--chunk` (default 10M) to `--samples` (default
+100M), drawn as it grows, then live samples arrive at `--rate` per second
+(default 1M) and the oldest are dropped. The top bar shows the samples
+kept and the target, the spans kept and shown, the frame time, host
+memory and the GPU pool: `cargo run --release -p egui_figure --example
+monotonic_bench -- --demo`. `--case fill` runs it headless and prints the
+fill, live and navigation frame times (see "Retention").
 
 ### Realtime updates
 
@@ -511,30 +608,46 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 | Drag the plot | Pans (`allow_drag`; `allow_plot_area_edit` moves and resizes the plot area instead) |
 | Scroll | Pans (`allow_scroll`) |
 | Ctrl + scroll, pinch | Zooms around the pointer (`allow_zoom`) |
+| Ctrl + scroll over an axis's tick labels | Zooms only that axis |
+| Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zooms only x, only y (egui's horizontal and vertical scroll modifiers) |
+| Toolbox (`.toolbox(true)`) | A row in the top right corner: Pan, Box (a primary drag zooms to its box), X and Y (a primary drag zooms that axis to its span), Fit (the automatic bounds) |
 | Secondary-button drag | Zooms to the box (`allow_boxed_zoom`) |
+
+`allow_zoom`, `allow_drag` and `allow_scroll` take a `bool` for both axes
+or `[x, y]`, as egui_plot's do. A y-only zoom never pauses a live plot's
+follow, and an x zoom keeps its right edge on the newest sample.
 | Double click | Returns to the automatic bounds (`allow_double_click_reset`) |
 | Click a legend entry | Hides or shows its item |
 | `link_axis`, `link_cursor` | Plots of one group share their bounds, or draw each other's cursor |
 | Hover | A GPU pick: `PlotResponse::hovered`, and a tooltip with the datum or the pointer's coordinates |
 | Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
 | Arrow keys, Escape | Step the selection, clear it |
-| Drag the title, legend, axes, labels | Moves them |
-| Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
+| Drag the title, legend, axes, labels, colour bar, plot area | Only with `.edit_decorations(true)`: moves them (the plot area's handles resize it) |
+| Click or drag an annotation | Only with `.edit_decorations(true)`: selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
+
+The typesetting is locked by default: the title, legend, axes and their
+titles, tick labels, colour bar, plot area, annotations and slice labels
+take no pointer and show no selection box, and a drag that starts on one
+pans (or orbits) as a drag on the plot does. Pan, zoom, box zoom, reset,
+hover, data selection, the arrow keys, a legend click and the live
+Live/Paused toggle work either way. `.edit_decorations(true)` unlocks the
+typesetting on any plot widget, `PieChart` included;
+`allow_plot_area_edit(true)` unlocks the plot area alone.
 
 On a live plot, a pan or zoom of x reduces the visible samples from the
 lent source at the new range, and a pan back pauses its follow (see "Live
 plots"). On a `PolarPlot` or `RadarChart` a zoom or
 a scroll zooms the radius and a double click resets it (the angle has
-nothing linear to pan); the radius label ray turns when dragged and each
-category label drags. On a `PieChart`, a hover lifts the slice, a click
-selects it, the arrow keys step ring by ring, and the title, the pie
-(moved, or resized by its handles) and the slice labels drag. On a
+nothing linear to pan); unlocked, the radius label ray turns when dragged
+and each category label drags. On a `PieChart`, a hover lifts the slice, a click
+selects it, the arrow keys step ring by ring, and, unlocked, the title,
+the pie (moved, or resized by its handles) and the slice labels drag. On a
 `Plot3D` a drag orbits the camera, a scroll or a pinch moves it closer or
 farther, and a double click returns to the builder's camera and the fitted
 ranges. A hover or click picks what the pixel shows: a surface cell
 (`DataIndex::Cell`), a point or a line vertex (`DataIndex::Point`) or a
-floor contour; the arrow keys step the selection, and the title, legend,
-colour bar, axes and labels drag. Linked axes and cursors do not apply to
+floor contour; the arrow keys step the selection, and, unlocked, the
+title, legend, colour bar, axes and labels drag. Linked axes and cursors do not apply to
 3D plots.
 
 ## Styles, DPI and export

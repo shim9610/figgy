@@ -36,6 +36,34 @@ impl Legend {
     }
 }
 
+/// When a plot with automatic bounds asks the renderer to fit them again
+/// after its data changed.
+///
+/// The renderer always chooses the bounds, from the columns' statistics.
+/// This only decides when the plot asks. A fit rewrites the axes, so the
+/// grid and the axis labels are drawn again; asking on every data revision
+/// makes every changed frame pay for that and lets the axes jitter with
+/// the data. Bounds the host fixed with `default_x_bounds` and
+/// `default_y_bounds`, and bounds the user chose with a pan or zoom, are
+/// never fitted, whatever the policy. Every policy fits on the first data,
+/// on a double click, and when the plot's items change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AutoFit {
+    /// Fit when the data's extent changes, growing or shrinking: the axes
+    /// follow the data. A revision whose extent is the same asks nothing.
+    Always,
+    /// Fit only when the data leaves the bounds shown. The bounds grow and
+    /// shrink again only on a reset (a double click), so the axes hold
+    /// still while the data moves inside them. The default.
+    #[default]
+    Grow,
+    /// Fit on the first data and on a reset (a double click) only. Later
+    /// data that leaves the bounds is not followed: the bounds stay and the
+    /// data outside them is clipped at the plot's edge.
+    Once,
+}
+
 /// The builders' values.
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
@@ -47,9 +75,9 @@ pub(crate) struct Options {
     pub(crate) include_y: Option<[f64; 2]>,
     pub(crate) default_x: Option<[f64; 2]>,
     pub(crate) default_y: Option<[f64; 2]>,
-    pub(crate) allow_zoom: bool,
-    pub(crate) allow_drag: bool,
-    pub(crate) allow_scroll: bool,
+    pub(crate) allow_zoom: egui::Vec2b,
+    pub(crate) allow_drag: egui::Vec2b,
+    pub(crate) allow_scroll: egui::Vec2b,
     pub(crate) allow_boxed_zoom: bool,
     pub(crate) allow_double_click_reset: bool,
     pub(crate) allow_plot_area_edit: bool,
@@ -67,6 +95,12 @@ pub(crate) struct Options {
     pub(crate) three_d: bool,
     /// A live plot starts following its newest samples.
     pub(crate) follow: bool,
+    /// When automatic bounds are fitted again after a data change.
+    pub(crate) auto_fit: AutoFit,
+    /// The user may select, move and resize the plot's typesetting.
+    pub(crate) edit_decorations: bool,
+    /// The tool row in the plot's corner.
+    pub(crate) toolbox: bool,
 }
 
 impl Default for Options {
@@ -80,9 +114,9 @@ impl Default for Options {
             include_y: None,
             default_x: None,
             default_y: None,
-            allow_zoom: true,
-            allow_drag: true,
-            allow_scroll: true,
+            allow_zoom: egui::Vec2b::TRUE,
+            allow_drag: egui::Vec2b::TRUE,
+            allow_scroll: egui::Vec2b::TRUE,
             allow_boxed_zoom: true,
             allow_double_click_reset: true,
             allow_plot_area_edit: false,
@@ -97,6 +131,9 @@ impl Default for Options {
             polar: false,
             three_d: false,
             follow: true,
+            auto_fit: AutoFit::default(),
+            edit_decorations: false,
+            toolbox: false,
         }
     }
 }
@@ -179,27 +216,69 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// Zoom with Ctrl + scroll or a pinch (default: on).
-            pub fn allow_zoom(mut self, on: bool) -> Self {
-                self.options.allow_zoom = on;
+            /// Zoom with Ctrl + scroll or a pinch (default: on), per axis:
+            /// a `bool` sets both, `[x, y]` each. Over an axis's tick
+            /// labels the zoom moves only that axis; inside the plot,
+            /// Ctrl + Shift + scroll zooms only x and Ctrl + Alt + scroll
+            /// only y (egui's horizontal and vertical scroll modifiers).
+            pub fn allow_zoom(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_zoom = on.into();
                 self
             }
 
-            /// Pan by dragging the plot (default: on).
-            pub fn allow_drag(mut self, on: bool) -> Self {
-                self.options.allow_drag = on;
+            /// Pan by dragging the plot (default: on), per axis as
+            /// [`Self::allow_zoom`].
+            pub fn allow_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_drag = on.into();
                 self
             }
 
-            /// Pan by scrolling (default: on).
-            pub fn allow_scroll(mut self, on: bool) -> Self {
-                self.options.allow_scroll = on;
+            /// Pan by scrolling (default: on), per axis as
+            /// [`Self::allow_zoom`].
+            pub fn allow_scroll(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_scroll = on.into();
+                self
+            }
+
+            /// A small row of tools in the plot's top right corner (default:
+            /// off): Pan, Box (a primary drag zooms to its box), X and Y (a
+            /// primary drag zooms that axis to its span) and Fit (back to
+            /// the automatic bounds). The chosen tool decides what a primary
+            /// drag does; the secondary drag's box zoom stays. Rectangular
+            /// plots only: a polar plot, a radar chart or a 3D plot shows
+            /// none.
+            pub fn toolbox(mut self, on: bool) -> Self {
+                self.options.toolbox = on;
                 self
             }
 
             /// Zoom to a box dragged with the secondary button (default: on).
             pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
                 self.options.allow_boxed_zoom = on;
+                self
+            }
+
+            /// Let the user select, move and resize the plot's typesetting
+            /// with the pointer: the title, the legend, the axes with their
+            /// tick labels and titles, the colour bar, the plot area and the
+            /// annotations (default: off).
+            ///
+            /// A plot is locked by default: none of these takes the pointer
+            /// or shows a selection box, so a click or drag on an axis
+            /// moves nothing. A drag that starts on one pans the plot where
+            /// panning applies. Panning, zooming, the reset, hover, the
+            /// data selection, the arrow keys and a legend click to hide an
+            /// item work either way.
+            pub fn edit_decorations(mut self, on: bool) -> Self {
+                self.options.edit_decorations = on;
+                self
+            }
+
+            /// When the automatic bounds are fitted again after the data
+            /// changed (default: [`AutoFit::Grow`](crate::AutoFit::Grow),
+            /// only when the data leaves the bounds shown).
+            pub fn auto_fit(mut self, policy: $crate::AutoFit) -> Self {
+                self.options.auto_fit = policy;
                 self
             }
 

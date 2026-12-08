@@ -34,8 +34,38 @@ pub(crate) trait PlotKind {
         frame: &Frame<'_>,
     ) -> Result<(), Error>;
 
-    /// Fits the automatic bounds to the data.
-    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error>;
+    /// Fits what the plot fits automatically. With `axes` the renderer
+    /// fits the axes to the data; without it only what follows the axes is
+    /// done (the colour bar, a polar plot's angle, a 3D plot's spacing),
+    /// for bounds the host fixed.
+    fn auto_fit(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        axes: bool,
+    ) -> Result<(), Error>;
+
+    /// The extents of the visible items' data, from the pool's column
+    /// statistics, for the fit policy: `None` when the kind cannot say (the
+    /// plot then fits whenever its data generation moves).
+    fn data_extents(
+        &self,
+        _renderer: &Renderer,
+        _frame: &Frame<'_>,
+    ) -> Result<Option<DataExtents>, Error> {
+        Ok(None)
+    }
+
+    /// Shows the colour range `color` on the colour bar, when the plot has
+    /// one, without touching the axes.
+    fn fit_colors(
+        &mut self,
+        _renderer: &mut Renderer,
+        _slot: &mut WidgetSlot,
+        _color: [f64; 2],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
 
     /// Shows `bounds`.
     fn set_bounds(
@@ -69,6 +99,73 @@ pub(crate) trait PlotKind {
     fn newest_x(&self) -> Option<f64> {
         None
     }
+
+    /// The x of the oldest sample a live plot's sources hold; `None` for a
+    /// plot that follows nothing.
+    fn oldest_x(&self) -> Option<f64> {
+        None
+    }
+}
+
+/// The extents of a plot's data on each axis and on its colour scale, read
+/// from the pool's scalar column statistics: `[min, max]`, empty as
+/// `[inf, -inf]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DataExtents {
+    pub(crate) x: [f64; 2],
+    pub(crate) y: [f64; 2],
+    pub(crate) z: [f64; 2],
+    pub(crate) color: [f64; 2],
+}
+
+impl DataExtents {
+    pub(crate) const EMPTY: Self = Self {
+        x: EMPTY_EXTENT,
+        y: EMPTY_EXTENT,
+        z: EMPTY_EXTENT,
+        color: EMPTY_EXTENT,
+    };
+}
+
+pub(crate) const EMPTY_EXTENT: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
+
+/// `extent` grown to hold `[min, max]`.
+pub(crate) fn grown(extent: [f64; 2], [min, max]: [f64; 2]) -> [f64; 2] {
+    [extent[0].min(min), extent[1].max(max)]
+}
+
+/// Whether `[min, max]` lies inside `range` (an empty extent lies inside
+/// any range).
+fn inside([min, max]: [f64; 2], range: [f64; 2]) -> bool {
+    min > max || (min >= range[0].min(range[1]) && max <= range[0].max(range[1]))
+}
+
+/// Whether a plot with automatic bounds asks for a fit after a data
+/// revision, under `policy`: `now` is the data's extents, `last` those of
+/// the last fit and `shown` the bounds on screen.
+fn asks_for_fit(
+    policy: crate::AutoFit,
+    now: DataExtents,
+    last: DataExtents,
+    shown: PlotBounds,
+) -> bool {
+    match policy {
+        crate::AutoFit::Once => false,
+        crate::AutoFit::Always => (now.x, now.y, now.z) != (last.x, last.y, last.z),
+        // The data left the bounds shown. The z of a 3D box has no bounds
+        // here, so it is held against the extent of the last fit.
+        _ => !(inside(now.x, shown.x()) && inside(now.y, shown.y()) && inside(now.z, last.z)),
+    }
+}
+
+/// The colour range a data revision that asked for no fit shows, under
+/// `policy`; `None` leaves the colour bar as it is.
+fn asks_for_colors(policy: crate::AutoFit, now: [f64; 2], last: [f64; 2]) -> Option<[f64; 2]> {
+    match policy {
+        crate::AutoFit::Once => None,
+        crate::AutoFit::Always => (now != last && now[0] <= now[1]).then_some(now),
+        _ => (!inside(now, last)).then(|| grown(last, now)),
+    }
 }
 
 /// What a plot type's calls read about this frame.
@@ -97,6 +194,40 @@ struct PlotMemory {
     /// Whether a live plot follows its newest samples; `None` until it is
     /// shown, when the plot's `follow` option decides.
     following: Option<bool>,
+    /// The plot area last shown, in points: its axis strips zoom one axis.
+    plot_rect: Option<egui::Rect>,
+    /// The toolbox's tool: what a primary drag does.
+    tool: Tool,
+    /// The axes the box zoom in progress moves.
+    box_axes: [bool; 2],
+    /// The toolbox's Fit, applied on the next frame.
+    fit: bool,
+}
+
+/// What a primary drag on the plot does, chosen in the toolbox.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tool {
+    /// Pans (the default).
+    #[default]
+    Pan,
+    /// Zooms to the dragged box.
+    Box,
+    /// Zooms x to the dragged span.
+    X,
+    /// Zooms y to the dragged span.
+    Y,
+}
+
+impl Tool {
+    /// The axes a box dragged with this tool moves; `None` for a pan.
+    fn box_axes(self) -> Option<[bool; 2]> {
+        match self {
+            Self::Pan => None,
+            Self::Box => Some([true, true]),
+            Self::X => Some([true, false]),
+            Self::Y => Some([false, true]),
+        }
+    }
 }
 
 /// Where a host's request to follow or pause a live plot waits for its
@@ -128,6 +259,8 @@ struct Nav {
     scroll: [f32; 2],
     /// A finished box zoom, in physical pixels.
     boxed: Option<[f32; 4]>,
+    /// The axes the box zoom moves.
+    boxed_axes: [bool; 2],
     reset: bool,
 }
 
@@ -221,6 +354,7 @@ pub(crate) fn show<R, K: PlotKind>(
     // A live plot follows its newest samples until the user pans back, and
     // again when the host asks or the user returns to the newest sample.
     let live = kind.newest_x();
+    let oldest = kind.oldest_x();
     let request: Option<bool> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(follow_request_id(id)));
@@ -237,13 +371,10 @@ pub(crate) fn show<R, K: PlotKind>(
         offset,
     };
     let nav = navigation(ui, &response, rect, space, options, &mut memory);
-    let events = gather(
-        ui,
-        &response,
-        rect,
-        space,
-        options.allow_drag && !options.allow_plot_area_edit && !options.polar,
-    );
+    if !options.toolbox || options.polar || options.three_d {
+        memory.tool = Tool::Pan;
+    }
+    let events = gather(ui, &response, rect, space, options, memory.tool);
     let clicked_at = response
         .clicked()
         .then(|| response.interact_pointer_pos())
@@ -293,6 +424,7 @@ pub(crate) fn show<R, K: PlotKind>(
             &mut wrote_bounds,
             Follow {
                 newest: live,
+                oldest,
                 following: &mut following,
                 resume,
             },
@@ -314,13 +446,20 @@ pub(crate) fn show<R, K: PlotKind>(
                     None => Some(px_to_data(at, area.0, bounds)),
                 },
             );
-        let hovered = slot.pointer.hovered.as_ref().map(DataIndex::from_picked);
+        let hovered = slot
+            .pointer
+            .hovered
+            .as_ref()
+            .map(|picked| DataIndex::from_picked(picked).summarized(&slot.summaries));
         let tooltip = options
             .show_tooltip
             .then(|| tooltip_text(renderer, target, hovered.as_ref(), pointer))
             .flatten();
         let (selected, selected_error) = match selected(renderer, target) {
-            Ok(selected) => (selected, None),
+            Ok(selected) => (
+                selected.map(|index| index.summarized(&slot.summaries)),
+                None,
+            ),
             Err(error) => (None, Some(error)),
         };
         let selected_annotation = slot.pointer.selected_annotation.and_then(|index| {
@@ -397,6 +536,7 @@ pub(crate) fn show<R, K: PlotKind>(
             }
             (shared, axes)
         });
+    memory.plot_rect = shown.plot_rect;
     ui.ctx()
         .data_mut(|data| data.insert_temp(id, memory.clone()));
 
@@ -417,6 +557,13 @@ pub(crate) fn show<R, K: PlotKind>(
         cursor,
         id,
     );
+    // The toolbox's tools are rectangular: a polar or 3D plot has none.
+    let tools = options.toolbox && !options.polar && !options.three_d;
+    if tools && toolbox(ui, rect, id, &mut memory) {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(id, memory.clone()));
+        ui.ctx().request_repaint();
+    }
     if let Some(text) = &shown.tooltip
         && response.hovered()
     {
@@ -502,13 +649,46 @@ fn update<K: PlotKind>(
     }
     match memory.bounds {
         None => {
+            // A data revision or a document change: the plot asks the
+            // renderer for a fit on the first data, when the document
+            // changed, and after that only when its policy says the data
+            // calls for one. Bounds the host fixed on both axes are written
+            // and never fitted.
             let key = (slot.data_generation, slot.spec.unwrap_or(0));
             if slot.fitted != Some(key) {
-                kind.auto_fit(renderer, slot)?;
-                let fitted = bounds_of(target.config(renderer)?);
-                let adjusted = adjust(fitted, frame.options);
-                if adjusted != fitted && adjusted.is_valid() {
-                    kind.set_bounds(renderer, slot, adjusted)?;
+                let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
+                let extents = kind.data_extents(renderer, frame)?;
+                let first = slot.fitted.map(|(_, spec)| spec) != Some(key.1);
+                let shown = bounds_of(target.config(renderer)?);
+                let fit = first
+                    || match (extents, slot.fit_extents) {
+                        (Some(now), Some(last)) => {
+                            !fixed
+                                && (slot.reshaped
+                                    || asks_for_fit(frame.options.auto_fit, now, last, shown))
+                        }
+                        // The kind cannot read its data's extents: fit.
+                        _ => !fixed || slot.fit_extents.is_none(),
+                    };
+                if fit {
+                    kind.auto_fit(renderer, slot, !fixed)?;
+                    if !fixed {
+                        slot.fits += 1;
+                    }
+                    let fitted = bounds_of(target.config(renderer)?);
+                    let adjusted = adjust(fitted, frame.options);
+                    if adjusted != fitted && adjusted.is_valid() {
+                        kind.set_bounds(renderer, slot, adjusted)?;
+                    }
+                    slot.fit_extents = extents.or(Some(DataExtents::EMPTY));
+                    slot.reshaped = false;
+                } else if let (Some(now), Some(mut last)) = (extents, slot.fit_extents)
+                    && let Some(color) =
+                        asks_for_colors(frame.options.auto_fit, now.color, last.color)
+                {
+                    kind.fit_colors(renderer, slot, color)?;
+                    last.color = color;
+                    slot.fit_extents = Some(last);
                 }
                 slot.fitted = Some(key);
             }
@@ -529,9 +709,11 @@ fn update<K: PlotKind>(
     let current = bounds_of(config);
     let area = config.data_area().ok().map(|area| area.0);
     if let Some(area) = area {
+        // A drag pans only the axes `allow_drag` names.
+        let drag = frame.options.allow_drag;
         let pan = [
-            outcome.pan[0] + nav.scroll[0],
-            outcome.pan[1] + nav.scroll[1],
+            if drag.x { outcome.pan[0] } else { 0.0 } + nav.scroll[0],
+            if drag.y { outcome.pan[1] } else { 0.0 } + nav.scroll[1],
         ];
         let mut next = current;
         if config.view_3d().is_some() {
@@ -569,12 +751,23 @@ fn update<K: PlotKind>(
         if let Some([x0, y0, x1, y1]) = nav.boxed {
             let a = px_to_data([x0, y0], area, current);
             let b = px_to_data([x1, y1], area, current);
+            // A box zooms the axes its tool names; the others keep theirs.
+            let [x, y] = nav.boxed_axes;
             next = PlotBounds::from_ranges(
-                [a[0].min(b[0]), a[0].max(b[0])],
-                [a[1].min(b[1]), a[1].max(b[1])],
+                if x {
+                    [a[0].min(b[0]), a[0].max(b[0])]
+                } else {
+                    next.x()
+                },
+                if y {
+                    [a[1].min(b[1]), a[1].max(b[1])]
+                } else {
+                    next.y()
+                },
             );
         }
         if let Some(newest) = follow.newest {
+            let was_following = *follow.following;
             next = followed(
                 current,
                 next,
@@ -582,9 +775,22 @@ fn update<K: PlotKind>(
                 area,
                 // A drag or scroll mostly along x, or a box, moves the
                 // window in x; one mostly along y is a y pan.
-                nav.boxed.is_some() || pan[0].abs() > pan[1].abs(),
+                (nav.boxed.is_some() && nav.boxed_axes[0]) || pan[0].abs() > pan[1].abs(),
                 follow.following,
             );
+            // x navigation stays inside what the host lent: a zoom out
+            // stops at the retained history, a pan back at its oldest
+            // sample.
+            // Only a move the user made is held in: a paused window the
+            // host's dropped samples left behind stays where it was.
+            if let Some(oldest) = follow.oldest.filter(|_| next.x() != current.x()) {
+                next = within_x(next, oldest, newest);
+                // A pan back that had no history to reach moved nothing:
+                // the plot keeps following.
+                if was_following && next.max[0] >= current.max[0] {
+                    *follow.following = true;
+                }
+            }
         }
         if next != current && next.is_valid() {
             memory.bounds = Some(next);
@@ -605,6 +811,8 @@ fn update<K: PlotKind>(
 struct Follow<'a> {
     /// The x of the newest sample; `None` for a plot that is not live.
     newest: Option<f64>,
+    /// The x of the oldest sample the sources hold.
+    oldest: Option<f64>,
     following: &'a mut bool,
     /// The follow resumed this frame from a pause.
     resume: bool,
@@ -628,6 +836,11 @@ fn followed(
     x_pan: bool,
     following: &mut bool,
 ) -> PlotBounds {
+    // No x movement: nothing to keep or drop. (Recomputing the edges from
+    // the span would move them by rounding and cost a full call a frame.)
+    if next.x() == current.x() {
+        return next;
+    }
     let span = next.max[0] - next.min[0];
     if *following {
         if x_pan && next.max[0] < current.max[0] {
@@ -645,6 +858,25 @@ fn followed(
         }
     }
     next
+}
+
+/// `bounds` with its x range moved, then narrowed, into `[oldest, newest]`:
+/// a span wider than the extent becomes the extent. y is kept.
+fn within_x(mut bounds: PlotBounds, oldest: f64, newest: f64) -> PlotBounds {
+    let extent = newest - oldest;
+    if extent.is_nan() || extent <= 0.0 {
+        return bounds;
+    }
+    let span = (bounds.max[0] - bounds.min[0]).min(extent);
+    if bounds.max[0] > newest {
+        bounds.max[0] = newest;
+        bounds.min[0] = newest - span;
+    }
+    if bounds.min[0] < oldest {
+        bounds.min[0] = oldest;
+        bounds.max[0] = oldest + span;
+    }
+    bounds
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
@@ -684,42 +916,160 @@ fn navigation(
 ) -> Nav {
     let pixels_per_point = space.pixels_per_point;
     let mut nav = Nav {
-        reset: options.allow_double_click_reset && response.double_clicked(),
+        reset: (options.allow_double_click_reset && response.double_clicked())
+            || std::mem::take(&mut memory.fit),
+        boxed_axes: [true, true],
         ..Nav::default()
     };
     let hovered = response.hovered();
     let hover = response.hover_pos();
+    // egui's own zoom: Ctrl + Shift + scroll zooms only x, Ctrl + Alt +
+    // scroll only y.
     let (zoom, scroll) = ui.input(|input| (input.zoom_delta_2d(), input.smooth_scroll_delta));
-    if hovered && let Some(at) = hover {
-        let at = space.px(at);
-        if options.allow_zoom && zoom != egui::Vec2::splat(1.0) {
-            nav.zoom = Some(([zoom.x, zoom.y], at));
-        } else if (options.polar || options.three_d) && options.allow_zoom && scroll.y != 0.0 {
+    if hovered && let Some(pos) = hover {
+        let at = space.px(pos);
+        // Over an axis's tick labels, beside the plot area, a zoom moves
+        // only that axis.
+        let strip = memory.plot_rect.map_or([true, true], |plot| {
+            if pos.x < plot.left() && plot.y_range().contains(pos.y) {
+                [false, true]
+            } else if pos.y > plot.bottom() && plot.x_range().contains(pos.x) {
+                [true, false]
+            } else {
+                [true, true]
+            }
+        });
+        let zooms = [
+            options.allow_zoom.x && strip[0],
+            options.allow_zoom.y && strip[1],
+        ];
+        let factor = [
+            if zooms[0] { zoom.x } else { 1.0 },
+            if zooms[1] { zoom.y } else { 1.0 },
+        ];
+        if zoom != egui::Vec2::splat(1.0) {
+            if factor != [1.0, 1.0] {
+                nav.zoom = Some((factor, at));
+            }
+        } else if (options.polar || options.three_d) && options.allow_zoom.any() && scroll.y != 0.0
+        {
             // On polar axes a scroll zooms the radius: there is nothing
             // linear to pan.
             nav.zoom = Some(([1.0, (scroll.y / 200.0).exp()], at));
-        } else if options.allow_scroll && scroll != egui::Vec2::ZERO {
-            nav.scroll = [scroll.x * pixels_per_point, scroll.y * pixels_per_point];
+        } else {
+            let scroll = [
+                if options.allow_scroll.x {
+                    scroll.x
+                } else {
+                    0.0
+                },
+                if options.allow_scroll.y {
+                    scroll.y
+                } else {
+                    0.0
+                },
+            ];
+            if scroll != [0.0, 0.0] {
+                nav.scroll = [scroll[0] * pixels_per_point, scroll[1] * pixels_per_point];
+            }
         }
     }
-    if options.allow_boxed_zoom && !options.polar && !options.three_d {
-        let secondary = egui::PointerButton::Secondary;
-        if response.drag_started_by(secondary) {
-            memory.box_start = response.interact_pointer_pos();
-        }
-        if response.drag_stopped_by(secondary)
-            && let (Some(start), Some(end)) =
-                (memory.box_start.take(), response.interact_pointer_pos())
-        {
-            let a = start.clamp(rect.min, rect.max);
-            let b = end.clamp(rect.min, rect.max);
-            if (a.x - b.x).abs() > 4.0 && (a.y - b.y).abs() > 4.0 {
-                let (a, b) = (space.px(a), space.px(b));
-                nav.boxed = Some([a[0], a[1], b[0], b[1]]);
+    if !options.polar && !options.three_d {
+        // The box zoom: the secondary drag's, and a primary drag's while a
+        // box tool is chosen.
+        let tool = memory.tool.box_axes();
+        let buttons = [
+            (
+                egui::PointerButton::Secondary,
+                options.allow_boxed_zoom.then_some([true, true]),
+            ),
+            (egui::PointerButton::Primary, tool),
+        ];
+        for (button, axes) in buttons {
+            let Some(axes) = axes else {
+                continue;
+            };
+            if response.drag_started_by(button) {
+                memory.box_start = response.interact_pointer_pos();
+                memory.box_axes = axes;
+            }
+            if response.drag_stopped_by(button)
+                && let (Some(start), Some(end)) =
+                    (memory.box_start.take(), response.interact_pointer_pos())
+            {
+                let a = start.clamp(rect.min, rect.max);
+                let b = end.clamp(rect.min, rect.max);
+                let wide = !axes[0] || (a.x - b.x).abs() > 4.0;
+                let tall = !axes[1] || (a.y - b.y).abs() > 4.0;
+                if wide && tall {
+                    let (a, b) = (space.px(a), space.px(b));
+                    nav.boxed = Some([a[0], a[1], b[0], b[1]]);
+                    nav.boxed_axes = axes;
+                }
             }
         }
     }
     nav
+}
+
+/// The toolbox in the plot's top right corner: Pan, Box, X and Y choose
+/// what a primary drag does, Fit returns to the automatic bounds on the next
+/// frame. Returns whether a click changed `memory`.
+fn toolbox(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, memory: &mut PlotMemory) -> bool {
+    const TOOLS: [(&str, Option<Tool>); 5] = [
+        ("Pan", Some(Tool::Pan)),
+        ("Box", Some(Tool::Box)),
+        ("X", Some(Tool::X)),
+        ("Y", Some(Tool::Y)),
+        ("Fit", None),
+    ];
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals();
+    let font = egui::FontId::proportional(11.0);
+    let mut right = rect.right() - 4.0;
+    let top = rect.top() + 4.0;
+    let mut changed = false;
+    for (index, (label, tool)) in TOOLS.iter().enumerate().rev() {
+        let galley =
+            painter.layout_no_wrap((*label).to_owned(), font.clone(), visuals.text_color());
+        let button = egui::Rect::from_min_max(
+            egui::pos2(right - galley.size().x - 10.0, top),
+            egui::pos2(right, top + galley.size().y + 4.0),
+        );
+        right = button.left() - 2.0;
+        let response = ui.interact(
+            button,
+            id.with(("egui_figure::tool", index)),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            match tool {
+                Some(tool) => memory.tool = *tool,
+                None => memory.fit = true,
+            }
+            changed = true;
+        }
+        let chosen = tool.is_some_and(|tool| tool == memory.tool);
+        let fill = if chosen {
+            visuals.selection.bg_fill
+        } else if response.hovered() {
+            visuals.widgets.hovered.weak_bg_fill
+        } else {
+            visuals.widgets.inactive.weak_bg_fill
+        };
+        painter.rect_filled(button, 3.0, fill);
+        let text = if chosen {
+            visuals.selection.stroke.color
+        } else {
+            visuals.text_color()
+        };
+        painter.galley_with_override_text_color(
+            button.center() - galley.size() / 2.0,
+            galley,
+            text,
+        );
+    }
+    changed
 }
 
 /// The box zoom in progress and the linked cursor.
@@ -736,10 +1086,24 @@ fn overlays(
 ) {
     let painter = ui.painter_at(rect);
     let stroke = ui.visuals().widgets.active.fg_stroke;
-    if let (Some(start), Some(now)) = (memory.box_start, response.hover_pos())
-        && response.dragged_by(egui::PointerButton::Secondary)
-    {
-        let boxed = egui::Rect::from_two_pos(start, now);
+    let boxing = response.dragged_by(egui::PointerButton::Secondary)
+        || (memory.tool != Tool::Pan && response.dragged_by(egui::PointerButton::Primary));
+    if let (Some(start), Some(now), true) = (memory.box_start, response.hover_pos(), boxing) {
+        // An axis the box leaves alone spans the whole plot area.
+        let span = plot_rect.unwrap_or(rect);
+        let [x, y] = memory.box_axes;
+        let boxed = egui::Rect::from_x_y_ranges(
+            if x {
+                start.x.min(now.x)..=start.x.max(now.x)
+            } else {
+                span.x_range().into()
+            },
+            if y {
+                start.y.min(now.y)..=start.y.max(now.y)
+            } else {
+                span.y_range().into()
+            },
+        );
         painter.rect_stroke(boxed, 0.0, stroke, egui::StrokeKind::Inside);
     }
     if let (Some((Some(shared), axes)), Some(plot), Some(bounds)) = (cursor, plot_rect, bounds)
@@ -916,8 +1280,18 @@ fn gather(
     response: &egui::Response,
     rect: egui::Rect,
     space: Space,
-    plot_drag_pans: bool,
+    options: &Options,
+    tool: Tool,
 ) -> Events {
+    // A primary drag pans unless a box tool is chosen.
+    let plot_drag_pans = options.allow_drag.any()
+        && !options.allow_plot_area_edit
+        && !options.polar
+        && tool == Tool::Pan;
+    let edit = options.edit_decorations;
+    // The plot area is typesetting too: it moves with the general unlock or
+    // with its own (`allow_plot_area_edit`).
+    let plot_area_edit = edit || options.allow_plot_area_edit;
     let pixels_per_point = space.pixels_per_point;
     let px = |pos: egui::Pos2| space.px(pos);
     // Read from the response before `ui.input` locks the context: the
@@ -958,6 +1332,8 @@ fn gather(
             snap_modifier: input.modifiers.alt,
             reach_px: PICK_REACH_POINTS * pixels_per_point,
             plot_drag_pans,
+            edit,
+            plot_area_edit,
         }
     })
 }
@@ -1060,6 +1436,7 @@ fn tooltip_text(
             (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
             | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),
             (DataIndex::Cell { x, y, .. }, _) => format!("{name} [{x}, {y}]"),
+            (DataIndex::Range { first, last, .. }, _) => format!("{name} #{first}..={last}"),
             (DataIndex::ContourLevel { level, .. }, _) => format!("{name} level {level}"),
             _ => name,
         }

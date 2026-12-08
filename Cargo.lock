@@ -610,6 +610,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
+ "egui_figure",
  "egui_kittest",
  "egui_plot",
  "figgy-renderer",

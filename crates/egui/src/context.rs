@@ -47,6 +47,32 @@ pub(crate) struct FiggyState {
     pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
 }
 
+/// What a plot has asked of the renderer since it was first shown: counts
+/// for the crate's tests and benchmark (`test-internals`), not part of the
+/// API.
+///
+/// A data change that stays inside the bounds shown uploads its columns
+/// and draws the series again, and moves none of these. A fit moves `fits`;
+/// a change of the axes, title, legend or style draws the grid and the
+/// decoration again and moves their counts.
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlotStats {
+    /// The fits the plot asked the renderer for (see
+    /// [`AutoFit`](crate::AutoFit)).
+    pub fits: u64,
+    /// How many times the grid layer was drawn.
+    pub grid_rasters: u64,
+    /// How many times the decoration layer (axes, labels, title, legend)
+    /// was drawn.
+    pub decoration_rasters: u64,
+    /// A live plot's full calls, each a reduction of the source's visible
+    /// range.
+    pub full_reductions: u64,
+}
+
 /// The figgy renderer installed in an egui-wgpu render state.
 ///
 /// Install it once, from eframe's `wgpu_render_state()` (or any
@@ -171,6 +197,23 @@ impl FiggyContext {
     /// The bytes of GPU memory the plots' charts, views and columns hold.
     pub fn gpu_memory_bytes(&self) -> Result<u64, Error> {
         self.with_state(|state| state.renderer.gpu_memory_usage().live_bytes())
+    }
+
+    /// What the plot `id` has asked of the renderer so far; `None` for an
+    /// id no plot was shown with, or before its first frame was prepared.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub fn plot_stats(&self, id: egui::Id) -> Result<Option<PlotStats>, Error> {
+        self.with_state(|state| {
+            let slot = state.widgets.get(&id)?;
+            let stamps = slot.view.as_ref()?.layer_stamps();
+            Some(PlotStats {
+                fits: slot.fits,
+                grid_rasters: stamps.grid,
+                decoration_rasters: stamps.decoration,
+                full_reductions: slot.full_reductions,
+            })
+        })
     }
 
     /// Removes the plot `id`'s chart, its columns and its registry entry.

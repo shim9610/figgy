@@ -514,45 +514,54 @@ impl<'a> BoxPlot<'a> {
 /// Candlesticks (OHLC): at each `x`, a body from `open` to `close` and a
 /// wick from `low` to `high`, coloured by direction. Drawn as figgy's range
 /// bars.
+///
+/// When the candles would draw narrower than about 3 physical pixels, the
+/// widget summarises them ([`Self::summarize`], default on): it resamples
+/// the host's slices into periods of a power of two of the spacing (first
+/// open, highest high, lowest low, last close), aligned to the first
+/// candle, and uploads only those. The level follows the zoom; a pan keeps
+/// it. A pick of a summary candle reports [`DataIndex::Range`] of the host
+/// rows it covers.
+///
+/// [`DataIndex::Range`]: crate::DataIndex::Range
 pub struct Candles<'a> {
     pub(crate) name: String,
-    x: Source<'a>,
-    open: Source<'a>,
-    high: Source<'a>,
-    low: Source<'a>,
-    close: Source<'a>,
-    slot: f64,
-    width: f32,
+    pub(crate) x: &'a [f64],
+    pub(crate) open: &'a [f64],
+    pub(crate) high: &'a [f64],
+    pub(crate) low: &'a [f64],
+    pub(crate) close: &'a [f64],
+    pub(crate) summarize: bool,
+    /// The summary the plot drew this frame with, when it summarises.
+    pub(crate) summary: Option<std::sync::Arc<crate::summary::Summary>>,
+    pub(crate) slot: f64,
+    pub(crate) width: f32,
     up: egui::Color32,
     down: egui::Color32,
-    revision: u64,
+    pub(crate) revision: u64,
 }
 
 impl<'a> Candles<'a> {
-    /// Candles named `name` over the host's `x`, `open`, `high`, `low` and
-    /// `close` columns.
-    pub fn new<X, O, H, L, C>(
+    /// Candles named `name` over the host's `x` (ascending), `open`,
+    /// `high`, `low` and `close`. The widget reads them to summarise; they
+    /// are lent for the frame and never kept.
+    pub fn new(
         name: impl Into<String>,
-        x: &'a X,
-        open: &'a O,
-        high: &'a H,
-        low: &'a L,
-        close: &'a C,
-    ) -> Self
-    where
-        X: ColumnSource + ?Sized,
-        O: ColumnSource + ?Sized,
-        H: ColumnSource + ?Sized,
-        L: ColumnSource + ?Sized,
-        C: ColumnSource + ?Sized,
-    {
+        x: &'a [f64],
+        open: &'a [f64],
+        high: &'a [f64],
+        low: &'a [f64],
+        close: &'a [f64],
+    ) -> Self {
         Self {
             name: name.into(),
-            x: borrow(x),
-            open: borrow(open),
-            high: borrow(high),
-            low: borrow(low),
-            close: borrow(close),
+            x,
+            open,
+            high,
+            low,
+            close,
+            summarize: true,
+            summary: None,
             slot: 1.0,
             width: 0.7,
             up: egui::Color32::from_rgb(38, 166, 91),
@@ -572,6 +581,31 @@ impl<'a> Candles<'a> {
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
+    }
+
+    /// Whether candles narrower than about 3 px are summarised into coarser
+    /// periods (default on). Off, every host candle is drawn.
+    pub fn summarize(mut self, on: bool) -> Self {
+        self.summarize = on;
+        self
+    }
+
+    /// The host's slices as one OHLC view.
+    pub(crate) fn ohlc(&self) -> crate::summary::Ohlc<'a> {
+        crate::summary::Ohlc {
+            x: self.x,
+            open: self.open,
+            high: self.high,
+            low: self.low,
+            close: self.close,
+        }
+    }
+
+    /// The x spacing of a drawn candle: the period while summarised.
+    fn drawn_slot(&self) -> f64 {
+        self.summary
+            .as_ref()
+            .map_or(self.slot, |summary| summary.period)
     }
 
     /// The colour of a candle that closes at or above its open.
@@ -783,7 +817,12 @@ impl<'a> Item<'a> {
             Self::Histogram(item) => item.revision,
             Self::Heatmap(item) => item.revision,
             Self::BoxPlot(item) => item.revision,
-            Self::Candles(item) => item.revision,
+            // A summary at another level is other data.
+            Self::Candles(item) => item.revision.wrapping_add(
+                item.summary
+                    .as_ref()
+                    .map_or(0, |summary| u64::from(summary.level + 1) << 56),
+            ),
             Self::Band(item) => item.revision,
             Self::Radar(item) => item.revision,
             Self::Surface(item) => item.revision,
@@ -825,13 +864,24 @@ impl<'a> Item<'a> {
                     column(Role::Matrix(index), matrix.as_ref());
                 }
             }
-            Self::Candles(candles) => {
-                column(Role::X, candles.x.as_ref());
-                column(Role::Y, candles.close.as_ref());
-                column(Role::Open, candles.open.as_ref());
-                column(Role::Low, candles.low.as_ref());
-                column(Role::High, candles.high.as_ref());
-            }
+            Self::Candles(candles) => match &candles.summary {
+                Some(summary) => {
+                    column(Role::X, &Borrowed(summary.x.as_slice()));
+                    column(Role::Y, &Borrowed(summary.close.as_slice()));
+                    column(Role::Open, &Borrowed(summary.open.as_slice()));
+                    column(Role::Low, &Borrowed(summary.low.as_slice()));
+                    column(Role::High, &Borrowed(summary.high.as_slice()));
+                }
+                None => {
+                    let ohlc = candles.ohlc();
+                    let n = ohlc.len();
+                    column(Role::X, &Borrowed(&ohlc.x[..n]));
+                    column(Role::Y, &Borrowed(&ohlc.close[..n]));
+                    column(Role::Open, &Borrowed(&ohlc.open[..n]));
+                    column(Role::Low, &Borrowed(&ohlc.low[..n]));
+                    column(Role::High, &Borrowed(&ohlc.high[..n]));
+                }
+            },
             Self::Radar(polygon) => {
                 column(Role::X, &Positions(polygon.values.len()));
                 column(Role::Y, polygon.values.as_ref());
@@ -915,7 +965,7 @@ impl<'a> Item<'a> {
             }
             Self::Candles(candles) => {
                 6_u8.hash(hasher);
-                candles.slot.to_bits().hash(hasher);
+                candles.drawn_slot().to_bits().hash(hasher);
                 candles.width.to_bits().hash(hasher);
                 candles.up.hash(hasher);
                 candles.down.hash(hasher);
@@ -1022,9 +1072,14 @@ impl<'a> Item<'a> {
                     .color(paint(boxes.color))
             }
             Self::Candles(candles) => {
+                // A summary names its period: host candles per drawn one.
+                let label = match &candles.summary {
+                    Some(summary) => format!("{} ({}:1)", candles.name, 1_u64 << summary.level),
+                    None => candles.name.clone(),
+                };
                 let mut series =
                     SeriesConfig::range_bars(series_id, id(Role::X), id(Role::Open), id(Role::Y))
-                        .label(&candles.name)
+                        .label(&label)
                         .color(color(candles.up));
                 if let renderer::data_config::DataRenderType::RangeBars(bars) =
                     &mut series.render_type
@@ -1039,7 +1094,7 @@ impl<'a> Item<'a> {
                         down: color(candles.down),
                         total: None,
                     };
-                    bars.slot_width = Some(candles.slot);
+                    bars.slot_width = Some(candles.drawn_slot());
                 }
                 series
             }

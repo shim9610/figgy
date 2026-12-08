@@ -494,10 +494,10 @@ enum Host {
     /// The candles shown and the candles still to come.
     Candles {
         x: Vec<f64>,
-        open: Vec<f32>,
-        high: Vec<f32>,
-        low: Vec<f32>,
-        close: Vec<f32>,
+        open: Vec<f64>,
+        high: Vec<f64>,
+        low: Vec<f64>,
+        close: Vec<f64>,
         shown: usize,
     },
     /// A level per bearing bin.
@@ -631,18 +631,18 @@ impl Bench {
             },
             Scenario::Candles => {
                 let total = n + capacity;
-                let mut price = 100.0_f32;
+                let mut price = 100.0_f64;
                 let mut open = Vec::with_capacity(total);
                 let mut high = Vec::with_capacity(total);
                 let mut low = Vec::with_capacity(total);
                 let mut close = Vec::with_capacity(total);
                 for i in 0..total {
                     let from = price;
-                    price += unit(i, 11) - 0.5;
+                    price += f64::from(unit(i, 11)) - 0.5;
                     open.push(from);
                     close.push(price);
-                    high.push(from.max(price) + 0.4 * unit(i, 12));
-                    low.push(from.min(price) - 0.4 * unit(i, 13));
+                    high.push(from.max(price) + 0.4 * f64::from(unit(i, 12)));
+                    low.push(from.min(price) - 0.4 * f64::from(unit(i, 13)));
                 }
                 Host::Candles {
                     x: (0..total).map(|i| i as f64).collect(),
@@ -863,7 +863,7 @@ impl Bench {
                     low.last_mut(),
                     close.last_mut(),
                 ) {
-                    *close = open + wave(t) - 0.5;
+                    *close = open + f64::from(wave(t)) - 0.5;
                     *high = open.max(*close) + 0.2;
                     *low = open.min(*close) - 0.2;
                 }
@@ -1114,14 +1114,21 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
             shown,
         } => {
             let end = shown + bench.grown;
-            let x = probe.timed(&x[..end]);
-            let open = probe.timed(&open[..end]);
-            let high = probe.timed(&high[..end]);
-            let low = probe.timed(&low[..end]);
-            let close = probe.timed(&close[..end]);
+            // Candles take the host's slices (the widget reads them to
+            // summarise), so their upload is not probed. Every candle is
+            // drawn, as the other scenarios draw every value.
             plot.show(ui, |plot_ui| {
                 plot_ui.candles(
-                    Candles::new("price", &x, &open, &high, &low, &close).revision(revision),
+                    Candles::new(
+                        "price",
+                        &x[..end],
+                        &open[..end],
+                        &high[..end],
+                        &low[..end],
+                        &close[..end],
+                    )
+                    .summarize(false)
+                    .revision(revision),
                 );
                 probe.arm();
             })

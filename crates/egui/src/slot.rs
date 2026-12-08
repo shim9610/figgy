@@ -168,13 +168,34 @@ pub(crate) struct WidgetSlot {
     /// generation pattern). A changed generation re-uploads; nothing else
     /// does. The values themselves live only in the GPU pool.
     pub(crate) columns: HashMap<String, ColumnGeneration>,
+    /// The candle summaries drawn, by series id, with what they were made
+    /// from: re-made only when the data or the zoom level changes.
+    pub(crate) summaries: HashMap<
+        String,
+        (
+            crate::summary::SummaryKey,
+            std::sync::Arc<crate::summary::Summary>,
+        ),
+    >,
     /// A fingerprint of the builders, items and hidden items the document
     /// was last written from.
     pub(crate) spec: Option<u64>,
     /// Moves whenever a column is re-uploaded or a monotonic group reduced.
     pub(crate) data_generation: u64,
-    /// The data generation and spec the automatic bounds were fitted at.
+    /// The data generation and spec the automatic bounds were last checked
+    /// at (fitted, or found to need no fit).
     pub(crate) fitted: Option<(u64, u64)>,
+    /// The fits the plot asked the renderer for and committed.
+    pub(crate) fits: u64,
+    /// A live plot's full calls: each reduces the source's visible range
+    /// again, so a frame of appends should make none.
+    pub(crate) full_reductions: u64,
+    /// The data's extents at the last fit, as the plot's kind reads them
+    /// from the pool's column statistics: scalars only.
+    pub(crate) fit_extents: Option<crate::shell::DataExtents>,
+    /// A column changed its length, or a record was uploaded, since the
+    /// last fit: the statistics cannot say the bounds still hold.
+    pub(crate) reshaped: bool,
     /// Each monotonic group's last revision, by group name.
     pub(crate) groups: HashMap<String, u64>,
     /// A fingerprint of the annotations the layer was last written from.
@@ -213,10 +234,15 @@ impl WidgetSlot {
             },
             offset_px: [0, 0],
             pointer: Pointer::new(),
+            fits: 0,
+            full_reductions: 0,
+            fit_extents: None,
+            reshaped: false,
             applied_style: None,
             prepare_error: None,
             pixels_per_point: 1.0,
             columns: HashMap::new(),
+            summaries: HashMap::new(),
             spec: None,
             data_generation: 0,
             fitted: None,
