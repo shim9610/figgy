@@ -138,6 +138,26 @@ x navigation stays inside the source the host lends, from its first
 sample to its newest: a zoom out stops when the whole source is shown, and
 a pan back stops at the oldest sample.
 
+`MonotonicBuffer` is a host-owned ring that does the bookkeeping:
+`MonotonicBuffer::new(channels, start, interval).retain(max_samples)`,
+`push(&[&chunk_of_channel_0, ...])` per chunk, and
+`MonotonicGroup::from_buffer(name, &buffer)` each frame. Past the cap a
+push overwrites the oldest samples in place (no growth, no shifting, no
+compaction); each push moves the buffer's revision on by one and is merged
+as an append, and a push that replaced everything moves it by two, which
+the plot reduces again.
+
+```rust,ignore
+let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1e-6).retain(100_000_000);
+// Every frame:
+buffer.push(&[new_samples.as_slice()]);
+MonotonicPlot::new("daq").show(ui, |plot_ui| {
+    plot_ui.group(
+        MonotonicGroup::from_buffer("daq", &buffer).line(MonotonicLine::new("ch0")),
+    );
+});
+```
+
 #### Retention
 
 The plot shows what the host lends and nothing more, so how far a user
@@ -157,11 +177,11 @@ resize, a zoom or pan, or a revision that is not one on) reduces from what
 is lent then, and a paused view over dropped samples shows nothing there
 until the user moves it.
 
-The live examples keep 100 million samples per channel by default
-(`support/retained.rs`): the history fills in chunks of 10M a frame, drawn
+The live examples keep 100 million samples per channel by default in a
+`MonotonicBuffer` (`support/retained.rs`): the history fills in chunks of 10M a frame, drawn
 while it grows, then takes a million live samples a second and drops the
 oldest. `live_dashboard` keeps three channels (1.2 GB of f32 on the host;
-1259 MiB with the buffer's headroom), the gallery's live plot and
+1259 MiB with the generation scratch), the gallery's live plot and
 `monotonic_bench --demo` one (420 MiB). The GPU pool stays at 16 to 50
 MiB: the plot keeps only its envelope. `--samples`, `--chunk` and
 `--rate` change the sizes. Measured headless on lavapipe with
@@ -169,10 +189,10 @@ MiB: the plot keeps only its envelope. `--samples`, `--chunk` and
 
 | | Frame time |
 |---|---|
-| Fill in 10M chunks (10 frames; each reduces the history so far) | median 164 ms, max 248 ms, plus 86 ms to generate a chunk |
-| Fill in 1M chunks (100 frames) | median 147 ms, max 247 ms, plus 9 ms to generate a chunk |
-| Live appends at 1M/s over the whole 100M shown | median 57 ms, p95 64 ms |
-| Zoom to an eighth, pan back and forth, zoom out to all of it | median 68 ms, max 228 ms |
+| Fill in 10M chunks (10 frames; each reduces the history so far) | median 195 ms, max 322 ms, plus 129 ms to generate and push a chunk |
+| Fill in 1M chunks (100 frames) | median 178 ms, max 342 ms, plus 13 ms to generate and push a chunk |
+| Live appends at 1M/s over the whole 100M shown | median 49 ms, p95 60 ms |
+| Zoom to an eighth, pan back and forth, zoom out to all of it | median 76 ms, max 368 ms |
 
 lavapipe draws any plot in about 40 ms a frame here; a GPU adapter draws
 the same frames in a fraction of that.

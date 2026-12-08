@@ -70,6 +70,8 @@ struct Sensors {
     levels: Vec<f64>,
     levels_revision: u64,
     frames: u64,
+    /// The sum and count of each channel's samples since the last update.
+    sums: [(f64, usize); CHANNELS],
 }
 
 impl Sensors {
@@ -79,22 +81,27 @@ impl Sensors {
             levels: vec![0.0; CHANNELS],
             levels_revision: 0,
             frames: 0,
+            sums: [(0.0, 0); CHANNELS],
         }
     }
 
     fn advance(&mut self, dt: f64) {
-        self.stream.step(dt);
+        if self.stream.step(dt) != retained::Step::Idle {
+            for (c, (sum, count)) in self.sums.iter_mut().enumerate() {
+                let chunk = self.stream.last_chunk(c);
+                *sum += chunk.iter().map(|&v| f64::from(v)).sum::<f64>();
+                *count += chunk.len();
+            }
+        }
         self.frames += 1;
         if self.frames.is_multiple_of(60) {
-            // The mean over the last second, from the host's own samples.
-            let tail = (self.stream.rate as usize).min(self.stream.len()).max(1);
-            self.levels = (0..CHANNELS)
-                .map(|c| {
-                    let kept = self.stream.kept(c);
-                    let recent = &kept[kept.len().saturating_sub(tail)..];
-                    recent.iter().map(|&v| f64::from(v)).sum::<f64>() / tail as f64
-                })
+            // The mean over the last second's samples, as they arrived.
+            self.levels = self
+                .sums
+                .iter()
+                .map(|&(sum, count)| sum / count.max(1) as f64)
                 .collect();
+            self.sums = [(0.0, 0); CHANNELS];
             self.levels_revision += 1;
         }
     }
@@ -177,9 +184,6 @@ impl Dashboard {
         });
         let sensors = &self.sensors;
         let stream = &sensors.stream;
-        let kept: [&[f32]; CHANNELS] = std::array::from_fn(|c| stream.kept(c));
-        let fresh: [&[f32]; CHANNELS] = std::array::from_fn(|c| stream.fresh(c));
-        let (source, appended) = stream.sources(&kept, &fresh);
         let mut plot_id = None;
         let mut following = None;
         let mut shown = None;
@@ -194,11 +198,7 @@ impl Dashboard {
                     .width(width * 0.68)
                     .height(height)
                     .show(ui, |plot_ui| {
-                        let mut group =
-                            MonotonicGroup::new("sensors", &source).revision(stream.revision);
-                        if let Some(appended) = appended.as_ref() {
-                            group = group.appended(appended);
-                        }
+                        let mut group = stream.group("sensors");
                         for channel in 0..CHANNELS {
                             group = group.line(
                                 MonotonicLine::new(NAMES[channel])
@@ -243,7 +243,7 @@ impl Dashboard {
                 ui.ctx(),
                 id,
                 scale,
-                &[MonotonicGroup::new("sensors", &source)],
+                &[MonotonicGroup::new("sensors", &stream.buffer)],
             )
             .map_err(|error| error.to_string())
             .and_then(|png| std::fs::write(&path, png).map_err(|error| error.to_string()))

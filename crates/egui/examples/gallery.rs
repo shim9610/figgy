@@ -30,8 +30,8 @@ mod retained;
 
 use egui_figure::{
     Arrows, Band, BarChart, BoxPlot, Candles, Corner, FiggyContext, FiggyOptions, FiggyStyle,
-    HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine,
-    MonotonicPlot, Note, Plot, Points, Span,
+    HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicLine, MonotonicPlot, Note, Plot,
+    Points, Span,
 };
 use egui_figure::{
     Line3D, PieChart, Plot3D, Points3D, PolarPlot, Projection3d, RadarChart, RadarPolygon, Slice,
@@ -372,9 +372,6 @@ impl Gallery {
                             ));
                         });
                     let live = &data.live;
-                    let kept = [live.kept(0)];
-                    let fresh = [live.fresh(0)];
-                    let (source, appended) = live.sources(&kept, &fresh);
                     let gpu = FiggyContext::get(ui.ctx())
                         .and_then(|figgy| figgy.gpu_memory_bytes().ok())
                         .unwrap_or(0);
@@ -390,13 +387,7 @@ impl Gallery {
                         .height(height)
                         .style(style.clone())
                         .show(ui, |plot_ui| {
-                            let mut group = MonotonicGroup::new("live", &source)
-                                .revision(live.revision)
-                                .line(MonotonicLine::new("signal"));
-                            if let Some(appended) = appended.as_ref() {
-                                group = group.appended(appended);
-                            }
-                            plot_ui.group(group);
+                            plot_ui.group(live.group("live").line(MonotonicLine::new("signal")));
                         });
                 });
                 ui.add_space(8.0);

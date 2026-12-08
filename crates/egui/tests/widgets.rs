@@ -4596,3 +4596,104 @@ fn the_gallery_heatmap_and_radar_lock_their_typesetting_by_default() {
         );
     }
 }
+
+/// A plot fed by a wrapped `MonotonicBuffer` draws what a plot fed the
+/// same samples as plain slices draws: first, after pushes merged as
+/// appends past the cap, and zoomed and panned across the ring's wrap
+/// point.
+#[test]
+fn a_buffer_draws_as_its_samples_do_across_the_wrap() {
+    struct Fed {
+        buffer: egui_figure::MonotonicBuffer<f32>,
+        /// The same samples, every one pushed so far.
+        all: Vec<f32>,
+        slices: bool,
+        seen: Seen,
+    }
+    const CAP: usize = 3000;
+    let show = |ui: &mut egui::Ui, fed: &mut Fed| {
+        let kept = &fed.all[fed.all.len() - fed.buffer.len()..];
+        let channels = [kept];
+        let source = MonotonicSlices::new(fed.buffer.start(), 1e-3, &channels);
+        let fresh = [&fed.all[fed.all.len() - fed.buffer.fresh()..]];
+        let appended = MonotonicSlices::new(0.0, 1e-3, &fresh);
+        let group = if fed.slices {
+            // The same append the buffer makes, from plain slices.
+            let group = MonotonicGroup::new("daq", &source).revision(fed.buffer.revision());
+            if fed.buffer.fresh() > 0 {
+                group.appended(&appended)
+            } else {
+                group
+            }
+        } else {
+            MonotonicGroup::from_buffer("daq", &fed.buffer)
+        };
+        let response = MonotonicPlot::new("fed")
+            .style(FiggyStyle::from_visuals(&egui::Visuals::dark()))
+            .show(ui, |plot_ui| {
+                plot_ui.group(group.line(MonotonicLine::new("ch0").color(RED).width(2.0)));
+            });
+        fed.seen.record(&response);
+    };
+    let push = |fed: &mut Fed, n: usize| {
+        let from = fed.all.len();
+        let chunk = wave(n, from);
+        fed.buffer.push(&[chunk.as_slice()]);
+        fed.all.extend_from_slice(&chunk);
+    };
+    let mut images = Vec::new();
+    for slices in [false, true] {
+        let mut fed = Fed {
+            buffer: egui_figure::MonotonicBuffer::new(1, 0.0, 1e-3).retain(CAP),
+            all: Vec::new(),
+            slices,
+            seen: Seen::default(),
+        };
+        push(&mut fed, 2000);
+        let mut harness = harness(&render_state(), (480.0, 320.0), 1.0, show, fed);
+        harness.run_steps(3);
+        let mut shots = vec![harness.render().expect("render")];
+        // Pushes one frame each, past the cap: the ring wraps.
+        for _ in 0..30 {
+            push(harness.state_mut(), 70);
+            harness.step();
+        }
+        assert_eq!(harness.state().buffer.len(), CAP);
+        assert!(harness.state().buffer.pushed() > CAP as u64, "wrapped");
+        harness.run_steps(2);
+        shots.push(harness.render().expect("render"));
+        // Zoomed in on the oldest samples and panned across the wrap point.
+        let rect = harness.state().seen.plot_rect.expect("plot rect");
+        harness.hover_at(rect.center());
+        harness.step();
+        harness.event(egui::Event::Zoom(3.0));
+        harness.run_steps(2);
+        for _ in 0..3 {
+            drag(
+                &mut harness,
+                egui::PointerButton::Primary,
+                rect.center(),
+                rect.center() + egui::vec2(140.0, 0.0),
+                4,
+            );
+        }
+        rest(&mut harness, rect.max - egui::vec2(2.0, 2.0));
+        shots.push(harness.render().expect("render"));
+        no_errors_in(&harness.state().seen);
+        images.push(shots);
+    }
+    for (k, (buffer, slices)) in images[0].iter().zip(&images[1]).enumerate() {
+        assert!(
+            count_color(buffer, RED, 40) > 100,
+            "shot {k}: the line draws"
+        );
+        assert!(
+            buffer.as_raw() == slices.as_raw(),
+            "shot {k}: the buffer draws as the slices do"
+        );
+    }
+}
+
+fn no_errors_in(seen: &Seen) {
+    assert!(seen.errors.is_empty(), "{:?}", seen.errors);
+}

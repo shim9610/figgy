@@ -325,15 +325,7 @@ fn demo_target(args: &Args) -> usize {
 /// The demo's frame: the plot over everything the host keeps. Returns the
 /// plot's follow state and the x span it shows.
 fn show_retained(ui: &mut egui::Ui, stream: &Retained<1>) -> (Option<bool>, Option<f64>) {
-    let kept = [stream.kept(0)];
-    let fresh = [stream.fresh(0)];
-    let (source, appended) = stream.sources(&kept, &fresh);
-    let mut group = MonotonicGroup::new("signal", &source)
-        .revision(stream.revision)
-        .line(MonotonicLine::new("signal"));
-    if let Some(appended) = appended.as_ref() {
-        group = group.appended(appended);
-    }
+    let group = stream.group("signal").line(MonotonicLine::new("signal"));
     let response = MonotonicPlot::new("bench")
         .x_axis_label("t [s]")
         .show(ui, |plot_ui| plot_ui.group(group));
