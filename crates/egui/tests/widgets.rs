@@ -668,9 +668,12 @@ fn the_title_drags() {
         1.0,
         |ui, titled: &mut Titled| {
             let data = &titled.data;
-            let response = Plot::new("titled").title("Title text").show(ui, |plot_ui| {
-                plot_ui.line(Line::new("t", data.xs.as_slice(), data.ys.as_slice()));
-            });
+            let response = Plot::new("titled")
+                .title("Title text")
+                .edit_decorations(true)
+                .show(ui, |plot_ui| {
+                    plot_ui.line(Line::new("t", data.xs.as_slice(), data.ys.as_slice()));
+                });
             titled.seen.record(&response);
         },
         Titled {
@@ -1461,6 +1464,8 @@ fn histogram_and_error_bars_draw() {
 
 struct Marked {
     data: Data,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     /// A Visuals style, dark or light; `None` leaves the plot unstyled.
     dark: Option<bool>,
     note_at: [f64; 2],
@@ -1470,7 +1475,10 @@ struct Marked {
 
 fn show_marked(ui: &mut egui::Ui, marked: &mut Marked) {
     let data = &marked.data;
-    let mut plot = Plot::new("marked").include_y(-1.5).include_y(1.5);
+    let mut plot = Plot::new("marked")
+        .include_y(-1.5)
+        .include_y(1.5)
+        .edit_decorations(marked.edit);
     if let Some(dark) = marked.dark {
         let visuals = if dark {
             egui::Visuals::dark()
@@ -1525,6 +1533,7 @@ fn annotations_draw_select_drag_and_export() {
         show_marked,
         Marked {
             data: sine(50),
+            edit: true,
             dark: None,
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2], [22.0, -1.2]],
@@ -1628,6 +1637,7 @@ fn an_arrow_selects_by_its_index() {
         show_marked,
         Marked {
             data: sine(50),
+            edit: true,
             dark: None,
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2], [30.0, -1.2]],
@@ -1895,6 +1905,7 @@ fn a_restyle_keeps_a_dragged_annotation() {
         show_marked,
         Marked {
             data: sine(50),
+            edit: true,
             dark: Some(true),
             note_at: [3.0, -0.6],
             origins: vec![[20.0, -1.2]],
@@ -1939,6 +1950,8 @@ struct Polar {
     r: Vec<f64>,
     ptheta: Vec<f64>,
     pr: Vec<f64>,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     seen: Seen,
 }
 
@@ -1955,6 +1968,7 @@ fn polar_data() -> Polar {
         r,
         ptheta,
         pr,
+        edit: false,
         seen: Seen::default(),
     }
 }
@@ -1963,6 +1977,7 @@ fn show_polar(ui: &mut egui::Ui, p: &mut Polar) {
     let response = PolarPlot::new("polar")
         .legend(Legend::default())
         .title("Polar")
+        .edit_decorations(p.edit)
         .show(ui, |plot_ui| {
             plot_ui.line(
                 Line::new("rose", p.theta.as_slice(), p.r.as_slice())
@@ -2067,7 +2082,11 @@ fn a_polar_plot_draws_picks_zooms_and_exports() {
 #[test]
 fn a_polar_plot_hides_items_and_drags_its_note() {
     let render_state = render_state();
-    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    let unlocked = Polar {
+        edit: true,
+        ..polar_data()
+    };
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, unlocked);
     harness.run_steps(3);
     let before = harness.render().expect("render");
     // The legend's "ring" row hides the points.
@@ -2115,7 +2134,11 @@ fn a_polar_plot_hides_items_and_drags_its_note() {
 #[test]
 fn a_polar_plot_turns_its_radius_labels() {
     let render_state = render_state();
-    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    let unlocked = Polar {
+        edit: true,
+        ..polar_data()
+    };
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, unlocked);
     harness.run_steps(3);
     let before = harness.render().expect("render");
     let plot = harness.state().seen.plot_rect.expect("plot rect");
@@ -2272,6 +2295,8 @@ fn a_radar_chart_draws_picks_steps_and_exports() {
 
 struct Pie {
     sunburst: bool,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     dark: bool,
     seen: Seen,
 }
@@ -2285,6 +2310,7 @@ fn show_pie(ui: &mut egui::Ui, pie: &mut Pie) {
     let response = PieChart::new("pie")
         .title("Share")
         .donut(0.45)
+        .edit_decorations(pie.edit)
         .style(FiggyStyle::from_visuals(&visuals))
         .show(ui, |p| {
             p.slice(Slice::new("Red", 40.0).color(RED));
@@ -2313,6 +2339,7 @@ fn a_pie_chart_draws_picks_steps_and_exports() {
         show_pie,
         Pie {
             sunburst: false,
+            edit: false,
             dark: true,
             seen: Seen::default(),
         },
@@ -2410,6 +2437,7 @@ fn a_pie_chart_drags_its_title_area_and_note_and_restyles() {
         show_pie,
         Pie {
             sunburst: true,
+            edit: true,
             dark: true,
             seen: Seen::default(),
         },
@@ -3498,6 +3526,8 @@ fn centroid(image: &image::RgbaImage, color: egui::Color32, tolerance: i32) -> O
 
 struct Styled3d {
     scene: Scene,
+    /// Unlocks the typesetting (`edit_decorations`).
+    edit: bool,
     dark: bool,
 }
 
@@ -3510,6 +3540,7 @@ fn show_styled_3d(ui: &mut egui::Ui, s: &mut Styled3d) {
     let scene = &s.scene;
     let response = Plot3D::new("styled")
         .title("Scene")
+        .edit_decorations(s.edit)
         .style(FiggyStyle::from_visuals(&visuals))
         .show(ui, |plot| {
             plot.surface(Surface::new(
@@ -3533,6 +3564,7 @@ fn a_3d_plot_drags_its_title_and_note_and_keeps_its_camera_across_a_restyle() {
         show_styled_3d,
         Styled3d {
             scene: scene(),
+            edit: true,
             dark: true,
         },
     );
@@ -3782,5 +3814,540 @@ fn a_3d_plot_takes_the_host_tick_spacing() {
         "fewer tick labels: {} against {}",
         ink(&host),
         ink(&fitted)
+    );
+}
+
+// ---- the typesetting lock ----
+
+/// Rests the pointer at `at` until the plot settles, so that two renders
+/// differ only by what the gestures between them changed.
+fn rest<S>(harness: &mut Harness<'_, S>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.run_steps(30);
+}
+
+/// The darkest pixel of `image` in the box around `center`: text ink.
+fn ink_near(image: &image::RgbaImage, center: egui::Pos2, half: egui::Vec2) -> egui::Pos2 {
+    let (x0, x1) = ((center.x - half.x) as u32, (center.x + half.x) as u32);
+    let (y0, y1) = ((center.y - half.y) as u32, (center.y + half.y) as u32);
+    (y0..=y1.min(image.height() - 1))
+        .flat_map(|y| (x0..=x1.min(image.width() - 1)).map(move |x| (x, y)))
+        .min_by_key(|&(x, y)| {
+            let p = image.get_pixel(x, y).0;
+            u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+        })
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("ink")
+}
+
+struct Typeset {
+    data: Data,
+    edit: bool,
+}
+
+fn show_typeset(ui: &mut egui::Ui, t: &mut Typeset) {
+    let data = &t.data;
+    let response = Plot::new("typeset")
+        .title("Title text")
+        .x_axis_label("time")
+        .y_axis_label("level")
+        .legend(Legend::default())
+        .include_y(-2.0)
+        .include_y(2.0)
+        .edit_decorations(t.edit)
+        .show(ui, |plot_ui| {
+            plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()).color(RED));
+            plot_ui.note(Note::new("note", [3.0, -1.2], "A boxed note").fill(GREEN));
+        });
+    t.data.seen.record(&response);
+}
+
+/// The places a pointer can land on a rectangular plot's typesetting.
+struct Places {
+    title: egui::Pos2,
+    legend: egui::Pos2,
+    y_ticks: egui::Pos2,
+    x_title: egui::Pos2,
+    note: egui::Pos2,
+    /// Empty plot area, away from the line.
+    empty: egui::Pos2,
+    /// Where the pointer rests: the chart's bottom right corner.
+    corner: egui::Pos2,
+}
+
+fn typeset(edit: bool) -> (Harness<'static, Typeset>, Places, image::RgbaImage) {
+    let mut harness = harness(
+        &render_state(),
+        (640.0, 420.0),
+        1.0,
+        show_typeset,
+        Typeset {
+            data: sine(50),
+            edit,
+        },
+    );
+    harness.run_steps(3);
+    let seen = &harness.state().data.seen;
+    let (rect, plot) = (seen.rect.expect("rect"), seen.plot_rect.expect("plot rect"));
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    let note = (to_screen(seen, [3.0, -1.2]) + egui::vec2(30.0, 10.0)).round();
+    let empty = to_screen(seen, [25.0, 1.6]).round();
+    rest(&mut harness, corner);
+    let image = harness.render().expect("render");
+    // The legend's row: its red swatch in the plot's top band, above the
+    // line; the row's text is to the right of it.
+    let swatch = (plot.top() as u32..plot.top() as u32 + 40)
+        .flat_map(|y| (plot.center().x as u32..plot.right() as u32).map(move |x| (x, y)))
+        .find(|&(x, y)| close(*image.get_pixel(x, y), RED, 110))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("the legend's swatch");
+    let places = Places {
+        title: ink_near(
+            &image,
+            egui::pos2(rect.center().x, (rect.top() + plot.top()) / 2.0),
+            egui::vec2(40.0, (plot.top() - rect.top()) / 2.0 - 2.0),
+        ),
+        legend: swatch + egui::vec2(30.0, 2.0),
+        y_ticks: ink_near(
+            &image,
+            egui::pos2(plot.left() - 16.0, plot.center().y),
+            egui::vec2(12.0, 60.0),
+        ),
+        x_title: ink_near(
+            &image,
+            egui::pos2(plot.center().x, rect.bottom() - 12.0),
+            egui::vec2(40.0, 9.0),
+        ),
+        note,
+        empty,
+        corner,
+    };
+    (harness, places, image)
+}
+
+/// Rule 6, locked by default: a rectangular plot's title, legend, axes,
+/// annotations and plot area take no pointer. A click on one selects
+/// nothing and a drag from one pans exactly as a drag from the plot does.
+#[test]
+fn a_plot_locks_its_typesetting_by_default() {
+    let shift = egui::vec2(40.0, 24.0);
+    let primary = egui::PointerButton::Primary;
+
+    // The reference: the same drag, started on the empty plot.
+    let (mut reference, places, _) = typeset(false);
+    let before = reference.state().data.seen.bounds.expect("bounds");
+    drag(
+        &mut reference,
+        primary,
+        places.empty,
+        places.empty + shift,
+        4,
+    );
+    rest(&mut reference, places.corner);
+    let panned = reference.render().expect("render");
+    let panned_bounds = reference.state().data.seen.bounds.expect("bounds");
+    assert_ne!(before, panned_bounds, "the drag pans");
+    drop(reference);
+
+    let starts = |p: &Places| {
+        [
+            ("title", p.title),
+            ("legend", p.legend),
+            ("y tick labels", p.y_ticks),
+            ("x axis title", p.x_title),
+            ("note", p.note),
+        ]
+    };
+    for (name, _) in starts(&places) {
+        let (mut harness, places, baseline) = typeset(false);
+        let at = starts(&places)
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("place")
+            .1;
+        // A click selects nothing: no selection box, no selected item.
+        click(&mut harness, at);
+        rest(&mut harness, places.corner);
+        if name != "legend" {
+            let clicked = harness.render().expect("render");
+            assert!(
+                baseline.as_raw() == clicked.as_raw(),
+                "a click on the {name} changes nothing"
+            );
+        } else {
+            // The legend's click still hides its item, and shows it again.
+            click(&mut harness, at);
+            rest(&mut harness, places.corner);
+        }
+        assert_eq!(harness.state().data.seen.selected_annotation, None);
+        // Escape has nothing to clear.
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, places.corner);
+        let escaped = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == escaped.as_raw(),
+            "Escape after a click on the {name} changes nothing"
+        );
+        // A drag from it pans the plot as a drag from the plot does.
+        drag(&mut harness, primary, at, at + shift, 4);
+        rest(&mut harness, places.corner);
+        let dragged = harness.render().expect("render");
+        assert_eq!(
+            harness.state().data.seen.bounds,
+            Some(panned_bounds),
+            "a drag from the {name} pans"
+        );
+        assert!(
+            panned.as_raw() == dragged.as_raw(),
+            "a drag from the {name} moves nothing but the view"
+        );
+        assert!(
+            harness.state().data.seen.errors.is_empty(),
+            "{:?}",
+            harness.state().data.seen.errors
+        );
+    }
+
+    // A click on the empty plot selects no plot area.
+    let (mut harness, places, baseline) = typeset(false);
+    click(&mut harness, places.empty);
+    rest(&mut harness, places.corner);
+    let clicked = harness.render().expect("render");
+    assert!(
+        baseline.as_raw() == clicked.as_raw(),
+        "a click on the plot shows no selection box"
+    );
+    drop(harness);
+
+    // The control: unlocked, the same gestures select and move.
+    let (mut harness, places, baseline) = typeset(true);
+    let bounds = harness.state().data.seen.bounds;
+    drag(&mut harness, primary, places.title, places.title + shift, 4);
+    harness.key_press(egui::Key::Escape);
+    rest(&mut harness, places.corner);
+    let moved = harness.render().expect("render");
+    assert_eq!(
+        harness.state().data.seen.bounds,
+        bounds,
+        "the title's drag does not pan"
+    );
+    assert!(baseline.as_raw() != moved.as_raw(), "the title moved");
+    click(&mut harness, places.note);
+    assert_eq!(
+        harness.state().data.seen.selected_annotation.as_deref(),
+        Some("note")
+    );
+    click(&mut harness, places.empty);
+    rest(&mut harness, places.corner);
+    let selected = harness.render().expect("render");
+    assert!(
+        moved.as_raw() != selected.as_raw(),
+        "the plot area shows its selection"
+    );
+}
+
+/// A polar plot's title, radius labels, note and plot area stay put.
+#[test]
+fn a_polar_plot_locks_its_typesetting_by_default() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (560.0, 480.0), 1.0, show_polar, polar_data());
+    harness.run_steps(3);
+    let rect = harness.state().seen.rect.expect("rect");
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let baseline = harness.render().expect("render");
+    let center = plot.center();
+    let radius_px = plot.width().min(plot.height()) / 2.0;
+    let note = plot.min + egui::vec2(0.02 * plot.width() + 20.0, 0.02 * plot.height() + 8.0);
+    assert!(note_at(&baseline, note), "the note draws");
+    let places = [
+        (
+            "title",
+            ink_near(
+                &baseline,
+                egui::pos2(rect.center().x, rect.top() + 14.0),
+                egui::vec2(40.0, 12.0),
+            ),
+        ),
+        (
+            "radius labels",
+            ink_near(
+                &baseline,
+                egui::pos2(center.x, center.y - 20.0 - radius_px * 0.375),
+                egui::vec2(12.0, radius_px * 0.375),
+            ),
+        ),
+        ("note", note),
+        ("plot area", center + egui::vec2(6.0, 6.0)),
+    ];
+    for (name, at) in places {
+        click(&mut harness, at);
+        assert_eq!(
+            harness.state().seen.selected_annotation,
+            None,
+            "a click on the {name} selects no annotation"
+        );
+        harness.key_press(egui::Key::Escape);
+        drag(
+            &mut harness,
+            egui::PointerButton::Primary,
+            at,
+            at + egui::vec2(70.0, 50.0),
+            5,
+        );
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, corner);
+        let after = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == after.as_raw(),
+            "a click and a drag on the {name} change nothing"
+        );
+    }
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+/// A pie chart's title, note, slice labels and pie area stay put, and its
+/// slices still select.
+#[test]
+fn a_pie_chart_locks_its_typesetting_by_default() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (520.0, 420.0),
+        1.0,
+        show_pie,
+        Pie {
+            sunburst: false,
+            edit: false,
+            dark: true,
+            seen: Seen::default(),
+        },
+    );
+    harness.run_steps(3);
+    let rect = harness.state().seen.rect.expect("rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let baseline = harness.render().expect("render");
+    let low = (rect.bottom() - 0.2 * rect.height()) as u32;
+    let (sum, n) = (0..baseline.width())
+        .flat_map(|x| (low..baseline.height()).map(move |y| (x, y)))
+        .filter(|&(x, y)| close(*baseline.get_pixel(x, y), GREEN, 40))
+        .fold((egui::Vec2::ZERO, 0.0), |(sum, n), (x, y)| {
+            (sum + egui::vec2(x as f32, y as f32), n + 1.0)
+        });
+    assert!(n > 200.0, "the note draws");
+    let red = centroid(&baseline, RED, 70).expect("the red slice");
+    let places = [
+        ("title", egui::pos2(rect.center().x, rect.top() + 36.0)),
+        ("note", (sum / n).to_pos2()),
+        ("pie area", rect.center() + egui::vec2(0.0, 10.0)),
+        ("slice label", red),
+    ];
+    for (name, at) in places {
+        if name != "slice label" {
+            click(&mut harness, at);
+            assert_eq!(harness.state().seen.selected_annotation, None);
+            assert_eq!(harness.state().seen.selected, None);
+        }
+        drag(
+            &mut harness,
+            egui::PointerButton::Primary,
+            at,
+            at + egui::vec2(-90.0, 30.0),
+            5,
+        );
+        rest(&mut harness, corner);
+        let after = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == after.as_raw(),
+            "a click and a drag on the {name} change nothing"
+        );
+    }
+    // The data selection stays on.
+    click(&mut harness, red);
+    assert!(
+        harness.state().seen.selected.is_some(),
+        "a click still selects a slice"
+    );
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+}
+
+fn styled_3d(edit: bool) -> (Harness<'static, Styled3d>, egui::Pos2, image::RgbaImage) {
+    let mut harness = harness(
+        &render_state(),
+        (560.0, 460.0),
+        1.0,
+        show_styled_3d,
+        Styled3d {
+            scene: scene(),
+            edit,
+            dark: true,
+        },
+    );
+    harness.run_steps(3);
+    let rect = harness.state().scene.seen.rect.expect("rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let image = harness.render().expect("render");
+    (harness, corner, image)
+}
+
+/// A 3D plot's title, colour bar and note stay put: a click on one selects
+/// nothing and shows no selection box, and a drag from one moves neither
+/// the title nor the note (it orbits the camera, as a drag from the box
+/// does, and the colour bar follows the box).
+#[test]
+fn a_3d_plot_locks_its_typesetting_by_default() {
+    let primary = egui::PointerButton::Primary;
+    let coloured = |p: &image::Rgba<u8>| {
+        let [r, g, b, _] = p.0.map(i32::from);
+        (r - g).abs().max((g - b).abs()).max((r - b).abs()) > 40
+    };
+    // The colour bar's strip: the right-most column with a long coloured
+    // run.
+    let strip = |image: &image::RgbaImage| {
+        (0..image.width()).rev().find(|&x| {
+            (0..image.height())
+                .filter(|&y| coloured(image.get_pixel(x, y)))
+                .count()
+                > 100
+        })
+    };
+    // The title's band: the rows above the box.
+    let title_band =
+        |image: &image::RgbaImage| image.as_raw()[..(40 * image.width() * 4) as usize].to_vec();
+    let places = |harness: &Harness<'_, Styled3d>, image: &image::RgbaImage| {
+        let rect = harness.state().scene.seen.rect.expect("rect");
+        let plot = harness.state().scene.seen.plot_rect.expect("plot rect");
+        [
+            ("title", egui::pos2(rect.center().x, rect.top() + 16.0)),
+            (
+                "colour bar",
+                egui::pos2(
+                    strip(image).expect("the colour bar") as f32 - 2.0,
+                    plot.center().y,
+                ),
+            ),
+            ("note", centroid(image, GREEN, 40).expect("the note")),
+        ]
+    };
+    let (harness, _, baseline) = styled_3d(false);
+    let names = places(&harness, &baseline).map(|(name, _)| name);
+    drop(harness);
+    for name in names {
+        let (mut harness, corner, baseline) = styled_3d(false);
+        let at = places(&harness, &baseline)
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("place")
+            .1;
+        let note = centroid(&baseline, GREEN, 40).expect("the note");
+        click(&mut harness, at);
+        assert_eq!(
+            harness.state().scene.seen.selected_annotation,
+            None,
+            "a click on the {name} selects no annotation"
+        );
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, corner);
+        let clicked = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == clicked.as_raw(),
+            "a click on the {name} changes nothing"
+        );
+        drag(&mut harness, primary, at, at + egui::vec2(60.0, 30.0), 4);
+        rest(&mut harness, corner);
+        let after = harness.render().expect("render");
+        assert!(
+            title_band(&baseline) == title_band(&after),
+            "after the {name}: the title stays"
+        );
+        let moved = centroid(&after, GREEN, 40).expect("the note");
+        assert!(
+            (moved - note).length() < 1.0,
+            "after the {name}: the note stays ({note:?} -> {moved:?})"
+        );
+        assert!(
+            harness.state().scene.seen.errors.is_empty(),
+            "{:?}",
+            harness.state().scene.seen.errors
+        );
+    }
+
+    // The control: unlocked, a drag from the title moves it.
+    let (mut harness, corner, baseline) = styled_3d(true);
+    let title = places(&harness, &baseline)[0].1;
+    drag(
+        &mut harness,
+        primary,
+        title,
+        title + egui::vec2(-150.0, 0.0),
+        5,
+    );
+    rest(&mut harness, corner);
+    let moved = harness.render().expect("render");
+    assert!(
+        title_band(&baseline) != title_band(&moved),
+        "the unlocked title moved"
+    );
+}
+
+/// A live plot's plot area and tick labels stay put.
+#[test]
+fn a_live_plot_locks_its_typesetting_by_default() {
+    let render_state = render_state();
+    let mut state = live(400);
+    state.window = vec![0.2; 400];
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, state);
+    harness.run_steps(3);
+    let rect = harness.state().seen.rect.expect("rect");
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let corner = rect.max - egui::vec2(3.0, 3.0);
+    rest(&mut harness, corner);
+    let baseline = harness.render().expect("render");
+    // A click on the empty plot selects no plot area, and neither does one
+    // on the tick labels.
+    let ticks = ink_near(
+        &baseline,
+        egui::pos2(plot.left() - 16.0, plot.center().y),
+        egui::vec2(12.0, 60.0),
+    );
+    for at in [egui::pos2(plot.center().x, plot.top() + 20.0), ticks] {
+        click(&mut harness, at);
+        harness.key_press(egui::Key::Escape);
+        rest(&mut harness, corner);
+        let clicked = harness.render().expect("render");
+        assert!(
+            baseline.as_raw() == clicked.as_raw(),
+            "a click at {at:?} changes nothing"
+        );
+    }
+    // A drag on the plot's right edge resizes nothing.
+    let edge = egui::pos2(plot.right(), plot.center().y);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        edge,
+        edge + egui::vec2(-80.0, 0.0),
+        4,
+    );
+    assert_eq!(
+        harness.state().seen.plot_rect,
+        Some(plot),
+        "the plot area kept its size"
+    );
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
     );
 }

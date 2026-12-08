@@ -48,12 +48,15 @@ pub(crate) struct FiggyState {
 }
 
 /// What a plot has asked of the renderer since it was first shown: counts
-/// a host can read to see what a frame cost.
+/// for the crate's tests and benchmark (`test-internals`), not part of the
+/// API.
 ///
 /// A data change that stays inside the bounds shown uploads its columns
 /// and draws the series again, and moves none of these. A fit moves `fits`;
 /// a change of the axes, title, legend or style draws the grid and the
 /// decoration again and moves their counts.
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PlotStats {
@@ -195,6 +198,8 @@ impl FiggyContext {
 
     /// What the plot `id` has asked of the renderer so far; `None` for an
     /// id no plot was shown with, or before its first frame was prepared.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
     pub fn plot_stats(&self, id: egui::Id) -> Result<Option<PlotStats>, Error> {
         self.with_state(|state| {
             let slot = state.widgets.get(&id)?;

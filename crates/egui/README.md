@@ -57,10 +57,10 @@ if let Some(hovered) = &response.hovered {
   `width`, `style`, `radius`, `shape`, `fill`, …).
 - **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
   and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
-  and drawn on figgy's annotation layer. A click selects one
-  (`PlotResponse::selected_annotation` names it) and a drag moves it; the
-  moved position stays, across restyles, until the host changes the plot's
-  annotations.
+  and drawn on figgy's annotation layer. With `.edit_decorations(true)` a
+  click selects one (`PlotResponse::selected_annotation` names it) and a
+  drag moves it; the moved position stays, across restyles, until the host
+  changes the plot's annotations.
 - **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
   of yours. The plot uploads it to the GPU on first use and again only
   when the item's `revision` or length changes; the GPU pool holds the only
@@ -87,8 +87,7 @@ if let Some(hovered) = &response.hovered {
   that changes its number of categories or cells, and a box plot's
   summaries, always ask for a fit. A plot with a `Heatmap` is
   fitted tight: its axis ends are the outer edges of its first and last
-  cells. `FiggyContext::plot_stats(id)` reports how many fits a plot asked
-  for and how often its grid and decoration were drawn.
+  cells.
 
 ### Live plots
 
@@ -489,23 +488,32 @@ Add `--static` for the idle frame.
 | Hover | A GPU pick: `PlotResponse::hovered`, and a tooltip with the datum or the pointer's coordinates |
 | Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
 | Arrow keys, Escape | Step the selection, clear it |
-| Drag the title, legend, axes, labels | Moves them |
-| Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
+| Drag the title, legend, axes, labels, colour bar, plot area | Only with `.edit_decorations(true)`: moves them (the plot area's handles resize it) |
+| Click or drag an annotation | Only with `.edit_decorations(true)`: selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
+
+The typesetting is locked by default: the title, legend, axes and their
+titles, tick labels, colour bar, plot area, annotations and slice labels
+take no pointer and show no selection box, and a drag that starts on one
+pans (or orbits) as a drag on the plot does. Pan, zoom, box zoom, reset,
+hover, data selection, the arrow keys, a legend click and the live
+Live/Paused toggle work either way. `.edit_decorations(true)` unlocks the
+typesetting on any plot widget, `PieChart` included;
+`allow_plot_area_edit(true)` unlocks the plot area alone.
 
 On a live plot, a pan or zoom of x reduces the visible samples from the
 lent source at the new range, and a pan back pauses its follow (see "Live
 plots"). On a `PolarPlot` or `RadarChart` a zoom or
 a scroll zooms the radius and a double click resets it (the angle has
-nothing linear to pan); the radius label ray turns when dragged and each
-category label drags. On a `PieChart`, a hover lifts the slice, a click
-selects it, the arrow keys step ring by ring, and the title, the pie
-(moved, or resized by its handles) and the slice labels drag. On a
+nothing linear to pan); unlocked, the radius label ray turns when dragged
+and each category label drags. On a `PieChart`, a hover lifts the slice, a click
+selects it, the arrow keys step ring by ring, and, unlocked, the title,
+the pie (moved, or resized by its handles) and the slice labels drag. On a
 `Plot3D` a drag orbits the camera, a scroll or a pinch moves it closer or
 farther, and a double click returns to the builder's camera and the fitted
 ranges. A hover or click picks what the pixel shows: a surface cell
 (`DataIndex::Cell`), a point or a line vertex (`DataIndex::Point`) or a
-floor contour; the arrow keys step the selection, and the title, legend,
-colour bar, axes and labels drag. Linked axes and cursors do not apply to
+floor contour; the arrow keys step the selection, and, unlocked, the
+title, legend, colour bar, axes and labels drag. Linked axes and cursors do not apply to
 3D plots.
 
 ## Styles, DPI and export

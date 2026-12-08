@@ -54,11 +54,13 @@ pub enum AutoFit {
     /// follow the data. A revision whose extent is the same asks nothing.
     Always,
     /// Fit only when the data leaves the bounds shown. The bounds grow and
-    /// do not shrink until a reset, so the axes hold still while the data
-    /// moves inside them. The default.
+    /// shrink again only on a reset (a double click), so the axes hold
+    /// still while the data moves inside them. The default.
     #[default]
     Grow,
-    /// Fit on the first data and on a reset only.
+    /// Fit on the first data and on a reset (a double click) only. Later
+    /// data that leaves the bounds is not followed: the bounds stay and the
+    /// data outside them is clipped at the plot's edge.
     Once,
 }
 
@@ -95,6 +97,8 @@ pub(crate) struct Options {
     pub(crate) follow: bool,
     /// When automatic bounds are fitted again after a data change.
     pub(crate) auto_fit: AutoFit,
+    /// The user may select, move and resize the plot's typesetting.
+    pub(crate) edit_decorations: bool,
 }
 
 impl Default for Options {
@@ -126,6 +130,7 @@ impl Default for Options {
             three_d: false,
             follow: true,
             auto_fit: AutoFit::default(),
+            edit_decorations: false,
         }
     }
 }
@@ -229,6 +234,22 @@ macro_rules! plot_builders {
             /// Zoom to a box dragged with the secondary button (default: on).
             pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
                 self.options.allow_boxed_zoom = on;
+                self
+            }
+
+            /// Let the user select, move and resize the plot's typesetting
+            /// with the pointer: the title, the legend, the axes with their
+            /// tick labels and titles, the colour bar, the plot area and the
+            /// annotations (default: off).
+            ///
+            /// A plot is locked by default: none of these takes the pointer
+            /// or shows a selection box, so a click or drag on an axis
+            /// moves nothing. A drag that starts on one pans the plot where
+            /// panning applies. Panning, zooming, the reset, hover, the
+            /// data selection, the arrow keys and a legend click to hide an
+            /// item work either way.
+            pub fn edit_decorations(mut self, on: bool) -> Self {
+                self.options.edit_decorations = on;
                 self
             }
 

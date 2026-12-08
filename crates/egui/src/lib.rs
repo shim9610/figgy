@@ -68,7 +68,10 @@ mod slot;
 mod style;
 
 pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
-pub use context::{FiggyContext, FiggyOptions, PlotStats};
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
+pub use context::PlotStats;
+pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;
 pub use items::{

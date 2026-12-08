@@ -328,13 +328,7 @@ pub(crate) fn show<R, K: PlotKind>(
         offset,
     };
     let nav = navigation(ui, &response, rect, space, options, &mut memory);
-    let events = gather(
-        ui,
-        &response,
-        rect,
-        space,
-        options.allow_drag && !options.allow_plot_area_edit && !options.polar,
-    );
+    let events = gather(ui, &response, rect, space, options);
     let clicked_at = response
         .clicked()
         .then(|| response.interact_pointer_pos())
@@ -1040,8 +1034,13 @@ fn gather(
     response: &egui::Response,
     rect: egui::Rect,
     space: Space,
-    plot_drag_pans: bool,
+    options: &Options,
 ) -> Events {
+    let plot_drag_pans = options.allow_drag && !options.allow_plot_area_edit && !options.polar;
+    let edit = options.edit_decorations;
+    // The plot area is typesetting too: it moves with the general unlock or
+    // with its own (`allow_plot_area_edit`).
+    let plot_area_edit = edit || options.allow_plot_area_edit;
     let pixels_per_point = space.pixels_per_point;
     let px = |pos: egui::Pos2| space.px(pos);
     // Read from the response before `ui.input` locks the context: the
@@ -1082,6 +1081,8 @@ fn gather(
             snap_modifier: input.modifiers.alt,
             reach_px: PICK_REACH_POINTS * pixels_per_point,
             plot_drag_pans,
+            edit,
+            plot_area_edit,
         }
     })
 }
