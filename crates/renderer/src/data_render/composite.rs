@@ -131,6 +131,231 @@ impl SeriesLayers<'_> {
     }
 }
 
+/// Where a paint call draws (#581): the pixel size of the pass's colour
+/// attachment and, optionally, a clip the host's own region imposes and a
+/// signed offset that moves the chart.
+///
+/// A paint call sets the pass's scissor itself, and a pass has one scissor,
+/// so a scissor the host set before the call is lost. A host that draws
+/// inside a clipped region (a scroll area of its UI) passes that region as
+/// the **clip**: every scissor of the call is intersected with it, the
+/// viewports stay as they are, so the pixels inside the clip are those of
+/// the unclipped draw and nothing outside it is touched. A clip that misses
+/// the target or the chart records nothing.
+///
+/// A chart area and a radial area are unsigned, so a chart whose corner
+/// lies left of or above the target (a widget scrolled out through the top
+/// of a window) cannot name its place. The host prepares it at an unsigned
+/// place and passes the difference as the **offset**: the paint moves
+/// every viewport and scissor by it, so the chart keeps its place and size
+/// and is cut by the target, as it is on the right and bottom. Picks and
+/// hit maps keep the prepared coordinates: map a pointer at target pixel
+/// `p` to `p - offset`.
+///
+/// ```
+/// use renderer::PaintTarget;
+/// use renderer::layout::Rect;
+///
+/// // A chart prepared at (0, 40) and drawn 25 px left of the target,
+/// // inside a host region 300 px tall.
+/// let target = PaintTarget::new((800, 600))
+///     .with_offset([-25, 0])
+///     .with_clip(Rect {
+///         x: 0,
+///         y: 100,
+///         width: 800,
+///         height: 300,
+///     });
+/// assert_eq!(target.size(), (800, 600));
+/// assert_eq!(target.offset(), [-25, 0]);
+/// assert_eq!(PaintTarget::new((800, 600)).clip(), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaintTarget {
+    size: (u32, u32),
+    clip: Option<Rect>,
+    offset: [i32; 2],
+}
+
+impl PaintTarget {
+    /// A target of `size` physical pixels, with no clip and no offset.
+    pub fn new(size: (u32, u32)) -> Self {
+        Self {
+            size,
+            clip: None,
+            offset: [0, 0],
+        }
+    }
+
+    /// The target clipped to `clip`, a rectangle in physical target pixels;
+    /// the part of it outside the target is ignored.
+    pub fn with_clip(self, clip: Rect) -> Self {
+        Self {
+            clip: Some(clip),
+            ..self
+        }
+    }
+
+    /// The target clipped to the rectangle of `size` at `corner`, in
+    /// physical target pixels, where the corner may lie left of or above the
+    /// target: the part of the rectangle on the target is the clip, as
+    /// [`Self::with_clip`] takes it. A host whose clip is signed (a region
+    /// scrolled partly off its window) passes it as it is.
+    ///
+    /// ```
+    /// use renderer::PaintTarget;
+    /// use renderer::layout::Rect;
+    ///
+    /// // A clip 300 px wide that starts 40 px left of the target.
+    /// let target = PaintTarget::new((800, 600)).with_clip_at([-40, 100], (300, 200));
+    /// assert_eq!(
+    ///     target.clip(),
+    ///     Some(Rect {
+    ///         x: 0,
+    ///         y: 100,
+    ///         width: 260,
+    ///         height: 200,
+    ///     })
+    /// );
+    /// ```
+    pub fn with_clip_at(self, corner: [i32; 2], size: (u32, u32)) -> Self {
+        let edge = |from: i32, length: u32| {
+            let lo = i64::from(from).max(0);
+            let hi = (i64::from(from) + i64::from(length)).max(lo);
+            (lo as u32, (hi - lo).min(i64::from(u32::MAX)) as u32)
+        };
+        let (x, width) = edge(corner[0], size.0);
+        let (y, height) = edge(corner[1], size.1);
+        self.with_clip(Rect {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
+    /// The target with everything the paint places moved by `offset`
+    /// physical pixels, which may be negative or positive. [`Self::place`]
+    /// computes it for a chart whose corner is signed.
+    ///
+    /// A host may also keep a chart prepared at one place and express its
+    /// whole position as the offset: moving it (scrolling) then changes
+    /// only the paint, and nothing is laid out or rastered again.
+    pub fn with_offset(self, offset: [i32; 2]) -> Self {
+        Self { offset, ..self }
+    }
+
+    /// Where to prepare a chart of `size` whose corner is at `corner` in
+    /// physical target pixels, and the target that paints it there.
+    ///
+    /// A chart area and a radial area are unsigned, and a corner may lie
+    /// left of or above the target. The returned rectangle is the chart's
+    /// true size at the corner with its negative coordinates replaced by 0:
+    /// prepare the chart there (the chart area of a Cartesian chart, the
+    /// `area` of a radial frame). The returned target carries the
+    /// difference as its offset, so the paint puts the chart back at
+    /// `corner` and the target cuts it. The size is never changed: a chart
+    /// partly off the target is cut, not squeezed.
+    ///
+    /// ```
+    /// use renderer::PaintTarget;
+    /// use renderer::layout::Rect;
+    ///
+    /// // A 400 x 300 chart whose corner is 25 px left of the target.
+    /// let (area, target) = PaintTarget::new((800, 600)).place([-25, 40], (400, 300));
+    /// assert_eq!(
+    ///     area,
+    ///     Rect {
+    ///         x: 0,
+    ///         y: 40,
+    ///         width: 400,
+    ///         height: 300,
+    ///     }
+    /// );
+    /// assert_eq!(target.offset(), [-25, 0]);
+    /// // A corner on the target needs no offset.
+    /// let (area, target) = PaintTarget::new((800, 600)).place([10, 20], (400, 300));
+    /// assert_eq!((area.x, area.y), (10, 20));
+    /// assert_eq!(target.offset(), [0, 0]);
+    /// ```
+    pub fn place(self, corner: [i32; 2], size: (u32, u32)) -> (Rect, Self) {
+        let area = Rect {
+            x: corner[0].max(0) as u32,
+            y: corner[1].max(0) as u32,
+            width: size.0,
+            height: size.1,
+        };
+        (area, self.with_offset([corner[0].min(0), corner[1].min(0)]))
+    }
+
+    /// The pixel size of the colour attachment.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// The host's clip, if any.
+    pub fn clip(&self) -> Option<Rect> {
+        self.clip
+    }
+
+    /// The offset the paint moves the chart by.
+    pub fn offset(&self) -> [i32; 2] {
+        self.offset
+    }
+
+    /// The corner of `r` moved by the offset: where its viewport starts,
+    /// which may lie left of or above the target.
+    pub(crate) fn origin(&self, r: Rect) -> [i64; 2] {
+        [
+            i64::from(r.x) + i64::from(self.offset[0]),
+            i64::from(r.y) + i64::from(self.offset[1]),
+        ]
+    }
+
+    /// Set `pass`'s viewport to `r` moved by the offset. It may reach past
+    /// the target on any side: what is drawn into it keeps its pixel grid
+    /// where the target cuts it (#573).
+    pub(crate) fn set_viewport(&self, pass: &mut wgpu::RenderPass<'_>, r: Rect) {
+        let [x, y] = self.origin(r);
+        pass.set_viewport(
+            x as f32,
+            y as f32,
+            r.width as f32,
+            r.height as f32,
+            0.0,
+            1.0,
+        );
+    }
+
+    /// `r` moved by the offset and cut by the target and the clip: the
+    /// scissor of a draw into `r`. `None` when nothing of it is left, so
+    /// callers skip the draw.
+    pub(crate) fn clamp(&self, r: Rect) -> Option<Rect> {
+        let [x, y] = self.origin(r);
+        let (mut x0, mut y0) = (x.max(0), y.max(0));
+        let mut x1 = (x + i64::from(r.width)).min(i64::from(self.size.0));
+        let mut y1 = (y + i64::from(r.height)).min(i64::from(self.size.1));
+        if let Some(clip) = self.clip {
+            x0 = x0.max(i64::from(clip.x));
+            y0 = y0.max(i64::from(clip.y));
+            x1 = x1.min(i64::from(clip.x) + i64::from(clip.width));
+            y1 = y1.min(i64::from(clip.y) + i64::from(clip.height));
+        }
+        (x1 > x0 && y1 > y0).then(|| Rect {
+            x: x0 as u32,
+            y: y0 as u32,
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
+        })
+    }
+}
+
+impl From<(u32, u32)> for PaintTarget {
+    fn from(size: (u32, u32)) -> Self {
+        Self::new(size)
+    }
+}
+
 /// Clamp a rect into `(0..target.0, 0..target.1)`. Returns `None` if the
 /// clamped width or height is zero so callers can skip the draw entirely.
 pub(crate) fn clamp_rect_to_target(r: Rect, target: (u32, u32)) -> Option<Rect> {

@@ -471,3 +471,195 @@ fn a_multisampled_target_draws_the_chart() {
         "the export changed under 4x"
     );
 }
+
+// A host clip (#581) cuts the frame and its annotation layer: inside the
+// clip the pixels are those of the unclipped region draw, byte for byte,
+// outside it the target keeps its clear colour, at 1x and 4x. A clip that
+// misses the region records nothing, and a wrong size is still refused.
+// At 4x on llvmpipe, which applies the scissor per sample, the one-pixel
+// ring on the clip's edge is not compared; every other adapter compares it.
+#[test]
+fn a_host_clip_cuts_the_region_and_leaves_the_rest_untouched() {
+    let c = chart();
+    for samples in [1, 4] {
+        let mut r = cache(samples);
+        let edge_ring = samples > 1 && r.gpu.device().adapter_info().name.contains("llvmpipe");
+        let frame = r.prepare(&c, SIZE, 1.0).unwrap();
+        let annotations = r.prepare_annotations(&c, SIZE, 1.0).unwrap();
+        let (w, h) = frame.size();
+        for (x, y) in [(40, 30), (41, 33)] {
+            let target = (x + w + 20, y + h + 20);
+            let area = Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            };
+            // Across the pie, the title and the annotation arrow.
+            let clip = Rect {
+                x: x + 11,
+                y: y + 20,
+                width: w / 2,
+                height: h - 31,
+            };
+            let draw = |r: &mut RadialCache, to: crate::PaintTarget| {
+                let record = |pass: &mut wgpu::RenderPass<'_>| {
+                    frame.draw_to(pass, to, area).unwrap();
+                    annotations.draw_overlay_to(pass, to, area).unwrap();
+                };
+                if samples == 1 {
+                    r.render_rgba_blocking(target, CLEAR, record).unwrap().rgba
+                } else {
+                    render_resolved(r, target, samples, record)
+                }
+            };
+            let whole = draw(&mut r, target.into());
+            let clipped = draw(&mut r, crate::PaintTarget::new(target).with_clip(clip));
+            let mut inked = 0usize;
+            for py in 0..target.1 {
+                for px_x in 0..target.0 {
+                    let inside = px_x >= clip.x
+                        && px_x < clip.x + clip.width
+                        && py >= clip.y
+                        && py < clip.y + clip.height;
+                    // llvmpipe applies a multisampled pass's scissor per
+                    // sample when it is smaller than the viewport, so
+                    // there, and only there, the ring of pixels on the
+                    // clip's edge is left out at 4x.
+                    let near =
+                        |v: u32, lo: u32, hi: u32| v + 1 == lo || v == lo || v + 1 == hi || v == hi;
+                    if edge_ring
+                        && px_x + 1 >= clip.x
+                        && px_x <= clip.x + clip.width
+                        && py + 1 >= clip.y
+                        && py <= clip.y + clip.height
+                        && (near(px_x, clip.x, clip.x + clip.width)
+                            || near(py, clip.y, clip.y + clip.height))
+                    {
+                        continue;
+                    }
+                    let got = px(&clipped, target.0, px_x, py);
+                    let want = if inside {
+                        px(&whole, target.0, px_x, py)
+                    } else {
+                        CLEAR_RGBA8
+                    };
+                    assert_eq!(got, want, "{samples}x at ({x}, {y}): pixel ({px_x}, {py})");
+                    inked += usize::from(inside && want != CLEAR_RGBA8);
+                }
+            }
+            assert!(inked > 1000, "the clip holds ink ({inked} px)");
+            let miss = Rect {
+                x: 0,
+                y: 0,
+                width: x,
+                height: target.1,
+            };
+            let nothing = draw(&mut r, crate::PaintTarget::new(target).with_clip(miss));
+            assert!(
+                nothing.chunks_exact(4).all(|p| p == CLEAR_RGBA8),
+                "a clip beside the region records nothing"
+            );
+        }
+        let wrong = Rect {
+            x: 0,
+            y: 0,
+            width: w + 1,
+            height: h,
+        };
+        let _ = render_resolved(&r, (w + 1, h), 4, |pass| {
+            let to = crate::PaintTarget::new((w + 1, h)).with_clip(wrong);
+            assert!(frame.draw_to(pass, to, wrong).is_err());
+            assert!(annotations.draw_overlay_to(pass, to, wrong).is_err());
+        });
+    }
+}
+
+// A radial chart placed partly left of or above the target (#581) keeps its
+// place and size and is cut by the target: drawn with a negative offset,
+// the frame and its annotation layer are the same draw without one, moved,
+// and the rest of the target keeps its clear colour. Out through the top,
+// the left and both, even and odd offsets, 1x and 4x. An even offset is
+// byte for byte; an odd one moves edge antialiasing only. Picks keep the
+// frame's chart-local positions: the slice under a visible pixel is the
+// one picked at that pixel's place in the frame.
+#[test]
+fn a_region_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
+    let c = chart().with_style(RadialStyle::new().with_outline(RadialOutline::default()));
+    for samples in [1, 4] {
+        let mut r = cache(samples);
+        let frame = r.prepare(&c, SIZE, 1.0).unwrap();
+        let annotations = r.prepare_annotations(&c, SIZE, 1.0).unwrap();
+        let (w, h) = frame.size();
+        let area = Rect {
+            x: 40,
+            y: 30,
+            width: w,
+            height: h,
+        };
+        let target = (area.x + w + 20, area.y + h + 20);
+        let draw = |r: &mut RadialCache, to: crate::PaintTarget| {
+            let record = |pass: &mut wgpu::RenderPass<'_>| {
+                frame.draw_to(pass, to, area).unwrap();
+                annotations.draw_overlay_to(pass, to, area).unwrap();
+            };
+            if samples == 1 {
+                r.render_rgba_blocking(target, CLEAR, record).unwrap().rgba
+            } else {
+                render_resolved(r, target, samples, record)
+            }
+        };
+        let whole = draw(&mut r, target.into());
+        for (dx, dy) in [(0u32, 110u32), (130, 0), (130, 110), (131, 113)] {
+            let context = format!("moved by (-{dx}, -{dy}) {samples}x");
+            let to = crate::PaintTarget::new(target).with_offset([-(dx as i32), -(dy as i32)]);
+            let moved = draw(&mut r, to);
+            let even = dx % 2 == 0 && dy % 2 == 0;
+            let (mut apart, mut far, mut compared, mut picked_slices) = (0usize, 0usize, 0usize, 0);
+            for y in 0..target.1 {
+                for x in 0..target.0 {
+                    let got = px(&moved, target.0, x, y);
+                    if x + dx >= target.0 || y + dy >= target.1 {
+                        assert_eq!(got, CLEAR_RGBA8, "{context}: pixel ({x}, {y})");
+                        continue;
+                    }
+                    let want = px(&whole, target.0, x + dx, y + dy);
+                    let off = (0..4).map(|c| got[c].abs_diff(want[c])).max().unwrap();
+                    compared += 1;
+                    apart += usize::from(off > 0);
+                    far += usize::from(off > 48);
+                    assert!(
+                        !even || off == 0,
+                        "{context}: pixel ({x}, {y}): {got:?} for {want:?}"
+                    );
+                    // A pure slice colour on a coarse grid: the pick at
+                    // the pixel's place in the frame answers that slice.
+                    let red = got[0] > 250 && got[1] < 5 && got[2] < 5;
+                    let blue = got[2] > 250 && got[0] < 5 && got[1] < 5;
+                    if samples == 1 && x % 29 == 0 && y % 23 == 0 && (red || blue) {
+                        let local = [
+                            (x + dx - area.x) as f32 + 0.5,
+                            (y + dy - area.y) as f32 + 0.5,
+                        ];
+                        let picked = frame.pick(local).unwrap().resolve_blocking().unwrap();
+                        let index = usize::from(blue);
+                        assert_eq!(
+                            picked,
+                            Some(RadialTarget { group: 0, index }),
+                            "{context}: pixel ({x}, {y})"
+                        );
+                        picked_slices += 1;
+                    }
+                }
+            }
+            assert!(
+                apart * 50 < compared && far * 2000 < compared,
+                "{context}: {apart} of {compared} pixels differ, {far} by more than 48 levels"
+            );
+            assert!(
+                samples != 1 || picked_slices > 5,
+                "{context}: picks on the visible part ({picked_slices})"
+            );
+        }
+    }
+}
