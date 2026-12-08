@@ -33,6 +33,8 @@ pub(crate) trait ErasedSource: Sync {
         options: MonotonicAppend,
     ) -> renderer::Result<MonotonicUpdate>;
     fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s>;
+    /// The x of the source's last sample.
+    fn newest_x(&self) -> f64;
 }
 
 impl<S: MonotonicSource + Sync> ErasedSource for S {
@@ -56,6 +58,10 @@ impl<S: MonotonicSource + Sync> ErasedSource for S {
 
     fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s> {
         MonotonicGroupRef::new(name, self)
+    }
+
+    fn newest_x(&self) -> f64 {
+        self.start() + self.len().saturating_sub(1) as f64 * self.interval()
     }
 }
 
@@ -114,7 +120,8 @@ impl MonotonicLine {
 /// revision changes, and when the view or the plot's width changes. With
 /// [`Self::appended`], a revision one past the last merges only the new
 /// samples (M4): the window slides while the plot follows the data, and
-/// stays where it is while the user has panned or zoomed.
+/// stays where it is while the user has panned back (see
+/// [`MonotonicPlot`]'s "Following").
 pub struct MonotonicGroup<'a> {
     name: String,
     source: &'a dyn ErasedSource,
@@ -189,6 +196,25 @@ impl<'a> MonotonicGroup<'a> {
 /// The plot keeps no samples (M3): each frame lends the sources, and the
 /// plot reduces from them only when they changed. Panning and zooming the x
 /// axis reduces the visible samples from the source at the new range.
+///
+/// # Following
+///
+/// A live plot follows its newest samples: each append slides the window,
+/// and its right edge stays on the newest sample. x and y are independent,
+/// so a zoom or pan of y never stops it.
+///
+/// - **A zoom in x while following** changes the window's span and keeps
+///   the right edge on the newest sample, wherever the pointer is.
+/// - **A pan back in x** (a drag or scroll mostly along x, towards older
+///   samples, or a box zoom) pauses the follow. The window stays where the
+///   user put it while samples keep arriving.
+/// - **The follow resumes** when the user pans the window's right edge
+///   forward to the newest sample, on a double click (which also
+///   autoscales), and through [`Self::set_following`].
+///
+/// [`Self::follow`] sets the initial state, and
+/// [`PlotResponse::following`](crate::PlotResponse::following) reports it
+/// each frame, so a host can draw a "Live" toggle.
 #[derive(Clone, Debug)]
 pub struct MonotonicPlot {
     id: egui::Id,
@@ -209,6 +235,22 @@ impl MonotonicPlot {
     /// The plot's id.
     pub fn id(&self) -> egui::Id {
         self.id
+    }
+
+    /// Whether the plot starts following its newest samples (default
+    /// `true`). It is read when the plot is first shown; afterwards the
+    /// user and [`Self::set_following`] decide.
+    pub fn follow(mut self, follow: bool) -> Self {
+        self.options.follow = follow;
+        self
+    }
+
+    /// Follows the newest samples of the live plot `plot` (`true`) or
+    /// pauses it where it is (`false`), from its next frame. Resuming puts
+    /// the window's right edge on the newest sample at its present span.
+    pub fn set_following(ctx: &egui::Context, plot: egui::Id, following: bool) {
+        ctx.data_mut(|data| data.insert_temp(shell::follow_request_id(plot), following));
+        ctx.request_repaint();
     }
 
     /// Shows the plot with the groups `build` adds.
@@ -397,6 +439,8 @@ impl PlotKind for Live<'_> {
         // The data: a group never reduced, or whose revision moved, is
         // reduced again; one revision on with the new samples given merges
         // only them.
+        // While the plot follows, an append slides the window; while it is
+        // paused the window stays and the append only grows the data.
         let manual_x = frame.manual.map(|bounds| bounds.x());
         let mut reduced = false;
         for group in &self.groups {
@@ -404,16 +448,36 @@ impl PlotKind for Live<'_> {
             if last == Some(group.revision) {
                 continue;
             }
+            let newest = group.source.newest_x();
+            // The window at the newest sample, at the span shown.
+            let at_newest = |[min, max]: [f64; 2]| MonotonicRange::X {
+                min: newest - (max - min),
+                max: newest,
+            };
             let mut chart = renderer.monotonic_chart(id)?;
             match (last, group.appended) {
                 (Some(last), Some(new)) if last.checked_add(1) == Some(group.revision) => {
-                    new.append(
+                    let slid = new.append(
                         &mut chart,
                         &group.name,
-                        MonotonicAppend::new(manual_x.is_none()),
-                    )?;
+                        MonotonicAppend::new(frame.following),
+                    );
+                    if slid.is_err() && frame.following {
+                        // A slide the envelope cannot make (the window was
+                        // paused while samples arrived beyond its edge): a
+                        // full call at the newest sample, from the source.
+                        let shown = shell::bounds_of(chart.config()?).x();
+                        group
+                            .source
+                            .full(&mut chart, &group.name, at_newest(shown))?;
+                    } else {
+                        slid?;
+                    }
                 }
                 _ => match manual_x {
+                    Some(x) if frame.following => {
+                        group.source.full(&mut chart, &group.name, at_newest(x))?;
+                    }
                     Some([min, max]) => {
                         group.source.full(
                             &mut chart,
@@ -518,6 +582,13 @@ impl PlotKind for Live<'_> {
             .iter()
             .flat_map(|group| group.lines.iter().map(|line| line.name.as_str()))
             .collect()
+    }
+
+    fn newest_x(&self) -> Option<f64> {
+        self.groups
+            .iter()
+            .map(|group| group.source.newest_x())
+            .reduce(f64::max)
     }
 }
 

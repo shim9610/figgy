@@ -201,6 +201,16 @@ pub struct PlotResponse<R> {
     /// [`Arrows`](crate::Arrows) item is `"name#index"`), set by a click on
     /// it; a drag moves it.
     pub selected_annotation: Option<String>,
+    /// Whether a live plot ([`MonotonicPlot`](crate::MonotonicPlot)) is
+    /// following its newest samples (`Some(true)`) or paused where the user
+    /// panned it (`Some(false)`); `None` for every other plot. Change it
+    /// with [`MonotonicPlot::set_following`](crate::MonotonicPlot::set_following).
+    pub following: Option<bool>,
+    /// Whether the selected sample of a live plot is inside the shown
+    /// window; `None` with no selection or on another plot. A selected
+    /// sample that slid out of the window keeps its index and loses its
+    /// ring: a host may clear or keep it.
+    pub selected_in_view: Option<bool>,
     /// The error of a call this frame refused. The plot keeps drawing the
     /// chart as it was.
     pub error: Option<Error>,
