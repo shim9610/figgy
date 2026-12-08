@@ -1223,8 +1223,8 @@ fn edge_chart(
 // markers alike, at 1x and 4x. Every pixel it covers, chrome and data, is
 // the pixel of the same frame painted into a target that holds the whole
 // panel, byte for byte, at an even and an odd offset, and a pick on the
-// visible part finds the series. A rectangular panel, which draws its
-// bodies directly when clipped, is clipped the same way.
+// visible part finds the series. A rectangular panel blits its cached
+// bodies the same way (#581), so it is the uncut draw byte for byte too.
 #[test]
 fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
     let _fonts = font_lock();
@@ -1243,7 +1243,7 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
             for kind in ["surface", "line", "points", "flat"] {
                 let (id, mut view) = edge_chart(&mut r, panel, kind, true);
                 let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);
-                let mut frame = prepare(&mut r, id, &mut view);
+                let frame = prepare(&mut r, id, &mut view);
                 assert!(
                     frame
                         .items
@@ -1251,14 +1251,6 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
                         .all(|item| item.resident_display.is_some()),
                     "{kind}: the panel has its composite"
                 );
-                if kind == "flat" {
-                    // A clipped rectangular panel draws its bodies directly,
-                    // so the whole panel is drawn directly too: the cache
-                    // rounds a few levels apart from the direct draw.
-                    for item in &mut frame.items {
-                        item.resident_display = None;
-                    }
-                }
                 let bare_frame = prepare(&mut r, bare, &mut bare_view);
                 let full = try_paint(&r, &frame, samples, whole).unwrap();
                 for size in [(cut.0, whole.1), (whole.0, cut.1), cut] {
@@ -1454,11 +1446,9 @@ fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
 // the pixel of the same frame painted without one, moved by the offset, and
 // the rest of the target keeps its clear colour. Out through the top, the
 // left and both, at an even and an odd offset, 1x and 4x, for a rectangular
-// chart, an annotated one and 3D panels (a surface, 3D markers). A 3D
-// panel's pixels are the same byte for byte; a rectangular panel's direct
-// draw differs in edge antialiasing only, within the pinned mean and 99th
-// percentile. A pick at the prepared position of a visible data pixel
-// finds the series.
+// chart, an annotated one and 3D panels (a surface, 3D markers), byte for
+// byte: every cut panel blits its cached bodies. A pick at the prepared
+// position of a visible data pixel finds the series.
 #[test]
 fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
     let _fonts = font_lock();
@@ -1476,16 +1466,8 @@ fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
             let series = if kind == "noted" { "noted" } else { kind };
             let (id, mut view) = edge_chart(&mut r, panel, kind, true);
             let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);
-            let mut frame = prepare(&mut r, id, &mut view);
+            let frame = prepare(&mut r, id, &mut view);
             let bare_frame = prepare(&mut r, bare, &mut bare_view);
-            if kind == "flat" || kind == "noted" {
-                // A rectangular panel the target cuts draws its bodies
-                // directly, so the whole panel is drawn directly too: the
-                // cache rounds a few levels apart from the direct draw.
-                for item in &mut frame.items {
-                    item.resident_display = None;
-                }
-            }
             let whole = try_paint(&r, &frame, samples, size).unwrap();
             for (dx, dy) in [
                 (0, 110),
@@ -1499,9 +1481,6 @@ fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
                 let to = crate::PaintTarget::new(size).with_offset([-(dx as i32), -(dy as i32)]);
                 let moved = try_paint(&r, &frame, samples, to).unwrap();
                 let without = try_paint(&r, &bare_frame, samples, to).unwrap();
-                let even = dx % 2 == 0 && dy % 2 == 0;
-                let (mut apart, mut far, mut compared, mut worst) = (0usize, 0usize, 0usize, 0u8);
-                let (mut sum, mut levels) = (0u64, [0usize; 256]);
                 for py in 0..size.1 {
                     for px in 0..size.0 {
                         let i = ((py * size.0 + px) * 4) as usize;
@@ -1509,13 +1488,11 @@ fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
                         if px + dx < size.0 && py + dy < size.1 {
                             let j = (((py + dy) * size.0 + px + dx) * 4) as usize;
                             let want = &whole[j..j + 4];
-                            let off = (0..4).map(|c| got[c].abs_diff(want[c])).max().unwrap();
-                            compared += 1;
-                            apart += usize::from(off > 0);
-                            far += usize::from(off > 48);
-                            worst = worst.max(off);
-                            sum += u64::from(off);
-                            levels[off as usize] += 1;
+                            assert!(
+                                got == want,
+                                "{context}: pixel ({px}, {py}) is the unmoved frame's: \
+                                 {got:?} for {want:?}"
+                            );
                         } else {
                             assert!(
                                 got == [255u8; 4],
@@ -1524,36 +1501,6 @@ fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
                         }
                     }
                 }
-                let mean = sum as f64 / compared as f64;
-                let p99 = {
-                    let mut left = compared / 100;
-                    (0..=255u8)
-                        .rev()
-                        .find(|&level| {
-                            let n = levels[level as usize];
-                            let found = n > left;
-                            left = left.saturating_sub(n);
-                            found
-                        })
-                        .unwrap_or(0)
-                };
-                // A 3D panel blits its composite: the same pixels. A flat
-                // panel the target cuts draws its bodies directly: at an
-                // even offset a handful of antialiased pixels round one
-                // or two levels apart, and at an odd one the GPU pairs its
-                // derivative quads differently, so the edge antialiasing
-                // of the series moves, and nothing else.
-                let flat = kind == "flat" || kind == "noted";
-                let (mean_limit, p99_limit, worst_limit) = match (flat, even) {
-                    (false, _) => (0.0, 0, 0),
-                    (true, true) => (0.001, 0, 2),
-                    (true, false) => (1.0, 16, 48),
-                };
-                assert!(
-                    mean <= mean_limit && p99 <= p99_limit && worst <= worst_limit && far == 0,
-                    "{context}: mean difference {mean}, 99th percentile {p99}, worst {worst}, \
-                     {apart} of {compared} pixels"
-                );
                 // A data pixel on the visible part, picked at its prepared
                 // position.
                 let inked = |px: u32, py: u32| {

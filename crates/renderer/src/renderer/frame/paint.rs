@@ -371,25 +371,17 @@ impl Renderer {
                     // untouched.
                     // Bundle every series's primitives for the panel into one call.
 
-                    // Cached bodies cover the whole panel; a flat panel the
-                    // target clips draws them directly, as before. A 3D
-                    // panel's data draws only through its composite, with
-                    // its depth, so it blits the composite clipped by the
-                    // target (#573).
-                    let cached = item
-                        .resident_display
-                        .as_ref()
-                        .filter(|_| {
-                            target.holds(panel_rect)
-                                || series_layers
-                                    .piece(0)
-                                    .iter()
-                                    .any(data_render::SeriesLayers::draws_3d)
-                        })
-                        .map(|display| AxisLayer {
-                            pipeline: &item.axis_pipeline,
-                            bind_group: &display.bind_group,
-                        });
+                    // Cached bodies cover the whole panel, and the panel's
+                    // viewport is the whole panel wherever the target or the
+                    // clip cuts it (#573, #581), so a cut panel blits them
+                    // as an uncut one does: the same pixels at any place.
+                    // Before #573 the viewport was the visible part of the
+                    // panel, which a panel-sized blit would have squeezed,
+                    // so a cut flat panel drew its bodies directly.
+                    let cached = item.resident_display.as_ref().map(|display| AxisLayer {
+                        pipeline: &item.axis_pipeline,
+                        bind_group: &display.bind_group,
+                    });
                     super::composite::draw_chart_panel(
                         pass,
                         target,

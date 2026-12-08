@@ -241,15 +241,6 @@ impl PaintTarget {
         );
     }
 
-    /// Whether `r`, moved by the offset, lies wholly on the target.
-    pub(crate) fn holds(&self, r: Rect) -> bool {
-        let [x, y] = self.origin(r);
-        x >= 0
-            && y >= 0
-            && x + i64::from(r.width) <= i64::from(self.size.0)
-            && y + i64::from(r.height) <= i64::from(self.size.1)
-    }
-
     /// `r` moved by the offset and cut by the target and the clip: the
     /// scissor of a draw into `r`. `None` when nothing of it is left, so
     /// callers skip the draw.
