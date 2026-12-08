@@ -55,6 +55,15 @@ if let Some(hovered) = &response.hovered {
   `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
   lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
   `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Candle summaries**: `Candles` takes the host's `&[f64]` slices (x
+  ascending, open, high, low, close). When candles would draw narrower
+  than about 3 physical pixels, the widget resamples them into periods of
+  a power of two of the spacing, aligned to the first candle (first open,
+  highest high, lowest low, last close), and uploads only those; the
+  legend shows the ratio (`price (64:1)`). The level follows the zoom, a
+  pan keeps it, and a pick of a summary candle reports
+  `DataIndex::Range { first, last }` of the host rows it covers.
+  `.summarize(false)` draws every candle.
 - **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
   and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
   and drawn on figgy's annotation layer. With `.edit_decorations(true)` a

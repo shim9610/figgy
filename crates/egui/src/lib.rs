@@ -67,6 +67,7 @@ mod response;
 mod shell;
 mod slot;
 mod style;
+mod summary;
 
 pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
 pub use buffer::MonotonicBuffer;

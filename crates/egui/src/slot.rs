@@ -168,6 +168,15 @@ pub(crate) struct WidgetSlot {
     /// generation pattern). A changed generation re-uploads; nothing else
     /// does. The values themselves live only in the GPU pool.
     pub(crate) columns: HashMap<String, ColumnGeneration>,
+    /// The candle summaries drawn, by series id, with what they were made
+    /// from: re-made only when the data or the zoom level changes.
+    pub(crate) summaries: HashMap<
+        String,
+        (
+            crate::summary::SummaryKey,
+            std::sync::Arc<crate::summary::Summary>,
+        ),
+    >,
     /// A fingerprint of the builders, items and hidden items the document
     /// was last written from.
     pub(crate) spec: Option<u64>,
@@ -233,6 +242,7 @@ impl WidgetSlot {
             prepare_error: None,
             pixels_per_point: 1.0,
             columns: HashMap::new(),
+            summaries: HashMap::new(),
             spec: None,
             data_generation: 0,
             fitted: None,

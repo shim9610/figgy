@@ -414,6 +414,77 @@ impl General<'_> {
     /// A record, and a category or cell column that changed its length,
     /// mark the slot `reshaped`: statistics cannot say the bounds still
     /// hold.
+    /// Summarises each candle item that would draw narrower than a few
+    /// pixels at the view shown, reusing the summary while its data and
+    /// level hold.
+    fn summarize_candles(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        id: renderer::ChartId,
+    ) -> Result<(), Error> {
+        let config = renderer.chart(id)?.config();
+        let [min, max] = shell::bounds_of(config).x();
+        let width = config
+            .data_area()
+            .ok()
+            .map_or(0.0, |area| f64::from(area.0.width));
+        // A data selection on a series whose summary changed names a row
+        // of the old summary: it ends.
+        let mut stale: Option<String> = None;
+        for (index, item) in self.items.iter_mut().enumerate() {
+            let Item::Candles(candles) = item else {
+                continue;
+            };
+            let series = format!("item{index}");
+            let was = slot.summaries.get(&series).map(|(key, _)| key.level);
+            let level = if candles.summarize {
+                crate::summary::level(candles.slot, f64::from(candles.width), max - min, width)
+            } else {
+                0
+            };
+            if level == 0 {
+                slot.summaries.remove(&series);
+                candles.summary = None;
+                if was.is_some() {
+                    stale = Some(series);
+                }
+                continue;
+            }
+            if was != Some(level) {
+                stale = Some(series.clone());
+            }
+            let ohlc = candles.ohlc();
+            let key = crate::summary::SummaryKey {
+                revision: candles.revision,
+                len: ohlc.len(),
+                level,
+            };
+            let summary = match slot.summaries.get(&series) {
+                Some((made, summary)) if *made == key => summary.clone(),
+                _ => {
+                    let summary = ohlc.summarize(candles.slot, level);
+                    slot.summaries.insert(series, (key, summary.clone()));
+                    summary
+                }
+            };
+            candles.summary = Some(summary);
+        }
+        if let Some(series) = stale {
+            let mut config = renderer.chart(id)?.config().clone();
+            if config.picked_data.as_ref().is_some_and(|selection| {
+                selection
+                    .refs
+                    .iter()
+                    .any(|picked| picked.series_id() == series)
+            }) {
+                config.picked_data = None;
+                renderer.chart_mut(id)?.set_config(config)?;
+            }
+        }
+        Ok(())
+    }
+
     fn upload(
         &self,
         renderer: &mut Renderer,
@@ -513,6 +584,9 @@ impl PlotKind for General<'_> {
         };
         self.plot = Some(frame.id);
         frame.hidden.clone_into(&mut self.hidden);
+        if !self.created {
+            self.summarize_candles(renderer, slot, id)?;
+        }
         if self.created {
             // The columns `create` uploaded: record their generations.
             for (index, item) in self.items.iter().enumerate() {
