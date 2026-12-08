@@ -214,10 +214,96 @@ impl PaintTarget {
         }
     }
 
+    /// The target clipped to the rectangle of `size` at `corner`, in
+    /// physical target pixels, where the corner may lie left of or above the
+    /// target: the part of the rectangle on the target is the clip, as
+    /// [`Self::with_clip`] takes it. A host whose clip is signed (a region
+    /// scrolled partly off its window) passes it as it is.
+    ///
+    /// ```
+    /// use renderer::PaintTarget;
+    /// use renderer::layout::Rect;
+    ///
+    /// // A clip 300 px wide that starts 40 px left of the target.
+    /// let target = PaintTarget::new((800, 600)).with_clip_at([-40, 100], (300, 200));
+    /// assert_eq!(
+    ///     target.clip(),
+    ///     Some(Rect {
+    ///         x: 0,
+    ///         y: 100,
+    ///         width: 260,
+    ///         height: 200,
+    ///     })
+    /// );
+    /// ```
+    pub fn with_clip_at(self, corner: [i32; 2], size: (u32, u32)) -> Self {
+        let edge = |from: i32, length: u32| {
+            let lo = i64::from(from).max(0);
+            let hi = (i64::from(from) + i64::from(length)).max(lo);
+            (lo as u32, (hi - lo).min(i64::from(u32::MAX)) as u32)
+        };
+        let (x, width) = edge(corner[0], size.0);
+        let (y, height) = edge(corner[1], size.1);
+        self.with_clip(Rect {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
     /// The target with everything the paint places moved by `offset`
-    /// physical pixels, which may be negative.
+    /// physical pixels, which may be negative or positive. [`Self::place`]
+    /// computes it for a chart whose corner is signed.
+    ///
+    /// A host may also keep a chart prepared at one place and express its
+    /// whole position as the offset: moving it (scrolling) then changes
+    /// only the paint, and nothing is laid out or rastered again.
     pub fn with_offset(self, offset: [i32; 2]) -> Self {
         Self { offset, ..self }
+    }
+
+    /// Where to prepare a chart of `size` whose corner is at `corner` in
+    /// physical target pixels, and the target that paints it there.
+    ///
+    /// A chart area and a radial area are unsigned, and a corner may lie
+    /// left of or above the target. The returned rectangle is the chart's
+    /// true size at the corner with its negative coordinates replaced by 0:
+    /// prepare the chart there (the chart area of a Cartesian chart, the
+    /// `area` of a radial frame). The returned target carries the
+    /// difference as its offset, so the paint puts the chart back at
+    /// `corner` and the target cuts it. The size is never changed: a chart
+    /// partly off the target is cut, not squeezed.
+    ///
+    /// ```
+    /// use renderer::PaintTarget;
+    /// use renderer::layout::Rect;
+    ///
+    /// // A 400 x 300 chart whose corner is 25 px left of the target.
+    /// let (area, target) = PaintTarget::new((800, 600)).place([-25, 40], (400, 300));
+    /// assert_eq!(
+    ///     area,
+    ///     Rect {
+    ///         x: 0,
+    ///         y: 40,
+    ///         width: 400,
+    ///         height: 300,
+    ///     }
+    /// );
+    /// assert_eq!(target.offset(), [-25, 0]);
+    /// // A corner on the target needs no offset.
+    /// let (area, target) = PaintTarget::new((800, 600)).place([10, 20], (400, 300));
+    /// assert_eq!((area.x, area.y), (10, 20));
+    /// assert_eq!(target.offset(), [0, 0]);
+    /// ```
+    pub fn place(self, corner: [i32; 2], size: (u32, u32)) -> (Rect, Self) {
+        let area = Rect {
+            x: corner[0].max(0) as u32,
+            y: corner[1].max(0) as u32,
+            width: size.0,
+            height: size.1,
+        };
+        (area, self.with_offset([corner[0].min(0), corner[1].min(0)]))
     }
 
     /// The pixel size of the colour attachment.

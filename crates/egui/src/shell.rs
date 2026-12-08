@@ -724,20 +724,18 @@ fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
 /// A chart area is unsigned, and a widget scrolled out through the top or
 /// left of the window has a negative corner. The chart is prepared at its
 /// true size with the negative coordinates of its corner replaced by 0, and
-/// the paint moves it back by the difference (`PaintTarget::with_offset`,
-/// #581), so it keeps its place and size and the target cuts it.
+/// the paint moves it back by the difference (`PaintTarget::place`, #581),
+/// so it keeps its place and size and the target cuts it.
 pub(crate) fn place_px(rect: egui::Rect, pixels_per_point: f32) -> (Rect, [i32; 2]) {
     let x0 = (rect.min.x * pixels_per_point).round();
     let y0 = (rect.min.y * pixels_per_point).round();
     let x1 = (rect.max.x * pixels_per_point).round().max(x0 + 1.0);
     let y1 = (rect.max.y * pixels_per_point).round().max(y0 + 1.0);
-    let panel = Rect {
-        x: x0.max(0.0) as u32,
-        y: y0.max(0.0) as u32,
-        width: (x1 - x0) as u32,
-        height: (y1 - y0) as u32,
-    };
-    (panel, [x0.min(0.0) as i32, y0.min(0.0) as i32])
+    // The size is the widget's, whatever its corner: `place` only moves it.
+    // The target's size plays no part in the split.
+    let (panel, placed) = renderer::PaintTarget::new((0, 0))
+        .place([x0 as i32, y0 as i32], ((x1 - x0) as u32, (y1 - y0) as u32));
+    (panel, placed.offset())
 }
 
 /// The chart's pixel space: the target's physical pixels, less the offset

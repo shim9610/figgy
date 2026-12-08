@@ -465,21 +465,14 @@ impl egui_wgpu::CallbackTrait for PiePaint {
             return;
         };
         // The frame's region: its own size at the widget's corner in
-        // physical pixels. A radial area is unsigned, so a corner left of
-        // or above the target is placed at 0 and the paint moves the frame
-        // back by the difference (#581).
+        // physical pixels. A radial area is unsigned, so `place` puts a
+        // corner left of or above the target at 0 and the paint moves the
+        // frame back by the difference (#581).
         // egui's own pixel viewport is clamped to the screen, so the corner
         // is taken from the callback's rectangle in points.
         let left = (info.viewport.min.x * info.pixels_per_point).round() as i32;
         let top = (info.viewport.min.y * info.pixels_per_point).round() as i32;
-        let (width, height) = frame.size();
-        let area = renderer::layout::Rect {
-            x: left.max(0) as u32,
-            y: top.max(0) as u32,
-            width,
-            height,
-        };
-        let target = crate::paint::paint_target(&info).with_offset([left.min(0), top.min(0)]);
+        let (area, target) = crate::paint::paint_target(&info).place([left, top], frame.size());
         if frame.draw_to(render_pass, target, area).is_err() {
             return;
         }

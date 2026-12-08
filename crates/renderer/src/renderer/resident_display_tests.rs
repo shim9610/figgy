@@ -1615,3 +1615,78 @@ fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
         }
     }
 }
+
+// `PaintTarget::place` (#581) never changes a chart's size, wherever its
+// corner lies: the squeeze of a chart partly off the target came from
+// clamping its far edge instead of moving it. The prepared rectangle moved
+// by the offset is the chart at its corner, and the scissor is that
+// rectangle cut by the target. `with_clip_at` keeps the part of a signed
+// clip on the target.
+#[test]
+fn paint_target_place_keeps_the_size_and_the_corner() {
+    let target = crate::PaintTarget::new((800, 600));
+    let size = (400u32, 300u32);
+    for corner in [
+        [10, 20],
+        [0, 0],
+        [-25, 40],
+        [40, -25],
+        [-399, -299],
+        [-1000, -1000],
+        [790, 590],
+        [5000, 5000],
+        [i32::MIN, i32::MAX],
+    ] {
+        let (area, placed) = target.place(corner, size);
+        assert_eq!((area.width, area.height), size, "{corner:?}: the size");
+        assert_eq!(
+            placed.origin(area),
+            [i64::from(corner[0]), i64::from(corner[1])],
+            "{corner:?}: the corner"
+        );
+        assert_eq!(placed.size(), (800, 600));
+        // The scissor is the chart's rectangle cut by the target.
+        let x0 = i64::from(corner[0]).clamp(0, 800);
+        let y0 = i64::from(corner[1]).clamp(0, 600);
+        let x1 = (i64::from(corner[0]) + 400).clamp(0, 800);
+        let y1 = (i64::from(corner[1]) + 300).clamp(0, 600);
+        let want = (x1 > x0 && y1 > y0).then(|| Rect {
+            x: x0 as u32,
+            y: y0 as u32,
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
+        });
+        assert_eq!(placed.clamp(area), want, "{corner:?}: the scissor");
+    }
+    let clip = |corner, size| target.with_clip_at(corner, size).clip().unwrap();
+    assert_eq!(
+        clip([-40, 100], (300, 200)),
+        Rect {
+            x: 0,
+            y: 100,
+            width: 260,
+            height: 200
+        }
+    );
+    assert_eq!(
+        clip([50, 60], (70, 80)),
+        Rect {
+            x: 50,
+            y: 60,
+            width: 70,
+            height: 80
+        }
+    );
+    // A clip wholly left of the target is empty there: nothing is drawn.
+    let gone = target.with_clip_at([-500, 0], (100, 100));
+    assert_eq!(gone.clip().unwrap().width, 0);
+    assert_eq!(
+        gone.clamp(Rect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600
+        }),
+        None
+    );
+}

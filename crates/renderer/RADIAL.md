@@ -151,7 +151,8 @@ above the target draws with `frame.draw_to(&mut pass, target, area)` and
 `target` is a `PaintTarget`: the target's size, a clip the scissor is
 intersected with, and a signed offset that moves `area`. The chart keeps its
 place and size and is cut, and a pointer maps through `area` moved by the
-offset.
+offset. `PaintTarget::place(corner, size)` gives the `area` and the
+target for a corner that may be negative.
 
 On WASM, create the renderer with `Renderer::try_new_async(gpu, format, pool).await`
 and register the chart with `renderer.register_radial_chart_async(chart).await`,
@@ -908,7 +909,8 @@ scissor는 타깃으로 자른 `area`이므로(`target_size`에 클립이 있는
 `frame.draw_to(&mut pass, target, area)`와 `annotations.draw_overlay_to(&mut pass, target, area)`로
 그린다(#581). `target`은 `PaintTarget`으로, 타깃 크기와 scissor에 교차시킬 클립, `area`를 옮기는
 부호 있는 오프셋을 담는다. 차트는 제 위치와 크기를 지키며 잘리고, 포인터는 오프셋만큼 옮긴
-`area`를 기준으로 변환한다.
+`area`를 기준으로 변환한다. 모서리가 음수일 수 있을 때는 `PaintTarget::place(corner, size)`가
+`area`와 타깃을 준다.
 
 WASM에서는 `Renderer::try_new_async(gpu, format, pool).await`로 렌더러를 만들고
 `renderer.register_radial_chart_async(chart).await`로 차트를 등록한다. 등록할 때 원형 파이프라인을

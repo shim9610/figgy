@@ -385,6 +385,12 @@ impl RadialFrame {
     /// Picks, hover and decorations take chart-local logical pixels: map a
     /// pointer at target pixel `p` through the same area, as
     /// `[(p[0] - area.x as f32) / scale, (p[1] - area.y as f32) / scale]`.
+    ///
+    /// # See also
+    ///
+    /// [`Self::draw_to`], for a host whose region is clipped (a scroll
+    /// area) or may lie partly left of or above the target. Use `draw_in`
+    /// when the area is on the target and nothing clips it but the target.
     pub fn draw_in(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -399,7 +405,13 @@ impl RadialFrame {
     /// target, and the scissor is that rectangle cut by the target and the
     /// clip, so the chart keeps its place and size and nothing outside the
     /// clip is touched. A pointer at target pixel `p` maps through
-    /// `area` moved by the offset.
+    /// `area` moved by the offset. [`crate::PaintTarget::place`] gives the
+    /// `area` and the target for a signed corner.
+    ///
+    /// # See also
+    ///
+    /// [`Self::draw_in`], which takes the target's size alone: the same
+    /// draw with no clip and no offset.
     pub fn draw_to(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
