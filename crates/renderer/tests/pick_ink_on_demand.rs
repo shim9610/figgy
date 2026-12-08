@@ -174,7 +174,7 @@ fn move_dot(r: &mut Renderer, x: f64, y: f64) {
     r.upsert_column("by", &harness::col(vec![y])).unwrap();
 }
 
-/// Changed frames with no pick draw no mask. The first pick after a change
+/// Changed frames with no pick draw and allocate no mask. The first pick after a change
 /// draws the panel once, and a later pick of the unchanged chart draws
 /// nothing.
 #[test]
@@ -187,10 +187,19 @@ fn a_frame_nothing_picks_draws_no_mask() {
         draw(&mut r, id);
     }
     assert_eq!(r.ink_mask_draw_count(), 0, "eight changed frames, no pick");
+    // No mask is allocated either: the live bytes grow by at least the
+    // mask (4 bytes per panel pixel) at the first pick, not before.
+    let unpicked = r.gpu_memory_usage().live_bytes();
 
     let at = placed(&r, id, 5.5, 20.0);
     assert_eq!(hit_series(&pick(&mut r, id, at, 1.0)), Some(("dot", 0)));
     assert_eq!(r.ink_mask_draw_count(), 1, "the first pick draws the mask");
+    let mask = 4 * u64::from(WIDTH) * u64::from(HEIGHT);
+    let picked = r.gpu_memory_usage().live_bytes();
+    assert!(
+        picked >= unpicked + mask,
+        "the mask is allocated by the first pick: {unpicked} -> {picked}, mask {mask}"
+    );
     assert_eq!(hit_series(&pick(&mut r, id, at, 1.0)), Some(("dot", 0)));
     // A hover that moves over an unchanged chart, and a frame that redraws
     // it unchanged, draw nothing.
