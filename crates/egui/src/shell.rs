@@ -34,8 +34,38 @@ pub(crate) trait PlotKind {
         frame: &Frame<'_>,
     ) -> Result<(), Error>;
 
-    /// Fits the automatic bounds to the data.
-    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error>;
+    /// Fits what the plot fits automatically. With `axes` the renderer
+    /// fits the axes to the data; without it only what follows the axes is
+    /// done (the colour bar, a polar plot's angle, a 3D plot's spacing),
+    /// for bounds the host fixed.
+    fn auto_fit(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        axes: bool,
+    ) -> Result<(), Error>;
+
+    /// The extents of the visible items' data, from the pool's column
+    /// statistics, for the fit policy: `None` when the kind cannot say (the
+    /// plot then fits whenever its data generation moves).
+    fn data_extents(
+        &self,
+        _renderer: &Renderer,
+        _frame: &Frame<'_>,
+    ) -> Result<Option<DataExtents>, Error> {
+        Ok(None)
+    }
+
+    /// Shows the colour range `color` on the colour bar, when the plot has
+    /// one, without touching the axes.
+    fn fit_colors(
+        &mut self,
+        _renderer: &mut Renderer,
+        _slot: &mut WidgetSlot,
+        _color: [f64; 2],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
 
     /// Shows `bounds`.
     fn set_bounds(
@@ -68,6 +98,67 @@ pub(crate) trait PlotKind {
     /// follows nothing.
     fn newest_x(&self) -> Option<f64> {
         None
+    }
+}
+
+/// The extents of a plot's data on each axis and on its colour scale, read
+/// from the pool's scalar column statistics: `[min, max]`, empty as
+/// `[inf, -inf]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DataExtents {
+    pub(crate) x: [f64; 2],
+    pub(crate) y: [f64; 2],
+    pub(crate) z: [f64; 2],
+    pub(crate) color: [f64; 2],
+}
+
+impl DataExtents {
+    pub(crate) const EMPTY: Self = Self {
+        x: EMPTY_EXTENT,
+        y: EMPTY_EXTENT,
+        z: EMPTY_EXTENT,
+        color: EMPTY_EXTENT,
+    };
+}
+
+pub(crate) const EMPTY_EXTENT: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
+
+/// `extent` grown to hold `[min, max]`.
+pub(crate) fn grown(extent: [f64; 2], [min, max]: [f64; 2]) -> [f64; 2] {
+    [extent[0].min(min), extent[1].max(max)]
+}
+
+/// Whether `[min, max]` lies inside `range` (an empty extent lies inside
+/// any range).
+fn inside([min, max]: [f64; 2], range: [f64; 2]) -> bool {
+    min > max || (min >= range[0].min(range[1]) && max <= range[0].max(range[1]))
+}
+
+/// Whether a plot with automatic bounds asks for a fit after a data
+/// revision, under `policy`: `now` is the data's extents, `last` those of
+/// the last fit and `shown` the bounds on screen.
+fn asks_for_fit(
+    policy: crate::AutoFit,
+    now: DataExtents,
+    last: DataExtents,
+    shown: PlotBounds,
+) -> bool {
+    match policy {
+        crate::AutoFit::Once => false,
+        crate::AutoFit::Always => (now.x, now.y, now.z) != (last.x, last.y, last.z),
+        // The data left the bounds shown. The z of a 3D box has no bounds
+        // here, so it is held against the extent of the last fit.
+        _ => !(inside(now.x, shown.x()) && inside(now.y, shown.y()) && inside(now.z, last.z)),
+    }
+}
+
+/// The colour range a data revision that asked for no fit shows, under
+/// `policy`; `None` leaves the colour bar as it is.
+fn asks_for_colors(policy: crate::AutoFit, now: [f64; 2], last: [f64; 2]) -> Option<[f64; 2]> {
+    match policy {
+        crate::AutoFit::Once => None,
+        crate::AutoFit::Always => (now != last && now[0] <= now[1]).then_some(now),
+        _ => (!inside(now, last)).then(|| grown(last, now)),
     }
 }
 
@@ -502,13 +593,46 @@ fn update<K: PlotKind>(
     }
     match memory.bounds {
         None => {
+            // A data revision or a document change: the plot asks the
+            // renderer for a fit on the first data, when the document
+            // changed, and after that only when its policy says the data
+            // calls for one. Bounds the host fixed on both axes are written
+            // and never fitted.
             let key = (slot.data_generation, slot.spec.unwrap_or(0));
             if slot.fitted != Some(key) {
-                kind.auto_fit(renderer, slot)?;
-                let fitted = bounds_of(target.config(renderer)?);
-                let adjusted = adjust(fitted, frame.options);
-                if adjusted != fitted && adjusted.is_valid() {
-                    kind.set_bounds(renderer, slot, adjusted)?;
+                let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
+                let extents = kind.data_extents(renderer, frame)?;
+                let first = slot.fitted.map(|(_, spec)| spec) != Some(key.1);
+                let shown = bounds_of(target.config(renderer)?);
+                let fit = first
+                    || match (extents, slot.fit_extents) {
+                        (Some(now), Some(last)) => {
+                            !fixed
+                                && (slot.reshaped
+                                    || asks_for_fit(frame.options.auto_fit, now, last, shown))
+                        }
+                        // The kind cannot read its data's extents: fit.
+                        _ => !fixed || slot.fit_extents.is_none(),
+                    };
+                if fit {
+                    kind.auto_fit(renderer, slot, !fixed)?;
+                    if !fixed {
+                        slot.fits += 1;
+                    }
+                    let fitted = bounds_of(target.config(renderer)?);
+                    let adjusted = adjust(fitted, frame.options);
+                    if adjusted != fitted && adjusted.is_valid() {
+                        kind.set_bounds(renderer, slot, adjusted)?;
+                    }
+                    slot.fit_extents = extents.or(Some(DataExtents::EMPTY));
+                    slot.reshaped = false;
+                } else if let (Some(now), Some(mut last)) = (extents, slot.fit_extents)
+                    && let Some(color) =
+                        asks_for_colors(frame.options.auto_fit, now.color, last.color)
+                {
+                    kind.fit_colors(renderer, slot, color)?;
+                    last.color = color;
+                    slot.fit_extents = Some(last);
                 }
                 slot.fitted = Some(key);
             }

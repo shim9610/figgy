@@ -36,6 +36,32 @@ impl Legend {
     }
 }
 
+/// When a plot with automatic bounds asks the renderer to fit them again
+/// after its data changed.
+///
+/// The renderer always chooses the bounds, from the columns' statistics.
+/// This only decides when the plot asks. A fit rewrites the axes, so the
+/// grid and the axis labels are drawn again; asking on every data revision
+/// makes every changed frame pay for that and lets the axes jitter with
+/// the data. Bounds the host fixed with `default_x_bounds` and
+/// `default_y_bounds`, and bounds the user chose with a pan or zoom, are
+/// never fitted, whatever the policy. Every policy fits on the first data,
+/// on a double click, and when the plot's items change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AutoFit {
+    /// Fit when the data's extent changes, growing or shrinking: the axes
+    /// follow the data. A revision whose extent is the same asks nothing.
+    Always,
+    /// Fit only when the data leaves the bounds shown. The bounds grow and
+    /// do not shrink until a reset, so the axes hold still while the data
+    /// moves inside them. The default.
+    #[default]
+    Grow,
+    /// Fit on the first data and on a reset only.
+    Once,
+}
+
 /// The builders' values.
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
@@ -67,6 +93,8 @@ pub(crate) struct Options {
     pub(crate) three_d: bool,
     /// A live plot starts following its newest samples.
     pub(crate) follow: bool,
+    /// When automatic bounds are fitted again after a data change.
+    pub(crate) auto_fit: AutoFit,
 }
 
 impl Default for Options {
@@ -97,6 +125,7 @@ impl Default for Options {
             polar: false,
             three_d: false,
             follow: true,
+            auto_fit: AutoFit::default(),
         }
     }
 }
@@ -200,6 +229,14 @@ macro_rules! plot_builders {
             /// Zoom to a box dragged with the secondary button (default: on).
             pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
                 self.options.allow_boxed_zoom = on;
+                self
+            }
+
+            /// When the automatic bounds are fitted again after the data
+            /// changed (default: [`AutoFit::Grow`](crate::AutoFit::Grow),
+            /// only when the data leaves the bounds shown).
+            pub fn auto_fit(mut self, policy: $crate::AutoFit) -> Self {
+                self.options.auto_fit = policy;
                 self
             }
 

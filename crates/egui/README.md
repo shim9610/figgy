@@ -68,6 +68,27 @@ if let Some(hovered) = &response.hovered {
 - **State**: bounds, selection and hidden items live in egui's memory
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
+- **Bounds and when they are fitted**: the renderer chooses automatic
+  bounds from the columns' statistics; the plot decides when to ask. A
+  data revision that stays inside the bounds shown costs its column upload
+  and its draw: no fit, and the grid and axis labels are not drawn again.
+  `.auto_fit(policy)` sets when a plot asks after its data changed:
+
+  | `AutoFit` | Fits again when |
+  |---|---|
+  | `Grow` (default) | the data leaves the bounds shown; the bounds grow and do not shrink until a double click, so the axes hold still |
+  | `Always` | the data's extent changes, growing or shrinking |
+  | `Once` | never; only the first data and a double click fit |
+
+  Bounds the host fixes with both `default_x_bounds` and
+  `default_y_bounds`, and bounds the user chose with a pan or zoom, are
+  never fitted. Every policy fits on the first data, on a double click and
+  when the plot's items change. A bar chart, radar polygon or heatmap
+  that changes its number of categories or cells, and a box plot's
+  summaries, always ask for a fit. A plot with a `Heatmap` is
+  fitted tight: its axis ends are the outer edges of its first and last
+  cells. `FiggyContext::plot_stats(id)` reports how many fits a plot asked
+  for and how often its grid and decoration were drawn.
 
 ### Live plots
 

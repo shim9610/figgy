@@ -68,7 +68,7 @@ mod slot;
 mod style;
 
 pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
-pub use context::{FiggyContext, FiggyOptions};
+pub use context::{FiggyContext, FiggyOptions, PlotStats};
 pub use error::Error;
 pub use export::ExportScale;
 pub use items::{
@@ -76,7 +76,7 @@ pub use items::{
     RadarPolygon,
 };
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
-pub use options::{Corner, Legend};
+pub use options::{AutoFit, Corner, Legend};
 pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
 pub use plot::{Plot, PlotUi, export_png};
 pub use plot3d::{Line3D, Plot3D, Plot3DUi, Points3D, Surface};

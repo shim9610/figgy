@@ -12,8 +12,8 @@ use egui_figure::{
     PolarPlot, RadarChart, RadarPolygon, Slice, Span, Surface, Text, VLine,
 };
 use egui_figure::{
-    BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap, Legend,
-    Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
+    AutoFit, BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap,
+    Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
 };
 use egui_figure::{ColumnPairWriter, ColumnSource};
 use egui_kittest::Harness;
@@ -1299,6 +1299,36 @@ fn a_live_plot_keeps_a_selection_that_slid_out_of_view() {
     no_errors(&harness, "stepping from an out-of-view selection");
 }
 
+/// A live plot's appends ask for no fit: the first data is fitted once,
+/// and sixty sliding appends, then sixty paused ones, add none.
+#[test]
+fn a_live_plot_appends_without_a_fit() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, live(4000));
+    harness.run_steps(3);
+    let id = harness.state().seen.id.expect("id");
+    let fits = |harness: &Harness<'_, Live>| {
+        FiggyContext::get(&harness.ctx)
+            .expect("installed")
+            .plot_stats(id)
+            .expect("state")
+            .expect("a shown plot")
+            .fits
+    };
+    assert_eq!(fits(&harness), 1, "one fit on the first data");
+    for _ in 0..60 {
+        arrive(&mut harness, 40);
+    }
+    assert_eq!(fits(&harness), 1, "sliding appends fit nothing");
+    MonotonicPlot::set_following(&harness.ctx.clone(), id, false);
+    harness.run_steps(2);
+    for _ in 0..60 {
+        arrive(&mut harness, 40);
+    }
+    assert_eq!(fits(&harness), 1, "paused appends fit nothing");
+    no_errors(&harness, "appending");
+}
+
 #[test]
 fn a_live_plot_area_resizes_with_the_sources() {
     let render_state = render_state();
@@ -2560,6 +2590,373 @@ fn a_pie_chart_draws_in_its_rectangle_of_the_egui_pass() {
         })
         .count();
     assert_eq!(outside, 0, "nothing draws outside the pie's rectangle");
+}
+
+// ---- the update path: a data change asks for no fit (#566) ----
+
+/// The widget a data revision goes through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Updated {
+    Points,
+    Line,
+    Bars,
+    Heatmap,
+    Polar,
+    Radar,
+    Space,
+    /// Points with both default bounds set by the host.
+    Fixed,
+}
+
+struct Moving {
+    kind: Updated,
+    policy: AutoFit,
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    zs: Vec<f64>,
+    cells: Vec<Vec<f64>>,
+    revision: u64,
+    seen: Seen,
+}
+
+fn moving(kind: Updated, policy: AutoFit) -> Moving {
+    let n = if kind == Updated::Radar { 6 } else { 48 };
+    let xs: Vec<f64> = (0..n).map(|i| f64::from(i) * 7.5).collect();
+    let ys: Vec<f64> = (0..n).map(|i| 2.0 + f64::from(i * 7 % 11) * 0.6).collect();
+    let zs: Vec<f64> = (0..n).map(|i| 1.0 + f64::from(i * 5 % 9) * 0.4).collect();
+    let cells = (0..12)
+        .map(|i| {
+            (0..10)
+                .map(|j| 1.0 + f64::from((i * 3 + j * 5) % 13))
+                .collect()
+        })
+        .collect();
+    Moving {
+        kind,
+        policy,
+        xs,
+        ys,
+        zs,
+        cells,
+        revision: 0,
+        seen: Seen::default(),
+    }
+}
+
+fn show_moving(ui: &mut egui::Ui, m: &mut Moving) {
+    let revision = m.revision;
+    let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+    let response = match m.kind {
+        Updated::Points | Updated::Line | Updated::Bars | Updated::Heatmap | Updated::Fixed => {
+            let mut plot = Plot::new("moving").auto_fit(m.policy).style(style);
+            if m.kind == Updated::Fixed {
+                plot = plot
+                    .default_x_bounds(-10.0, 400.0)
+                    .default_y_bounds(-5.0, 20.0);
+            }
+            let centres: Vec<f64> = (0..12).map(f64::from).collect();
+            plot.show(ui, |plot_ui| match m.kind {
+                Updated::Line => plot_ui
+                    .line(Line::new("data", m.xs.as_slice(), m.ys.as_slice()).revision(revision)),
+                Updated::Bars => {
+                    plot_ui.bar_chart(BarChart::new("data", m.ys.as_slice()).revision(revision));
+                }
+                Updated::Heatmap => plot_ui.heatmap(
+                    Heatmap::new(
+                        "data",
+                        &centres[..12],
+                        &centres[..10],
+                        m.cells.iter().map(Vec::as_slice),
+                    )
+                    .revision(revision),
+                ),
+                _ => plot_ui.points(
+                    Points::new("data", m.xs.as_slice(), m.ys.as_slice()).revision(revision),
+                ),
+            })
+        }
+        Updated::Polar => PolarPlot::new("moving")
+            .auto_fit(m.policy)
+            .style(style)
+            .show(ui, |plot_ui| {
+                plot_ui
+                    .line(Line::new("data", m.xs.as_slice(), m.ys.as_slice()).revision(revision));
+            }),
+        Updated::Radar => RadarChart::new("moving")
+            .categories(["a", "b", "c", "d", "e", "f"])
+            .auto_fit(m.policy)
+            .style(style)
+            .show(ui, |radar| {
+                radar.polygon(RadarPolygon::new("data", m.ys.as_slice()).revision(revision));
+            }),
+        Updated::Space => Plot3D::new("moving")
+            .auto_fit(m.policy)
+            .style(style)
+            .show(ui, |plot| {
+                plot.points(
+                    Points3D::new("data", m.xs.as_slice(), m.ys.as_slice(), m.zs.as_slice())
+                        .revision(revision),
+                );
+            }),
+    };
+    m.seen.record(&response);
+}
+
+/// One data-only revision: the same values in another order, so the data
+/// changes and its extent does not.
+fn revise(harness: &mut Harness<'_, Moving>) {
+    let m = harness.state_mut();
+    m.ys.rotate_left(1);
+    m.zs.rotate_left(1);
+    m.cells.rotate_left(1);
+    m.revision += 1;
+    harness.step();
+}
+
+fn stats(harness: &Harness<'_, Moving>) -> egui_figure::PlotStats {
+    let id = harness.state().seen.id.expect("id");
+    FiggyContext::get(&harness.ctx)
+        .expect("installed")
+        .plot_stats(id)
+        .expect("state")
+        .expect("a shown plot")
+}
+
+/// A data revision that stays inside the bounds shown costs its upload and
+/// its draw: across 60 of them no widget asks for a fit, and neither the
+/// grid nor the decoration is drawn again. Under the default policy a
+/// revision that leaves the bounds fits once, and the bounds then hold
+/// while the data moves inside them; they do not shrink back.
+#[test]
+fn a_data_revision_inside_the_bounds_asks_for_no_fit_and_draws_no_chrome() {
+    for kind in [
+        Updated::Points,
+        Updated::Line,
+        Updated::Bars,
+        Updated::Heatmap,
+        Updated::Polar,
+        Updated::Radar,
+        Updated::Space,
+    ] {
+        let render_state = render_state();
+        let mut harness = harness(
+            &render_state,
+            (480.0, 360.0),
+            1.0,
+            show_moving,
+            moving(kind, AutoFit::Grow),
+        );
+        harness.run_steps(4);
+        let first = stats(&harness);
+        assert_eq!(first.fits, 1, "{kind:?}: one fit on the first data");
+        let fitted = harness.state().seen.bounds;
+        for _ in 0..60 {
+            revise(&mut harness);
+        }
+        harness.run_steps(2);
+        assert_eq!(
+            stats(&harness),
+            first,
+            "{kind:?}: sixty data revisions fit nothing and draw no grid or decoration"
+        );
+        assert_eq!(
+            harness.state().seen.bounds,
+            fitted,
+            "{kind:?}: the bounds hold"
+        );
+        let image = harness.render().expect("render");
+        assert!(
+            image.pixels().any(|pixel| pixel.0[3] > 0),
+            "{kind:?}: the plot draws"
+        );
+
+        // The data leaves the bounds: one fit, then they hold again.
+        let before = harness.state().ys[0];
+        harness.state_mut().ys[0] = 500.0;
+        harness.state_mut().cells[0][0] = 500.0;
+        revise(&mut harness);
+        harness.run_steps(2);
+        let grown = stats(&harness);
+        if kind == Updated::Heatmap {
+            // A heatmap's values are its colours, not its axes: the colour
+            // bar takes the new range and the axes are not fitted.
+            assert_eq!(grown.fits, 1, "{kind:?}: a colour needs no axis fit");
+        } else {
+            assert_eq!(grown.fits, 2, "{kind:?}: leaving the bounds fits once");
+            assert!(
+                grown.decoration_rasters > first.decoration_rasters,
+                "{kind:?}: the fitted axes are drawn"
+            );
+        }
+        for _ in 0..60 {
+            revise(&mut harness);
+        }
+        harness.run_steps(2);
+        assert_eq!(
+            stats(&harness).fits,
+            grown.fits,
+            "{kind:?}: inside the grown bounds"
+        );
+
+        // Back to the first extent: the bounds do not shrink.
+        let at = harness
+            .state()
+            .ys
+            .iter()
+            .position(|v| *v == 500.0)
+            .expect("the peak");
+        harness.state_mut().ys[at] = before;
+        let held = harness.state().seen.bounds;
+        revise(&mut harness);
+        harness.run_steps(2);
+        assert_eq!(
+            stats(&harness).fits,
+            grown.fits,
+            "{kind:?}: Grow does not shrink"
+        );
+        assert_eq!(harness.state().seen.bounds, held, "{kind:?}");
+        assert!(
+            harness.state().seen.errors.is_empty(),
+            "{kind:?}: {:?}",
+            harness.state().seen.errors
+        );
+    }
+}
+
+/// The other policies and the host's bounds: `Always` fits when the data's
+/// extent changes, either way, and not when it stays; `Once` never fits
+/// after the first data; bounds the host fixed on both axes are never
+/// fitted and stay as given.
+#[test]
+fn the_fit_policy_and_fixed_bounds_decide_when_a_plot_fits() {
+    let grow_then_shrink = |harness: &mut Harness<'_, Moving>| {
+        let before = harness.state().ys[0];
+        harness.state_mut().ys[0] = 500.0;
+        revise(harness);
+        harness.run_steps(2);
+        let grown = stats(harness).fits;
+        for _ in 0..20 {
+            revise(harness);
+        }
+        let steady = stats(harness).fits;
+        let at = harness
+            .state()
+            .ys
+            .iter()
+            .position(|v| *v == 500.0)
+            .expect("the peak");
+        harness.state_mut().ys[at] = before;
+        revise(harness);
+        harness.run_steps(2);
+        (grown, steady, stats(harness).fits)
+    };
+    let start = |kind, policy| {
+        let render_state = render_state();
+        let mut harness = harness(
+            &render_state,
+            (480.0, 360.0),
+            1.0,
+            show_moving,
+            moving(kind, policy),
+        );
+        harness.run_steps(4);
+        for _ in 0..20 {
+            revise(&mut harness);
+        }
+        harness
+    };
+
+    let mut always = start(Updated::Points, AutoFit::Always);
+    assert_eq!(stats(&always).fits, 1, "a steady extent fits once");
+    assert_eq!(
+        grow_then_shrink(&mut always),
+        (2, 2, 3),
+        "Always: a fit when the extent grows, none while it holds, one when it shrinks"
+    );
+
+    let mut once = start(Updated::Points, AutoFit::Once);
+    let bounds = once.state().seen.bounds;
+    assert_eq!(
+        grow_then_shrink(&mut once),
+        (1, 1, 1),
+        "Once: only the first data"
+    );
+    assert_eq!(once.state().seen.bounds, bounds);
+
+    let mut fixed = start(Updated::Fixed, AutoFit::Always);
+    assert_eq!(stats(&fixed).fits, 0, "the host's bounds are not fitted");
+    assert_eq!(
+        grow_then_shrink(&mut fixed),
+        (0, 0, 0),
+        "whatever the data does"
+    );
+    let shown = fixed.state().seen.bounds.expect("bounds");
+    assert_eq!(
+        (shown.x(), shown.y()),
+        ([-10.0, 400.0], [-5.0, 20.0]),
+        "and stay as the host gave them"
+    );
+    let first = stats(&fixed);
+    for _ in 0..60 {
+        revise(&mut fixed);
+    }
+    fixed.run_steps(2);
+    assert_eq!(stats(&fixed), first, "sixty revisions draw no chrome");
+    assert!(
+        fixed.state().seen.errors.is_empty(),
+        "{:?}",
+        fixed.state().seen.errors
+    );
+}
+
+/// A heatmap is fitted tight: the outer edges of its first and last cells
+/// are the axis ends, so its cells reach all four edges of the plot area
+/// and no band without data is shown.
+#[test]
+fn a_heatmap_fills_the_plot_area_to_all_four_edges() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (480.0, 360.0),
+        1.0,
+        show_moving,
+        moving(Updated::Heatmap, AutoFit::Grow),
+    );
+    harness.run_steps(4);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{:?}",
+        harness.state().seen.errors
+    );
+    // Twelve cell centres 0..=11 along x and ten 0..=9 along y: the cells
+    // span half a cell beyond them.
+    let shown = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(
+        (shown.x(), shown.y()),
+        ([-0.5, 11.5], [-0.5, 9.5]),
+        "the axis ends are the outer cell edges"
+    );
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let rect = harness.state().seen.rect.expect("rect");
+    // The plot's background, read beside the plot area.
+    let background = *image.get_pixel(rect.left() as u32 + 3, rect.top() as u32 + 3);
+    let (left, right) = (plot.left() as u32 + 2, plot.right() as u32 - 3);
+    let (top, bottom) = (plot.top() as u32 + 2, plot.bottom() as u32 - 3);
+    let mut checked = 0;
+    for x in (left..=right).step_by(7) {
+        for y in [top, bottom] {
+            assert_ne!(*image.get_pixel(x, y), background, "a cell at ({x}, {y})");
+            checked += 1;
+        }
+    }
+    for y in (top..=bottom).step_by(7) {
+        for x in [left, right] {
+            assert_ne!(*image.get_pixel(x, y), background, "a cell at ({x}, {y})");
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "the edges were sampled ({checked})");
 }
 
 // ---- widgets egui clips (#581) ----

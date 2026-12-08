@@ -507,10 +507,18 @@ impl PlotKind for Live<'_> {
         Ok(())
     }
 
-    fn auto_fit(&mut self, renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
+    fn auto_fit(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        axes: bool,
+    ) -> Result<(), Error> {
         let Target::Monotonic(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
+        // A live plot's fit is its full call: the group is reduced from the
+        // source either way, and the host's bounds are written after it.
+        let _ = axes;
         let mut chart = renderer.monotonic_chart(id)?;
         for group in &self.groups {
             group
