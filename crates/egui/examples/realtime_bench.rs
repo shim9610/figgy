@@ -280,9 +280,10 @@ impl<S: ColumnSource + ?Sized> ColumnSource for Timed<'_, S> {
     }
 }
 
-/// A value in `0..1` from an index and a salt.
-fn unit(index: usize, salt: u32) -> f32 {
-    let mut hash = (index as u32 ^ salt.wrapping_mul(0x9E37_79B1)).wrapping_mul(0x85EB_CA77);
+/// A value in `0..1` from an index and a stream number: repeatable noise for
+/// the synthetic data, a different sequence per stream.
+fn unit(index: usize, stream: u32) -> f32 {
+    let mut hash = (index as u32 ^ stream.wrapping_mul(0x9E37_79B1)).wrapping_mul(0x85EB_CA77);
     hash ^= hash >> 15;
     hash = hash.wrapping_mul(0xC2B2_AE3D);
     hash ^= hash >> 13;
