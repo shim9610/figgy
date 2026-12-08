@@ -68,22 +68,9 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
 /// surroundings.
 pub(crate) fn paint_target(info: &egui::PaintCallbackInfo) -> renderer::PaintTarget {
     let clip = info.clip_rect_in_pixels();
-    // The part of the clip on the target; a clip left of or above it is
-    // empty there.
-    let edge = |from: i32, length: i32| {
-        let lo = from.max(0);
-        let hi = from.saturating_add(length).max(lo);
-        (lo as u32, (hi - lo) as u32)
-    };
-    let (x, width) = edge(clip.left_px, clip.width_px);
-    let (y, height) = edge(clip.top_px, clip.height_px);
-    renderer::PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1])).with_clip(
-        renderer::layout::Rect {
-            x,
-            y,
-            width,
-            height,
-        },
+    renderer::PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1])).with_clip_at(
+        [clip.left_px, clip.top_px],
+        (clip.width_px.max(0) as u32, clip.height_px.max(0) as u32),
     )
 }
 
