@@ -429,15 +429,15 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
         // The target's size and egui's clip rectangle for this callback. The
         // paint sets the pass's scissor itself, so a scissor egui set before
         // the callback is lost: pass the clip, and a panel in a scroll area
-        // is cut by it (#581).
+        // is cut by it (#581). `offset` is the one `PaintTarget::place` gave
+        // when the panel was placed (below).
         let clip = info.clip_rect_in_pixels();
         let target = PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1]))
-            .with_clip(Rect {
-                x: clip.left_px.max(0) as u32,
-                y: clip.top_px.max(0) as u32,
-                width: (clip.left_px + clip.width_px).max(0) as u32 - clip.left_px.max(0) as u32,
-                height: (clip.top_px + clip.height_px).max(0) as u32 - clip.top_px.max(0) as u32,
-            });
+            .with_clip_at(
+                [clip.left_px, clip.top_px],
+                (clip.width_px.max(0) as u32, clip.height_px.max(0) as u32),
+            )
+            .with_offset(state.panels[self.panel_idx].offset);
         state.renderer.paint_prepared_to(render_pass, target, prepared).unwrap();
     }
 }
@@ -447,19 +447,62 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 takes a `PaintTarget`, which adds two things a host with clipped or
 scrolled regions needs (#581):
 
-- **A clip**, in physical target pixels. Every scissor the paint sets is
+- **A clip**, in physical target pixels (`with_clip`, or `with_clip_at` for
+  a clip whose corner may be negative). Every scissor the paint sets is
   intersected with it and no viewport changes, so the chart is cut and not
   squeezed, and nothing outside the clip is touched.
-- **A signed offset** (`with_offset`). A chart area is unsigned, so a panel
-  whose corner lies left of or above the target is prepared at an unsigned
-  place (its true place with negative coordinates replaced by 0) and
-  painted with `offset = true place - prepared place`. The paint moves every
-  viewport and scissor by it: the panel keeps its place and size and is cut
-  by the target. Picks keep the prepared coordinates, so a pointer at target
-  pixel `p` is picked at `p - offset`.
+- **A signed offset.** A chart area is unsigned, so a panel whose corner
+  lies left of or above the target cannot name its place.
+  `PaintTarget::place(corner, size)` returns the rectangle to prepare the
+  chart at (its true size, with the negative coordinates of the corner
+  replaced by 0) and the target whose offset puts it back at `corner`. The
+  paint moves every viewport and scissor by the offset: the panel keeps its
+  place and size and is cut by the target.
+
+```rust,ignore
+// When the widget is laid out: its corner may be negative.
+let (chart_area, target) = PaintTarget::new(size).place([left_px, top_px], (width_px, height_px));
+config.chart_area = ChartArea(chart_area);   // prepare the chart here
+panel.offset = target.offset();              // keep it for the paint and the pointer
+```
+
+The offset may also be positive. A host can keep a chart prepared at one
+place, `(0, 0)` say, and pass its whole position as the offset
+(`with_offset`): scrolling then changes only the paint, and the chart is not
+laid out or rastered again.
 
 A radial chart takes the same target through `RadialFrame::draw_to` and
-`BoundedAnnotationFrame::draw_overlay_to`.
+`BoundedAnnotationFrame::draw_overlay_to`, with the rectangle `place`
+returns as its `area`.
+
+#### Pointer positions with an offset
+
+Picks, hover, hit maps and every rectangle the renderer reports are in the
+coordinates the chart was **prepared** in, not where the offset painted it.
+A host that paints with an offset converts at both ends:
+
+- **Going in:** subtract the offset from a pointer position before any pick,
+  hover, drag or hit test.
+- **Coming out:** add the offset to any position or rectangle the renderer
+  returns (the data area, a decoration's bounds, a hit map's boxes) before
+  drawing over it or comparing it with the pointer.
+
+```rust,ignore
+let offset = panel.offset;                    // from PaintTarget::place
+let to_chart = |p: [f32; 2]| [p[0] - offset[0] as f32, p[1] - offset[1] as f32];
+let to_target = |p: [f32; 2]| [p[0] + offset[0] as f32, p[1] + offset[1] as f32];
+let picked = renderer.pick_chart(id, GpuPickRequest::new(to_chart(pointer_px), chart_area, 1.0, 2.0))?;
+let data_corner = to_target([data_area.x as f32, data_area.y as f32]);
+```
+
+A site that is missed shows only when the offset is not zero, that is, once
+the chart is scrolled past the top or left edge of the target: picks and
+hover then land beside the pointer by exactly the scrolled-off distance, and
+overlays the host draws drift from the chart by the same amount. While the
+chart is wholly on the target everything looks right, so test with a chart
+scrolled out through the top-left. `egui_figure` keeps the two conversions
+in one small type (`Space` in `crates/egui/src/shell.rs`, with `px` going in
+and `points` coming out); a host can follow it.
 
 #### Frames
 
@@ -1785,15 +1828,15 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
         let prepared = state.panels[self.panel_idx].prepared.as_ref().unwrap();
         // 타깃 크기와 이 콜백의 egui 클립 사각형. paint가 패스의 scissor를 직접
         // 정하므로 egui가 콜백 전에 정한 scissor는 사라진다. 클립을 넘기면 스크롤
-        // 영역 안의 패널이 그 클립으로 잘린다(#581).
+        // 영역 안의 패널이 그 클립으로 잘린다(#581). `offset`은 패널을 배치할 때
+        // `PaintTarget::place`가 준 값이다(아래).
         let clip = info.clip_rect_in_pixels();
         let target = PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1]))
-            .with_clip(Rect {
-                x: clip.left_px.max(0) as u32,
-                y: clip.top_px.max(0) as u32,
-                width: (clip.left_px + clip.width_px).max(0) as u32 - clip.left_px.max(0) as u32,
-                height: (clip.top_px + clip.height_px).max(0) as u32 - clip.top_px.max(0) as u32,
-            });
+            .with_clip_at(
+                [clip.left_px, clip.top_px],
+                (clip.width_px.max(0) as u32, clip.height_px.max(0) as u32),
+            )
+            .with_offset(state.panels[self.panel_idx].offset);
         state.renderer.paint_prepared_to(render_pass, target, prepared).unwrap();
     }
 }
@@ -1802,16 +1845,52 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
 `paint_prepared`는 타깃의 `(너비, 높이)`를 받는다. `paint_prepared_to`는 `PaintTarget`을
 받으며, 잘리거나 스크롤되는 영역이 있는 호스트에 필요한 두 가지를 더한다(#581).
 
-- **클립.** 물리 픽셀 단위다. paint가 정하는 모든 scissor를 클립과 교차시키고 뷰포트는
-  바꾸지 않으므로, 차트는 찌그러지지 않고 잘리며 클립 밖은 건드리지 않는다.
-- **부호 있는 오프셋**(`with_offset`). 차트 영역은 부호가 없어서, 모서리가 타깃의 왼쪽이나
-  위쪽 밖에 있는 패널은 부호 없는 위치(음수 좌표를 0으로 바꾼 위치)에서 준비하고
-  `오프셋 = 실제 위치 - 준비한 위치`로 그린다. paint가 모든 뷰포트와 scissor를 오프셋만큼
-  옮기므로 패널은 제 위치와 크기를 지키고 타깃에서 잘린다. 픽은 준비한 좌표를 그대로
-  쓰므로, 타깃 픽셀 `p`의 포인터는 `p - 오프셋`에서 픽한다.
+- **클립.** 물리 픽셀 단위다(`with_clip`, 모서리가 음수일 수 있는 클립은 `with_clip_at`).
+  paint가 정하는 모든 scissor를 클립과 교차시키고 뷰포트는 바꾸지 않으므로, 차트는
+  찌그러지지 않고 잘리며 클립 밖은 건드리지 않는다.
+- **부호 있는 오프셋.** 차트 영역은 부호가 없어서, 모서리가 타깃의 왼쪽이나 위쪽 밖에 있는
+  패널은 제 위치를 적을 수 없다. `PaintTarget::place(corner, size)`는 차트를 준비할
+  사각형(실제 크기 그대로, 모서리의 음수 좌표만 0으로 바꾼 것)과 차트를 `corner`로 되돌리는
+  오프셋을 담은 타깃을 돌려준다. paint가 모든 뷰포트와 scissor를 오프셋만큼 옮기므로
+  패널은 제 위치와 크기를 지키고 타깃에서 잘린다.
+
+```rust,ignore
+// 위젯을 배치할 때. 모서리는 음수일 수 있다.
+let (chart_area, target) = PaintTarget::new(size).place([left_px, top_px], (width_px, height_px));
+config.chart_area = ChartArea(chart_area);   // 여기에서 차트를 준비한다
+panel.offset = target.offset();              // paint와 포인터 변환에 쓴다
+```
+
+오프셋은 양수여도 된다. 호스트가 차트를 한 위치(예: `(0, 0)`)에서 준비해 두고 위치 전체를
+오프셋으로 넘기면(`with_offset`), 스크롤할 때 paint만 달라지고 차트를 다시 배치하거나
+래스터하지 않는다.
 
 원형 차트는 `RadialFrame::draw_to`와 `BoundedAnnotationFrame::draw_overlay_to`로 같은
-타깃을 받는다.
+타깃을 받고, `place`가 돌려준 사각형을 `area`로 쓴다.
+
+#### 오프셋이 있을 때의 포인터 위치
+
+픽, 호버, 히트 맵, 렌더러가 알려 주는 모든 사각형은 차트를 **준비한** 좌표를 쓴다. 오프셋으로
+옮겨 그린 위치가 아니다. 오프셋으로 그리는 호스트는 양쪽 끝에서 변환한다.
+
+- **들어갈 때:** 픽, 호버, 드래그, 히트 테스트 전에 포인터 위치에서 오프셋을 뺀다.
+- **나올 때:** 렌더러가 돌려준 위치나 사각형(데이터 영역, 장식의 경계, 히트 맵의 상자)에
+  오프셋을 더한 뒤 그 위에 그리거나 포인터와 비교한다.
+
+```rust,ignore
+let offset = panel.offset;                    // PaintTarget::place에서 받은 값
+let to_chart = |p: [f32; 2]| [p[0] - offset[0] as f32, p[1] - offset[1] as f32];
+let to_target = |p: [f32; 2]| [p[0] + offset[0] as f32, p[1] + offset[1] as f32];
+let picked = renderer.pick_chart(id, GpuPickRequest::new(to_chart(pointer_px), chart_area, 1.0, 2.0))?;
+let data_corner = to_target([data_area.x as f32, data_area.y as f32]);
+```
+
+변환을 빠뜨린 곳은 오프셋이 0이 아닐 때만 드러난다. 차트가 타깃의 위쪽이나 왼쪽 가장자리
+밖으로 스크롤된 뒤다. 그때 픽과 호버가 스크롤되어 나간 거리만큼 포인터 옆에 잡히고, 호스트가
+그리는 오버레이도 같은 거리만큼 차트에서 어긋난다. 차트가 타깃 안에 온전히 있을 때는 모두
+맞아 보이므로, 왼쪽 위로 스크롤되어 나간 차트로 테스트한다. `egui_figure`는 두 변환을 작은
+타입 하나에 모아 둔다(`crates/egui/src/shell.rs`의 `Space`. 들어갈 때 `px`, 나올 때
+`points`). 호스트는 이를 따라 하면 된다.
 
 #### 프레임
 
