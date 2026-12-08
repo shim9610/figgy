@@ -135,10 +135,14 @@ pub(super) struct PrepareContext<'a> {
     pub(super) resident_display_serial: &'a mut u64,
     pub(super) ink_masks: &'a mut Vec<InkMask>,
     pub(super) ink_mask_pipeline: &'a mut Option<InkMaskPipeline>,
-    /// The registered chart each item of an on-screen prepare draws, in
-    /// item order: its panels' ink masks are drawn (#381). Empty for every
-    /// other preparation (a pick's, a host-owned chart's, an export's).
+    /// The registered chart each item of a pick's ink preparation draws,
+    /// in item order (#381, #569): its panels' stale ink masks are drawn,
+    /// and no resident display is. Empty for every other preparation (the
+    /// screen's, a host-owned chart's, an export's).
     pub(super) ink_charts: &'a [ChartId],
+    /// Counts the panels whose ink mask a preparation drew. Test support.
+    #[cfg(any(test, feature = "test-internals"))]
+    pub(super) ink_mask_draws: &'a mut u64,
     /// The registered chart each item of an on-screen prepare draws and
     /// the revisions its value labels are keyed by, in item order (#443).
     /// Empty for a host-held chart's and an export's preparation, whose
@@ -335,8 +339,13 @@ impl PrepareContext<'_> {
         self.prepare_arc_items(items, &mut panels)?;
         let (mut prepared, column_sources) =
             self.resolve_prepared_items(items, &panels, &self.pipelines)?;
-        self.attach_resident_displays(items, &mut prepared);
-        self.attach_ink_masks(source, &group_sizes, items, &prepared);
+        if self.ink_charts.is_empty() {
+            self.attach_resident_displays(items, &mut prepared);
+        } else {
+            // A pick's ink preparation (#569) is never painted: it draws
+            // the masks and no composite.
+            self.attach_ink_masks(source, &group_sizes, items, &prepared);
+        }
         Ok(PreparedFrame {
             renderer_identity: self.renderer_identity,
             items: prepared,
@@ -496,7 +505,8 @@ impl PrepareContext<'_> {
 
     /// Draw the ink mask of every panel of each registered chart in
     /// `source` ([`Self::ink_charts`]) whose data layer changed since its
-    /// mask was drawn (#381): each series of the panel on its own into a
+    /// mask was drawn (#381), for the pick that is about to read it
+    /// (#569): each series of the panel on its own into a
     /// transient transparent target, as the resident display draws it, and
     /// after each the resolve pass that writes its slot where it inked, so
     /// the topmost owner is left. `inputs` and `prepared` are
@@ -541,6 +551,10 @@ impl PrepareContext<'_> {
                 if let Some(slot) = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe)) {
                     self.ink_masks[slot].panel_rect = panel_rect;
                     continue;
+                }
+                #[cfg(any(test, feature = "test-internals"))]
+                {
+                    *self.ink_mask_draws = self.ink_mask_draws.saturating_add(1);
                 }
                 let (w, h) = probe.size;
                 let key = ResidentDisplayKey::from_probe(

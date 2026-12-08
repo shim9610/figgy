@@ -255,6 +255,8 @@ impl Renderer {
                 fit_extents: HashMap::new(),
                 display: None,
                 inked: false,
+                ink_view: None,
+                ink_stamp: None,
                 #[cfg(target_arch = "wasm32")]
                 pick_warmup: None,
                 link_exit_fit: None,

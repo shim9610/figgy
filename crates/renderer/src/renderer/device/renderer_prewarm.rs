@@ -176,7 +176,7 @@ impl Renderer {
             finished(observer, "renderer.prewarm", "fit extent compute");
             crate::init::yield_init_frame().await;
         }
-        // The ink mask pass every on-screen prepare of a chart runs (#381).
+        // The ink mask pass a chart's first pick runs (#381, #569).
         if self.ink_mask_pipeline.is_none() {
             self.ink_mask_pipeline = Some(InkMaskPipeline::new(
                 &self.device,
@@ -234,7 +234,7 @@ impl Renderer {
                 .map_err(prewarm_extent_failure)?;
             finished(observer, "renderer.prewarm", "fit extent compute");
         }
-        // The ink mask pass every on-screen prepare of a chart runs (#381).
+        // The ink mask pass a chart's first pick runs (#381, #569).
         if self.ink_mask_pipeline.is_none() {
             self.ink_mask_pipeline = Some(InkMaskPipeline::new(
                 &self.device,
