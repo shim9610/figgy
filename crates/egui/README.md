@@ -397,9 +397,31 @@ cargo run --release -p egui_figure --example realtime_bench -- \
     --scenario heatmap --n 1024 --frames 20 --case egui_plot
 ```
 
-`--demo` opens a scenario in an eframe window on the machine's own GPU,
-with the frame time, the upload time and the host's own update time above
-the plot. In PowerShell, one line per scenario:
+The runs above are headless, on the adapter egui_kittest picks, which is
+a software adapter where there is one (lavapipe, WARP on Windows). Two
+windowed modes measure a machine's own GPU instead, with vsync off, on any
+platform. A windowed frame time is the time from one frame's start to the
+next, less the host's own update of its data.
+
+`--report` runs every scenario and size for both plots in one window and
+writes one Markdown table to `realtime_report.md` (`--out <path>` for
+another file): the adapter and backend, then per row the median and p95
+frame, the median upload, the idle frame and figgy's GPU memory. A row is
+up to `--frames` changing frames (120 by default), or as many as fit in
+15 seconds. On lavapipe its numbers agree with the headless ones above.
+In PowerShell:
+
+```powershell
+git fetch origin bench/egui-realtime-566
+git checkout bench/egui-realtime-566
+cargo run --release -p egui_figure --example realtime_bench -- --report
+```
+
+`--demo` opens one scenario. Its top bar shows the adapter and backend,
+the scenario and size, the median and p95 frame time and the median upload
+time over the last 120 frames, and the host's own update time. Tab, or the
+button in the bar, switches between `Plot` and egui_plot on the same data
+where egui_plot has the item. One line per scenario:
 
 ```powershell
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario scatter --n 1000000
@@ -412,8 +434,7 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --mode rose --n 360
 ```
 
-Add `--case egui_plot` to see egui_plot on the same data, and `--static`
-for the idle frame.
+Add `--static` for the idle frame.
 
 ## Interactions
 

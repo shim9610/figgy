@@ -29,8 +29,27 @@
 //! ```
 //!
 //! `--static` draws the same data without changing it, the frame an idle
-//! plot costs. `--png <path>` saves the last frame. `--demo` opens the scenario in an eframe window, with the
-//! frame and upload times above the plot.
+//! plot costs. `--png <path>` saves the last frame.
+//!
+//! Those runs are headless, on the adapter egui_kittest picks: a software
+//! adapter where there is one (lavapipe, WARP), so they do not measure a
+//! machine's GPU. Two windowed modes do, on the adapter eframe picks, with
+//! vsync off, on any platform:
+//!
+//! - `--demo` opens one scenario in a window. The top bar shows the
+//!   adapter and backend, the scenario and size, and the median and p95
+//!   frame time and the median upload time over the last 120 frames. Tab,
+//!   or the button, switches between `Plot` and egui_plot on the same data
+//!   where egui_plot has the item.
+//! - `--report` runs every scenario and size for both plots in one window
+//!   and writes a Markdown table to `realtime_report.md` (`--out <path>`
+//!   for another file), printing its name at the end. Each row is up to
+//!   `--frames` changing frames (or as many as fit in 15 seconds) and then
+//!   idle frames.
+//!
+//! A windowed frame time is the time from one frame's start to the next,
+//! less the host's own update of its data. Peak memory is read from
+//! `/proc/self/status` and printed as `n/a` where there is none.
 //!
 //! What is measured, per frame, after three settling frames:
 //!
@@ -50,6 +69,7 @@
 //! egui_plot is a dev-dependency of this example only.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::time::Instant;
 
 use egui_figure::{
@@ -80,6 +100,7 @@ impl Scenario {
     }
 }
 
+#[derive(Clone)]
 struct Args {
     case: String,
     scenario: Scenario,
@@ -90,6 +111,11 @@ struct Args {
     frames: usize,
     fixed: bool,
     demo: bool,
+    report: bool,
+    /// The report's file.
+    out: String,
+    /// The host keeps its data in both plots' forms, so a demo can switch.
+    both: bool,
     /// Where to save the last measured frame, to look at what was drawn.
     png: Option<String>,
 }
@@ -105,6 +131,9 @@ fn args() -> Args {
         frames: 120,
         fixed: false,
         demo: false,
+        report: false,
+        out: "realtime_report.md".to_owned(),
+        both: false,
         png: None,
     };
     let list: Vec<String> = std::env::args().skip(1).collect();
@@ -131,6 +160,12 @@ fn args() -> Args {
             }
             "--frames" => args.frames = value.parse().unwrap_or(args.frames),
             "--png" => args.png = Some(value),
+            "--out" => args.out = value,
+            "--report" => {
+                args.report = true;
+                i += 1;
+                continue;
+            }
             "--static" => {
                 args.fixed = true;
                 i += 1;
@@ -307,12 +342,17 @@ struct Bench {
 impl Bench {
     fn new(args: &Args, capacity: usize) -> Self {
         let figure = args.case != "egui_plot";
+        // The forms the host keeps: its plot's, or both.
+        let (for_figure, for_egui_plot) = (figure || args.both, !figure || args.both);
         let n = args.n;
         let host = match args.scenario {
             Scenario::Scatter => Host::Scatter {
-                x: vec![0.0; if figure { n } else { 0 }],
-                y: vec![0.0; if figure { n } else { 0 }],
-                points: vec![egui_plot::PlotPoint::new(0.0, 0.0); if figure { 0 } else { n }],
+                x: vec![0.0; if for_figure { n } else { 0 }],
+                y: vec![0.0; if for_figure { n } else { 0 }],
+                points: vec![
+                    egui_plot::PlotPoint::new(0.0, 0.0);
+                    if for_egui_plot { n } else { 0 }
+                ],
             },
             Scenario::Line => {
                 let total = n + capacity * args.step;
@@ -325,10 +365,11 @@ impl Bench {
                     at += 0.5 + f64::from(unit(i, 7));
                     let value =
                         (at * 2e-3).sin() + 0.3 * (at * 0.15).sin() + 0.2 * f64::from(unit(i, 9));
-                    if figure {
+                    if for_figure {
                         x.push(at);
                         y.push(value as f32);
-                    } else {
+                    }
+                    if for_egui_plot {
                         points.push(egui_plot::PlotPoint::new(at, value));
                     }
                 }
@@ -348,8 +389,8 @@ impl Bench {
                 side: n,
                 x: (0..n).map(|i| i as f32).collect(),
                 y: (0..n).map(|i| i as f32).collect(),
-                field: vec![0.0; if figure { n * n } else { 0 }],
-                rows: vec![0.0; if figure { 0 } else { n * n }],
+                field: vec![0.0; if for_figure { n * n } else { 0 }],
+                rows: vec![0.0; if for_egui_plot { n * n } else { 0 }],
             },
             Scenario::Candles => {
                 let total = n + capacity;
@@ -517,7 +558,7 @@ impl Bench {
             Host::Scatter { x, points, .. } => {
                 format!(
                     "{} points, all rewritten every frame",
-                    x.len() + points.len()
+                    x.len().max(points.len())
                 )
             }
             Host::Line {
@@ -714,18 +755,24 @@ fn show_egui_plot(ui: &mut egui::Ui, bench: &Bench) {
     }
 }
 
-/// Resident memory and its peak, in bytes (Linux `/proc/self/status`).
-fn memory() -> (u64, u64) {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+/// Resident memory and its peak, in bytes (Linux `/proc/self/status`);
+/// `None` where there is no such file.
+fn memory() -> Option<(u64, u64)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let field = |name: &str| {
         status
             .lines()
             .find(|line| line.starts_with(name))
             .and_then(|line| line.split_whitespace().nth(1))
             .and_then(|kb| kb.parse::<u64>().ok())
-            .map_or(0, |kb| kb * 1024)
+            .map(|kb| kb * 1024)
     };
-    (field("VmRSS:"), field("VmHWM:"))
+    Some((field("VmRSS:")?, field("VmHWM:")?))
+}
+
+/// Whether egui_plot has the scenario's item.
+fn egui_plot_has(scenario: Scenario) -> bool {
+    !matches!(scenario, Scenario::Candles | Scenario::Polar)
 }
 
 /// The median and the 95th percentile of `values`, which it sorts.
@@ -838,19 +885,23 @@ fn run(args: &Args, bench: Bench) -> Measured {
 
 fn main() {
     let args = args();
+    if args.report {
+        report(&args);
+        return;
+    }
     if args.demo {
         demo(&args);
         return;
     }
-    if args.case == "egui_plot" && matches!(args.scenario, Scenario::Candles | Scenario::Polar) {
+    if args.case == "egui_plot" && !egui_plot_has(args.scenario) {
         eprintln!("egui_plot has no candle item and no polar plot");
         return;
     }
-    let (before, _) = memory();
+    let before = memory();
     let bench = Bench::new(&args, args.frames + 3);
     let host = bench.bytes();
     let measured = run(&args, bench);
-    let (rss, peak) = memory();
+    let after = memory();
     let column = |pick: fn(&FrameTimes) -> f64| {
         let mut values: Vec<f64> = measured.frames.iter().map(pick).collect();
         median_p95(&mut values)
@@ -859,22 +910,22 @@ fn main() {
     let (ui, _) = column(|times| times.ui);
     let (upload, upload_p95) = column(|times| times.upload);
     let (write, _) = column(|times| times.write);
-    let mib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+    let mib = |bytes: u64| format!("{:.1}", bytes as f64 / (1024.0 * 1024.0));
+    let (rss, peak, beyond) = match (before, after) {
+        (Some((before, _)), Some((rss, peak))) => (
+            mib(rss),
+            mib(peak),
+            mib(peak.saturating_sub(host).saturating_sub(before)),
+        ),
+        _ => ("n/a".to_owned(), "n/a".to_owned(), "n/a".to_owned()),
+    };
     println!(
-        "case={} scenario={} n={} step={} mode={} update={} frames={} adapter=\"{}\" first_ms={:.1} median_ms={:.2} p95_ms={:.2} ui_ms={:.2} upload_ms={:.2} upload_p95_ms={:.2} write_ms={:.2} rest_ms={:.2} host_mib={:.1} rss_mib={:.1} peak_rss_mib={:.1} beyond_host_peak_mib={:.1} gpu_figure_mib={:.1}",
+        "case={} scenario={} n={} step={} mode={} update={} frames={} adapter=\"{}\" first_ms={:.1} median_ms={:.2} p95_ms={:.2} ui_ms={:.2} upload_ms={:.2} upload_p95_ms={:.2} write_ms={:.2} rest_ms={:.2} host_mib={} rss_mib={} peak_rss_mib={} beyond_host_peak_mib={} gpu_figure_mib={}",
         args.case,
         args.scenario.name(),
         args.n,
         args.step,
-        if args.slide {
-            "slide"
-        } else if args.rose {
-            "rose"
-        } else if args.scenario == Scenario::Polar {
-            "line"
-        } else {
-            "append"
-        },
+        mode_name(&args),
         if args.fixed { "none" } else { "every_frame" },
         measured.frames.len(),
         measured.adapter,
@@ -887,84 +938,497 @@ fn main() {
         write,
         frame - upload,
         mib(host),
-        mib(rss),
-        mib(peak),
-        mib(peak.saturating_sub(host).saturating_sub(before)),
+        rss,
+        peak,
+        beyond,
         mib(measured.gpu),
     );
+}
+
+fn mode_name(args: &Args) -> &'static str {
+    match args.scenario {
+        Scenario::Line if args.slide => "slide",
+        Scenario::Line => "append",
+        Scenario::Polar if args.rose => "rose",
+        Scenario::Polar => "line",
+        _ => "-",
+    }
+}
+
+/// The frames a window's statistics cover.
+const WINDOW: usize = 120;
+
+/// A scenario running in a window: the host's update, the plot, and the
+/// times of the last [`WINDOW`] frames.
+struct Live {
+    bench: Bench,
+    fixed: bool,
+    last: Option<Instant>,
+    /// The host's update time inside the frame that `last` started.
+    host_ms: f64,
+    frames: VecDeque<f64>,
+    uploads: VecDeque<f64>,
+}
+
+impl Live {
+    fn new(bench: Bench, fixed: bool) -> Self {
+        Self {
+            bench,
+            fixed,
+            last: None,
+            host_ms: 0.0,
+            frames: VecDeque::with_capacity(WINDOW),
+            uploads: VecDeque::with_capacity(WINDOW),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.last = None;
+        self.frames.clear();
+        self.uploads.clear();
+    }
+
+    /// Starts a frame: records the last frame's times, then runs the
+    /// host's update. A frame time is the time from the last frame's start
+    /// to this one's, less the host's update in between.
+    fn begin_frame(&mut self) {
+        let now = Instant::now();
+        if let Some(last) = self.last {
+            let keep = |list: &mut VecDeque<f64>, value: f64| {
+                if list.len() == WINDOW {
+                    list.pop_front();
+                }
+                list.push_back(value);
+            };
+            keep(
+                &mut self.frames,
+                (now - last).as_secs_f64() * 1e3 - self.host_ms,
+            );
+            keep(&mut self.uploads, self.bench.probe.times().0);
+        }
+        self.last = Some(now);
+        self.bench.probe.reset();
+        self.host_ms = 0.0;
+        if !self.fixed {
+            self.bench.advance();
+            self.host_ms = now.elapsed().as_secs_f64() * 1e3;
+        }
+    }
+
+    /// The median and p95 frame time and the median upload time of the
+    /// frames kept.
+    fn times(&self) -> (f64, f64, f64) {
+        let mut frames: Vec<f64> = self.frames.iter().copied().collect();
+        let mut uploads: Vec<f64> = self.uploads.iter().copied().collect();
+        let (median, p95) = median_p95(&mut frames);
+        (median, p95, median_p95(&mut uploads).0)
+    }
+}
+
+/// The adapter a window draws on, as the top bar and the report name it.
+fn adapter_name(cc: &eframe::CreationContext<'_>) -> String {
+    cc.wgpu_render_state.as_ref().map_or_else(
+        || "no wgpu adapter".to_owned(),
+        |state| {
+            let info = state.adapter.get_info();
+            format!(
+                "{} ({:?}, {:?}, {} {})",
+                info.name, info.backend, info.device_type, info.driver, info.driver_info
+            )
+        },
+    )
+}
+
+fn install(cc: &eframe::CreationContext<'_>) {
+    if let Some(render_state) = cc.wgpu_render_state.as_ref()
+        && let Err(error) =
+            FiggyContext::install(&cc.egui_ctx, render_state, FiggyOptions::default())
+    {
+        eprintln!("figgy: {error}");
+    }
+}
+
+/// A 1280×720 window on eframe's wgpu renderer with vsync off, so a frame
+/// is not held to the display's refresh.
+fn window(title: String) -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 720.0])
+            .with_title(title),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    options.wgpu_options.surface.present_mode = wgpu::PresentMode::AutoNoVsync;
+    options
 }
 
 /// The interactive demo: the scenario in a window, updating every frame.
 fn demo(args: &Args) {
     struct App {
-        bench: Bench,
-        fixed: bool,
-        last: Instant,
-        frame_ms: f64,
-        host_ms: f64,
-        upload_ms: f64,
-        write_ms: f64,
+        live: Live,
+        adapter: String,
+        can_switch: bool,
     }
     impl eframe::App for App {
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-            let now = Instant::now();
-            let blend = |average: &mut f64, value: f64| *average = 0.9 * *average + 0.1 * value;
-            blend(&mut self.frame_ms, (now - self.last).as_secs_f64() * 1e3);
-            self.last = now;
-            // The last frame's uploads, before this frame's start over.
-            let (upload, write) = self.bench.probe.times();
-            blend(&mut self.upload_ms, upload);
-            blend(&mut self.write_ms, write);
-            self.bench.probe.reset();
-            if !self.fixed {
-                self.bench.advance();
-                blend(&mut self.host_ms, now.elapsed().as_secs_f64() * 1e3);
-            }
+            self.live.begin_frame();
+            let (median, p95, upload) = self.live.times();
+            let mut switch = self.can_switch && ui.input(|input| input.key_pressed(egui::Key::Tab));
             egui::Panel::top("status").show(ui, |ui| {
-                ui.label(format!(
-                    "{}: {:.1} ms per frame, {:.2} ms in the column upload ({:.2} ms writing), {:.2} ms in the host's own update",
-                    self.bench.describe(),
-                    self.frame_ms,
-                    self.upload_ms,
-                    self.write_ms,
-                    self.host_ms,
-                ));
+                ui.label(format!("{}, vsync off", self.adapter));
+                ui.horizontal(|ui| {
+                    let plot = if self.live.bench.figure {
+                        "egui_figure"
+                    } else {
+                        "egui_plot"
+                    };
+                    ui.label(format!(
+                        "{plot}: {}. Last {} frames: median {median:.2} ms, p95 {p95:.2} ms, column upload {upload:.2} ms, host's own update {:.2} ms",
+                        self.live.bench.describe(),
+                        self.live.frames.len(),
+                        self.live.host_ms,
+                    ));
+                    if self.can_switch {
+                        let other = if self.live.bench.figure {
+                            "egui_plot"
+                        } else {
+                            "egui_figure"
+                        };
+                        switch |= ui.button(format!("Switch to {other} (Tab)")).clicked();
+                    }
+                });
             });
-            egui::CentralPanel::default().show(ui, |ui| show(ui, &self.bench));
+            egui::CentralPanel::default().show(ui, |ui| show(ui, &self.live.bench));
+            if switch {
+                self.live.bench.figure = !self.live.bench.figure;
+                self.live.clear();
+            }
             ui.ctx().request_repaint();
         }
     }
     // The appended scenarios hold this many frames of data and start over
     // after them.
     let capacity = 20_000;
-    let bench = Bench::new(args, capacity);
-    let fixed = args.fixed;
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 720.0])
-            .with_title(format!("egui_figure realtime: {}", args.scenario.name())),
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
-    };
+    let can_switch = egui_plot_has(args.scenario);
+    let mut args = args.clone();
+    args.both = can_switch;
+    if !can_switch {
+        args.case = "figure".to_owned();
+    }
+    let live = Live::new(Bench::new(&args, capacity), args.fixed);
     let result = eframe::run_native(
         "egui_figure realtime demo",
-        options,
+        window(format!("egui_figure realtime: {}", args.scenario.name())),
         Box::new(move |cc| {
-            if bench.figure
-                && let Some(render_state) = cc.wgpu_render_state.as_ref()
-                && let Err(error) =
-                    FiggyContext::install(&cc.egui_ctx, render_state, FiggyOptions::default())
-            {
-                eprintln!("figgy: {error}");
-            }
+            install(cc);
             Ok(Box::new(App {
-                bench,
-                fixed,
-                last: Instant::now(),
-                frame_ms: 16.0,
-                host_ms: 0.0,
-                upload_ms: 0.0,
-                write_ms: 0.0,
+                live,
+                adapter: adapter_name(cc),
+                can_switch,
+            }))
+        }),
+    );
+    if let Err(error) = result {
+        eprintln!("eframe: {error}");
+    }
+}
+
+/// One row of the report: a scenario at a size on one plot.
+struct Row {
+    args: Args,
+    /// Why the row is not run, where it is not.
+    skipped: Option<&'static str>,
+    frames: usize,
+    median: f64,
+    p95: f64,
+    upload: f64,
+    idle: f64,
+    gpu: Option<u64>,
+}
+
+/// Every scenario and size, on `Plot` and then on egui_plot where it has
+/// the item.
+fn report_rows(args: &Args) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut add = |scenario: Scenario, n: usize, slide: bool, rose: bool| {
+        for case in ["figure", "egui_plot"] {
+            if case == "egui_plot" && !egui_plot_has(scenario) {
+                continue;
+            }
+            // Headless on lavapipe, egui_plot's 2048² heatmap asks for a
+            // 336 MB vertex buffer and wgpu's validation panics.
+            let skipped = (case == "egui_plot" && scenario == Scenario::Heatmap && n > 1024)
+                .then_some("not run: its vertex buffer is over wgpu's 256 MiB default limit");
+            let mut args = args.clone();
+            args.case = case.to_owned();
+            (args.scenario, args.n, args.slide, args.rose) = (scenario, n, slide, rose);
+            (args.both, args.fixed) = (false, false);
+            rows.push(Row {
+                args,
+                skipped,
+                frames: 0,
+                median: f64::NAN,
+                p95: f64::NAN,
+                upload: f64::NAN,
+                idle: f64::NAN,
+                gpu: None,
+            });
+        }
+    };
+    for n in [10_000, 100_000, 1_000_000] {
+        add(Scenario::Scatter, n, false, false);
+    }
+    for slide in [false, true] {
+        for n in [10_000, 100_000, 1_000_000] {
+            add(Scenario::Line, n, slide, false);
+        }
+    }
+    for n in [100, 10_000] {
+        add(Scenario::Bars, n, false, false);
+    }
+    for n in [256, 1024, 2048] {
+        add(Scenario::Heatmap, n, false, false);
+    }
+    for n in [1_000, 100_000] {
+        add(Scenario::Candles, n, false, false);
+    }
+    for rose in [false, true] {
+        for n in [36, 360, 3600] {
+            add(Scenario::Polar, n, false, rose);
+        }
+    }
+    rows
+}
+
+/// The report as Markdown: what was measured on, then one row per case.
+fn report_text(header: &str, rows: &[Row]) -> String {
+    let mut text = format!(
+        "{header}\n\n| Scenario | Size | Plot | Frames | Median frame | p95 frame | Column upload (median) | Idle frame (median) | figgy GPU memory |\n|---|---|---|---|---|---|---|---|---|\n"
+    );
+    let ms = |value: f64| {
+        if value.is_nan() {
+            "–".to_owned()
+        } else {
+            format!("{value:.2} ms")
+        }
+    };
+    for row in rows {
+        let scenario = match mode_name(&row.args) {
+            "-" => row.args.scenario.name().to_owned(),
+            mode => format!("{} ({mode})", row.args.scenario.name()),
+        };
+        let size = if row.args.scenario == Scenario::Heatmap {
+            format!("{0}×{0}", row.args.n)
+        } else {
+            row.args.n.to_string()
+        };
+        let figure = row.args.case != "egui_plot";
+        let plot = if figure { "`Plot`" } else { "egui_plot" };
+        if let Some(why) = row.skipped {
+            text += &format!("| {scenario} | {size} | {plot} | {why} | | | | | |\n");
+            continue;
+        }
+        if row.frames == 0 {
+            text += &format!("| {scenario} | {size} | {plot} | not reached | | | | | |\n");
+            continue;
+        }
+        text += &format!(
+            "| {scenario} | {size} | {plot} | {} | {} | {} | {} | {} | {} |\n",
+            row.frames,
+            ms(row.median),
+            ms(row.p95),
+            if figure {
+                ms(row.upload)
+            } else {
+                "–".to_owned()
+            },
+            ms(row.idle),
+            row.gpu.map_or_else(
+                || "–".to_owned(),
+                |bytes| format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+            ),
+        );
+    }
+    text
+}
+
+/// Runs every row in one window and writes the table to `args.out`, after
+/// every row and at the end.
+fn report(args: &Args) {
+    /// Frames drawn before a row's measured frames: pipelines, and the
+    /// first replacement of each column.
+    const SETTLE: usize = 5;
+    /// Idle frames skipped, then measured.
+    const IDLE: (usize, usize) = (3, 30);
+    /// The longest a row's changing frames may take, in seconds.
+    const LIMIT: f64 = 15.0;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Phase {
+        Settle,
+        Change,
+        Idle,
+    }
+    struct App {
+        rows: Vec<Row>,
+        index: usize,
+        live: Option<Live>,
+        phase: Phase,
+        /// Frames drawn in the phase, and when it started.
+        drawn: usize,
+        since: Instant,
+        frames: usize,
+        header: String,
+        adapter: String,
+        out: String,
+        done: bool,
+        closing: bool,
+    }
+    impl App {
+        fn write(&self) {
+            if let Err(error) = std::fs::write(&self.out, report_text(&self.header, &self.rows)) {
+                eprintln!("{}: {error}", self.out);
+            }
+        }
+
+        /// Starts the next row that runs, forgetting the last row's plot.
+        fn start(&mut self, ctx: &egui::Context) {
+            if let Some(figgy) = FiggyContext::get(ctx) {
+                for id in [Plot::new("bench").id(), PolarPlot::new("bench").id()] {
+                    if let Err(error) = figgy.forget(id) {
+                        eprintln!("figgy: {error}");
+                    }
+                }
+            }
+            self.live = None;
+            while self
+                .rows
+                .get(self.index)
+                .is_some_and(|row| row.skipped.is_some())
+            {
+                self.index += 1;
+            }
+            let Some(row) = self.rows.get(self.index) else {
+                self.done = true;
+                return;
+            };
+            self.live = Some(Live::new(
+                Bench::new(&row.args, self.frames + SETTLE),
+                false,
+            ));
+            self.phase = Phase::Settle;
+            self.drawn = 0;
+        }
+
+        /// Moves through the row's phases as their frames are drawn.
+        fn step(&mut self, ctx: &egui::Context) {
+            let Some(live) = self.live.as_mut() else {
+                return;
+            };
+            self.drawn += 1;
+            match self.phase {
+                Phase::Settle if self.drawn > SETTLE => {
+                    live.clear();
+                    (self.phase, self.drawn, self.since) = (Phase::Change, 0, Instant::now());
+                }
+                Phase::Change
+                    if self.drawn > self.frames
+                        || (self.drawn > 3 && self.since.elapsed().as_secs_f64() > LIMIT) =>
+                {
+                    let (median, p95, upload) = live.times();
+                    let row = &mut self.rows[self.index];
+                    (row.frames, row.median, row.p95, row.upload) =
+                        (live.frames.len(), median, p95, upload);
+                    row.gpu = FiggyContext::get(ctx)
+                        .filter(|_| live.bench.figure)
+                        .and_then(|figgy| figgy.gpu_memory_bytes().ok());
+                    live.fixed = true;
+                    (self.phase, self.drawn) = (Phase::Idle, 0);
+                }
+                Phase::Idle if self.drawn == IDLE.0 => live.clear(),
+                Phase::Idle if self.drawn > IDLE.0 + IDLE.1 => {
+                    self.rows[self.index].idle = live.times().0;
+                    self.write();
+                    self.index += 1;
+                    self.start(ctx);
+                }
+                _ => {}
+            }
+        }
+    }
+    impl eframe::App for App {
+        fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+            let ctx = ui.ctx().clone();
+            if self.done {
+                // The window may draw again before it closes.
+                if !std::mem::replace(&mut self.closing, true) {
+                    self.write();
+                    println!("report written to {}", self.out);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                return;
+            }
+            if self.live.is_none() {
+                // The first frame: the window's size in pixels is known.
+                let size = ctx.content_rect().size() * ctx.pixels_per_point();
+                self.header = format!(
+                    "Adapter: {}. Window: {:.0}×{:.0} px at {} pixels per point, vsync off. Build: {}. OS: {}. Up to {} changing frames per row (or {LIMIT} s), then {} idle frames. A frame time is the time from one frame's start to the next, less the host's own update. figgy GPU memory is the renderer's count when the row ended; all rows share one renderer, whose column pool grows and does not shrink.",
+                    self.adapter,
+                    size.x,
+                    size.y,
+                    ctx.pixels_per_point(),
+                    if cfg!(debug_assertions) {
+                        "debug"
+                    } else {
+                        "release"
+                    },
+                    std::env::consts::OS,
+                    self.frames,
+                    IDLE.1,
+                );
+                self.start(&ctx);
+            }
+            if let Some(live) = self.live.as_mut() {
+                live.begin_frame();
+                let row = &self.rows[self.index];
+                egui::Panel::top("status").show(ui, |ui| {
+                    ui.label(format!(
+                        "Row {} of {}: {} on {}",
+                        self.index + 1,
+                        self.rows.len(),
+                        live.bench.describe(),
+                        if row.args.case == "egui_plot" {
+                            "egui_plot"
+                        } else {
+                            "egui_figure"
+                        },
+                    ));
+                });
+                egui::CentralPanel::default().show(ui, |ui| show(ui, &live.bench));
+            }
+            self.step(&ctx);
+            ctx.request_repaint();
+        }
+    }
+    let rows = report_rows(args);
+    let (frames, out) = (args.frames.max(4), args.out.clone());
+    let result = eframe::run_native(
+        "egui_figure realtime report",
+        window("egui_figure realtime report".to_owned()),
+        Box::new(move |cc| {
+            install(cc);
+            Ok(Box::new(App {
+                rows,
+                index: 0,
+                live: None,
+                phase: Phase::Settle,
+                drawn: 0,
+                since: Instant::now(),
+                frames,
+                header: String::new(),
+                adapter: adapter_name(cc),
+                out,
+                done: false,
+                closing: false,
             }))
         }),
     );
