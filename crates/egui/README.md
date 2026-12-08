@@ -264,6 +264,12 @@ with its data left alone.
 | | 2048² | 1,928 ms | 2,206 ms | 1,819 ms | 12.3 ms | does not draw | |
 | `Candles`, one appended | 1k | 22.4 ms | 28.8 ms | 0.59 ms | 11.1 ms | no item | |
 | | 100k | 411 ms | 459 ms | 4.8 ms | 11.4 ms | no item | |
+| `PolarPlot`, level by bearing as a filled `Line` | 36 | 32.9 ms | 39.6 ms | 0.59 ms | 12.3 ms | no polar plot | |
+| | 360 | 32.3 ms | 39.7 ms | 0.55 ms | 11.7 ms | | |
+| | 3,600 | 44.2 ms | 52.8 ms | 0.63 ms | 13.1 ms | | |
+| `PolarPlot`, the same as a rose (`BarChart`) | 36 | 26.9 ms | 32.1 ms | 0.10 ms | 13.0 ms | no polar plot | |
+| | 360 | 68.2 ms | 88.0 ms | 0.12 ms | 11.7 ms | | |
+| | 3,600 | 1,661 ms | 2,339 ms | 0.21 ms | 11.8 ms | | |
 
 Memory:
 
@@ -282,6 +288,22 @@ Memory:
 | | 2048² | 16.0 MiB | 324 MiB | 77 MiB | | |
 | `Candles` | 1k | under 0.1 MiB | 187 MiB | 29 MiB | | |
 | | 100k | 2.3 MiB | 260 MiB | 29 MiB | | |
+| `PolarPlot`, line | 36 to 3,600 | under 0.1 MiB | 203–207 MiB | 29 MiB | | |
+| `PolarPlot`, rose | 36 to 3,600 | under 0.1 MiB | 194–201 MiB | 29 MiB | | |
+
+Where a changed frame goes at the small sizes, where the gap to the idle
+frame matters for a dashboard. The stages were timed with temporary timers
+that waited for the GPU after each stage, so its work is counted where it
+was submitted; the last three columns are whole frames with a stage
+skipped. Times in ms, one run each, and a run varies by a few ms:
+
+| Scenario | Changed frame | Idle | Upload and document | Auto-fit | Axis raster (CPU) | Series draw | Pick ink mask | Frame without the ink mask | Frame without the auto-fit | Without both |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `Points`, 10k | 50.6 | 12.5 | 0.8 | 1.6 | 2.7 | 15.6 | 16.6 | 35.6 | 44.2 | 29.3 |
+| `Line`, 10k appended | 64.9 | 11.4 | 0.8 | 2.1 | 2.6 | 20.3 | 22.9 | 45.7 | 44.1 | 31.2 |
+| `BarChart`, 100 | 33.3 | 11.5 | 0.4 | 1.5 | 6.5 | 4.0 | 5.8 | 27.6 | 25.6 | 16.2 |
+| `Candles`, 1k | 24.2 | 11.1 | 0.9 | 0.3 | not redrawn | 3.3 | 6.3 | 18.8 | 23.3 | 17.3 |
+| `PolarPlot` line, 360 | 34.9 | 11.7 | 0.8 | 1.2 | 4.0 | 2.4 | 9.7 | 23.7 | 25.5 | 16.3 |
 
 What the numbers say:
 
@@ -297,6 +319,27 @@ What the numbers say:
   sizes of the scatter, line, bars and candles, and grows with the size,
   whatever the size of the change: one appended candle or 100 appended
   points redraw the whole series.
+- **The pick ink mask costs about as much as the series draw.** After a
+  data change the renderer draws the series for the display and again for
+  the pick ink mask
+  ([#569](https://github.com/shim9610/figgy/issues/569) found the same on
+  a monotonic slide). Skipping the mask takes 5–19 ms off these frames.
+- **The automatic bounds are fitted on every data change.** With
+  automatic bounds `Plot` asks the renderer for a fit after every
+  revision; once the user pans or zooms it does not. The fit itself is
+  0.3–2.1 ms. When it moves the bounds the axis layer is rasterized again
+  on the CPU (2.6–6.5 ms), and the frame as a whole is 6–21 ms longer than
+  with the fit skipped. `default_x_bounds` with `default_y_bounds` does
+  not skip the fit: the plot fits, then writes the host's bounds over it
+  (read in the code, not measured).
+- **Appended candles leave the view**
+  ([#591](https://github.com/shim9610/figgy/issues/591)). The renderer's
+  fit keeps the first bounds of a range-bar series after its columns are
+  replaced by longer ones, so the candle rows above are frames whose new
+  candles are drawn outside the plot.
+- **A rose of 3,600 bars takes 1.7 s a frame, the same level as a line
+  44 ms**: the category axis again
+  ([#589](https://github.com/shim9610/figgy/issues/589)).
 - **The upload is not the cost for items of a few columns.** Two columns
   of 1M values upload in 15–17 ms, about 8 ns per value, of a 1.5–2.2 s
   frame. At 1M, `Plot::show` as a whole takes 64–67 ms of the frame; the
@@ -316,7 +359,7 @@ What the numbers say:
   item: a scatter's x with its y, a heatmap's x and y with its field.
 - egui_plot's `Heatmap` does not draw the 2048² field: its 4.2M tiles need
   a 336 MB vertex buffer, above wgpu's default 256 MiB buffer limit.
-  egui_plot has no candle item.
+  egui_plot has no candle item and no polar plot.
 
 **Method.**
 
@@ -340,8 +383,9 @@ What the numbers say:
   the process's memory before the run. An egui_plot case runs without
   figgy installed. figgy GPU memory is the renderer's own count.
 
-Reproduce (`--scenario scatter|line|bars|heatmap|candles`, `--n` the
-size or a heatmap's side, `--mode append|slide` and `--step` for the line,
+Reproduce (`--scenario scatter|line|bars|heatmap|candles|polar`, `--n`
+the size, a heatmap's side or the polar plot's bins, `--mode append|slide`
+and `--step` for the line, `--mode rose` for the polar plot's bars,
 `--static` for the idle frame, `--case egui_plot` for egui_plot):
 
 ```sh
@@ -364,6 +408,8 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario bars --n 10000
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario candles --n 100000
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --n 360
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --mode rose --n 360
 ```
 
 Add `--case egui_plot` to see egui_plot on the same data, and `--static`
