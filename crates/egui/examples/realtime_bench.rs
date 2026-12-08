@@ -11,6 +11,10 @@
 //! - `bars`: `--n` bars whose values change every frame (`BarChart`).
 //! - `heatmap`: an `--n` × `--n` field rewritten every frame (`Heatmap`).
 //! - `candles`: `--n` candles, one appended per frame (`Candles`).
+//! - `polar`: a signal's level by bearing in `--n` bins, rewritten every
+//!   frame on a `PolarPlot`: a filled `Line` with `Points` on the three
+//!   strongest sources, or, with `--mode rose`, a rose of `--n` bars
+//!   (`BarChart`). egui_plot has no polar plot.
 //!
 //! Each case runs in its own process, so the peak memory it reports is its
 //! own, and prints one line of results:
@@ -50,7 +54,7 @@ use std::time::Instant;
 
 use egui_figure::{
     BarChart, Candles, ColumnLanes, ColumnPairWriter, ColumnSource, FiggyContext, FiggyOptions,
-    Heatmap, Line, Plot, Points,
+    Heatmap, Line, Plot, Points, PolarPlot,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +64,7 @@ enum Scenario {
     Bars,
     Heatmap,
     Candles,
+    Polar,
 }
 
 impl Scenario {
@@ -70,6 +75,7 @@ impl Scenario {
             Self::Bars => "bars",
             Self::Heatmap => "heatmap",
             Self::Candles => "candles",
+            Self::Polar => "polar",
         }
     }
 }
@@ -80,6 +86,7 @@ struct Args {
     n: usize,
     step: usize,
     slide: bool,
+    rose: bool,
     frames: usize,
     fixed: bool,
     demo: bool,
@@ -94,6 +101,7 @@ fn args() -> Args {
         n: 0,
         step: 100,
         slide: false,
+        rose: false,
         frames: 120,
         fixed: false,
         demo: false,
@@ -111,12 +119,16 @@ fn args() -> Args {
                     "bars" => Scenario::Bars,
                     "heatmap" => Scenario::Heatmap,
                     "candles" => Scenario::Candles,
+                    "polar" => Scenario::Polar,
                     _ => Scenario::Scatter,
                 }
             }
             "--n" => args.n = value.parse().unwrap_or(args.n),
             "--step" => args.step = value.parse().unwrap_or(args.step),
-            "--mode" => args.slide = value == "slide",
+            "--mode" => {
+                args.slide = value == "slide";
+                args.rose = value == "rose";
+            }
             "--frames" => args.frames = value.parse().unwrap_or(args.frames),
             "--png" => args.png = Some(value),
             "--static" => {
@@ -139,6 +151,7 @@ fn args() -> Args {
             Scenario::Bars => 10_000,
             Scenario::Heatmap => 256,
             Scenario::Candles => 1_000,
+            Scenario::Polar => 360,
         };
     }
     args
@@ -269,6 +282,15 @@ enum Host {
         close: Vec<f32>,
         shown: usize,
     },
+    /// A level per bearing bin, and the bearing and level of the three
+    /// sources, which the host knows.
+    Polar {
+        bearing: Vec<f32>,
+        level: Vec<f32>,
+        source_bearing: [f32; 3],
+        source_level: [f32; 3],
+        rose: bool,
+    },
 }
 
 struct Bench {
@@ -351,6 +373,13 @@ impl Bench {
                     shown: n,
                 }
             }
+            Scenario::Polar => Host::Polar {
+                bearing: (0..n).map(|i| i as f32 * 360.0 / n as f32).collect(),
+                level: vec![0.0; n],
+                source_bearing: [0.0; 3],
+                source_level: [0.0; 3],
+                rose: args.rose,
+            },
         };
         let mut bench = Self {
             host,
@@ -384,6 +413,7 @@ impl Bench {
                 close,
                 ..
             } => of(x) + of(open) + of(high) + of(low) + of(close),
+            Host::Polar { bearing, level, .. } => of(bearing) + of(level),
         }) as u64
     }
 
@@ -441,6 +471,37 @@ impl Bench {
                     }
                 }
             }
+            Host::Polar {
+                level,
+                source_bearing,
+                source_level,
+                ..
+            } => {
+                // Three sources drifting around the turn over a noise
+                // floor; each is a lobe an eighth of a turn wide.
+                let bins = level.len();
+                let turn = self.frame as f32 * 0.002;
+                let sources = [
+                    ((0.10 + turn).fract(), 1.0),
+                    ((0.45 + 1.0 - (1.7 * turn).fract()).fract(), 0.7),
+                    ((0.80 + 0.4 * turn).fract(), 0.5),
+                ];
+                for (i, level) in level.iter_mut().enumerate() {
+                    let at = i as f32 / bins as f32;
+                    let floor = 0.1 + 0.05 * unit(i + self.frame * bins, 6);
+                    *level = sources.iter().fold(floor, |sum, (centre, strength)| {
+                        let apart = (at - centre).abs();
+                        let apart = apart.min(1.0 - apart);
+                        let lobe = (1.0 - 16.0 * apart).max(0.0);
+                        sum + strength * lobe * lobe
+                    });
+                }
+                for (slot, (centre, _)) in sources.iter().enumerate() {
+                    let bin = ((centre * bins as f32) as usize).min(bins.saturating_sub(1));
+                    source_bearing[slot] = bin as f32 * 360.0 / bins as f32;
+                    source_level[slot] = level.get(bin).copied().unwrap_or(0.0);
+                }
+            }
             Host::Line { .. } | Host::Candles { .. } => {}
         }
     }
@@ -479,6 +540,11 @@ impl Bench {
             Host::Candles { shown, .. } => {
                 format!("{} candles, one new per frame", shown + self.frame)
             }
+            Host::Polar { level, rose, .. } => format!(
+                "a level by bearing in {} bins ({}), rewritten every frame",
+                level.len(),
+                if *rose { "rose" } else { "line" }
+            ),
         }
     }
 }
@@ -559,6 +625,40 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
                 probe.arm();
             });
         }
+        Host::Polar {
+            bearing,
+            level,
+            source_bearing,
+            source_level,
+            rose,
+        } => {
+            // North at the top, bearings clockwise.
+            let polar = PolarPlot::new("bench").zero_angle(90.0).clockwise(true);
+            let level = probe.timed(level.as_slice());
+            if *rose {
+                polar.show(ui, |plot_ui| {
+                    plot_ui.bar_chart(BarChart::new("level", &level).revision(revision));
+                    probe.arm();
+                });
+            } else {
+                let bearing = probe.timed(bearing.as_slice());
+                let source_bearing = probe.timed(source_bearing.as_slice());
+                let source_level = probe.timed(source_level.as_slice());
+                polar.show(ui, |plot_ui| {
+                    plot_ui.line(
+                        Line::new("level", &bearing, &level)
+                            .fill(0.0)
+                            .revision(revision),
+                    );
+                    plot_ui.points(
+                        Points::new("sources", &source_bearing, &source_level)
+                            .radius(5.0)
+                            .revision(revision),
+                    );
+                    probe.arm();
+                });
+            }
+        }
     }
 }
 
@@ -607,6 +707,9 @@ fn show_egui_plot(ui: &mut egui::Ui, bench: &Bench) {
         }
         Host::Candles { .. } => {
             ui.label("egui_plot has no candle item");
+        }
+        Host::Polar { .. } => {
+            ui.label("egui_plot has no polar plot");
         }
     }
 }
@@ -739,8 +842,8 @@ fn main() {
         demo(&args);
         return;
     }
-    if args.case == "egui_plot" && args.scenario == Scenario::Candles {
-        eprintln!("egui_plot has no candle item");
+    if args.case == "egui_plot" && matches!(args.scenario, Scenario::Candles | Scenario::Polar) {
+        eprintln!("egui_plot has no candle item and no polar plot");
         return;
     }
     let (before, _) = memory();
@@ -763,7 +866,15 @@ fn main() {
         args.scenario.name(),
         args.n,
         args.step,
-        if args.slide { "slide" } else { "append" },
+        if args.slide {
+            "slide"
+        } else if args.rose {
+            "rose"
+        } else if args.scenario == Scenario::Polar {
+            "line"
+        } else {
+            "append"
+        },
         if args.fixed { "none" } else { "every_frame" },
         measured.frames.len(),
         measured.adapter,
