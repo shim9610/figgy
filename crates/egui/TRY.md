@@ -62,14 +62,17 @@ levels, with a dark and light switch and PNG export.
 cargo run --release -p egui_figure --example live_dashboard
 ```
 
-## The monotonic benchmark
+## A million live samples in a window
 
-`MonotonicPlot` beside egui_plot at 1M to 100M samples. It prints its
-results and takes a while at the larger sizes.
+The benchmark example's window mode: one `MonotonicPlot` holding a million
+samples, with ten thousand new ones streaming in each frame.
 
 ```powershell
-cargo run --release -p egui_figure --example monotonic_bench
+cargo run --release -p egui_figure --example monotonic_bench -- --demo --samples 1000000 --step 10000
 ```
+
+Without `--demo` the example runs headless and prints one line of timings.
+Its memory figures are read from `/proc`, so they are Linux only.
 
 ## Captures from this branch
 
