@@ -10,7 +10,7 @@ Rust 라이브러리가 모든 차트를 JavaScript API로 제공한다는 뜻�
 
 The [streaming contract](#streaming-contract) and the [radial chart host](#bounded-chart-host) sections of this guide are in English.
 
-이 문서는 이 저장소의 현재 소스를 설명한다. 소스의 패키지 버전은 브라우저 패키지 `figgy` 0.16.1, `figgy-renderer` 0.19.1, `figgy-model` 0.13.1이다. `figgy`는 crates.io에 배포하지 않으므로 이 저장소에서 빌드하며, 같은 체크아웃의 렌더러를 경로 의존성으로 쓴다. Rust 호스트는 아래처럼 crates.io의 렌더러를 의존성으로 지정한다. 웹 래퍼처럼 설정을 JSON으로 주고받으려면 `serde` 기능을 켠다.
+이 문서는 이 저장소의 현재 소스를 설명한다. 소스의 패키지 버전은 브라우저 패키지 `figgy` 0.16.1, `figgy-renderer` 0.19.2, `figgy-model` 0.13.2이다. `figgy`는 crates.io에 배포하지 않으므로 이 저장소에서 빌드하며, 같은 체크아웃의 렌더러를 경로 의존성으로 쓴다. Rust 호스트는 아래처럼 crates.io의 렌더러를 의존성으로 지정한다. 웹 래퍼처럼 설정을 JSON으로 주고받으려면 `serde` 기능을 켠다.
 
 ```toml
 renderer = { package = "figgy-renderer", version = "0.19", features = ["serde"] }

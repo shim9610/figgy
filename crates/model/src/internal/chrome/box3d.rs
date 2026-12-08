@@ -212,8 +212,20 @@ fn centred_box(center: (f32, f32), m: TextExtents, font: f32) -> RectF {
 
 /// Every tick label [`emit_box_labels`] draws for axis `k`: its text, its
 /// centre, its extents and its centre at rest (before the label offsets a
-/// drag writes). Where the z edge meets the floor, a z label
-/// whose box overlaps a label of the x or y axis yields to it (#272) while
+/// drag writes). The labels are thinned for the edge's projected length
+/// (#576) as a Cartesian axis' and a polar ray's are
+/// ([`prune_numeric_labels`]): when two kept neighbours' boxes at rest come
+/// closer than half an em both across and along the screen, every 2nd,
+/// 5th, 10th... label is kept. It is decided at rest, before the label
+/// offsets, so a drag of the labels moves the kept set as one, and the
+/// half em scales with the export, so a 2x export keeps the 1x labels
+/// (#272). The thinning reads the current camera's projection on every
+/// walk, so an orbit re-plans it at the camera where two neighbours meet
+/// the half em, once per crossing, and it never changes
+/// the axis' stored spacing: the ticks and the grid keep every major,
+/// whether the fit or the host chose the spacing. Where the z edge meets
+/// the floor, a z label of the thinned set whose box overlaps a drawn
+/// label of the x or y axis yields to it (#272) while
 /// the z axis keeps at least two labels, as a
 /// Cartesian y label yields to the x label at the corner
 /// ([`super::yields_corner`]): the floor's labels name the floor corner.
@@ -249,17 +261,40 @@ fn each_box_label(
         .then(|| config.box_axis_edge(0))
         .flatten()
         .map(|x_edge| x_edge.t0[1]);
-    let place = |value: f64| {
-        let f = fraction(axis, value)
-            .filter(|f| shared.is_none_or(|corner| (f - corner).abs() > 1e-6))?;
-        let (text, m) = super::polar::tick_text(axis, value, measure);
+    // A label's centre at rest and drawn, for its tick at `tick` on the
+    // edge: past the tick gap and half its extent along the normal.
+    let centre = |tick: (f32, f32), m: TextExtents| {
         let half = n[0].abs() * m.width * 0.5 + n[1].abs() * (m.ascent + m.descent) * 0.5;
-        let at = edge.point(f as f32, gap + half);
+        let at = (tick.0 + n[0] * (gap + half), tick.1 + n[1] * (gap + half));
         let center = (
-            at[0] + along[0] * ls.label_offset_x + n[0] * ls.label_offset_y,
-            at[1] + along[1] * ls.label_offset_x + n[1] * ls.label_offset_y,
+            at.0 + along[0] * ls.label_offset_x + n[0] * ls.label_offset_y,
+            at.1 + along[1] * ls.label_offset_x + n[1] * ls.label_offset_y,
         );
-        Some((text, center, m, (at[0], at[1])))
+        (center, at)
+    };
+    // Thinned where the boxes of neighbours at rest collide on the projected
+    // edge (#576): decided at rest, before the label offsets a drag writes,
+    // so a drag of the labels moves the kept set as one (#272). The floor
+    // corner's y label takes part, so the y axis keeps the cadence of its
+    // walk, and is dropped after.
+    let labels = super::prune_numeric_labels(
+        axis,
+        measure,
+        &majors,
+        |value| {
+            fraction(axis, value).map_or((f32::NAN, f32::NAN), |f| {
+                let [x, y] = edge.point(f as f32, 0.0);
+                (x, y)
+            })
+        },
+        |tick, m| super::polar::centered_rect(centre(tick, m).1, m),
+    );
+    let place = |label: &NumericTickLabel| {
+        fraction(axis, label.value)
+            .filter(|f| shared.is_none_or(|corner| (f - corner).abs() > 1e-6))?;
+        let (text, m) = super::polar::tick_text(axis, label.value, measure);
+        let (center, rest) = centre(label.position, m);
+        Some((text, center, m, rest))
     };
     // Whether a z label at rest touches a label of the floor's axes at
     // rest: a drag moves a label set as one.
@@ -281,16 +316,16 @@ fn each_box_label(
     // corner never does.
     let yields = k == 2 && ls.clearance == LabelClearanceMode::Auto && {
         let (mut count, mut yielding) = (0usize, 0usize);
-        for value in &majors {
-            if let Some((_, _, m, rest)) = place(*value) {
+        for label in &labels {
+            if let Some((_, _, m, rest)) = place(label) {
                 count += 1;
                 yielding += usize::from(touching(rest, m));
             }
         }
         yielding > 0 && count - yielding >= 2
     };
-    for value in majors {
-        let Some((text, center, m, rest)) = place(value) else {
+    for label in &labels {
+        let Some((text, center, m, rest)) = place(label) else {
             continue;
         };
         if yields && touching(rest, m) {
@@ -538,5 +573,124 @@ mod tests {
         let [fx, fy, fz] = all_labels(&floor_keep);
         assert_eq!((fx, fy), (x, y));
         assert_eq!(fz.len(), 3, "the z label still yields to Keep floor axes");
+    }
+
+    /// The point cloud of #576 at 425 x 335, its labels shown on all three
+    /// box axes.
+    fn cloud_chart() -> Config {
+        let mut config = crate::defaults::config();
+        config.chart_area = crate::layout::ChartArea(crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width: 425,
+            height: 335,
+        });
+        config.set_view_3d(Some(crate::defaults::view3d()));
+        for (axis, min, max) in [
+            (&mut config.bottom_x, -2.4, 2.2),
+            (&mut config.left_y, -2.4, 2.2),
+            (&mut config.right_y, -0.6, 3.4),
+        ] {
+            axis.min = min;
+            axis.max = max;
+            axis.major_spacing = 0.5;
+            axis.label_style.visible = true;
+            axis.label_style.label_visible = true;
+        }
+        config
+    }
+
+    fn set_camera(config: &mut Config, azimuth: f64, elevation: f64) {
+        let view = config.view_3d_mut().expect("a 3D chart");
+        view.azimuth_degrees = azimuth;
+        view.elevation_degrees = elevation;
+    }
+
+    const BOX_SIDES: [Side; 3] = [Side::Bottom, Side::Left, Side::Right];
+
+    /// The box axis drawn on `side`: x on the bottom, y on the left, z on
+    /// the right slot.
+    fn box_axis_mut(config: &mut Config, side: Side) -> &mut crate::config::AxisOptions {
+        match side {
+            Side::Bottom => &mut config.bottom_x,
+            Side::Left => &mut config.left_y,
+            _ => &mut config.right_y,
+        }
+    }
+
+    /// The box-axis thinning (#576) keeps #272's rule: it is decided at
+    /// rest, so a drag of a label set moves the kept labels as one, and a
+    /// 2x export keeps the 1x labels, at every camera.
+    #[test]
+    fn box_label_thinning_is_decided_at_rest_and_kept_at_2x() {
+        let mut config = cloud_chart();
+        for (azimuth, elevation) in [(-40.0, 30.0), (30.0, 20.0), (135.0, 45.0), (-120.0, 10.0)] {
+            set_camera(&mut config, azimuth, elevation);
+            let doubled = config.scaled(2.0);
+            for side in BOX_SIDES {
+                let rest = labels_at(&config, side.clone(), 1.0);
+                assert!(!rest.is_empty(), "{side:?} at {azimuth}/{elevation}");
+                let twice = labels_at(&doubled, side.clone(), 2.0);
+                assert_eq!(
+                    twice.len(),
+                    rest.len(),
+                    "{side:?} at 2x, {azimuth}/{elevation}"
+                );
+                for (a, b) in rest.iter().zip(&twice) {
+                    assert!((b.x / 2.0 - a.x).abs() <= 1.0 && (b.y / 2.0 - a.y).abs() <= 1.0);
+                }
+                let mut dragged = config.clone();
+                let axis = box_axis_mut(&mut dragged, side.clone());
+                axis.label_style.label_offset_x += 23.0;
+                axis.label_style.label_offset_y += 17.0;
+                let moved = labels_at(&dragged, side.clone(), 1.0);
+                assert_eq!(
+                    moved.len(),
+                    rest.len(),
+                    "{side:?} dragged at {azimuth}/{elevation}"
+                );
+                let shift = (moved[0].x - rest[0].x, moved[0].y - rest[0].y);
+                for (a, b) in rest.iter().zip(&moved) {
+                    assert!(
+                        (b.x - a.x - shift.0).abs() < 1e-3 && (b.y - a.y - shift.1).abs() < 1e-3,
+                        "{side:?}: a drag moves the kept set as one"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Through an orbit the thinning is re-planned only where two
+    /// neighbours cross the half em, once per crossing: sweeping the
+    /// azimuth and the elevation in quarter-degree steps, no axis' label
+    /// count changes and changes back within a degree (no flicker while a
+    /// drag orbits the camera).
+    #[test]
+    fn box_label_thinning_does_not_flicker_through_an_orbit() {
+        let mut config = cloud_chart();
+        for sweep in 0..2 {
+            let mut history: Vec<(f64, [usize; 3])> = Vec::new();
+            for step in 0..=1440 {
+                let t = f64::from(step) * 0.25;
+                let (azimuth, elevation, at) = if sweep == 0 {
+                    (t - 180.0, 30.0, t)
+                } else {
+                    (-40.0, t / 16.0, t / 16.0)
+                };
+                set_camera(&mut config, azimuth, elevation);
+                let counts = BOX_SIDES.map(|side| labels_at(&config, side, 1.0).len());
+                if history.last().is_none_or(|(_, last)| *last != counts) {
+                    history.push((at, counts));
+                }
+            }
+            assert!(history.len() > 2, "the sweep re-plans the labels");
+            for w in history.windows(3) {
+                let ((_, a), (t1, _), (t2, c)) = (w[0], w[1], w[2]);
+                assert!(
+                    a != c || t2 - t1 > 1.0,
+                    "sweep {sweep}: labels flicker back at {t1}..{t2}: {history:?}"
+                );
+            }
+        }
     }
 }

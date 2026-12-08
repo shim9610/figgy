@@ -968,3 +968,29 @@ async fn a_data_pick_compiles_only_its_charts_kernels() {
         }
     }
 }
+
+/// A radial chart compiles its pipelines through the browser's
+/// asynchronous compiler at registration (#512, #572): the radial surfaces
+/// and pick pipelines are issued with `createRenderPipelineAsync` /
+/// `createComputePipelineAsync`, and no draw, the first frame included,
+/// creates them cold, now that they live in the renderer's target
+/// pipeline set and are built for its sample count.
+#[wasm_bindgen_test(async)]
+async fn a_radial_chart_compiles_its_pipelines_asynchronously() {
+    hook(Some(4));
+    let document = serde_json::to_string(&renderer::RadialChart::new().with_slices(vec![
+        renderer::RadialSlice::new("A", 25.0, renderer::Color::new(1.0, 0.0, 0.0, 1.0)),
+        renderer::RadialSlice::new("B", 75.0, renderer::Color::new(0.0, 0.0, 1.0, 1.0)),
+    ]))
+    .unwrap();
+    let chart =
+        figgy::FiggyRadialChart::create(canvas(), "radial", support::js_text(&document), 320, 240)
+            .await
+            .unwrap();
+    for label in ["radial surfaces", "radial pick"] {
+        let (issued, cold) = issued_and_cold(label);
+        assert!(issued, "{label} compiled asynchronously");
+        assert!(!cold, "{label} created cold on the draw path");
+    }
+    drop(chart);
+}

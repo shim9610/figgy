@@ -270,14 +270,16 @@ pub(crate) struct PanelChrome<'a> {
 /// function configures viewport and scissor itself, so callers only supply
 /// rects.
 ///
-/// `target_size` is the pixel size of the current color attachment;
-/// `panel_rect` / `data_area` are clamped to it to avoid wgpu validation
-/// errors when a panel partially exits the surface. The data slot's fills
-/// and bodies come from `cached_bodies` when given: a panel-sized texture
-/// of exactly what `issue_series_bodies` draws. The picked highlights
-/// always come from `series_list`, so a selection never needs the bodies
-/// drawn again. `series_list` and `cached_bodies` are read by the `Below`
-/// slot only, and `steps` picks which steps of the data slot it issues.
+/// `target_size` is the pixel size of the current color attachment. The
+/// viewport is the whole `panel_rect`, which may reach past it; the scissors
+/// (the panel and the data area) are clamped to it, so a panel that
+/// partially exits the surface is clipped, not squeezed (#573). The data
+/// slot's fills and bodies come from `cached_bodies` when given: a
+/// panel-sized texture of exactly what `issue_series_bodies` draws. The
+/// picked highlights always come from `series_list`, so a selection never
+/// needs the bodies drawn again. `series_list` and `cached_bodies` are read
+/// by the `Below` slot only, and `steps` picks which steps of the data slot
+/// it issues.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_chart_panel(
     pass: &mut wgpu::RenderPass<'_>,
@@ -294,14 +296,10 @@ pub(crate) fn draw_chart_panel(
         return;
     };
 
-    pass.set_viewport(
-        panel_clamped.x as f32,
-        panel_clamped.y as f32,
-        panel_clamped.width as f32,
-        panel_clamped.height as f32,
-        0.0,
-        1.0,
-    );
+    // The viewport is the whole panel, which may reach past the target: the
+    // panel-sized layers and the data transforms keep their pixel grid, and
+    // the scissors below clip them to the target (#573).
+    set_viewport_rect(pass, panel_rect);
     let panel_scissor = |pass: &mut wgpu::RenderPass<'_>| {
         pass.set_scissor_rect(
             panel_clamped.x,
@@ -337,7 +335,7 @@ pub(crate) fn draw_chart_panel(
                 // over it, clipped to this panel as before.
                 set_viewport_rect(pass, chrome.annotation_rect);
                 blit(pass, layer);
-                set_viewport_rect(pass, panel_clamped);
+                set_viewport_rect(pass, panel_rect);
             }
 
             // The data slot, scissored to the data area (to each of its

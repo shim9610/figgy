@@ -55,11 +55,8 @@ impl RadialCache {
         let bound = self.export_bind_group(&frame, background)?;
         let clear = export_clear(options.clear, background);
         self.render_rgba(frame.size, clear, |pass| {
-            match &bound {
-                Some((_, bind_group)) => frame.draw_bound(pass, bind_group),
-                None => frame.draw(pass),
-            }
-            annotations.draw_overlay(pass);
+            frame.draw_export(pass, bound.as_ref().map(|(_, bind_group)| bind_group));
+            annotations.draw_overlay_export(pass);
         })
         .await
     }
@@ -96,11 +93,8 @@ impl RadialCache {
         let bound = self.export_bind_group(&frame, background)?;
         let clear = export_clear(options.clear, background);
         self.render_rgba_blocking(frame.size, clear, |pass| {
-            match &bound {
-                Some((_, bind_group)) => frame.draw_bound(pass, bind_group),
-                None => frame.draw(pass),
-            }
-            annotations.draw_overlay(pass);
+            frame.draw_export(pass, bound.as_ref().map(|(_, bind_group)| bind_group));
+            annotations.draw_overlay_export(pass);
         })
     }
 

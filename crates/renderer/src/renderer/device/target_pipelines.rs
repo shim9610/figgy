@@ -84,6 +84,10 @@ pub(in crate::renderer) struct TargetPipelines {
     /// module: created by the first fit of a stacked group or by the full
     /// prewarm, never by a draw.
     pub(in crate::renderer) category_stack_fit: Option<data_render::CategoryStackFit>,
+    /// The radial chart's pipelines for this target's format and sample
+    /// count (#512, #572): created by the first radial chart that needs them
+    /// ([`Renderer::ensure_radial_pipelines`]), never by the prewarm.
+    pub(in crate::renderer) radial: Option<crate::radial::RadialPipelines>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
 }

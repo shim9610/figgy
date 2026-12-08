@@ -111,7 +111,12 @@ impl Renderer {
         if self.radial_pipelines_stale() {
             self.health.check()?;
             validated(&chart)?;
-            RadialPipelines::compile_async(&self.device, self.surface_format).await?;
+            RadialPipelines::compile_async(
+                &self.device,
+                self.surface_format,
+                self.target_sample_count,
+            )
+            .await?;
         }
         self.register_radial_chart(chart)
     }
@@ -127,7 +132,7 @@ impl Renderer {
             .ok_or(FiggyError::CounterExhausted {
                 counter: "chart id",
             })?;
-        let pipelines = self.radial_pipelines.as_ref().ok_or(FiggyError::internal(
+        let pipelines = self.pipelines.radial.as_ref().ok_or(FiggyError::internal(
             "the radial pipelines were just created",
         ))?;
         let cache = RadialCache::new(self.renderer_device(), pipelines);
@@ -171,25 +176,26 @@ impl Renderer {
         self.radial_charts.keys().copied().map(RadialChartId)
     }
 
-    /// Whether the radial pipelines are missing or built for another target
-    /// format than the renderer's.
+    /// Whether the target pipeline set has no radial pipelines yet. A
+    /// target change replaces the set without them ([`Self::ensure_target`]),
+    /// so the ones held always match the target's format and sample count.
     fn radial_pipelines_stale(&self) -> bool {
-        self.radial_pipelines
-            .as_ref()
-            .is_none_or(|pipelines| pipelines.format != self.surface_format)
+        self.pipelines.radial.is_none()
     }
 
-    /// Create the radial pipelines for the renderer's target format when
-    /// they are missing or stale (#512): with the first radial chart, and
-    /// again after [`Self::ensure_target_format`] changed the format.
-    fn ensure_radial_pipelines(&mut self) -> Result<()> {
+    /// Create the radial pipelines in the target pipeline set, for the
+    /// renderer's target format and sample count, when they are missing
+    /// (#512, #572): with the first radial chart, and with the first radial
+    /// call after a target change.
+    pub(in crate::renderer) fn ensure_radial_pipelines(&mut self) -> Result<()> {
         if self.radial_pipelines_stale() {
             let pipelines = RadialPipelines::create(
                 &self.device,
                 self.pipeline_cache.as_ref(),
                 self.surface_format,
+                self.target_sample_count,
             )?;
-            self.radial_pipelines = Some(pipelines);
+            self.pipelines.radial = Some(pipelines);
         }
         Ok(())
     }
@@ -273,7 +279,8 @@ impl RadialChartMut<'_> {
         self.renderer.ensure_radial_pipelines()?;
         let renderer = &mut *self.renderer;
         let pipelines = renderer
-            .radial_pipelines
+            .pipelines
+            .radial
             .as_ref()
             .ok_or(FiggyError::internal(
                 "the radial pipelines were just ensured",
