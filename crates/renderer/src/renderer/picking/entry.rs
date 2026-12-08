@@ -221,7 +221,11 @@ impl Renderer {
         }
         let series = pickable_series(&self.pool, &state.series);
         self.picker
-            .prepare_chart(&self.pool, id, &state.config, &series)
+            .prepare_chart(&self.pool, id, &state.config, &series)?;
+        // The ink masks of a chart that has been shown (#569), so the
+        // first pick does not pay for them.
+        self.refresh_ink_masks(id)
+            .map_err(crate::gpu_pick::GpuPickError::from_figgy)
     }
 
     /// Compile, through the browser's async API, the pipelines a pick of
@@ -602,9 +606,11 @@ impl Renderer {
     /// The hit is that series' nearest datum when it has point data; a body
     /// or fill owner answers no hit here (its typed hit is
     /// [`ChartMut::pick_data`]'s). The ink is read from each panel's ink
-    /// mask, which the chart's on-screen prepare
-    /// ([`Self::prepare_registered`]) draws: before the first one the pick
-    /// hits nothing. [`crate::gpu_pick::GpuPickTicket::resolve`] answers the
+    /// mask, which this call draws when the chart's data layer changed
+    /// since it was last drawn (#569): a frame nothing picks draws none.
+    /// Before the chart's first on-screen prepare
+    /// ([`Self::prepare_registered`]) the pick is refused with
+    /// [`FiggyError::NotPrepared`] (#498). [`crate::gpu_pick::GpuPickTicket::resolve`] answers the
     /// hit, [`crate::gpu_pick::GpuPickTicket::resolve_full`] the hit, the
     /// owner and every series' nearest datum.
     pub(crate) fn pick_chart(

@@ -85,6 +85,8 @@ impl Renderer {
                 ink_masks: &mut self.ink_masks,
                 ink_mask_pipeline: &mut self.ink_mask_pipeline,
                 ink_charts: &[],
+                #[cfg(any(test, feature = "test-internals"))]
+                ink_mask_draws: &mut self.ink_mask_draws,
                 label_sources: &[],
                 contour_label_pipelines: &mut self.contour_label_pipelines,
                 arc_pipelines: &mut self.arc_pipelines,
@@ -345,6 +347,22 @@ impl Renderer {
         &mut self,
         items: &[RegisteredPanel<'_>],
     ) -> Result<PreparedFrame> {
+        self.prepare_resident(items, ResidentPrepare::Screen)
+    }
+
+    /// The resident preparation of registered charts, for the screen
+    /// ([`Self::prepare_registered_resident`]) or for a pick's ink masks
+    /// ([`Self::refresh_ink_masks`], #569). The ink preparation resolves
+    /// the same series from the same state, draws each panel's stale ink
+    /// mask and no resident display, and leaves the frame's own state (its
+    /// completeness, the compile queue's frame, the first-pick warm-up and
+    /// `inked`) to the screen.
+    pub(in crate::renderer) fn prepare_resident(
+        &mut self,
+        items: &[RegisteredPanel<'_>],
+        purpose: ResidentPrepare,
+    ) -> Result<PreparedFrame> {
+        let screen = purpose == ResidentPrepare::Screen;
         let allocation =
             |error: std::collections::TryReserveError| FiggyError::StateAllocationFailed {
                 resource: "registered chart prepare inputs",
@@ -397,17 +415,25 @@ impl Renderer {
             // A chart on screen compiles its first pick's pipelines ahead
             // of that pick (#363, #381).
             #[cfg(target_arch = "wasm32")]
-            self.warm_first_pick(item.chart_id);
+            if screen {
+                self.warm_first_pick(item.chart_id);
+            }
         }
         // Whether each series of each item is drawn: resident sources only,
         // and in a browser only once its pipelines have compiled (#299).
-        // Flattened in item and series order into the reused scratch.
-        let mut drawn = std::mem::take(&mut self.frame_residency);
+        // Flattened in item and series order into the frame's reused
+        // scratch; a pick's ink preparation has a list of its own, because
+        // the scratch belongs to the frame.
+        let mut drawn = if screen {
+            std::mem::take(&mut self.frame_residency)
+        } else {
+            Vec::new()
+        };
         drawn.clear();
         let mut complete = true;
         // What this frame needs becomes the screen of the compile queue.
         #[cfg(target_arch = "wasm32")]
-        if let Some(queue) = &self.compile_queue {
+        if let Some(queue) = self.compile_queue.as_ref().filter(|_| screen) {
             queue.begin_frame();
         }
         for item in items {
@@ -425,10 +451,12 @@ impl Renderer {
             // until it compiles, and the frame is not complete till then.
             complete &= self.registered_lighting_compiled(state);
         }
-        self.frame_complete = complete;
-        #[cfg(target_arch = "wasm32")]
-        if let Some(queue) = &self.compile_queue {
-            self.frame_settled = queue.settled();
+        if screen {
+            self.frame_complete = complete;
+            #[cfg(target_arch = "wasm32")]
+            if let Some(queue) = &self.compile_queue {
+                self.frame_settled = queue.settled();
+            }
         }
         let (states, mut preparation) = self.preparation_parts();
         let mut series_inputs = Vec::new();
@@ -488,10 +516,13 @@ impl Renderer {
                 series,
             });
         }
-        // Each chart's panels keep their ink masks (#381).
+        // A pick's ink preparation draws each chart's stale ink masks
+        // (#381, #569); the screen's draws none.
         let mut charts = Vec::new();
-        charts.try_reserve_exact(items.len()).map_err(allocation)?;
-        charts.extend(items.iter().map(|item| item.chart_id));
+        if !screen {
+            charts.try_reserve_exact(items.len()).map_err(allocation)?;
+            charts.extend(items.iter().map(|item| item.chart_id));
+        }
         preparation.ink_charts = &charts;
         // Each chart's value labels keep their atlas and cells across
         // frames, keyed by the chart and its revisions (#443).
@@ -511,14 +542,16 @@ impl Renderer {
         preparation.label_sources = &label_sources;
         let mut frame = preparation.prepare(&draws)?;
         frame.registered_charts = stamps;
-        // The prepare drew each chart's ink masks: an inked pick may read
-        // them now (#498).
-        for id in &charts {
-            if let Some(state) = self.chart_states.get_mut(id) {
-                state.inked = true;
+        if screen {
+            // The chart has been shown: an inked pick may draw and read
+            // its ink masks now (#498, #569).
+            for item in items {
+                if let Some(state) = self.chart_states.get_mut(&item.chart_id) {
+                    state.inked = true;
+                }
             }
+            self.frame_residency = drawn;
         }
-        self.frame_residency = drawn;
         Ok(frame)
     }
 
