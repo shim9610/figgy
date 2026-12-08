@@ -188,7 +188,8 @@ pub(super) fn push_fit_column_stamp(
                 .map(FitColumnSourceStamp::ResidentAllocation)
         })
         // A record, ragged or triangle column (a box plot's `y_column`,
-        // #570): stamped by its upload's allocation epoch, so a re-upload
+        // #570): stamped by its upload's allocation epoch, a generation
+        // (ARCHITECTURE "Identity and staleness checks"), so a re-upload
         // invalidates the fit as a column's does.
         .or_else(|| {
             pool.composite_allocation_epoch(id)

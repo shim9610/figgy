@@ -42,8 +42,9 @@ impl ColumnPool {
 
     /// The allocation epoch of the record, ragged or triangle column `id`:
     /// the epoch its upload gave its first member, new with every upload
-    /// (#570). A fit stamps a series that reads a composite by it, as it
-    /// stamps a column by [`Self::allocation_epoch`].
+    /// (#570): a generation, never an identity (ARCHITECTURE "Identity and
+    /// staleness checks"). A fit stamps a series that reads a composite by
+    /// it, as it stamps a column by [`Self::allocation_epoch`].
     pub(crate) fn composite_allocation_epoch(&self, id: &str) -> Option<u64> {
         self.records
             .get(id)
