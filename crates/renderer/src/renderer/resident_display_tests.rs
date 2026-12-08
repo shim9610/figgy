@@ -576,7 +576,7 @@ fn each_layer_keeps_its_own_bodies() {
 }
 
 // The cache follows the panel, not the target: a target that clips the panel
-// draws the bodies directly, pixel for pixel; a styled panel has no cache;
+// blits the same bodies, cut, pixel for pixel; a styled panel has no cache;
 // a token painted after its bodies were drawn again is stale; dropping the
 // view retires its entry.
 #[test]
@@ -590,15 +590,20 @@ fn clipped_styled_stale_and_dropped_panels() {
         .create_chart_view(&Chart::new(base_config()), PANEL, crate::ViewOptions::new())
         .unwrap();
 
-    // Clipped by a smaller target: the cached frame paints what the direct
-    // draw paints, exactly.
+    // Clipped by a smaller target: the panel blits its cached bodies as the
+    // uncut panel does (#581), so the visible part is the uncut paint's,
+    // exactly.
     {
-        let mut frame = prepare(&mut r, id, &mut view);
+        let frame = prepare(&mut r, id, &mut view);
         let clipped = try_paint(&r, &frame, 1, (200, 150)).unwrap();
-        for item in &mut frame.items {
-            item.resident_display = None;
+        let whole = try_paint(&r, &frame, 1, (PANEL.width, PANEL.height)).unwrap();
+        for (y, row) in clipped.chunks_exact(200 * 4).enumerate() {
+            let start = y * PANEL.width as usize * 4;
+            assert!(
+                row == &whole[start..start + 200 * 4],
+                "row {y} of the clipped panel is the uncut panel's"
+            );
         }
-        assert_eq!(clipped, try_paint(&r, &frame, 1, (200, 150)).unwrap());
     }
 
     // A frame prepared before the bodies were drawn again cannot paint.
