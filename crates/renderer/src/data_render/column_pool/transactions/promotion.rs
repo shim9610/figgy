@@ -196,7 +196,6 @@ impl ColumnPool {
                         offset: region_offset + staged.offset,
                         byte_size: staged.byte_size,
                         len_values: staged.len_values,
-                        generation: self.generation,
                         min: staged.min,
                         max: staged.max,
                         min_positive: staged.min_positive,
@@ -265,7 +264,6 @@ impl ColumnPool {
             let old = &self.slots[id];
             let mut slot = old.clone();
             slot.offset = next_offset;
-            slot.generation = next_generation;
             next_offset =
                 next_offset
                     .checked_add(slot.byte_size)
@@ -296,7 +294,6 @@ impl ColumnPool {
                     offset,
                     byte_size: staged.byte_size,
                     len_values: staged.len_values,
-                    generation: next_generation,
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,

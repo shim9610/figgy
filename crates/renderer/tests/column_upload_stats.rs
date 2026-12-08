@@ -347,7 +347,7 @@ fn snapshot(pool: &ColumnPool, id: &str) -> PoolSnapshot {
             offset: slot.offset,
             byte_size: slot.byte_size,
             len_values: slot.len_values,
-            generation: slot.generation,
+            generation: pool.generation(),
             min_bits: slot.min.to_bits(),
             max_bits: slot.max.to_bits(),
             min_positive_bits: slot.min_positive.map(f64::to_bits),
