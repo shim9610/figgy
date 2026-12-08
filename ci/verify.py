@@ -16,14 +16,16 @@ from package_docs import audit_document_links, check_checkout
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("figgy-model", "figgy-renderer")
-# The package tests split across CI jobs that run at once. Each named shard
-# runs only its integration test binaries; `main` runs every other
-# integration test, the doctests and the GPU numeric and missing-GPU checks;
-# `lib` and `lib-rest` split the library tests between them; `all` runs
-# everything in one job.
+# The package tests split across CI jobs that run at once (#584). Each named
+# shard runs only its integration test binaries; `main` and `main-rest` split
+# every other integration test between them, and `main` also runs the
+# doctests and the GPU numeric and missing-GPU checks; `lib` and `lib-rest`
+# split the library tests between them; `all` runs everything in one job.
 SHARDS = {
     "picks": ("pick_draw_agreement",),
-    "decorations": ("decoration_oracle", "vector_export"),
+    "picks-rest": ("pick_draw_agreement",),
+    "decorations": ("decoration_oracle",),
+    "vector-export": ("vector_export",),
     "scenes": ("theme_matrix", "shader_set_scenes"),
 }
 # The library test modules the `lib` shard runs (libtest name filters,
@@ -33,6 +35,34 @@ SHARDS = {
 # lavapipe), so it runs alone.
 LIB_MODULES = ("renderer::streaming_request_tests::",)
 LIB_SHARDS = ("lib", "lib-rest")
+# The `pick_draw_agreement` tests the `picks` shard runs, split the same way:
+# `picks-rest` skips these strings, so a new or renamed test runs there. The
+# five are 27.5 of the binary's 57.4 minutes on Metal and 17.8 of 39.5 on
+# WARP.
+PICK_TESTS = (
+    "drawn_kinds_pick_where_they_paint_on_a_probability_axis",
+    "area_fills_pick_where_they_paint",
+    "stems_pick_where_they_paint",
+    "error_bars_pick_where_their_stems_and_caps_are_drawn",
+    "random_composite_markers_and_star_lines_pick_where_they_draw",
+)
+# A shard that runs only the tests matching its strings, and the shard that
+# runs the same binaries with the same strings skipped.
+FILTER_SPLITS = {
+    "lib": ("lib-rest", LIB_MODULES),
+    "picks": ("picks-rest", PICK_TESTS),
+}
+# The shards that share the integration tests no named shard owns, each
+# binary going to one of them by a hash of its name (`main_shard`).
+MAIN_SHARDS = ("main", "main-rest")
+# The shards that also run the doctests, the GPU numeric tests, the
+# Dashboard Sans runs and the missing-GPU checks.
+WHOLE_SHARDS = ("all", "main")
+PACKAGE_SHARDS = ("all", *MAIN_SHARDS, *LIB_SHARDS, *SHARDS)
+# The repository job's shards (`repository_runs`): `lib` the library tests
+# and every doctest, `heavy` the binaries the package shards own, `main`
+# every other target; `all` is the unsharded `cargo test --workspace`.
+REPOSITORY_SHARDS = ("all", "main", "lib", "heavy")
 # The extracted workspace's profile: the root manifest's (see Cargo.toml),
 # which `cargo package` does not carry.
 TEST_PROFILE = (
@@ -357,33 +387,110 @@ def test_targets(extracted):
                    for target in package["targets"] if "test" in target["kind"]})
 
 
-def shard_targets(shard, targets):
-    """The cargo target arguments `shard` runs out of `targets`: a named
-    shard its own binaries, `main` every binary no named shard owns, a
-    library shard the library, `all` everything. A named binary missing
-    from `targets` is an error, so a renamed suite cannot drop out of CI."""
+def owned_targets(targets):
+    """The binaries the named shards own. One missing from `targets` is an
+    error, so a renamed suite cannot drop out of CI."""
     owned = {name for names in SHARDS.values() for name in names}
     missing = sorted(owned - set(targets))
     if missing:
         raise RuntimeError(f"shard test binaries not found: {missing}")
+    return owned
+
+
+def main_shard(name):
+    """The `MAIN_SHARDS` entry that runs the unowned binary `name`: a hash
+    of the name alone, so a new test file gets a shard without any list and
+    no other binary moves when one is added, removed or renamed."""
+    return MAIN_SHARDS[hashlib.sha256(name.encode()).digest()[0] % len(MAIN_SHARDS)]
+
+
+def test_arguments(names):
+    """`--test` arguments for `names`. An empty selection is an error: cargo
+    would read the missing target arguments as every target."""
+    if not names:
+        raise RuntimeError("a shard selects no test binary")
+    return [arg for name in names for arg in ("--test", name)]
+
+
+def shard_targets(shard, targets):
+    """The cargo target arguments `shard` runs out of `targets`: a named
+    shard its own binaries, `main` and `main-rest` their share of the
+    binaries no named shard owns, a library shard the library, `all`
+    everything."""
+    owned = owned_targets(targets)
     if shard == "all":
         return ["--lib", "--tests"]
     if shard in LIB_SHARDS:
         return ["--lib"]
-    if shard == "main":
-        return [arg for name in targets if name not in owned
-                for arg in ("--test", name)]
-    return [arg for name in SHARDS[shard] for arg in ("--test", name)]
+    if shard in MAIN_SHARDS:
+        return test_arguments([name for name in targets
+                               if name not in owned and main_shard(name) == shard])
+    return test_arguments(SHARDS[shard])
 
 
 def shard_filters(shard):
-    """The libtest arguments that pick a library shard's tests: `lib` the
-    `LIB_MODULES` filters, `lib-rest` the same strings skipped."""
-    if shard == "lib":
-        return list(LIB_MODULES)
-    if shard == "lib-rest":
-        return [arg for module in LIB_MODULES for arg in ("--skip", module)]
+    """The libtest arguments that pick a filtered shard's tests
+    (`FILTER_SPLITS`): `lib` and `picks` their strings as filters,
+    `lib-rest` and `picks-rest` the same strings skipped."""
+    for only, (rest, names) in FILTER_SPLITS.items():
+        if shard == only:
+            return list(names)
+        if shard == rest:
+            return [arg for name in names for arg in ("--skip", name)]
     return []
+
+
+def repository_runs(shard, targets, bins=False):
+    """The cargo commands of a repository shard, out of the workspace's test
+    binaries `targets`. Every command names the whole workspace and the same
+    features, so Cargo resolves the features the unsharded run resolves; a
+    shard narrows the run by target arguments only. For that reason `lib`
+    runs all three members' unit tests: Cargo cannot select one member's
+    library without `-p`, which would change the feature resolution.
+    `main` also builds the examples, as the unsharded `cargo test` does
+    (`--examples` on `cargo test` would build them as test harnesses
+    instead), and tests the workspace's binaries when it has any (`bins`)."""
+    scope = ["--locked", "--workspace", "--features", f"{PACKAGES[1]}/serde"]
+    base = ["cargo", "test", *scope, "--no-fail-fast"]
+    threads = ["--", "--test-threads=1"]
+    owned = owned_targets(targets)
+    if shard == "all":
+        return [[*base, *threads]]
+    if shard == "lib":
+        return [[*base, "--lib", *threads], [*base, "--doc", *threads]]
+    if shard == "heavy":
+        return [[*base, *test_arguments(sorted(owned)), *threads]]
+    rest = test_arguments([name for name in targets if name not in owned])
+    return [[*base, *(["--bins"] if bins else []), *rest, *threads],
+            ["cargo", "build", *scope, "--profile", "test", "--examples"]]
+
+
+# The target kinds `repository_runs` places in a shard. Another kind in the
+# workspace (a bench, for one) fails the stage until a shard owns it.
+REPOSITORY_KINDS = {"lib", "rlib", "cdylib", "bin", "example", "test", "custom-build"}
+
+
+def repository(shard="all"):
+    """The repository job's workspace tests (`repository_runs`). A failed
+    command does not hide the next one; the stage still fails."""
+    metadata = json.loads(run(["cargo", "metadata", "--locked", "--no-deps",
+                               "--format-version", "1"], capture=True))
+    kinds = {(kind, target["name"]) for package in metadata["packages"]
+             for target in package["targets"] for kind in target["kind"]}
+    unknown = sorted(pair for pair in kinds if pair[0] not in REPOSITORY_KINDS)
+    if unknown:
+        raise RuntimeError(f"targets no repository shard runs: {unknown}")
+    targets = sorted(name for kind, name in kinds if kind == "test")
+    bins = any(kind == "bin" for kind, _ in kinds)
+    failures = []
+    for args in repository_runs(shard, targets, bins):
+        try:
+            run(args)
+        except subprocess.CalledProcessError as error:
+            failures.append(str(error))
+    if failures:
+        raise RuntimeError("Repository tests failed:\n" + "\n".join(failures))
+    report(f"PASS: workspace tests of the repository {shard} shard")
 
 
 def package_directory():
@@ -468,7 +575,7 @@ def packages(allow_dirty, shard="all"):
              "--features", "serde", "--test", "gpu_required", "--", "--nocapture",
              "--test-threads=1"], cwd=extracted)
         targets = shard_targets(shard, test_targets(extracted))
-        whole = shard in ("all", "main")
+        whole = shard in WHOLE_SHARDS
         # The GPU numeric tests come first and a red one raises at once; the
         # full run below repeats them with the same binaries.
         if whole:
@@ -511,12 +618,16 @@ def packages(allow_dirty, shard="all"):
 def main():
     global LOG
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("static", "packages"))
+    parser.add_argument("stage", choices=("static", "packages", "repository"))
     parser.add_argument("--allow-dirty", action="store_true",
                         help="allow local uncommitted sources when creating archives")
-    parser.add_argument("--shard", choices=("all", "main", *LIB_SHARDS, *SHARDS), default="all",
-                        help="the package tests to run (packages stage only)")
+    parser.add_argument("--shard", choices=sorted({*PACKAGE_SHARDS, *REPOSITORY_SHARDS}),
+                        default="all",
+                        help="the tests to run (packages and repository stages)")
     args = parser.parse_args()
+    shards = {"packages": PACKAGE_SHARDS, "repository": REPOSITORY_SHARDS}.get(args.stage, ("all",))
+    if args.shard not in shards:
+        parser.error(f"the {args.stage} stage has no {args.shard} shard")
     RESULTS.mkdir(parents=True, exist_ok=True)
     images = RESULTS / "images"
     images.mkdir(exist_ok=True)
@@ -531,6 +642,8 @@ def main():
         try:
             if args.stage == "static":
                 static()
+            elif args.stage == "repository":
+                repository(args.shard)
             else:
                 packages(args.allow_dirty, args.shard)
         except Exception as error:

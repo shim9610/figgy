@@ -164,23 +164,47 @@ Linux and WASM; the model needs only the native default target. These builds do 
 pages from each published crate version after publication, not from master.
 Local rustdoc builds do not check what docs.rs hosts.
 
-Each backend's checks run as seven jobs at once (`--shard`, `SHARDS` and
-`LIB_SHARDS` in `verify.py`): `static` runs `verify.py static`; `lib` runs the
-library's `renderer::streaming_request_tests` and `lib-rest` every other library
-test (the same name filter, skipped, so each library test runs once); `main` runs
-every integration test no other shard owns, the doctests and the GPU numeric and
-missing-adapter checks; `scenes` runs `theme_matrix` and `shader_set_scenes`;
-`picks` runs `pick_draw_agreement`; `decorations` runs `decoration_oracle` and
-`vector_export`. On WARP the library tests alone took 70 minutes and
-`theme_matrix` 24, one after another in one job. Every integration test binary
-runs in exactly one shard, and a shard binary missing from the packages fails the
-job, so a renamed suite cannot drop out. `--shard all` (the default) runs everything in one
-job. Test builds optimize dependencies at `opt-level = 3` and the workspace crates
+Each backend's checks run as ten jobs at once (`--shard`; `SHARDS`,
+`LIB_SHARDS`, `MAIN_SHARDS` and `FILTER_SPLITS` in `verify.py`):
+
+| Shard | Runs |
+| --- | --- |
+| `static` | `verify.py static` |
+| `lib` | the library's `renderer::streaming_request_tests` |
+| `lib-rest` | every other library test: the same name filter, skipped |
+| `main` | half of the integration test binaries no other shard owns, the doctests, the GPU numeric and missing-adapter checks and the Dashboard Sans runs |
+| `main-rest` | the other half of those binaries |
+| `scenes` | `theme_matrix` and `shader_set_scenes` |
+| `picks` | five tests of `pick_draw_agreement` (`PICK_TESTS`), about half of its time |
+| `picks-rest` | every other test of `pick_draw_agreement`: the same names, skipped |
+| `decorations` | `decoration_oracle` |
+| `vector-export` | `vector_export` |
+
+The `main` job keeps the name without a suffix (`ubuntu-24.04 / vulkan`,
+`windows-2025 / dx12`, `macos-15 / metal`), which the branch ruleset requires.
+A binary no named shard owns goes to `main` or `main-rest` by the first byte of
+the SHA-256 of its name (`main_shard`), so a new test file gets a shard without
+any list, and adding one moves no other binary. A filtered pair (`lib` and
+`lib-rest`, `picks` and `picks-rest`) passes the same strings to libtest, one as
+filters and one as `--skip`, so the two run each test once and a new or renamed
+test runs in the `-rest` shard. Before the split, one WARP job ran the library
+tests for 70 minutes and `theme_matrix` for 24; later `decoration_oracle` and
+`vector_export` took 39 and 29 minutes there, the unowned binaries 47, and
+`pick_draw_agreement` 57 minutes on Metal (#584).
+
+`ci/test_shards.py`, which the `static` stage runs, checks the split against the
+checkout's own targets: the shards' union is the library and every integration
+test binary, each runs whole in one shard or in one filtered pair, the checks of
+the whole run are in one shard, and the workflow's matrix names every shard. A
+shard binary missing from the packages fails the job, so a renamed suite cannot
+drop out, and so does a shard left without a binary, which Cargo would read as
+every target. `--shard all` (the default) runs everything in one job. Test builds optimize dependencies at `opt-level = 3` and the workspace crates
 at `opt-level = 1` (`[profile.test]` in the root manifest, and the same profile in
 the extracted workspace); debug assertions and overflow checks stay on. The jobs
 extract the packages to a fixed `FIGGY_PACKAGE_DIR` beside the checkout and cache
 the dependencies' build outputs there and in `target/` with `Swatinem/rust-cache`,
-keyed by the lockfile and toolchain; the `main` shard saves the cache.
+keyed by the lockfile and toolchain. A backend's shards restore one cache, and
+only its `main` shard saves it, so the shards do not overwrite each other's.
 
 Logs and generated diagnostic PNGs are uploaded as
 `verification-<runner>-<backend>-<shard>` artifacts, including on failure, and
@@ -207,7 +231,10 @@ panic details until the end of a large test binary.
 The package jobs test what is published: the extracted model and renderer
 archives. A separate `repository` job, on Ubuntu with Vulkan (lavapipe when the
 runner has no render device), tests the checkout itself under the same triggers
-and scope check:
+and scope check. It runs as three jobs at once (`verify.py repository --shard`,
+`REPOSITORY_SHARDS`): `repository / ubuntu-24.04 / vulkan` (the `main` shard),
+`... / lib` and `... / heavy`. Step 1 below is split between them; `main` alone
+runs the other steps:
 
 0. `cargo deny check` ([`deny.toml`](../deny.toml), through
    `EmbarkStudios/cargo-deny-action` pinned to a commit) on every change, not
@@ -216,7 +243,19 @@ and scope check:
 1. `cargo test --locked --workspace --features figgy-renderer/serde --no-fail-fast
    -- --test-threads=1`: every workspace member, including the browser wrapper
    `crates/web` (package `figgy`, `publish = false`, so the package jobs never
-   build it), with the renderer's workspace-only test helpers.
+   build it), with the renderer's workspace-only test helpers. `lib` runs it
+   with `--lib` and again with `--doc` (the unit tests of all three members
+   and every doctest); `heavy` with `--test` for the five binaries the package
+   shards own (`pick_draw_agreement`, `decoration_oracle`, `vector_export`,
+   `theme_matrix`, `shader_set_scenes`); `main` with `--test` for every other
+   test binary, and it builds the examples with `cargo build --profile test
+   --examples`, as the unsharded command does. Every command keeps
+   `--workspace` and the same features, so Cargo resolves the features the
+   unsharded command resolves; `python3 ci/verify.py repository` (shard `all`)
+   is that unsharded command. `ci/test_shards.py` checks that the three shards
+   cover the libraries, the doctests, the examples and every test binary of
+   the checkout once each. The three restore one build cache, which `main`
+   saves.
 2. `cargo run --locked -- --selftest` in `tools/playground`, which is not a
    workspace member: it commits every layer edit through the registry and
    exports each step as a PNG, failing on a rejected config.
@@ -425,11 +464,14 @@ CI는 공개 저장소에서 `master`로 향하는 초안이 아닌 PR을 열거
 검토 준비 상태로 바꿀 때만 실행한다(수동 실행도 가능). 통합 브랜치로 향하는 PR에서는 실행하지 않는다.
 브랜치, master, 태그 push로는 시작하지 않는다. CodeQL은 대상 브랜치와 상관없이 초안이 아닌 PR에서 실행한다.
 로컬에서는 저장소 루트에서 `python3 ci/verify.py static`과 `python3 ci/verify.py packages`를
-실행한다. CI는 백엔드마다 검사를 일곱 작업(`static`, `lib`, `lib-rest`, `main`, `scenes`, `picks`,
-`decorations`)으로 나눠 동시에 돌리고, 테스트 빌드는 의존성을 최적화하며 의존성 빌드 결과를 캐시한다.
+실행한다. CI는 백엔드마다 검사를 열 작업(`static`, `lib`, `lib-rest`, `main`, `main-rest`, `scenes`,
+`picks`, `picks-rest`, `decorations`, `vector-export`)으로 나눠 동시에 돌리고, 테스트 빌드는 의존성을
+최적화하며 의존성 빌드 결과를 캐시한다. `ci/test_shards.py`는 이 작업들이 모든 테스트를 한 번씩 빠짐없이
+실행하는지 확인한다.
 
 패키지 작업은 배포되는 압축본만 검사한다. 별도의 `repository` 작업은 Ubuntu와
-Vulkan(렌더 장치가 없으면 lavapipe)에서 체크아웃 자체를 검사한다. 브라우저 래퍼 `crates/web`(패키지
+Vulkan(렌더 장치가 없으면 lavapipe)에서 체크아웃 자체를 검사한다. 이 작업도 세 작업(`main`, `lib`,
+`heavy`)으로 나뉘어 동시에 실행된다. 브라우저 래퍼 `crates/web`(패키지
 `figgy`)을 포함한 워크스페이스 전체 테스트를 실행하고, 워크스페이스에 속하지 않는 `tools/playground`의
 selftest, `examples/egui`의 egui 예제 빌드 검사, `tools/loom-poller`의 loom 검사를 실행한다.
 `static` 단계는 이 독립 크레이트들의 `Cargo.lock`이 `--locked`로 여전히 해석되는지도 확인한다.
