@@ -13,8 +13,9 @@
 //! ```
 //!
 //! Each prints one line of results. `--demo` opens an eframe window
-//! instead: `--samples` in the window, `--step` new samples streaming in
-//! every frame.
+//! instead: samples stream in at `--rate` per second (default 60,000), the
+//! host keeps the last `--retain` seconds of them (default 60) and lends
+//! all of it, and the plot first shows the newest `--samples` of it.
 //!
 //! The frames are rendered headlessly through egui_kittest's wgpu renderer
 //! on the adapter it picks (a software adapter where there is one), so a
@@ -34,6 +35,10 @@ struct Args {
     step: usize,
     frames: usize,
     demo: bool,
+    /// The demo's samples per second.
+    rate: f64,
+    /// The seconds of history the demo's host keeps.
+    retain: f64,
 }
 
 fn args() -> Args {
@@ -43,6 +48,8 @@ fn args() -> Args {
         step: 10_000,
         frames: 60,
         demo: false,
+        rate: 60_000.0,
+        retain: 60.0,
     };
     let list: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -53,6 +60,8 @@ fn args() -> Args {
             "--samples" => args.samples = value.parse().unwrap_or(args.samples),
             "--step" => args.step = value.parse().unwrap_or(args.step),
             "--frames" => args.frames = value.parse().unwrap_or(args.frames),
+            "--rate" => args.rate = value.parse().unwrap_or(args.rate),
+            "--retain" => args.retain = value.parse().unwrap_or(args.retain),
             "--demo" => {
                 args.demo = true;
                 i += 1;
@@ -287,24 +296,85 @@ fn main() {
     );
 }
 
-/// The interactive demo: millions of samples streaming in, in a window.
+/// The demo host's retention buffer: the last `retain` samples, lent whole
+/// as the plot's source. New samples go on the end; the oldest are dropped
+/// by moving `first`, and the buffer is compacted only when the dropped
+/// head is as long as what is kept, so a frame copies nothing.
+struct Retained {
+    data: Vec<f32>,
+    /// The index in `data` of the oldest kept sample.
+    first: usize,
+    /// The total samples produced, the oldest kept one's index included.
+    produced: usize,
+    retain: usize,
+    /// The samples added by the last `push`, at the end of `data`.
+    fresh: usize,
+    interval: f64,
+}
+
+impl Retained {
+    fn kept(&self) -> &[f32] {
+        &self.data[self.first..]
+    }
+
+    fn fresh(&self) -> &[f32] {
+        &self.data[self.data.len() - self.fresh..]
+    }
+
+    /// The x of the oldest kept sample, in seconds.
+    fn start(&self) -> f64 {
+        (self.produced - self.kept().len()) as f64 * self.interval
+    }
+
+    fn push(&mut self, n: usize) {
+        let from = self.produced;
+        self.data.extend((from..from + n).map(signal));
+        self.produced += n;
+        self.fresh = n.min(self.retain);
+        let len = self.data.len() - self.first;
+        if len > self.retain {
+            self.first += len - self.retain;
+        }
+        if self.first >= self.retain.max(n) {
+            self.data.drain(..self.first);
+            self.first = 0;
+        }
+    }
+}
+
+/// The interactive demo: samples streaming in at a fixed rate, the host
+/// keeping a minute of them, in a window.
 fn demo(args: &Args) {
     struct App {
-        state: Figure,
-        frames: usize,
+        stream: Retained,
+        rate: f64,
+        /// Samples owed by the fractional part of the last frames.
+        owed: f64,
+        revision: u64,
         last: Instant,
         frame_ms: f64,
         /// Whether the plot followed the newest samples last frame.
         following: bool,
+        /// The x span the plot showed last frame, in seconds.
+        shown: f64,
+        /// The samples the plot first shows.
+        initial: usize,
     }
     impl eframe::App for App {
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
             let now = Instant::now();
-            self.frame_ms = 0.9 * self.frame_ms + 0.1 * (now - self.last).as_secs_f64() * 1e3;
+            let dt = (now - self.last).as_secs_f64().min(0.1);
+            self.frame_ms = 0.9 * self.frame_ms + 0.1 * dt * 1e3;
             self.last = now;
-            if self.state.stream.frame + 1 < self.frames {
-                advance_figure(&mut self.state);
+            self.owed += self.rate * dt;
+            let n = self.owed.floor() as usize;
+            self.owed -= n as f64;
+            if n > 0 {
+                self.stream.push(n);
+                self.revision += 1;
             }
+            let stream = &self.stream;
+            let kept_s = stream.kept().len() as f64 * stream.interval;
             egui::Panel::top("status").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // Live while the plot follows the newest samples; a pan
@@ -319,24 +389,54 @@ fn demo(args: &Args) {
                         MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
                     }
                     ui.label(format!(
-                        "{} samples in view, {} new per frame, {:.1} ms per frame",
-                        self.state.stream.window, self.state.stream.step, self.frame_ms
+                        "kept {kept_s:.1} s ({} samples, {:.1} MB) · shown {:.1} s · {:.0} samples/s · {:.1} ms per frame",
+                        stream.kept().len(),
+                        (stream.kept().len() * 4) as f64 / 1e6,
+                        self.shown,
+                        self.rate,
+                        self.frame_ms
                     ));
                 });
             });
-            let following = egui::CentralPanel::default()
-                .show(ui, |ui| show_figure(ui, &self.state))
+            let channels = [stream.kept()];
+            let source = MonotonicSlices::new(stream.start(), stream.interval, &channels);
+            let new = [stream.fresh()];
+            let appended = MonotonicSlices::new(0.0, stream.interval, &new);
+            let newest = stream.start() + (stream.kept().len() - 1) as f64 * stream.interval;
+            let initial = self.initial.min(stream.kept().len()) as f64 * stream.interval;
+            let response = egui::CentralPanel::default()
+                .show(ui, |ui| {
+                    MonotonicPlot::new("bench")
+                        .x_axis_label("t [s]")
+                        .default_x_bounds(newest - initial, newest)
+                        .show(ui, |plot_ui| {
+                            plot_ui.group(
+                                MonotonicGroup::new("signal", &source)
+                                    .revision(self.revision)
+                                    .appended(&appended)
+                                    .line(MonotonicLine::new("signal")),
+                            );
+                        })
+                })
                 .inner;
-            self.following = following.unwrap_or(true);
+            self.following = response.following.unwrap_or(true);
+            if let Some(bounds) = response.bounds {
+                self.shown = bounds.max[0] - bounds.min[0];
+            }
             ui.ctx().request_repaint();
         }
     }
-    // An hour of frames at 60 per second, generated ahead.
-    let frames = 60 * 60;
-    let state = Figure {
-        stream: Stream::new(args.samples, args.step, frames, signal),
-        revision: 0,
+    let retain = (args.rate * args.retain).max(1.0) as usize;
+    let mut stream = Retained {
+        data: Vec::with_capacity(2 * retain),
+        first: 0,
+        produced: 0,
+        retain,
+        fresh: 0,
+        interval: 1.0 / args.rate,
     };
+    // The window's worth to start with; the history grows to `retain`.
+    stream.push(args.samples.min(retain));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
@@ -344,6 +444,8 @@ fn demo(args: &Args) {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    let initial = args.samples;
+    let rate = args.rate;
     let result = eframe::run_native(
         "egui_figure live demo",
         options,
@@ -355,11 +457,15 @@ fn demo(args: &Args) {
                 eprintln!("figgy: {error}");
             }
             Ok(Box::new(App {
-                state,
-                frames,
+                stream,
+                rate,
+                owed: 0.0,
+                revision: 0,
                 last: Instant::now(),
                 frame_ms: 16.0,
                 following: true,
+                shown: 0.0,
+                initial,
             }))
         }),
     );

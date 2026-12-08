@@ -1058,9 +1058,15 @@ fn a_live_plot_pauses_on_a_pan_back_and_resumes() {
     for _ in 0..5 {
         arrive(&mut harness, 40);
     }
+    // The window shows half of what the host holds, so a pan back has
+    // history to reach.
+    let rect = harness.state().seen.plot_rect.expect("plot rect");
+    harness.hover_at(rect.center());
+    harness.step();
+    harness.event(egui::Event::Zoom(2.0));
+    harness.run_steps(2);
     let live_bounds = harness.state().seen.bounds.expect("bounds");
     let span = live_bounds.max[0] - live_bounds.min[0];
-    let rect = harness.state().seen.plot_rect.expect("plot rect");
     let id = harness.state().seen.id.expect("id");
 
     // Dragging the plot to the right looks back in time: paused.
@@ -4338,4 +4344,86 @@ fn a_live_plot_locks_its_typesetting_by_default() {
         "{:?}",
         harness.state().seen.errors
     );
+}
+
+/// A live plot's x navigation stays inside what the host lent: a zoom out
+/// stops at the retained history, a pan back at its oldest sample, and a
+/// pan back that has nowhere to go leaves the plot following.
+#[test]
+fn a_live_plot_navigates_only_inside_its_source() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, live(4000));
+    harness.run_steps(3);
+    let rect = harness.state().seen.plot_rect.expect("plot rect");
+    let extent = |live: &Live| {
+        let oldest = live.start;
+        (
+            oldest,
+            oldest + (live.window.len() - 1) as f64 * live.interval,
+        )
+    };
+
+    // The view already shows all of it: a pan back has nowhere to go.
+    let fitted = harness.state().seen.bounds.expect("bounds");
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        rect.center(),
+        rect.center() + egui::vec2(120.0, 0.0),
+        6,
+    );
+    let (oldest, newest) = extent(harness.state());
+    let held = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        held.min[0] >= oldest - 1e-9 && (held.max[0] - fitted.max[0]).abs() < 1e-9,
+        "the window stays on the source: {fitted:?} -> {held:?} for [{oldest}, {newest}]"
+    );
+    assert_eq!(
+        harness.state().seen.following,
+        Some(true),
+        "a pan back with no history leaves it live"
+    );
+
+    // A zoom in, then a far zoom out: the span stops at the source's.
+    harness.hover_at(rect.center());
+    harness.step();
+    harness.event(egui::Event::Zoom(4.0));
+    harness.run_steps(2);
+    for _ in 0..6 {
+        harness.event(egui::Event::Zoom(0.25));
+        harness.run_steps(2);
+    }
+    let (oldest, newest) = extent(harness.state());
+    let out = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        out.min[0] >= oldest - 1e-9 && out.max[0] <= newest + 1e-9,
+        "a zoom out stops at the history: {out:?} for [{oldest}, {newest}]"
+    );
+    assert!(
+        out.max[0] - out.min[0] > 0.99 * (newest - oldest),
+        "and shows all of it: {out:?}"
+    );
+
+    // Zoomed in to a quarter, a far pan back stops at the oldest sample.
+    harness.event(egui::Event::Zoom(4.0));
+    harness.run_steps(2);
+    for _ in 0..8 {
+        drag(
+            &mut harness,
+            egui::PointerButton::Primary,
+            rect.center() - egui::vec2(150.0, 0.0),
+            rect.center() + egui::vec2(150.0, 0.0),
+            6,
+        );
+    }
+    let (oldest, _) = extent(harness.state());
+    let back = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(harness.state().seen.following, Some(false), "paused");
+    assert!(
+        (back.min[0] - oldest).abs() < 1e-9,
+        "a pan back stops at the oldest sample: {back:?} for {oldest}"
+    );
+    let image = harness.render().expect("render");
+    assert!(count_color(&image, RED, 40) > 100, "the line draws");
+    no_errors(&harness, "navigating inside the source");
 }

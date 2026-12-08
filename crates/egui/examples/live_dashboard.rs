@@ -2,11 +2,13 @@
 //! as new samples arrive, beside a bar chart of each channel's level, with
 //! a dark / light switch and PNG export.
 //!
-//! The host keeps the samples: one window buffer per channel. Every frame
-//! appends the new samples to it, drops the oldest and moves the revision
-//! on by one; the plot gets the window and the new samples, and merges only
-//! the new ones. The bar values are the host's too, re-uploaded once a
-//! second when their revision moves.
+//! The host keeps the samples: a retention buffer per channel holding the
+//! last minute, apart from the 5 s the plot shows. Every frame appends the
+//! new samples, drops what is older than a minute and moves the revision on
+//! by one; the plot is lent the whole minute and the new samples, and
+//! merges only the new ones. A zoom out or a pan back shows the retained
+//! history and stops at its oldest sample. The bar values are the host's
+//! too, re-uploaded once a second when their revision moves.
 //!
 //! Run with:
 //! `cargo run -p egui_figure --example live_dashboard`
@@ -21,12 +23,16 @@ use egui_figure::{
     MonotonicLine, MonotonicPlot, Plot,
 };
 
-/// Samples per second of the simulated sensors.
-const RATE: f64 = 2000.0;
-/// The window the plot shows, in samples (5 s).
-const WINDOW: usize = 10_000;
-/// New samples per frame (60 frames per second).
-const PER_FRAME: usize = 33;
+/// Samples per second of the simulated sensors (about 1 kHz: a fixed
+/// number per frame at 60 frames per second keeps the captures repeatable).
+const RATE: f64 = 1020.0;
+/// New samples per frame.
+const PER_FRAME: usize = 17;
+/// The span the plot shows at first, in samples (5 s).
+const WINDOW: usize = 5 * 1020;
+/// The history the host keeps, in samples (60 s): 61,200 samples of 4
+/// bytes, 245 kB per channel.
+const RETAIN: usize = 60 * 1020;
 const CHANNELS: usize = 3;
 const NAMES: [&str; CHANNELS] = ["Pressure", "Flow", "Vibration"];
 const COLORS: [egui::Color32; CHANNELS] = [
@@ -39,7 +45,7 @@ const COLORS: [egui::Color32; CHANNELS] = [
 struct Sensors {
     /// The total samples produced so far, per channel.
     produced: usize,
-    /// The last `WINDOW` samples of each channel.
+    /// The last `RETAIN` samples of each channel.
     window: [Vec<f32>; CHANNELS],
     /// The samples of the last frame.
     fresh: [Vec<f32>; CHANNELS],
@@ -91,8 +97,9 @@ impl Sensors {
     fn advance(&mut self) {
         let fresh = self.produce(PER_FRAME);
         for (window, new) in self.window.iter_mut().zip(&fresh) {
-            window.drain(..PER_FRAME);
             window.extend_from_slice(new);
+            let over = window.len().saturating_sub(RETAIN);
+            window.drain(..over);
         }
         self.fresh = fresh;
         self.revision += 1;
@@ -102,9 +109,14 @@ impl Sensors {
         }
     }
 
-    /// The x of the window's first sample.
+    /// The x of the oldest kept sample.
     fn window_start(&self) -> f64 {
-        (self.produced - WINDOW) as f64 / RATE
+        (self.produced - self.window[0].len()) as f64 / RATE
+    }
+
+    /// The x of the newest sample.
+    fn newest(&self) -> f64 {
+        (self.produced - 1) as f64 / RATE
     }
 
     /// The mean of each channel over the last second.
@@ -126,6 +138,8 @@ struct Dashboard {
     live: bool,
     /// Whether the sensor plot followed the newest samples last frame.
     following: bool,
+    /// The x span the sensor plot showed last frame, in seconds.
+    shown: f64,
     status: String,
 }
 
@@ -136,6 +150,7 @@ impl Dashboard {
             dark: true,
             live: true,
             following: true,
+            shown: WINDOW as f64 / RATE,
             status: String::new(),
         }
     }
@@ -168,6 +183,13 @@ impl Dashboard {
                     let plot = MonotonicPlot::new("sensors").id();
                     MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
                 }
+                // The history the host keeps beside the span shown.
+                let kept = self.sensors.window[0].len() as f64 / RATE;
+                ui.label(format!(
+                    "kept {kept:.1} s of {:.0} s, shown {:.1} s",
+                    RETAIN as f64 / RATE,
+                    self.shown
+                ));
                 for (label, scale) in [("PNG 1x", ExportScale::X1), ("PNG 2x", ExportScale::X2)] {
                     if ui.button(label).clicked() {
                         export = Some(scale);
@@ -183,12 +205,14 @@ impl Dashboard {
         let appended = MonotonicSlices::new(0.0, 1.0 / RATE, &new);
         let mut plot_id = None;
         let mut following = None;
+        let mut shown = None;
         egui::CentralPanel::default().show(ui, |ui| {
             let (width, height) = (ui.available_width(), ui.available_height());
             ui.horizontal(|ui| {
                 let plot = MonotonicPlot::new("sensors")
-                    .title("Live sensors (5 s window, 2 kHz)")
+                    .title("Live sensors (1 kHz, a minute kept)")
                     .x_axis_label("t [s]")
+                    .default_x_bounds(sensors.newest() - WINDOW as f64 / RATE, sensors.newest())
                     .legend(Legend::default())
                     .style(style.clone())
                     .width(width * 0.68)
@@ -208,6 +232,9 @@ impl Dashboard {
                     });
                 plot_id = Some(plot.id);
                 following = plot.following;
+                if let Some(bounds) = plot.bounds {
+                    shown = Some(bounds.max[0] - bounds.min[0]);
+                }
                 let bars = Plot::new("levels")
                     .title("Level (last second)")
                     .height(height)
@@ -229,6 +256,9 @@ impl Dashboard {
             });
         });
         self.following = following.unwrap_or(true);
+        if let Some(shown) = shown {
+            self.shown = shown;
+        }
         if let (Some(scale), Some(id)) = (export, plot_id) {
             let path = std::env::temp_dir().join(format!("egui_figure-plot-{scale:?}.png"));
             self.status = match MonotonicPlot::export_png(

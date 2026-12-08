@@ -64,8 +64,10 @@ What to look at:
 
 ## The live monotonic demo
 
-Three channels sliding as samples arrive, beside a bar chart of their
-levels, with a dark and light switch and PNG export.
+Three channels at about 1 kHz sliding as samples arrive, beside a bar
+chart of their levels, with a dark and light switch and PNG export. The
+host keeps a minute of history and the plot shows 5 s of it; the top bar
+shows both (`kept … s of 60 s, shown … s`).
 
 ```powershell
 cargo run --release -p egui_figure --example live_dashboard
@@ -84,15 +86,23 @@ What to look at, here and in the window below:
   click the button, or double click the plot: it follows again.
 - Click a sample to select it and let it slide out of the window: the ring
   goes, and nothing else changes.
+- Zoom out along x as far as you like: it stops when the whole kept
+  history is shown. Drag back in time: it stops at the oldest kept sample.
+  Nothing scrolls into empty space.
 
 ## A million live samples in a window
 
-The benchmark example's window mode: one `MonotonicPlot` holding a million
-samples, with ten thousand new ones streaming in each frame.
+The benchmark example's window mode: one `MonotonicPlot` showing a million
+samples first, with 60,000 new ones a second. The host keeps the last
+minute (3.6 million samples, 14 MB) and lends all of it; the top bar shows
+the span kept, its memory, the span shown and the frame time.
 
 ```powershell
-cargo run --release -p egui_figure --example monotonic_bench -- --demo --samples 1000000 --step 10000
+cargo run --release -p egui_figure --example monotonic_bench -- --demo --samples 1000000
 ```
+
+`--rate 1000000` streams a million samples a second (a minute is then
+240 MB), and `--retain 10` keeps ten seconds instead of a minute.
 
 Without `--demo` the example runs headless and prints one line of timings.
 Its memory figures are read from `/proc`, so they are Linux only.

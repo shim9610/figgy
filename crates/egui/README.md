@@ -134,6 +134,27 @@ and loses its ring: `PlotResponse::selected_in_view` says so, and the plot
 never clears it itself. An arrow key from such a selection moves to the
 oldest sample the plot still keeps, just left of the window.
 
+x navigation stays inside the source the host lends, from its first
+sample to its newest: a zoom out stops when the whole source is shown, and
+a pan back stops at the oldest sample.
+
+#### Retention
+
+The plot shows what the host lends and nothing more, so how far a user
+can look back is the host's choice. Keep a retention buffer apart from the
+span shown, lend all of it as the source, and let the plot's x range
+choose the view (`default_x_bounds` sets the first span; the plot's zoom
+changes it). Size it by time or by memory: one `f32` channel at a rate of
+R samples per second costs 4·R bytes per second, so a minute at 1 kHz is
+240 kB and a minute at 1 MHz is 240 MB, per channel. Drop the oldest
+samples from the front as new ones arrive and keep moving the revision on
+by one with `appended`; the plot merges only the new samples. When the
+host drops samples, the next full reduction (after a resize, a zoom or
+pan, or a revision that is not one on) reduces from what is lent then, and
+a paused view over dropped samples shows nothing there until the user
+moves it. `live_dashboard` keeps a minute at about 1 kHz and shows 5 s;
+its top bar shows both spans.
+
 ### Polar plots, radar charts and pies
 
 ```rust,ignore
@@ -267,9 +288,12 @@ cargo run --release -p egui_figure --example monotonic_bench -- \
     --case egui_plot --samples 10000000 --step 10000 --frames 10
 ```
 
-`--demo` opens the same stream in an eframe window, with the frame time
-above the plot: `cargo run --release -p egui_figure --example
-monotonic_bench -- --demo --samples 10000000`.
+`--demo` opens a live stream in an eframe window: samples arrive at
+`--rate` per second (default 60,000), the host keeps the last `--retain`
+seconds (default 60) and lends all of them, and the plot first shows the
+newest `--samples`. The top bar shows the span kept, its memory, the span
+shown and the frame time: `cargo run --release -p egui_figure --example
+monotonic_bench -- --demo --rate 1000000 --samples 10000000`.
 
 ### Realtime updates
 

@@ -35,6 +35,8 @@ pub(crate) trait ErasedSource: Sync {
     fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s>;
     /// The x of the source's last sample.
     fn newest_x(&self) -> f64;
+    /// The x of the source's first sample.
+    fn oldest_x(&self) -> f64;
 }
 
 impl<S: MonotonicSource + Sync> ErasedSource for S {
@@ -62,6 +64,10 @@ impl<S: MonotonicSource + Sync> ErasedSource for S {
 
     fn newest_x(&self) -> f64 {
         self.start() + self.len().saturating_sub(1) as f64 * self.interval()
+    }
+
+    fn oldest_x(&self) -> f64 {
+        self.start()
     }
 }
 
@@ -597,6 +603,13 @@ impl PlotKind for Live<'_> {
             .iter()
             .map(|group| group.source.newest_x())
             .reduce(f64::max)
+    }
+
+    fn oldest_x(&self) -> Option<f64> {
+        self.groups
+            .iter()
+            .map(|group| group.source.oldest_x())
+            .reduce(f64::min)
     }
 }
 
