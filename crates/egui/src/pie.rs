@@ -595,6 +595,8 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         hovered: shown.hovered,
         selected: shown.selected,
         selected_annotation: shown.selected_annotation,
+        following: None,
+        selected_in_view: None,
         error: shown.error,
     };
     let Some(figgy) = FiggyContext::get(ui.ctx()) else {

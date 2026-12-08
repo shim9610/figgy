@@ -95,6 +95,25 @@ MonotonicPlot::new("sensors").show(ui, |plot_ui| {
 });
 ```
 
+A live plot **follows** its newest samples: each append slides the window
+and the right edge stays on the newest sample. x and y are independent.
+
+| Input while following | Result |
+|---|---|
+| Zoom or pan of y | y changes; the plot keeps following |
+| Zoom of x | The window's span changes and its right edge stays on the newest sample, wherever the pointer is |
+| Pan back in x (a drag or scroll mostly along x, towards older samples), or a box zoom | The follow pauses: the window stays where it was put while samples keep arriving |
+| Pan forward until the right edge reaches the newest sample | The follow resumes there |
+| Double click | The follow resumes, autoscaled |
+
+`.follow(false)` starts a plot paused. `PlotResponse::following` reports
+the state each frame and `MonotonicPlot::set_following(ctx, id, bool)`
+sets it, so a host can draw a "Live" toggle; the `live_dashboard` example
+has one. A selected sample keeps its index when the window slides past it
+and loses its ring: `PlotResponse::selected_in_view` says so, and the plot
+never clears it itself. An arrow key from such a selection moves to the
+oldest sample the plot still keeps, just left of the window.
+
 ### Polar plots, radar charts and pies
 
 ```rust,ignore
@@ -250,7 +269,8 @@ monotonic_bench -- --demo --samples 10000000`.
 | Click or drag an annotation | Selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
 
 On a live plot, a pan or zoom of x reduces the visible samples from the
-lent source at the new range. On a `PolarPlot` or `RadarChart` a zoom or
+lent source at the new range, and a pan back pauses its follow (see "Live
+plots"). On a `PolarPlot` or `RadarChart` a zoom or
 a scroll zooms the radius and a double click resets it (the angle has
 nothing linear to pan); the radius label ray turns when dragged and each
 category label drags. On a `PieChart`, a hover lifts the slice, a click

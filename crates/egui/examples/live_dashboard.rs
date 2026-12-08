@@ -124,6 +124,8 @@ struct Dashboard {
     sensors: Sensors,
     dark: bool,
     live: bool,
+    /// Whether the sensor plot followed the newest samples last frame.
+    following: bool,
     status: String,
 }
 
@@ -133,6 +135,7 @@ impl Dashboard {
             sensors: Sensors::new(),
             dark: true,
             live: true,
+            following: true,
             status: String::new(),
         }
     }
@@ -153,7 +156,18 @@ impl Dashboard {
             ui.horizontal(|ui| {
                 ui.heading("egui_figure live dashboard");
                 ui.checkbox(&mut self.dark, "Dark");
-                ui.checkbox(&mut self.live, "Live");
+                ui.checkbox(&mut self.live, "Stream");
+                // Live while the plot follows the newest samples. A pan back
+                // in time pauses it; a click here resumes or pauses.
+                let label = if self.following {
+                    "Live"
+                } else {
+                    "Paused: click to follow"
+                };
+                if ui.selectable_label(self.following, label).clicked() {
+                    let plot = MonotonicPlot::new("sensors").id();
+                    MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
+                }
                 for (label, scale) in [("PNG 1x", ExportScale::X1), ("PNG 2x", ExportScale::X2)] {
                     if ui.button(label).clicked() {
                         export = Some(scale);
@@ -168,6 +182,7 @@ impl Dashboard {
         let new = sensors.fresh.each_ref().map(Vec::as_slice);
         let appended = MonotonicSlices::new(0.0, 1.0 / RATE, &new);
         let mut plot_id = None;
+        let mut following = None;
         egui::CentralPanel::default().show(ui, |ui| {
             let (width, height) = (ui.available_width(), ui.available_height());
             ui.horizontal(|ui| {
@@ -192,6 +207,7 @@ impl Dashboard {
                         plot_ui.group(group);
                     });
                 plot_id = Some(plot.id);
+                following = plot.following;
                 let bars = Plot::new("levels")
                     .title("Level (last second)")
                     .height(height)
@@ -212,6 +228,7 @@ impl Dashboard {
                 }
             });
         });
+        self.following = following.unwrap_or(true);
         if let (Some(scale), Some(id)) = (export, plot_id) {
             let path = std::env::temp_dir().join(format!("egui_figure-plot-{scale:?}.png"));
             self.status = match MonotonicPlot::export_png(

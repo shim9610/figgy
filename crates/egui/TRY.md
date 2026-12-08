@@ -62,6 +62,20 @@ levels, with a dark and light switch and PNG export.
 cargo run --release -p egui_figure --example live_dashboard
 ```
 
+What to look at, here and in the window below:
+
+- The `Live` button in the top bar is lit while the plot follows the
+  newest samples.
+- Zoom or drag along y: the plot keeps following.
+- Zoom along x (Ctrl + wheel, or a pinch): the window gets shorter or
+  longer and its right edge stays on the newest sample.
+- Drag the plot to the right, back in time: the button turns to `Paused`,
+  and the window stays where you put it while samples keep arriving.
+- Drag back to the left until the newest sample is at the right edge, or
+  click the button, or double click the plot: it follows again.
+- Click a sample to select it and let it slide out of the window: the ring
+  goes, and nothing else changes.
+
 ## A million live samples in a window
 
 The benchmark example's window mode: one `MonotonicPlot` holding a million

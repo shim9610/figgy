@@ -65,6 +65,8 @@ pub(crate) struct Options {
     pub(crate) polar: bool,
     /// The plot is a 3D box: a drag orbits, a zoom moves the camera.
     pub(crate) three_d: bool,
+    /// A live plot starts following its newest samples.
+    pub(crate) follow: bool,
 }
 
 impl Default for Options {
@@ -94,6 +96,7 @@ impl Default for Options {
             style: None,
             polar: false,
             three_d: false,
+            follow: true,
         }
     }
 }

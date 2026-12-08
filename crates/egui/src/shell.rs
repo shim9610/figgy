@@ -63,6 +63,12 @@ pub(crate) trait PlotKind {
     fn reset(&mut self, _renderer: &mut Renderer, _slot: &mut WidgetSlot) -> Result<(), Error> {
         Ok(())
     }
+
+    /// The x of the newest sample of a live plot; `None` for a plot that
+    /// follows nothing.
+    fn newest_x(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// What a plot type's calls read about this frame.
@@ -74,6 +80,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) hidden: &'a [String],
     /// The bounds the user chose (`None`: automatic).
     pub(crate) manual: Option<PlotBounds>,
+    /// A live plot follows its newest samples: appends slide the window.
+    pub(crate) following: bool,
 }
 
 /// Per-plot state in egui's memory, by the plot's id: the bounds the user
@@ -86,6 +94,15 @@ struct PlotMemory {
     box_start: Option<egui::Pos2>,
     /// The link group generation this plot last adopted or wrote.
     link_seen: u64,
+    /// Whether a live plot follows its newest samples; `None` until it is
+    /// shown, when the plot's `follow` option decides.
+    following: Option<bool>,
+}
+
+/// Where a host's request to follow or pause a live plot waits for its
+/// next frame.
+pub(crate) fn follow_request_id(id: egui::Id) -> egui::Id {
+    id.with("egui_figure::follow")
 }
 
 /// The bounds a link group shares, by the group's id.
@@ -126,6 +143,8 @@ struct Shown {
     repaint: bool,
     /// The data area in egui points, for the overlays.
     plot_rect: Option<egui::Rect>,
+    following: Option<bool>,
+    selected_in_view: Option<bool>,
 }
 
 /// The shared `show`.
@@ -173,6 +192,8 @@ pub(crate) fn show<R, K: PlotKind>(
             hovered: None,
             selected: None,
             selected_annotation: None,
+            following: None,
+            selected_in_view: None,
             error: Some(Error::NotInstalled),
         };
     };
@@ -196,6 +217,16 @@ pub(crate) fn show<R, K: PlotKind>(
         }
         memory.bounds = Some(bounds);
     }
+
+    // A live plot follows its newest samples until the user pans back, and
+    // again when the host asks or the user returns to the newest sample.
+    let live = kind.newest_x();
+    let request: Option<bool> = ui
+        .ctx()
+        .data_mut(|data| data.remove_temp(follow_request_id(id)));
+    let was_following = memory.following.unwrap_or(options.follow);
+    let mut following = live.is_some() && request.unwrap_or(was_following);
+    let resume = following && !was_following;
 
     // Where the chart is prepared and how far the paint moves it: a widget
     // scrolled out through the top or left of the window has a corner the
@@ -233,6 +264,7 @@ pub(crate) fn show<R, K: PlotKind>(
             pixels_per_point,
             hidden: &hidden,
             manual: memory.bounds,
+            following,
         };
         let slot = match widgets.entry(id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -259,6 +291,11 @@ pub(crate) fn show<R, K: PlotKind>(
             clicked_at,
             &mut toggled,
             &mut wrote_bounds,
+            Follow {
+                newest: live,
+                following: &mut following,
+                resume,
+            },
         );
         let target = slot.target;
         let repaint = slot.prepared.is_none() || matches!(updated, Ok(true));
@@ -291,6 +328,20 @@ pub(crate) fn show<R, K: PlotKind>(
             let item = config.annotations.items.get(index)?;
             Some(item.id.clone())
         });
+        // A selected sample of a live plot is in view while the window
+        // keeps it: once it slid out, it keeps its index and has no ring.
+        let selected_in_view = match (&selected, target, bounds) {
+            (Some(DataIndex::Point { series_id, index }), Target::Monotonic(chart), Some(b)) => {
+                Some(
+                    renderer
+                        .monotonic_chart_ref(chart)
+                        .ok()
+                        .and_then(|chart| chart.kept_point(series_id, *index).ok().flatten())
+                        .is_some_and(|(x, _)| x >= b.min[0] && x <= b.max[0]),
+                )
+            }
+            _ => None,
+        };
         Shown {
             error: error.or(updated.err()).or(selected_error),
             bounds,
@@ -301,12 +352,17 @@ pub(crate) fn show<R, K: PlotKind>(
             tooltip,
             repaint,
             plot_rect,
+            following: live.map(|_| following),
+            selected_in_view,
         }
     });
     let shown = shown.unwrap_or_else(failed);
 
     // The memory: hidden items, the link group and the cursor group.
     memory.hidden = hidden;
+    if live.is_some() {
+        memory.following = Some(following);
+    }
     if let Some(name) = toggled {
         match memory.hidden.iter().position(|hidden| *hidden == name) {
             Some(index) => {
@@ -376,6 +432,8 @@ pub(crate) fn show<R, K: PlotKind>(
         hovered: shown.hovered,
         selected: shown.selected,
         selected_annotation: shown.selected_annotation,
+        following: shown.following,
+        selected_in_view: shown.selected_in_view,
         error: shown.error,
     }
 }
@@ -391,6 +449,8 @@ fn failed(error: Error) -> Shown {
         tooltip: None,
         repaint: false,
         plot_rect: None,
+        following: None,
+        selected_in_view: None,
     }
 }
 
@@ -408,6 +468,7 @@ fn update<K: PlotKind>(
     clicked_at: Option<[f32; 2]>,
     toggled: &mut Option<String>,
     wrote_bounds: &mut bool,
+    follow: Follow<'_>,
 ) -> Result<bool, Error> {
     let target = slot.target;
     kind.sync(renderer, slot, frame)?;
@@ -417,8 +478,27 @@ fn update<K: PlotKind>(
     if nav.reset {
         memory.bounds = None;
         slot.fitted = None;
+        // A double click on a live plot resumes the follow, autoscaled.
+        *follow.following = follow.newest.is_some();
         kind.reset(renderer, slot)?;
         kind.sync(renderer, slot, frame)?;
+    }
+    // A following live plot's x is the window its appends slid: the bounds
+    // the user chose keep their y and their x span, never their x place. On
+    // the frame the follow resumes, the window returns to the newest sample
+    // at that span.
+    if let (Some(newest), true, Some(chosen)) =
+        (follow.newest, *follow.following, memory.bounds.as_mut())
+    {
+        let shown = bounds_of(target.config(renderer)?);
+        if follow.resume {
+            let span = chosen.max[0] - chosen.min[0];
+            chosen.min[0] = newest - span;
+            chosen.max[0] = newest;
+        } else {
+            chosen.min[0] = shown.min[0];
+            chosen.max[0] = shown.max[0];
+        }
     }
     match memory.bounds {
         None => {
@@ -494,6 +574,18 @@ fn update<K: PlotKind>(
                 [a[1].min(b[1]), a[1].max(b[1])],
             );
         }
+        if let Some(newest) = follow.newest {
+            next = followed(
+                current,
+                next,
+                newest,
+                area,
+                // A drag or scroll mostly along x, or a box, moves the
+                // window in x; one mostly along y is a y pan.
+                nav.boxed.is_some() || pan[0].abs() > pan[1].abs(),
+                follow.following,
+            );
+        }
         if next != current && next.is_valid() {
             memory.bounds = Some(next);
             kind.set_bounds(renderer, slot, next)?;
@@ -507,6 +599,52 @@ fn update<K: PlotKind>(
             .and_then(|entry| names.get(entry).map(|name| (*name).to_owned()));
     }
     Ok(outcome.repaint)
+}
+
+/// A live plot's follow state for one frame.
+struct Follow<'a> {
+    /// The x of the newest sample; `None` for a plot that is not live.
+    newest: Option<f64>,
+    following: &'a mut bool,
+    /// The follow resumed this frame from a pause.
+    resume: bool,
+}
+
+/// The bounds a live plot takes from the navigation's `next`, and its
+/// follow state after it. x and y are independent: y is taken as it is.
+///
+/// - **Following.** The right edge stays on the newest sample. A zoom in x
+///   changes the window's span about that edge, wherever the pointer is. A
+///   pan back in x (`x_pan`, towards older samples) pauses the follow; any
+///   other x movement is dropped.
+/// - **Paused.** The window is where the user puts it. Panning its right
+///   edge forward to within a pixel column of the newest sample resumes
+///   the follow at the newest sample.
+fn followed(
+    current: PlotBounds,
+    mut next: PlotBounds,
+    newest: f64,
+    area: Rect,
+    x_pan: bool,
+    following: &mut bool,
+) -> PlotBounds {
+    let span = next.max[0] - next.min[0];
+    if *following {
+        if x_pan && next.max[0] < current.max[0] {
+            *following = false;
+        } else {
+            next.max[0] = current.max[0];
+            next.min[0] = current.max[0] - span;
+        }
+    } else if next.max[0] > current.max[0] {
+        let column = span / f64::from(area.width.max(1));
+        if next.max[0] >= newest - column {
+            *following = true;
+            next.max[0] = newest;
+            next.min[0] = newest - span;
+        }
+    }
+    next
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
