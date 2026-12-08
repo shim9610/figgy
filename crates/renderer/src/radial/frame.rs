@@ -365,7 +365,9 @@ impl RadialFrame {
     /// which may reach past the target, and the scissor is `area` clipped to
     /// the target. An area wholly outside the target records nothing.
     /// Nothing outside `area` is touched; the host decides the pass's
-    /// clear/load policy.
+    /// clear/load policy. `target` is the size, or a
+    /// [`crate::PaintTarget`] with the host's clip (#581), which the scissor
+    /// is intersected with.
     ///
     /// `area` is in physical pixels and has this frame's [`Self::size`]:
     /// prepare the frame at the area's logical size and the host's scale.
@@ -378,10 +380,10 @@ impl RadialFrame {
     pub fn draw_in(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        target_size: (u32, u32),
+        target: impl Into<crate::PaintTarget>,
         area: crate::layout::Rect,
     ) -> crate::Result<()> {
-        let clip = self.placed(target_size, area)?;
+        let clip = self.placed(target.into(), area)?;
         if let Some(clip) = clip {
             self.record(pass, self.target_pipeline(), &self.bind_group, area, clip);
         }
@@ -400,12 +402,12 @@ impl RadialFrame {
         let bind_group = bind_group.unwrap_or(&self.bind_group);
         self.record(pass, &self.pipeline, bind_group, area, area);
     }
-    /// The scissor of a draw of this frame into `area` of a target of
-    /// `target_size`: `None` when the area lies wholly outside the target,
-    /// and an error when the area does not have the frame's size.
+    /// The scissor of a draw of this frame into `area` of `target`: `None`
+    /// when the area lies wholly outside the target or its clip, and an
+    /// error when the area does not have the frame's size.
     fn placed(
         &self,
-        target_size: (u32, u32),
+        target: crate::PaintTarget,
         area: crate::layout::Rect,
     ) -> crate::Result<Option<crate::layout::Rect>> {
         if (area.width, area.height) != self.size {
@@ -416,7 +418,7 @@ impl RadialFrame {
                 ),
             });
         }
-        Ok(crate::data_render::clamp_rect_to_target(area, target_size))
+        Ok(target.clamp(area))
     }
     /// The frame's area with its top-left corner at `origin`.
     fn area_at(&self, [x, y]: [u32; 2]) -> crate::layout::Rect {

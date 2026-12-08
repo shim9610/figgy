@@ -149,6 +149,91 @@ impl SeriesLayers<'_> {
     }
 }
 
+/// Where a paint call draws: the pixel size of the pass's colour attachment
+/// and, optionally, a clip the host's own region imposes (#581).
+///
+/// A paint call sets the pass's scissor itself, and a pass has one scissor,
+/// so a scissor the host set before the call is lost. A host that draws
+/// inside a clipped region (a scroll area of its UI) passes that region as
+/// the clip: every scissor of the call is intersected with it, the viewports
+/// stay as they are, so the pixels inside the clip are those of the
+/// unclipped draw and nothing outside it is touched. A clip that misses the
+/// target or the chart records nothing.
+///
+/// A `(width, height)` pair converts into a target without a clip, so the
+/// paint calls take either:
+///
+/// ```
+/// use renderer::PaintTarget;
+/// use renderer::layout::Rect;
+///
+/// let whole: PaintTarget = (800, 600).into();
+/// assert_eq!(whole.clip(), None);
+/// let clipped = PaintTarget::new((800, 600)).with_clip(Rect {
+///     x: 0,
+///     y: 100,
+///     width: 800,
+///     height: 300,
+/// });
+/// assert_eq!(clipped.size(), (800, 600));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaintTarget {
+    size: (u32, u32),
+    clip: Option<Rect>,
+}
+
+impl PaintTarget {
+    /// A target of `size` physical pixels, with no clip.
+    pub fn new(size: (u32, u32)) -> Self {
+        Self { size, clip: None }
+    }
+
+    /// The target clipped to `clip`, a rectangle in physical target pixels;
+    /// the part of it outside the target is ignored.
+    pub fn with_clip(self, clip: Rect) -> Self {
+        Self {
+            clip: Some(clip),
+            ..self
+        }
+    }
+
+    /// The pixel size of the colour attachment.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// The host's clip, if any.
+    pub fn clip(&self) -> Option<Rect> {
+        self.clip
+    }
+
+    /// `r` clamped to the target and the clip: the scissor of a draw into
+    /// `r`. `None` when nothing of it is left, so callers skip the draw.
+    pub(crate) fn clamp(&self, r: Rect) -> Option<Rect> {
+        let r = clamp_rect_to_target(r, self.size)?;
+        let Some(clip) = self.clip else {
+            return Some(r);
+        };
+        let x0 = r.x.max(clip.x);
+        let y0 = r.y.max(clip.y);
+        let x1 = (r.x + r.width).min(clip.x.saturating_add(clip.width));
+        let y1 = (r.y + r.height).min(clip.y.saturating_add(clip.height));
+        (x1 > x0 && y1 > y0).then(|| Rect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+    }
+}
+
+impl From<(u32, u32)> for PaintTarget {
+    fn from(size: (u32, u32)) -> Self {
+        Self::new(size)
+    }
+}
+
 /// Clamp a rect into `(0..target.0, 0..target.1)`. Returns `None` if the
 /// clamped width or height is zero so callers can skip the draw entirely.
 pub(crate) fn clamp_rect_to_target(r: Rect, target: (u32, u32)) -> Option<Rect> {
