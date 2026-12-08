@@ -166,9 +166,10 @@ pub enum FiggyError {
     },
 
     /// A pick that reads the drawn ink came before the chart's first
-    /// on-screen prepare (#498): the ink masks it reads are drawn by
-    /// [`crate::Renderer::prepare_registered`] (and the windowed draws), so
-    /// the host prepares or draws the chart once, then picks.
+    /// on-screen prepare (#498): the ink masks it reads are those of a
+    /// chart that has been shown by [`crate::Renderer::prepare_registered`]
+    /// (or a windowed draw), so the host prepares or draws the chart once,
+    /// then picks. The pick itself draws the masks (#569).
     NotPrepared {
         id: crate::renderer::ChartId,
     },
