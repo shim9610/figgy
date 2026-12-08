@@ -780,6 +780,12 @@ impl ColumnPool {
         self.layout_generation
     }
 
+    /// The last allocation epoch issued: it moves on every upload of any
+    /// column, so a reader that saw it unchanged knows no column changed.
+    pub(crate) fn allocation_epoch_counter(&self) -> u64 {
+        self.allocation_epoch_counter
+    }
+
     pub(crate) fn allocation_epoch(&self, id: &str) -> Option<u64> {
         self.allocation_epochs.get(id).copied()
     }

@@ -273,7 +273,8 @@ impl<'r> ChartMut<'r> {
         self.renderer.fit_chart_radial_labels(self.id)
     }
 
-    /// Builds the chart's GPU picker cache. A pick builds it as well; this
+    /// Builds the chart's GPU picker cache and, once the chart has been
+    /// shown, draws its ink masks (#569). A pick does both as well; this
     /// call only moves the work ahead of the first pick.
     pub fn prepare_picking(&mut self) -> Result<()> {
         self.renderer.prepare_gpu_picking_for_chart(self.id)
@@ -285,8 +286,13 @@ impl<'r> ChartMut<'r> {
     /// ([`crate::PickResult::owner`]). The hit is that series' nearest datum
     /// when it has point data; a body or fill owner answers no hit here (its
     /// typed hit is [`Self::pick_data`]'s). The ink is read from each
-    /// panel's ink mask, which the chart's on-screen prepare
-    /// ([`Renderer::prepare_registered`]) draws.
+    /// panel's ink mask, drawn here when the chart's data layer changed
+    /// since it was last drawn (#569): the first pick after a change pays
+    /// for it, and a frame nothing picks draws none. It is the ink of the
+    /// chart as it stands, at its display placement, whether or not a
+    /// frame has shown that change yet. Before the chart's first on-screen
+    /// prepare ([`Renderer::prepare_registered`]) the pick is refused with
+    /// [`FiggyError::NotPrepared`](crate::FiggyError::NotPrepared).
     /// [`crate::GpuPickTicket::resolve`] answers the hit,
     /// [`crate::GpuPickTicket::resolve_full`] the hit, the owner and every series'
     /// nearest datum.
