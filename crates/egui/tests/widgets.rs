@@ -2181,6 +2181,217 @@ fn a_pie_chart_draws_in_its_rectangle_of_the_egui_pass() {
     assert_eq!(outside, 0, "nothing draws outside the pie's rectangle");
 }
 
+// ---- widgets egui clips (#581) ----
+
+/// The paint path a clipped widget draws through: the plots' callback or
+/// the pie's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Clipped {
+    Bars,
+    Pie,
+}
+
+struct Scrolled {
+    kind: Clipped,
+    /// The widget's rectangle without a scroll area (the reference), or
+    /// `None` for the widget half-scrolled out of one.
+    placed: Option<egui::Rect>,
+    values: Vec<f64>,
+    /// The scroll area's clip.
+    clip: Option<egui::Rect>,
+    seen: Seen,
+}
+
+fn show_clipped_widget(ui: &mut egui::Ui, s: &mut Scrolled) {
+    let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+    match s.kind {
+        Clipped::Bars => {
+            let response = Plot::new("clipped")
+                .allow_drag(false)
+                .width(360.0)
+                .height(300.0)
+                .style(style)
+                .show(ui, |plot_ui| {
+                    plot_ui.bar_chart(BarChart::new("bars", s.values.as_slice()).color(RED));
+                });
+            s.seen.record(&response);
+        }
+        Clipped::Pie => {
+            let response = PieChart::new("clipped")
+                .width(360.0)
+                .height(300.0)
+                .style(style)
+                .show(ui, |p| {
+                    p.slice(Slice::new("Red", 60.0).color(RED));
+                    p.slice(Slice::new("Blue", 40.0).color(BLUE));
+                    p.note(Note::new("top", [0.05, 0.08], "a note above the clip").fill(GREEN));
+                });
+            s.seen.record(&response);
+        }
+    }
+}
+
+fn show_scrolled(ui: &mut egui::Ui, s: &mut Scrolled) {
+    match s.placed {
+        Some(rect) => {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                show_clipped_widget(ui, s);
+            });
+        }
+        None => {
+            // An empty header the scrolled-out half would draw over.
+            ui.add_space(170.0);
+            let output = egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .auto_shrink(false)
+                .vertical_scroll_offset(140.0)
+                .show(ui, |ui| {
+                    show_clipped_widget(ui, s);
+                    ui.add_space(400.0);
+                });
+            s.clip = Some(output.inner_rect);
+        }
+    }
+}
+
+/// A pixel of `color` in `within` whose neighbours three pixels away are
+/// `color` too: a point well inside a bar or a slice.
+fn inside_color(
+    image: &image::RgbaImage,
+    within: egui::Rect,
+    color: egui::Color32,
+) -> Option<egui::Pos2> {
+    let is = |x: u32, y: u32| close(*image.get_pixel(x, y), color, 70);
+    let (x0, x1) = (within.min.x as u32 + 4, within.max.x as u32 - 4);
+    let (y0, y1) = (within.min.y as u32 + 4, within.max.y as u32 - 4);
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .find(|&(x, y)| is(x, y) && is(x - 3, y) && is(x + 3, y) && is(x, y - 3) && is(x, y + 3))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+}
+
+/// A widget half-scrolled out of a `ScrollArea` is cut by egui's clip
+/// rectangle (#581), on both paint paths: inside the clip its pixels are
+/// those of the same widget drawn there without a scroll area, so it is cut
+/// and not squeezed; outside the clip nothing of it is drawn; and the
+/// pointer over the scrolled-out part hovers nothing, while the visible
+/// part still answers.
+#[test]
+fn a_widget_scrolled_half_out_is_cut_by_the_clip() {
+    for kind in [Clipped::Bars, Clipped::Pie] {
+        let state = |placed| Scrolled {
+            kind,
+            placed,
+            values: vec![3.0, 5.0, 2.0, 4.0],
+            clip: None,
+            seen: Seen::default(),
+        };
+        let render_state = render_state();
+        let mut scrolled = harness(
+            &render_state,
+            (520.0, 420.0),
+            1.0,
+            show_scrolled,
+            state(None),
+        );
+        scrolled.run_steps(4);
+        let image = scrolled.render().expect("render");
+        assert!(
+            scrolled.state().seen.errors.is_empty(),
+            "{kind:?}: {:?}",
+            scrolled.state().seen.errors
+        );
+        let rect = scrolled.state().seen.rect.expect("rect");
+        let clip = scrolled.state().clip.expect("clip");
+        assert!(
+            rect.top() + 100.0 < clip.top() && rect.bottom() > clip.top() + 100.0,
+            "{kind:?}: the widget {rect:?} reaches out of the clip {clip:?}"
+        );
+        assert!(
+            rect.top() >= 0.0,
+            "{kind:?}: the widget starts on the target"
+        );
+
+        // The same widget at the same place with nothing clipping it.
+        let reference_state = self::render_state();
+        let mut reference = harness(
+            &reference_state,
+            (520.0, 420.0),
+            1.0,
+            show_scrolled,
+            state(Some(rect)),
+        );
+        reference.run_steps(4);
+        let whole = reference.render().expect("render");
+        assert_eq!(reference.state().seen.rect, Some(rect), "{kind:?}");
+
+        // The panel's fill, above the widget.
+        let background = *image.get_pixel(rect.left() as u32 + 10, 20);
+        let (mut cut, mut kept) = (0usize, 0usize);
+        for y in rect.top() as u32..rect.bottom() as u32 {
+            for x in rect.left() as u32..rect.right() as u32 {
+                let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+                let drawn = *image.get_pixel(x, y);
+                let unclipped = *whole.get_pixel(x, y);
+                if clip.contains(at) {
+                    // egui fades the content at a scrolled area's edges: the
+                    // strips next to them are not compared.
+                    if (at.y - clip.top()).min(clip.bottom() - at.y) < 24.0 {
+                        continue;
+                    }
+                    assert_eq!(
+                        drawn, unclipped,
+                        "{kind:?}: pixel ({x}, {y}) inside the clip is the unclipped widget's"
+                    );
+                    kept += usize::from(unclipped != background);
+                } else if at.y < clip.top() {
+                    assert_eq!(
+                        drawn, background,
+                        "{kind:?}: pixel ({x}, {y}) above the clip is untouched"
+                    );
+                    cut += usize::from(unclipped != background);
+                }
+            }
+        }
+        assert!(
+            cut > 1000 && kept > 1000,
+            "{kind:?}: the clip cuts ink ({cut} px) and keeps ink ({kept} px)"
+        );
+
+        // The pointer over the scrolled-out part hovers nothing.
+        let above = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), clip.top() - 6.0));
+        let hidden = inside_color(&whole, above, RED).expect("data above the clip");
+        scrolled.hover_at(hidden);
+        scrolled.run_steps(4);
+        assert_eq!(
+            scrolled.state().seen.hovered,
+            None,
+            "{kind:?}: no hover at {hidden:?}, outside the clip"
+        );
+        assert!(scrolled.state().seen.pointer_is_none(), "{kind:?}");
+        // The same point on the unclipped widget is data.
+        reference.hover_at(hidden);
+        reference.run_steps(4);
+        assert!(
+            reference.state().seen.hovered.is_some(),
+            "{kind:?}: the unclipped widget hovers at {hidden:?}"
+        );
+        // The visible part still answers.
+        let visible = inside_color(&image, rect.intersect(clip), RED).expect("data in the clip");
+        scrolled.hover_at(visible);
+        scrolled.run_steps(4);
+        assert!(
+            scrolled.state().seen.hovered.is_some(),
+            "{kind:?}: the visible part hovers at {visible:?}"
+        );
+        assert!(
+            scrolled.state().seen.errors.is_empty(),
+            "{kind:?}: {:?}",
+            scrolled.state().seen.errors
+        );
+    }
+}
+
 // ---- 3D plots ----
 
 struct Scene {

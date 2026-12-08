@@ -50,13 +50,39 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
         else {
             return;
         };
-        let target = (info.screen_size_px[0], info.screen_size_px[1]);
+        let target = paint_target(&info);
         // A stale token (an invalidating call between prepare and paint)
         // skips this frame; the next prepare issues a fresh one. The error
         // cannot reach the host from here, and the widget asks for the next
         // frame while it has no current token.
         let _skipped_when_stale = state.renderer.paint_prepared(render_pass, target, prepared);
     }
+}
+
+/// Where a paint callback draws: egui's target with the callback's clip
+/// rectangle (a scroll area's, a window's), in physical pixels. The
+/// renderer sets the pass's scissor itself and intersects it with this
+/// clip (#581), so a widget egui clips is cut, not drawn over its
+/// surroundings.
+pub(crate) fn paint_target(info: &egui::PaintCallbackInfo) -> renderer::PaintTarget {
+    let clip = info.clip_rect_in_pixels();
+    // The part of the clip on the target; a clip left of or above it is
+    // empty there.
+    let edge = |from: i32, length: i32| {
+        let lo = from.max(0);
+        let hi = from.saturating_add(length).max(lo);
+        (lo as u32, (hi - lo) as u32)
+    };
+    let (x, width) = edge(clip.left_px, clip.width_px);
+    let (y, height) = edge(clip.top_px, clip.height_px);
+    renderer::PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1])).with_clip(
+        renderer::layout::Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+    )
 }
 
 /// Prepares one widget's chart inside its own frame guard, which ends the

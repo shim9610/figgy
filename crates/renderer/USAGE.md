@@ -436,11 +436,28 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
     fn paint(&self, info, render_pass, resources) {
         let state = resources.get::<FiggyState>().unwrap();
         let prepared = state.panels[self.panel_idx].prepared.as_ref().unwrap();
-        let target = (info.screen_size_px[0], info.screen_size_px[1]);
+        // The target's size and egui's clip rectangle for this callback. The
+        // paint sets the pass's scissor itself, so a scissor egui set before
+        // the callback is lost: pass the clip, and a panel in a scroll area
+        // is cut by it (#581).
+        let clip = info.clip_rect_in_pixels();
+        let target = PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1]))
+            .with_clip(Rect {
+                x: clip.left_px.max(0) as u32,
+                y: clip.top_px.max(0) as u32,
+                width: (clip.left_px + clip.width_px).max(0) as u32 - clip.left_px.max(0) as u32,
+                height: (clip.top_px + clip.height_px).max(0) as u32 - clip.top_px.max(0) as u32,
+            });
         state.renderer.paint_prepared(render_pass, target, prepared).unwrap();
     }
 }
 ```
+
+`paint_prepared` takes the target's `(width, height)` or a `PaintTarget`,
+which adds a host clip in physical target pixels. Every scissor the paint
+sets is intersected with the clip and no viewport changes, so the chart is
+cut and not squeezed, and nothing outside the clip is touched. A host whose
+pass has no clipped regions passes the size alone.
 
 #### Frames
 
@@ -1786,11 +1803,26 @@ impl egui_wgpu::CallbackTrait for FiggyCallback {
     fn paint(&self, info, render_pass, resources) {
         let state = resources.get::<FiggyState>().unwrap();
         let prepared = state.panels[self.panel_idx].prepared.as_ref().unwrap();
-        let target = (info.screen_size_px[0], info.screen_size_px[1]);
+        // 타깃 크기와 이 콜백의 egui 클립 사각형. paint가 패스의 scissor를 직접
+        // 정하므로 egui가 콜백 전에 정한 scissor는 사라진다. 클립을 넘기면 스크롤
+        // 영역 안의 패널이 그 클립으로 잘린다(#581).
+        let clip = info.clip_rect_in_pixels();
+        let target = PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1]))
+            .with_clip(Rect {
+                x: clip.left_px.max(0) as u32,
+                y: clip.top_px.max(0) as u32,
+                width: (clip.left_px + clip.width_px).max(0) as u32 - clip.left_px.max(0) as u32,
+                height: (clip.top_px + clip.height_px).max(0) as u32 - clip.top_px.max(0) as u32,
+            });
         state.renderer.paint_prepared(render_pass, target, prepared).unwrap();
     }
 }
 ```
+
+`paint_prepared`는 타깃의 `(너비, 높이)`나 `PaintTarget`을 받는다. `PaintTarget`은
+물리 픽셀 단위의 호스트 클립을 더한다. paint가 정하는 모든 scissor를 클립과 교차시키고
+뷰포트는 바꾸지 않으므로, 차트는 찌그러지지 않고 잘리며 클립 밖은 건드리지 않는다.
+패스에 잘린 영역이 없는 호스트는 크기만 넘긴다.
 
 #### 프레임
 

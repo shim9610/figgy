@@ -477,7 +477,7 @@ impl egui_wgpu::CallbackTrait for PiePaint {
             width,
             height,
         };
-        let target = (info.screen_size_px[0], info.screen_size_px[1]);
+        let target = crate::paint::paint_target(&info);
         // The frame is of the renderer that draws it and of the area's
         // size, so the draw is not refused; nothing can be reported from
         // here if it were.
