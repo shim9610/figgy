@@ -12,7 +12,7 @@ const SIZE: (u32, u32) = (480, 360);
 fn renderer() -> RadialCache {
     let (device, queue) = crate::test_gpu::device();
     let pipelines =
-        RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+        RadialPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, 1).unwrap();
     RadialCache::new(
         RendererDevice::new(device, queue).expect("figgy poll thread"),
         &pipelines,

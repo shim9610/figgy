@@ -385,8 +385,7 @@ pub(crate) struct RecordSlot {
     /// The pool column of schema field `k`, `None` when it was not supplied.
     pub fields: [Option<ColumnId>; MAX_RECORD_FIELDS],
     pub len: u32,
-    /// Read by the pool's tests, which check a replacement's epoch.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: RecordStats,
 }
@@ -397,10 +396,10 @@ pub(crate) struct RaggedSlot {
     pub values: ColumnId,
     pub offsets: ColumnId,
     pub groups: u32,
-    /// Read by the pool's tests, with `epoch`.
+    /// Read by the pool's tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub total: u32,
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: RaggedStats,
 }
@@ -409,10 +408,10 @@ pub(crate) struct RaggedSlot {
 #[derive(Debug, Clone)]
 pub(crate) struct TriangleSlot {
     pub indices: ColumnId,
-    /// Read by the pool's tests, with `epoch`.
+    /// Read by the pool's tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub triangles: u32,
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: TriangleStats,
 }

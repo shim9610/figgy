@@ -300,7 +300,7 @@ impl ShaderModules {
             vector::VectorInput::Points3d => &self.vector_points_3d,
         }
     }
-    pub(super) fn fullscreen(device: &wgpu::Device) -> wgpu::ShaderModule {
+    pub(crate) fn fullscreen(device: &wgpu::Device) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -709,12 +709,9 @@ pub(crate) async fn prewarm_browser_render_feature(
     .await
 }
 
-/// Build the fullscreen textured-quad pipeline. The shader emits its own
-/// vertices via `vertex_index`, so no vertex buffers are needed.
-///
-/// Blend is `PREMULTIPLIED_ALPHA_BLENDING` because the CPU raster works with
-/// `AlphaType::Premul`; using plain `ALPHA_BLENDING` would multiply by alpha
-/// twice and darken AA edges.
+/// [`create_fullscreen_textured_pipeline_with_sample_count`] for a
+/// single-sample target, with its own module: test support.
+#[cfg(test)]
 pub fn create_fullscreen_textured_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
@@ -732,6 +729,12 @@ pub fn create_fullscreen_textured_pipeline(
     )
 }
 
+/// Build the fullscreen textured-quad pipeline. The shader emits its own
+/// vertices via `vertex_index`, so no vertex buffers are needed.
+///
+/// Blend is `PREMULTIPLIED_ALPHA_BLENDING` because the CPU raster works with
+/// `AlphaType::Premul`; using plain `ALPHA_BLENDING` would multiply by alpha
+/// twice and darken AA edges.
 pub(crate) fn create_fullscreen_textured_pipeline_with_sample_count(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,

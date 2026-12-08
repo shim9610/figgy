@@ -40,6 +40,19 @@ impl ColumnPool {
         self.triangles.get(id).map(|slot| slot.stats)
     }
 
+    /// The allocation epoch of the record, ragged or triangle column `id`:
+    /// the epoch its upload gave its first member, new with every upload
+    /// (#570): a generation, never an identity (ARCHITECTURE "Identity and
+    /// staleness checks"). A fit stamps a series that reads a composite by
+    /// it, as it stamps a column by [`Self::allocation_epoch`].
+    pub(crate) fn composite_allocation_epoch(&self, id: &str) -> Option<u64> {
+        self.records
+            .get(id)
+            .map(|slot| slot.epoch)
+            .or_else(|| self.raggeds.get(id).map(|slot| slot.epoch))
+            .or_else(|| self.triangles.get(id).map(|slot| slot.epoch))
+    }
+
     /// What `id` names when it is a record, a ragged or triangle column or
     /// one of their member columns, for the renderer's id checks.
     pub(crate) fn composite_kind(&self, id: &str) -> Option<&'static str> {

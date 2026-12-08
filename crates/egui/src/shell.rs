@@ -63,6 +63,12 @@ pub(crate) trait PlotKind {
     fn reset(&mut self, _renderer: &mut Renderer, _slot: &mut WidgetSlot) -> Result<(), Error> {
         Ok(())
     }
+
+    /// The x of the newest sample of a live plot; `None` for a plot that
+    /// follows nothing.
+    fn newest_x(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// What a plot type's calls read about this frame.
@@ -74,6 +80,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) hidden: &'a [String],
     /// The bounds the user chose (`None`: automatic).
     pub(crate) manual: Option<PlotBounds>,
+    /// A live plot follows its newest samples: appends slide the window.
+    pub(crate) following: bool,
 }
 
 /// Per-plot state in egui's memory, by the plot's id: the bounds the user
@@ -86,6 +94,15 @@ struct PlotMemory {
     box_start: Option<egui::Pos2>,
     /// The link group generation this plot last adopted or wrote.
     link_seen: u64,
+    /// Whether a live plot follows its newest samples; `None` until it is
+    /// shown, when the plot's `follow` option decides.
+    following: Option<bool>,
+}
+
+/// Where a host's request to follow or pause a live plot waits for its
+/// next frame.
+pub(crate) fn follow_request_id(id: egui::Id) -> egui::Id {
+    id.with("egui_figure::follow")
 }
 
 /// The bounds a link group shares, by the group's id.
@@ -126,6 +143,8 @@ struct Shown {
     repaint: bool,
     /// The data area in egui points, for the overlays.
     plot_rect: Option<egui::Rect>,
+    following: Option<bool>,
+    selected_in_view: Option<bool>,
 }
 
 /// The shared `show`.
@@ -173,6 +192,8 @@ pub(crate) fn show<R, K: PlotKind>(
             hovered: None,
             selected: None,
             selected_annotation: None,
+            following: None,
+            selected_in_view: None,
             error: Some(Error::NotInstalled),
         };
     };
@@ -197,20 +218,37 @@ pub(crate) fn show<R, K: PlotKind>(
         memory.bounds = Some(bounds);
     }
 
-    let nav = navigation(ui, &response, rect, pixels_per_point, options, &mut memory);
+    // A live plot follows its newest samples until the user pans back, and
+    // again when the host asks or the user returns to the newest sample.
+    let live = kind.newest_x();
+    let request: Option<bool> = ui
+        .ctx()
+        .data_mut(|data| data.remove_temp(follow_request_id(id)));
+    let was_following = memory.following.unwrap_or(options.follow);
+    let mut following = live.is_some() && request.unwrap_or(was_following);
+    let resume = following && !was_following;
+
+    // Where the chart is prepared and how far the paint moves it: a widget
+    // scrolled out through the top or left of the window has a corner the
+    // unsigned chart area cannot name (`place_px`).
+    let (panel, offset) = place_px(rect, pixels_per_point);
+    let space = Space {
+        pixels_per_point,
+        offset,
+    };
+    let nav = navigation(ui, &response, rect, space, options, &mut memory);
     let events = gather(
         ui,
         &response,
         rect,
-        pixels_per_point,
+        space,
         options.allow_drag && !options.allow_plot_area_edit && !options.polar,
     );
-    let panel = panel_px(rect, pixels_per_point);
     let clicked_at = response
         .clicked()
         .then(|| response.interact_pointer_pos())
         .flatten()
-        .map(|pos| [pos.x * pixels_per_point, pos.y * pixels_per_point]);
+        .map(|pos| space.px(pos));
     let hidden = std::mem::take(&mut memory.hidden);
     let mut toggled: Option<String> = None;
     let mut wrote_bounds = false;
@@ -226,6 +264,7 @@ pub(crate) fn show<R, K: PlotKind>(
             pixels_per_point,
             hidden: &hidden,
             manual: memory.bounds,
+            following,
         };
         let slot = match widgets.entry(id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -239,6 +278,7 @@ pub(crate) fn show<R, K: PlotKind>(
         };
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
+        slot.offset_px = offset;
         let error = slot.prepare_error.take().map(Error::Figgy);
         let updated = update(
             renderer,
@@ -251,6 +291,11 @@ pub(crate) fn show<R, K: PlotKind>(
             clicked_at,
             &mut toggled,
             &mut wrote_bounds,
+            Follow {
+                newest: live,
+                following: &mut following,
+                resume,
+            },
         );
         let target = slot.target;
         let repaint = slot.prepared.is_none() || matches!(updated, Ok(true));
@@ -258,7 +303,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let bounds = config.map(bounds_of);
         let plot_rect = config
             .and_then(|config| config.data_area().ok())
-            .map(|area| px_to_points(area.0, pixels_per_point));
+            .map(|area| space.points(area.0));
         let pointer = events
             .hover
             .zip(config.and_then(|config| config.data_area().ok()))
@@ -283,6 +328,20 @@ pub(crate) fn show<R, K: PlotKind>(
             let item = config.annotations.items.get(index)?;
             Some(item.id.clone())
         });
+        // A selected sample of a live plot is in view while the window
+        // keeps it: once it slid out, it keeps its index and has no ring.
+        let selected_in_view = match (&selected, target, bounds) {
+            (Some(DataIndex::Point { series_id, index }), Target::Monotonic(chart), Some(b)) => {
+                Some(
+                    renderer
+                        .monotonic_chart_ref(chart)
+                        .ok()
+                        .and_then(|chart| chart.kept_point(series_id, *index).ok().flatten())
+                        .is_some_and(|(x, _)| x >= b.min[0] && x <= b.max[0]),
+                )
+            }
+            _ => None,
+        };
         Shown {
             error: error.or(updated.err()).or(selected_error),
             bounds,
@@ -293,12 +352,17 @@ pub(crate) fn show<R, K: PlotKind>(
             tooltip,
             repaint,
             plot_rect,
+            following: live.map(|_| following),
+            selected_in_view,
         }
     });
     let shown = shown.unwrap_or_else(failed);
 
     // The memory: hidden items, the link group and the cursor group.
     memory.hidden = hidden;
+    if live.is_some() {
+        memory.following = Some(following);
+    }
     if let Some(name) = toggled {
         match memory.hidden.iter().position(|hidden| *hidden == name) {
             Some(index) => {
@@ -368,6 +432,8 @@ pub(crate) fn show<R, K: PlotKind>(
         hovered: shown.hovered,
         selected: shown.selected,
         selected_annotation: shown.selected_annotation,
+        following: shown.following,
+        selected_in_view: shown.selected_in_view,
         error: shown.error,
     }
 }
@@ -383,6 +449,8 @@ fn failed(error: Error) -> Shown {
         tooltip: None,
         repaint: false,
         plot_rect: None,
+        following: None,
+        selected_in_view: None,
     }
 }
 
@@ -400,6 +468,7 @@ fn update<K: PlotKind>(
     clicked_at: Option<[f32; 2]>,
     toggled: &mut Option<String>,
     wrote_bounds: &mut bool,
+    follow: Follow<'_>,
 ) -> Result<bool, Error> {
     let target = slot.target;
     kind.sync(renderer, slot, frame)?;
@@ -409,8 +478,27 @@ fn update<K: PlotKind>(
     if nav.reset {
         memory.bounds = None;
         slot.fitted = None;
+        // A double click on a live plot resumes the follow, autoscaled.
+        *follow.following = follow.newest.is_some();
         kind.reset(renderer, slot)?;
         kind.sync(renderer, slot, frame)?;
+    }
+    // A following live plot's x is the window its appends slid: the bounds
+    // the user chose keep their y and their x span, never their x place. On
+    // the frame the follow resumes, the window returns to the newest sample
+    // at that span.
+    if let (Some(newest), true, Some(chosen)) =
+        (follow.newest, *follow.following, memory.bounds.as_mut())
+    {
+        let shown = bounds_of(target.config(renderer)?);
+        if follow.resume {
+            let span = chosen.max[0] - chosen.min[0];
+            chosen.min[0] = newest - span;
+            chosen.max[0] = newest;
+        } else {
+            chosen.min[0] = shown.min[0];
+            chosen.max[0] = shown.max[0];
+        }
     }
     match memory.bounds {
         None => {
@@ -486,6 +574,18 @@ fn update<K: PlotKind>(
                 [a[1].min(b[1]), a[1].max(b[1])],
             );
         }
+        if let Some(newest) = follow.newest {
+            next = followed(
+                current,
+                next,
+                newest,
+                area,
+                // A drag or scroll mostly along x, or a box, moves the
+                // window in x; one mostly along y is a y pan.
+                nav.boxed.is_some() || pan[0].abs() > pan[1].abs(),
+                follow.following,
+            );
+        }
         if next != current && next.is_valid() {
             memory.bounds = Some(next);
             kind.set_bounds(renderer, slot, next)?;
@@ -499,6 +599,52 @@ fn update<K: PlotKind>(
             .and_then(|entry| names.get(entry).map(|name| (*name).to_owned()));
     }
     Ok(outcome.repaint)
+}
+
+/// A live plot's follow state for one frame.
+struct Follow<'a> {
+    /// The x of the newest sample; `None` for a plot that is not live.
+    newest: Option<f64>,
+    following: &'a mut bool,
+    /// The follow resumed this frame from a pause.
+    resume: bool,
+}
+
+/// The bounds a live plot takes from the navigation's `next`, and its
+/// follow state after it. x and y are independent: y is taken as it is.
+///
+/// - **Following.** The right edge stays on the newest sample. A zoom in x
+///   changes the window's span about that edge, wherever the pointer is. A
+///   pan back in x (`x_pan`, towards older samples) pauses the follow; any
+///   other x movement is dropped.
+/// - **Paused.** The window is where the user puts it. Panning its right
+///   edge forward to within a pixel column of the newest sample resumes
+///   the follow at the newest sample.
+fn followed(
+    current: PlotBounds,
+    mut next: PlotBounds,
+    newest: f64,
+    area: Rect,
+    x_pan: bool,
+    following: &mut bool,
+) -> PlotBounds {
+    let span = next.max[0] - next.min[0];
+    if *following {
+        if x_pan && next.max[0] < current.max[0] {
+            *following = false;
+        } else {
+            next.max[0] = current.max[0];
+            next.min[0] = current.max[0] - span;
+        }
+    } else if next.max[0] > current.max[0] {
+        let column = span / f64::from(area.width.max(1));
+        if next.max[0] >= newest - column {
+            *following = true;
+            next.max[0] = newest;
+            next.min[0] = newest - span;
+        }
+    }
+    next
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
@@ -532,10 +678,11 @@ fn navigation(
     ui: &egui::Ui,
     response: &egui::Response,
     rect: egui::Rect,
-    pixels_per_point: f32,
+    space: Space,
     options: &Options,
     memory: &mut PlotMemory,
 ) -> Nav {
+    let pixels_per_point = space.pixels_per_point;
     let mut nav = Nav {
         reset: options.allow_double_click_reset && response.double_clicked(),
         ..Nav::default()
@@ -544,7 +691,7 @@ fn navigation(
     let hover = response.hover_pos();
     let (zoom, scroll) = ui.input(|input| (input.zoom_delta_2d(), input.smooth_scroll_delta));
     if hovered && let Some(at) = hover {
-        let at = [at.x * pixels_per_point, at.y * pixels_per_point];
+        let at = space.px(at);
         if options.allow_zoom && zoom != egui::Vec2::splat(1.0) {
             nav.zoom = Some(([zoom.x, zoom.y], at));
         } else if (options.polar || options.three_d) && options.allow_zoom && scroll.y != 0.0 {
@@ -567,12 +714,8 @@ fn navigation(
             let a = start.clamp(rect.min, rect.max);
             let b = end.clamp(rect.min, rect.max);
             if (a.x - b.x).abs() > 4.0 && (a.y - b.y).abs() > 4.0 {
-                nav.boxed = Some([
-                    a.x * pixels_per_point,
-                    a.y * pixels_per_point,
-                    b.x * pixels_per_point,
-                    b.y * pixels_per_point,
-                ]);
+                let (a, b) = (space.px(a), space.px(b));
+                nav.boxed = Some([a[0], a[1], b[0], b[1]]);
             }
         }
     }
@@ -713,17 +856,48 @@ fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
     )
 }
 
-/// `rect` in the target's physical pixels.
-pub(crate) fn panel_px(rect: egui::Rect, pixels_per_point: f32) -> Rect {
-    let x0 = (rect.min.x * pixels_per_point).round().max(0.0);
-    let y0 = (rect.min.y * pixels_per_point).round().max(0.0);
+/// Where the chart of a widget at `rect` is prepared, in the target's
+/// physical pixels, and the offset its paint moves it by.
+///
+/// A chart area is unsigned, and a widget scrolled out through the top or
+/// left of the window has a negative corner. The chart is prepared at its
+/// true size with the negative coordinates of its corner replaced by 0, and
+/// the paint moves it back by the difference (`PaintTarget::place`, #581),
+/// so it keeps its place and size and the target cuts it.
+pub(crate) fn place_px(rect: egui::Rect, pixels_per_point: f32) -> (Rect, [i32; 2]) {
+    let x0 = (rect.min.x * pixels_per_point).round();
+    let y0 = (rect.min.y * pixels_per_point).round();
     let x1 = (rect.max.x * pixels_per_point).round().max(x0 + 1.0);
     let y1 = (rect.max.y * pixels_per_point).round().max(y0 + 1.0);
-    Rect {
-        x: x0 as u32,
-        y: y0 as u32,
-        width: (x1 - x0) as u32,
-        height: (y1 - y0) as u32,
+    // The size is the widget's, whatever its corner: `place` only moves it.
+    // The target's size plays no part in the split.
+    let (panel, placed) = renderer::PaintTarget::new((0, 0))
+        .place([x0 as i32, y0 as i32], ((x1 - x0) as u32, (y1 - y0) as u32));
+    (panel, placed.offset())
+}
+
+/// The chart's pixel space: the target's physical pixels, less the offset
+/// the paint moves the chart by. Pointer positions go into it before the
+/// renderer sees them, and its rectangles come back out to egui's points.
+#[derive(Clone, Copy)]
+struct Space {
+    pixels_per_point: f32,
+    offset: [i32; 2],
+}
+
+impl Space {
+    /// `pos` in the chart's pixels.
+    fn px(self, pos: egui::Pos2) -> [f32; 2] {
+        [
+            pos.x * self.pixels_per_point - self.offset[0] as f32,
+            pos.y * self.pixels_per_point - self.offset[1] as f32,
+        ]
+    }
+
+    /// `rect`, in the chart's pixels, in egui's points.
+    fn points(self, rect: Rect) -> egui::Rect {
+        let shift = egui::vec2(self.offset[0] as f32, self.offset[1] as f32);
+        px_to_points(rect, self.pixels_per_point).translate(shift / self.pixels_per_point)
     }
 }
 
@@ -741,10 +915,11 @@ fn gather(
     ui: &egui::Ui,
     response: &egui::Response,
     rect: egui::Rect,
-    pixels_per_point: f32,
+    space: Space,
     plot_drag_pans: bool,
 ) -> Events {
-    let px = |pos: egui::Pos2| [pos.x * pixels_per_point, pos.y * pixels_per_point];
+    let pixels_per_point = space.pixels_per_point;
+    let px = |pos: egui::Pos2| space.px(pos);
     // Read from the response before `ui.input` locks the context: the
     // response reads it too.
     let focused = response.has_focus();

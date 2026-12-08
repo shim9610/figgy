@@ -21,7 +21,7 @@ name = "egui_figure"
 # export through the renderer's blocking calls. On wasm32 the library is
 # empty; the browser product is the `figgy` crate (`crates/web`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.1" }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.3" }
 egui = { version = "0.38", default-features = false }
 egui-wgpu = { version = "0.38", default-features = false }
 wgpu = "30"

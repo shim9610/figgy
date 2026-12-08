@@ -205,8 +205,8 @@ impl Plot3D {
     }
 
     /// The step between the x axis' ticks, in data units (default: the
-    /// fit's). The box axes draw every tick, so a short axis may need a
-    /// longer step than the fit picks (#576).
+    /// fit's). Labels that would crowd a short axis on screen are thinned
+    /// either way (#576).
     pub fn x_tick_spacing(mut self, step: f64) -> Self {
         self.view.spacing[0] = (step.is_finite() && step > 0.0).then_some(step);
         self

@@ -5,9 +5,10 @@
 //! renderer's own limits apply (`MAX_RADIAL_SLICES` per ring,
 //! `MAX_SUNBURST_DEPTH` rings). The widget adds none.
 //!
-//! The radial frame draws over a whole render target, so the pie draws
-//! into an offscreen texture of its own, registered with egui-wgpu and
-//! shown as an image: the pattern of `examples/egui/radial_editor.rs`.
+//! The pie draws in egui's own pass, as the plots do: a paint callback
+//! places the radial frame and its annotation layer in the widget's
+//! rectangle with `RadialFrame::draw_to` (#572, #581), cut by egui's clip
+//! rectangle. No texture is kept.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -426,9 +427,6 @@ pub(crate) struct PieSlot {
     marks: Option<u64>,
     frame: Option<Arc<RadialFrame>>,
     annotations: Option<Arc<BoundedAnnotationFrame>>,
-    /// The offscreen texture, its egui id, and the frame it holds.
-    texture: Option<(wgpu::Texture, egui::TextureId)>,
-    drawn: Option<(Arc<RadialFrame>, Option<Arc<BoundedAnnotationFrame>>)>,
     gesture: Gesture,
     snap: DragSnap,
     guides: SnapGuides,
@@ -437,21 +435,51 @@ pub(crate) struct PieSlot {
 }
 
 impl PieSlot {
-    /// Removes the chart from the renderer and frees the texture.
-    pub(crate) fn release(
-        self,
-        renderer: &mut Renderer,
-        egui_renderer: &mut egui_wgpu::Renderer,
-    ) -> Result<(), Error> {
-        self.free_texture(egui_renderer);
+    /// Removes the chart from the renderer.
+    pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
         renderer.radial_chart(self.chart)?.remove()?;
         Ok(())
     }
+}
 
-    /// Frees the egui texture.
-    pub(crate) fn free_texture(&self, egui_renderer: &mut egui_wgpu::Renderer) {
-        if let Some((_, id)) = &self.texture {
-            egui_renderer.free_texture(id);
+/// One pie's paint callback for one frame.
+struct PiePaint {
+    key: egui::Id,
+}
+
+impl egui_wgpu::CallbackTrait for PiePaint {
+    fn paint(
+        &self,
+        info: egui::PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        callback_resources: &egui_wgpu::CallbackResources,
+    ) {
+        // Shared access is enough: `draw_to` takes `&self`.
+        let Some(slot) = callback_resources
+            .get::<crate::context::FiggyState>()
+            .and_then(|state| state.pies.get(&self.key))
+        else {
+            return;
+        };
+        let Some(frame) = &slot.frame else {
+            return;
+        };
+        // The frame's region: its own size at the widget's corner in
+        // physical pixels. A radial area is unsigned, so `place` puts a
+        // corner left of or above the target at 0 and the paint moves the
+        // frame back by the difference (#581).
+        // egui's own pixel viewport is clamped to the screen, so the corner
+        // is taken from the callback's rectangle in points.
+        let left = (info.viewport.min.x * info.pixels_per_point).round() as i32;
+        let top = (info.viewport.min.y * info.pixels_per_point).round() as i32;
+        let (area, target) = crate::paint::paint_target(&info).place([left, top], frame.size());
+        if frame.draw_to(render_pass, target, area).is_err() {
+            return;
+        }
+        if let Some(annotations) = &slot.annotations
+            && annotations.draws_overlay()
+        {
+            let _same_area = annotations.draw_overlay_to(render_pass, target, area);
         }
     }
 }
@@ -521,7 +549,8 @@ struct Shown {
     selected: Option<DataIndex>,
     selected_annotation: Option<String>,
     tooltip: Option<String>,
-    texture: Option<egui::TextureId>,
+    /// Whether the slot holds a frame to draw.
+    drawn: bool,
     repaint: bool,
 }
 
@@ -566,6 +595,8 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         hovered: shown.hovered,
         selected: shown.selected,
         selected_annotation: shown.selected_annotation,
+        following: None,
+        selected_in_view: None,
         error: shown.error,
     };
     let Some(figgy) = FiggyContext::get(ui.ctx()) else {
@@ -583,21 +614,9 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     // The chart is drawn at its size in whole points; the radial chart
     // takes logical sizes and the display scale.
     let logical = (rect.width().floor() as u32, rect.height().floor() as u32);
-    let render_state = figgy.render_state().clone();
-    let shown = figgy.with_state_and_egui(|state, egui_renderer| {
+    let shown = figgy.with_state(|state| {
         let mut shown = Shown::default();
-        if let Err(error) = update(
-            state,
-            egui_renderer,
-            &render_state,
-            pie,
-            items,
-            &style,
-            &input,
-            logical,
-            ppp,
-            &mut shown,
-        ) {
+        if let Err(error) = update(state, pie, items, &style, &input, logical, ppp, &mut shown) {
             shown.error = Some(error);
         }
         shown
@@ -609,12 +628,11 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     if shown.repaint {
         ui.ctx().request_repaint();
     }
-    if let Some(texture) = shown.texture {
-        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        let drawn =
-            egui::Rect::from_min_size(rect.min, egui::vec2(logical.0 as f32, logical.1 as f32));
-        ui.painter_at(rect)
-            .image(texture, drawn, uv, egui::Color32::WHITE);
+    if shown.drawn {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            PiePaint { key: pie.id },
+        ));
     }
     if let Some(text) = &shown.tooltip
         && response.hovered()
@@ -624,13 +642,11 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     respond(response, shown, inner)
 }
 
-/// The locked part of `show`: the document, the input, the frame and the
-/// offscreen draw.
+/// The locked part of `show`: the document, the input and the frame the
+/// paint callback draws.
 #[allow(clippy::too_many_arguments)]
 fn update(
     state: &mut crate::context::FiggyState,
-    egui_renderer: &mut egui_wgpu::Renderer,
-    render_state: &egui_wgpu::RenderState,
     pie: &PieChart,
     items: &PieUi<'_>,
     style: &FiggyStyle,
@@ -655,8 +671,6 @@ fn update(
                 marks: None,
                 frame: None,
                 annotations: None,
-                texture: None,
-                drawn: None,
                 gesture: Gesture::Idle,
                 snap: DragSnap::off(),
                 guides: SnapGuides::NONE,
@@ -702,6 +716,7 @@ fn update(
         slot.marks = Some(marks);
     }
     if logical.0 < 160 || logical.1 < 160 {
+        // Too small to lay out: nothing is drawn this frame.
         return Ok(());
     }
 
@@ -711,7 +726,7 @@ fn update(
         pointer(renderer, slot, &frame, input, &mut hovered)?;
     }
 
-    // The frame, and the offscreen draw when it changed.
+    // The frame the paint callback draws.
     let guides = slot.guides;
     let mut chart = renderer.radial_chart(slot.chart)?;
     let frame = chart.prepare_with_guides(logical, ppp, guides)?;
@@ -721,16 +736,8 @@ fn update(
         Some(chart.prepare_annotations_with_guides(logical, ppp, guides)?)
     };
     let stored = chart.chart()?.clone();
-    slot.frame = Some(frame.clone());
-    slot.annotations = annotations.clone();
-    draw(
-        renderer,
-        egui_renderer,
-        render_state,
-        slot,
-        &frame,
-        annotations.as_ref(),
-    )?;
+    slot.frame = Some(frame);
+    slot.annotations = annotations;
 
     let interaction = &stored.interaction;
     shown.hovered = interaction.hovered.map(index);
@@ -750,7 +757,7 @@ fn update(
                 _ => format!("{}: {}", slice.label, slice.value),
             })
         });
-    shown.texture = slot.texture.as_ref().map(|(_, id)| *id);
+    shown.drawn = true;
     let animating = interaction.hover_progress > 0.0 && interaction.hover_progress < 1.0;
     shown.repaint = animating || hovered.is_some() != interaction.hovered.is_some();
     Ok(())
@@ -910,111 +917,6 @@ fn pick(
     };
     resolved(frame.pick(at))
         .or_else(|| resolved(frame.pick_at_rest(at)).filter(|target| Some(*target) == hovered))
-}
-
-/// Draws `frame` and its annotations into the pie's offscreen texture when
-/// either changed, and points the egui texture at it.
-fn draw(
-    renderer: &mut Renderer,
-    egui_renderer: &mut egui_wgpu::Renderer,
-    render_state: &egui_wgpu::RenderState,
-    slot: &mut PieSlot,
-    frame: &Arc<RadialFrame>,
-    annotations: Option<&Arc<BoundedAnnotationFrame>>,
-) -> Result<(), Error> {
-    let same = slot
-        .drawn
-        .as_ref()
-        .is_some_and(|(drawn, drawn_annotations)| {
-            Arc::ptr_eq(drawn, frame)
-                && match (drawn_annotations, annotations) {
-                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                    (None, None) => true,
-                    _ => false,
-                }
-        });
-    if same && slot.texture.is_some() {
-        return Ok(());
-    }
-    let device = &render_state.device;
-    let (width, height) = frame.size();
-    let format = render_state.target_format;
-    // The frame writes display-encoded colour, as it would into the
-    // window; egui's shader takes a native texture's samples as they are,
-    // so it reads the bytes through a view without sRGB decoding.
-    let sampled = format.remove_srgb_suffix();
-    let fits = slot
-        .texture
-        .as_ref()
-        .is_some_and(|(texture, _)| texture.width() == width && texture.height() == height);
-    if !fits {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("egui_figure pie"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[sampled],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(sampled),
-            ..Default::default()
-        });
-        let id = match slot.texture.take() {
-            Some((_, id)) => {
-                egui_renderer.update_egui_texture_from_wgpu_texture(
-                    device,
-                    &view,
-                    wgpu::FilterMode::Linear,
-                    id,
-                );
-                id
-            }
-            None => egui_renderer.register_native_texture(device, &view, wgpu::FilterMode::Linear),
-        };
-        slot.texture = Some((texture, id));
-    }
-    let Some((texture, _)) = &slot.texture else {
-        return Ok(());
-    };
-    let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("egui_figure pie"),
-    });
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("egui_figure pie"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        frame.draw(&mut pass);
-        if let Some(annotations) = annotations
-            && annotations.draws_overlay()
-        {
-            annotations.draw_overlay(&mut pass);
-        }
-    }
-    render_state.queue.submit([encoder.finish()]);
-    renderer.end_gpu_frame();
-    slot.drawn = Some((frame.clone(), annotations.cloned()));
-    Ok(())
 }
 
 /// Exports the pie chart `id` as PNG, at its size in points (`X1`) or

@@ -48,7 +48,7 @@ changed.
 | `radial_chart_ref(id)?.chart()` | The stored document, what a host saves |
 | `RadialChartMut::set_chart()` / `edit_chart()` | Replace or edit the document; validated first, a refusal changes nothing |
 | `RadialChartMut::prepare()` | Reads the model and returns an immutable `Arc<RadialFrame>` |
-| `RadialFrame::draw()` | Draws into a render pass the host opened |
+| `RadialFrame::draw()` / `draw_in()` | Draws into a render pass the host opened: the whole target, or a region of it |
 | `RadialFrame::pick()` | A request to pick, on the GPU, the slice visible in that frame. `RadialPickTicket::resolve()` returns the result |
 | `export_rgba()` / `export_png()` / `export_svg()` / `export_pdf()` | Draws the current model and returns it. `ExportOptions` sets the scale and background |
 | `export_rgba_with_background()` / `export_png_with_background()` | Exports over transparency or another color instead of the document background (`RadialExportBackground`, #313) |
@@ -104,8 +104,10 @@ To draw on screen, get an `Arc<RadialFrame>` from
 `renderer.radial_chart(id)?.prepare(logical_size, scale)` and call
 `frame.draw(&mut pass)` inside the host's render pass. The target must have
 the renderer's format (RGBA8/BGRA8, linear or sRGB; another format is
-refused with `RuleKind::RadialTargetFormat` at registration), the size
-`frame.size()` and sample count 1. Several radial charts on one renderer
+refused with `RuleKind::RadialTargetFormat` at registration) and the
+renderer's target sample count; the radial pipelines are built for that
+sample count, as the Cartesian pipelines are, and a frame prepared before
+the target changes is prepared again. Several radial charts on one renderer
 each keep their own cached frame and labels. The renderer
 does its own edge antialiasing: each physical pixel takes a 2×2 grid of
 samples, and each finds the slice it hits, or the background, and that
@@ -123,9 +125,34 @@ the device's texture size limit, an error is returned. The host decides the
 clear/load policy of its render pass. Transparent backgrounds are supported.
 The logical size is at least 160 pixels in each of width and height. The
 actual size is `round(logical size × scale)` and cannot exceed the device's
-texture size limit. `draw` sets the viewport and scissor to the whole target.
-To place the chart in part of a UI, draw it into a separate texture of this
-size and let the host lay it out.
+texture size limit.
+
+`draw` places the frame at the target's top-left corner, in a target of
+`frame.size()`. To place the chart in part of a larger target, such as a UI
+region in the host's own pass, call
+`frame.draw_in(&mut pass, target_size, area)` (#572), as a Cartesian chart
+is placed by its chart area: `area` is a `layout::Rect` in physical pixels
+of the size `frame.size()` (prepare the frame at the region's logical size
+and the host's scale; another size is refused with
+`FiggyError::StalePreparedFrame` and nothing is recorded), the viewport is
+`area`, and the scissor is `area` clipped to the target (and to the host's
+clip, when `target_size` is a `PaintTarget` with one, #581), so nothing outside
+the region is touched. The annotation layer is drawn into the same region
+with `annotations.draw_overlay_in(&mut pass, target_size, area)`. Picks,
+hover and decorations keep taking chart-local logical pixels: a pointer at
+target pixel `p` maps to `((p.x - area.x) / scale, (p.y - area.y) / scale)`.
+At an even offset the region holds the full-target image byte for byte; at
+an odd one the GPU pairs its 2×2 derivative quads differently, so a few edge
+antialiasing pixels round differently (no data, colour or pick changes).
+
+A host whose region is clipped (a scroll area) or lies partly left of or
+above the target draws with `frame.draw_to(&mut pass, target, area)` and
+`annotations.draw_overlay_to(&mut pass, target, area)` (#581), where
+`target` is a `PaintTarget`: the target's size, a clip the scissor is
+intersected with, and a signed offset that moves `area`. The chart keeps its
+place and size and is cut, and a pointer maps through `area` moved by the
+offset. `PaintTarget::place(corner, size)` gives the `area` and the
+target for a corner that may be negative.
 
 On WASM, create the renderer with `Renderer::try_new_async(gpu, format, pool).await`
 and register the chart with `renderer.register_radial_chart_async(chart).await`,
@@ -754,7 +781,8 @@ and bands are skipped. Each skipped item is recorded in
 `RenderWarning::AnnotationSkipped { index, reason: AnnotationSkip::NoValueAxis }`.
 The `BoundedAnnotationFrame` returned by
 `renderer.radial_chart(id)?.prepare_annotations(size, scale)` is drawn with
-`draw_overlay` after `frame.draw`, and its hit map comes from
+`draw_overlay` after `frame.draw` (or `draw_overlay_in` after
+`frame.draw_in`, with the same region), and its hit map comes from
 `annotations()`. Bands are skipped, so there is no layer drawn below the
 slices. Editing annotations and selecting with
 `decorations.selected = Annotation(i)` do not rebuild the frame or the label
@@ -801,7 +829,7 @@ skipped, without changing the document or the selection
 | `radial_chart_ref(id)?.chart()` | 저장된 문서. 호스트는 이것을 저장한다 |
 | `RadialChartMut::set_chart()` / `edit_chart()` | 문서를 바꾸거나 고친다. 먼저 검증하며, 거절되면 아무것도 바뀌지 않는다 |
 | `RadialChartMut::prepare()` | 모델을 읽고 불변 `Arc<RadialFrame>` 반환 |
-| `RadialFrame::draw()` | 호스트가 연 render pass에 그리기 |
+| `RadialFrame::draw()` / `draw_in()` | 호스트가 연 render pass의 타깃 전체 또는 그 일부 영역에 그리기 |
 | `RadialFrame::pick()` | 해당 프레임에서 보이는 조각을 GPU에서 고르는 요청. `RadialPickTicket::resolve()`가 결과를 돌려준다 |
 | `export_rgba()` / `export_png()` / `export_svg()` / `export_pdf()` | 현재 모델을 그려 반환. 배율과 배경은 `ExportOptions`로 정한다 |
 | `export_rgba_with_background()` / `export_png_with_background()` | 문서 배경 대신 투명이나 다른 색 위에 내보낸다(`RadialExportBackground`, #313) |
@@ -855,15 +883,34 @@ std::fs::write("donut.png", encode_png(&image)?)?;
 화면에 그릴 때는 `renderer.radial_chart(id)?.prepare(logical_size, scale)`로
 `Arc<RadialFrame>`을 받은 뒤, 호스트의 render pass 안에서 `frame.draw(&mut pass)`를 호출한다.
 타깃은 렌더러의 포맷(RGBA8/BGRA8, 선형 또는 sRGB. 다른 포맷이면 등록할 때
-`RuleKind::RadialTargetFormat`으로 거절한다), `frame.size()` 크기, sample count 1이어야 한다.
+`RuleKind::RadialTargetFormat`으로 거절한다)과 렌더러의 타깃 sample count를 써야 한다. 원형 차트
+파이프라인은 직교 좌표 파이프라인처럼 그 sample count로 만들며, 타깃이 바뀌기 전에 준비한 프레임은 다시 준비한다.
 한 렌더러에 등록한 여러 원형 차트는 캐시된 프레임과 라벨을 각자 따로 둔다. 가장자리 안티에일리어싱은
 렌더러가 직접 처리한다. 실제 픽셀마다 2×2 표본을 두고, 각 표본은 자기 위치에서 맞는 조각(없으면 배경)과
 그 조각의 외곽선을 찾는다. 표본이 맞은 면(같은 조각, 같은 법선)마다 재질 조명은 픽셀당 한 번 계산하고
 그 면이 덮은 표본 수만큼 반영하며, 부드러운 그림자도 픽셀당 한 번 계산한다(#349). 모든 표본이 같은 색을 낼 픽셀(평평한 윗면 한 곳의 안쪽이나 배경)과, 조각이 평평한 윗면뿐인 차트(깊이가 없거나, 기울지 않고 베벨이 없는 차트)의 가장자리 픽셀은 광선 하나로 그린다. 표본들이 낼 색을 그대로 쓰거나, 조각 경계와 외곽선의 해석적 피복을 쓴다(#41, #454). 베벨, 꺾인 모서리, 기울어진 옆면은 표본을 그대로 쓴다. `scale`은 0.5 이상이며 타깃의 실제 크기도 함께 맞춘다. 상한은 없고, 실제 크기가 장치의 텍스처 크기 한도를 넘으면 오류를 돌려준다.
 호스트 render pass의 clear/load 정책은 호스트가 정한다. 투명 배경도 지원한다.
 논리 크기는 가로·세로 각각 최소 160픽셀이다. 실제 크기는 `round(논리 크기 × scale)`이며
-장치의 텍스처 크기 한도를 넘을 수 없다. `draw`는 viewport와 scissor를 타깃 전체로 설정한다.
-UI의 일부 영역에 넣으려면 이 크기의 별도 텍스처에 그린 뒤 호스트가 배치한다.
+장치의 텍스처 크기 한도를 넘을 수 없다.
+
+`draw`는 `frame.size()` 크기 타깃의 왼쪽 위에 프레임을 그린다. 호스트 pass 안의 UI 영역처럼 더 큰
+타깃의 일부에 넣으려면 `frame.draw_in(&mut pass, target_size, area)`를 호출한다(#572). 직교 좌표
+차트를 차트 영역으로 배치하는 방식과 같다. `area`는 물리 픽셀 단위의 `layout::Rect`이고 크기는
+`frame.size()`와 같아야 한다(영역의 논리 크기와 호스트의 배율로 프레임을 준비한다. 크기가 다르면
+`FiggyError::StalePreparedFrame`으로 거절하고 아무것도 기록하지 않는다). viewport는 `area`,
+scissor는 타깃으로 자른 `area`이므로(`target_size`에 클립이 있는 `PaintTarget`을 넘기면 그 클립으로도 자른다, #581) 영역 밖은 건드리지 않는다. 주석 층은
+`annotations.draw_overlay_in(&mut pass, target_size, area)`로 같은 영역에 그린다. 픽·호버·장식은
+계속 차트 기준 논리 픽셀을 받는다. 타깃 픽셀 `p`의 포인터는
+`((p.x - area.x) / scale, (p.y - area.y) / scale)`이다. 짝수 오프셋에서는 영역이 전체 타깃 이미지와
+바이트 단위로 같다. 홀수 오프셋에서는 GPU가 2×2 미분 쿼드를 다르게 묶으므로 가장자리
+안티에일리어싱 픽셀 몇 개의 반올림이 달라진다(데이터·색·픽은 그대로다).
+
+영역이 잘리거나(스크롤 영역) 타깃의 왼쪽·위쪽 밖으로 일부 나가는 호스트는
+`frame.draw_to(&mut pass, target, area)`와 `annotations.draw_overlay_to(&mut pass, target, area)`로
+그린다(#581). `target`은 `PaintTarget`으로, 타깃 크기와 scissor에 교차시킬 클립, `area`를 옮기는
+부호 있는 오프셋을 담는다. 차트는 제 위치와 크기를 지키며 잘리고, 포인터는 오프셋만큼 옮긴
+`area`를 기준으로 변환한다. 모서리가 음수일 수 있을 때는 `PaintTarget::place(corner, size)`가
+`area`와 타깃을 준다.
 
 WASM에서는 `Renderer::try_new_async(gpu, format, pool).await`로 렌더러를 만들고
 `renderer.register_radial_chart_async(chart).await`로 차트를 등록한다. 등록할 때 원형 파이프라인을
@@ -1338,7 +1385,7 @@ cargo run --locked -p figgy-renderer --example radial_gallery -- target/radial-g
 건너뛴다. 건너뛴 항목은 `BoundedAnnotationFrame::render_warnings()`에
 `RenderWarning::AnnotationSkipped { index, reason: AnnotationSkip::NoValueAxis }`로 남는다.
 `renderer.radial_chart(id)?.prepare_annotations(size, scale)`가 돌려주는 `BoundedAnnotationFrame`은
-`frame.draw` 다음에 `draw_overlay`로 그리고, 히트 맵은 `annotations()`로 얻는다. 구간은
+`frame.draw` 다음에 `draw_overlay`로(또는 `frame.draw_in` 다음에 같은 영역으로 `draw_overlay_in`으로) 그리고, 히트 맵은 `annotations()`로 얻는다. 구간은
 건너뛰므로 조각 아래에 그리는 층은 없다. 주석 편집과 `decorations.selected = Annotation(i)` 선택은 프레임과 라벨 래스터를 다시 만들지
 않는다. 브라우저에서는 `FiggyBoundedChart.annotationPreview(item)`가 아직 넣지 않은 항목이 그려질 자리나
 건너뛸 이유를 문서와 선택을 바꾸지 않고 알려 준다(#334). 자세한 계약은 [공통 상호작용 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/INTERACTION.md#annotation-layer)를 참고한다.

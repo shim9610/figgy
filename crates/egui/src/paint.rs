@@ -39,24 +39,39 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &egui_wgpu::CallbackResources,
     ) {
-        // Shared access is enough: `paint_prepared` takes `&self`.
+        // Shared access is enough: `paint_prepared_to` takes `&self`.
         let Some(state) = callback_resources.get::<FiggyState>() else {
             return;
         };
-        let Some(prepared) = state
+        let Some((slot, prepared)) = state
             .widgets
             .get(&self.key)
-            .and_then(|slot| slot.prepared.as_ref())
+            .and_then(|slot| Some((slot, slot.prepared.as_ref()?)))
         else {
             return;
         };
-        let target = (info.screen_size_px[0], info.screen_size_px[1]);
+        let target = paint_target(&info).with_offset(slot.offset_px);
         // A stale token (an invalidating call between prepare and paint)
         // skips this frame; the next prepare issues a fresh one. The error
         // cannot reach the host from here, and the widget asks for the next
         // frame while it has no current token.
-        let _skipped_when_stale = state.renderer.paint_prepared(render_pass, target, prepared);
+        let _skipped_when_stale = state
+            .renderer
+            .paint_prepared_to(render_pass, target, prepared);
     }
+}
+
+/// Where a paint callback draws: egui's target with the callback's clip
+/// rectangle (a scroll area's, a window's), in physical pixels. The
+/// renderer sets the pass's scissor itself and intersects it with this
+/// clip (#581), so a widget egui clips is cut, not drawn over its
+/// surroundings.
+pub(crate) fn paint_target(info: &egui::PaintCallbackInfo) -> renderer::PaintTarget {
+    let clip = info.clip_rect_in_pixels();
+    renderer::PaintTarget::new((info.screen_size_px[0], info.screen_size_px[1])).with_clip_at(
+        [clip.left_px, clip.top_px],
+        (clip.width_px.max(0) as u32, clip.height_px.max(0) as u32),
+    )
 }
 
 /// Prepares one widget's chart inside its own frame guard, which ends the

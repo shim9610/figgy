@@ -41,6 +41,8 @@ struct Seen {
     selected: Option<DataIndex>,
     selected_annotation: Option<String>,
     pointer: Option<[f64; 2]>,
+    following: Option<bool>,
+    selected_in_view: Option<bool>,
     errors: Vec<String>,
 }
 
@@ -58,6 +60,8 @@ impl Seen {
         self.selected = response.selected.clone();
         self.selected_annotation = response.selected_annotation.clone();
         self.pointer = response.pointer;
+        self.following = response.following;
+        self.selected_in_view = response.selected_in_view;
         if let Some(error) = &response.error {
             self.errors.push(error.to_string());
         }
@@ -916,6 +920,383 @@ fn a_live_plot_reports_hover_click_and_steps() {
         "{:?}",
         harness.state().seen.errors
     );
+}
+
+/// The host's next frame of a live plot: `count` new samples arrive, the
+/// window drops as many from its front, and the revision moves by one.
+fn arrive(harness: &mut Harness<'_, Live>, count: usize) {
+    let live = harness.state_mut();
+    let phase = (live.start / live.interval).round() as usize + live.window.len();
+    let fresh = wave(count, phase);
+    live.window.drain(..count);
+    live.window.extend_from_slice(&fresh);
+    live.start += count as f64 * live.interval;
+    live.fresh = fresh;
+    live.revision += 1;
+    harness.step();
+}
+
+/// The x of the newest sample of the host's window.
+fn newest(live: &Live) -> f64 {
+    live.start + (live.window.len() - 1) as f64 * live.interval
+}
+
+fn no_errors(harness: &Harness<'_, Live>, when: &str) {
+    assert!(
+        harness.state().seen.errors.is_empty(),
+        "{when}: {:?}",
+        harness.state().seen.errors
+    );
+}
+
+/// A live plot follows its newest samples through a pan of y and a zoom of
+/// x: x and y are independent, and a zoom in x keeps the right edge on the
+/// newest sample at the new span, wherever the pointer is.
+#[test]
+fn a_live_plot_keeps_following_through_a_y_pan_and_an_x_zoom() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, live(4000));
+    harness.run_steps(3);
+    assert_eq!(harness.state().seen.following, Some(true), "it starts live");
+    let fitted = harness.state().seen.bounds.expect("bounds");
+    let span = fitted.max[0] - fitted.min[0];
+    for _ in 0..10 {
+        arrive(&mut harness, 40);
+    }
+    let slid = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (slid.max[0] - fitted.max[0] - 0.4).abs() < 1e-6
+            && (slid.max[0] - slid.min[0] - span).abs() < 1e-9,
+        "ten appends slide the window by 0.4: {fitted:?} -> {slid:?}"
+    );
+
+    // A drag along y pans y and leaves the follow alone.
+    let rect = harness.state().seen.plot_rect.expect("plot rect");
+    let from = rect.center();
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        from,
+        from + egui::vec2(3.0, 50.0),
+        5,
+    );
+    let panned = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (panned.min[1] - slid.min[1]).abs() > 0.05,
+        "the drag pans y: {slid:?} -> {panned:?}"
+    );
+    assert_eq!(
+        harness.state().seen.following,
+        Some(true),
+        "y leaves it live"
+    );
+    for _ in 0..10 {
+        arrive(&mut harness, 40);
+    }
+    let after = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (after.max[0] - panned.max[0] - 0.4).abs() < 1e-6,
+        "the window keeps sliding after a y pan: {panned:?} -> {after:?}"
+    );
+    assert!(
+        (after.min[1] - panned.min[1]).abs() < 1e-9 && (after.max[1] - panned.max[1]).abs() < 1e-9,
+        "and keeps the y the user chose"
+    );
+    assert!(
+        (after.max[0] - newest(harness.state())).abs() < 2e-3,
+        "the right edge is the newest sample: {} for {}",
+        after.max[0],
+        newest(harness.state())
+    );
+
+    // A zoom in x with the pointer at the left of the plot: the span
+    // halves and the right edge stays.
+    harness.hover_at(egui::pos2(rect.left() + 20.0, rect.center().y));
+    harness.step();
+    harness.event(egui::Event::Zoom(2.0));
+    harness.run_steps(2);
+    let zoomed = harness.state().seen.bounds.expect("bounds");
+    let ratio = (zoomed.max[0] - zoomed.min[0]) / span;
+    assert!((ratio - 0.5).abs() < 0.03, "the span halves: {ratio}");
+    assert!(
+        (zoomed.max[0] - after.max[0]).abs() < 2e-3,
+        "the right edge stays on the newest sample: {} for {}",
+        zoomed.max[0],
+        after.max[0]
+    );
+    assert_eq!(
+        harness.state().seen.following,
+        Some(true),
+        "a zoom leaves it live"
+    );
+    for _ in 0..25 {
+        arrive(&mut harness, 40);
+    }
+    let live_again = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (live_again.max[0] - zoomed.max[0] - 1.0).abs() < 1e-6
+            && ((live_again.max[0] - live_again.min[0]) / span - ratio).abs() < 1e-9,
+        "it slides at the new span: {zoomed:?} -> {live_again:?}"
+    );
+    let image = harness.render().expect("render");
+    assert!(count_color(&image, RED, 40) > 200, "the line draws");
+    no_errors(&harness, "following");
+}
+
+/// A pan back in x pauses a live plot where the user put it, while samples
+/// keep arriving without an error; panning its right edge forward to the
+/// newest sample resumes it; the host pauses and resumes it through
+/// `set_following`; and a double click resumes it autoscaled.
+#[test]
+fn a_live_plot_pauses_on_a_pan_back_and_resumes() {
+    let render_state = render_state();
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, live(4000));
+    harness.run_steps(3);
+    for _ in 0..5 {
+        arrive(&mut harness, 40);
+    }
+    let live_bounds = harness.state().seen.bounds.expect("bounds");
+    let span = live_bounds.max[0] - live_bounds.min[0];
+    let rect = harness.state().seen.plot_rect.expect("plot rect");
+    let id = harness.state().seen.id.expect("id");
+
+    // Dragging the plot to the right looks back in time: paused.
+    let from = rect.center();
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        from,
+        from + egui::vec2(90.0, 2.0),
+        6,
+    );
+    let paused = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(
+        harness.state().seen.following,
+        Some(false),
+        "a pan back pauses"
+    );
+    assert!(
+        paused.max[0] < live_bounds.max[0] - 0.2,
+        "the window moved back: {live_bounds:?} -> {paused:?}"
+    );
+    for _ in 0..40 {
+        arrive(&mut harness, 40);
+    }
+    assert_eq!(
+        harness.state().seen.bounds,
+        Some(paused),
+        "the paused window stays while samples arrive"
+    );
+    assert_eq!(harness.state().seen.following, Some(false));
+    no_errors(&harness, "paused through forty appends");
+    let image = harness.render().expect("render");
+    assert!(count_color(&image, RED, 40) > 200, "the paused line draws");
+
+    // Dragging the other way until the right edge reaches the newest
+    // sample resumes the follow there.
+    for _ in 0..8 {
+        let at = harness.state().seen.plot_rect.expect("plot rect").center();
+        drag(
+            &mut harness,
+            egui::PointerButton::Primary,
+            at + egui::vec2(100.0, 0.0),
+            at + egui::vec2(-100.0, 2.0),
+            6,
+        );
+        if harness.state().seen.following == Some(true) {
+            break;
+        }
+    }
+    assert_eq!(
+        harness.state().seen.following,
+        Some(true),
+        "panning forward to the newest sample resumes"
+    );
+    harness.step();
+    let resumed = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (resumed.max[0] - newest(harness.state())).abs() < 2e-3
+            && (resumed.max[0] - resumed.min[0] - span).abs() < 1e-6,
+        "it resumes at the newest sample and its span: {resumed:?}, newest {}",
+        newest(harness.state())
+    );
+    for _ in 0..40 {
+        arrive(&mut harness, 40);
+    }
+    let sliding = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (sliding.max[0] - resumed.max[0] - 1.6).abs() < 1e-6,
+        "it slides again: {resumed:?} -> {sliding:?}"
+    );
+    no_errors(&harness, "resumed through forty appends");
+
+    // The host's toggle.
+    MonotonicPlot::set_following(&harness.ctx.clone(), id, false);
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().seen.following,
+        Some(false),
+        "the host pauses"
+    );
+    let held = harness.state().seen.bounds.expect("bounds");
+    for _ in 0..40 {
+        arrive(&mut harness, 40);
+    }
+    assert_eq!(
+        harness.state().seen.bounds,
+        Some(held),
+        "paused by the host"
+    );
+    MonotonicPlot::set_following(&harness.ctx.clone(), id, true);
+    harness.run_steps(2);
+    let back = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(
+        harness.state().seen.following,
+        Some(true),
+        "the host resumes"
+    );
+    assert!(
+        (back.max[0] - newest(harness.state())).abs() < 2e-3
+            && (back.max[0] - back.min[0] - span).abs() < 1e-6,
+        "at the newest sample and the same span: {back:?}"
+    );
+    for _ in 0..40 {
+        arrive(&mut harness, 40);
+    }
+    no_errors(&harness, "resumed by the host through forty appends");
+
+    // A double click resumes with the automatic bounds.
+    let at = harness.state().seen.plot_rect.expect("plot rect").center();
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        at,
+        at + egui::vec2(90.0, 2.0),
+        6,
+    );
+    assert_eq!(harness.state().seen.following, Some(false));
+    double_click(&mut harness, at);
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().seen.following,
+        Some(true),
+        "a double click resumes"
+    );
+    let reset = harness.state().seen.bounds.expect("bounds");
+    let state = harness.state();
+    assert!(
+        (reset.min[0] - state.start).abs() < 2e-3 && (reset.max[0] - newest(state)).abs() < 2e-3,
+        "autoscaled to the host's window: {reset:?}, {}..{}",
+        state.start,
+        newest(state)
+    );
+    for _ in 0..40 {
+        arrive(&mut harness, 40);
+    }
+    let last = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        (last.max[0] - reset.max[0] - 1.6).abs() < 1e-6,
+        "and slides: {reset:?} -> {last:?}"
+    );
+    no_errors(&harness, "after the double click");
+}
+
+/// A selected sample keeps its logical index when the window slides past
+/// it, and the response says it is out of view, so a host can clear it;
+/// the plot never clears it itself. An arrow key from an out-of-view
+/// selection moves to the oldest sample the plot still keeps, which lies in
+/// the margin left of the window, and further steps walk into view.
+#[test]
+fn a_live_plot_keeps_a_selection_that_slid_out_of_view() {
+    let render_state = render_state();
+    let mut state = live(400);
+    state.window = vec![0.5; 400];
+    state.interval = 1.0;
+    let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, state);
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().seen.selected_in_view,
+        None,
+        "nothing selected"
+    );
+    let image = harness.render().expect("render");
+    let rect = harness.state().seen.rect.expect("rect");
+    let x = rect.center().x as u32;
+    let y = (rect.top() as u32..rect.bottom() as u32)
+        .find(|&y| close(*image.get_pixel(x, y), RED, 60))
+        .expect("the line crosses the middle");
+    click(&mut harness, egui::pos2(x as f32, y as f32 + 0.5));
+    let Some(DataIndex::Point { index, .. }) = harness.state().seen.selected.clone() else {
+        panic!("a click selects a sample");
+    };
+    assert_eq!(harness.state().seen.selected_in_view, Some(true));
+
+    // The window slides until the sample is left of it.
+    let mut left_at = None;
+    for k in 0..12 {
+        let live = harness.state_mut();
+        live.window.drain(..25);
+        live.window.extend(std::iter::repeat_n(0.5, 25));
+        live.start += 25.0;
+        live.fresh = vec![0.5; 25];
+        live.revision += 1;
+        harness.step();
+        let seen = &harness.state().seen;
+        let shown = seen.bounds.expect("bounds");
+        assert_eq!(
+            seen.selected,
+            Some(DataIndex::Point {
+                series_id: "line0".into(),
+                index
+            }),
+            "the selection keeps its index"
+        );
+        // The sample's x is its index: the interval is 1 and the first
+        // full call started at 0.
+        let inside = index as f64 >= shown.min[0];
+        assert_eq!(
+            seen.selected_in_view,
+            Some(inside),
+            "after {k} appends: {shown:?}"
+        );
+        if !inside && left_at.is_none() {
+            left_at = Some(k);
+        }
+    }
+    assert!(left_at.is_some(), "the sample slid out of the window");
+    let shown = harness.state().seen.bounds.expect("bounds");
+
+    // An arrow key from there: a kept sample newer than the selected one,
+    // not yet in view.
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    let Some(DataIndex::Point { index: stepped, .. }) = harness.state().seen.selected.clone()
+    else {
+        panic!("the step keeps a sample selected");
+    };
+    assert!(
+        stepped > index && (stepped as f64) < shown.min[0],
+        "the step lands on a kept sample left of the window: {index} -> {stepped}, {shown:?}"
+    );
+    assert_eq!(harness.state().seen.selected_in_view, Some(false));
+    // Further steps walk one sample at a time into the window.
+    let mut presses = 0;
+    while harness.state().seen.selected_in_view != Some(true) && presses < 120 {
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run_steps(2);
+        presses += 1;
+    }
+    let Some(DataIndex::Point { index: reached, .. }) = harness.state().seen.selected.clone()
+    else {
+        panic!("the steps keep a sample selected");
+    };
+    assert_eq!(
+        harness.state().seen.selected_in_view,
+        Some(true),
+        "{presses} steps"
+    );
+    assert_eq!(reached, stepped + presses, "one sample a step");
+    no_errors(&harness, "stepping from an out-of-view selection");
 }
 
 #[test]
@@ -2088,6 +2469,412 @@ fn a_pie_chart_drags_its_title_area_and_note_and_restyles() {
         "{:?}",
         harness.state().seen.errors
     );
+}
+
+/// A pie beside other widgets, at a size smaller than the window.
+fn show_placed_pie(ui: &mut egui::Ui, seen: &mut Seen) {
+    ui.add_space(37.0);
+    ui.horizontal(|ui| {
+        ui.add_space(51.0);
+        let response = PieChart::new("placed")
+            .donut(0.45)
+            .width(300.0)
+            .height(260.0)
+            .style(FiggyStyle::from_visuals(&egui::Visuals::dark()))
+            .show(ui, |p| {
+                p.slice(Slice::new("Red", 40.0).color(RED));
+                p.slice(Slice::new("Blue", 35.0).color(BLUE));
+                p.slice(Slice::new("Green", 25.0).color(GREEN));
+                p.note(Note::new("source", [0.02, 0.9], "source: test").fill(GREEN));
+            });
+        seen.record(&response);
+    });
+}
+
+/// The pie draws in egui's own pass, in its rectangle (#572): at 2 pixels
+/// per point its pixels are those of its 2x export, and nothing outside the
+/// rectangle is touched.
+#[test]
+fn a_pie_chart_draws_in_its_rectangle_of_the_egui_pass() {
+    let render_state = render_state();
+    let mut harness = harness(
+        &render_state,
+        (640.0, 480.0),
+        2.0,
+        show_placed_pie,
+        Seen::default(),
+    );
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    assert!(
+        harness.state().errors.is_empty(),
+        "{:?}",
+        harness.state().errors
+    );
+    assert_eq!((image.width(), image.height()), (1280, 960));
+    let rect = harness.state().plot_rect.expect("rect");
+    let (x0, y0) = (
+        (rect.min.x * 2.0).round() as u32,
+        (rect.min.y * 2.0).round() as u32,
+    );
+    assert!(
+        x0 >= 100 && y0 >= 74,
+        "the pie is placed away from the corner"
+    );
+
+    // The 2x export is the same chart without egui around it.
+    let id = harness.state().id.expect("id");
+    let png = egui_figure::export_png(&harness.ctx.clone(), id, ExportScale::X2).expect("2x");
+    let export = image::load_from_memory(&png).expect("png").to_rgba8();
+    assert_eq!((export.width(), export.height()), (600, 520));
+
+    // Inside the rectangle: the export's pixels. A few edge antialiasing
+    // pixels may round differently at an odd offset.
+    let mut sum = 0u64;
+    let mut far = 0u32;
+    for (x, y, pixel) in export.enumerate_pixels() {
+        let drawn = image.get_pixel(x0 + x, y0 + y);
+        let worst = (0..3)
+            .map(|c| (i32::from(pixel.0[c]) - i32::from(drawn.0[c])).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        sum += u64::from(worst);
+        far += u32::from(worst > 24);
+    }
+    let pixels = u64::from(export.width() * export.height());
+    assert!(
+        sum * 100 < pixels * 20 && far * 200 < export.width() * export.height(),
+        "the widget draws its export: summed difference {sum} over {pixels} pixels, {far} far"
+    );
+    let red = count_color(&image, RED, 70);
+    assert!(red > 8000, "the slices draw at 2x: red {red}");
+
+    // Outside the rectangle: egui's panel, with no slice colour.
+    let outside = image
+        .enumerate_pixels()
+        .filter(|(x, y, _)| {
+            *x < x0 || *y < y0 || *x >= x0 + export.width() || *y >= y0 + export.height()
+        })
+        .filter(|(_, _, pixel)| {
+            close(**pixel, RED, 70) || close(**pixel, BLUE, 70) || close(**pixel, GREEN, 70)
+        })
+        .count();
+    assert_eq!(outside, 0, "nothing draws outside the pie's rectangle");
+}
+
+// ---- widgets egui clips (#581) ----
+
+/// The paint path a clipped widget draws through: the plots' callback or
+/// the pie's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Clipped {
+    Bars,
+    Pie,
+}
+
+/// How the widget is cut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cut {
+    /// Scrolled out through the top of a scroll area below a header.
+    Top,
+    /// Reaching out through the bottom of a scroll area above a footer.
+    Bottom,
+    /// Scrolled out through the top of a scroll area that fills the
+    /// window: the widget's corner is above the target.
+    WindowTop,
+    /// Scrolled out through the left of a scroll area that fills the
+    /// window: the widget's corner is left of the target.
+    WindowLeft,
+}
+
+/// What the scroll area holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Content {
+    /// The widget.
+    Widget,
+    /// Nothing, in the widget's place: what the clip's surroundings look
+    /// like untouched.
+    Blank,
+    /// The widget at this rectangle, with no scroll area: the reference.
+    Placed(egui::Rect),
+}
+
+struct Scrolled {
+    kind: Clipped,
+    cut: Cut,
+    content: Content,
+    values: Vec<f64>,
+    /// The scroll area's clip.
+    clip: Option<egui::Rect>,
+    seen: Seen,
+}
+
+const CLIPPED_SIZE: egui::Vec2 = egui::vec2(360.0, 300.0);
+
+fn show_clipped_widget(ui: &mut egui::Ui, s: &mut Scrolled) {
+    if s.content == Content::Blank {
+        ui.allocate_exact_size(CLIPPED_SIZE, egui::Sense::hover());
+        return;
+    }
+    let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+    match s.kind {
+        Clipped::Bars => {
+            let response = Plot::new("clipped")
+                .allow_drag(false)
+                .width(CLIPPED_SIZE.x)
+                .height(CLIPPED_SIZE.y)
+                .style(style)
+                .show(ui, |plot_ui| {
+                    plot_ui.bar_chart(BarChart::new("bars", s.values.as_slice()).color(RED));
+                });
+            s.seen.record(&response);
+        }
+        Clipped::Pie => {
+            let response = PieChart::new("clipped")
+                .width(CLIPPED_SIZE.x)
+                .height(CLIPPED_SIZE.y)
+                .style(style)
+                .show(ui, |p| {
+                    p.slice(Slice::new("Red", 60.0).color(RED));
+                    p.slice(Slice::new("Blue", 40.0).color(BLUE));
+                    p.note(Note::new("top", [0.05, 0.08], "a note above the clip").fill(GREEN));
+                });
+            s.seen.record(&response);
+        }
+    }
+}
+
+fn show_scrolled(ui: &mut egui::Ui, s: &mut Scrolled) {
+    if let Content::Placed(rect) = s.content {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            show_clipped_widget(ui, s);
+        });
+        return;
+    }
+    let (header, area, offset) = match s.cut {
+        Cut::Top => (
+            170.0,
+            egui::ScrollArea::vertical().max_height(180.0),
+            egui::vec2(0.0, 140.0),
+        ),
+        Cut::Bottom => (
+            20.0,
+            egui::ScrollArea::vertical().max_height(150.0),
+            egui::Vec2::ZERO,
+        ),
+        Cut::WindowTop => (0.0, egui::ScrollArea::vertical(), egui::vec2(0.0, 120.0)),
+        Cut::WindowLeft => (0.0, egui::ScrollArea::horizontal(), egui::vec2(100.0, 0.0)),
+    };
+    // An empty header the scrolled-out part would draw over.
+    ui.add_space(header);
+    let output = area
+        .auto_shrink(false)
+        .scroll_offset(offset)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    show_clipped_widget(ui, s);
+                    ui.add_space(500.0);
+                });
+                ui.add_space(700.0);
+            });
+        });
+    s.clip = Some(output.inner_rect);
+}
+
+/// A pixel of `color` in `within` whose neighbours three pixels away are
+/// `color` too: a point well inside a bar or a slice.
+fn inside_color(
+    image: &image::RgbaImage,
+    within: egui::Rect,
+    color: egui::Color32,
+) -> Option<egui::Pos2> {
+    let is = |x: u32, y: u32| close(*image.get_pixel(x, y), color, 70);
+    let within = within.intersect(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(image.width() as f32, image.height() as f32),
+    ));
+    if within.width() < 10.0 || within.height() < 10.0 {
+        return None;
+    }
+    let (x0, x1) = (within.min.x as u32 + 4, within.max.x as u32 - 4);
+    let (y0, y1) = (within.min.y as u32 + 4, within.max.y as u32 - 4);
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .find(|&(x, y)| is(x, y) && is(x - 3, y) && is(x + 3, y) && is(x, y - 3) && is(x, y + 3))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+}
+
+/// A widget egui clips is cut by egui's clip rectangle and keeps its place
+/// and size (#581), on both paint paths: scrolled out through the top of a
+/// scroll area, reaching out through its bottom, and scrolled out through
+/// the top and the left of a scroll area that fills the window, where the
+/// widget's corner is above or left of the target.
+///
+/// In each case the visible part is the same widget drawn whole in a larger
+/// window, pixel for pixel, so it is cut and neither squeezed nor moved;
+/// everything outside the clip is what the same layout draws with nothing
+/// in the widget's place; the pointer over a part outside the clip hovers
+/// nothing; and the visible part answers a hover with the datum the whole
+/// widget answers there.
+#[test]
+fn a_clipped_widget_is_cut_by_the_clip_and_keeps_its_place() {
+    // The reference window is this much larger, and its widget this far in.
+    let lead = egui::vec2(200.0, 200.0);
+    let window = (520.0, 420.0);
+    for kind in [Clipped::Bars, Clipped::Pie] {
+        for cut in [Cut::Top, Cut::Bottom, Cut::WindowTop, Cut::WindowLeft] {
+            let context = format!("{kind:?} cut at {cut:?}");
+            let state = |content| Scrolled {
+                kind,
+                cut,
+                content,
+                values: vec![3.0, 5.0, 2.0, 4.0],
+                clip: None,
+                seen: Seen::default(),
+            };
+            let render = |content, size: (f32, f32)| {
+                let render_state = render_state();
+                let mut harness = harness(&render_state, size, 1.0, show_scrolled, state(content));
+                harness.run_steps(4);
+                let image = harness.render().expect("render");
+                assert!(
+                    harness.state().seen.errors.is_empty(),
+                    "{context}: {:?}",
+                    harness.state().seen.errors
+                );
+                (harness, image)
+            };
+            let (mut scrolled, image) = render(Content::Widget, window);
+            let rect = scrolled.state().seen.rect.expect("rect");
+            let clip = scrolled.state().clip.expect("clip");
+            let visible = rect.intersect(clip);
+            assert!(
+                visible.width() > 100.0
+                    && visible.height() > 100.0
+                    && visible.area() + 20_000.0 < rect.area(),
+                "{context}: the widget {rect:?} is partly outside the clip {clip:?}"
+            );
+            match cut {
+                Cut::WindowTop => assert!(rect.top() < -50.0, "{context}: {rect:?}"),
+                Cut::WindowLeft => assert!(rect.left() < -50.0, "{context}: {rect:?}"),
+                Cut::Top | Cut::Bottom => assert!(rect.min.x >= 0.0 && rect.min.y >= 0.0),
+            }
+
+            // The same layout with nothing in the widget's place, and the
+            // widget whole in a larger window.
+            let (_, blank) = render(Content::Blank, window);
+            let (mut reference, whole) = render(
+                Content::Placed(rect.translate(lead)),
+                (window.0 + 2.0 * lead.x, window.1 + 2.0 * lead.y),
+            );
+            assert_eq!(
+                reference.state().seen.rect,
+                Some(rect.translate(lead)),
+                "{context}"
+            );
+
+            // egui fades the content at the edges of a scrolled area along
+            // its scroll axis: those strips are not compared.
+            let faded = |at: egui::Pos2| match cut {
+                Cut::WindowLeft => (at.x - clip.left()).min(clip.right() - at.x) < 24.0,
+                _ => (at.y - clip.top()).min(clip.bottom() - at.y) < 24.0,
+            };
+            let (mut kept, mut cut_ink) = (0usize, 0usize);
+            for y in 0..image.height() {
+                for x in 0..image.width() {
+                    let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+                    let drawn = *image.get_pixel(x, y);
+                    if !clip.contains(at) {
+                        assert_eq!(
+                            drawn,
+                            *blank.get_pixel(x, y),
+                            "{context}: pixel ({x}, {y}) outside the clip is untouched"
+                        );
+                        if rect.contains(at) {
+                            let unclipped = *whole.get_pixel(x + lead.x as u32, y + lead.y as u32);
+                            cut_ink += usize::from(unclipped != drawn);
+                        }
+                    } else if rect.contains(at) && !faded(at) {
+                        let unclipped = *whole.get_pixel(x + lead.x as u32, y + lead.y as u32);
+                        assert_eq!(
+                            drawn, unclipped,
+                            "{context}: pixel ({x}, {y}) in the clip is the whole widget's"
+                        );
+                        kept += usize::from(drawn != *blank.get_pixel(x, y));
+                    }
+                }
+            }
+            assert!(kept > 1000, "{context}: the clip keeps ink ({kept} px)");
+            if matches!(cut, Cut::Top | Cut::Bottom) {
+                assert!(
+                    cut_ink > 1000,
+                    "{context}: the clip cuts ink ({cut_ink} px)"
+                );
+            }
+
+            // The pointer over a part outside the clip hovers nothing,
+            // where the whole widget has data.
+            let outside = match cut {
+                Cut::Top => Some(egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.right(), clip.top() - 6.0),
+                )),
+                Cut::Bottom => Some(egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), clip.bottom() + 6.0),
+                    rect.max,
+                )),
+                // The rest of the widget is off the window.
+                Cut::WindowTop | Cut::WindowLeft => None,
+            };
+            if let Some(outside) = outside {
+                let hidden = inside_color(&whole, outside.translate(lead), RED)
+                    .unwrap_or_else(|| panic!("{context}: data outside the clip"));
+                reference.hover_at(hidden);
+                reference.run_steps(4);
+                assert!(
+                    reference.state().seen.hovered.is_some(),
+                    "{context}: the whole widget hovers at {hidden:?}"
+                );
+                scrolled.hover_at(hidden - lead);
+                scrolled.run_steps(4);
+                assert_eq!(
+                    scrolled.state().seen.hovered,
+                    None,
+                    "{context}: no hover at {:?}, outside the clip",
+                    hidden - lead
+                );
+                assert!(scrolled.state().seen.pointer_is_none(), "{context}");
+            }
+
+            // The visible part answers with the datum the whole widget
+            // answers at the same place.
+            let mut inner = visible;
+            if cut == Cut::WindowLeft {
+                inner = inner.shrink2(egui::vec2(26.0, 0.0));
+            } else {
+                inner = inner.shrink2(egui::vec2(0.0, 26.0));
+            }
+            let shown = inside_color(&image, inner, RED)
+                .unwrap_or_else(|| panic!("{context}: data in the clip"));
+            reference.hover_at(shown + lead);
+            reference.run_steps(4);
+            let expected = reference.state().seen.hovered.clone();
+            assert!(expected.is_some(), "{context}: the whole widget hovers");
+            scrolled.hover_at(shown);
+            scrolled.run_steps(4);
+            assert_eq!(
+                scrolled.state().seen.hovered,
+                expected,
+                "{context}: the visible part hovers at {shown:?}"
+            );
+            assert!(
+                scrolled.state().seen.errors.is_empty(),
+                "{context}: {:?}",
+                scrolled.state().seen.errors
+            );
+        }
+    }
 }
 
 // ---- 3D plots ----

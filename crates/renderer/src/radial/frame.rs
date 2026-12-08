@@ -351,18 +351,144 @@ impl RadialFrame {
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
-    /// The render attachment must have this frame's size and renderer format.
-    /// Requires sample count 1; sets viewport/scissor to the whole attachment.
-    /// For an embedded UI region, render into a matching offscreen texture.
+    /// Draw the frame at the top-left corner of the pass's attachment, which
+    /// has this frame's size, the renderer's format and its target sample
+    /// count: [`Self::draw_in`] with the whole attachment as the region.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_bound(pass, &self.bind_group);
+        let area = self.area_at([0, 0]);
+        let whole = crate::PaintTarget::new(self.size);
+        self.record(
+            pass,
+            self.target_pipeline(),
+            &self.bind_group,
+            whole,
+            area,
+            area,
+        );
     }
-    /// [`Self::draw`] with `bind_group` in place of the frame's own: an
-    /// export's background override ([`crate::RadialChartMut::export_rgba_with_background`]).
-    pub(super) fn draw_bound(&self, pass: &mut wgpu::RenderPass<'_>, bind_group: &wgpu::BindGroup) {
-        pass.set_viewport(0.0, 0.0, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
-        pass.set_scissor_rect(0, 0, self.size.0, self.size.1);
-        pass.set_pipeline(&self.pipeline);
+    /// Draw the frame into `area` of the pass's attachment, a target of
+    /// `target_size` physical pixels with the renderer's format and target
+    /// sample count (#572), as a Cartesian chart draws into its chart area
+    /// through [`crate::Renderer::paint_prepared`]: the viewport is `area`,
+    /// which may reach past the target, and the scissor is `area` clipped to
+    /// the target. An area wholly outside the target records nothing.
+    /// Nothing outside `area` is touched; the host decides the pass's
+    /// clear/load policy. A host that draws inside a clipped region of its
+    /// UI, or places the chart partly left of or above the target, calls
+    /// [`Self::draw_to`] instead.
+    ///
+    /// `area` is in physical pixels and has this frame's [`Self::size`]:
+    /// prepare the frame at the area's logical size and the host's scale.
+    /// Another size records nothing and returns
+    /// [`crate::FiggyError::StalePreparedFrame`]; prepare again for it.
+    ///
+    /// Picks, hover and decorations take chart-local logical pixels: map a
+    /// pointer at target pixel `p` through the same area, as
+    /// `[(p[0] - area.x as f32) / scale, (p[1] - area.y as f32) / scale]`.
+    ///
+    /// # See also
+    ///
+    /// [`Self::draw_to`], for a host whose region is clipped (a scroll
+    /// area) or may lie partly left of or above the target. Use `draw_in`
+    /// when the area is on the target and nothing clips it but the target.
+    pub fn draw_in(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target_size: (u32, u32),
+        area: crate::layout::Rect,
+    ) -> crate::Result<()> {
+        self.draw_to(pass, crate::PaintTarget::new(target_size), area)
+    }
+    /// [`Self::draw_in`] into a [`crate::PaintTarget`] (#581): the target's
+    /// size with the host's clip and a signed offset. The viewport is
+    /// `area` moved by the offset, which may start left of or above the
+    /// target, and the scissor is that rectangle cut by the target and the
+    /// clip, so the chart keeps its place and size and nothing outside the
+    /// clip is touched. A pointer at target pixel `p` maps through
+    /// `area` moved by the offset. [`crate::PaintTarget::place`] gives the
+    /// `area` and the target for a signed corner.
+    ///
+    /// # See also
+    ///
+    /// [`Self::draw_in`], which takes the target's size alone: the same
+    /// draw with no clip and no offset.
+    pub fn draw_to(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: crate::PaintTarget,
+        area: crate::layout::Rect,
+    ) -> crate::Result<()> {
+        let clip = self.placed(target, area)?;
+        if let Some(clip) = clip {
+            let pipeline = self.target_pipeline();
+            self.record(pass, pipeline, &self.bind_group, target, area, clip);
+        }
+        Ok(())
+    }
+    /// The export's draw into its own single-sample target, with
+    /// `bind_group` in place of the frame's own when given: an export's
+    /// background override
+    /// ([`crate::RadialChartMut::export_rgba_with_background`]).
+    pub(super) fn draw_export(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        bind_group: Option<&wgpu::BindGroup>,
+    ) {
+        let area = self.area_at([0, 0]);
+        let bind_group = bind_group.unwrap_or(&self.bind_group);
+        let whole = crate::PaintTarget::new(self.size);
+        self.record(pass, &self.pipeline, bind_group, whole, area, area);
+    }
+    /// The scissor of a draw of this frame into `area` of `target`: `None`
+    /// when the area lies wholly outside the target or its clip, and an
+    /// error when the area does not have the frame's size.
+    fn placed(
+        &self,
+        target: crate::PaintTarget,
+        area: crate::layout::Rect,
+    ) -> crate::Result<Option<crate::layout::Rect>> {
+        if (area.width, area.height) != self.size {
+            return Err(crate::FiggyError::StalePreparedFrame {
+                reason: format!(
+                    "radial frame of {}x{} px drawn into an area of {}x{} px",
+                    self.size.0, self.size.1, area.width, area.height
+                ),
+            });
+        }
+        Ok(target.clamp(area))
+    }
+    /// The frame's area with its top-left corner at `origin`.
+    fn area_at(&self, [x, y]: [u32; 2]) -> crate::layout::Rect {
+        crate::layout::Rect {
+            x,
+            y,
+            width: self.size.0,
+            height: self.size.1,
+        }
+    }
+    /// Whether the frame draws the host's target with a multisampled
+    /// pipeline: for the renderer's target-change test.
+    #[cfg(test)]
+    pub(crate) fn draws_multisampled(&self) -> bool {
+        self.target.is_some()
+    }
+    /// The pipeline for the host's target: the multisampled one when the
+    /// renderer's target is multisampled.
+    fn target_pipeline(&self) -> &wgpu::RenderPipeline {
+        self.target.as_ref().unwrap_or(&self.pipeline)
+    }
+    fn record(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        bind_group: &wgpu::BindGroup,
+        target: crate::PaintTarget,
+        area: crate::layout::Rect,
+        clip: crate::layout::Rect,
+    ) {
+        target.set_viewport(pass, area);
+        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }

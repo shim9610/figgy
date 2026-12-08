@@ -1498,7 +1498,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.paint_prepared_items(&mut pass, (w, h), prepared_items, chrome, steps)?;
+            self.paint_prepared_items(&mut pass, (w, h).into(), prepared_items, chrome, steps)?;
         }
         self.queue.submit(std::iter::once(encoder.finish()));
 

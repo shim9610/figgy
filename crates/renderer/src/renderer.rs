@@ -568,9 +568,6 @@ pub struct Renderer {
     /// another thread, and `WindowedRenderer` owns its tracked MSAA target
     /// outside this struct. Credits return after submission completion.
     gpu_ledger: Arc<GpuLedger>,
-    /// The radial chart's pipelines for the target format (#512), created
-    /// with the first radial chart and again after a format change.
-    radial_pipelines: Option<crate::radial::RadialPipelines>,
     /// The registered radial charts' caches (#512), by issued id: one per
     /// chart, so several radial charts keep their own.
     radial_charts: HashMap<ChartId, radial_chart::RadialEntry>,

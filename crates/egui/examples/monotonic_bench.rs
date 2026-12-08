@@ -137,19 +137,22 @@ struct Figure {
     revision: u64,
 }
 
-fn show_figure(ui: &mut egui::Ui, state: &Figure) {
+/// Shows the plot; `Some(true)` while it follows the newest samples.
+fn show_figure(ui: &mut egui::Ui, state: &Figure) -> Option<bool> {
     let channels = [state.stream.window()];
     let source = MonotonicSlices::new(state.stream.start(), 1.0, &channels);
     let new = [state.stream.fresh()];
     let appended = MonotonicSlices::new(0.0, 1.0, &new);
-    MonotonicPlot::new("bench").show(ui, |plot_ui| {
-        plot_ui.group(
-            MonotonicGroup::new("signal", &source)
-                .revision(state.revision)
-                .appended(&appended)
-                .line(MonotonicLine::new("signal")),
-        );
-    });
+    MonotonicPlot::new("bench")
+        .show(ui, |plot_ui| {
+            plot_ui.group(
+                MonotonicGroup::new("signal", &source)
+                    .revision(state.revision)
+                    .appended(&appended)
+                    .line(MonotonicLine::new("signal")),
+            );
+        })
+        .following
 }
 
 fn advance_figure(state: &mut Figure) {
@@ -252,7 +255,9 @@ fn main() {
             let host = stream.bytes();
             let result = run(
                 &args,
-                |ui, state: &mut Figure| show_figure(ui, state),
+                |ui, state: &mut Figure| {
+                    show_figure(ui, state);
+                },
                 Figure {
                     stream,
                     revision: 0,
@@ -289,6 +294,8 @@ fn demo(args: &Args) {
         frames: usize,
         last: Instant,
         frame_ms: f64,
+        /// Whether the plot followed the newest samples last frame.
+        following: bool,
     }
     impl eframe::App for App {
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -299,12 +306,28 @@ fn demo(args: &Args) {
                 advance_figure(&mut self.state);
             }
             egui::Panel::top("status").show(ui, |ui| {
-                ui.label(format!(
-                    "{} samples in view, {} new per frame, {:.1} ms per frame",
-                    self.state.stream.window, self.state.stream.step, self.frame_ms
-                ));
+                ui.horizontal(|ui| {
+                    // Live while the plot follows the newest samples; a pan
+                    // back pauses it, and a click here resumes or pauses.
+                    let label = if self.following {
+                        "Live"
+                    } else {
+                        "Paused: click to follow"
+                    };
+                    if ui.selectable_label(self.following, label).clicked() {
+                        let plot = MonotonicPlot::new("bench").id();
+                        MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
+                    }
+                    ui.label(format!(
+                        "{} samples in view, {} new per frame, {:.1} ms per frame",
+                        self.state.stream.window, self.state.stream.step, self.frame_ms
+                    ));
+                });
             });
-            egui::CentralPanel::default().show(ui, |ui| show_figure(ui, &self.state));
+            let following = egui::CentralPanel::default()
+                .show(ui, |ui| show_figure(ui, &self.state))
+                .inner;
+            self.following = following.unwrap_or(true);
             ui.ctx().request_repaint();
         }
     }
@@ -336,6 +359,7 @@ fn demo(args: &Args) {
                 frames,
                 last: Instant::now(),
                 frame_ms: 16.0,
+                following: true,
             }))
         }),
     );

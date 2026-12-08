@@ -9,7 +9,7 @@ The library packages on crates.io are `figgy-renderer` 0.19 and
 `figgy-model` 0.13. The browser product is the Cargo package `figgy`
 0.16.1, which has its own version and is named for its generated JS/WASM
 filenames. It is built from this repository against the renderer
-(0.19.1) and model sources in the checkout through path
+(0.19.3) and model sources in the checkout through path
 dependencies (`publish = false`; the publication target is open,
 [#57](https://github.com/shim9610/figgy/issues/57)). The `figgy` crate on crates.io and the
 `figgy` package on npm are unrelated projects. An application that reuses this

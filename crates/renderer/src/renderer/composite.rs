@@ -38,7 +38,7 @@
 //! the data slot is issued from the series layers or blitted from the
 //! resident composite that caches exactly its fills and bodies.
 
-use crate::data_render::{AxisLayer, SeriesLayers, clamp_rect_to_target};
+use crate::data_render::{AxisLayer, PaintTarget, SeriesLayers};
 use crate::layout::Rect;
 use crate::sink::Slot;
 
@@ -270,18 +270,22 @@ pub(crate) struct PanelChrome<'a> {
 /// function configures viewport and scissor itself, so callers only supply
 /// rects.
 ///
-/// `target_size` is the pixel size of the current color attachment;
-/// `panel_rect` / `data_area` are clamped to it to avoid wgpu validation
-/// errors when a panel partially exits the surface. The data slot's fills
-/// and bodies come from `cached_bodies` when given: a panel-sized texture
-/// of exactly what `issue_series_bodies` draws. The picked highlights
-/// always come from `series_list`, so a selection never needs the bodies
-/// drawn again. `series_list` and `cached_bodies` are read by the `Below`
-/// slot only, and `steps` picks which steps of the data slot it issues.
+/// `target` is the pixel size of the current color attachment, with the
+/// host's clip and offset if it has them (#581). The viewport is the whole
+/// `panel_rect` moved by the offset, which may reach past the target on any
+/// side; the scissors (the panel and the data area) are clamped to the
+/// target and the clip, so a panel that partially exits either is clipped,
+/// not squeezed (#573). The data
+/// slot's fills and bodies come from `cached_bodies` when given: a
+/// panel-sized texture of exactly what `issue_series_bodies` draws. The
+/// picked highlights always come from `series_list`, so a selection never
+/// needs the bodies drawn again. `series_list` and `cached_bodies` are read
+/// by the `Below` slot only, and `steps` picks which steps of the data slot
+/// it issues.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_chart_panel(
     pass: &mut wgpu::RenderPass<'_>,
-    target_size: (u32, u32),
+    target: PaintTarget,
     panel_rect: Rect,
     data: &DataPieces,
     chrome: &PanelChrome<'_>,
@@ -290,18 +294,14 @@ pub(crate) fn draw_chart_panel(
     slot: Slot,
     steps: DataSteps,
 ) {
-    let Some(panel_clamped) = clamp_rect_to_target(panel_rect, target_size) else {
+    let Some(panel_clamped) = target.clamp(panel_rect) else {
         return;
     };
 
-    pass.set_viewport(
-        panel_clamped.x as f32,
-        panel_clamped.y as f32,
-        panel_clamped.width as f32,
-        panel_clamped.height as f32,
-        0.0,
-        1.0,
-    );
+    // The viewport is the whole panel, which may reach past the target: the
+    // panel-sized layers and the data transforms keep their pixel grid, and
+    // the scissors below clip them to the target (#573).
+    target.set_viewport(pass, panel_rect);
     let panel_scissor = |pass: &mut wgpu::RenderPass<'_>| {
         pass.set_scissor_rect(
             panel_clamped.x,
@@ -315,9 +315,10 @@ pub(crate) fn draw_chart_panel(
     };
     // Each piece with the series layers it is drawn with.
     let pieces = || {
-        data.rects().iter().enumerate().filter_map(|(k, &piece)| {
-            clamp_rect_to_target(piece, target_size).map(|rect| (rect, series.piece(k)))
-        })
+        data.rects()
+            .iter()
+            .enumerate()
+            .filter_map(|(k, &piece)| target.clamp(piece).map(|rect| (rect, series.piece(k))))
     };
     let blit = |pass: &mut wgpu::RenderPass<'_>, layer: &AxisLayer<'_>| {
         pass.set_pipeline(layer.pipeline);
@@ -335,9 +336,9 @@ pub(crate) fn draw_chart_panel(
             if let Some(layer) = &chrome.annotation_underlay {
                 // The underlay texture covers the document (#414): placed
                 // over it, clipped to this panel as before.
-                set_viewport_rect(pass, chrome.annotation_rect);
+                target.set_viewport(pass, chrome.annotation_rect);
                 blit(pass, layer);
-                set_viewport_rect(pass, panel_clamped);
+                target.set_viewport(pass, panel_rect);
             }
 
             // The data slot, scissored to the data area (to each of its
@@ -401,34 +402,21 @@ pub(crate) fn draw_chart_panel(
     }
 }
 
-/// Set `pass`'s viewport to `rect`, which may reach past the target: a
-/// texture blitted into it keeps its pixel grid where the target clips it.
-fn set_viewport_rect(pass: &mut wgpu::RenderPass<'_>, rect: Rect) {
-    pass.set_viewport(
-        rect.x as f32,
-        rect.y as f32,
-        rect.width as f32,
-        rect.height as f32,
-        0.0,
-        1.0,
-    );
-}
-
 /// Draw the document's annotation overlay (#414): its lines, arrows, text,
 /// selection box and inset markers, over every panel of the document,
 /// subplots and insets included. `rect` is where its texture lies in target
 /// pixels (`PanelChrome::annotation_rect`); the draw is clipped to the
-/// target.
+/// target and its clip.
 pub(crate) fn draw_annotation_overlay(
     pass: &mut wgpu::RenderPass<'_>,
-    target_size: (u32, u32),
+    target: PaintTarget,
     rect: Rect,
     layer: &AxisLayer<'_>,
 ) {
-    let Some(clip) = clamp_rect_to_target(rect, target_size) else {
+    let Some(clip) = target.clamp(rect) else {
         return;
     };
-    set_viewport_rect(pass, rect);
+    target.set_viewport(pass, rect);
     pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
     pass.set_pipeline(layer.pipeline);
     pass.set_bind_group(0, layer.bind_group, &[]);
@@ -450,6 +438,7 @@ pub fn draw_chart_panel_columnar(
     decoration: AxisLayer<'_>,
     annotation_overlay: Option<AxisLayer<'_>>,
 ) {
+    let target = PaintTarget::new(target_size);
     let chrome = PanelChrome {
         below: Some(grid),
         annotation_underlay,
@@ -460,7 +449,7 @@ pub fn draw_chart_panel_columnar(
     for slot in FRAME_SLOTS {
         draw_chart_panel(
             pass,
-            target_size,
+            target,
             panel_rect,
             // A host-issued panel draws its whole data area.
             &DataPieces::whole(data_area),
