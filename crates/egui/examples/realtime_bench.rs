@@ -1930,13 +1930,6 @@ fn report_groups(args: &Args) -> Vec<Group> {
     for n in [1_000, 100_000] {
         worst.push(row(Scenario::Candles, n, Drive::Rewrite, "figure"));
     }
-    // A scaling probe, not a use case: nobody draws a rose of thousands of
-    // bars.
-    for n in [360, 3_600] {
-        let mut rose = row(Scenario::Polar, n, Drive::Rewrite, "figure");
-        rose.rose = true;
-        worst.push(rose);
-    }
     // The view and idle rows cover the point clouds; bars, heatmaps and
     // candles are in the worst-case group only for now.
     let clouds = [Scenario::Scatter, Scenario::Line];
@@ -1963,7 +1956,7 @@ fn report_groups(args: &Args) -> Vec<Group> {
         },
         Group {
             title: "Worst case: every value replaced every frame",
-            about: "Every value of the item is written again every frame, which re-uploads whole columns. It happens when a simulation or a decoder produces a new frame of data each time; a series that only grows belongs in `MonotonicPlot`. The rose rows of 360 and 3,600 bars are a scaling probe, not a use case.",
+            about: "Every value of the item is written again every frame, which re-uploads whole columns. It happens when a simulation or a decoder produces a new frame of data each time; a series that only grows belongs in `MonotonicPlot`.",
             rows: worst,
         },
     ]
