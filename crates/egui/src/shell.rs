@@ -99,6 +99,12 @@ pub(crate) trait PlotKind {
     fn newest_x(&self) -> Option<f64> {
         None
     }
+
+    /// The x of the oldest sample a live plot's sources hold; `None` for a
+    /// plot that follows nothing.
+    fn oldest_x(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// The extents of a plot's data on each axis and on its colour scale, read
@@ -312,6 +318,7 @@ pub(crate) fn show<R, K: PlotKind>(
     // A live plot follows its newest samples until the user pans back, and
     // again when the host asks or the user returns to the newest sample.
     let live = kind.newest_x();
+    let oldest = kind.oldest_x();
     let request: Option<bool> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(follow_request_id(id)));
@@ -378,6 +385,7 @@ pub(crate) fn show<R, K: PlotKind>(
             &mut wrote_bounds,
             Follow {
                 newest: live,
+                oldest,
                 following: &mut following,
                 resume,
             },
@@ -693,6 +701,7 @@ fn update<K: PlotKind>(
             );
         }
         if let Some(newest) = follow.newest {
+            let was_following = *follow.following;
             next = followed(
                 current,
                 next,
@@ -703,6 +712,19 @@ fn update<K: PlotKind>(
                 nav.boxed.is_some() || pan[0].abs() > pan[1].abs(),
                 follow.following,
             );
+            // x navigation stays inside what the host lent: a zoom out
+            // stops at the retained history, a pan back at its oldest
+            // sample.
+            // Only a move the user made is held in: a paused window the
+            // host's dropped samples left behind stays where it was.
+            if let Some(oldest) = follow.oldest.filter(|_| next.x() != current.x()) {
+                next = within_x(next, oldest, newest);
+                // A pan back that had no history to reach moved nothing:
+                // the plot keeps following.
+                if was_following && next.max[0] >= current.max[0] {
+                    *follow.following = true;
+                }
+            }
         }
         if next != current && next.is_valid() {
             memory.bounds = Some(next);
@@ -723,6 +745,8 @@ fn update<K: PlotKind>(
 struct Follow<'a> {
     /// The x of the newest sample; `None` for a plot that is not live.
     newest: Option<f64>,
+    /// The x of the oldest sample the sources hold.
+    oldest: Option<f64>,
     following: &'a mut bool,
     /// The follow resumed this frame from a pause.
     resume: bool,
@@ -763,6 +787,25 @@ fn followed(
         }
     }
     next
+}
+
+/// `bounds` with its x range moved, then narrowed, into `[oldest, newest]`:
+/// a span wider than the extent becomes the extent. y is kept.
+fn within_x(mut bounds: PlotBounds, oldest: f64, newest: f64) -> PlotBounds {
+    let extent = newest - oldest;
+    if extent.is_nan() || extent <= 0.0 {
+        return bounds;
+    }
+    let span = (bounds.max[0] - bounds.min[0]).min(extent);
+    if bounds.max[0] > newest {
+        bounds.max[0] = newest;
+        bounds.min[0] = newest - span;
+    }
+    if bounds.min[0] < oldest {
+        bounds.min[0] = oldest;
+        bounds.max[0] = oldest + span;
+    }
+    bounds
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
