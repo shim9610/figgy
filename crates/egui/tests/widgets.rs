@@ -4781,3 +4781,228 @@ fn narrow_candles_are_summarised_into_periods() {
     }
     no_errors_in(&harness.state().seen);
 }
+
+// ---- per-axis zoom and the toolbox ----
+
+struct Tooled {
+    data: Data,
+    zoom: [bool; 2],
+}
+
+fn show_tooled(ui: &mut egui::Ui, t: &mut Tooled) {
+    let data = &t.data;
+    let response = Plot::new("tooled")
+        .title("Tools")
+        .x_axis_label("x")
+        .y_axis_label("y")
+        .toolbox(true)
+        .allow_zoom(t.zoom)
+        .show(ui, |plot_ui| {
+            plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()).color(RED));
+        });
+    t.data.seen.record(&response);
+}
+
+fn tooled(zoom: [bool; 2]) -> Harness<'static, Tooled> {
+    let mut harness = harness(
+        &render_state(),
+        (560.0, 380.0),
+        1.0,
+        show_tooled,
+        Tooled {
+            data: sine(60),
+            zoom,
+        },
+    );
+    harness.run_steps(3);
+    harness
+}
+
+/// Which axes moved from `before` to the bounds shown now.
+fn moved(harness: &Harness<'_, Tooled>, before: PlotBounds) -> [bool; 2] {
+    let after = harness.state().data.seen.bounds.expect("bounds");
+    [
+        (after.min[0] - before.min[0]).abs() + (after.max[0] - before.max[0]).abs() > 1e-9,
+        (after.min[1] - before.min[1]).abs() + (after.max[1] - before.max[1]).abs() > 1e-9,
+    ]
+}
+
+/// A zoom with `modifiers` held, at `at`.
+fn zoom_at<S>(harness: &mut Harness<'_, S>, at: egui::Pos2, modifiers: egui::Modifiers) {
+    harness.hover_at(at);
+    harness.step();
+    harness.event(egui::Event::ModifiersChanged(modifiers));
+    harness.event(egui::Event::Zoom(1.5));
+    harness.run_steps(2);
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    harness.step();
+}
+
+/// Ctrl + scroll zooms both axes inside the plot, one over an axis's tick
+/// labels, x only with Shift and y only with Alt; `allow_zoom([x, y])`
+/// limits it to the axes it names.
+#[test]
+fn a_zoom_moves_only_the_axes_it_names() {
+    let cases = [
+        (
+            "inside",
+            [true, true],
+            egui::Modifiers::NONE,
+            None,
+            [true, true],
+        ),
+        (
+            "Shift",
+            [true, true],
+            egui::Modifiers::SHIFT,
+            None,
+            [true, false],
+        ),
+        (
+            "Alt",
+            [true, true],
+            egui::Modifiers::ALT,
+            None,
+            [false, true],
+        ),
+        (
+            "x tick labels",
+            [true, true],
+            egui::Modifiers::NONE,
+            Some(0),
+            [true, false],
+        ),
+        (
+            "y tick labels",
+            [true, true],
+            egui::Modifiers::NONE,
+            Some(1),
+            [false, true],
+        ),
+        (
+            "allow_zoom x",
+            [true, false],
+            egui::Modifiers::NONE,
+            None,
+            [true, false],
+        ),
+        (
+            "allow_zoom y",
+            [false, true],
+            egui::Modifiers::NONE,
+            None,
+            [false, true],
+        ),
+    ];
+    for (name, allow, modifiers, strip, expected) in cases {
+        let mut harness = tooled(allow);
+        let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+        let at = match strip {
+            Some(0) => egui::pos2(plot.center().x, plot.bottom() + 8.0),
+            Some(_) => egui::pos2(plot.left() - 10.0, plot.center().y),
+            None => plot.center(),
+        };
+        let before = harness.state().data.seen.bounds.expect("bounds");
+        zoom_at(&mut harness, at, modifiers);
+        assert_eq!(moved(&harness, before), expected, "{name}");
+        no_errors_in(&harness.state().data.seen);
+    }
+}
+
+/// The toolbox's tools decide what a primary drag does: X and Y zoom one
+/// axis to the dragged span, Box both, Pan pans; Fit returns to the
+/// automatic bounds.
+#[test]
+fn the_toolbox_chooses_what_a_drag_does() {
+    let mut harness = tooled([true, true]);
+    let rect = harness.state().data.seen.rect.expect("rect");
+    let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+    let fitted = harness.state().data.seen.bounds.expect("bounds");
+    let image = harness.render().expect("render");
+    if let Ok(dir) = std::env::var("FIGGY_CAPTURE_DIR") {
+        image.save(format!("{dir}/toolbox.png")).expect("save");
+    }
+    // The tools, right to left from the corner: Fit, Y, X, Box, Pan. Find
+    // each by its button's fill in the top band.
+    let band = (rect.top() + 6.0) as u32..(rect.top() + 18.0) as u32;
+    let background = *image.get_pixel(rect.center().x as u32, rect.top() as u32 + 2);
+    let mut buttons: Vec<(u32, u32)> = Vec::new();
+    let mut run: Option<u32> = None;
+    let y = band.start + 2;
+    for x in (rect.center().x as u32..rect.right() as u32).rev() {
+        let filled = image.get_pixel(x, y).0[..3] != background.0[..3];
+        match (filled, run) {
+            (true, None) => run = Some(x),
+            (false, Some(end)) => {
+                buttons.push((x + 1, end));
+                run = None;
+            }
+            _ => {}
+        }
+    }
+    assert!(buttons.len() >= 5, "five tools draw: {buttons:?}");
+    let tool = |k: usize| {
+        let (a, b) = buttons[k];
+        egui::pos2((a + b) as f32 / 2.0, y as f32)
+    };
+    let (fit, ytool, xtool, boxtool, pan) = (tool(0), tool(1), tool(2), tool(3), tool(4));
+    let from = plot.center() - egui::vec2(60.0, 40.0);
+    let to = plot.center() + egui::vec2(50.0, 30.0);
+    let primary = egui::PointerButton::Primary;
+    for (name, button, expected) in [
+        ("X", xtool, [true, false]),
+        ("Y", ytool, [false, true]),
+        ("Box", boxtool, [true, true]),
+    ] {
+        click(&mut harness, fit);
+        harness.run_steps(2);
+        assert!(
+            moved(&harness, fitted) == [false, false],
+            "Fit returns to the fitted bounds"
+        );
+        click(&mut harness, button);
+        let before = harness.state().data.seen.bounds.expect("bounds");
+        drag(&mut harness, primary, from, to, 5);
+        harness.run_steps(2);
+        assert_eq!(moved(&harness, before), expected, "{name}");
+        let after = harness.state().data.seen.bounds.expect("bounds");
+        if expected[0] {
+            assert!(
+                after.max[0] - after.min[0] < before.max[0] - before.min[0],
+                "{name} zooms in x"
+            );
+        }
+    }
+    // Pan: a drag pans again.
+    click(&mut harness, pan);
+    let before = harness.state().data.seen.bounds.expect("bounds");
+    drag(&mut harness, primary, from, to, 5);
+    harness.run_steps(2);
+    let after = harness.state().data.seen.bounds.expect("bounds");
+    assert!(
+        ((after.max[0] - after.min[0]) - (before.max[0] - before.min[0])).abs() < 1e-9
+            && after.min[0] < before.min[0],
+        "Pan keeps the span and moves back: {before:?} -> {after:?}"
+    );
+    no_errors_in(&harness.state().data.seen);
+}
+
+/// A live plot keeps following through a y-only zoom (Ctrl + Alt + scroll).
+#[test]
+fn a_live_plot_keeps_following_through_a_y_only_zoom() {
+    let mut harness = harness(&render_state(), (480.0, 320.0), 1.0, show_live, live(4000));
+    harness.run_steps(3);
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    let before = harness.state().seen.bounds.expect("bounds");
+    zoom_at(&mut harness, plot.center(), egui::Modifiers::ALT);
+    let after = harness.state().seen.bounds.expect("bounds");
+    assert_eq!(before.x(), after.x(), "x stays");
+    assert_ne!(before.y(), after.y(), "y zooms");
+    assert_eq!(harness.state().seen.following, Some(true), "still live");
+    for _ in 0..5 {
+        arrive(&mut harness, 40);
+    }
+    let slid = harness.state().seen.bounds.expect("bounds");
+    assert!(slid.max[0] > after.max[0], "and it slides");
+    no_errors(&harness, "y-only zoom");
+}
