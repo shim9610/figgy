@@ -770,6 +770,11 @@ fn followed(
     x_pan: bool,
     following: &mut bool,
 ) -> PlotBounds {
+    // No x movement: nothing to keep or drop. (Recomputing the edges from
+    // the span would move them by rounding and cost a full call a frame.)
+    if next.x() == current.x() {
+        return next;
+    }
     let span = next.max[0] - next.min[0];
     if *following {
         if x_pan && next.max[0] < current.max[0] {

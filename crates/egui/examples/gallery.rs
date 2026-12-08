@@ -1,7 +1,7 @@
 //! What egui_figure draws inside egui, in one eframe window: lines and
 //! areas with annotations, points with error bars, bars, a histogram of
 //! host-binned data, a heatmap, box plots of host summaries, candlesticks,
-//! a band, a live plot of a million samples, a polar plot, a radar chart,
+//! a band, a live plot filling up to 100 million samples, a polar plot, a radar chart,
 //! a sunburst, and 3D surfaces, lines and points.
 //!
 //! Run with:
@@ -13,6 +13,11 @@
 //! quits. Under a virtual display: `xvfb-run -s "-screen 0 1400x1850x24"
 //! cargo run -p egui_figure --example gallery -- --capture <dir>`.
 //!
+//! The live plot's host keeps up to `--samples` samples (default 100M,
+//! 400 MB), filled in chunks of `--chunk` a frame and drawn while they
+//! arrive, then takes `--rate` live samples a second (default 1M); its
+//! title shows the samples kept, host memory and the GPU pool.
+//!
 //! `-- --scroll` draws the same plots at a fixed size inside a scroll area
 //! that fills a smaller window, so scrolling cuts them at the window's
 //! edges: `cargo run -p egui_figure --example gallery -- --scroll`.
@@ -20,7 +25,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use egui_figure::MonotonicSlices;
+#[path = "support/retained.rs"]
+mod retained;
+
 use egui_figure::{
     Arrows, Band, BarChart, BoxPlot, Candles, Corner, FiggyContext, FiggyOptions, FiggyStyle,
     HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicGroup, MonotonicLine,
@@ -30,9 +37,7 @@ use egui_figure::{
     Line3D, PieChart, Plot3D, Points3D, PolarPlot, Projection3d, RadarChart, RadarPolygon, Slice,
     Surface,
 };
-
-const LIVE_WINDOW: usize = 1_000_000;
-const LIVE_STEP: usize = 5_000;
+use retained::Retained;
 
 /// The host's data, made once; the plots borrow it every frame.
 struct Data {
@@ -48,8 +53,7 @@ struct Data {
     hx: Vec<f64>,
     hy: Vec<f64>,
     field: Vec<Vec<f64>>,
-    live: Vec<f32>,
-    frame: usize,
+    live: Retained<1>,
     /// Box plot summaries the host computed: whiskers, quartiles, median.
     boxes: [Vec<f64>; 5],
     /// Daily candles: time, open, high, low, close.
@@ -80,7 +84,7 @@ struct Data {
 }
 
 impl Data {
-    fn new() -> Self {
+    fn new(sizes: (usize, usize, f64)) -> Self {
         let xs: Vec<f64> = (0..400).map(|i| f64::from(i) * 0.05).collect();
         let damped = xs
             .iter()
@@ -109,12 +113,7 @@ impl Data {
                     .collect()
             })
             .collect();
-        let live = (0..LIVE_WINDOW + 4000 * LIVE_STEP)
-            .map(|i| {
-                let t = i as f64 * 1e-5;
-                ((t * 3.0).sin() + 0.25 * (t * 211.0).sin() * (t * 0.7).cos()) as f32
-            })
-            .collect();
+        let live = Retained::new(sizes.0, sizes.1, sizes.2);
         Self {
             xs,
             damped,
@@ -129,7 +128,6 @@ impl Data {
             hy,
             field,
             live,
-            frame: 0,
             boxes: summaries(),
             candles: candles(),
             days: (0..60).map(f64::from).collect(),
@@ -273,9 +271,7 @@ impl Gallery {
         ui.ctx().set_visuals(visuals.clone());
         let style = FiggyStyle::from_visuals(&visuals);
         let data = &mut self.data;
-        if (data.frame + 2) * LIVE_STEP + LIVE_WINDOW < data.live.len() {
-            data.frame += 1;
-        }
+        data.live.step(ui.input(|input| f64::from(input.stable_dt)));
         let data = &*data;
         let scroll = self.scroll;
         let capturing = self.capture.is_some();
@@ -375,24 +371,32 @@ impl Gallery {
                                 data.field.iter().map(Vec::as_slice),
                             ));
                         });
-                    let start = data.frame * LIVE_STEP;
-                    let channels = [&data.live[start..start + LIVE_WINDOW]];
-                    let source = MonotonicSlices::new(start as f64 * 1e-5, 1e-5, &channels);
-                    let end = start + LIVE_WINDOW;
-                    let new = [&data.live[end - LIVE_STEP..end]];
-                    let appended = MonotonicSlices::new(0.0, 1e-5, &new);
+                    let live = &data.live;
+                    let kept = [live.kept(0)];
+                    let fresh = [live.fresh(0)];
+                    let (source, appended) = live.sources(&kept, &fresh);
+                    let gpu = FiggyContext::get(ui.ctx())
+                        .and_then(|figgy| figgy.gpu_memory_bytes().ok())
+                        .unwrap_or(0);
                     MonotonicPlot::new("live")
-                        .title("Live: 1M samples in view")
+                        .title(format!(
+                            "Live: {:.0}M of {:.0}M samples, host {:.0} MiB, GPU {:.0} MiB",
+                            live.len() as f64 / 1e6,
+                            live.target as f64 / 1e6,
+                            live.host_bytes() as f64 / 1048576.0,
+                            gpu as f64 / 1048576.0
+                        ))
                         .width(width)
                         .height(height)
                         .style(style.clone())
                         .show(ui, |plot_ui| {
-                            plot_ui.group(
-                                MonotonicGroup::new("live", &source)
-                                    .revision(data.frame as u64)
-                                    .appended(&appended)
-                                    .line(MonotonicLine::new("signal")),
-                            );
+                            let mut group = MonotonicGroup::new("live", &source)
+                                .revision(live.revision)
+                                .line(MonotonicLine::new("signal"));
+                            if let Some(appended) = appended.as_ref() {
+                                group = group.appended(appended);
+                            }
+                            plot_ui.group(group);
                         });
                 });
                 ui.add_space(8.0);
@@ -658,6 +662,17 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--capture")
         .map(|at| std::path::PathBuf::from(args.get(at + 1).map_or(".", String::as_str)));
     let scroll = args.iter().any(|arg| arg == "--scroll");
+    let value = |flag: &str| {
+        args.iter()
+            .position(|arg| arg == flag)
+            .and_then(|at| args.get(at + 1))
+            .and_then(|value| value.parse::<f64>().ok())
+    };
+    let sizes = (
+        value("--samples").map_or(100_000_000, |v| v as usize),
+        value("--chunk").map_or(10_000_000, |v| v as usize),
+        value("--rate").unwrap_or(1_000_000.0),
+    );
     let size = if scroll {
         [1100.0, 800.0]
     } else {
@@ -682,7 +697,7 @@ fn main() -> eframe::Result<()> {
             }
             Ok(Box::new(App {
                 gallery: Gallery {
-                    data: Data::new(),
+                    data: Data::new(sizes),
                     dark: true,
                     capture,
                     scroll,

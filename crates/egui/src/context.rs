@@ -68,6 +68,9 @@ pub struct PlotStats {
     /// How many times the decoration layer (axes, labels, title, legend)
     /// was drawn.
     pub decoration_rasters: u64,
+    /// A live plot's full calls, each a reduction of the source's visible
+    /// range.
+    pub full_reductions: u64,
 }
 
 /// The figgy renderer installed in an egui-wgpu render state.
@@ -208,6 +211,7 @@ impl FiggyContext {
                 fits: slot.fits,
                 grid_rasters: stamps.grid,
                 decoration_rasters: stamps.decoration,
+                full_reductions: slot.full_reductions,
             })
         })
     }

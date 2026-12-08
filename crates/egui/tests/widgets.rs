@@ -1316,19 +1316,28 @@ fn a_live_plot_appends_without_a_fit() {
     let mut harness = harness(&render_state, (480.0, 320.0), 1.0, show_live, live(4000));
     harness.run_steps(3);
     let id = harness.state().seen.id.expect("id");
-    let fits = |harness: &Harness<'_, Live>| {
+    let stats = |harness: &Harness<'_, Live>| {
         FiggyContext::get(&harness.ctx)
             .expect("installed")
             .plot_stats(id)
             .expect("state")
             .expect("a shown plot")
-            .fits
     };
+    let fits = |harness: &Harness<'_, Live>| stats(harness).fits;
     assert_eq!(fits(&harness), 1, "one fit on the first data");
+    let reductions = stats(&harness).full_reductions;
     for _ in 0..60 {
         arrive(&mut harness, 40);
     }
     assert_eq!(fits(&harness), 1, "sliding appends fit nothing");
+    // Each full call reduces the whole visible range from the source: a
+    // following plot's appends must make none (they cost a frame's worth
+    // of the visible samples each when the follow rewrote the bounds).
+    assert_eq!(
+        stats(&harness).full_reductions,
+        reductions,
+        "sliding appends reduce nothing again"
+    );
     MonotonicPlot::set_following(&harness.ctx.clone(), id, false);
     harness.run_steps(2);
     for _ in 0..60 {
