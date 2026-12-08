@@ -286,8 +286,7 @@ polar plot). The upload is 0.1–0.3 ms in every row.
 Every value is written again each frame, which re-uploads whole columns.
 That happens when a simulation or a decoder produces a new frame of data
 each time; a series that only grows belongs in `MonotonicPlot`. These
-rows found #588 and #589. The rose rows of 360 and 3,600 bars are a
-scaling probe, not a use case. "Idle" is the same plot with its data left
+rows found #588 and #589. "Idle" is the same plot with its data left
 alone.
 
 | Scenario | Size | `Plot` median | `Plot` p95 | Column upload | `Plot` idle | egui_plot median | egui_plot p95 |
@@ -312,8 +311,6 @@ alone.
 | | 360 | 32.3 ms | 39.7 ms | 0.55 ms | 11.7 ms | | |
 | | 3,600 | 44.2 ms | 52.8 ms | 0.63 ms | 13.1 ms | | |
 | `PolarPlot`, the same as a rose (`BarChart`) | 36 | 26.9 ms | 32.1 ms | 0.10 ms | 13.0 ms | no polar plot | |
-| | 360 | 68.2 ms | 88.0 ms | 0.12 ms | 11.7 ms | | |
-| | 3,600 | 1,661 ms | 2,339 ms | 0.21 ms | 11.8 ms | | |
 
 Memory:
 
@@ -333,7 +330,6 @@ Memory:
 | `Candles` | 1k | under 0.1 MiB | 187 MiB | 29 MiB | | |
 | | 100k | 2.3 MiB | 260 MiB | 29 MiB | | |
 | `PolarPlot`, line | 36 to 3,600 | under 0.1 MiB | 203–207 MiB | 29 MiB | | |
-| `PolarPlot`, rose | 36 to 3,600 | under 0.1 MiB | 194–201 MiB | 29 MiB | | |
 
 Where a changed frame goes at the small sizes, where the gap to the idle
 frame matters for a dashboard. The stages were timed with temporary timers
@@ -381,9 +377,6 @@ What the numbers say:
   fit keeps the first bounds of a range-bar series after its columns are
   replaced by longer ones, so the candle rows above are frames whose new
   candles are drawn outside the plot.
-- **A rose of 3,600 bars takes 1.7 s a frame, the same level as a line
-  44 ms**: the category axis again
-  ([#589](https://github.com/shim9610/figgy/issues/589)).
 - **The upload is not the cost for items of a few columns.** Two columns
   of 1M values upload in 15–17 ms, about 8 ns per value, of a 1.5–2.2 s
   frame. At 1M, `Plot::show` as a whole takes 64–67 ms of the frame; the
