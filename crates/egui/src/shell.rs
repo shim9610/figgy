@@ -198,6 +198,11 @@ struct PlotMemory {
     /// Until when (egui's input time) the wheel's smoothed scroll belongs
     /// to a zoom on the widget's own modifiers, released or not.
     zoom_wheel_until: f64,
+    /// The axes a zoom gesture over the tick labels began with, and until
+    /// when (egui's input time) its smoothed remainder keeps them: a
+    /// layout that grows the plot under the pointer mid-zoom does not turn
+    /// an x zoom into a zoom of both axes.
+    zoom_strip: Option<([bool; 2], f64)>,
     /// The link group generation this plot last adopted or wrote.
     link_seen: u64,
     /// Whether a live plot follows its newest samples; `None` until it is
@@ -856,18 +861,25 @@ fn update<K: PlotKind>(
         let mut next = current;
         if config.view_3d().is_some() {
             // A drag orbits the camera (by egui points), a zoom moves it;
-            // the box keeps its ranges.
+            // the box keeps its ranges. A scroll has nothing to pan: it is
+            // not an orbit, and stays the page's.
             let mut view = config.clone();
             let ppp = frame.pixels_per_point.max(1e-3);
-            let mut moved = false;
-            if pan != [0.0, 0.0] {
-                moved |= view.orbit_view(pan[0] / ppp, pan[1] / ppp);
+            let mut camera_moved = false;
+            let orbit = [
+                if drag.x { dragged[0] } else { 0.0 },
+                if drag.y { dragged[1] } else { 0.0 },
+            ];
+            if orbit != [0.0, 0.0] {
+                camera_moved |= view.orbit_view(orbit[0] / ppp, orbit[1] / ppp);
             }
             if let Some((factor, _)) = nav.zoom {
-                moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
+                camera_moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
             }
-            if moved {
+            if camera_moved {
                 target.write_config(renderer, view)?;
+                // The view moved: reported, and the wheel it used is taken.
+                *moved = [true, true];
             }
         } else if config.polar().is_some() {
             // The radius zooms about the centre; the angle axis only picks
@@ -984,6 +996,12 @@ fn followed(
     if *following {
         if x_pan && next.max[0] < current.max[0] {
             *following = false;
+        } else if x_pan {
+            // A pan forward has nothing newer to reach: dropped, x exactly
+            // as it was (rebuilding it from the moved span would shift the
+            // edges by rounding and report a move).
+            next.min[0] = current.min[0];
+            next.max[0] = current.max[0];
         } else {
             next.max[0] = current.max[0];
             next.min[0] = current.max[0] - span;
@@ -1143,7 +1161,7 @@ fn navigation(
         let at = space.px(pos);
         // Over an axis's tick labels, beside the plot area, a zoom moves
         // only that axis.
-        let strip = memory.plot_rect.map_or([true, true], |plot| {
+        let under = memory.plot_rect.map_or([true, true], |plot| {
             if pos.x < plot.left() && plot.y_range().contains(pos.y) {
                 [false, true]
             } else if pos.y > plot.bottom() && plot.x_range().contains(pos.x) {
@@ -1152,6 +1170,14 @@ fn navigation(
                 [true, true]
             }
         });
+        let strip = match memory.zoom_strip {
+            Some((strip, until)) if now < until => strip,
+            _ => under,
+        };
+        if zoom != egui::Vec2::splat(1.0) {
+            // egui's zoom smoothing lasts a fraction of a second.
+            memory.zoom_strip = Some((strip, now + 0.5));
+        }
         let zooms = [
             options.allow_zoom.x && strip[0],
             options.allow_zoom.y && strip[1],
@@ -1206,7 +1232,9 @@ fn navigation(
                 } else {
                     None
                 };
-                axis.filter(|&axis| options.allow_axis_zoom_drag[axis])
+                // Where the axis cannot zoom, the drag is a drag on the
+                // plot: the primary action.
+                axis.filter(|&axis| options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis])
                     .map(|axis| (axis, at))
             });
         }

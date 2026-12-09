@@ -7,8 +7,9 @@
 //! `FIGGY_MATRIX_OUT=<file>` writes the whole matrix as a Markdown table.
 
 use egui_figure::{
-    DragAction, FiggyContext, FiggyOptions, InputPolicy, Line, Plot, PlotBounds, Propagation,
-    ZoomModifiers,
+    BarChart, Candles, DragAction, FiggyContext, FiggyOptions, Heatmap, InputPolicy, Line,
+    MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D,
+    PlotBounds, PolarPlot, Propagation, RadarChart, RadarPolygon, Slice, Surface, ZoomModifiers,
 };
 use egui_kittest::Harness;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
@@ -104,6 +105,8 @@ struct Config {
     zoom: [bool; 2],
     drag: [bool; 2],
     scroll: [bool; 2],
+    /// `allow_axis_zoom_drag`.
+    axis_drag: [bool; 2],
     policy: InputPolicy,
 }
 
@@ -118,6 +121,7 @@ fn base() -> Config {
         zoom: [true, true],
         drag: [true, true],
         scroll: [true, true],
+        axis_drag: [true, true],
         policy: InputPolicy::default(),
     }
 }
@@ -186,6 +190,19 @@ fn configs() -> Vec<Config> {
                 ..base()
             });
         }
+    }
+    for (label, mask) in [("[f,f]", [false, false]), ("[t,f]", [true, false])] {
+        all.push(Config {
+            name: name(format!("allow_axis_zoom_drag {label}")),
+            axis_drag: mask,
+            ..base()
+        });
+        all.push(Config {
+            name: name(format!("allow_axis_zoom_drag {label}, primary BoxZoom")),
+            axis_drag: mask,
+            primary: DragAction::BoxZoom,
+            ..base()
+        });
     }
     all.push(Config {
         name: "zoom_modifiers(ALT)",
@@ -391,6 +408,17 @@ fn scaled(config: &Config, action: DragAction) -> Option<[Change; 2]> {
     Some(axes)
 }
 
+/// The axis whose tick labels `region` is.
+fn strip_axis(region: Region) -> Option<usize> {
+    match region {
+        Region::Plot => None,
+        Region::XLabels => Some(0),
+        Region::YLabels => Some(1),
+    }
+}
+
+/// A right drag is the secondary action wherever it starts, tick labels
+/// included: the axis zoom is the primary button's.
 fn expect(config: &Config, input: Input, region: Region) -> Outcome {
     use Change::{Pan, Still, ZoomIn};
     let still = [Still, Still];
@@ -430,13 +458,15 @@ fn expect(config: &Config, input: Input, region: Region) -> Outcome {
         Input::LeftDrag => {
             if !acts(policy.primary_drag) {
                 still
-            } else if region != Region::Plot {
-                // A drag on an axis's tick labels zooms that axis.
-                if region == Region::XLabels {
-                    [ZoomIn, Still]
-                } else {
-                    [Still, ZoomIn]
-                }
+            } else if let Some(axis) = strip_axis(region)
+                && config.axis_drag[axis]
+                && config.zoom[axis]
+            {
+                // A drag on an axis's tick labels zooms that axis, where it
+                // may zoom; elsewhere it is a drag on the plot.
+                let mut axes = still;
+                axes[axis] = ZoomIn;
+                axes
             } else {
                 match config.primary {
                     DragAction::Pan => [
@@ -471,9 +501,91 @@ fn expect(config: &Config, input: Input, region: Region) -> Outcome {
     Outcome { axes, page: false }
 }
 
+/// Whether `input` over `region` is a box drag that zooms x.
+fn x_box(config: &Config, input: Input, region: Region) -> bool {
+    let action = match input {
+        Input::LeftDrag if acts(config.policy.primary_drag) => {
+            if strip_axis(region).is_some_and(|axis| config.axis_drag[axis] && config.zoom[axis]) {
+                return false;
+            }
+            config.primary
+        }
+        Input::RightDrag if acts(config.policy.secondary_drag) => config.secondary,
+        _ => return false,
+    };
+    boxed(action).is_some_and(|axes| axes[0] == Change::ZoomIn)
+}
+
+/// A live plot, which starts following: the plot's outcome, with the
+/// follow's rules on x (`MonotonicPlot`'s docs), and the follow after it.
+///
+/// - A zoom in x that is not a box (the wheel, a pinch, a scale drag, a
+///   drag on the x tick labels) keeps the right edge on the newest sample
+///   and keeps following.
+/// - A box over x and a pan back pause the follow; a pan forward (the
+///   shifted wheel's scroll) has nothing newer to reach and is dropped.
+/// - A y-only action never pauses; a double click resumes.
+fn expect_live(config: &Config, input: Input, region: Region) -> (Outcome, Option<bool>) {
+    let mut outcome = expect(config, input, region);
+    let follow = match outcome.axes[0] {
+        Change::Pan if input.is_wheel() => {
+            outcome.axes[0] = Change::Still;
+            true
+        }
+        Change::Pan => false,
+        Change::ZoomIn => !x_box(config, input, region),
+        Change::Still | Change::ZoomOut => true,
+    };
+    (outcome, Some(follow))
+}
+
+/// The polar, radar, 3D and pie widgets under a plain wheel: they zoom
+/// with it where the policy lets them and hold the page; otherwise the
+/// page scrolls unless the policy keeps the scroll.
+fn expect_other(config: &Config, widget: Widget) -> Outcome {
+    // A pie has no scroll or zoom (`PieChart::input_policy`): the wheel
+    // is always the page's.
+    if widget == Widget::Pie {
+        return Outcome {
+            axes: [Change::Still; 2],
+            page: true,
+        };
+    }
+    Outcome {
+        axes: [Change::Still; 2],
+        page: !acts(config.policy.zoom) && config.policy.scroll != Propagation::AlwaysConsume,
+    }
+}
+
 // ---- the plot in a page ----
 
+/// The widget under test: the rectangular ones share the shell's input,
+/// the polar, radar, 3D and pie widgets their own drags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Widget {
+    Line,
+    Live,
+    Heatmap,
+    Bars,
+    Candles,
+    Polar,
+    Radar,
+    Surface,
+    Pie,
+}
+
+impl Widget {
+    /// Plot-like: bounds, tick-label strips and the drag actions.
+    fn rectangular(self) -> bool {
+        matches!(
+            self,
+            Self::Line | Self::Live | Self::Heatmap | Self::Bars | Self::Candles
+        )
+    }
+}
+
 struct Page {
+    widget: Widget,
     xs: Vec<f64>,
     ys: Vec<f64>,
     config: Config,
@@ -485,6 +597,7 @@ struct Page {
     rect: Option<egui::Rect>,
     id: Option<egui::Id>,
     primary_drag: Option<DragAction>,
+    following: Option<bool>,
     /// The interaction reported over the frames of one input, OR-ed.
     seen: Seen,
 }
@@ -498,6 +611,28 @@ struct Seen {
     secondary: bool,
 }
 
+macro_rules! configure {
+    ($plot:expr, $c:expr, $page:expr) => {{
+        let mut plot = $plot
+            .primary_drag(if $c.via == Via::Builder {
+                $c.primary
+            } else {
+                DragAction::Pan
+            })
+            .secondary_drag($c.secondary)
+            .allow_zoom($c.zoom)
+            .allow_drag($c.drag)
+            .allow_scroll($c.scroll)
+            .allow_axis_zoom_drag($c.axis_drag)
+            .input_policy($c.policy)
+            .toolbox($page.toolbox);
+        if let Some(modifiers) = $c.modifiers {
+            plot = plot.zoom_modifiers(modifiers);
+        }
+        plot
+    }};
+}
+
 fn show(ui: &mut egui::Ui, page: &mut Page) {
     let mut area = egui::ScrollArea::vertical();
     // Between cells the page returns to its top, as the plot to its data.
@@ -507,30 +642,83 @@ fn show(ui: &mut egui::Ui, page: &mut Page) {
     area.show(ui, |ui| {
         ui.add_space(60.0);
         let c = if page.resetting { base() } else { page.config };
-        let mut plot = Plot::new("matrix")
-            .height(260.0)
-            .primary_drag(if c.via == Via::Builder {
-                c.primary
-            } else {
-                DragAction::Pan
-            })
-            .secondary_drag(c.secondary)
-            .allow_zoom(c.zoom)
-            .allow_drag(c.drag)
-            .allow_scroll(c.scroll)
-            .input_policy(c.policy)
-            .toolbox(page.toolbox);
-        if let Some(modifiers) = c.modifiers {
-            plot = plot.zoom_modifiers(modifiers);
-        }
-        let response = plot.show(ui, |plot_ui| {
-            plot_ui.line(Line::new("signal", page.xs.as_slice(), page.ys.as_slice()));
-        });
+        let (xs, ys) = (page.xs.as_slice(), page.ys.as_slice());
+        let response = match page.widget {
+            Widget::Line => configure!(Plot::new("matrix").height(260.0), c, page)
+                .show(ui, |plot_ui| plot_ui.line(Line::new("signal", xs, ys))),
+            Widget::Heatmap => {
+                configure!(Plot::new("matrix").height(260.0), c, page).show(ui, |plot_ui| {
+                    let columns = (0..20).map(|k| &ys[k * 20..k * 20 + 20]);
+                    plot_ui.heatmap(Heatmap::new("field", &xs[..20], &xs[..20], columns));
+                })
+            }
+            Widget::Bars => configure!(Plot::new("matrix").height(260.0), c, page)
+                .show(ui, |plot_ui| {
+                    plot_ui.bar_chart(BarChart::new("bars", &ys[..40]))
+                }),
+            Widget::Candles => {
+                configure!(Plot::new("matrix").height(260.0), c, page).show(ui, |plot_ui| {
+                    plot_ui.candles(Candles::new(
+                        "price",
+                        &xs[..60],
+                        &ys[..60],
+                        &ys[1..61],
+                        &ys[2..62],
+                        &ys[3..63],
+                    ));
+                })
+            }
+            Widget::Live => {
+                let channels = [&page.ys[..]];
+                let source = MonotonicSlices::new(0.0, 0.05, &channels);
+                let newest = (page.ys.len() - 1) as f64 * 0.05;
+                // A window of the newest quarter: history to pan back into.
+                configure!(
+                    MonotonicPlot::new("matrix")
+                        .height(260.0)
+                        .default_x_bounds(newest * 0.75, newest),
+                    c,
+                    page
+                )
+                .show(ui, |plot_ui| {
+                    plot_ui
+                        .group(MonotonicGroup::new("daq", &source).line(MonotonicLine::new("ch0")));
+                })
+            }
+            Widget::Polar => PolarPlot::new("matrix")
+                .height(260.0)
+                .input_policy(c.policy)
+                .show(ui, |plot_ui| plot_ui.line(Line::new("rose", xs, ys))),
+            Widget::Radar => RadarChart::new("matrix")
+                .height(260.0)
+                .categories(["a", "b", "c", "d", "e"])
+                .input_policy(c.policy)
+                .show(ui, |radar| radar.polygon(RadarPolygon::new("p", &ys[..5]))),
+            Widget::Surface => Plot3D::new("matrix")
+                .height(260.0)
+                .input_policy(c.policy)
+                .show(ui, |plot| {
+                    plot.surface(Surface::new(
+                        "s",
+                        &xs[..10],
+                        &xs[..10],
+                        (0..10).map(|k| &ys[k * 10..k * 10 + 10]),
+                    ));
+                }),
+            Widget::Pie => PieChart::new("matrix")
+                .height(260.0)
+                .input_policy(c.policy)
+                .show(ui, |pie| {
+                    pie.slice(Slice::new("a", 2.0));
+                    pie.slice(Slice::new("b", 3.0));
+                }),
+        };
         page.bounds = response.bounds;
         page.plot_rect = response.plot_rect;
         page.rect = Some(response.response.rect);
         page.id = Some(response.id);
         page.primary_drag = Some(response.primary_drag);
+        page.following = response.following;
         let done = response.interaction;
         page.seen.view_changed |= done.view_changed;
         page.seen.scroll[0] |= done.consumed.scroll[0];
@@ -542,7 +730,7 @@ fn show(ui: &mut egui::Ui, page: &mut Page) {
     });
 }
 
-fn page() -> Harness<'static, Page> {
+fn page(widget: Widget) -> Harness<'static, Page> {
     let render_state = create_render_state(
         default_wgpu_setup(),
         egui_wgpu::RendererOptions::PREDICTABLE,
@@ -565,6 +753,7 @@ fn page() -> Harness<'static, Page> {
                 show(ui, page);
             },
             Page {
+                widget,
                 xs,
                 ys,
                 config: base(),
@@ -575,6 +764,7 @@ fn page() -> Harness<'static, Page> {
                 rect: None,
                 id: None,
                 primary_drag: None,
+                following: None,
                 seen: Seen::default(),
             },
         );
@@ -622,7 +812,9 @@ fn drag(
 }
 
 fn at(page: &Page, region: Region) -> egui::Pos2 {
-    let plot = page.plot_rect.expect("plot rect");
+    let Some(plot) = page.plot_rect else {
+        return page.rect.expect("rect").center();
+    };
     match region {
         Region::Plot => plot.center(),
         Region::XLabels => egui::pos2(plot.center().x, plot.bottom() + 10.0),
@@ -779,17 +971,25 @@ struct Cell {
     problem: Option<String>,
 }
 
-#[test]
-fn every_input_does_what_the_readme_says_under_every_configuration() {
-    let mut harness = page();
-    let whole = harness.state().bounds.expect("bounds");
+/// Runs `inputs` over `regions` under `configs` on `widget`, checking each
+/// cell against the oracle; writes the matrix to `FIGGY_MATRIX_OUT/<widget>.md`.
+fn run(widget: Widget, configs: &[Config], inputs: &[Input], regions: &[Region]) {
+    let mut harness = page(widget);
+    let whole = harness.state().bounds.unwrap_or(PlotBounds {
+        min: [0.0; 2],
+        max: [1.0; 2],
+    });
     let mut cells = Vec::new();
-    for config in configs() {
-        harness.state_mut().toolbox = true;
-        for region in REGIONS {
-            for input in INPUTS {
+    for &config in configs {
+        harness.state_mut().toolbox = widget.rectangular();
+        for &region in regions {
+            for &input in inputs {
                 reset(&mut harness, &config);
-                let tool = choose_tool(&mut harness, &config).err();
+                let tool = if widget.rectangular() {
+                    choose_tool(&mut harness, &config).err()
+                } else {
+                    None
+                };
                 // A double click returns from a zoom: zoom in first with
                 // the defaults.
                 if input == Input::DoubleClick {
@@ -802,7 +1002,7 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
                     harness.state_mut().resetting = false;
                     harness.step();
                 }
-                let before = harness.state().bounds.expect("bounds");
+                let before = harness.state().bounds.unwrap_or(whole);
                 // Every cell starts from the whole data (a double click's
                 // cell from a zoom into it).
                 let start = if input == Input::DoubleClick {
@@ -810,17 +1010,27 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
                 } else {
                     Some(before)
                 };
-                let reset_failed = start.is_some_and(|b| b != whole);
+                let reset_failed = widget.rectangular() && start.is_some_and(|b| b != whole);
                 let top = harness.state().rect.expect("rect").top();
                 harness.state_mut().seen = Seen::default();
                 apply(&mut harness, input, region);
                 let state = harness.state();
-                let after = state.bounds.expect("bounds");
-                let got = Outcome {
+                let after = state.bounds.unwrap_or(whole);
+                let mut got = Outcome {
                     axes: classify(before, after),
                     page: (state.rect.expect("rect").top() - top).abs() > 1.0,
                 };
-                let expected = expect(&config, input, region);
+                let following = state.following;
+                let (expected, follow) = match widget {
+                    Widget::Live => expect_live(&config, input, region),
+                    widget if widget.rectangular() => (expect(&config, input, region), None),
+                    widget => {
+                        // Their own drags and zoom: only what reaches the
+                        // page is the shell's.
+                        got.axes = [Change::Still; 2];
+                        (expect_other(&config, widget), None)
+                    }
+                };
                 let seen = state.seen;
                 let mut problem = tool;
                 if reset_failed {
@@ -831,10 +1041,28 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
                         .get_or_insert_with(String::new)
                         .push_str("outcome differs");
                 }
+                // A live plot: the follow as the README states, and an x zoom
+                // while following keeps the right edge.
+                if let Some(follow) = follow {
+                    if following != Some(follow) {
+                        problem
+                            .get_or_insert_with(String::new)
+                            .push_str(&format!(" following {following:?}"));
+                    }
+                    if follow
+                        && got.axes[0] == Change::ZoomIn
+                        && (after.max[0] - before.max[0]).abs()
+                            > 1e-6 * (before.max[0] - before.min[0])
+                    {
+                        problem
+                            .get_or_insert_with(String::new)
+                            .push_str(" the right edge moved");
+                    }
+                }
                 // The report: a moved view is reported, a still one not; a
                 // wheel the plot panned with is reported taken.
                 let moved = got.axes != [Change::Still; 2];
-                if seen.view_changed != moved {
+                if widget.rectangular() && seen.view_changed != moved {
                     problem
                         .get_or_insert_with(String::new)
                         .push_str(&format!(" view_changed {}", seen.view_changed));
@@ -858,8 +1086,10 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
                         .get_or_insert_with(String::new)
                         .push_str(" a zoom not reported");
                 }
+                // (A pie has no scroll to take: `PieChart::input_policy`.)
                 if input.is_wheel()
                     && !zoomed
+                    && widget != Widget::Pie
                     && config.policy.scroll == Propagation::AlwaysConsume
                     && !(seen.scroll[0] || seen.scroll[1])
                 {
@@ -870,6 +1100,7 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
                 // A sample of captures: each configuration's left drag on the
                 // plot, the toolbox showing the tool in effect.
                 if let Ok(dir) = std::env::var("FIGGY_MATRIX_SHOTS")
+                    && widget == Widget::Line
                     && input == Input::LeftDrag
                     && region == Region::Plot
                 {
@@ -894,7 +1125,8 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
         }
     }
     let failing: Vec<&Cell> = cells.iter().filter(|cell| cell.problem.is_some()).collect();
-    if let Ok(path) = std::env::var("FIGGY_MATRIX_OUT") {
+    if let Ok(dir) = std::env::var("FIGGY_MATRIX_OUT") {
+        let path = format!("{dir}/{widget:?}.md");
         use std::fmt::Write as _;
         let mut table = String::from(
             "| Configuration | Input | Region | Expected | Got | Page | Reported | Pass |\n|---|---|---|---|---|---|---|---|\n",
@@ -921,7 +1153,7 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
     }
     assert!(
         failing.is_empty(),
-        "{} of {} cells fail:\n{}",
+        "{widget:?}: {} of {} cells fail:\n{}",
         failing.len(),
         cells.len(),
         failing
@@ -940,6 +1172,59 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// The widgets' cells: the full matrix on `Plot` and `MonotonicPlot`; the
+/// wheel, drag and propagation rows on the other rectangular widgets; the
+/// wheel's propagation rows on the polar, radar, 3D and pie widgets.
+#[test]
+fn every_input_does_what_the_readme_says_on_a_plot() {
+    run(Widget::Line, &configs(), &INPUTS, &REGIONS);
+}
+
+#[test]
+fn every_input_does_what_the_readme_says_on_a_live_plot() {
+    run(Widget::Live, &configs(), &INPUTS, &REGIONS);
+}
+
+/// The defaults, the masks and every propagation.
+fn shared_configs() -> Vec<Config> {
+    configs()
+        .into_iter()
+        .filter(|config| {
+            config.name == "defaults"
+                || config.name.starts_with("masks")
+                || config.name.contains("PassThrough")
+                || config.name.contains("AlwaysConsume")
+                || config.name.contains("ConsumeWhenUsed")
+        })
+        .collect()
+}
+
+const SHARED_INPUTS: [Input; 5] = [
+    Input::Wheel,
+    Input::ShiftWheel,
+    Input::CtrlWheel,
+    Input::LeftDrag,
+    Input::RightDrag,
+];
+
+#[test]
+fn the_wheel_drag_and_propagation_rows_hold_on_every_rectangular_widget() {
+    for widget in [Widget::Heatmap, Widget::Bars, Widget::Candles] {
+        run(widget, &shared_configs(), &SHARED_INPUTS, &REGIONS);
+    }
+}
+
+#[test]
+fn the_propagation_rows_hold_on_the_polar_radar_3d_and_pie_widgets() {
+    let configs: Vec<Config> = shared_configs()
+        .into_iter()
+        .filter(|config| !config.name.starts_with("masks"))
+        .collect();
+    for widget in [Widget::Polar, Widget::Radar, Widget::Surface, Widget::Pie] {
+        run(widget, &configs, &[Input::Wheel], &[Region::Plot]);
+    }
 }
 
 /// On a live plot, a `ScaleX` drag keeps the right edge on the newest

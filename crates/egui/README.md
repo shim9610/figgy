@@ -130,9 +130,10 @@ and the right edge stays on the newest sample. x and y are independent.
 | Input while following | Result |
 |---|---|
 | Zoom or pan of y | y changes; the plot keeps following |
-| Zoom of x | The window's span changes and its right edge stays on the newest sample, wherever the pointer is |
+| Zoom of x (scroll, pinch, `ScaleX`, a drag on the x tick labels) | The window's span changes and its right edge stays on the newest sample, wherever the pointer is |
 | Pan back in x (a drag or scroll mostly along x, towards older samples), or a box zoom | The follow pauses: the window stays where it was put while samples keep arriving |
-| Pan forward until the right edge reaches the newest sample | The follow resumes there |
+| Pan forward (nothing newer to reach) | Dropped: nothing moves and nothing is reported |
+| Pan forward, while paused, until the right edge reaches the newest sample | The follow resumes there |
 | Double click | The follow resumes, autoscaled |
 
 `.follow(false)` starts a plot paused. `PlotResponse::following` reports
@@ -610,8 +611,9 @@ it. Nothing changes for a host that sets nothing.
 | Secondary drag | Zooms to the dragged box | `.secondary_drag(DragAction::…)` (`allow_boxed_zoom(false)` is `.secondary_drag(DragAction::None)`) |
 | Scroll | Pans | `allow_scroll(bool or [x, y])` |
 | Ctrl + scroll, pinch | Zooms around the pointer | `allow_zoom(bool or [x, y])`; `.zoom_modifiers(ZoomModifiers::new(..))` for other keys |
-| Ctrl + scroll over an axis's tick labels | Zooms only that axis | — |
-| Drag on an axis's tick labels | Zooms that axis, right or down zooming in (as in egui_plot) | `allow_axis_zoom_drag(bool or [x, y])` |
+| Ctrl + scroll over an axis's tick labels | Zooms only that axis, for the whole gesture (a layout that moves the plot under the pointer mid-zoom does not change the axis) | — |
+| Primary drag on an axis's tick labels | Zooms that axis, right or down zooming in (as in egui_plot). Where the axis may not zoom (`allow_zoom` off for it, or `allow_axis_zoom_drag` off), it is a primary drag on the plot: the primary action, or nothing under `primary_drag_propagation(PassThrough)` | `allow_axis_zoom_drag(bool or [x, y])` |
+| Secondary drag on an axis's tick labels | The secondary action, as anywhere on the plot: the axis zoom is the primary button's | `.secondary_drag(DragAction::…)` |
 | Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zoom only x, only y (egui's horizontal and vertical scroll modifiers) | `ZoomModifiers::x_only`, `y_only` |
 | Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
 | Click a legend entry | Hides or shows its item | — |
