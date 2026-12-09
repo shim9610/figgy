@@ -5699,3 +5699,107 @@ fn two_live_plots_with_the_same_line_names_both_draw() {
         );
     }
 }
+
+/// A zoom of a live plot fits its layout to the new tick labels, as a
+/// general plot's does: the y labels of a deep zoom (`-0.0025`) are wider
+/// than those of the whole data (`0.5`), and the plot's left band grows to
+/// hold them instead of cutting them.
+#[test]
+fn a_live_plot_fits_its_layout_to_the_labels_of_a_zoom() {
+    let mut harness = harness(
+        &render_state(),
+        (640.0, 360.0),
+        1.0,
+        show_live,
+        live(100_000),
+    );
+    harness.run_steps(3);
+    let before = harness.state().seen.plot_rect.expect("plot rect");
+    for _ in 0..4 {
+        harness.hover_at(before.center());
+        harness.step();
+        harness.event(egui::Event::Zoom(3.7));
+        harness.run_steps(3);
+    }
+    no_errors_in(&harness.state().seen);
+    let after = harness.state().seen.plot_rect.expect("plot rect");
+    let bounds = harness.state().seen.bounds.expect("bounds");
+    assert!(
+        bounds.max[1] - bounds.min[1] < 0.05,
+        "zoomed in on y: {bounds:?}"
+    );
+    assert!(
+        after.left() > before.left() + 8.0,
+        "the left band grew for the wider labels: {before:?} -> {after:?}"
+    );
+    // No label ink is cut at the chart's left edge: the leftmost columns
+    // of the widget hold only the background.
+    let image = harness.render().expect("render");
+    let rect = harness.state().seen.rect.expect("rect");
+    let bg = *image.get_pixel(rect.left() as u32 + 1, rect.bottom() as u32 - 2);
+    let x0 = rect.left() as u32;
+    let cut = (x0..x0 + 3)
+        .flat_map(|x| (after.top() as u32..after.bottom() as u32).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let p = image.get_pixel(x, y).0;
+            (0..3).any(|c| (i32::from(p[c]) - i32::from(bg.0[c])).abs() > 24)
+        })
+        .count();
+    assert_eq!(cut, 0, "label ink at the left edge");
+}
+
+/// The hover pick is asked again when the view moves under a still
+/// pointer: after a pan the tooltip's sample is the one under the
+/// pointer, not the one the pointer was over before.
+#[test]
+fn a_live_plot_panned_under_a_still_pointer_picks_the_sample_now_under_it() {
+    let mut harness = harness(
+        &render_state(),
+        (640.0, 360.0),
+        1.0,
+        show_live,
+        live(100_000),
+    );
+    harness.run_steps(3);
+    let rect = harness.state().seen.plot_rect.expect("plot rect");
+    // Zoomed in first, so there is history to pan back into.
+    harness.hover_at(rect.center());
+    harness.step();
+    harness.event(egui::Event::Zoom(4.0));
+    harness.run_steps(4);
+    let at = egui::pos2(rect.left() + rect.width() * 0.8, rect.center().y);
+    harness.hover_at(at);
+    harness.run_steps(4);
+    let index = |harness: &Harness<'_, Live>| match &harness.state().seen.hovered {
+        Some(DataIndex::Point { index, .. }) => Some(*index),
+        _ => None,
+    };
+    let first = index(&harness);
+    // A scroll along x pans the view back (pausing the follow); the
+    // pointer stays where it is.
+    let bounds = harness.state().seen.bounds.expect("bounds");
+    for _ in 0..3 {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 120.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::SHIFT,
+        });
+        harness.run_steps(4);
+    }
+    harness.run_steps(20);
+    let zoomed = harness.state().seen.bounds.expect("bounds");
+    assert_ne!(zoomed, bounds, "the view moved");
+    let fraction = f64::from((at.x - rect.left()) / rect.width());
+    let x = zoomed.min[0] + fraction * (zoomed.max[0] - zoomed.min[0]);
+    let expected = (x / 1e-3).round() as i64;
+    let now = index(&harness).expect("a sample is hovered");
+    // Within the pick's reach: a few pixel columns of samples.
+    let per_px = (zoomed.max[0] - zoomed.min[0]) / 1e-3 / f64::from(rect.width());
+    let reach = (4.0 * per_px).ceil() as i64;
+    assert!(
+        (now as i64 - expected).abs() <= reach,
+        "the hovered sample follows the pan: before {first:?}, now {now}, under the pointer {expected}"
+    );
+}

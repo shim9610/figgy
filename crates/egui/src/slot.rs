@@ -333,8 +333,12 @@ pub(crate) struct Pointer {
     /// The pending hover pick and where it was asked.
     pub(crate) hover_ticket: Option<GpuDataPickTicket>,
     pub(crate) hover_at: Option<[f32; 2]>,
-    /// Set when the pointer moved since the pending pick was submitted.
+    /// Set when the pointer moved since the pending pick was submitted,
+    /// or the view did (`hover_view`).
     pub(crate) hover_stale: bool,
+    /// The bounds the last hover pick was asked at: a zoom or pan under a
+    /// still pointer puts other data under it.
+    pub(crate) hover_view: Option<crate::PlotBounds>,
     /// The last resolved hover pick.
     pub(crate) hovered: Option<PickedData>,
 }
@@ -354,6 +358,7 @@ impl Pointer {
             hover_ticket: None,
             hover_at: None,
             hover_stale: false,
+            hover_view: None,
             hovered: None,
         }
     }
