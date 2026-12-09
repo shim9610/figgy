@@ -5,8 +5,9 @@
 //!
 //! - [`Plot`]: lines, points, bars, histograms, heatmaps, box plots,
 //!   candles and bands ([`Line`], [`Points`], [`BarChart`], [`Histogram`],
-//!   [`Heatmap`], [`BoxPlot`], [`Candles`], [`Band`]), with annotations
-//!   ([`Text`], [`Note`], [`HLine`], [`VLine`], [`Span`], [`Arrows`]). An
+//!   [`Heatmap`], [`BoxPlot`], [`Candles`], [`Band`]). Annotations are
+//!   not part of this release; they return once the renderer's annotation
+//!   path is reworked (#603). An
 //!   item takes the host's data as any [`ColumnSource`], such as `&[f64]`;
 //!   the plot uploads it to the GPU on first use and again only when the
 //!   item's `revision` or length changes.
@@ -49,6 +50,10 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+// Annotations are not public in this release: the renderer's annotation
+// layer re-rasterizes at panel size on every view change (#603). The code
+// stays for when that path is reworked.
+#[allow(dead_code)]
 mod annotations;
 mod buffer;
 mod context;
@@ -70,7 +75,6 @@ mod slot;
 mod style;
 mod summary;
 
-pub use annotations::{Arrows, Axis, HLine, Note, Span, Text, VLine};
 pub use buffer::MonotonicBuffer;
 #[cfg(feature = "test-internals")]
 #[doc(hidden)]

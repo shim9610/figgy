@@ -13,8 +13,8 @@ as at a hundred million, and the plot keeps no copy of them (see
 |---|---|
 | ![Gallery, dark](assets/egui-gallery-dark.png) | ![Gallery, light](assets/egui-gallery-light.png) |
 
-*The `gallery` example in an eframe window: lines with a filled area and
-annotations (a span, a reference line, an arrow and a boxed note), points
+*The `gallery` example in an eframe window: lines with a filled area,
+points
 with error bars, bars, a histogram the host binned, a heatmap, a
 `MonotonicPlot` sliding through a million samples, box plots of the host's
 summaries, 20,000 candlesticks the widget summarises at the panel's size
@@ -66,12 +66,11 @@ if let Some(hovered) = &response.hovered {
   pan keeps it, and a pick of a summary candle reports
   `DataIndex::Range { first, last }` of the host rows it covers.
   `.summarize(false)` draws every candle.
-- **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
-  and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
-  and drawn on figgy's annotation layer. With `.edit_decorations(true)` a
-  click selects one (`PlotResponse::selected_annotation` names it) and a
-  drag moves it; the moved position stays, across restyles, until the host
-  changes the plot's annotations.
+- **Annotations** (text, notes, reference lines, spans, arrows) are not
+  part of this release. The renderer's annotation layer is redrawn at the
+  plot's full size on every pan or zoom, which stutters at large sizes; it
+  is being reworked ([#603](https://github.com/shim9610/figgy/issues/603)),
+  and annotations return with it.
 - **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
   of yours. The plot uploads it to the GPU on first use and again only
   when the item's `revision` or length changes; the GPU pool holds the only
@@ -235,8 +234,6 @@ PieChart::new("share").donut(0.4).show(ui, |pie| {
   donut, with labels inside or outside. Its slices are the chart's
   document: figgy's radial chart holds at most 64 slices per ring and 8
   rings. A hover or click reports `DataIndex::Slice { ring, index }`.
-- On these three, annotations (`Text`, `Note`, `Arrows`) sit at fractions
-  of the plot area, the anchors polar axes and pies draw.
 
 ### 3D plots
 
@@ -273,7 +270,6 @@ Plot3D::new("terrain")
   between ticks, where the host wants its own. The renderer thins the
   labels of a box axis that is short on screen (#576), so a small plot
   needs none.
-- Annotations sit at fractions of the plot area, as on polar plots.
 
 ## Performance
 
@@ -648,7 +644,7 @@ it. Nothing changes for a host that sets nothing.
 | Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)` |
 | Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
-| Drag the title, legend, axes, labels, colour bar, plot area, annotations | Locked | `.edit_decorations(true)` (see below) |
+| Drag the title, legend, axes, labels, colour bar, plot area | Locked | `.edit_decorations(true)` (see below) |
 
 The drag actions: `Pan`; `BoxZoom` zooms to the dragged box; `ZoomX` and
 `ZoomY` zoom that axis to the dragged span (a box on one axis); `ScaleX`
@@ -691,7 +687,7 @@ vertical wheel while keeping horizontal panning.
 scroll area with a propagation switch.
 
 The typesetting is locked by default: the title, legend, axes and their
-titles, tick labels, colour bar, plot area, annotations and slice labels
+titles, tick labels, colour bar, plot area and slice labels
 take no pointer and show no selection box, and a drag that starts on one
 pans (or orbits) as a drag on the plot does. Pan, zoom, box zoom, reset,
 hover, data selection, the arrow keys, a legend click and the live
