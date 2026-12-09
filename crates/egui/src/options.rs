@@ -78,7 +78,14 @@ pub(crate) struct Options {
     pub(crate) allow_zoom: egui::Vec2b,
     pub(crate) allow_drag: egui::Vec2b,
     pub(crate) allow_scroll: egui::Vec2b,
-    pub(crate) allow_boxed_zoom: bool,
+    /// What a primary drag on the plot does, until a tool is chosen.
+    pub(crate) primary_drag: crate::DragAction,
+    /// What a secondary drag on the plot does.
+    pub(crate) secondary_drag: crate::DragAction,
+    /// The widget's own zoom modifiers; `None` follows egui's.
+    pub(crate) zoom_modifiers: Option<crate::ZoomModifiers>,
+    /// Which inputs the widget consumes.
+    pub(crate) input: crate::InputPolicy,
     pub(crate) allow_double_click_reset: bool,
     pub(crate) allow_plot_area_edit: bool,
     pub(crate) show_grid: bool,
@@ -117,7 +124,10 @@ impl Default for Options {
             allow_zoom: egui::Vec2b::TRUE,
             allow_drag: egui::Vec2b::TRUE,
             allow_scroll: egui::Vec2b::TRUE,
-            allow_boxed_zoom: true,
+            primary_drag: crate::DragAction::Pan,
+            secondary_drag: crate::DragAction::BoxZoom,
+            zoom_modifiers: None,
+            input: crate::InputPolicy::default(),
             allow_double_click_reset: true,
             allow_plot_area_edit: false,
             show_grid: true,
@@ -252,10 +262,120 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// Zoom to a box dragged with the secondary button (default: on).
+            /// Zoom to a box dragged with the secondary button (default: on):
+            /// an alias of `.secondary_drag(DragAction::BoxZoom)` when on and
+            /// `.secondary_drag(DragAction::None)` when off.
             pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
-                self.options.allow_boxed_zoom = on;
+                self.options.secondary_drag = if on {
+                    $crate::DragAction::BoxZoom
+                } else {
+                    $crate::DragAction::None
+                };
                 self
+            }
+
+            /// What a drag with the primary button does on a rectangular
+            /// plot (default [`DragAction::Pan`](crate::DragAction::Pan)).
+            /// A tool chosen at run time (the toolbox or
+            /// `set_primary_drag`) takes its place until reset.
+            pub fn primary_drag(mut self, action: $crate::DragAction) -> Self {
+                self.options.primary_drag = action;
+                self
+            }
+
+            /// What a drag with the secondary button does on a rectangular
+            /// plot (default [`DragAction::BoxZoom`](crate::DragAction::BoxZoom)).
+            pub fn secondary_drag(mut self, action: $crate::DragAction) -> Self {
+                self.options.secondary_drag = action;
+                self
+            }
+
+            /// The modifiers this widget zooms with, in place of egui's
+            /// `InputOptions` ([`ZoomModifiers`](crate::ZoomModifiers)).
+            pub fn zoom_modifiers(mut self, modifiers: $crate::ZoomModifiers) -> Self {
+                self.options.zoom_modifiers = Some(modifiers);
+                self
+            }
+
+            /// Which inputs the widget consumes and which it leaves to its
+            /// parent ([`InputPolicy`](crate::InputPolicy)).
+            pub fn input_policy(mut self, policy: $crate::InputPolicy) -> Self {
+                self.options.input = policy;
+                self
+            }
+
+            /// Whether the widget takes the scroll that pans
+            /// ([`InputPolicy::scroll`](crate::InputPolicy::scroll)).
+            pub fn scroll_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.scroll = propagation;
+                self
+            }
+
+            /// Whether the widget takes a zoom
+            /// ([`InputPolicy::zoom`](crate::InputPolicy::zoom)).
+            pub fn zoom_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.zoom = propagation;
+                self
+            }
+
+            /// Whether the widget takes a primary drag
+            /// ([`InputPolicy::primary_drag`](crate::InputPolicy::primary_drag)).
+            pub fn primary_drag_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.primary_drag = propagation;
+                self
+            }
+
+            /// Whether the widget takes a secondary drag
+            /// ([`InputPolicy::secondary_drag`](crate::InputPolicy::secondary_drag)).
+            pub fn secondary_drag_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.secondary_drag = propagation;
+                self
+            }
+
+            /// Whether the widget takes a click
+            /// ([`InputPolicy::click`](crate::InputPolicy::click)).
+            pub fn click_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.click = propagation;
+                self
+            }
+
+            /// Whether the widget takes a double click
+            /// ([`InputPolicy::double_click`](crate::InputPolicy::double_click)).
+            pub fn double_click_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.double_click = propagation;
+                self
+            }
+
+            /// Whether the widget takes the arrow keys and Escape
+            /// ([`InputPolicy::keys`](crate::InputPolicy::keys)).
+            pub fn key_propagation(mut self, propagation: $crate::Propagation) -> Self {
+                self.options.input.keys = propagation;
+                self
+            }
+
+            /// Sets the primary drag action of the plot `id` from code: an
+            /// app's own toolbar, or the built-in toolbox, which shares this
+            /// state. It holds until set again or reset; read it back from
+            /// [`PlotResponse::primary_drag`](crate::PlotResponse::primary_drag).
+            ///
+            /// ```no_run
+            /// # fn ui(ui: &mut egui::Ui) {
+            /// use egui_figure::{DragAction, Plot};
+            ///
+            /// let id = Plot::new("chart").id();
+            /// if ui.button("Zoom X").clicked() {
+            ///     Plot::set_primary_drag(ui.ctx(), id, DragAction::ZoomX);
+            /// }
+            /// # }
+            /// ```
+            pub fn set_primary_drag(ctx: &egui::Context, id: egui::Id, action: $crate::DragAction) {
+                $crate::shell::request_primary_drag(ctx, id, Some(action));
+            }
+
+            /// Returns the plot `id`'s primary drag to the builder's
+            /// `.primary_drag(..)`.
+            pub fn reset_primary_drag(ctx: &egui::Context, id: egui::Id) {
+                $crate::shell::request_primary_drag(ctx, id, None);
             }
 
             /// Let the user select, move and resize the plot's typesetting
