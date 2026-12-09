@@ -611,6 +611,7 @@ it. Nothing changes for a host that sets nothing.
 | Scroll | Pans | `allow_scroll(bool or [x, y])` |
 | Ctrl + scroll, pinch | Zooms around the pointer | `allow_zoom(bool or [x, y])`; `.zoom_modifiers(ZoomModifiers::new(..))` for other keys |
 | Ctrl + scroll over an axis's tick labels | Zooms only that axis | — |
+| Drag on an axis's tick labels | Zooms that axis, right or down zooming in (as in egui_plot) | `allow_axis_zoom_drag(bool or [x, y])` |
 | Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zoom only x, only y (egui's horizontal and vertical scroll modifiers) | `ZoomModifiers::x_only`, `y_only` |
 | Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
 | Click a legend entry | Hides or shows its item | — |

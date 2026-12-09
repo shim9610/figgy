@@ -69,8 +69,8 @@ What to look at:
 
 ## Input as an app configures it
 
-An app-side toolbar choosing what a left drag does, and a plot inside a
-scrolling page.
+An app-side toolbar choosing what a left drag does, a help panel listing
+the plot's bindings as configured now, and a plot inside a scrolling page.
 
 ```powershell
 cargo run --release -p egui_figure --example custom_input
@@ -78,13 +78,16 @@ cargo run --release -p egui_figure --example custom_input
 
 What to look at:
 
-- The toolbar's Pan, Box zoom, Zoom X, Zoom Y and Nothing choose the left
-  drag; the highlighted one is what the plot reports back.
-- With "Wheel scrolls the page" off, the wheel over the plot pans it and
-  the page stays; on, the page scrolls over the plot.
-- With "Alt + wheel zooms" on, Alt + wheel zooms and Ctrl + wheel does not.
-- The status line shows what the plot did: view changed, tool changed,
-  picked, and which scroll it took.
+- The help panel on the right lists every binding as the plot is set up
+  now; tick a box or pick a tool and watch it change.
+- The status line at the bottom says, every frame, what the plot did with
+  your last input, or that it passed it to the page.
+- Drag on the x axis's numbers: x zooms (right zooms in). Same on the y
+  axis's numbers.
+- With "Wheel scrolls the page" on, the wheel over the plot scrolls the
+  page; off, it pans the plot and the page stays.
+- With "Alt + wheel zooms" on, Alt + wheel zooms, Alt + Ctrl zooms y only,
+  and Ctrl + wheel does not zoom.
 
 ## The live monotonic demo
 
