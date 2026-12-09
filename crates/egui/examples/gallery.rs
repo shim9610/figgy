@@ -250,17 +250,21 @@ fn candles() -> [Vec<f64>; 5] {
         };
         f64::from(fmix(i as u32 ^ fmix(stream ^ 0x9E37_79B9)) >> 8) / 16_777_216.0
     };
-    let mut price = 100.0_f64;
+    // A multiplicative walk (log returns), so a price stays positive, with
+    // a weak pull back towards 100 and a slow swing: it wanders over the
+    // 20,000 periods without drifting away.
+    let mut log_price = 100.0_f64.ln();
     for i in 0..CANDLES {
         let d = i as f64;
-        let o = price;
-        let c = o + (noise(i, 1) - 0.5) * 1.6 + 0.04 * (d * 0.002).sin();
+        let o = log_price.exp();
+        log_price += (noise(i, 1) - 0.5) * 0.016 + 0.0004 * (d * 0.002).sin()
+            - 0.002 * (log_price - 100.0_f64.ln());
+        let c = log_price.exp();
         t.push(d);
         open.push(o);
         close.push(c);
-        high.push(o.max(c) + 0.5 * noise(i, 2));
-        low.push(o.min(c) - 0.5 * noise(i, 3));
-        price = c;
+        high.push(o.max(c) * (1.0 + 0.005 * noise(i, 2)));
+        low.push(o.min(c) * (1.0 - 0.005 * noise(i, 3)));
     }
     [t, open, high, low, close]
 }
