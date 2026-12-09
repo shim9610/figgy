@@ -20,6 +20,39 @@ pub enum Step {
     Live,
 }
 
+/// What the samples show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pattern {
+    /// A slow swing, a faster tone and noise, in seconds.
+    #[default]
+    Signal,
+    /// A verification pattern over the logical sample index `i` (x is `i`):
+    /// see [`ruler`].
+    Ruler,
+}
+
+/// The ruler's value at logical sample index `i`: a staircase `i mod 100`
+/// (a straight 45° staircase at sample level, any missing, repeated or
+/// shifted sample a visible break; zoomed out it fills `0..=99` exactly),
+/// and at every multiple of `10^k` for `k` in 3..=8 a spike of
+/// `100 + 20 k` (the largest such `k`), so each decade shows as spikes of
+/// known height and spacing, on the tick that names its index.
+pub fn ruler(i: u64) -> f32 {
+    let mut decade = 0;
+    let mut step = 1_000_u64;
+    for k in 3..=8 {
+        if i.is_multiple_of(step) {
+            decade = k;
+        }
+        step *= 10;
+    }
+    if decade > 0 {
+        (100 + 20 * decade) as f32
+    } else {
+        (i % 100) as f32
+    }
+}
+
 /// A sine table: the signal is a few lookups and a hash per sample, so a
 /// chunk of ten million fills in tens of milliseconds.
 const TABLE: usize = 1 << 12;
@@ -35,6 +68,8 @@ pub struct Retained<const N: usize> {
     owed: f64,
     /// The last step's kind.
     pub last: Step,
+    /// What the samples show.
+    pub pattern: Pattern,
     /// Generation scratch, one per channel, reused every step.
     scratch: [Vec<f32>; N],
     table: [f32; TABLE],
@@ -54,11 +89,23 @@ impl<const N: usize> Retained<N> {
             rate,
             owed: 0.0,
             last: Step::Idle,
+            pattern: Pattern::Signal,
             scratch: std::array::from_fn(|_| Vec::new()),
             table: std::array::from_fn(|i| {
                 (i as f64 / TABLE as f64 * std::f64::consts::TAU).sin() as f32
             }),
         }
+    }
+
+    /// The samples as `pattern`. The ruler's x is the logical sample index
+    /// (an interval of 1); the signal's is seconds at `rate`. Call before
+    /// the first step.
+    pub fn with_pattern(mut self, pattern: Pattern) -> Self {
+        if pattern == Pattern::Ruler {
+            self.buffer = MonotonicBuffer::new(N, 0.0, 1.0).retain(self.target);
+        }
+        self.pattern = pattern;
+        self
     }
 
     /// Whether the history is still filling up to the target.
@@ -83,13 +130,22 @@ impl<const N: usize> Retained<N> {
     fn push(&mut self, n: usize) {
         let from = self.buffer.pushed() as usize;
         let table = &self.table;
+        let pattern = self.pattern;
         // One thread per channel generates the chunk; the push writes it
         // into the ring.
         std::thread::scope(|scope| {
             for (c, scratch) in self.scratch.iter_mut().enumerate() {
                 scope.spawn(move || {
                     scratch.clear();
-                    scratch.extend((from..from + n).map(|i| sample(table, c, i)));
+                    match pattern {
+                        Pattern::Signal => {
+                            let seed = fmix32(c as u32 ^ 0x9E37_79B9);
+                            scratch.extend((from..from + n).map(|i| sample(table, c, seed, i)));
+                        }
+                        Pattern::Ruler => {
+                            scratch.extend((from..from + n).map(|i| ruler(i as u64)));
+                        }
+                    }
                 });
             }
         });
@@ -157,11 +213,23 @@ impl<const N: usize> Retained<N> {
     }
 }
 
+/// murmur3's 32-bit finaliser: every input bit reaches every output bit,
+/// so neighbouring indices give unrelated values (no sawtooth when zoomed
+/// in to single samples).
+fn fmix32(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 16;
+    h
+}
+
 /// Sample `i` of channel `c`: a slow swing, a faster tone and noise.
-fn sample(table: &[f32; TABLE], c: usize, i: usize) -> f32 {
+fn sample(table: &[f32; TABLE], c: usize, seed: u32, i: usize) -> f32 {
     let at = |period: usize| table[(i.wrapping_mul(TABLE) / period) % TABLE];
-    let mut h = (i as u32 ^ (c as u32).wrapping_mul(0x9E37_79B1)).wrapping_mul(0x85EB_CA77);
-    h ^= h >> 15;
+    // Seeded by the index and the channel (`seed`, the channel's hash).
+    let h = fmix32(i as u32 ^ seed);
     let noise = (h >> 8) as f32 / 16_777_216.0 - 0.5;
     let offset = c as f32 * 2.5;
     offset
