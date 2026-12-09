@@ -255,8 +255,9 @@ macro_rules! plot_builders {
 
             /// A small row of tools in the plot's top right corner (default:
             /// off): Pan, Box (a primary drag zooms to its box), X and Y (a
-            /// primary drag zooms that axis to its span) and Fit (back to
-            /// the automatic bounds). The chosen tool decides what a primary
+            /// primary drag zooms that axis to its span), Sx and Sy (a
+            /// primary drag scales that axis while it moves) and Fit (back
+            /// to the automatic bounds). The chosen tool decides what a primary
             /// drag does; the secondary drag's box zoom stays. Rectangular
             /// plots only: a polar plot, a radar chart or a 3D plot shows
             /// none.

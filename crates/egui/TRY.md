@@ -84,6 +84,9 @@ What to look at:
   your last input, or that it passed it to the page.
 - Drag on the x axis's numbers: x zooms (right zooms in). Same on the y
   axis's numbers.
+- Pick Scale X or Scale Y: a left drag inside the plot scales that axis
+  while you move, the same as a drag on its numbers. Zoom X and Zoom Y
+  instead zoom to the span you mark.
 - With "Wheel scrolls the page" on, the wheel over the plot scrolls the
   page; off, it pans the plot and the page stays.
 - With "Alt + wheel zooms" on, Alt + wheel zooms, Alt + Ctrl zooms y only,

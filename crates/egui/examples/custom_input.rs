@@ -73,6 +73,8 @@ impl App {
             DragAction::BoxZoom => "zooms to the box you drag",
             DragAction::ZoomX => "zooms x to the span you drag",
             DragAction::ZoomY => "zooms y to the span you drag",
+            DragAction::ScaleX => "scales x while you drag (right zooms in)",
+            DragAction::ScaleY => "scales y while you drag (down zooms in)",
             _ => "does nothing",
         };
         let wheel = if self.page_scrolls {
@@ -157,6 +159,8 @@ impl App {
                 egui_figure::DragAction::BoxZoom => "zooms to the box",
                 egui_figure::DragAction::ZoomX => "zooms x to the span",
                 egui_figure::DragAction::ZoomY => "zooms y to the span",
+                egui_figure::DragAction::ScaleX => "scales x",
+                egui_figure::DragAction::ScaleY => "scales y",
                 _ => "does nothing",
             };
             let state = if r.drag_stopped_by(primary) {
@@ -229,6 +233,16 @@ impl App {
                         "Zoom Y",
                         DragAction::ZoomY,
                         "A left drag marks a y span; the plot zooms y to it.",
+                    ),
+                    (
+                        "Scale X",
+                        DragAction::ScaleX,
+                        "A left drag scales x while it moves: right zooms in, left out.",
+                    ),
+                    (
+                        "Scale Y",
+                        DragAction::ScaleY,
+                        "A left drag scales y while it moves: down zooms in, up out.",
                     ),
                     ("Nothing", DragAction::None, "A left drag does nothing."),
                 ] {
@@ -519,6 +533,16 @@ fn drive(dir: &std::path::Path) -> Result<(), String> {
         (
             "left drag with Zoom X",
             Input::Drag(primary, egui::vec2(-80.0, -40.0), egui::vec2(60.0, 30.0)),
+        ),
+        ("toolbar: Scale X", Input::Toolbar("Scale X")),
+        (
+            "left drag with Scale X",
+            Input::Drag(primary, egui::vec2(-40.0, 0.0), egui::vec2(60.0, 0.0)),
+        ),
+        ("toolbar: Scale Y", Input::Toolbar("Scale Y")),
+        (
+            "left drag with Scale Y",
+            Input::Drag(primary, egui::vec2(0.0, -30.0), egui::vec2(0.0, 40.0)),
         ),
         ("toolbar: Pan", Input::Toolbar("Pan")),
         ("double click", Input::DoubleClick),
