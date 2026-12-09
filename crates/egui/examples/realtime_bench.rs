@@ -61,7 +61,11 @@
 //!   median and p95 frame time and the median upload time over the last
 //!   120 frames. Tab, or the button, switches between `Plot` and egui_plot
 //!   on the same data where egui_plot has the item; Space pauses and
-//!   resumes the drive; D steps to the next drive.
+//!   resumes the drive; D steps to the next drive. A demo's candles are
+//!   summarised as the widget does by default (coarser periods once
+//!   candles would draw narrower than about 3 px, the period in the
+//!   legend, `price (64:1)`); `--no-summary` draws every candle. Measured
+//!   rows draw every candle unless `--summary` is given.
 //!
 //! figgy keeps a context's columns in one GPU buffer, so the data a plot
 //! can hold is bounded by the device's `max_storage_buffer_binding_size`
@@ -100,8 +104,8 @@ use std::time::{Duration, Instant};
 
 use egui_figure::{
     BarChart, Candles, ColumnLanes, ColumnPairWriter, ColumnSource, FiggyContext, FiggyOptions,
-    Heatmap, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicSlices, Plot, Points,
-    PolarPlot,
+    Heatmap, Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicSlices, Plot,
+    Points, PolarPlot,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,6 +240,10 @@ struct Args {
     default_limits: bool,
     /// Where to save the last measured frame, to look at what was drawn.
     png: Option<String>,
+    /// Whether candles are summarised (`--summary`, `--no-summary`); by
+    /// default a demo summarises, as the widget does, and a measured row
+    /// draws every candle.
+    summary: Option<bool>,
 }
 
 fn args() -> Args {
@@ -256,6 +264,7 @@ fn args() -> Args {
         both: false,
         default_limits: false,
         png: None,
+        summary: None,
     };
     let list: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -280,6 +289,14 @@ fn args() -> Args {
             }
             "--default-limits" => {
                 args.default_limits = true;
+                true
+            }
+            "--summary" => {
+                args.summary = Some(true);
+                true
+            }
+            "--no-summary" => {
+                args.summary = Some(false);
                 true
             }
             _ => false,
@@ -531,6 +548,9 @@ struct Seen {
     moved: Cell<usize>,
     hovered: Cell<usize>,
     selections: Cell<usize>,
+    /// The view is the user's: a zoom or pan put it there, so new data is
+    /// not fitted until a double click returns it to the automatic bounds.
+    manual: Cell<bool>,
 }
 
 impl Seen {
@@ -554,6 +574,9 @@ impl Seen {
 struct Bench {
     host: Host,
     figure: bool,
+    /// Candles are summarised into coarser periods, with the period in the
+    /// legend.
+    summary: bool,
     drive: Drive,
     /// The frames of appended data the buffers hold; an append starts over
     /// after them.
@@ -669,6 +692,7 @@ impl Bench {
         let mut bench = Self {
             host,
             figure,
+            summary: args.summary.unwrap_or(args.demo),
             drive: args.drive,
             capacity,
             frame: 0,
@@ -1025,7 +1049,15 @@ impl Bench {
             ),
             Host::Bars { values } => format!("{} bars", values.len()),
             Host::Heatmap { side, .. } => format!("a {side} x {side} heatmap"),
-            Host::Candles { shown, .. } => format!("{} candles", shown + self.grown),
+            Host::Candles { shown, .. } => format!(
+                "{} candles, {}",
+                shown + self.grown,
+                if self.summary {
+                    "summarised (the legend shows the period)"
+                } else {
+                    "every candle drawn"
+                }
+            ),
             Host::Polar { level, rose, .. } => format!(
                 "a polar {} of {} bins",
                 if *rose { "rose" } else { "line" },
@@ -1115,8 +1147,15 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
         } => {
             let end = shown + bench.grown;
             // Candles take the host's slices (the widget reads them to
-            // summarise), so their upload is not probed. Every candle is
-            // drawn, as the other scenarios draw every value.
+            // summarise), so their upload is not probed. A measured row
+            // draws every candle, as the other scenarios draw every value;
+            // a demo summarises as the widget does by default, and its
+            // legend names the period (`price (64:1)`).
+            let plot = if bench.summary {
+                plot.legend(Legend::default())
+            } else {
+                plot
+            };
             plot.show(ui, |plot_ui| {
                 plot_ui.candles(
                     Candles::new(
@@ -1127,7 +1166,7 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
                         &low[..end],
                         &close[..end],
                     )
-                    .summarize(false)
+                    .summarize(bench.summary)
                     .revision(revision),
                 );
                 probe.arm();
@@ -1180,6 +1219,12 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
         }
     };
     let seen = &bench.seen;
+    let done = response.interaction;
+    if done.consumed.double_click {
+        seen.manual.set(false);
+    } else if done.view_changed {
+        seen.manual.set(true);
+    }
     seen.rect.set(response.plot_rect);
     seen.bounds(
         response
@@ -1725,6 +1770,18 @@ fn windowed(args: &Args) {
                 ));
                 if let Some(error) = self.live.bench.seen.error.borrow().as_ref() {
                     ui.colored_label(egui::Color32::RED, format!("Plot error: {error}"));
+                }
+                // A zoom or pan makes the bounds the user's: new data (a
+                // candle above the view) is not fitted until a double click.
+                if self.live.bench.figure {
+                    if self.live.bench.seen.manual.get() {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "Bounds: yours (a zoom or pan set them), so new data is not fitted. Double click the plot to follow the data again.",
+                        );
+                    } else {
+                        ui.label("Bounds: automatic, grown to new data (AutoFit::Grow).");
+                    }
                 }
                 ui.horizontal(|ui| {
                     let plot = if self.live.bench.figure {

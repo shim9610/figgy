@@ -1,6 +1,7 @@
 //! What egui_figure draws inside egui, in one eframe window: lines and
 //! areas with annotations, points with error bars, bars, a histogram of
-//! host-binned data, a heatmap, box plots of host summaries, candlesticks,
+//! host-binned data, a heatmap, box plots of host summaries, candlesticks
+//! (20,000, summarised by the widget at the panel's size),
 //! a band, a live plot filling up to 100 million samples, a polar plot, a radar chart,
 //! a sunburst, and 3D surfaces, lines and points.
 //!
@@ -231,20 +232,34 @@ fn summaries() -> [Vec<f64>; 5] {
     [at(-2.2), at(-0.7), at(0.0), at(0.8), at(2.4)]
 }
 
-/// Forty days of synthetic prices.
+/// The candles the gallery draws: enough that at a panel's width they draw
+/// narrower than about 3 px, so the widget summarises them.
+const CANDLES: usize = 20_000;
+
+/// [`CANDLES`] periods of synthetic prices: a random walk with a slow swing.
 fn candles() -> [Vec<f64>; 5] {
-    let (mut t, mut open, mut high, mut low, mut close) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut t = Vec::with_capacity(CANDLES);
+    let mut open = Vec::with_capacity(CANDLES);
+    let mut high = Vec::with_capacity(CANDLES);
+    let mut low = Vec::with_capacity(CANDLES);
+    let mut close = Vec::with_capacity(CANDLES);
+    // A hash of the period, in 0..1: noise without a random number crate.
+    let noise = |i: usize, salt: u64| {
+        let mut h = (i as u64 ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 31;
+        (h % 10_000) as f64 / 10_000.0
+    };
     let mut price = 100.0_f64;
-    for day in 0..40 {
-        let d = f64::from(day);
+    for i in 0..CANDLES {
+        let d = i as f64;
         let o = price;
-        let c = o + 2.2 * (d * 0.7).sin() + 0.8 * (d * 0.23).cos();
+        let c = o + (noise(i, 1) - 0.5) * 1.6 + 0.04 * (d * 0.002).sin();
         t.push(d);
         open.push(o);
         close.push(c);
-        high.push(o.max(c) + 0.6 + 0.4 * (d * 1.3).sin().abs());
-        low.push(o.min(c) - 0.6 - 0.4 * (d * 0.9).cos().abs());
+        high.push(o.max(c) + 0.5 * noise(i, 2));
+        low.push(o.min(c) - 0.5 * noise(i, 3));
         price = c;
     }
     [t, open, high, low, close]
@@ -412,8 +427,15 @@ impl Gallery {
                             );
                         });
                     let [t, open, high, low, close] = &data.candles;
+                    // Summarised at this size (the legend names the
+                    // period); zoom in for single candles. Room above the
+                    // highest high keeps the legend off the candles.
+                    let top = high.iter().copied().fold(f64::MIN, f64::max);
+                    let bottom = low.iter().copied().fold(f64::MAX, f64::min);
                     Plot::new("candles")
-                        .title("Candles")
+                        .title("Candles: 20,000, summarised; zoom in for single candles")
+                        .legend(Legend::default().position(Corner::LeftTop))
+                        .include_y(top + 0.3 * (top - bottom))
                         .width(width)
                         .height(height)
                         .style(style.clone())

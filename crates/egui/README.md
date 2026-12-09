@@ -17,7 +17,9 @@ as at a hundred million, and the plot keeps no copy of them (see
 annotations (a span, a reference line, an arrow and a boxed note), points
 with error bars, bars, a histogram the host binned, a heatmap, a
 `MonotonicPlot` sliding through a million samples, box plots of the host's
-summaries, candlesticks, a band, a `PolarPlot` of an antenna pattern, a
+summaries, 20,000 candlesticks the widget summarises at the panel's size
+(the legend names the period, `price (256:1)`; zoom in for single
+candles), a band, a `PolarPlot` of an antenna pattern, a
 `RadarChart`, a `PieChart` sunburst, and three `Plot3D`s: a terrain in
 figgy's publication look with floor contours and a trail over it, points
 coloured by height, and a perspective wireframe, following egui's
@@ -590,7 +592,12 @@ cargo run --release -p egui_figure --example realtime_bench -- --report
 adapter and the pool's ceiling, the row, and the median and p95 frame and
 the median upload over the last 120 frames. Tab, or the button, switches
 between `Plot` and egui_plot on the same data where egui_plot has the
-item; Space pauses the drive; D steps to the next drive:
+item; Space pauses the drive; D steps to the next drive. The top bar also
+says whether the bounds are automatic (grown to new data) or yours, after a
+zoom or pan: then new data is not fitted until a double click. A demo's
+candles are summarised as the widget does by default, with the period in
+the legend; `--no-summary` draws every candle, as the measured rows do
+(`--summary` summarises a measured row):
 
 ```powershell
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --n 1000000 --drive pan
@@ -598,6 +605,8 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --n 10000000 --drive pan
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario monotonic --n 10000000
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --n 1024
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario candles --n 200
+cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario candles --n 200 --no-summary
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --mode rose --n 64
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024 --drive rewrite
 ```
