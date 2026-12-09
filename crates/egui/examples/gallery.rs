@@ -1,5 +1,5 @@
 //! What egui_figure draws inside egui, in one eframe window: lines and
-//! areas with annotations, points with error bars, bars, a histogram of
+//! areas, points with error bars, bars, a histogram of
 //! host-binned data, a heatmap, box plots of host summaries, candlesticks
 //! (20,000, summarised by the widget at the panel's size),
 //! a band, a live plot filling up to 100 million samples, a polar plot, a radar chart,
@@ -30,9 +30,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 mod retained;
 
 use egui_figure::{
-    Arrows, Band, BarChart, BoxPlot, Candles, Corner, FiggyContext, FiggyOptions, FiggyStyle,
-    HLine, Heatmap, Histogram, Legend, Line, LineStyle, MonotonicLine, MonotonicPlot, Note, Plot,
-    Points, Span,
+    Band, BarChart, BoxPlot, Candles, Corner, FiggyContext, FiggyOptions, FiggyStyle, Heatmap,
+    Histogram, Legend, Line, LineStyle, MonotonicLine, MonotonicPlot, Plot, Points,
 };
 use egui_figure::{
     Line3D, PieChart, Plot3D, Points3D, PolarPlot, Projection3d, RadarChart, RadarPolygon, Slice,
@@ -64,8 +63,6 @@ struct Data {
     forecast: Vec<f64>,
     lower: Vec<f64>,
     upper: Vec<f64>,
-    arrow_from: Vec<[f64; 2]>,
-    arrow_to: Vec<[f64; 2]>,
     /// An antenna's gain pattern over the turn, and its measured points.
     bearing: Vec<f64>,
     gain: Vec<f64>,
@@ -143,8 +140,6 @@ impl Data {
                 .collect(),
             // From the note to the first peak of exp(-0.15 x) sin(2 x), at
             // x = atan(2 / 0.15) / 2 ≈ 0.75.
-            arrow_from: vec![[9.0, 0.86]],
-            arrow_to: vec![[0.95, 0.89]],
             bearing: (0..=360).map(f64::from).collect(),
             gain: (0..=360)
                 .map(|d| {
@@ -331,14 +326,6 @@ impl Gallery {
                                 Line::new("envelope", data.xs.as_slice(), data.envelope.as_slice())
                                     .style(LineStyle::Dashed),
                             );
-                            plot_ui.span(Span::new("settling", 12.0..=20.0));
-                            plot_ui.hline(HLine::new("zero", 0.0).style(LineStyle::Dotted));
-                            plot_ui.arrows(Arrows::new(
-                                "peak",
-                                data.arrow_from.as_slice(),
-                                data.arrow_to.as_slice(),
-                            ));
-                            plot_ui.note(Note::new("first peak", [9.2, 0.92], "first peak"));
                         });
                     Plot::new("points")
                         .title("Points with error bars")
