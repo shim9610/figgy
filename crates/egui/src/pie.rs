@@ -154,8 +154,7 @@ impl Slice {
 /// ([`DataIndex::Slice`]); a click selects it, highlighted by the renderer;
 /// the arrow keys step the selection ring by ring and Escape clears it. The
 /// title, the pie (moved, or resized by its handles) and each slice label
-/// drag, with snap guides, and annotations (positions as fractions of the
-/// chart) select and drag.
+/// drag, with snap guides.
 #[derive(Clone, Debug)]
 pub struct PieChart {
     id: egui::Id,
@@ -271,8 +270,8 @@ impl PieChart {
     }
 
     /// Let the user select, move and resize the chart's typesetting with
-    /// the pointer: the title, the pie's area, the slice labels and the
-    /// annotations (default: off). A chart is locked by default: a click or
+    /// the pointer: the title, the pie's area and the slice labels
+    /// (default: off). A chart is locked by default: a click or
     /// drag on a label moves nothing. Hover, the slice selection and the
     /// arrow keys work either way.
     pub fn edit_decorations(mut self, on: bool) -> Self {
@@ -408,7 +407,7 @@ fn theme(style: &FiggyStyle) -> RadialTheme {
     }
 }
 
-/// The slices and annotations of one frame of a [`PieChart`].
+/// The slices of one frame of a [`PieChart`].
 pub struct PieUi<'a> {
     slices: Vec<Slice>,
     marks: Vec<Mark<'a>>,
@@ -421,17 +420,20 @@ impl<'a> PieUi<'a> {
     }
 
     /// Adds text at a fraction of the chart (`[0, 0]` its top-left corner).
-    pub fn text(&mut self, text: Text) {
+    #[allow(dead_code)] // Annotations return with #603's renderer path.
+    pub(crate) fn text(&mut self, text: Text) {
         self.marks.push(Mark::Text(text));
     }
 
     /// Adds a boxed note at a fraction of the chart.
-    pub fn note(&mut self, note: Note) {
+    #[allow(dead_code)] // Annotations return with #603's renderer path.
+    pub(crate) fn note(&mut self, note: Note) {
         self.marks.push(Mark::Note(note));
     }
 
     /// Adds arrows between fractions of the chart.
-    pub fn arrows(&mut self, arrows: Arrows<'a>) {
+    #[allow(dead_code)] // Annotations return with #603's renderer path.
+    pub(crate) fn arrows(&mut self, arrows: Arrows<'a>) {
         self.marks.push(Mark::Arrows(arrows));
     }
 
