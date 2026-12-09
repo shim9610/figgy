@@ -130,9 +130,10 @@ and the right edge stays on the newest sample. x and y are independent.
 | Input while following | Result |
 |---|---|
 | Zoom or pan of y | y changes; the plot keeps following |
-| Zoom of x | The window's span changes and its right edge stays on the newest sample, wherever the pointer is |
+| Zoom of x (scroll, pinch, `ScaleX`, a drag on the x tick labels) | The window's span changes and its right edge stays on the newest sample, wherever the pointer is |
 | Pan back in x (a drag or scroll mostly along x, towards older samples), or a box zoom | The follow pauses: the window stays where it was put while samples keep arriving |
-| Pan forward until the right edge reaches the newest sample | The follow resumes there |
+| Pan forward (nothing newer to reach) | Dropped: nothing moves and nothing is reported |
+| Pan forward, while paused, until the right edge reaches the newest sample | The follow resumes there |
 | Double click | The follow resumes, autoscaled |
 
 `.follow(false)` starts a plot paused. `PlotResponse::following` reports
@@ -608,20 +609,30 @@ it. Nothing changes for a host that sets nothing.
 
 | Input | Default | Change it with |
 |---|---|---|
-| Primary drag on the plot | Pans | `.primary_drag(DragAction::{Pan, BoxZoom, ZoomX, ZoomY, None})`; at run time `Plot::set_primary_drag(ctx, id, action)` or the toolbox |
+| Primary drag on the plot | Pans | `.primary_drag(DragAction::{Pan, BoxZoom, ZoomX, ZoomY, ScaleX, ScaleY, None})`; at run time `Plot::set_primary_drag(ctx, id, action)` or the toolbox |
 | Secondary drag | Zooms to the dragged box | `.secondary_drag(DragAction::…)` (`allow_boxed_zoom(false)` is `.secondary_drag(DragAction::None)`) |
 | Scroll | Pans | `allow_scroll(bool or [x, y])` |
 | Ctrl + scroll, pinch | Zooms around the pointer | `allow_zoom(bool or [x, y])`; `.zoom_modifiers(ZoomModifiers::new(..))` for other keys |
-| Ctrl + scroll over an axis's tick labels | Zooms only that axis | — |
+| Ctrl + scroll over an axis's tick labels | Zooms only that axis, for the whole gesture (a layout that moves the plot under the pointer mid-zoom does not change the axis) | — |
+| Primary drag on an axis's tick labels | Zooms that axis, right or down zooming in (as in egui_plot). Where the axis may not zoom (`allow_zoom` off for it, or `allow_axis_zoom_drag` off), it is a primary drag on the plot: the primary action, or nothing under `primary_drag_propagation(PassThrough)` | `allow_axis_zoom_drag(bool or [x, y])` |
+| Secondary drag on an axis's tick labels | The secondary action, as anywhere on the plot: the axis zoom is the primary button's | `.secondary_drag(DragAction::…)` |
 | Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zoom only x, only y (egui's horizontal and vertical scroll modifiers) | `ZoomModifiers::x_only`, `y_only` |
 | Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
 | Click a legend entry | Hides or shows its item | — |
 | Click on data | Selects it: `PlotResponse::selected` | `click_propagation(Propagation::PassThrough)` turns clicks off |
 | Hover | A GPU pick: `PlotResponse::hovered` and a tooltip | `show_tooltip(false)` |
 | Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)` |
-| Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y and Fit in the top right corner, sharing the run-time primary drag |
+| Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
 | Drag the title, legend, axes, labels, colour bar, plot area, annotations | Locked | `.edit_decorations(true)` (see below) |
+
+The drag actions: `Pan`; `BoxZoom` zooms to the dragged box; `ZoomX` and
+`ZoomY` zoom that axis to the dragged span (a box on one axis); `ScaleX`
+and `ScaleY` scale that axis continuously while the drag moves, about the
+point it started at (right or down zooms in), as a drag on that axis's
+tick labels does; `None` leaves the drag to nothing. On a live plot a
+`ScaleX` keeps the right edge on the newest sample and a `ScaleY` never
+pauses the follow.
 
 `PlotResponse::primary_drag` reports the drag action in effect, and an
 app can drive its own toolbar with `set_primary_drag` and

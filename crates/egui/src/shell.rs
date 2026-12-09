@@ -190,6 +190,19 @@ struct PlotMemory {
     /// The names of the hidden items: the plot's hidden-item list.
     hidden: Vec<String>,
     box_start: Option<egui::Pos2>,
+    /// The axis a primary drag on its tick labels is zooming, and where
+    /// the drag started.
+    axis_drag: Option<(usize, egui::Pos2)>,
+    /// Where a `ScaleX` or `ScaleY` drag started.
+    scale_at: Option<egui::Pos2>,
+    /// Until when (egui's input time) the wheel's smoothed scroll belongs
+    /// to a zoom on the widget's own modifiers, released or not.
+    zoom_wheel_until: f64,
+    /// The axes a zoom gesture over the tick labels began with, and until
+    /// when (egui's input time) its smoothed remainder keeps them: a
+    /// layout that grows the plot under the pointer mid-zoom does not turn
+    /// an x zoom into a zoom of both axes.
+    zoom_strip: Option<([bool; 2], f64)>,
     /// The link group generation this plot last adopted or wrote.
     link_seen: u64,
     /// Whether a live plot follows its newest samples; `None` until it is
@@ -411,7 +424,13 @@ pub(crate) fn show<R, K: PlotKind>(
         offset,
     };
     let nav = navigation(ui, &response, rect, space, options, &mut memory, primary);
-    let events = gather(ui, &response, rect, space, options, primary);
+    // A drag on an axis's tick labels zooms that axis; it does not pan.
+    let pan_primary = if memory.axis_drag.is_some() {
+        DragAction::None
+    } else {
+        primary
+    };
+    let events = gather(ui, &response, rect, space, options, pan_primary);
     let mut consumed = Consumed::default();
     // The keys the widget acted on are taken from egui's input, so a
     // parent does not act on them too.
@@ -643,7 +662,10 @@ pub(crate) fn show<R, K: PlotKind>(
         Propagation::ConsumeWhenUsed => zoom_used,
         _ => false,
     };
-    let wheel_taken = nav.wheel_zoom && consumed.zoom;
+    // The wheel the widget's own zoom modifiers own (this frame's turn and
+    // egui's smoothed remainder) is taken while the zoom acts.
+    let wheel_taken = nav.wheel_zoom && hovered && input.zoom.acts();
+    consumed.zoom |= wheel_taken;
     consumed.scroll = [
         scroll_taken[0] || wheel_taken,
         scroll_taken[1] || wheel_taken,
@@ -839,18 +861,25 @@ fn update<K: PlotKind>(
         let mut next = current;
         if config.view_3d().is_some() {
             // A drag orbits the camera (by egui points), a zoom moves it;
-            // the box keeps its ranges.
+            // the box keeps its ranges. A scroll has nothing to pan: it is
+            // not an orbit, and stays the page's.
             let mut view = config.clone();
             let ppp = frame.pixels_per_point.max(1e-3);
-            let mut moved = false;
-            if pan != [0.0, 0.0] {
-                moved |= view.orbit_view(pan[0] / ppp, pan[1] / ppp);
+            let mut camera_moved = false;
+            let orbit = [
+                if drag.x { dragged[0] } else { 0.0 },
+                if drag.y { dragged[1] } else { 0.0 },
+            ];
+            if orbit != [0.0, 0.0] {
+                camera_moved |= view.orbit_view(orbit[0] / ppp, orbit[1] / ppp);
             }
             if let Some((factor, _)) = nav.zoom {
-                moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
+                camera_moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
             }
-            if moved {
+            if camera_moved {
                 target.write_config(renderer, view)?;
+                // The view moved: reported, and the wheel it used is taken.
+                *moved = [true, true];
             }
         } else if config.polar().is_some() {
             // The radius zooms about the centre; the angle axis only picks
@@ -967,6 +996,12 @@ fn followed(
     if *following {
         if x_pan && next.max[0] < current.max[0] {
             *following = false;
+        } else if x_pan {
+            // A pan forward has nothing newer to reach: dropped, x exactly
+            // as it was (rebuilding it from the moved span would shift the
+            // edges by rounding and report a move).
+            next.min[0] = current.min[0];
+            next.max[0] = current.max[0];
         } else {
             next.max[0] = current.max[0];
             next.min[0] = current.max[0] - span;
@@ -1058,16 +1093,35 @@ fn navigation(
             options.input_options.scroll_zoom_speed,
         )
     });
-    let (zoom, wheel_zoom, scroll) = ui.input(|state| {
+    let zoom_wheel_until = memory.zoom_wheel_until;
+    let (zoom, wheel_zoom, scroll, now) = ui.input(|state| {
+        let now = state.time;
         let scroll = state.smooth_scroll_delta;
         let Some(modifiers) = options.zoom_modifiers else {
-            return (state.zoom_delta_2d(), false, scroll);
+            return (state.zoom_delta_2d(), false, scroll, now);
         };
+        // While the widget's zoom modifiers are held, egui's smoothed
+        // scroll still spends the wheel over the next frames: it belongs
+        // to the zoom, not to a pan.
+        // egui spends a wheel turn over a few frames; what is left of one
+        // that zoomed is the zoom's, even once the modifier is released.
+        let held = modifiers.axes(state.modifiers).is_some() || state.time < zoom_wheel_until;
+        let scroll = if held { egui::Vec2::ZERO } else { scroll };
         if state.multi_touch().is_some() {
-            return (state.zoom_delta_2d(), false, scroll);
+            return (state.zoom_delta_2d(), false, scroll, now);
         }
         let mut delta = 0.0;
         let mut axes = None;
+        // A pinch (a trackpad's zoom gesture arrives as `Event::Zoom`) zooms
+        // both axes whatever the modifiers.
+        let pinch: f32 = state
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Zoom(factor) => Some(*factor),
+                _ => None,
+            })
+            .product();
         for event in &state.events {
             if let egui::Event::MouseWheel {
                 unit,
@@ -1090,17 +1144,24 @@ fn navigation(
             Some([x, y]) => {
                 let factor = (zoom_speed * delta).exp();
                 let zoom = egui::vec2(if x { factor } else { 1.0 }, if y { factor } else { 1.0 });
-                (zoom, true, scroll)
+                (zoom * pinch, true, scroll, now)
             }
-            None => (egui::Vec2::splat(1.0), false, scroll),
+            None if pinch != 1.0 => (egui::Vec2::splat(pinch), held, scroll, now),
+            // The wheel's smoothed remainder while the modifiers are held:
+            // the zoom's, not a pan's.
+            None => (egui::Vec2::splat(1.0), held, scroll, now),
         }
     });
     nav.wheel_zoom = wheel_zoom;
+    if wheel_zoom && zoom != egui::Vec2::splat(1.0) {
+        // egui's scroll smoothing lasts a fraction of a second.
+        memory.zoom_wheel_until = now + 0.5;
+    }
     if hovered && let Some(pos) = hover {
         let at = space.px(pos);
         // Over an axis's tick labels, beside the plot area, a zoom moves
         // only that axis.
-        let strip = memory.plot_rect.map_or([true, true], |plot| {
+        let under = memory.plot_rect.map_or([true, true], |plot| {
             if pos.x < plot.left() && plot.y_range().contains(pos.y) {
                 [false, true]
             } else if pos.y > plot.bottom() && plot.x_range().contains(pos.x) {
@@ -1109,6 +1170,14 @@ fn navigation(
                 [true, true]
             }
         });
+        let strip = match memory.zoom_strip {
+            Some((strip, until)) if now < until => strip,
+            _ => under,
+        };
+        if zoom != egui::Vec2::splat(1.0) {
+            // egui's zoom smoothing lasts a fraction of a second.
+            memory.zoom_strip = Some((strip, now + 0.5));
+        }
         let zooms = [
             options.allow_zoom.x && strip[0],
             options.allow_zoom.y && strip[1],
@@ -1148,7 +1217,46 @@ fn navigation(
             }
         }
     }
-    if !options.polar && !options.three_d {
+    // A primary drag on an axis's tick labels zooms that axis, as in
+    // egui_plot: right or down zooms in, about where the drag started.
+    let rectangular = !options.polar && !options.three_d;
+    if rectangular && !options.edit_decorations && input.primary_drag.acts() {
+        let primary_button = egui::PointerButton::Primary;
+        if response.drag_started_by(primary_button) {
+            let origin = ui.input(|state| state.pointer.press_origin());
+            memory.axis_drag = origin.zip(memory.plot_rect).and_then(|(at, plot)| {
+                let axis = if at.y > plot.bottom() && plot.x_range().contains(at.x) {
+                    Some(0)
+                } else if at.x < plot.left() && plot.y_range().contains(at.y) {
+                    Some(1)
+                } else {
+                    None
+                };
+                // Where the axis cannot zoom, the drag is a drag on the
+                // plot: the primary action.
+                axis.filter(|&axis| options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis])
+                    .map(|axis| (axis, at))
+            });
+        }
+        if !response.dragged_by(primary_button) && !response.drag_started_by(primary_button) {
+            memory.axis_drag = None;
+        }
+        if let Some((axis, at)) = memory.axis_drag
+            && response.dragged_by(primary_button)
+        {
+            let delta = response.drag_delta()[axis];
+            let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
+            if factor != 1.0 && factor > 0.0 {
+                let mut zoom = [1.0, 1.0];
+                zoom[axis] = factor;
+                // About the press on this axis, the plot's middle on the other.
+                let mut centre = memory.plot_rect.map_or(at, |plot| plot.center());
+                centre[axis] = at[axis];
+                nav.zoom = Some((zoom, space.px(centre)));
+            }
+        }
+    }
+    if rectangular {
         let actions = [
             (
                 egui::PointerButton::Primary,
@@ -1162,7 +1270,7 @@ fn navigation(
             ),
         ];
         for (button, action, acts) in actions {
-            if !acts {
+            if !acts || (button == egui::PointerButton::Primary && memory.axis_drag.is_some()) {
                 continue;
             }
             // A secondary drag that pans; the primary pan is figgy's own
@@ -1171,6 +1279,31 @@ fn navigation(
                 if response.dragged_by(button) {
                     let delta = response.drag_delta();
                     nav.drag_pan = [delta.x * pixels_per_point, delta.y * pixels_per_point];
+                }
+                continue;
+            }
+            // A continuous scale of one axis, about the press, at the
+            // speed of a drag on that axis's tick labels.
+            if let Some(axis) = action.scale_axis() {
+                if response.drag_started_by(button) {
+                    memory.scale_at = ui.input(|state| state.pointer.press_origin());
+                }
+                if let Some(at) = memory.scale_at
+                    && response.dragged_by(button)
+                    && options.allow_zoom[axis]
+                {
+                    let delta = response.drag_delta()[axis];
+                    let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
+                    if factor != 1.0 && factor > 0.0 {
+                        let mut zoom = [1.0, 1.0];
+                        zoom[axis] = factor;
+                        let mut centre = memory.plot_rect.map_or(at, |plot| plot.center());
+                        centre[axis] = at[axis];
+                        nav.zoom = Some((zoom, space.px(centre)));
+                    }
+                }
+                if response.drag_stopped_by(button) {
+                    memory.scale_at = None;
                 }
                 continue;
             }
@@ -1200,7 +1333,8 @@ fn navigation(
     nav
 }
 
-/// The toolbox in the plot's top right corner: Pan, Box, X and Y choose
+/// The toolbox in the plot's top right corner: Pan, Box, X, Y, Sx and Sy
+/// choose
 /// what a primary drag does, Fit returns to the automatic bounds on the next
 /// frame. Returns whether a click changed `memory`.
 fn toolbox(
@@ -1210,12 +1344,34 @@ fn toolbox(
     memory: &mut PlotMemory,
     primary: DragAction,
 ) -> bool {
-    const TOOLS: [(&str, Option<DragAction>); 5] = [
-        ("Pan", Some(DragAction::Pan)),
-        ("Box", Some(DragAction::BoxZoom)),
-        ("X", Some(DragAction::ZoomX)),
-        ("Y", Some(DragAction::ZoomY)),
-        ("Fit", None),
+    const TOOLS: [(&str, Option<DragAction>, &str); 7] = [
+        ("Pan", Some(DragAction::Pan), "Left drag pans the plot."),
+        (
+            "Box",
+            Some(DragAction::BoxZoom),
+            "Left drag draws a box; the plot zooms to it.",
+        ),
+        (
+            "X",
+            Some(DragAction::ZoomX),
+            "Left drag marks an x span; the plot zooms x to it.",
+        ),
+        (
+            "Y",
+            Some(DragAction::ZoomY),
+            "Left drag marks a y span; the plot zooms y to it.",
+        ),
+        (
+            "Sx",
+            Some(DragAction::ScaleX),
+            "Left drag scales x while you drag: right zooms in, left out.",
+        ),
+        (
+            "Sy",
+            Some(DragAction::ScaleY),
+            "Left drag scales y while you drag: down zooms in, up out.",
+        ),
+        ("Fit", None, "Back to the whole data (as a double click)."),
     ];
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
@@ -1223,7 +1379,7 @@ fn toolbox(
     let mut right = rect.right() - 4.0;
     let top = rect.top() + 4.0;
     let mut changed = false;
-    for (index, (label, tool)) in TOOLS.iter().enumerate().rev() {
+    for (index, (label, tool, tip)) in TOOLS.iter().enumerate().rev() {
         let galley =
             painter.layout_no_wrap((*label).to_owned(), font.clone(), visuals.text_color());
         let button = egui::Rect::from_min_max(
@@ -1236,6 +1392,11 @@ fn toolbox(
             id.with(("egui_figure::tool", index)),
             egui::Sense::click(),
         );
+        let response = response.on_hover_text(*tip);
+        // Named for screen readers and UI tests, selected when chosen.
+        let chosen = tool.is_some_and(|tool| tool == primary);
+        response
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, *label));
         if response.clicked() {
             match tool {
                 Some(tool) => memory.tool = Some(*tool),

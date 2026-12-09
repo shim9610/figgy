@@ -44,6 +44,8 @@ struct Seen {
     pointer: Option<[f64; 2]>,
     following: Option<bool>,
     selected_in_view: Option<bool>,
+    /// Whether any frame since the last clear reported a moved view.
+    view_changed: bool,
     errors: Vec<String>,
 }
 
@@ -63,6 +65,7 @@ impl Seen {
         self.pointer = response.pointer;
         self.following = response.following;
         self.selected_in_view = response.selected_in_view;
+        self.view_changed |= response.interaction.view_changed;
         if let Some(error) = &response.error {
             self.errors.push(error.to_string());
         }
@@ -1890,6 +1893,9 @@ fn candles_and_bands_draw_pick_and_hide() {
     click(&mut harness, swatch);
     harness.run_steps(2);
     let hidden = harness.render().expect("render");
+    // Hiding refits the plot to what is shown: the band's place is read
+    // again in the new bounds.
+    let band_px = to_screen(&harness.state().seen, [5.0, harness.state().upper[5] - 0.5]);
     let fill = hidden.get_pixel(band_px.x as u32, band_px.y as u32).0;
     assert!(fill[2] <= fill[0] + 20, "the band is hidden: {fill:?}");
     assert!(harness.state().seen.errors.is_empty());
@@ -3432,7 +3438,9 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
     let rest = harness.render().expect("render");
 
     // A drag orbits; a zoom moves the camera; a double click resets both.
+    // Each reports the moved view.
     let start = plot.center() + egui::vec2(-60.0, 80.0);
+    harness.state_mut().seen.view_changed = false;
     drag(
         &mut harness,
         egui::PointerButton::Primary,
@@ -3447,6 +3455,8 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
         orbited.as_raw(),
         "the drag orbited the camera"
     );
+    assert!(harness.state().seen.view_changed, "the orbit is reported");
+    harness.state_mut().seen.view_changed = false;
     harness.hover_at(start);
     harness.step();
     harness.event(egui::Event::Zoom(1.5));
@@ -3457,6 +3467,7 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
         zoomed.as_raw(),
         "the zoom moved the camera"
     );
+    assert!(harness.state().seen.view_changed, "the zoom is reported");
     harness.run_steps(30);
     double_click(&mut harness, plot.min + egui::vec2(30.0, 40.0));
     // The pointer back where it was for `rest` (the harness draws it).
@@ -4004,6 +4015,26 @@ fn a_plot_locks_its_typesetting_by_default() {
             baseline.as_raw() == escaped.as_raw(),
             "Escape after a click on the {name} changes nothing"
         );
+        // A drag from an axis's labels zooms that axis, as in egui_plot
+        // (`allow_axis_zoom_drag`); it moves no label.
+        let axis = match name {
+            "y tick labels" => Some(1),
+            "x axis title" => Some(0),
+            _ => None,
+        };
+        if let Some(axis) = axis {
+            let before = harness.state().data.seen.bounds.expect("bounds");
+            drag(&mut harness, primary, at, at + shift, 4);
+            rest(&mut harness, places.corner);
+            let after = harness.state().data.seen.bounds.expect("bounds");
+            let span = |b: PlotBounds, k: usize| b.max[k] - b.min[k];
+            assert!(
+                span(after, axis) < span(before, axis)
+                    && (span(after, 1 - axis) - span(before, 1 - axis)).abs() < 1e-9,
+                "a drag on the {name} zooms its axis: {before:?} -> {after:?}"
+            );
+            continue;
+        }
         // A drag from it pans the plot as a drag from the plot does.
         drag(&mut harness, primary, at, at + shift, 4);
         rest(&mut harness, places.corner);
@@ -4923,30 +4954,19 @@ fn the_toolbox_chooses_what_a_drag_does() {
     if let Ok(dir) = std::env::var("FIGGY_CAPTURE_DIR") {
         image.save(format!("{dir}/toolbox.png")).expect("save");
     }
-    // The tools, right to left from the corner: Fit, Y, X, Box, Pan. Find
-    // each by its button's fill in the top band.
-    let band = (rect.top() + 6.0) as u32..(rect.top() + 18.0) as u32;
-    let background = *image.get_pixel(rect.center().x as u32, rect.top() as u32 + 2);
-    let mut buttons: Vec<(u32, u32)> = Vec::new();
-    let mut run: Option<u32> = None;
-    let y = band.start + 2;
-    for x in (rect.center().x as u32..rect.right() as u32).rev() {
-        let filled = image.get_pixel(x, y).0[..3] != background.0[..3];
-        match (filled, run) {
-            (true, None) => run = Some(x),
-            (false, Some(end)) => {
-                buttons.push((x + 1, end));
-                run = None;
-            }
-            _ => {}
-        }
-    }
-    assert!(buttons.len() >= 5, "five tools draw: {buttons:?}");
-    let tool = |k: usize| {
-        let (a, b) = buttons[k];
-        egui::pos2((a + b) as f32 / 2.0, y as f32)
+    // The tools, found by their accessible names.
+    let _ = rect;
+    let tool = |harness: &Harness<'_, Tooled>, label: &str| {
+        use egui_kittest::kittest::Queryable as _;
+        harness.get_by_label(label).rect().center()
     };
-    let (fit, ytool, xtool, boxtool, pan) = (tool(0), tool(1), tool(2), tool(3), tool(4));
+    let (fit, ytool, xtool, boxtool, pan) = (
+        tool(&harness, "Fit"),
+        tool(&harness, "Y"),
+        tool(&harness, "X"),
+        tool(&harness, "Box"),
+        tool(&harness, "Pan"),
+    );
     let from = plot.center() - egui::vec2(60.0, 40.0);
     let to = plot.center() + egui::vec2(50.0, 30.0);
     let primary = egui::PointerButton::Primary;
@@ -5303,4 +5323,101 @@ fn a_plot_in_a_scroll_area_takes_the_wheel_only_as_its_policy_says() {
         assert_eq!(moved[1], plot_moves, "{name}: the plot moved {moved:?}");
         no_errors_in(&harness.state().data.seen);
     }
+}
+
+// ---- input as a person uses it ----
+
+/// A drag on an axis's tick labels zooms that axis, as in egui_plot: right
+/// on the x labels zooms x in, the other axis stays; with
+/// `allow_axis_zoom_drag(false)` the drag pans as one on the plot does.
+#[test]
+fn a_drag_on_an_axiss_tick_labels_zooms_that_axis() {
+    let mut harness = configured_harness(configured());
+    let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+    let before = bounds_of(&harness);
+    let from = egui::pos2(plot.center().x, plot.bottom() + 10.0);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        from,
+        from + egui::vec2(80.0, 0.0),
+        6,
+    );
+    let after = bounds_of(&harness);
+    assert_eq!(axes_moved(before, after), [true, false], "x only");
+    assert!(
+        after.max[0] - after.min[0] < before.max[0] - before.min[0],
+        "a drag to the right zooms in: {before:?} -> {after:?}"
+    );
+    // The y labels: a drag down zooms y in.
+    double_click(&mut harness, plot.center());
+    harness.run_steps(30);
+    let before = bounds_of(&harness);
+    let from = egui::pos2(plot.left() - 12.0, plot.center().y);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        from,
+        from + egui::vec2(0.0, 60.0),
+        6,
+    );
+    let after = bounds_of(&harness);
+    assert_eq!(axes_moved(before, after), [false, true], "y only");
+    assert!(after.max[1] - after.min[1] < before.max[1] - before.min[1]);
+    no_errors_in(&harness.state().data.seen);
+}
+
+/// A zoom on the widget's own modifiers does not pan with the rest of
+/// egui's smoothed wheel, during the turn or after the modifier is let go.
+#[test]
+fn a_custom_modifier_zoom_does_not_pan_with_the_wheels_remainder() {
+    let mut c = configured();
+    c.modifiers = Some(ZoomModifiers::new(egui::Modifiers::ALT));
+    let mut harness = configured_harness(c);
+    let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+    let before = bounds_of(&harness);
+    wheel(
+        &mut harness,
+        plot.center(),
+        egui::vec2(0.0, 60.0),
+        egui::Modifiers::ALT,
+    );
+    let zoomed = bounds_of(&harness);
+    harness.run_steps(40);
+    let rested = bounds_of(&harness);
+    assert_eq!(zoomed, rested, "nothing moves after the zoom");
+    // A zoom about the centre: both axes shrink about the pointer, the same
+    // share on each side.
+    let share = |b: PlotBounds, axis: usize| {
+        let c = 0.5 * (before.min[axis] + before.max[axis]);
+        (c - b.min[axis]) / (b.max[axis] - c)
+    };
+    for axis in 0..2 {
+        assert!(
+            (share(zoomed, axis) - 1.0).abs() < 0.05,
+            "axis {axis} zoomed about the pointer without a pan: {before:?} -> {zoomed:?}"
+        );
+    }
+}
+
+/// The built-in toolbox's buttons say what they do on hover.
+#[test]
+fn the_toolboxs_buttons_have_tooltips() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = tooled([true, true]);
+    let rect = harness.state().data.seen.rect.expect("rect");
+    let _ = rect;
+    let x_button = {
+        use egui_kittest::kittest::Queryable as _;
+        harness.get_by_label("X").rect().center()
+    };
+    harness.hover_at(x_button);
+    harness.run_steps(60);
+    assert!(
+        harness
+            .query_all_by_label_contains("the plot zooms x to it")
+            .next()
+            .is_some(),
+        "the X tool's tooltip shows"
+    );
 }

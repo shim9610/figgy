@@ -28,6 +28,12 @@ pub enum DragAction {
     ZoomX,
     /// Zooms y to the dragged span; x stays.
     ZoomY,
+    /// Scales x while dragging, about the point the drag started at: right
+    /// zooms in, left out, as a drag on the x tick labels does.
+    ScaleX,
+    /// Scales y while dragging, about the point the drag started at: down
+    /// zooms in, up out, as a drag on the y tick labels does.
+    ScaleY,
     /// Does nothing: the drag is not the widget's.
     None,
 }
@@ -40,7 +46,16 @@ impl DragAction {
             Self::BoxZoom => Some([true, true]),
             Self::ZoomX => Some([true, false]),
             Self::ZoomY => Some([false, true]),
-            Self::Pan | Self::None => None,
+            Self::Pan | Self::None | Self::ScaleX | Self::ScaleY => None,
+        }
+    }
+
+    /// The axis a continuous scale drags, for `ScaleX` and `ScaleY`.
+    pub(crate) fn scale_axis(self) -> Option<usize> {
+        match self {
+            Self::ScaleX => Some(0),
+            Self::ScaleY => Some(1),
+            _ => None,
         }
     }
 }
@@ -78,13 +93,18 @@ pub struct ZoomModifiers {
 }
 
 impl ZoomModifiers {
-    /// `zoom` zooms both axes; egui's horizontal and vertical scroll
-    /// modifiers (Shift and Alt) pick one axis until set.
+    /// `zoom` zooms both axes. Until set, Shift picks x alone and Alt y
+    /// alone (egui's horizontal and vertical scroll modifiers); where
+    /// `zoom` holds Alt itself, Ctrl picks y alone.
     pub fn new(zoom: egui::Modifiers) -> Self {
         Self {
             zoom,
             x_only: egui::Modifiers::SHIFT,
-            y_only: egui::Modifiers::ALT,
+            y_only: if zoom.alt {
+                egui::Modifiers::CTRL
+            } else {
+                egui::Modifiers::ALT
+            },
         }
     }
 

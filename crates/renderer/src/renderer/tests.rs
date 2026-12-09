@@ -16808,6 +16808,45 @@ fn whole_chart_auto_fit_takes_a_record_backed_box_plot() {
     assert_eq!(renderer.chart_config(chart).unwrap().left_y.max, 12.0);
 }
 
+/// A whole-chart fit takes a range bar series (candles): its value axis
+/// spans the ends and whiskers and its numeric position axis the slots,
+/// as `Chart::auto_fit_layer_union` fits it. Before, the fit left both
+/// axes where a pan or zoom had put them.
+#[test]
+fn whole_chart_auto_fit_takes_a_range_bar_series() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    for (name, values) in [
+        ("x", vec![0.0, 1.0, 2.0]),
+        ("open", vec![2.0, 3.0, 4.0]),
+        ("close", vec![3.0, 2.5, 5.0]),
+        ("low", vec![1.0, 2.0, 3.5]),
+        ("high", vec![4.0, 3.5, 6.0]),
+    ] {
+        renderer.add_column(name, &col_f64(values)).unwrap();
+    }
+    let mut series = crate::SeriesConfig::range_bars("c", "x", "open", "close");
+    if let crate::data_config::DataRenderType::RangeBars(bars) = &mut series.render_type {
+        bars.whiskers = Some(crate::data_config::RangeWhiskers::new("low", "high", 1.0));
+        bars.slot_width = Some(0.5);
+    }
+    let mut config = crate::default::default_config();
+    config.bottom_x.min = 10.0;
+    config.bottom_x.max = 20.0;
+    config.left_y.min = -50.0;
+    config.left_y.max = -40.0;
+    let chart = renderer.register_chart(config, vec![series]).unwrap();
+    crate::test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
+
+    let ticket = renderer.begin_auto_fit_all(chart, 0.0).unwrap();
+    let resolved = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer.commit_auto_fit_all(resolved).unwrap();
+    let config = renderer.chart_config(chart).unwrap();
+    assert_eq!((config.bottom_x.min, config.bottom_x.max), (-0.25, 2.25));
+    assert_eq!((config.left_y.min, config.left_y.max), (1.0, 6.0));
+}
+
 /// A fit whose columns change while it resolves is refused, and leaves the
 /// axes and the extent cache as they were.
 #[test]

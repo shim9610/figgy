@@ -789,7 +789,21 @@ impl PlotKind for General<'_> {
         if self.view_3d.is_some() {
             slot.camera = None;
         }
-        let _ = renderer;
+        // A categorical axis shows every slot again: the fit leaves its
+        // window where a zoom or pan put it.
+        let Target::Chart(id) = slot.target else {
+            return Ok(());
+        };
+        let config = renderer.chart(id)?.config();
+        let windowed = |axis: &renderer::config::AxisOptions| {
+            axis.categories.is_some() && axis.category_window.is_some()
+        };
+        if windowed(&config.bottom_x) || windowed(&config.left_y) {
+            let mut config = config.clone();
+            config.bottom_x.category_window = None;
+            config.left_y.category_window = None;
+            renderer.chart_mut(id)?.set_config(config)?;
+        }
         Ok(())
     }
 
