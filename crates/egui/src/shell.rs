@@ -193,6 +193,8 @@ struct PlotMemory {
     /// The axis a primary drag on its tick labels is zooming, and where
     /// the drag started.
     axis_drag: Option<(usize, egui::Pos2)>,
+    /// Where a `ScaleX` or `ScaleY` drag started.
+    scale_at: Option<egui::Pos2>,
     /// Until when (egui's input time) the wheel's smoothed scroll belongs
     /// to a zoom on the widget's own modifiers, released or not.
     zoom_wheel_until: f64,
@@ -1252,6 +1254,31 @@ fn navigation(
                 }
                 continue;
             }
+            // A continuous scale of one axis, about the press, at the
+            // speed of a drag on that axis's tick labels.
+            if let Some(axis) = action.scale_axis() {
+                if response.drag_started_by(button) {
+                    memory.scale_at = ui.input(|state| state.pointer.press_origin());
+                }
+                if let Some(at) = memory.scale_at
+                    && response.dragged_by(button)
+                    && options.allow_zoom[axis]
+                {
+                    let delta = response.drag_delta()[axis];
+                    let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
+                    if factor != 1.0 && factor > 0.0 {
+                        let mut zoom = [1.0, 1.0];
+                        zoom[axis] = factor;
+                        let mut centre = memory.plot_rect.map_or(at, |plot| plot.center());
+                        centre[axis] = at[axis];
+                        nav.zoom = Some((zoom, space.px(centre)));
+                    }
+                }
+                if response.drag_stopped_by(button) {
+                    memory.scale_at = None;
+                }
+                continue;
+            }
             let Some(axes) = action.box_axes() else {
                 continue;
             };
@@ -1278,7 +1305,8 @@ fn navigation(
     nav
 }
 
-/// The toolbox in the plot's top right corner: Pan, Box, X and Y choose
+/// The toolbox in the plot's top right corner: Pan, Box, X, Y, Sx and Sy
+/// choose
 /// what a primary drag does, Fit returns to the automatic bounds on the next
 /// frame. Returns whether a click changed `memory`.
 fn toolbox(
@@ -1288,7 +1316,7 @@ fn toolbox(
     memory: &mut PlotMemory,
     primary: DragAction,
 ) -> bool {
-    const TOOLS: [(&str, Option<DragAction>, &str); 5] = [
+    const TOOLS: [(&str, Option<DragAction>, &str); 7] = [
         ("Pan", Some(DragAction::Pan), "Left drag pans the plot."),
         (
             "Box",
@@ -1304,6 +1332,16 @@ fn toolbox(
             "Y",
             Some(DragAction::ZoomY),
             "Left drag marks a y span; the plot zooms y to it.",
+        ),
+        (
+            "Sx",
+            Some(DragAction::ScaleX),
+            "Left drag scales x while you drag: right zooms in, left out.",
+        ),
+        (
+            "Sy",
+            Some(DragAction::ScaleY),
+            "Left drag scales y while you drag: down zooms in, up out.",
         ),
         ("Fit", None, "Back to the whole data (as a double click)."),
     ];
@@ -1329,9 +1367,8 @@ fn toolbox(
         let response = response.on_hover_text(*tip);
         // Named for screen readers and UI tests, selected when chosen.
         let chosen = tool.is_some_and(|tool| tool == primary);
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, chosen, *label)
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, *label));
         if response.clicked() {
             match tool {
                 Some(tool) => memory.tool = Some(*tool),

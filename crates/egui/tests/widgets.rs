@@ -4943,30 +4943,19 @@ fn the_toolbox_chooses_what_a_drag_does() {
     if let Ok(dir) = std::env::var("FIGGY_CAPTURE_DIR") {
         image.save(format!("{dir}/toolbox.png")).expect("save");
     }
-    // The tools, right to left from the corner: Fit, Y, X, Box, Pan. Find
-    // each by its button's fill in the top band.
-    let band = (rect.top() + 6.0) as u32..(rect.top() + 18.0) as u32;
-    let background = *image.get_pixel(rect.center().x as u32, rect.top() as u32 + 2);
-    let mut buttons: Vec<(u32, u32)> = Vec::new();
-    let mut run: Option<u32> = None;
-    let y = band.start + 2;
-    for x in (rect.center().x as u32..rect.right() as u32).rev() {
-        let filled = image.get_pixel(x, y).0[..3] != background.0[..3];
-        match (filled, run) {
-            (true, None) => run = Some(x),
-            (false, Some(end)) => {
-                buttons.push((x + 1, end));
-                run = None;
-            }
-            _ => {}
-        }
-    }
-    assert!(buttons.len() >= 5, "five tools draw: {buttons:?}");
-    let tool = |k: usize| {
-        let (a, b) = buttons[k];
-        egui::pos2((a + b) as f32 / 2.0, y as f32)
+    // The tools, found by their accessible names.
+    let _ = rect;
+    let tool = |harness: &Harness<'_, Tooled>, label: &str| {
+        use egui_kittest::kittest::Queryable as _;
+        harness.get_by_label(label).rect().center()
     };
-    let (fit, ytool, xtool, boxtool, pan) = (tool(0), tool(1), tool(2), tool(3), tool(4));
+    let (fit, ytool, xtool, boxtool, pan) = (
+        tool(&harness, "Fit"),
+        tool(&harness, "Y"),
+        tool(&harness, "X"),
+        tool(&harness, "Box"),
+        tool(&harness, "Pan"),
+    );
     let from = plot.center() - egui::vec2(60.0, 40.0);
     let to = plot.center() + egui::vec2(50.0, 30.0);
     let primary = egui::PointerButton::Primary;
@@ -5406,21 +5395,11 @@ fn the_toolboxs_buttons_have_tooltips() {
     use egui_kittest::kittest::Queryable as _;
     let mut harness = tooled([true, true]);
     let rect = harness.state().data.seen.rect.expect("rect");
-    // The X button: the third from the corner.
-    let image = harness.render().expect("render");
-    let y = rect.top() as u32 + 10;
-    let background = *image.get_pixel(rect.center().x as u32, rect.top() as u32 + 2);
-    let mut edges = Vec::new();
-    let mut inside = false;
-    for x in (rect.center().x as u32..rect.right() as u32).rev() {
-        let filled = image.get_pixel(x, y).0[..3] != background.0[..3];
-        if filled != inside {
-            edges.push(x);
-            inside = filled;
-        }
-    }
-    // Pairs from the right: Fit, Y, X.
-    let x_button = egui::pos2((edges[4] + edges[5]) as f32 / 2.0, y as f32);
+    let _ = rect;
+    let x_button = {
+        use egui_kittest::kittest::Queryable as _;
+        harness.get_by_label("X").rect().center()
+    };
     harness.hover_at(x_button);
     harness.run_steps(60);
     assert!(

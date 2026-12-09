@@ -122,69 +122,70 @@ fn base() -> Config {
     }
 }
 
-const ACTIONS: [(DragAction, &str); 5] = [
+const ACTIONS: [(DragAction, &str); 7] = [
     (DragAction::Pan, "Pan"),
     (DragAction::BoxZoom, "Box"),
     (DragAction::ZoomX, "X"),
     (DragAction::ZoomY, "Y"),
+    (DragAction::ScaleX, "Sx"),
+    (DragAction::ScaleY, "Sy"),
     (DragAction::None, "None"),
 ];
 
 fn configs() -> Vec<Config> {
     let mut all = vec![base()];
-    let names_primary: [[&str; 5]; 3] = [
-        [
-            "primary Pan (builder)",
-            "primary BoxZoom (builder)",
-            "primary ZoomX (builder)",
-            "primary ZoomY (builder)",
-            "primary None (builder)",
-        ],
-        [
-            "primary Pan (set_primary_drag)",
-            "primary BoxZoom (set_primary_drag)",
-            "primary ZoomX (set_primary_drag)",
-            "primary ZoomY (set_primary_drag)",
-            "primary None (set_primary_drag)",
-        ],
-        [
-            "primary Pan (toolbox)",
-            "primary BoxZoom (toolbox)",
-            "primary ZoomX (toolbox)",
-            "primary ZoomY (toolbox)",
-            "",
-        ],
-    ];
-    for (v, via) in [Via::Builder, Via::Code, Via::Toolbox]
-        .into_iter()
-        .enumerate()
-    {
-        for (k, (action, _)) in ACTIONS.into_iter().enumerate() {
+    // Names live as long as the test: leaked once.
+    let name = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    for via in [Via::Builder, Via::Code, Via::Toolbox] {
+        for (action, _) in ACTIONS {
             // The toolbox has no "None" tool.
             if via == Via::Toolbox && action == DragAction::None {
                 continue;
             }
+            let how = match via {
+                Via::Builder => "builder",
+                Via::Code => "set_primary_drag",
+                Via::Toolbox => "toolbox",
+            };
             all.push(Config {
-                name: names_primary[v][k],
+                name: name(format!("primary {action:?} ({how})")),
                 primary: action,
                 via,
                 ..base()
             });
         }
     }
-    let names_secondary = [
-        "secondary Pan",
-        "secondary BoxZoom",
-        "secondary ZoomX",
-        "secondary ZoomY",
-        "secondary None",
-    ];
-    for (k, (action, _)) in ACTIONS.into_iter().enumerate() {
+    for (action, _) in ACTIONS {
         all.push(Config {
-            name: names_secondary[k],
+            name: name(format!("secondary {action:?}")),
             secondary: action,
             ..base()
         });
+    }
+    // The scales under every mask, on both buttons.
+    for (action, _) in [ACTIONS[4], ACTIONS[5]] {
+        for (label, mask) in [
+            ("[t,f]", [true, false]),
+            ("[f,t]", [false, true]),
+            ("[f,f]", [false, false]),
+        ] {
+            all.push(Config {
+                name: name(format!("primary {action:?}, masks {label}")),
+                primary: action,
+                zoom: mask,
+                drag: mask,
+                scroll: mask,
+                ..base()
+            });
+            all.push(Config {
+                name: name(format!("secondary {action:?}, masks {label}")),
+                secondary: action,
+                zoom: mask,
+                drag: mask,
+                scroll: mask,
+                ..base()
+            });
+        }
     }
     all.push(Config {
         name: "zoom_modifiers(ALT)",
@@ -375,6 +376,21 @@ fn boxed(action: DragAction) -> Option<[Change; 2]> {
     }
 }
 
+/// A scale drag with `action` (right and down zoom in), masked by
+/// `allow_zoom`.
+fn scaled(config: &Config, action: DragAction) -> Option<[Change; 2]> {
+    let axis = match action {
+        DragAction::ScaleX => 0,
+        DragAction::ScaleY => 1,
+        _ => return None,
+    };
+    let mut axes = [Change::Still; 2];
+    if config.zoom[axis] {
+        axes[axis] = Change::ZoomIn;
+    }
+    Some(axes)
+}
+
 fn expect(config: &Config, input: Input, region: Region) -> Outcome {
     use Change::{Pan, Still, ZoomIn};
     let still = [Still, Still];
@@ -427,7 +443,9 @@ fn expect(config: &Config, input: Input, region: Region) -> Outcome {
                         if config.drag[0] { Pan } else { Still },
                         if config.drag[1] { Pan } else { Still },
                     ],
-                    action => boxed(action).unwrap_or(still),
+                    action => boxed(action)
+                        .or_else(|| scaled(config, action))
+                        .unwrap_or(still),
                 }
             }
         }
@@ -440,7 +458,9 @@ fn expect(config: &Config, input: Input, region: Region) -> Outcome {
                         if config.drag[0] { Pan } else { Still },
                         if config.drag[1] { Pan } else { Still },
                     ],
-                    action => boxed(action).unwrap_or(still),
+                    action => boxed(action)
+                        .or_else(|| scaled(config, action))
+                        .unwrap_or(still),
                 }
             }
         }
@@ -710,12 +730,10 @@ fn choose_tool(harness: &mut Harness<'_, Page>, config: &Config) -> Result<(), S
             harness.step();
         }
         Via::Toolbox => {
-            let label = match config.primary {
-                DragAction::Pan => "Pan",
-                DragAction::BoxZoom => "Box",
-                DragAction::ZoomX => "X",
-                _ => "Y",
-            };
+            let label = ACTIONS
+                .iter()
+                .find(|(action, _)| *action == config.primary)
+                .map_or("Pan", |(_, label)| *label);
             toolbox_click(harness, label);
         }
     }
@@ -922,4 +940,171 @@ fn every_input_does_what_the_readme_says_under_every_configuration() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// On a live plot, a `ScaleX` drag keeps the right edge on the newest
+/// sample and the plot following; a `ScaleY` drag scales y and never
+/// pauses the follow. Both, from the builder and from the primary drag set
+/// at run time, keep following through the appends after them.
+#[test]
+fn a_live_plot_keeps_following_through_a_scale_drag() {
+    use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicSlices};
+    struct Live {
+        window: Vec<f32>,
+        fresh: Vec<f32>,
+        start: f64,
+        revision: u64,
+        action: DragAction,
+        bounds: Option<PlotBounds>,
+        plot_rect: Option<egui::Rect>,
+        following: Option<bool>,
+    }
+    let render_state = create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    );
+    let installed = render_state.clone();
+    let wave = |n: usize, phase: usize| -> Vec<f32> {
+        (0..n).map(|i| ((i + phase) as f32 * 0.02).sin()).collect()
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(480.0, 320.0))
+        .with_step_dt(1.0 / 60.0)
+        .renderer(WgpuTestRenderer::from_render_state(render_state))
+        .build_ui_state(
+            move |ui, live: &mut Live| {
+                if FiggyContext::get(ui.ctx()).is_none() {
+                    FiggyContext::install(ui.ctx(), &installed, FiggyOptions::default())
+                        .expect("figgy context");
+                }
+                let channels = [live.window.as_slice()];
+                let source = MonotonicSlices::new(live.start, 1e-3, &channels);
+                let new = [live.fresh.as_slice()];
+                let appended = MonotonicSlices::new(0.0, 1e-3, &new);
+                let response = MonotonicPlot::new("live scale")
+                    .primary_drag(live.action)
+                    .show(ui, |plot_ui| {
+                        plot_ui.group(
+                            MonotonicGroup::new("daq", &source)
+                                .revision(live.revision)
+                                .appended(&appended)
+                                .line(MonotonicLine::new("ch0")),
+                        );
+                    });
+                live.bounds = response.bounds;
+                live.plot_rect = response.plot_rect;
+                live.following = response.following;
+            },
+            Live {
+                window: wave(4000, 0),
+                fresh: Vec::new(),
+                start: 0.0,
+                revision: 0,
+                action: DragAction::Pan,
+                bounds: None,
+                plot_rect: None,
+                following: None,
+            },
+        );
+    harness.run_steps(4);
+    let arrive = |harness: &mut Harness<'_, Live>| {
+        let live = harness.state_mut();
+        let phase = (live.start * 1000.0).round() as usize + live.window.len();
+        let fresh = wave(40, phase);
+        live.window.drain(..40);
+        live.window.extend_from_slice(&fresh);
+        live.fresh = fresh;
+        live.start += 0.04;
+        live.revision += 1;
+        harness.step();
+    };
+    let newest = |live: &Live| live.start + (live.window.len() - 1) as f64 * 1e-3;
+    for action in [DragAction::ScaleX, DragAction::ScaleY] {
+        harness.state_mut().action = action;
+        harness.run_steps(30);
+        let plot = harness.state().plot_rect.expect("plot rect");
+        let before = harness.state().bounds.expect("bounds");
+        let (from, to) = match action {
+            DragAction::ScaleX => (plot.center(), plot.center() + egui::vec2(60.0, 0.0)),
+            _ => (plot.center(), plot.center() + egui::vec2(0.0, 40.0)),
+        };
+        harness.hover_at(from);
+        harness.step();
+        harness.event(egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        for k in 1..=5 {
+            harness.event(egui::Event::PointerMoved(
+                from + (to - from) * (k as f32 / 5.0),
+            ));
+            harness.step();
+        }
+        harness.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(2);
+        let after = harness.state().bounds.expect("bounds");
+        assert_eq!(
+            harness.state().following,
+            Some(true),
+            "{action:?}: still live"
+        );
+        match action {
+            DragAction::ScaleX => {
+                assert!(
+                    after.max[0] - after.min[0] < before.max[0] - before.min[0],
+                    "ScaleX zooms x in: {before:?} -> {after:?}"
+                );
+                assert!(
+                    (after.max[0] - newest(harness.state())).abs() < 2e-3,
+                    "the right edge stays on the newest sample"
+                );
+                let (b, a) = (before.y(), after.y());
+                assert!(
+                    (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9,
+                    "y stays: {b:?} -> {a:?}"
+                );
+            }
+            _ => {
+                assert!(after.max[1] - after.min[1] < before.max[1] - before.min[1]);
+                let (b, a) = (before.x(), after.x());
+                assert!(
+                    (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9,
+                    "x stays: {b:?} -> {a:?}"
+                );
+            }
+        }
+        for _ in 0..5 {
+            arrive(&mut harness);
+        }
+        let slid = harness.state().bounds.expect("bounds");
+        assert!(
+            slid.max[0] > after.max[0] + 0.1,
+            "{action:?}: it keeps sliding"
+        );
+        assert_eq!(harness.state().following, Some(true));
+        // Back to the whole window for the next action.
+        let at = plot.center();
+        harness.hover_at(at);
+        harness.run_steps(30);
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                harness.step();
+            }
+        }
+        harness.run_steps(4);
+    }
 }
