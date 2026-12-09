@@ -67,6 +67,25 @@ What to look at:
 - egui fades the content at a scrolled area's edges by itself; that soft
   band is egui's.
 
+## Input as an app configures it
+
+An app-side toolbar choosing what a left drag does, and a plot inside a
+scrolling page.
+
+```powershell
+cargo run --release -p egui_figure --example custom_input
+```
+
+What to look at:
+
+- The toolbar's Pan, Box zoom, Zoom X, Zoom Y and Nothing choose the left
+  drag; the highlighted one is what the plot reports back.
+- With "Wheel scrolls the page" off, the wheel over the plot pans it and
+  the page stays; on, the page scrolls over the plot.
+- With "Alt + wheel zooms" on, Alt + wheel zooms and Ctrl + wheel does not.
+- The status line shows what the plot did: view changed, tool changed,
+  picked, and which scroll it took.
+
 ## The live monotonic demo
 
 Three channels of 100 million samples each, beside a bar chart of their

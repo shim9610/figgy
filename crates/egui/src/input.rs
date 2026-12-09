@@ -44,6 +44,9 @@ pub(crate) struct Events {
     /// The plot area moves and resizes with the pointer (`edit`, or the
     /// plot's `allow_plot_area_edit`).
     pub(crate) plot_area_edit: bool,
+    /// A click selects data and the plot area (the click's propagation
+    /// lets the widget act on it).
+    pub(crate) select: bool,
 }
 
 /// What the input asks of the widget after it was applied.
@@ -98,7 +101,7 @@ pub(crate) fn handle(
     }
     if slot.pointer.pressed && events.release {
         slot.pointer.pressed = false;
-        outcome.plot_resize = release(renderer, &mut slot.pointer, target)?;
+        outcome.plot_resize = release(renderer, &mut slot.pointer, target, events.select)?;
     }
     if let Some((dx, dy)) = events.step {
         target.step_selection(renderer, dx, dy)?;
@@ -510,10 +513,12 @@ fn release(
     renderer: &mut Renderer,
     pointer: &mut Pointer,
     target: Target,
+    select: bool,
 ) -> Result<Option<renderer::layout::Rect>, Error> {
     if let Gesture::Plot {
         data_area, picked, ..
     } = std::mem::replace(&mut pointer.gesture, Gesture::Idle)
+        && select
     {
         let selected = target.selection(renderer)?;
         match &picked {

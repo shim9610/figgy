@@ -599,29 +599,59 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024 --drive rewrite
 ```
 
-## Interactions
+## Input and interaction
 
-| Input | What it does |
-|---|---|
-| Drag the plot | Pans (`allow_drag`; `allow_plot_area_edit` moves and resizes the plot area instead) |
-| Scroll | Pans (`allow_scroll`) |
-| Ctrl + scroll, pinch | Zooms around the pointer (`allow_zoom`) |
-| Ctrl + scroll over an axis's tick labels | Zooms only that axis |
-| Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zooms only x, only y (egui's horizontal and vertical scroll modifiers) |
-| Toolbox (`.toolbox(true)`) | A row in the top right corner: Pan, Box (a primary drag zooms to its box), X and Y (a primary drag zooms that axis to its span), Fit (the automatic bounds) |
-| Secondary-button drag | Zooms to the box (`allow_boxed_zoom`) |
+Every binding below is the default; the right column says how to change
+it. Nothing changes for a host that sets nothing.
 
-`allow_zoom`, `allow_drag` and `allow_scroll` take a `bool` for both axes
-or `[x, y]`, as egui_plot's do. A y-only zoom never pauses a live plot's
-follow, and an x zoom keeps its right edge on the newest sample.
-| Double click | Returns to the automatic bounds (`allow_double_click_reset`) |
-| Click a legend entry | Hides or shows its item |
-| `link_axis`, `link_cursor` | Plots of one group share their bounds, or draw each other's cursor |
-| Hover | A GPU pick: `PlotResponse::hovered`, and a tooltip with the datum or the pointer's coordinates |
-| Click on data | Selects it, highlighted by the renderer: `PlotResponse::selected` |
-| Arrow keys, Escape | Step the selection, clear it |
-| Drag the title, legend, axes, labels, colour bar, plot area | Only with `.edit_decorations(true)`: moves them (the plot area's handles resize it) |
-| Click or drag an annotation | Only with `.edit_decorations(true)`: selects it (`PlotResponse::selected_annotation`) or moves it; the handles move a span's ends, a line or an arrow's end points |
+| Input | Default | Change it with |
+|---|---|---|
+| Primary drag on the plot | Pans | `.primary_drag(DragAction::{Pan, BoxZoom, ZoomX, ZoomY, None})`; at run time `Plot::set_primary_drag(ctx, id, action)` or the toolbox |
+| Secondary drag | Zooms to the dragged box | `.secondary_drag(DragAction::…)` (`allow_boxed_zoom(false)` is `.secondary_drag(DragAction::None)`) |
+| Scroll | Pans | `allow_scroll(bool or [x, y])` |
+| Ctrl + scroll, pinch | Zooms around the pointer | `allow_zoom(bool or [x, y])`; `.zoom_modifiers(ZoomModifiers::new(..))` for other keys |
+| Ctrl + scroll over an axis's tick labels | Zooms only that axis | — |
+| Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zoom only x, only y (egui's horizontal and vertical scroll modifiers) | `ZoomModifiers::x_only`, `y_only` |
+| Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
+| Click a legend entry | Hides or shows its item | — |
+| Click on data | Selects it: `PlotResponse::selected` | `click_propagation(Propagation::PassThrough)` turns clicks off |
+| Hover | A GPU pick: `PlotResponse::hovered` and a tooltip | `show_tooltip(false)` |
+| Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)` |
+| Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y and Fit in the top right corner, sharing the run-time primary drag |
+| `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
+| Drag the title, legend, axes, labels, colour bar, plot area, annotations | Locked | `.edit_decorations(true)` (see below) |
+
+`PlotResponse::primary_drag` reports the drag action in effect, and an
+app can drive its own toolbar with `set_primary_drag` and
+`reset_primary_drag`; the built-in toolbox uses the same state.
+
+### Which inputs reach the parent
+
+Each input kind has a `Propagation`: `ConsumeWhenUsed` (the default for
+all), `PassThrough` or `AlwaysConsume`. Set them together with
+`.input_policy(InputPolicy::default().scroll(..).keys(..))` or one at a time
+with `.scroll_propagation(..)`, `.zoom_propagation(..)`,
+`.primary_drag_propagation(..)`, `.secondary_drag_propagation(..)`,
+`.click_propagation(..)`, `.double_click_propagation(..)` and
+`.key_propagation(..)`, on every widget (`PieChart` takes the click, drag
+and key kinds).
+
+| Kind | `ConsumeWhenUsed` | egui mechanism |
+|---|---|---|
+| Scroll | Taken on the axes the view moved; an axis `allow_scroll` turns off, or a live plot's limit, is left to the parent | The widget zeroes those axes of `InputState::smooth_scroll_delta` (`ui.input_mut`); a `ScrollArea` reads it after its contents |
+| Zoom | Used when the view moved | egui keeps `zoom_factor_delta` private, so a zoom cannot be hidden from a parent that reads `zoom_delta()`; with egui's modifiers it never reaches a `ScrollArea`'s scroll. A wheel zoom on the widget's own modifiers is taken from `smooth_scroll_delta` |
+| Primary and secondary drag, click, double click | Taken while an action is bound | The response's `Sense` (`click_and_drag`, `click`, `drag` or `hover`): egui senses per widget, so a drag passes through only when both buttons' drags do |
+| Keys | The arrow keys and Escape the widget acted on | `InputState::consume_key` |
+
+Inside a `ScrollArea`, the default lets the wheel pan the plot and keeps
+the page still; `.scroll_propagation(Propagation::PassThrough)` lets the
+page scroll over the plot, and `.allow_scroll([true, false])` passes the
+vertical wheel while keeping horizontal panning.
+
+`PlotResponse::interaction` reports what the widget did this frame:
+`view_changed`, `tool_changed`, `picked`, and `consumed` per input kind.
+`examples/custom_input.rs` shows an app-side toolbar and a plot in a
+scroll area with a propagation switch.
 
 The typesetting is locked by default: the title, legend, axes and their
 titles, tick labels, colour bar, plot area, annotations and slice labels

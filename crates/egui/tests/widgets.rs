@@ -16,6 +16,7 @@ use egui_figure::{
     Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
 };
 use egui_figure::{ColumnPairWriter, ColumnSource};
+use egui_figure::{DragAction, InputPolicy, Propagation, ZoomModifiers};
 use egui_kittest::Harness;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
 
@@ -4993,4 +4994,301 @@ fn a_live_plot_keeps_following_through_a_y_only_zoom() {
     let slid = harness.state().seen.bounds.expect("bounds");
     assert!(slid.max[0] > after.max[0], "and it slides");
     no_errors(&harness, "y-only zoom");
+}
+
+// ---- configurable input (#596) ----
+
+/// A plot whose drag actions, zoom modifiers and input policy the test
+/// sets, optionally inside a vertical `ScrollArea` with room above and
+/// below it.
+struct Configured {
+    data: Data,
+    primary: DragAction,
+    secondary: DragAction,
+    modifiers: Option<ZoomModifiers>,
+    policy: InputPolicy,
+    scroll: [bool; 2],
+    in_scroll_area: bool,
+    /// The scroll area's offset after the last frame.
+    offset: f32,
+    primary_drag: Option<DragAction>,
+    interaction: Option<egui_figure::Interaction>,
+}
+
+fn configured() -> Configured {
+    Configured {
+        data: sine(60),
+        primary: DragAction::Pan,
+        secondary: DragAction::BoxZoom,
+        modifiers: None,
+        policy: InputPolicy::default(),
+        scroll: [true, true],
+        in_scroll_area: false,
+        offset: 0.0,
+        primary_drag: None,
+        interaction: None,
+    }
+}
+
+fn show_configured(ui: &mut egui::Ui, c: &mut Configured) {
+    let plot = |ui: &mut egui::Ui, c: &mut Configured| {
+        let data = &c.data;
+        let mut plot = Plot::new("configured")
+            .height(260.0)
+            .primary_drag(c.primary)
+            .secondary_drag(c.secondary)
+            .input_policy(c.policy)
+            .allow_scroll(c.scroll);
+        if let Some(modifiers) = c.modifiers {
+            plot = plot.zoom_modifiers(modifiers);
+        }
+        let response = plot.show(ui, |plot_ui| {
+            plot_ui.line(Line::new("signal", data.xs.as_slice(), data.ys.as_slice()).color(RED));
+        });
+        c.primary_drag = Some(response.primary_drag);
+        c.interaction = Some(response.interaction);
+        c.data.seen.record(&response);
+    };
+    if c.in_scroll_area {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(200.0);
+            plot(ui, c);
+            ui.add_space(800.0);
+        });
+        // The page's scroll moves the plot on screen.
+        c.offset = -c.data.seen.rect.map_or(0.0, |rect| rect.top());
+    } else {
+        plot(ui, c);
+    }
+}
+
+fn configured_harness(c: Configured) -> Harness<'static, Configured> {
+    let mut harness = harness(&render_state(), (520.0, 420.0), 1.0, show_configured, c);
+    harness.run_steps(3);
+    harness
+}
+
+fn bounds_of(harness: &Harness<'_, Configured>) -> PlotBounds {
+    harness.state().data.seen.bounds.expect("bounds")
+}
+
+fn axes_moved(before: PlotBounds, after: PlotBounds) -> [bool; 2] {
+    [
+        (after.min[0] - before.min[0]).abs() + (after.max[0] - before.max[0]).abs() > 1e-9,
+        (after.min[1] - before.min[1]).abs() + (after.max[1] - before.max[1]).abs() > 1e-9,
+    ]
+}
+
+/// A wheel turn with `modifiers` held, at `at`, run until egui's smoothed
+/// scroll has spent it.
+fn wheel<S>(
+    harness: &mut Harness<'_, S>,
+    at: egui::Pos2,
+    delta: egui::Vec2,
+    modifiers: egui::Modifiers,
+) {
+    harness.hover_at(at);
+    harness.step();
+    harness.event(egui::Event::ModifiersChanged(modifiers));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers,
+    });
+    harness.run_steps(12);
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    harness.step();
+}
+
+/// Every drag action on each button moves exactly the axes it names.
+#[test]
+fn each_drag_action_on_each_button_moves_only_its_axes() {
+    let actions = [
+        (DragAction::Pan, [true, true]),
+        (DragAction::BoxZoom, [true, true]),
+        (DragAction::ZoomX, [true, false]),
+        (DragAction::ZoomY, [false, true]),
+        (DragAction::None, [false, false]),
+    ];
+    for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
+        for (action, expected) in actions {
+            let mut c = configured();
+            match button {
+                egui::PointerButton::Primary => c.primary = action,
+                _ => c.secondary = action,
+            }
+            let mut harness = configured_harness(c);
+            let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+            let before = bounds_of(&harness);
+            let (from, to) = (
+                plot.center() - egui::vec2(60.0, 40.0),
+                plot.center() + egui::vec2(50.0, 30.0),
+            );
+            drag(&mut harness, button, from, to, 5);
+            harness.run_steps(2);
+            let after = bounds_of(&harness);
+            assert_eq!(
+                axes_moved(before, after),
+                expected,
+                "{action:?} on {button:?}: {before:?} -> {after:?}"
+            );
+            if matches!(action, DragAction::BoxZoom | DragAction::ZoomX) {
+                assert!(
+                    after.max[0] - after.min[0] < before.max[0] - before.min[0],
+                    "{action:?} on {button:?} zooms in"
+                );
+            }
+            if action == DragAction::Pan {
+                assert!(
+                    ((after.max[0] - after.min[0]) - (before.max[0] - before.min[0])).abs() < 1e-9,
+                    "a pan keeps the span"
+                );
+            }
+            no_errors_in(&harness.state().data.seen);
+        }
+    }
+}
+
+/// The widget's own zoom modifiers replace egui's: Alt + wheel zooms,
+/// Alt + Shift + wheel zooms x alone, and Ctrl + wheel (egui's zoom) does
+/// not zoom.
+#[test]
+fn a_widgets_zoom_modifiers_override_eguis() {
+    let modifiers = ZoomModifiers::new(egui::Modifiers::ALT).x_only(egui::Modifiers::SHIFT);
+    let cases = [
+        ("Alt", egui::Modifiers::ALT, [true, true]),
+        (
+            "Alt + Shift",
+            egui::Modifiers::ALT | egui::Modifiers::SHIFT,
+            [true, false],
+        ),
+        ("Ctrl", egui::Modifiers::CTRL, [false, false]),
+    ];
+    for (name, held, expected) in cases {
+        let mut c = configured();
+        c.modifiers = Some(modifiers);
+        // Scroll off: only a zoom may move the view.
+        c.policy = InputPolicy::default().scroll(Propagation::PassThrough);
+        let mut harness = configured_harness(c);
+        let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+        let before = bounds_of(&harness);
+        wheel(&mut harness, plot.center(), egui::vec2(0.0, 60.0), held);
+        assert_eq!(axes_moved(before, bounds_of(&harness)), expected, "{name}");
+    }
+    // Without them, egui's Ctrl zooms as before.
+    let mut c = configured();
+    c.policy = InputPolicy::default().scroll(Propagation::PassThrough);
+    let mut harness = configured_harness(c);
+    let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+    let before = bounds_of(&harness);
+    wheel(
+        &mut harness,
+        plot.center(),
+        egui::vec2(0.0, 60.0),
+        egui::Modifiers::CTRL,
+    );
+    assert_eq!(
+        axes_moved(before, bounds_of(&harness)),
+        [true, true],
+        "egui's Ctrl"
+    );
+}
+
+/// The primary drag action set from code takes effect, is reported, and
+/// returns to the builder's on reset.
+#[test]
+fn the_primary_drag_set_from_code_takes_effect() {
+    let mut harness = configured_harness(configured());
+    assert_eq!(harness.state().primary_drag, Some(DragAction::Pan));
+    let id = harness.state().data.seen.id.expect("id");
+    let ctx = harness.ctx.clone();
+    Plot::set_primary_drag(&ctx, id, DragAction::ZoomX);
+    harness.step();
+    assert_eq!(harness.state().primary_drag, Some(DragAction::ZoomX));
+    assert!(
+        harness.state().interaction.expect("reported").tool_changed,
+        "the change is reported"
+    );
+    let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+    let before = bounds_of(&harness);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        plot.center() - egui::vec2(60.0, 40.0),
+        plot.center() + egui::vec2(50.0, 30.0),
+        5,
+    );
+    harness.run_steps(2);
+    assert_eq!(
+        axes_moved(before, bounds_of(&harness)),
+        [true, false],
+        "x only"
+    );
+    Plot::reset_primary_drag(&ctx, id);
+    harness.step();
+    assert_eq!(harness.state().primary_drag, Some(DragAction::Pan));
+}
+
+/// Inside a `ScrollArea`: with the scroll passed through the page scrolls
+/// and the plot stays; consumed when used, the plot pans and the page
+/// stays; and a scroll on an axis the plot cannot move goes to the page.
+#[test]
+fn a_plot_in_a_scroll_area_takes_the_wheel_only_as_its_policy_says() {
+    let cases = [
+        (
+            "PassThrough",
+            Propagation::PassThrough,
+            [true, true],
+            true,
+            false,
+        ),
+        (
+            "ConsumeWhenUsed",
+            Propagation::ConsumeWhenUsed,
+            [true, true],
+            false,
+            true,
+        ),
+        (
+            "disabled y",
+            Propagation::ConsumeWhenUsed,
+            [true, false],
+            true,
+            false,
+        ),
+        (
+            "AlwaysConsume, disabled y",
+            Propagation::AlwaysConsume,
+            [true, false],
+            false,
+            false,
+        ),
+    ];
+    for (name, propagation, scroll, page_scrolls, plot_moves) in cases {
+        let mut c = configured();
+        c.in_scroll_area = true;
+        c.scroll = scroll;
+        c.policy = InputPolicy::default().scroll(propagation);
+        let mut harness = configured_harness(c);
+        // Scroll the page so the plot is in view, then rest.
+        let plot = harness.state().data.seen.plot_rect.expect("plot rect");
+        let (offset, before) = (harness.state().offset, bounds_of(&harness));
+        wheel(
+            &mut harness,
+            plot.center(),
+            egui::vec2(0.0, -80.0),
+            egui::Modifiers::NONE,
+        );
+        let scrolled = harness.state().offset - offset;
+        let moved = axes_moved(before, bounds_of(&harness));
+        assert_eq!(
+            scrolled.abs() > 1.0,
+            page_scrolls,
+            "{name}: the page scrolled by {scrolled}"
+        );
+        assert_eq!(moved[1], plot_moves, "{name}: the plot moved {moved:?}");
+        no_errors_in(&harness.state().data.seen);
+    }
 }

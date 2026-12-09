@@ -171,6 +171,7 @@ pub struct PieChart {
     style: Option<FiggyStyle>,
     show_tooltip: bool,
     edit_decorations: bool,
+    input: crate::InputPolicy,
 }
 
 impl PieChart {
@@ -190,6 +191,7 @@ impl PieChart {
             style: None,
             show_tooltip: true,
             edit_decorations: false,
+            input: crate::InputPolicy::default(),
         }
     }
 
@@ -275,6 +277,33 @@ impl PieChart {
     /// arrow keys work either way.
     pub fn edit_decorations(mut self, on: bool) -> Self {
         self.edit_decorations = on;
+        self
+    }
+
+    /// Which inputs the chart consumes ([`InputPolicy`](crate::InputPolicy)).
+    /// A pie takes clicks, the primary drag (its typesetting, when
+    /// unlocked) and the arrow keys; it has no scroll, zoom or secondary
+    /// drag.
+    pub fn input_policy(mut self, policy: crate::InputPolicy) -> Self {
+        self.input = policy;
+        self
+    }
+
+    /// Whether the chart takes a click (slice selection).
+    pub fn click_propagation(mut self, propagation: crate::Propagation) -> Self {
+        self.input.click = propagation;
+        self
+    }
+
+    /// Whether the chart takes a primary drag.
+    pub fn primary_drag_propagation(mut self, propagation: crate::Propagation) -> Self {
+        self.input.primary_drag = propagation;
+        self
+    }
+
+    /// Whether the chart takes the arrow keys and Escape.
+    pub fn key_propagation(mut self, propagation: crate::Propagation) -> Self {
+        self.input.keys = propagation;
         self
     }
 
@@ -510,7 +539,12 @@ struct Input {
     dt: f32,
 }
 
-fn input(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) -> Input {
+fn input(
+    ui: &mut egui::Ui,
+    response: &egui::Response,
+    rect: egui::Rect,
+    policy: crate::InputPolicy,
+) -> (Input, crate::Consumed) {
     let local = |pos: egui::Pos2| [pos.x - rect.min.x, pos.y - rect.min.y];
     let hover = response.hover_pos().map(local);
     // A drag starts where the button went down, not where the pointer is
@@ -528,8 +562,12 @@ fn input(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) -> Input {
         .clicked()
         .then(|| response.interact_pointer_pos())
         .flatten()
+        .filter(|_| policy.click.acts())
         .map(local);
-    let focused = response.has_focus();
+    let focused = response.has_focus() && policy.keys.acts();
+    let mut consumed = crate::Consumed::default();
+    consumed.click = click.is_some();
+    consumed.primary_drag = drag.is_some();
     let (step, escape, dt) = ui.input(|input| {
         let pressed = |key| focused && input.key_pressed(key);
         let step = if pressed(egui::Key::ArrowRight) || pressed(egui::Key::ArrowDown) {
@@ -541,7 +579,21 @@ fn input(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) -> Input {
         };
         (step, pressed(egui::Key::Escape), input.stable_dt)
     });
-    Input {
+    // The keys the chart acted on are taken from egui's input.
+    if focused {
+        ui.input_mut(|input| {
+            for key in [
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+                egui::Key::Escape,
+            ] {
+                consumed.keys |= input.consume_key(egui::Modifiers::NONE, key);
+            }
+        });
+    }
+    let input = Input {
         hover,
         press,
         drag,
@@ -550,7 +602,8 @@ fn input(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) -> Input {
         step,
         escape,
         dt,
-    }
+    };
+    (input, consumed)
 }
 
 /// What the locked part of `show` reports.
@@ -564,6 +617,7 @@ struct Shown {
     /// Whether the slot holds a frame to draw.
     drawn: bool,
     repaint: bool,
+    interaction: crate::Interaction,
 }
 
 fn index(target: RadialTarget) -> DataIndex {
@@ -580,11 +634,22 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         pie.width.unwrap_or(available.x).max(1.0),
         pie.height.unwrap_or(available.y).max(1.0),
     );
-    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    // egui senses per widget: a drag is taken when the typesetting is
+    // unlocked and the policy keeps it, a click when clicks or keys are.
+    let policy = pie.input;
+    let drag = pie.edit_decorations && policy.primary_drag.acts();
+    let click = policy.click.acts() || policy.keys.acts();
+    let sense = match (click, drag) {
+        (true, true) => egui::Sense::click_and_drag(),
+        (true, false) => egui::Sense::click(),
+        (false, true) => egui::Sense::drag(),
+        (false, false) => egui::Sense::hover(),
+    };
+    let (rect, mut response) = ui.allocate_exact_size(size, sense);
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    if response.has_focus() {
+    if response.has_focus() && policy.keys.acts() {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -609,6 +674,8 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         selected_annotation: shown.selected_annotation,
         following: None,
         selected_in_view: None,
+        primary_drag: crate::DragAction::None,
+        interaction: shown.interaction,
         error: shown.error,
     };
     let Some(figgy) = FiggyContext::get(ui.ctx()) else {
@@ -622,7 +689,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         .style
         .clone()
         .unwrap_or_else(|| FiggyStyle::from_visuals(ui.visuals()));
-    let input = input(ui, &response, rect);
+    let (input, consumed) = input(ui, &response, rect, policy);
     // The chart is drawn at its size in whole points; the radial chart
     // takes logical sizes and the display scale.
     let logical = (rect.width().floor() as u32, rect.height().floor() as u32);
@@ -633,10 +700,21 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         }
         shown
     });
-    let shown = shown.unwrap_or_else(|error| Shown {
+    let mut shown = shown.unwrap_or_else(|error| Shown {
         error: Some(error),
         ..Shown::default()
     });
+    // A changed selection is a pick, against the one reported last frame.
+    let last = pie.id.with("egui_figure::pie_selected");
+    let before: Option<Option<DataIndex>> = ui.ctx().data(|data| data.get_temp(last));
+    let picked = before.is_some_and(|before| before != shown.selected);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(last, shown.selected.clone()));
+    shown.interaction = crate::Interaction {
+        picked,
+        consumed,
+        ..crate::Interaction::default()
+    };
     if shown.repaint {
         ui.ctx().request_repaint();
     }

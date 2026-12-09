@@ -253,6 +253,11 @@ pub struct PlotResponse<R> {
     pub selected_in_view: Option<bool>,
     /// The error of a call this frame refused. The plot keeps drawing the
     /// chart as it was.
+    /// The primary drag action in effect: the builder's `.primary_drag`,
+    /// or the tool chosen in the toolbox or with `set_primary_drag`.
+    pub primary_drag: crate::DragAction,
+    /// What the widget did with its input this frame.
+    pub interaction: crate::Interaction,
     pub error: Option<Error>,
 }
 
