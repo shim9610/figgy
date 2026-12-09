@@ -1856,6 +1856,104 @@ fn show_market(ui: &mut egui::Ui, m: &mut Market) {
     m.seen.record(&response);
 }
 
+/// A growing candle series (#591, #598 in the demo): the plot's automatic
+/// bounds grow to new highs (`AutoFit::Grow`), a user's zoom makes them the
+/// user's and stops the fit, and a double click follows the data again.
+#[derive(Default)]
+struct Ticker {
+    t: Vec<f64>,
+    open: Vec<f64>,
+    high: Vec<f64>,
+    low: Vec<f64>,
+    close: Vec<f64>,
+    seen: Seen,
+}
+
+impl Ticker {
+    /// `n` more candles, each a step above the last.
+    fn grow(&mut self, n: usize) {
+        for _ in 0..n {
+            let i = self.t.len() as f64;
+            let price = 100.0 + 0.5 * i;
+            self.t.push(i);
+            self.open.push(price);
+            self.close.push(price + 0.4);
+            self.low.push(price - 0.3);
+            self.high.push(price + 0.8);
+        }
+    }
+
+    fn highest(&self) -> f64 {
+        self.high.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+    }
+}
+
+fn show_ticker(ui: &mut egui::Ui, m: &mut Ticker) {
+    let response = Plot::new("ticker").show(ui, |plot_ui| {
+        plot_ui.candles(Candles::new(
+            "price",
+            m.t.as_slice(),
+            m.open.as_slice(),
+            m.high.as_slice(),
+            m.low.as_slice(),
+            m.close.as_slice(),
+        ));
+    });
+    m.seen.record(&response);
+}
+
+#[test]
+fn a_growing_candle_plot_fits_new_highs_until_the_user_zooms() {
+    let render_state = render_state();
+    let mut ticker = Ticker::default();
+    ticker.grow(100);
+    let mut harness = harness(&render_state, (640.0, 400.0), 1.0, show_ticker, ticker);
+    harness.run_steps(3);
+    let top = |harness: &Harness<'_, Ticker>| harness.state().seen.bounds.expect("bounds").max[1];
+    assert!(top(&harness) >= harness.state().highest(), "the first fit");
+
+    // New highs: the automatic bounds grow to them.
+    harness.state_mut().grow(60);
+    harness.run_steps(3);
+    assert!(
+        top(&harness) >= harness.state().highest(),
+        "the bounds grow to the new highs: top {} below {}",
+        top(&harness),
+        harness.state().highest()
+    );
+
+    // A zoom makes the bounds the user's: new highs are not fitted.
+    let plot = harness.state().seen.plot_rect.expect("plot rect");
+    harness.hover_at(plot.center());
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    harness.run_steps(30);
+    let zoomed = harness.state().seen.bounds.expect("bounds");
+    harness.state_mut().grow(60);
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().seen.bounds.expect("bounds"),
+        zoomed,
+        "the user's bounds stay"
+    );
+    assert!(top(&harness) < harness.state().highest());
+
+    // A double click follows the data again.
+    harness.run_steps(30);
+    double_click(&mut harness, plot.center());
+    harness.run_steps(3);
+    assert!(
+        top(&harness) >= harness.state().highest(),
+        "a double click fits the new highs"
+    );
+}
+
 #[test]
 fn candles_and_bands_draw_pick_and_hide() {
     let render_state = render_state();
