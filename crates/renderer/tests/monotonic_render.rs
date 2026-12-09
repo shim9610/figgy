@@ -1127,6 +1127,8 @@ fn fit_layout_takes_the_source_when_it_moves_the_plot() {
         .register_monotonic_chart(config.clone(), vec![monotonic_series(1.0)])
         .expect("chart");
     set(&mut r, id, &values, 0.0, 1.0);
+    // The document the full call left (it plans the x ticks for its range).
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
     let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
     let laid_out = renderer::layout::auto_layout(&config, &measure);
     assert_ne!(
@@ -3818,4 +3820,74 @@ fn filled_overlays_and_subplots_match_the_full_fill() {
             .remove()
             .expect("remove");
     }
+}
+
+/// A zoom of a monotonic chart re-plans its ticks, as a view move of a
+/// general chart does (`tick::axis_major_spacing` of the shown range): the
+/// x range `set_monotonic` writes and the y range `MonotonicConfig` sets
+/// both take the spacing planned for them. A slide at the same span keeps
+/// the spacing. Before, both kept the spacing of the last autoscale, so a
+/// zoom left too few ticks or none.
+#[test]
+fn a_zoom_re_plans_the_ticks_and_a_slide_keeps_them() {
+    let n = 100_000;
+    let values = signal_values(0..n);
+    let config = bare_config(600, 300, (0.0, (n - 1) as f64), (-150.0, 300.0));
+    let mut r = renderer();
+    let id = r
+        .register_monotonic_chart(config, vec![monotonic_series(1.0)])
+        .expect("chart");
+    set_range(&mut r, id, &values, 0.0, 1.0, MonotonicRange::Autoscale).expect("autoscale");
+    let spacing = |r: &Renderer| {
+        let config = r.monotonic_chart_ref(id).expect("chart").config();
+        (config.bottom_x.major_spacing, config.left_y.major_spacing)
+    };
+    let planned = |min: f64, max: f64| {
+        renderer::tick::axis_major_spacing(&renderer::config::AxisScale::Linear, min, max)
+    };
+    let (wide, _) = spacing(&r);
+    // Zoomed in on x: the spacing of the new span.
+    set_range(
+        &mut r,
+        id,
+        &values,
+        0.0,
+        1.0,
+        MonotonicRange::X {
+            min: 40_000.0,
+            max: 40_700.0,
+        },
+    )
+    .expect("zoom");
+    let (zoomed, _) = spacing(&r);
+    assert_eq!(zoomed, planned(40_000.0, 40_700.0));
+    assert!(
+        zoomed < wide / 10.0,
+        "the zoom re-planned x: {wide} -> {zoomed}"
+    );
+    // A slide at the same span keeps it.
+    set_range(
+        &mut r,
+        id,
+        &values,
+        0.0,
+        1.0,
+        MonotonicRange::X {
+            min: 40_250.0,
+            max: 40_950.0,
+        },
+    )
+    .expect("slide");
+    assert_eq!(spacing(&r).0, zoomed, "a slide keeps the x ticks");
+    // A zoom of y through the editor.
+    r.monotonic_chart(id)
+        .expect("chart")
+        .edit_config(|editor| {
+            editor
+                .axis(renderer::layout::Side::Left)
+                .set_range(-1.5, 2.5)
+        })
+        .expect("edit")
+        .expect("y range");
+    assert_eq!(spacing(&r).1, planned(-1.5, 2.5), "the y zoom re-planned y");
 }
