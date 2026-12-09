@@ -611,12 +611,32 @@ impl PlotKind for Live<'_> {
                     kind,
                 })?;
         }
-        // New ranges are new tick labels: the layout is fitted to them, as a
-        // general plot's view move fits it, so wider labels after a zoom
-        // are not cut. A fit that moves the plot's edges takes the sources
-        // (M4); one that moves nothing changes nothing.
-        if current != bounds {
-            chart.fit_layout(&self.refs())?;
+        // New ranges are new tick labels: where they need more room than
+        // the plot leaves (a deeper zoom's wider y labels), the layout is
+        // fitted to them, so they are not cut. A fit that moves the plot's
+        // edges reduces every group again from its source (M4), so it is
+        // made only when a band must grow: labels that shrink, or change
+        // within the room they have, keep the plot where it is during a
+        // zoom or pan (the next resize or restyle fits it).
+        let key = label_key(chart.config()?);
+        if current != bounds && slot.label_key != Some(key) {
+            slot.label_key = Some(key);
+            let config = chart.config()?;
+            let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
+            let fitted = renderer::layout::auto_layout(config, &measure);
+            let grows = match (config.data_area(), fitted.data_area()) {
+                (Ok(now), Ok(wanted)) => {
+                    let (now, wanted) = (now.0, wanted.0);
+                    wanted.x > now.x
+                        || wanted.y > now.y
+                        || wanted.x + wanted.width < now.x + now.width
+                        || wanted.y + wanted.height < now.y + now.height
+                }
+                _ => false,
+            };
+            if grows {
+                chart.fit_layout(&self.refs())?;
+            }
         }
         Ok(())
     }
@@ -668,4 +688,28 @@ impl std::fmt::Debug for MonotonicGroup<'_> {
             .field("lines", &self.lines)
             .finish_non_exhaustive()
     }
+}
+
+/// What decides the width of the x and y axes' tick labels: the major
+/// spacing (the decimals a label prints) and the decimal magnitude and sign
+/// of each end of the range (the digits). A pan at one span moves none of
+/// them until a label gains or loses a digit.
+fn label_key(config: &renderer::Config) -> [u64; 6] {
+    let end = |v: f64| {
+        let magnitude = if v == 0.0 || !v.is_finite() {
+            i64::MIN
+        } else {
+            v.abs().log10().floor() as i64
+        };
+        ((magnitude as u64) << 1) | u64::from(v.is_sign_negative())
+    };
+    let (x, y) = (&config.bottom_x, &config.left_y);
+    [
+        x.major_spacing.to_bits(),
+        end(x.min),
+        end(x.max),
+        y.major_spacing.to_bits(),
+        end(y.min),
+        end(y.max),
+    ]
 }
