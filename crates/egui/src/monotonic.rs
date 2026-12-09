@@ -611,6 +611,13 @@ impl PlotKind for Live<'_> {
                     kind,
                 })?;
         }
+        // New ranges are new tick labels: the layout is fitted to them, as a
+        // general plot's view move fits it, so wider labels after a zoom
+        // are not cut. A fit that moves the plot's edges takes the sources
+        // (M4); one that moves nothing changes nothing.
+        if current != bounds {
+            chart.fit_layout(&self.refs())?;
+        }
         Ok(())
     }
 
