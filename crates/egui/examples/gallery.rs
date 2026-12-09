@@ -243,12 +243,17 @@ fn candles() -> [Vec<f64>; 5] {
     let mut high = Vec::with_capacity(CANDLES);
     let mut low = Vec::with_capacity(CANDLES);
     let mut close = Vec::with_capacity(CANDLES);
-    // A hash of the period, in 0..1: noise without a random number crate.
-    let noise = |i: usize, salt: u64| {
-        let mut h = (i as u64 ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15))
-            .wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        h ^= h >> 31;
-        (h % 10_000) as f64 / 10_000.0
+    // murmur3's 32-bit finaliser of the period and a stream, in 0..1:
+    // noise without a random number crate.
+    let noise = |i: usize, stream: u32| {
+        let fmix = |mut h: u32| {
+            h ^= h >> 16;
+            h = h.wrapping_mul(0x85EB_CA6B);
+            h ^= h >> 13;
+            h = h.wrapping_mul(0xC2B2_AE35);
+            h ^ (h >> 16)
+        };
+        f64::from(fmix(i as u32 ^ fmix(stream ^ 0x9E37_79B9)) >> 8) / 16_777_216.0
     };
     let mut price = 100.0_f64;
     for i in 0..CANDLES {

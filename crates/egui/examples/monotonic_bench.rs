@@ -19,6 +19,13 @@
 //! while the oldest are dropped. `--case fill` runs the same headless and
 //! prints the frame times of the fill and of the live frames.
 //!
+//! `--pattern ruler` draws a verification pattern instead of the signal,
+//! to check the plot by eye at any zoom: `y = i mod 100` over the logical
+//! sample index `i` (x is `i`), with a spike of `100 + 20k` at every
+//! multiple of `10^k` (`k` in 3..=8). The top bar says how to check it,
+//! the samples shown and the samples per pixel column; the tooltip gives
+//! a hovered sample's index and value.
+//!
 //! The frames are rendered headlessly through egui_kittest's wgpu renderer
 //! on the adapter it picks (a software adapter where there is one), so a
 //! frame time is egui's frame, the plot's work, the GPU's work and the
@@ -43,6 +50,8 @@ struct Args {
     rate: f64,
     /// The demo's fill-up chunk, in samples per frame.
     chunk: usize,
+    /// The demo's samples: the signal, or the ruler (`--pattern ruler`).
+    pattern: retained::Pattern,
 }
 
 fn args() -> Args {
@@ -55,6 +64,7 @@ fn args() -> Args {
         samples_given: false,
         rate: 1_000_000.0,
         chunk: 10_000_000,
+        pattern: retained::Pattern::Signal,
     };
     let list: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -70,6 +80,16 @@ fn args() -> Args {
             "--frames" => args.frames = value.parse().unwrap_or(args.frames),
             "--rate" => args.rate = value.parse().unwrap_or(args.rate),
             "--chunk" => args.chunk = value.parse().unwrap_or(args.chunk),
+            "--pattern" => {
+                args.pattern = match value.as_str() {
+                    "ruler" => retained::Pattern::Ruler,
+                    "signal" => retained::Pattern::Signal,
+                    other => {
+                        eprintln!("unknown pattern {other}: signal or ruler");
+                        args.pattern
+                    }
+                }
+            }
             "--demo" => {
                 args.demo = true;
                 i += 1;
@@ -83,9 +103,21 @@ fn args() -> Args {
 }
 
 /// A deterministic signal: a slow swing, a fast tone and noise.
+/// murmur3's 32-bit finaliser: every input bit reaches every output bit,
+/// so neighbouring indices give unrelated values (no sawtooth when zoomed
+/// in to single samples).
+fn fmix32(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 16;
+    h
+}
+
 fn signal(i: usize) -> f32 {
     let t = i as f64 * 1e-5;
-    let noise = ((i as f64 * 12.9898).sin() * 43758.5453).fract() - 0.5;
+    let noise = f64::from(fmix32(i as u32) >> 8) / 16_777_216.0 - 0.5;
     ((t * 2.0).sin() + 0.3 * (t * 157.0).sin() + 0.2 * noise) as f32
 }
 
@@ -322,18 +354,39 @@ fn demo_target(args: &Args) -> usize {
     }
 }
 
-/// The demo's frame: the plot over everything the host keeps. Returns the
-/// plot's follow state and the x span it shows.
-fn show_retained(ui: &mut egui::Ui, stream: &Retained<1>) -> (Option<bool>, Option<f64>) {
-    let group = stream.group("signal").line(MonotonicLine::new("signal"));
-    let response = MonotonicPlot::new("bench")
-        .x_axis_label("t [s]")
-        .show(ui, |plot_ui| plot_ui.group(group));
-    (
-        response.following,
-        response.bounds.map(|b| b.max[0] - b.min[0]),
-    )
+/// What the demo's plot showed in a frame.
+#[derive(Clone, Copy, Default)]
+struct Shown {
+    following: Option<bool>,
+    /// The x range shown.
+    x: Option<[f64; 2]>,
+    /// The plot area's width in physical pixels.
+    columns: f64,
 }
+
+/// The demo's frame: the plot over everything the host keeps.
+fn show_retained(ui: &mut egui::Ui, stream: &Retained<1>) -> Shown {
+    let ruler = stream.pattern == retained::Pattern::Ruler;
+    let name = if ruler { "ruler" } else { "signal" };
+    let group = stream.group(name).line(MonotonicLine::new(name));
+    let response = MonotonicPlot::new("bench")
+        .x_axis_label(if ruler { "sample index i" } else { "t [s]" })
+        .show(ui, |plot_ui| plot_ui.group(group));
+    Shown {
+        following: response.following,
+        x: response.bounds.map(|b| b.x()),
+        columns: response.plot_rect.map_or(1.0, |rect| {
+            f64::from(rect.width() * ui.ctx().pixels_per_point())
+        }),
+    }
+}
+
+/// How to check the ruler by eye, shown in the demo's top bar.
+const RULER_HELP: &str = "How to check: y = i mod 100, a 45° staircase from 0 to 99 that restarts every 100 samples, x = the sample index i. \
+Zoomed in to single samples, every step is one sample: a gap, a doubled step or a jump is a dropped, repeated or shifted sample, also at chunk edges and where the ring wraps. \
+Zoomed out, the band fills 0..=99 exactly: its top and bottom sit on 99 and 0. \
+At every multiple of 10^k (k = 3..=8) a spike rises to 100 + 20k (1000: 160, 10^4: 180, 10^5: 200, 10^6: 220, 10^7: 240, 10^8: 260); each spike sits on the tick that names its index. \
+Hover a point: the tooltip's #index and y must satisfy y = index mod 100, or the spike height.";
 
 /// `--case fill`: the demo headless on the adapter egui_kittest picks,
 /// printing the fill frames' times, then those of 120 live frames.
@@ -343,7 +396,8 @@ fn fill_report(args: &Args) {
         create_render_state(default_wgpu_setup(), egui_wgpu::RendererOptions::default());
     let adapter = render_state.adapter.get_info().name;
     let installed = render_state.clone();
-    let stream = Retained::<1>::new(demo_target(args), args.chunk, args.rate);
+    let stream =
+        Retained::<1>::new(demo_target(args), args.chunk, args.rate).with_pattern(args.pattern);
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1280.0, 720.0))
         .with_pixels_per_point(1.0)
@@ -461,8 +515,8 @@ fn demo(args: &Args) {
         frame_ms: f64,
         /// Whether the plot followed the newest samples last frame.
         following: bool,
-        /// The x span the plot showed last frame, in seconds.
-        shown: f64,
+        /// What the plot showed last frame.
+        shown: Shown,
     }
     impl eframe::App for App {
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -484,20 +538,39 @@ fn demo(args: &Args) {
                         let plot = MonotonicPlot::new("bench").id();
                         MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
                     }
-                    ui.label(self.stream.status(ui.ctx(), self.frame_ms, self.shown));
+                    // The status reads the span in seconds; the ruler's x
+                    // is the sample index.
+                    let span = self.shown.x.map_or(0.0, |[min, max]| max - min);
+                    let seconds = match self.stream.pattern {
+                        retained::Pattern::Ruler => span / self.stream.rate,
+                        retained::Pattern::Signal => span,
+                    };
+                    ui.label(self.stream.status(ui.ctx(), self.frame_ms, seconds));
                 });
+                if self.stream.pattern == retained::Pattern::Ruler {
+                    // The indices shown and how many samples each pixel
+                    // column of the plot covers.
+                    if let Some([min, max]) = self.shown.x {
+                        ui.label(format!(
+                            "Shown: samples {:.0} to {:.0}, {:.3} samples per pixel column",
+                            min.ceil(),
+                            max.floor(),
+                            (max - min) / self.shown.columns.max(1.0),
+                        ));
+                    }
+                    ui.label(RULER_HELP);
+                }
             });
-            let (following, shown) = egui::CentralPanel::default()
+            let shown = egui::CentralPanel::default()
                 .show(ui, |ui| show_retained(ui, &self.stream))
                 .inner;
-            self.following = following.unwrap_or(true);
-            if let Some(shown) = shown {
-                self.shown = shown;
-            }
+            self.following = shown.following.unwrap_or(true);
+            self.shown = shown;
             ui.ctx().request_repaint();
         }
     }
-    let stream = Retained::<1>::new(demo_target(args), args.chunk, args.rate);
+    let stream =
+        Retained::<1>::new(demo_target(args), args.chunk, args.rate).with_pattern(args.pattern);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
@@ -520,7 +593,7 @@ fn demo(args: &Args) {
                 last: Instant::now(),
                 frame_ms: 16.0,
                 following: true,
-                shown: 0.0,
+                shown: Shown::default(),
             }))
         }),
     );

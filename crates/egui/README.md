@@ -351,6 +351,23 @@ memory and the GPU pool: `cargo run --release -p egui_figure --example
 monotonic_bench -- --demo`. `--case fill` runs it headless and prints the
 fill, live and navigation frame times (see "Retention").
 
+`--pattern ruler` draws a verification pattern instead, to check the plot
+by eye at any zoom while it fills and slides: `y = i mod 100` over the
+logical sample index `i` (the x axis), a 45° staircase at sample level
+that fills `0..=99` exactly when zoomed out, with a spike of `100 + 20k` at
+every multiple of `10^k` (`k` in 3..=8) on the tick that names its index.
+A missing, repeated or shifted sample is a break in the staircase, at a
+chunk's edge or where the ring wraps as anywhere. The top bar says how to
+check it and shows the samples in view and the samples per pixel column;
+the tooltip gives a hovered sample's index and value. `tests/ruler.rs`
+checks the same drawing column by column against the formula, zoomed out,
+at about one sample per column and zoomed in, across a chunk's edge, an
+append's edge and the wrap point:
+
+```sh
+cargo run --release -p egui_figure --example monotonic_bench -- --demo --pattern ruler --rate 25000000
+```
+
 ### Realtime updates
 
 How the general widgets behave in the cases an app meets every frame,
@@ -590,9 +607,7 @@ cargo run --release -p egui_figure --example realtime_bench -- --report
 adapter and the pool's ceiling, the row, and the median and p95 frame and
 the median upload over the last 120 frames. Tab, or the button, switches
 between `Plot` and egui_plot on the same data where egui_plot has the
-item; Space pauses the drive; D steps to the next drive. The top bar also
-says whether the bounds are automatic (grown to new data) or yours, after a
-zoom or pan: then new data is not fitted until a double click. A demo's
+item; Space pauses the drive; D steps to the next drive. A demo's
 candles are summarised as the widget does by default, with the period in
 the legend; `--no-summary` draws every candle, as the measured rows do
 (`--summary` summarises a measured row):

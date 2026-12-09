@@ -5507,3 +5507,195 @@ fn the_toolboxs_buttons_have_tooltips() {
         "the X tool's tooltip shows"
     );
 }
+
+/// A live plot paused by a pan back keeps the x range the user's zoom and
+/// pan set, frame after frame, while samples keep arriving and the ring
+/// drops the oldest; only a double click resumes the follow.
+#[test]
+fn a_paused_live_plot_holds_its_x_range_while_samples_arrive() {
+    struct Fed {
+        buffer: egui_figure::MonotonicBuffer<f32>,
+        pushed: usize,
+        seen: Seen,
+    }
+    const CAP: usize = 200_000;
+    const RATE: usize = 4_000;
+    let show = |ui: &mut egui::Ui, fed: &mut Fed| {
+        let response = MonotonicPlot::new("paused")
+            .style(FiggyStyle::from_visuals(&egui::Visuals::dark()))
+            .show(ui, |plot_ui| {
+                plot_ui.group(
+                    MonotonicGroup::from_buffer("daq", &fed.buffer)
+                        .line(MonotonicLine::new("ch0").color(RED)),
+                );
+            });
+        fed.seen.record(&response);
+    };
+    let push = |fed: &mut Fed| {
+        let chunk = wave(RATE, fed.pushed);
+        fed.buffer.push(&[chunk.as_slice()]);
+        fed.pushed += RATE;
+    };
+    let mut fed = Fed {
+        buffer: egui_figure::MonotonicBuffer::new(1, 0.0, 1e-3).retain(CAP),
+        pushed: 0,
+        seen: Seen::default(),
+    };
+    for _ in 0..25 {
+        push(&mut fed);
+    }
+    let mut harness = harness(&render_state(), (640.0, 360.0), 1.0, show, fed);
+    harness.run_steps(3);
+    let rect = harness.state().seen.plot_rect.expect("plot rect");
+    // Each frame takes new samples.
+    let frame = |harness: &mut Harness<'_, Fed>| {
+        push(harness.state_mut());
+        harness.step();
+    };
+    let x = |harness: &Harness<'_, Fed>| harness.state().seen.bounds.expect("bounds").x();
+    let held = |harness: &mut Harness<'_, Fed>, what: &str| {
+        let start = x(harness);
+        let span = start[1] - start[0];
+        for k in 0..40 {
+            frame(harness);
+            let now = x(harness);
+            assert!(
+                (now[0] - start[0]).abs() <= 1e-9 * span
+                    && (now[1] - start[1]).abs() <= 1e-9 * span,
+                "{what}: frame {k} moved x from {start:?} to {now:?}"
+            );
+        }
+        assert_eq!(
+            harness.state().seen.following,
+            Some(false),
+            "{what}: paused"
+        );
+    };
+
+    // A pan back pauses the follow.
+    harness.hover_at(rect.center());
+    frame(&mut harness);
+    for k in 1..=6 {
+        harness.event(egui::Event::PointerButton {
+            pos: rect.center(),
+            button: egui::PointerButton::Primary,
+            pressed: k == 1,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.hover_at(rect.center() + egui::vec2(30.0 * k as f32, 0.0));
+        frame(&mut harness);
+        if k == 1 {
+            harness.event(egui::Event::PointerButton {
+                pos: rect.center() + egui::vec2(30.0, 0.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+    harness.event(egui::Event::PointerButton {
+        pos: rect.center() + egui::vec2(180.0, 0.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for _ in 0..3 {
+        frame(&mut harness);
+    }
+    assert_eq!(
+        harness.state().seen.following,
+        Some(false),
+        "the pan paused"
+    );
+    held(&mut harness, "after the pan");
+
+    // A zoom while paused, anchored at the pointer.
+    let at = rect.center() - egui::vec2(120.0, 0.0);
+    let before = x(&harness);
+    let fraction = f64::from((at.x - rect.left()) / rect.width());
+    let anchor = before[0] + fraction * (before[1] - before[0]);
+    harness.hover_at(at);
+    frame(&mut harness);
+    harness.event(egui::Event::Zoom(2.0));
+    for _ in 0..3 {
+        frame(&mut harness);
+    }
+    let zoomed = x(&harness);
+    assert!(
+        zoomed[1] - zoomed[0] < 0.6 * (before[1] - before[0]),
+        "zoomed in: {zoomed:?}"
+    );
+    let under = zoomed[0] + fraction * (zoomed[1] - zoomed[0]);
+    assert!(
+        (under - anchor).abs() <= 0.01 * (zoomed[1] - zoomed[0]),
+        "the zoom is anchored at the pointer: {anchor} became {under}"
+    );
+    held(&mut harness, "after the zoom");
+
+    // A pan while paused moves by the drag: forward, towards the samples
+    // the ring still holds (a pan back stops at the oldest one).
+    let before = x(&harness);
+    drag(
+        &mut harness,
+        egui::PointerButton::Primary,
+        rect.center(),
+        rect.center() - egui::vec2(64.0, 0.0),
+        4,
+    );
+    let panned = x(&harness);
+    let moved = panned[0] - before[0];
+    let expected = 64.0 / f64::from(rect.width()) * (before[1] - before[0]);
+    assert!(
+        (moved - expected).abs() <= 0.05 * expected,
+        "the pan moves by the drag: {moved} for {expected}"
+    );
+    held(&mut harness, "after the second pan");
+}
+
+/// Two live plots with lines of the same names draw side by side: each
+/// plot's envelope columns are its own in the context's pool.
+#[test]
+fn two_live_plots_with_the_same_line_names_both_draw() {
+    struct Two {
+        samples: Vec<f32>,
+        seen: [Seen; 2],
+    }
+    let show = |ui: &mut egui::Ui, two: &mut Two| {
+        let channels = [two.samples.as_slice()];
+        let source = MonotonicSlices::new(0.0, 1e-3, &channels);
+        ui.horizontal(|ui| {
+            for (k, name) in ["left", "right"].into_iter().enumerate() {
+                let response =
+                    MonotonicPlot::new(name)
+                        .width(300.0)
+                        .height(240.0)
+                        .show(ui, |plot_ui| {
+                            plot_ui.group(
+                                MonotonicGroup::new("daq", &source)
+                                    .line(MonotonicLine::new("ch0").color(RED)),
+                            );
+                        });
+                two.seen[k].record(&response);
+            }
+        });
+    };
+    let two = Two {
+        samples: wave(5000, 0),
+        seen: [Seen::default(), Seen::default()],
+    };
+    let mut harness = harness(&render_state(), (640.0, 300.0), 1.0, show, two);
+    harness.run_steps(3);
+    let image = harness.render().expect("render");
+    for seen in &harness.state().seen {
+        no_errors_in(seen);
+        let rect = seen.plot_rect.expect("plot rect");
+        let red = (rect.left() as u32..rect.right() as u32)
+            .flat_map(|x| (rect.top() as u32..rect.bottom() as u32).map(move |y| (x, y)))
+            .filter(|&(x, y)| close(*image.get_pixel(x, y), RED, 40))
+            .count();
+        assert!(
+            red > 300,
+            "each plot draws its line: {red} red pixels in {rect:?}"
+        );
+    }
+}

@@ -345,8 +345,10 @@ struct Live<'a> {
 }
 
 impl Live<'_> {
-    /// Every line with its series, in legend order.
-    fn series(&self, pixels_per_point: f32) -> Vec<(SeriesConfig, &str)> {
+    /// Every line with its series, in legend order. The envelope columns
+    /// are named under the plot's id (`plot`): the column pool is the
+    /// context's, so two live plots' `line0` must not share them.
+    fn series(&self, plot: egui::Id, pixels_per_point: f32) -> Vec<(SeriesConfig, &str)> {
         let mut index = 0;
         let mut all = Vec::new();
         for group in &self.groups {
@@ -366,6 +368,12 @@ impl Live<'_> {
                 if let Some(y) = line.fill {
                     series = series.fill_to(f64::from(y));
                 }
+                let (x, y) = SeriesConfig::monotonic_column_ids(&format!(
+                    "egui_figure/{:016x}/line{index}",
+                    plot.value()
+                ));
+                series.x_column = x.into();
+                series.y_column = y.into();
                 all.push((series, line.name.as_str()));
                 index += 1;
             }
@@ -385,7 +393,7 @@ impl Live<'_> {
     ) -> (renderer::Config, Vec<SeriesConfig>) {
         let mut config = base;
         let all: Vec<(SeriesConfig, bool)> = self
-            .series(frame.pixels_per_point)
+            .series(frame.id, frame.pixels_per_point)
             .into_iter()
             .map(|(series, name)| {
                 let hidden = frame.hidden.iter().any(|hidden| hidden == name);
