@@ -9,6 +9,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::{Config, CpuTextMeasure, Renderer, SelectionGeometry};
 
 use crate::input::{self, Events};
+use crate::interaction::{Consumed, DragAction, Interaction, Propagation};
 use crate::options::Options;
 use crate::paint::FiggyPaint;
 use crate::response::{DataIndex, PlotBounds, PlotResponse};
@@ -196,38 +197,28 @@ struct PlotMemory {
     following: Option<bool>,
     /// The plot area last shown, in points: its axis strips zoom one axis.
     plot_rect: Option<egui::Rect>,
-    /// The toolbox's tool: what a primary drag does.
-    tool: Tool,
+    /// The primary drag action chosen at run time (the toolbox or
+    /// `set_primary_drag`); `None` keeps the builder's.
+    tool: Option<DragAction>,
+    /// The data selection reported last frame, to report a change.
+    last_selected: Option<DataIndex>,
     /// The axes the box zoom in progress moves.
     box_axes: [bool; 2],
     /// The toolbox's Fit, applied on the next frame.
     fit: bool,
 }
 
-/// What a primary drag on the plot does, chosen in the toolbox.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Tool {
-    /// Pans (the default).
-    #[default]
-    Pan,
-    /// Zooms to the dragged box.
-    Box,
-    /// Zooms x to the dragged span.
-    X,
-    /// Zooms y to the dragged span.
-    Y,
-}
+/// A host's choice of primary drag action, waiting for the plot's next
+/// frame: `Some` sets it, `None` returns to the builder's.
+#[derive(Clone, Copy, Debug, Default)]
+struct DragRequest(Option<DragAction>);
 
-impl Tool {
-    /// The axes a box dragged with this tool moves; `None` for a pan.
-    fn box_axes(self) -> Option<[bool; 2]> {
-        match self {
-            Self::Pan => None,
-            Self::Box => Some([true, true]),
-            Self::X => Some([true, false]),
-            Self::Y => Some([false, true]),
-        }
-    }
+/// Asks the plot `id` to take `action` as its primary drag from its next
+/// frame (`None`: the builder's again).
+pub(crate) fn request_primary_drag(ctx: &egui::Context, id: egui::Id, action: Option<DragAction>) {
+    ctx.data_mut(|data| {
+        data.insert_temp(id.with("egui_figure::primary_drag"), DragRequest(action))
+    });
 }
 
 /// Where a host's request to follow or pause a live plot waits for its
@@ -261,6 +252,11 @@ struct Nav {
     boxed: Option<[f32; 4]>,
     /// The axes the box zoom moves.
     boxed_axes: [bool; 2],
+    /// A secondary drag bound to `DragAction::Pan`, in physical pixels.
+    drag_pan: [f32; 2],
+    /// The wheel the widget's own zoom modifiers turned into a zoom: it
+    /// also sits in egui's scroll delta, which the widget then takes.
+    wheel_zoom: bool,
     reset: bool,
 }
 
@@ -280,6 +276,32 @@ struct Shown {
     selected_in_view: Option<bool>,
 }
 
+/// Whether a widget takes drags and clicks at all: egui senses per widget,
+/// not per button or input.
+fn sense(options: &Options, primary: DragAction) -> egui::Sense {
+    let input = &options.input;
+    let rectangular = !options.polar && !options.three_d;
+    // A polar or 3D plot's primary drag is its own (orbit, the radius
+    // labels): it is taken unless the policy passes it.
+    let primary = if rectangular {
+        primary != DragAction::None
+    } else {
+        true
+    };
+    let secondary = rectangular && options.secondary_drag != DragAction::None;
+    let drag = (primary && input.primary_drag.acts())
+        || (secondary && input.secondary_drag.acts())
+        || options.edit_decorations
+        || options.allow_plot_area_edit;
+    let click = input.click.acts() || input.double_click.acts() || input.keys.acts();
+    match (click, drag) {
+        (true, true) => egui::Sense::click_and_drag(),
+        (true, false) => egui::Sense::click(),
+        (false, true) => egui::Sense::drag(),
+        (false, false) => egui::Sense::hover(),
+    }
+}
+
 /// The shared `show`.
 pub(crate) fn show<R, K: PlotKind>(
     ui: &mut egui::Ui,
@@ -296,12 +318,29 @@ pub(crate) fn show<R, K: PlotKind>(
         .or_else(|| options.view_aspect.map(|aspect| width / aspect.max(1e-3)))
         .unwrap_or(available.y)
         .max(1.0);
+    // The primary drag in effect: a tool chosen at run time, else the
+    // builder's. A polar or 3D plot keeps its own drag.
+    let rectangular = !options.polar && !options.three_d;
+    let mut memory: PlotMemory = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
+    let request: Option<DragRequest> = ui
+        .ctx()
+        .data_mut(|data| data.remove_temp(id.with("egui_figure::primary_drag")));
+    let mut tool_changed = false;
+    if let Some(DragRequest(action)) = request {
+        tool_changed = memory.tool != action;
+        memory.tool = action;
+    }
+    let primary = if rectangular {
+        memory.tool.unwrap_or(options.primary_drag)
+    } else {
+        DragAction::Pan
+    };
     let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
+        ui.allocate_exact_size(egui::vec2(width, height), sense(options, primary));
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    if response.has_focus() {
+    if response.has_focus() && options.input.keys.acts() {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -327,11 +366,12 @@ pub(crate) fn show<R, K: PlotKind>(
             selected_annotation: None,
             following: None,
             selected_in_view: None,
+            primary_drag: primary,
+            interaction: Interaction::default(),
             error: Some(Error::NotInstalled),
         };
     };
 
-    let mut memory: PlotMemory = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
     // A linked plot adopts the bounds another plot of its group wrote.
     let link = options.link_axis.map(|(group, axes)| {
         let shared: Option<LinkMemory> = ui.ctx().data(|data| data.get_temp(group));
@@ -370,19 +410,34 @@ pub(crate) fn show<R, K: PlotKind>(
         pixels_per_point,
         offset,
     };
-    let nav = navigation(ui, &response, rect, space, options, &mut memory);
-    if !options.toolbox || options.polar || options.three_d {
-        memory.tool = Tool::Pan;
+    let nav = navigation(ui, &response, rect, space, options, &mut memory, primary);
+    let events = gather(ui, &response, rect, space, options, primary);
+    let mut consumed = Consumed::default();
+    // The keys the widget acted on are taken from egui's input, so a
+    // parent does not act on them too.
+    if options.input.keys.acts() && response.has_focus() {
+        ui.input_mut(|input| {
+            for key in [
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+                egui::Key::Escape,
+            ] {
+                consumed.keys |= input.consume_key(egui::Modifiers::NONE, key);
+            }
+        });
     }
-    let events = gather(ui, &response, rect, space, options, memory.tool);
     let clicked_at = response
         .clicked()
         .then(|| response.interact_pointer_pos())
         .flatten()
+        .filter(|_| options.input.click.acts())
         .map(|pos| space.px(pos));
     let hidden = std::mem::take(&mut memory.hidden);
     let mut toggled: Option<String> = None;
     let mut wrote_bounds = false;
+    let mut moved = [false; 2];
 
     let shown = figgy.with_state(|state| {
         let crate::context::FiggyState {
@@ -422,6 +477,7 @@ pub(crate) fn show<R, K: PlotKind>(
             clicked_at,
             &mut toggled,
             &mut wrote_bounds,
+            &mut moved,
             Follow {
                 newest: live,
                 oldest,
@@ -556,14 +612,72 @@ pub(crate) fn show<R, K: PlotKind>(
         shown.bounds,
         cursor,
         id,
+        [primary, options.secondary_drag],
     );
     // The toolbox's tools are rectangular: a polar or 3D plot has none.
-    let tools = options.toolbox && !options.polar && !options.three_d;
-    if tools && toolbox(ui, rect, id, &mut memory) {
+    let tools = options.toolbox && rectangular;
+    if tools && toolbox(ui, rect, id, &mut memory, primary) {
+        tool_changed = true;
         ui.ctx()
             .data_mut(|data| data.insert_temp(id, memory.clone()));
         ui.ctx().request_repaint();
     }
+    // What the widget took: the scroll it used is cleared from egui's
+    // `smooth_scroll_delta`, which a parent `ScrollArea` reads after its
+    // contents.
+    let input = &options.input;
+    let hovered = response.hovered();
+    let scroll_taken: [bool; 2] = match input.scroll {
+        Propagation::AlwaysConsume => [hovered, hovered],
+        Propagation::ConsumeWhenUsed => [
+            nav.scroll[0] != 0.0 && moved[0],
+            nav.scroll[1] != 0.0 && moved[1],
+        ],
+        _ => [false, false],
+    };
+    // A zoom on the widget's own modifiers came from the wheel, which egui
+    // also left in the scroll delta.
+    let zoom_used = nav.zoom.is_some() && (moved[0] || moved[1]);
+    consumed.zoom = match input.zoom {
+        Propagation::AlwaysConsume => hovered && nav.zoom.is_some(),
+        Propagation::ConsumeWhenUsed => zoom_used,
+        _ => false,
+    };
+    let wheel_taken = nav.wheel_zoom && consumed.zoom;
+    consumed.scroll = [
+        scroll_taken[0] || wheel_taken,
+        scroll_taken[1] || wheel_taken,
+    ];
+    if consumed.scroll != [false, false] {
+        ui.input_mut(|input| {
+            for (axis, taken) in consumed.scroll.into_iter().enumerate() {
+                if taken {
+                    input.smooth_scroll_delta[axis] = 0.0;
+                }
+            }
+        });
+    }
+    let senses_drag = response.sense.senses_drag();
+    consumed.primary_drag = senses_drag
+        && input.primary_drag.acts()
+        && response.dragged_by(egui::PointerButton::Primary);
+    consumed.secondary_drag = senses_drag
+        && input.secondary_drag.acts()
+        && response.dragged_by(egui::PointerButton::Secondary);
+    consumed.click = input.click.acts() && response.clicked();
+    consumed.double_click = input.double_click.acts() && response.double_clicked();
+    let picked = shown.selected != memory.last_selected;
+    if picked {
+        memory.last_selected = shown.selected.clone();
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(id, memory.clone()));
+    }
+    let interaction = Interaction {
+        view_changed: moved[0] || moved[1] || nav.reset,
+        tool_changed,
+        picked,
+        consumed,
+    };
     if let Some(text) = &shown.tooltip
         && response.hovered()
     {
@@ -581,6 +695,8 @@ pub(crate) fn show<R, K: PlotKind>(
         selected_annotation: shown.selected_annotation,
         following: shown.following,
         selected_in_view: shown.selected_in_view,
+        primary_drag: primary,
+        interaction,
         error: shown.error,
     }
 }
@@ -615,6 +731,7 @@ fn update<K: PlotKind>(
     clicked_at: Option<[f32; 2]>,
     toggled: &mut Option<String>,
     wrote_bounds: &mut bool,
+    moved: &mut [bool; 2],
     follow: Follow<'_>,
 ) -> Result<bool, Error> {
     let target = slot.target;
@@ -711,9 +828,13 @@ fn update<K: PlotKind>(
     if let Some(area) = area {
         // A drag pans only the axes `allow_drag` names.
         let drag = frame.options.allow_drag;
+        let dragged = [
+            outcome.pan[0] + nav.drag_pan[0],
+            outcome.pan[1] + nav.drag_pan[1],
+        ];
         let pan = [
-            if drag.x { outcome.pan[0] } else { 0.0 } + nav.scroll[0],
-            if drag.y { outcome.pan[1] } else { 0.0 } + nav.scroll[1],
+            if drag.x { dragged[0] } else { 0.0 } + nav.scroll[0],
+            if drag.y { dragged[1] } else { 0.0 } + nav.scroll[1],
         ];
         let mut next = current;
         if config.view_3d().is_some() {
@@ -793,6 +914,7 @@ fn update<K: PlotKind>(
             }
         }
         if next != current && next.is_valid() {
+            *moved = [next.x() != current.x(), next.y() != current.y()];
             memory.bounds = Some(next);
             kind.set_bounds(renderer, slot, next)?;
             *wrote_bounds = true;
@@ -913,19 +1035,67 @@ fn navigation(
     space: Space,
     options: &Options,
     memory: &mut PlotMemory,
+    primary: DragAction,
 ) -> Nav {
     let pixels_per_point = space.pixels_per_point;
+    let input = &options.input;
     let mut nav = Nav {
-        reset: (options.allow_double_click_reset && response.double_clicked())
+        reset: (options.allow_double_click_reset
+            && input.double_click.acts()
+            && response.double_clicked())
             || std::mem::take(&mut memory.fit),
         boxed_axes: [true, true],
         ..Nav::default()
     };
     let hovered = response.hovered();
     let hover = response.hover_pos();
-    // egui's own zoom: Ctrl + Shift + scroll zooms only x, Ctrl + Alt +
-    // scroll only y.
-    let (zoom, scroll) = ui.input(|input| (input.zoom_delta_2d(), input.smooth_scroll_delta));
+    // The zoom: egui's own (`zoom_delta_2d`: Ctrl + scroll, with Shift x
+    // only and Alt y only), or the widget's modifiers read from the wheel
+    // events. A pinch zooms both axes either way.
+    let (line_speed, zoom_speed) = ui.ctx().options(|options| {
+        (
+            options.input_options.line_scroll_speed,
+            options.input_options.scroll_zoom_speed,
+        )
+    });
+    let (zoom, wheel_zoom, scroll) = ui.input(|state| {
+        let scroll = state.smooth_scroll_delta;
+        let Some(modifiers) = options.zoom_modifiers else {
+            return (state.zoom_delta_2d(), false, scroll);
+        };
+        if state.multi_touch().is_some() {
+            return (state.zoom_delta_2d(), false, scroll);
+        }
+        let mut delta = 0.0;
+        let mut axes = None;
+        for event in &state.events {
+            if let egui::Event::MouseWheel {
+                unit,
+                delta: wheel,
+                modifiers: held,
+                ..
+            } = event
+                && let Some(zoomed) = modifiers.axes(*held)
+            {
+                let points = match unit {
+                    egui::MouseWheelUnit::Point => *wheel,
+                    egui::MouseWheelUnit::Line => *wheel * line_speed,
+                    egui::MouseWheelUnit::Page => *wheel * state.content_rect().height(),
+                };
+                delta += points.x + points.y;
+                axes = Some(zoomed);
+            }
+        }
+        match axes {
+            Some([x, y]) => {
+                let factor = (zoom_speed * delta).exp();
+                let zoom = egui::vec2(if x { factor } else { 1.0 }, if y { factor } else { 1.0 });
+                (zoom, true, scroll)
+            }
+            None => (egui::Vec2::splat(1.0), false, scroll),
+        }
+    });
+    nav.wheel_zoom = wheel_zoom;
     if hovered && let Some(pos) = hover {
         let at = space.px(pos);
         // Over an axis's tick labels, beside the plot area, a zoom moves
@@ -947,16 +1117,20 @@ fn navigation(
             if zooms[0] { zoom.x } else { 1.0 },
             if zooms[1] { zoom.y } else { 1.0 },
         ];
-        if zoom != egui::Vec2::splat(1.0) {
-            if factor != [1.0, 1.0] {
+        if zoom != egui::Vec2::splat(1.0) || wheel_zoom {
+            if input.zoom.acts() && factor != [1.0, 1.0] {
                 nav.zoom = Some((factor, at));
             }
-        } else if (options.polar || options.three_d) && options.allow_zoom.any() && scroll.y != 0.0
+        } else if (options.polar || options.three_d)
+            && options.allow_zoom.any()
+            && input.zoom.acts()
+            && scroll.y != 0.0
         {
             // On polar axes a scroll zooms the radius: there is nothing
             // linear to pan.
             nav.zoom = Some(([1.0, (scroll.y / 200.0).exp()], at));
-        } else {
+            nav.wheel_zoom = true;
+        } else if input.scroll.acts() {
             let scroll = [
                 if options.allow_scroll.x {
                     scroll.x
@@ -975,18 +1149,32 @@ fn navigation(
         }
     }
     if !options.polar && !options.three_d {
-        // The box zoom: the secondary drag's, and a primary drag's while a
-        // box tool is chosen.
-        let tool = memory.tool.box_axes();
-        let buttons = [
+        let actions = [
+            (
+                egui::PointerButton::Primary,
+                primary,
+                input.primary_drag.acts(),
+            ),
             (
                 egui::PointerButton::Secondary,
-                options.allow_boxed_zoom.then_some([true, true]),
+                options.secondary_drag,
+                input.secondary_drag.acts(),
             ),
-            (egui::PointerButton::Primary, tool),
         ];
-        for (button, axes) in buttons {
-            let Some(axes) = axes else {
+        for (button, action, acts) in actions {
+            if !acts {
+                continue;
+            }
+            // A secondary drag that pans; the primary pan is figgy's own
+            // gesture (`gather`), which starts on the plot.
+            if action == DragAction::Pan && button == egui::PointerButton::Secondary {
+                if response.dragged_by(button) {
+                    let delta = response.drag_delta();
+                    nav.drag_pan = [delta.x * pixels_per_point, delta.y * pixels_per_point];
+                }
+                continue;
+            }
+            let Some(axes) = action.box_axes() else {
                 continue;
             };
             if response.drag_started_by(button) {
@@ -1015,12 +1203,18 @@ fn navigation(
 /// The toolbox in the plot's top right corner: Pan, Box, X and Y choose
 /// what a primary drag does, Fit returns to the automatic bounds on the next
 /// frame. Returns whether a click changed `memory`.
-fn toolbox(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, memory: &mut PlotMemory) -> bool {
-    const TOOLS: [(&str, Option<Tool>); 5] = [
-        ("Pan", Some(Tool::Pan)),
-        ("Box", Some(Tool::Box)),
-        ("X", Some(Tool::X)),
-        ("Y", Some(Tool::Y)),
+fn toolbox(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    memory: &mut PlotMemory,
+    primary: DragAction,
+) -> bool {
+    const TOOLS: [(&str, Option<DragAction>); 5] = [
+        ("Pan", Some(DragAction::Pan)),
+        ("Box", Some(DragAction::BoxZoom)),
+        ("X", Some(DragAction::ZoomX)),
+        ("Y", Some(DragAction::ZoomY)),
         ("Fit", None),
     ];
     let painter = ui.painter_at(rect);
@@ -1044,12 +1238,12 @@ fn toolbox(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, memory: &mut PlotMemor
         );
         if response.clicked() {
             match tool {
-                Some(tool) => memory.tool = *tool,
+                Some(tool) => memory.tool = Some(*tool),
                 None => memory.fit = true,
             }
             changed = true;
         }
-        let chosen = tool.is_some_and(|tool| tool == memory.tool);
+        let chosen = tool.is_some_and(|tool| tool == primary);
         let fill = if chosen {
             visuals.selection.bg_fill
         } else if response.hovered() {
@@ -1083,11 +1277,13 @@ fn overlays(
     bounds: Option<PlotBounds>,
     cursor: Option<(Option<CursorMemory>, [bool; 2])>,
     id: egui::Id,
+    [primary, secondary]: [DragAction; 2],
 ) {
     let painter = ui.painter_at(rect);
     let stroke = ui.visuals().widgets.active.fg_stroke;
-    let boxing = response.dragged_by(egui::PointerButton::Secondary)
-        || (memory.tool != Tool::Pan && response.dragged_by(egui::PointerButton::Primary));
+    let boxing = (secondary.box_axes().is_some()
+        && response.dragged_by(egui::PointerButton::Secondary))
+        || (primary.box_axes().is_some() && response.dragged_by(egui::PointerButton::Primary));
     if let (Some(start), Some(now), true) = (memory.box_start, response.hover_pos(), boxing) {
         // An axis the box leaves alone spans the whole plot area.
         let span = plot_rect.unwrap_or(rect);
@@ -1281,13 +1477,16 @@ fn gather(
     rect: egui::Rect,
     space: Space,
     options: &Options,
-    tool: Tool,
+    primary: DragAction,
 ) -> Events {
-    // A primary drag pans unless a box tool is chosen.
+    let input = &options.input;
+    // A primary drag pans when its action is `Pan` (a polar plot pans
+    // nothing; a 3D plot's drag orbits).
     let plot_drag_pans = options.allow_drag.any()
         && !options.allow_plot_area_edit
         && !options.polar
-        && tool == Tool::Pan;
+        && (options.three_d || primary == DragAction::Pan)
+        && input.primary_drag.acts();
     let edit = options.edit_decorations;
     // The plot area is typesetting too: it moves with the general unlock or
     // with its own (`allow_plot_area_edit`).
@@ -1299,6 +1498,8 @@ fn gather(
     let focused = response.has_focus();
     let hovered = response.hovered();
     let hover = response.hover_pos().map(px);
+    let keys = options.input.keys.acts();
+    let select = options.input.click.acts();
     ui.input(|input| {
         let pointer = &input.pointer;
         let press = pointer
@@ -1308,7 +1509,7 @@ fn gather(
             .filter(|origin| hovered && rect.contains(*origin))
             .map(px);
         let delta = pointer.delta();
-        let key = |key: egui::Key| focused && input.key_pressed(key);
+        let key = |key: egui::Key| keys && focused && input.key_pressed(key);
         let step = if key(egui::Key::ArrowLeft) {
             Some((-1, 0))
         } else if key(egui::Key::ArrowRight) {
@@ -1334,6 +1535,7 @@ fn gather(
             plot_drag_pans,
             edit,
             plot_area_edit,
+            select,
         }
     })
 }

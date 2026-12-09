@@ -55,6 +55,7 @@ mod context;
 mod error;
 mod export;
 mod input;
+mod interaction;
 mod items;
 mod monotonic;
 mod options;
@@ -77,6 +78,7 @@ pub use context::PlotStats;
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::Error;
 pub use export::ExportScale;
+pub use interaction::{Consumed, DragAction, InputPolicy, Interaction, Propagation, ZoomModifiers};
 pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points,
     RadarPolygon,
