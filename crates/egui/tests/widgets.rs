@@ -44,6 +44,8 @@ struct Seen {
     pointer: Option<[f64; 2]>,
     following: Option<bool>,
     selected_in_view: Option<bool>,
+    /// Whether any frame since the last clear reported a moved view.
+    view_changed: bool,
     errors: Vec<String>,
 }
 
@@ -63,6 +65,7 @@ impl Seen {
         self.pointer = response.pointer;
         self.following = response.following;
         self.selected_in_view = response.selected_in_view;
+        self.view_changed |= response.interaction.view_changed;
         if let Some(error) = &response.error {
             self.errors.push(error.to_string());
         }
@@ -1890,6 +1893,9 @@ fn candles_and_bands_draw_pick_and_hide() {
     click(&mut harness, swatch);
     harness.run_steps(2);
     let hidden = harness.render().expect("render");
+    // Hiding refits the plot to what is shown: the band's place is read
+    // again in the new bounds.
+    let band_px = to_screen(&harness.state().seen, [5.0, harness.state().upper[5] - 0.5]);
     let fill = hidden.get_pixel(band_px.x as u32, band_px.y as u32).0;
     assert!(fill[2] <= fill[0] + 20, "the band is hidden: {fill:?}");
     assert!(harness.state().seen.errors.is_empty());
@@ -3432,7 +3438,9 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
     let rest = harness.render().expect("render");
 
     // A drag orbits; a zoom moves the camera; a double click resets both.
+    // Each reports the moved view.
     let start = plot.center() + egui::vec2(-60.0, 80.0);
+    harness.state_mut().seen.view_changed = false;
     drag(
         &mut harness,
         egui::PointerButton::Primary,
@@ -3447,6 +3455,8 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
         orbited.as_raw(),
         "the drag orbited the camera"
     );
+    assert!(harness.state().seen.view_changed, "the orbit is reported");
+    harness.state_mut().seen.view_changed = false;
     harness.hover_at(start);
     harness.step();
     harness.event(egui::Event::Zoom(1.5));
@@ -3457,6 +3467,7 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
         zoomed.as_raw(),
         "the zoom moved the camera"
     );
+    assert!(harness.state().seen.view_changed, "the zoom is reported");
     harness.run_steps(30);
     double_click(&mut harness, plot.min + egui::vec2(30.0, 40.0));
     // The pointer back where it was for `rest` (the harness draws it).
