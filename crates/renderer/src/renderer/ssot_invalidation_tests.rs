@@ -3804,7 +3804,10 @@ fn monotonic_edits_refresh_first_frame_or_go_through_the_full_call() {
     config.legend.visible = false;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 19_999.0;
-    config.bottom_x.major_spacing = 5_000.0;
+    // The spacing a full call plans for this range (a full call re-plans
+    // the ticks), so only the edits below change the frame.
+    config.bottom_x.major_spacing =
+        crate::tick::axis_major_spacing(&crate::config::AxisScale::Linear, 0.0, 19_999.0);
     let a: Vec<f64> = (0..20_000)
         .map(|i| 0.5 + 0.4 * (i as f64 * 1e-3).sin())
         .collect();
