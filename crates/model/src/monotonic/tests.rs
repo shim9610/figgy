@@ -1614,3 +1614,23 @@ fn an_overlay_x_axis_is_part_of_the_mapping() {
     assert!(editor.overlay_x_axis(1).is_none());
     assert!(same_mapping(&own, &edited));
 }
+
+/// A y range set through the editor takes the major tick spacing planned
+/// for it, as a view move plans it: a zoom of y re-plans the ticks.
+#[test]
+fn a_y_range_set_through_the_editor_re_plans_its_ticks() {
+    let mut config = crate::defaults::config();
+    config.left_y.major_spacing = 100.0;
+    let mut editor = MonotonicConfig::new(&mut config);
+    assert_eq!(
+        editor.axis(crate::layout::Side::Left).set_range(-1.5, 2.5),
+        Ok(())
+    );
+    let axis = &config.left_y;
+    assert_eq!((axis.min, axis.max), (-1.5, 2.5));
+    assert_eq!(
+        axis.major_spacing,
+        crate::tick::axis_major_spacing(&axis.scale, -1.5, 2.5)
+    );
+    assert!(axis.major_spacing < 1.0, "{}", axis.major_spacing);
+}

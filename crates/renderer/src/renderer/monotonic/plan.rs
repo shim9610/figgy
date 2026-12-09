@@ -72,10 +72,15 @@ impl Renderer {
                     );
                 }
             } else if let Some(axis) = x_axis_mut(&mut config, series_id) {
-                // The host's range, as a slide writes it: the rest of the
-                // axis stays.
+                // The host's range, as a slide writes it, with the tick
+                // spacing planned for it as a view move plans it
+                // (`chart::apply_axis_range`): a zoom re-plans the ticks,
+                // and a slide, at the same span, keeps them.
                 axis.min = x_min;
                 axis.max = x_max;
+                let (shown_min, shown_max) = axis.shown_range();
+                axis.major_spacing =
+                    crate::tick::axis_major_spacing(&axis.scale, shown_min, shown_max);
             }
         }
         config.sync_subplot_links(None);
