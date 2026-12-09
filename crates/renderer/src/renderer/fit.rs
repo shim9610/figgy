@@ -1483,6 +1483,31 @@ impl Renderer {
                         _ => {}
                     }
                 }
+                // A range bar series fits its value axis to its ends and
+                // whiskers, and a numeric position axis to its slots, from
+                // its columns' statistics, as `Chart::auto_fit_layer_union`
+                // fits it.
+                for item in &state.series {
+                    if item.render_type.range_bars().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if !(x || y) {
+                        continue;
+                    }
+                    let (value, position, direction) =
+                        crate::chart::range_bar_extents(&self.pool, &state.config, item)?;
+                    let (along_x, along_y) = match direction {
+                        crate::data_config::CategoryBarDirection::Vertical => (position, value),
+                        crate::data_config::CategoryBarDirection::Horizontal => (value, position),
+                    };
+                    if x {
+                        x_extent.union(&along_x);
+                    }
+                    if y {
+                        y_extent.union(&along_y);
+                    }
+                }
                 // A box plot fits its value axis to its record's, outliers'
                 // and points' statistics, as `Chart::auto_fit_layer_union`
                 // fits it (#570); its positions sit on a categorical axis.

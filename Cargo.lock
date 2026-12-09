@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "figgy-model"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "figgy-renderer"
-version = "0.19.3"
+version = "0.19.4"
 dependencies = [
  "arc-swap",
  "bytemuck",
