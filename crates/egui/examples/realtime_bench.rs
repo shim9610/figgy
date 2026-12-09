@@ -465,11 +465,20 @@ impl<S: ColumnSource + ?Sized> ColumnSource for Timed<'_, S> {
 
 /// A value in `0..1` from an index and a stream number: repeatable noise for
 /// the synthetic data, a different sequence per stream.
+/// murmur3's 32-bit finaliser: every input bit reaches every output bit,
+/// so neighbouring indices give unrelated values (no sawtooth when zoomed
+/// in to single samples).
+fn fmix32(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 16;
+    h
+}
+
 fn unit(index: usize, stream: u32) -> f32 {
-    let mut hash = (index as u32 ^ stream.wrapping_mul(0x9E37_79B1)).wrapping_mul(0x85EB_CA77);
-    hash ^= hash >> 15;
-    hash = hash.wrapping_mul(0xC2B2_AE3D);
-    hash ^= hash >> 13;
+    let hash = fmix32(index as u32 ^ fmix32(stream ^ 0x9E37_79B9));
     (hash >> 8) as f32 / 16_777_216.0
 }
 
@@ -548,9 +557,6 @@ struct Seen {
     moved: Cell<usize>,
     hovered: Cell<usize>,
     selections: Cell<usize>,
-    /// The view is the user's: a zoom or pan put it there, so new data is
-    /// not fitted until a double click returns it to the automatic bounds.
-    manual: Cell<bool>,
 }
 
 impl Seen {
@@ -1219,12 +1225,6 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
         }
     };
     let seen = &bench.seen;
-    let done = response.interaction;
-    if done.consumed.double_click {
-        seen.manual.set(false);
-    } else if done.view_changed {
-        seen.manual.set(true);
-    }
     seen.rect.set(response.plot_rect);
     seen.bounds(
         response
@@ -1770,18 +1770,6 @@ fn windowed(args: &Args) {
                 ));
                 if let Some(error) = self.live.bench.seen.error.borrow().as_ref() {
                     ui.colored_label(egui::Color32::RED, format!("Plot error: {error}"));
-                }
-                // A zoom or pan makes the bounds the user's: new data (a
-                // candle above the view) is not fitted until a double click.
-                if self.live.bench.figure {
-                    if self.live.bench.seen.manual.get() {
-                        ui.colored_label(
-                            egui::Color32::YELLOW,
-                            "Bounds: yours (a zoom or pan set them), so new data is not fitted. Double click the plot to follow the data again.",
-                        );
-                    } else {
-                        ui.label("Bounds: automatic, grown to new data (AutoFit::Grow).");
-                    }
                 }
                 ui.horizontal(|ui| {
                     let plot = if self.live.bench.figure {
