@@ -190,6 +190,10 @@ pub(crate) struct WidgetSlot {
     /// A live plot's full calls: each reduces the source's visible range
     /// again, so a frame of appends should make none.
     pub(crate) full_reductions: u64,
+    /// What decided the width of a live plot's tick labels when its layout
+    /// was last checked against them (`monotonic::label_key`): the check
+    /// lays the document out on the CPU, so it runs only when this moves.
+    pub(crate) label_key: Option<[u64; 6]>,
     /// The data's extents at the last fit, as the plot's kind reads them
     /// from the pool's column statistics: scalars only.
     pub(crate) fit_extents: Option<crate::shell::DataExtents>,
@@ -236,6 +240,7 @@ impl WidgetSlot {
             pointer: Pointer::new(),
             fits: 0,
             full_reductions: 0,
+            label_key: None,
             fit_extents: None,
             reshaped: false,
             applied_style: None,
