@@ -78,13 +78,18 @@ pub struct ZoomModifiers {
 }
 
 impl ZoomModifiers {
-    /// `zoom` zooms both axes; egui's horizontal and vertical scroll
-    /// modifiers (Shift and Alt) pick one axis until set.
+    /// `zoom` zooms both axes. Until set, Shift picks x alone and Alt y
+    /// alone (egui's horizontal and vertical scroll modifiers); where
+    /// `zoom` holds Alt itself, Ctrl picks y alone.
     pub fn new(zoom: egui::Modifiers) -> Self {
         Self {
             zoom,
             x_only: egui::Modifiers::SHIFT,
-            y_only: egui::Modifiers::ALT,
+            y_only: if zoom.alt {
+                egui::Modifiers::CTRL
+            } else {
+                egui::Modifiers::ALT
+            },
         }
     }
 

@@ -87,6 +87,8 @@ pub(crate) struct Options {
     /// Which inputs the widget consumes.
     pub(crate) input: crate::InputPolicy,
     pub(crate) allow_double_click_reset: bool,
+    /// A primary drag on an axis's tick labels zooms that axis.
+    pub(crate) allow_axis_zoom_drag: egui::Vec2b,
     pub(crate) allow_plot_area_edit: bool,
     pub(crate) show_grid: bool,
     pub(crate) show_tooltip: bool,
@@ -129,6 +131,7 @@ impl Default for Options {
             zoom_modifiers: None,
             input: crate::InputPolicy::default(),
             allow_double_click_reset: true,
+            allow_axis_zoom_drag: egui::Vec2b::TRUE,
             allow_plot_area_edit: false,
             show_grid: true,
             show_tooltip: true,
@@ -259,6 +262,16 @@ macro_rules! plot_builders {
             /// none.
             pub fn toolbox(mut self, on: bool) -> Self {
                 self.options.toolbox = on;
+                self
+            }
+
+            /// A primary drag on an axis's tick labels zooms that axis
+            /// (default: on, as in egui_plot): right or down zooms in,
+            /// about the point the drag started at. `bool` or `[x, y]`.
+            /// The typesetting unlocked (`edit_decorations`), the drag
+            /// moves the labels instead.
+            pub fn allow_axis_zoom_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_axis_zoom_drag = on.into();
                 self
             }
 
