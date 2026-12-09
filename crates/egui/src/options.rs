@@ -394,8 +394,8 @@ macro_rules! plot_builders {
 
             /// Let the user select, move and resize the plot's typesetting
             /// with the pointer: the title, the legend, the axes with their
-            /// tick labels and titles, the colour bar, the plot area and the
-            /// annotations (default: off).
+            /// tick labels and titles, the colour bar and the plot area
+            /// (default: off).
             ///
             /// A plot is locked by default: none of these takes the pointer
             /// or shows a selection box, so a click or drag on an axis
