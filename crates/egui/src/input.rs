@@ -631,6 +631,12 @@ fn hover(
         pointer.hover_at = events.hover;
         pointer.hover_stale = true;
     }
+    // A zoom or pan under a still pointer: other data is under it.
+    let view = crate::shell::bounds_of(target.config(renderer)?);
+    if pointer.hover_view != Some(view) {
+        pointer.hover_view = Some(view);
+        pointer.hover_stale = true;
+    }
     let Some(at) = events.hover else {
         pointer.hovered = None;
         pointer.hover_stale = false;

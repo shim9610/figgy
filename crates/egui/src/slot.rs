@@ -190,6 +190,10 @@ pub(crate) struct WidgetSlot {
     /// A live plot's full calls: each reduces the source's visible range
     /// again, so a frame of appends should make none.
     pub(crate) full_reductions: u64,
+    /// What decided the width of a live plot's tick labels when its layout
+    /// was last checked against them (`monotonic::label_key`): the check
+    /// lays the document out on the CPU, so it runs only when this moves.
+    pub(crate) label_key: Option<[u64; 6]>,
     /// The data's extents at the last fit, as the plot's kind reads them
     /// from the pool's column statistics: scalars only.
     pub(crate) fit_extents: Option<crate::shell::DataExtents>,
@@ -236,6 +240,7 @@ impl WidgetSlot {
             pointer: Pointer::new(),
             fits: 0,
             full_reductions: 0,
+            label_key: None,
             fit_extents: None,
             reshaped: false,
             applied_style: None,
@@ -333,8 +338,12 @@ pub(crate) struct Pointer {
     /// The pending hover pick and where it was asked.
     pub(crate) hover_ticket: Option<GpuDataPickTicket>,
     pub(crate) hover_at: Option<[f32; 2]>,
-    /// Set when the pointer moved since the pending pick was submitted.
+    /// Set when the pointer moved since the pending pick was submitted,
+    /// or the view did (`hover_view`).
     pub(crate) hover_stale: bool,
+    /// The bounds the last hover pick was asked at: a zoom or pan under a
+    /// still pointer puts other data under it.
+    pub(crate) hover_view: Option<crate::PlotBounds>,
     /// The last resolved hover pick.
     pub(crate) hovered: Option<PickedData>,
 }
@@ -354,6 +363,7 @@ impl Pointer {
             hover_ticket: None,
             hover_at: None,
             hover_stale: false,
+            hover_view: None,
             hovered: None,
         }
     }
