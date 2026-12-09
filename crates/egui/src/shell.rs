@@ -1092,6 +1092,16 @@ fn navigation(
         }
         let mut delta = 0.0;
         let mut axes = None;
+        // A pinch (a trackpad's zoom gesture arrives as `Event::Zoom`) zooms
+        // both axes whatever the modifiers.
+        let pinch: f32 = state
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Zoom(factor) => Some(*factor),
+                _ => None,
+            })
+            .product();
         for event in &state.events {
             if let egui::Event::MouseWheel {
                 unit,
@@ -1114,8 +1124,9 @@ fn navigation(
             Some([x, y]) => {
                 let factor = (zoom_speed * delta).exp();
                 let zoom = egui::vec2(if x { factor } else { 1.0 }, if y { factor } else { 1.0 });
-                (zoom, true, scroll, now)
+                (zoom * pinch, true, scroll, now)
             }
+            None if pinch != 1.0 => (egui::Vec2::splat(pinch), held, scroll, now),
             // The wheel's smoothed remainder while the modifiers are held:
             // the zoom's, not a pan's.
             None => (egui::Vec2::splat(1.0), held, scroll, now),
@@ -1316,6 +1327,11 @@ fn toolbox(
             egui::Sense::click(),
         );
         let response = response.on_hover_text(*tip);
+        // Named for screen readers and UI tests, selected when chosen.
+        let chosen = tool.is_some_and(|tool| tool == primary);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, true, chosen, *label)
+        });
         if response.clicked() {
             match tool {
                 Some(tool) => memory.tool = Some(*tool),
