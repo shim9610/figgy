@@ -70,8 +70,11 @@ impl<'a> MonotonicGroupRef<'a> {
 #[non_exhaustive]
 pub enum MonotonicRange {
     /// This x range, in data units, written to the x axis the group's
-    /// series are drawn against as a slide writes it: the rest of the axis
-    /// (its ticks and labels) and the y range stay as they are.
+    /// series are drawn against as a slide writes it, with the axis' major
+    /// tick spacing planned for the range as a view move plans it (it
+    /// depends on the span only, so a slide keeps it). The rest of the
+    /// axis (its labels' style and format) and the y range stay as they
+    /// are.
     X { min: f64, max: f64 },
     /// The x range fitted to the samples' span,
     /// `start ..= start + (len - 1) × interval`, and the y range, padded by

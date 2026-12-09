@@ -190,14 +190,19 @@ impl MonotonicAxis<'_> {
         &mut self.axis.tick
     }
 
-    /// A y axis' range. An x axis' range is the monotonic calls': refused
-    /// with [`RuleKind::MonotonicMappingEdit`].
+    /// A y axis' range, with its major tick spacing planned for the range
+    /// as a view move plans it ([`crate::tick::axis_major_spacing`]): a
+    /// zoom of y re-plans the ticks. An x axis' range is the monotonic
+    /// calls': refused with [`RuleKind::MonotonicMappingEdit`].
     pub fn set_range(&mut self, min: f64, max: f64) -> Result<(), RuleKind> {
         if self.is_x {
             return Err(RuleKind::MonotonicMappingEdit);
         }
         self.axis.min = min;
         self.axis.max = max;
+        let (shown_min, shown_max) = self.axis.shown_range();
+        self.axis.major_spacing =
+            crate::tick::axis_major_spacing(&self.axis.scale, shown_min, shown_max);
         Ok(())
     }
 }
