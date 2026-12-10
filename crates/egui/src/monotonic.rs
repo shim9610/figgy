@@ -133,6 +133,9 @@ pub struct MonotonicGroup<'a> {
     name: String,
     source: &'a dyn ErasedSource,
     appended: Option<Appended<'a>>,
+    /// The lent buffer's issued number; `None` for a host's source, whose
+    /// revision alone names its data.
+    buffer: Option<u64>,
     revision: u64,
     lines: Vec<MonotonicLine>,
 }
@@ -156,6 +159,7 @@ impl<'a> MonotonicGroup<'a> {
         T: renderer::monotonic::MonotonicElement + Sync,
     {
         let mut group = Self::new(name, buffer).revision(buffer.revision());
+        group.buffer = buffer.issued();
         if buffer.fresh() > 0 {
             group.appended = Some(Appended::Buffer(buffer));
         }
@@ -169,6 +173,7 @@ impl<'a> MonotonicGroup<'a> {
             name: name.into(),
             source,
             appended: None,
+            buffer: None,
             revision: 0,
             lines: Vec::new(),
         }
@@ -242,6 +247,13 @@ impl<'a> MonotonicGroup<'a> {
 /// - **The follow resumes** when the user pans the window's right edge
 ///   forward to the newest sample, on a double click (which also
 ///   autoscales), and through [`Self::set_following`].
+/// - **Every line hidden.** A group whose lines the legend all hid is not
+///   reduced, so the window holds still while it is hidden; when a line is
+///   shown again the group is reduced from its source, at the newest sample
+///   while the plot follows.
+/// - **A new buffer.** A [`MonotonicBuffer`](crate::MonotonicBuffer) that
+///   replaces the one a group lent is reduced from scratch, and a
+///   selection on its lines ends.
 ///
 /// [`Self::follow`] sets the initial state, and
 /// [`PlotResponse::following`](crate::PlotResponse::following) reports it
@@ -294,6 +306,7 @@ impl MonotonicPlot {
         let inner = build(&mut plot_ui);
         let mut kind = Live {
             groups: plot_ui.groups,
+            hidden: Vec::new(),
         };
         shell::show(ui, self.id, &self.options, &mut kind, inner)
     }
@@ -342,6 +355,8 @@ impl<'a> MonotonicPlotUi<'a> {
 /// A live plot's frame.
 struct Live<'a> {
     groups: Vec<MonotonicGroup<'a>>,
+    /// The names of the lines the legend hid, from this frame's sync.
+    hidden: Vec<String>,
 }
 
 impl Live<'_> {
@@ -381,8 +396,21 @@ impl Live<'_> {
         all
     }
 
+    /// The groups with a line shown. A group whose every line the legend
+    /// hid has no series in the chart, so no call names it (the renderer
+    /// refuses a group no series names); it is reduced again when a line
+    /// returns.
+    fn shown(&self) -> impl Iterator<Item = &MonotonicGroup<'_>> {
+        self.groups.iter().filter(|group| {
+            group
+                .lines
+                .iter()
+                .any(|line| !self.hidden.iter().any(|name| *name == line.name))
+        })
+    }
+
     fn refs(&self) -> Vec<MonotonicGroupRef<'_>> {
-        self.groups.iter().map(MonotonicGroup::group_ref).collect()
+        self.shown().map(MonotonicGroup::group_ref).collect()
     }
 
     /// The document and the visible series over `base`.
@@ -412,6 +440,7 @@ impl Live<'_> {
 
 impl PlotKind for Live<'_> {
     fn create(&mut self, renderer: &mut Renderer, frame: &Frame<'_>) -> Result<Target, Error> {
+        frame.hidden.clone_into(&mut self.hidden);
         let mut base = renderer::default::default_config();
         base.chart_area = renderer::layout::ChartArea(frame.panel);
         let (config, series) = self.document(base, frame);
@@ -429,6 +458,7 @@ impl PlotKind for Live<'_> {
         let Target::Monotonic(id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
+        frame.hidden.clone_into(&mut self.hidden);
         let refs = self.refs();
         // The document: series and chrome, written when they changed. The
         // editor keeps the mapping; the layout fit below takes the sources.
@@ -482,8 +512,34 @@ impl PlotKind for Live<'_> {
         // paused the window stays and the append only grows the data.
         let manual_x = frame.manual.map(|bounds| bounds.x());
         let mut reduced = false;
+        // The series of a group whose buffer was replaced: a selection on
+        // one names a sample of the old buffer, and ends.
+        let mut replaced: Vec<String> = Vec::new();
+        let mut first_line = 0;
         for group in &self.groups {
-            let last = slot.groups.get(&group.name).copied();
+            let lines = first_line..first_line + group.lines.len();
+            first_line = lines.end;
+            if slot
+                .groups
+                .get(&group.name)
+                .is_some_and(|(buffer, _)| *buffer != group.buffer)
+            {
+                replaced.extend(lines.map(|index| format!("line{index}")));
+            }
+            if !refs.iter().any(|shown| shown.group == group.name) {
+                // Hidden: reduced from scratch when a line is shown again.
+                slot.groups.remove(&group.name);
+                continue;
+            }
+            // The data reduced last: the same buffer (or the host's source)
+            // at a revision. A buffer that replaced it starts its own
+            // revisions, which may match: it is reduced from scratch.
+            let last = slot
+                .groups
+                .get(&group.name)
+                .copied()
+                .filter(|(buffer, _)| *buffer == group.buffer)
+                .map(|(_, revision)| revision);
             if last == Some(group.revision) {
                 continue;
             }
@@ -514,6 +570,23 @@ impl PlotKind for Live<'_> {
                         slot.full_reductions += 1;
                     } else {
                         slid?;
+                        // A slide moves the window by the new samples' span:
+                        // a window that was not on the newest sample (one
+                        // sample has no span to autoscale to, so its axis
+                        // stayed) would stay off it. More than half a pixel
+                        // column off, it is placed at the newest sample.
+                        if frame.following {
+                            let config = chart.config()?;
+                            let shown = shell::bounds_of(config).x();
+                            let width = config.data_area().map_or(1, |area| area.0.width);
+                            let column = (shown[1] - shown[0]) / f64::from(width.max(1));
+                            if (shown[1] - newest).abs() > 0.5 * column {
+                                group
+                                    .source
+                                    .full(&mut chart, &group.name, at_newest(shown))?;
+                                slot.full_reductions += 1;
+                            }
+                        }
                     }
                 }
                 _ => match manual_x {
@@ -533,10 +606,27 @@ impl PlotKind for Live<'_> {
                     None => reduced = true,
                 },
             }
-            slot.groups.insert(group.name.clone(), group.revision);
+            slot.groups
+                .insert(group.name.clone(), (group.buffer, group.revision));
         }
         if reduced {
             slot.data_generation += 1;
+        }
+        if !replaced.is_empty() {
+            let mut chart = renderer.monotonic_chart(id)?;
+            let stale = chart
+                .config()?
+                .picked_data
+                .as_ref()
+                .is_some_and(|selection| {
+                    selection
+                        .refs
+                        .iter()
+                        .any(|picked| replaced.iter().any(|series| series == picked.series_id()))
+                });
+            if stale {
+                chart.edit_config(|editor| *editor.picked_data() = None)?;
+            }
         }
         // The placement: a moved or resized rect is a resize with every
         // group's source, then a layout fit (M4).
@@ -564,7 +654,7 @@ impl PlotKind for Live<'_> {
         // source either way, and the host's bounds are written after it.
         let _ = axes;
         let mut chart = renderer.monotonic_chart(id)?;
-        for group in &self.groups {
+        for group in self.shown() {
             group
                 .source
                 .full(&mut chart, &group.name, MonotonicRange::Autoscale)?;
@@ -587,7 +677,7 @@ impl PlotKind for Live<'_> {
         if current.x() != bounds.x() {
             // A pan or zoom of x is a full call at the new range, from the
             // lent source (M4).
-            for group in &self.groups {
+            for group in self.shown() {
                 group.source.full(
                     &mut chart,
                     &group.name,

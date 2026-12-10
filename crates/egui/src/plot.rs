@@ -228,7 +228,7 @@ impl General<'_> {
         let mut all = DataExtents::EMPTY;
         let mut known = true;
         for (index, item) in self.items.iter().enumerate() {
-            if hidden.iter().any(|name| name == item.name()) {
+            if hidden.iter().any(|name| name == item.name()) || empty(item) {
                 continue;
             }
             // An error column widens its axis by its largest error.
@@ -330,6 +330,9 @@ impl General<'_> {
         let mut legend: Vec<(SeriesConfig, bool)> = Vec::new();
         let mut written = Vec::new();
         for (index, item) in self.items.iter().enumerate() {
+            if empty(item) {
+                continue;
+            }
             item.write_series(
                 index,
                 frame.pixels_per_point,
@@ -344,11 +347,7 @@ impl General<'_> {
         }
         // Bars and boxes run along the first bar or box chart's categories;
         // a heatmap reads its colour bar.
-        let categories = self.items.iter().find_map(|item| match item {
-            Item::Bars(bars) => Some((bars.values.len(), bars.categories.as_ref())),
-            Item::BoxPlot(boxes) => Some((boxes.len(), boxes.categories.as_ref())),
-            _ => None,
-        });
+        let categories = first_categories(&self.items);
         config.bottom_x.categories = categories.map(|(count, names)| {
             let names: Vec<renderer::config::Category> = (0..count)
                 .map(|i| {
@@ -445,7 +444,15 @@ impl General<'_> {
             let series = format!("item{index}");
             let was = slot.summaries.get(&series).map(|(key, _)| key.level);
             let level = if candles.summarize {
-                crate::summary::level(candles.slot, f64::from(candles.width), max - min, width)
+                // The view's span, but never more than the data's own: data
+                // replaced while the view still shows the old, longer one
+                // would otherwise merge into a few summary candles at the
+                // old scale, and the fit would follow them.
+                let span = candles
+                    .ohlc()
+                    .x_span(candles.slot)
+                    .map_or(max - min, |data| data.min(max - min));
+                crate::summary::level(candles.slot, f64::from(candles.width), span, width)
             } else {
                 0
             };
@@ -506,6 +513,9 @@ impl General<'_> {
         let mut fresh = Vec::new();
         let mut error = None;
         for (index, item) in self.items.iter().enumerate() {
+            if empty(item) {
+                continue;
+            }
             let revision = item.revision();
             item.for_each_upload(|role, upload| {
                 if error.is_some() {
@@ -596,6 +606,9 @@ impl PlotKind for General<'_> {
         if self.created {
             // The columns `create` uploaded: record their generations.
             for (index, item) in self.items.iter().enumerate() {
+                if empty(item) {
+                    continue;
+                }
                 let revision = item.revision();
                 item.for_each_upload(|role, upload| {
                     slot.columns.insert(
@@ -612,11 +625,14 @@ impl PlotKind for General<'_> {
         } else if self.upload(renderer, Some(slot), frame.id)? {
             slot.data_generation += 1;
         }
+        drop_stale_selection(&self.items, renderer, id)?;
         let spec = shell::fingerprint(|hasher| {
             shell::hash_frame(frame, hasher);
             self.items.len().hash(hasher);
             for item in &self.items {
                 item.hash_style(hasher);
+                // An item that empties or fills loses or gains its series.
+                empty(item).hash(hasher);
             }
             if let Some(polar) = &self.polar {
                 polar.hash(hasher);
@@ -751,6 +767,30 @@ impl PlotKind for General<'_> {
             let ticket = renderer.chart(id)?.begin_auto_fit_all(padding)?;
             let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
             renderer.commit_auto_fit_all(resolved)?;
+            // The renderer's fit leaves an axis alone when the data has no
+            // span (one point, equal values) or a magnitude its GPU
+            // reduction cannot hold (beyond f32, such as 1e300 or 1e-300).
+            // The pool's statistics name the extent: the axis is fitted to
+            // them so the data is in view.
+            if self.polar.is_none()
+                && self.view_3d.is_none()
+                && let Some(extents) = self.extents(renderer, &self.hidden)
+            {
+                let config = renderer.chart(id)?.config();
+                let shown = shell::bounds_of(config);
+                let x = if config.bottom_x.categories.is_some() {
+                    shown.x()
+                } else {
+                    cover(shown.x(), extents.x, padding)
+                };
+                let y = cover(shown.y(), extents.y, padding);
+                if x != shown.x() || y != shown.y() {
+                    let mut view = renderer.chart(id)?.view_state();
+                    [view.bottom_x.min, view.bottom_x.max] = x;
+                    [view.left_y.min, view.left_y.max] = y;
+                    renderer.chart_mut(id)?.set_view_state(view)?;
+                }
+            }
         }
         if let Some(extents) = self.extents(renderer, &self.hidden) {
             Self::write_colorbar(renderer, id, extents.color)?;
@@ -935,4 +975,109 @@ fn keep_legend_off_the_circle(renderer: &mut Renderer, id: renderer::ChartId) ->
     config.legend.offset_x = width + 2.0 * LEGEND_INSET;
     renderer.chart_mut(id)?.set_config(config)?;
     Ok(())
+}
+
+/// Whether an item has no rows. It draws nothing and has no series: the
+/// column pool takes no empty source. It keeps its place in the list, so
+/// the items after it keep their series ids (`item{index}`) and columns.
+fn empty(item: &Item<'_>) -> bool {
+    let mut empty = false;
+    item.for_each_upload(|_, upload| empty |= upload.len() == 0);
+    empty
+}
+
+/// Ends a data selection the data no longer has: its item is gone or
+/// empty, its point index is past the rows, or its cell is past the grid.
+/// Left in place, it would report an index the host cannot look up and
+/// draw its highlight on nothing.
+fn drop_stale_selection(
+    items: &[Item<'_>],
+    renderer: &mut Renderer,
+    id: renderer::ChartId,
+) -> Result<(), Error> {
+    use renderer::config::PickedDataRef;
+    let Some(selection) = renderer.chart(id)?.config().picked_data.as_ref() else {
+        return Ok(());
+    };
+    let stale = selection.refs.iter().any(|reference| {
+        // Series ids are `item{index}`, with a suffix for an item's other
+        // series (`item0.lower`).
+        let Some(index) = reference
+            .series_id()
+            .strip_prefix("item")
+            .and_then(|rest| rest.split('.').next())
+            .and_then(|digits| digits.parse::<usize>().ok())
+        else {
+            return false;
+        };
+        let Some(item) = items.get(index) else {
+            return true;
+        };
+        if empty(item) {
+            return true;
+        }
+        match reference {
+            PickedDataRef::Point { point_index, .. } => {
+                let mut rows = 0;
+                item.for_each_upload(|_, upload| rows = rows.max(upload.len()));
+                *point_index >= rows
+            }
+            PickedDataRef::MatrixCell {
+                x_index, y_index, ..
+            } => item
+                .grid()
+                .is_some_and(|[columns, rows]| *x_index >= columns || *y_index >= rows),
+            _ => false,
+        }
+    });
+    if stale {
+        let mut config = renderer.chart(id)?.config().clone();
+        config.picked_data = None;
+        renderer.chart_mut(id)?.set_config(config)?;
+    }
+    Ok(())
+}
+
+/// The first non-empty bar or box chart's category count and names: the
+/// plot's categorical x axis.
+fn first_categories<'i>(items: &'i [Item<'_>]) -> Option<(usize, Option<&'i Vec<String>>)> {
+    items
+        .iter()
+        .filter(|item| !empty(item))
+        .find_map(|item| match item {
+            Item::Bars(bars) => Some((bars.values.len(), bars.categories.as_ref())),
+            Item::BoxPlot(boxes) => Some((boxes.len(), boxes.categories.as_ref())),
+            _ => None,
+        })
+}
+
+/// The range `shown` when it holds the data's `extent`, else one fitted to
+/// the extent: padded by `padding` of its span, or centred on a value with
+/// no span. An empty or non-finite extent keeps `shown`.
+fn cover(shown: [f64; 2], extent: [f64; 2], padding: f64) -> [f64; 2] {
+    let [lo, hi] = extent;
+    if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
+        return shown;
+    }
+    if hi > lo {
+        if shown[0] <= lo && hi <= shown[1] && shown[0] < shown[1] {
+            return shown;
+        }
+        let pad = (hi - lo) * padding;
+        let padded = [lo - pad, hi + pad];
+        return if padded[0].is_finite() && padded[1].is_finite() && padded[0] < padded[1] {
+            padded
+        } else {
+            extent
+        };
+    }
+    // One value: centred, a tenth of its magnitude either side (half a unit
+    // around zero).
+    let half = if lo == 0.0 { 0.5 } else { lo.abs() * 0.1 };
+    let range = [lo - half, lo + half];
+    if range[0].is_finite() && range[1].is_finite() && range[0] < range[1] {
+        range
+    } else {
+        shown
+    }
 }

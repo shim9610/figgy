@@ -63,6 +63,16 @@ impl Ohlc<'_> {
             .unwrap_or(0)
     }
 
+    /// The x the candles cover, first to last plus one `slot`; `None`
+    /// when it is not a finite positive span.
+    pub(crate) fn x_span(&self, slot: f64) -> Option<f64> {
+        let n = self.len();
+        let first = *self.x.first()?;
+        let last = *self.x.get(n.checked_sub(1)?)?;
+        let span = last - first + slot;
+        (span.is_finite() && span > 0.0).then_some(span)
+    }
+
     /// The summary at `level` of candles `slot` apart. Periods are aligned
     /// to the first candle's x, so a pan never changes them.
     pub(crate) fn summarize(&self, slot: f64, level: u32) -> Arc<Summary> {

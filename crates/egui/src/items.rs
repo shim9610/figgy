@@ -391,6 +391,13 @@ pub struct Heatmap<'a> {
     revision: u64,
 }
 
+impl Heatmap<'_> {
+    /// The cells along x and y: a cell selection's bounds.
+    pub(crate) fn grid(&self) -> [usize; 2] {
+        [self.columns.len(), self.y.len()]
+    }
+}
+
 impl<'a> Heatmap<'a> {
     /// A heatmap named `name` over the cell centres `x` and `y`, with one
     /// host column per x position holding that column's values along y.
@@ -928,6 +935,15 @@ impl<'a> Item<'a> {
     }
 
     /// The fingerprint of the item's appearance (not its data).
+    /// A cell item's columns and rows; `None` for an item without cells.
+    pub(crate) fn grid(&self) -> Option<[usize; 2]> {
+        match self {
+            Self::Heatmap(heatmap) => Some(heatmap.grid()),
+            Self::Surface(surface) => Some(surface.grid()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn hash_style(&self, hasher: &mut impl Hasher) {
         self.name().hash(hasher);
         match self {

@@ -938,7 +938,16 @@ fn update<K: PlotKind>(
             // window's own edges: a zoom in stays anchored at the pointer
             // and a pan does not jump into the retained history.
             if let Some(oldest) = follow.oldest.filter(|_| next.x() != current.x()) {
-                next = within_x(next, oldest.min(current.min[0]), newest.max(current.max[0]));
+                // A move that resumed the follow put the right edge on the
+                // newest sample: it stays there, whatever the paused window
+                // reached (a host that restarted its data leaves it past
+                // the newest sample).
+                let (low, high) = if *follow.following && !was_following {
+                    (oldest.min(next.min[0]), newest)
+                } else {
+                    (oldest.min(current.min[0]), newest.max(current.max[0]))
+                };
+                next = within_x(next, low, high);
                 // A pan back that had no history to reach moved nothing:
                 // the plot keeps following.
                 if was_following && next.max[0] >= current.max[0] {
