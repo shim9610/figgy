@@ -200,8 +200,10 @@ pub(crate) struct WidgetSlot {
     /// A column changed its length, or a record was uploaded, since the
     /// last fit: the statistics cannot say the bounds still hold.
     pub(crate) reshaped: bool,
-    /// Each monotonic group's last revision, by group name.
-    pub(crate) groups: HashMap<String, u64>,
+    /// Each monotonic group's last reduced data, by group name: the lent
+    /// buffer's issued number (`None` for a host's source) and the
+    /// revision.
+    pub(crate) groups: HashMap<String, (Option<u64>, u64)>,
     /// A fingerprint of the annotations the layer was last written from.
     pub(crate) annotations: Option<u64>,
     /// A 3D plot's builder camera last written (the user orbits from it).
