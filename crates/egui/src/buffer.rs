@@ -2,6 +2,7 @@
 //! [`MonotonicGroup`](crate::MonotonicGroup) lends as its source.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use renderer::monotonic::{MonotonicElement, MonotonicRun, MonotonicSource};
 
@@ -28,8 +29,12 @@ use renderer::monotonic::{MonotonicElement, MonotonicRun, MonotonicSource};
 /// assert_eq!(buffer.len(), 4);
 /// assert_eq!(buffer.start(), 1e-3);
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MonotonicBuffer<T> {
+    /// The buffer's issued number: a plot tells a buffer that replaced the
+    /// one it reduced by it, even when their revisions match. `None` once
+    /// the process-wide counter is exhausted (never in practice).
+    issued: Option<u64>,
     /// Frames in ring order: frame `k` of the ring is
     /// `values[k * channels..(k + 1) * channels]`.
     values: Vec<T>,
@@ -51,6 +56,42 @@ pub struct MonotonicBuffer<T> {
     fresh: usize,
 }
 
+/// Issues a buffer's number (the "issued number" pattern of
+/// `crates/renderer/ARCHITECTURE.md`): a process-wide counter with a
+/// checked increment, so a number is never reused.
+fn issue_buffer_number() -> Option<u64> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut next = NEXT.load(Ordering::Relaxed);
+    loop {
+        let after = next.checked_add(1)?;
+        match NEXT.compare_exchange_weak(next, after, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(issued) => return Some(issued),
+            Err(current) => next = current,
+        }
+    }
+}
+
+/// A clone is another buffer: its pushes diverge from the original's, so
+/// it takes its own number.
+impl<T: Clone> Clone for MonotonicBuffer<T> {
+    fn clone(&self) -> Self {
+        Self {
+            issued: issue_buffer_number(),
+            values: self.values.clone(),
+            channels: self.channels,
+            columns: self.columns.clone(),
+            cap: self.cap,
+            head: self.head,
+            len: self.len,
+            pushed: self.pushed,
+            start: self.start,
+            interval: self.interval,
+            revision: self.revision,
+            fresh: self.fresh,
+        }
+    }
+}
+
 impl<T: MonotonicElement> MonotonicBuffer<T> {
     /// An empty buffer of `channels` channels whose first sample will be at
     /// `start`, one sample every `interval`. It keeps every sample until
@@ -58,6 +99,7 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
     pub fn new(channels: usize, start: f64, interval: f64) -> Self {
         let channels = channels.max(1);
         Self {
+            issued: issue_buffer_number(),
             values: Vec::new(),
             channels,
             columns: (0..channels).collect(),
@@ -156,6 +198,11 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
     /// two when the kept samples were replaced.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The buffer's issued number, for a plot to tell buffers apart.
+    pub(crate) fn issued(&self) -> Option<u64> {
+        self.issued
     }
 
     /// The samples the last push added, when the plot can merge them.

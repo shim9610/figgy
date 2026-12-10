@@ -287,6 +287,13 @@ pub struct Surface<'a> {
     pub(crate) revision: u64,
 }
 
+impl Surface<'_> {
+    /// The grid points along x and y: a cell selection's bounds.
+    pub(crate) fn grid(&self) -> [usize; 2] {
+        [self.columns.len(), self.y.len()]
+    }
+}
+
 impl<'a> Surface<'a> {
     /// A surface named `name` over the grid `x` by `y`, with one host
     /// column of heights per x position.
