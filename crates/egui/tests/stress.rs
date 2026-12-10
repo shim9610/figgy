@@ -1844,6 +1844,10 @@ fn the_same_plot_id_shown_twice_shows_egui_s_id_clash_warning() {
     let warning_pixels = |same: bool| {
         let (xs, ys) = ramp(40);
         let mut h = harness_with(Data::new(xs, ys), move |ui, d: &mut Data| {
+            // egui's warning text starts with an emoji the test fonts lack;
+            // the harness's default policy panics on it.
+            ui.ctx()
+                .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
             let mut seen = std::mem::take(&mut d.seen);
             ui.horizontal(|ui| {
                 for (k, scale) in [1.0, 10.0].into_iter().enumerate() {
