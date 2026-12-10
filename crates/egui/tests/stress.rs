@@ -204,7 +204,7 @@ impl Page {
         let b: Vec<f32> = (from..from + n)
             .map(|i| (i as f32 * 0.003).cos() * 2.0)
             .collect();
-        self.live.push(&[a.as_slice(), b.as_slice()]);
+        self.live.push(&[a.as_slice(), b.as_slice()]).expect("push");
         self.live_pushed += n;
     }
 
@@ -965,7 +965,7 @@ impl Edge {
     fn set(&mut self, xs: Vec<f64>, ys: Vec<f64>) {
         self.live = MonotonicBuffer::new(1, 0.0, 1.0);
         if !ys.is_empty() {
-            self.live.push(&[ys.as_slice()]);
+            self.live.push(&[ys.as_slice()]).expect("push");
         }
         self.xs = xs;
         self.ys = ys;
@@ -1607,7 +1607,7 @@ impl LiveData {
             })
             .collect();
         if n > 0 {
-            self.buffer.push(&[chunk.as_slice()]);
+            self.buffer.push(&[chunk.as_slice()]).expect("push");
         }
         self.pushed += n;
     }
@@ -1738,7 +1738,7 @@ fn a_replaced_buffer_is_reduced_even_at_the_same_revision() {
     let chunk: Vec<f32> = (0..500).map(|i| 5.0 + (i as f32 * 0.05).sin()).collect();
     let mut pushed = 0;
     while buffer.revision() < old {
-        buffer.push(&[chunk.as_slice()]);
+        buffer.push(&[chunk.as_slice()]).expect("push");
         pushed += chunk.len();
     }
     assert_eq!(buffer.revision(), old, "the revisions match");
@@ -1835,34 +1835,71 @@ fn a_plot_without_a_context_reports_it() {
     );
 }
 
-/// The same plot id shown twice in a frame (a host's id clash): no panic
-/// and no renderer error. The two share one chart, which draws in one of
-/// the two places; telling the host is left to the maintainer's call.
+/// The same plot id shown twice in a frame (a host's id clash): the two
+/// would share one chart, drawn in one of the two places, silently. egui's
+/// own id-clash warning now marks both (in builds where egui warns, the
+/// default in debug builds); no panic and no renderer error.
 #[test]
-fn the_same_plot_id_shown_twice_does_not_fail() {
-    let (xs, ys) = ramp(40);
-    let mut h = harness_with(Data::new(xs, ys), |ui, d: &mut Data| {
-        let mut seen = std::mem::take(&mut d.seen);
-        for scale in [1.0, 10.0] {
-            let ys: Vec<f64> = d.ys.iter().map(|y| y * scale).collect();
-            seen.record(
-                &Plot::new("twice").width(300.0).height(150.0).show(ui, |p| {
-                    p.line(Line::new("l", &d.xs, &ys).revision(d.revision));
-                }),
-            );
+fn the_same_plot_id_shown_twice_shows_egui_s_id_clash_warning() {
+    let warning_pixels = |same: bool| {
+        let (xs, ys) = ramp(40);
+        let mut h = harness_with(Data::new(xs, ys), move |ui, d: &mut Data| {
+            // egui's warning text starts with an emoji the test fonts lack;
+            // the harness's default policy panics on it.
+            ui.ctx()
+                .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+            let mut seen = std::mem::take(&mut d.seen);
+            ui.horizontal(|ui| {
+                for (k, scale) in [1.0, 10.0].into_iter().enumerate() {
+                    let ys: Vec<f64> = d.ys.iter().map(|y| y * scale).collect();
+                    let id = if same { 0 } else { k };
+                    seen.record(&Plot::new(("twice", id)).width(220.0).height(160.0).show(
+                        ui,
+                        |p| {
+                            p.line(Line::new("l", &d.xs, &ys).revision(d.revision));
+                        },
+                    ));
+                }
+            });
+            // A pie, too.
+            ui.horizontal(|ui| {
+                for k in 0..2 {
+                    let id = if same { 0 } else { k };
+                    seen.record(&PieChart::new(("pie", id)).width(220.0).height(160.0).show(
+                        ui,
+                        |p| {
+                            p.slice(Slice::new("a", 1.0));
+                            p.slice(Slice::new("b", 2.0));
+                        },
+                    ));
+                }
+            });
+            d.seen = seen;
+        });
+        h.run_steps(5);
+        let warn = h.ctx.global_style().visuals.error_fg_color;
+        let image = h.render().expect("render");
+        if let Some(dir) = shots_dir() {
+            let _ = image.save(format!("{dir}/same-id-twice-{same}.png"));
         }
-        d.seen = seen;
-    });
-    h.run_steps(5);
-    if let Ok(image) = h.render()
-        && let Some(dir) = shots_dir()
-    {
-        let _ = image.save(format!("{dir}/same-id-twice.png"));
-    }
+        assert!(
+            h.state().seen.errors.is_empty(),
+            "{:?}",
+            h.state().seen.errors
+        );
+        image
+            .pixels()
+            .filter(|p| {
+                let [r, g, b, _] = p.0;
+                r.abs_diff(warn.r()) < 30 && g.abs_diff(warn.g()) < 30 && b.abs_diff(warn.b()) < 30
+            })
+            .count()
+    };
+    let distinct = warning_pixels(false);
+    let same = warning_pixels(true);
     assert!(
-        h.state().seen.errors.is_empty(),
-        "{:?}",
-        h.state().seen.errors
+        same > distinct + 500,
+        "egui's warning marks the clash: {distinct} warning-coloured pixels with distinct ids, {same} with one"
     );
 }
 
@@ -2039,4 +2076,33 @@ fn a_lost_device_is_an_error_not_a_panic() {
         "after the device was lost: {:?}",
         h.state().seen.errors.first()
     );
+}
+
+/// A chunk of another channel count than the buffer's was dropped without
+/// a word: it is refused with a clear error, and nothing is added.
+#[test]
+fn a_buffer_push_of_the_wrong_channel_count_is_refused() {
+    let mut buffer = MonotonicBuffer::<f32>::new(2, 0.0, 1.0);
+    buffer
+        .push(&[&[1.0, 2.0], &[3.0, 4.0]])
+        .expect("two channels");
+    let revision = buffer.revision();
+    let one: [&[f32]; 1] = [&[5.0]];
+    let three: [&[f32]; 3] = [&[5.0], &[6.0], &[7.0]];
+    for chunk in [&one[..], &three[..]] {
+        let error = buffer.push(chunk).expect_err("refused");
+        assert!(
+            matches!(error, egui_figure::Error::ChannelCount { expected: 2, got } if got == chunk.len()),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("the chunk holds {} channels; the buffer has 2", chunk.len())
+        );
+    }
+    assert_eq!(buffer.len(), 2, "nothing was added");
+    assert_eq!(buffer.revision(), revision);
+    // An empty chunk of the right count adds nothing and is fine.
+    buffer.push(&[&[], &[]]).expect("empty chunk");
+    assert_eq!(buffer.len(), 2);
 }

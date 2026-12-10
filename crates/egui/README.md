@@ -151,7 +151,8 @@ a pan back stops at the oldest sample.
 
 `MonotonicBuffer` is a host-owned ring that does the bookkeeping:
 `MonotonicBuffer::new(channels, start, interval).retain(max_samples)`,
-`push(&[&chunk_of_channel_0, ...])` per chunk, and
+`push(&[&chunk_of_channel_0, ...])` per chunk (one slice per channel; a
+chunk of another channel count is refused with `Error::ChannelCount`), and
 `MonotonicGroup::from_buffer(name, &buffer)` each frame. Past the cap a
 push overwrites the oldest samples in place (no growth, no shifting, no
 compaction); each push moves the buffer's revision on by one and is merged
@@ -161,7 +162,7 @@ the plot reduces again.
 ```rust,ignore
 let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1e-6).retain(100_000_000);
 // Every frame:
-buffer.push(&[new_samples.as_slice()]);
+buffer.push(&[new_samples.as_slice()])?;
 MonotonicPlot::new("daq").show(ui, |plot_ui| {
     plot_ui.group(
         MonotonicGroup::from_buffer("daq", &buffer).line(MonotonicLine::new("ch0")),

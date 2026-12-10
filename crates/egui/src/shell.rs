@@ -350,6 +350,10 @@ pub(crate) fn show<R, K: PlotKind>(
     };
     let (rect, mut response) =
         ui.allocate_exact_size(egui::vec2(width, height), sense(options, primary));
+    // Each plot's state lives under its id: a second plot with the same id
+    // in a frame shares it. egui's own id-clash warning marks both places
+    // (in builds where egui warns, by default debug builds).
+    ui.ctx().check_for_id_clash(id, rect, "egui_figure plot");
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }

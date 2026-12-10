@@ -648,6 +648,10 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         (false, false) => egui::Sense::hover(),
     };
     let (rect, mut response) = ui.allocate_exact_size(size, sense);
+    // A second pie with the same id in a frame shares its state: egui's
+    // id-clash warning marks both places.
+    ui.ctx()
+        .check_for_id_clash(pie.id, rect, "egui_figure pie chart");
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }

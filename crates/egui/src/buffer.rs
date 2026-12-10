@@ -20,14 +20,19 @@ use renderer::monotonic::{MonotonicElement, MonotonicRun, MonotonicSource};
 /// merges a push with an append and reduces again only when it must.
 ///
 /// ```
+/// # fn main() -> Result<(), egui_figure::Error> {
 /// use egui_figure::MonotonicBuffer;
 ///
 /// let mut buffer = MonotonicBuffer::<f32>::new(2, 0.0, 1e-3).retain(4);
-/// buffer.push(&[&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0]]);
-/// buffer.push(&[&[4.0, 5.0], &[40.0, 50.0]]);
+/// buffer.push(&[&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0]])?;
+/// buffer.push(&[&[4.0, 5.0], &[40.0, 50.0]])?;
 /// // Five pushed, four kept: the first sample was dropped.
 /// assert_eq!(buffer.len(), 4);
 /// assert_eq!(buffer.start(), 1e-3);
+/// // A chunk of one channel for this two-channel buffer is refused.
+/// assert!(buffer.push(&[&[6.0]]).is_err());
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug)]
 pub struct MonotonicBuffer<T> {
@@ -130,10 +135,22 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
     /// Adds one chunk: `chunk[c]` holds the new samples of channel `c`, all
     /// of the same length (a longer one is cut to the shortest). Past the
     /// cap, the oldest samples are dropped by overwriting them.
-    pub fn push(&mut self, chunk: &[&[T]]) {
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ChannelCount`](crate::Error::ChannelCount) when the chunk
+    /// holds another number of channels than the buffer: nothing is added.
+    /// An empty chunk adds nothing and is not an error.
+    pub fn push(&mut self, chunk: &[&[T]]) -> Result<(), crate::Error> {
+        if chunk.len() != self.channels {
+            return Err(crate::Error::ChannelCount {
+                expected: self.channels,
+                got: chunk.len(),
+            });
+        }
         let n = chunk.iter().map(|c| c.len()).min().unwrap_or(0);
-        if n == 0 || chunk.len() < self.channels {
-            return;
+        if n == 0 {
+            return Ok(());
         }
         let channels = self.channels;
         // A chunk longer than the cap keeps only its newest frames.
@@ -161,6 +178,7 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
         let appendable = n < self.len;
         self.fresh = if appendable { n } else { 0 };
         self.revision += if appendable { 1 } else { 2 };
+        Ok(())
     }
 
     /// The x of the oldest kept sample.
@@ -380,7 +398,7 @@ mod tests {
         let mut buffer = MonotonicBuffer::<f32>::new(2, 10.0, 0.5);
         let r0 = buffer.revision();
         let (a, b) = (values(0, 3), values(100, 3));
-        buffer.push(&[&a, &b]);
+        buffer.push(&[&a, &b]).expect("push");
         assert_eq!(buffer.len(), 3);
         assert_eq!(kept(&buffer, 0), a);
         assert_eq!(kept(&buffer, 1), b);
@@ -391,7 +409,7 @@ mod tests {
         assert_eq!(buffer.revision(), r0 + 2);
         assert_eq!(buffer.fresh(), 0);
         let (a, b) = (values(3, 2), values(103, 2));
-        buffer.push(&[&a, &b]);
+        buffer.push(&[&a, &b]).expect("push");
         assert_eq!(buffer.revision(), r0 + 3, "a push is one revision");
         assert_eq!(buffer.fresh(), 2, "and its samples are the fresh ones");
         assert_eq!(lent(&buffer, 0..5), vec![(0, 5)]);
@@ -401,8 +419,8 @@ mod tests {
     fn a_push_past_the_cap_wraps_and_drops_the_oldest() {
         let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1.0).retain(5);
         let reserved = buffer.bytes();
-        buffer.push(&[&values(0, 4)]);
-        buffer.push(&[&values(4, 3)]);
+        buffer.push(&[&values(0, 4)]).expect("push");
+        buffer.push(&[&values(4, 3)]).expect("push");
         assert_eq!(buffer.len(), 5);
         assert_eq!(kept(&buffer, 0), values(2, 5), "the oldest two dropped");
         assert_eq!(buffer.start(), 2.0);
@@ -416,7 +434,7 @@ mod tests {
         // A chunk longer than the cap keeps its newest samples and is no
         // append.
         let revision = buffer.revision();
-        buffer.push(&[&values(7, 12)]);
+        buffer.push(&[&values(7, 12)]).expect("push");
         assert_eq!(kept(&buffer, 0), values(14, 5));
         assert_eq!(buffer.revision(), revision + 2);
         assert_eq!(buffer.fresh(), 0);
@@ -425,8 +443,8 @@ mod tests {
     #[test]
     fn the_fresh_samples_are_lent_from_zero_across_the_wrap() {
         let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1.0).retain(5);
-        buffer.push(&[&values(0, 4)]);
-        buffer.push(&[&values(4, 3)]);
+        buffer.push(&[&values(0, 4)]).expect("push");
+        buffer.push(&[&values(4, 3)]).expect("push");
         let tail = Tail {
             buffer: &buffer,
             frames: buffer.fresh(),
