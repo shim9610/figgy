@@ -1843,34 +1843,35 @@ fn a_plot_without_a_context_reports_it() {
 fn the_same_plot_id_shown_twice_shows_egui_s_id_clash_warning() {
     let warning_pixels = |same: bool| {
         let (xs, ys) = ramp(40);
-        let mut h =
-            harness_with(Data::new(xs, ys), move |ui, d: &mut Data| {
-                let mut seen = std::mem::take(&mut d.seen);
+        let mut h = harness_with(Data::new(xs, ys), move |ui, d: &mut Data| {
+            let mut seen = std::mem::take(&mut d.seen);
+            ui.horizontal(|ui| {
                 for (k, scale) in [1.0, 10.0].into_iter().enumerate() {
                     let ys: Vec<f64> = d.ys.iter().map(|y| y * scale).collect();
                     let id = if same { 0 } else { k };
-                    seen.record(&Plot::new(("twice", id)).width(300.0).height(100.0).show(
+                    seen.record(&Plot::new(("twice", id)).width(220.0).height(160.0).show(
                         ui,
                         |p| {
                             p.line(Line::new("l", &d.xs, &ys).revision(d.revision));
                         },
                     ));
                 }
-                // A pie, too, side by side.
-                ui.horizontal(|ui| {
-                    for k in 0..2 {
-                        let id = if same { 0 } else { k };
-                        seen.record(&PieChart::new(("pie", id)).width(150.0).height(130.0).show(
-                            ui,
-                            |p| {
-                                p.slice(Slice::new("a", 1.0));
-                                p.slice(Slice::new("b", 2.0));
-                            },
-                        ));
-                    }
-                });
-                d.seen = seen;
             });
+            // A pie, too.
+            ui.horizontal(|ui| {
+                for k in 0..2 {
+                    let id = if same { 0 } else { k };
+                    seen.record(&PieChart::new(("pie", id)).width(220.0).height(160.0).show(
+                        ui,
+                        |p| {
+                            p.slice(Slice::new("a", 1.0));
+                            p.slice(Slice::new("b", 2.0));
+                        },
+                    ));
+                }
+            });
+            d.seen = seen;
+        });
         h.run_steps(5);
         let warn = h.ctx.global_style().visuals.error_fg_color;
         let image = h.render().expect("render");
