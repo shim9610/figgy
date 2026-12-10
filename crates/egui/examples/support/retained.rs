@@ -150,7 +150,9 @@ impl<const N: usize> Retained<N> {
             }
         });
         let chunk: [&[f32]; N] = std::array::from_fn(|c| self.scratch[c].as_slice());
-        self.buffer.push(&chunk);
+        self.buffer
+            .push(&chunk)
+            .expect("a chunk holds every channel of the buffer");
     }
 
     /// One frame of `dt` seconds: a chunk while filling, else the live

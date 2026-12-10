@@ -4401,7 +4401,7 @@ fn a_buffer_draws_as_its_samples_do_across_the_wrap() {
     let push = |fed: &mut Fed, n: usize| {
         let from = fed.all.len();
         let chunk = wave(n, from);
-        fed.buffer.push(&[chunk.as_slice()]);
+        fed.buffer.push(&[chunk.as_slice()]).expect("push");
         fed.all.extend_from_slice(&chunk);
     };
     let mut images = Vec::new();
@@ -5178,7 +5178,7 @@ fn a_paused_live_plot_holds_its_x_range_while_samples_arrive() {
     };
     let push = |fed: &mut Fed| {
         let chunk = wave(RATE, fed.pushed);
-        fed.buffer.push(&[chunk.as_slice()]);
+        fed.buffer.push(&[chunk.as_slice()]).expect("push");
         fed.pushed += RATE;
     };
     let mut fed = Fed {

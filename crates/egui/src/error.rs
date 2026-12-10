@@ -18,6 +18,14 @@ pub enum Error {
     Extent(renderer::GpuExtentError),
     /// The style could not be applied to the chart.
     Theme(renderer::theme::ThemeError),
+    /// A [`MonotonicBuffer::push`](crate::MonotonicBuffer::push) chunk held
+    /// another number of channels than the buffer has.
+    ChannelCount {
+        /// The buffer's channels.
+        expected: usize,
+        /// The chunk's.
+        got: usize,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -30,6 +38,10 @@ impl std::fmt::Display for Error {
             }
             Self::Extent(error) => write!(f, "the bounds could not be fitted: {error}"),
             Self::Theme(error) => write!(f, "the style could not be applied: {error}"),
+            Self::ChannelCount { expected, got } => write!(
+                f,
+                "the chunk holds {got} channels; the buffer has {expected}"
+            ),
         }
     }
 }
