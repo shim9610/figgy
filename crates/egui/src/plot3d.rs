@@ -20,6 +20,10 @@ use crate::plot::General;
 use crate::response::PlotResponse;
 use crate::shell;
 
+/// The camera distances the renderer takes, in half-diagonals of the box
+/// (the model's `DISTANCE_RANGE`).
+const DISTANCE: (f64, f64) = (1.2, 100.0);
+
 /// The camera and box a 3D plot writes into its document.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct View3dSpec {
@@ -132,7 +136,7 @@ impl View3dSpec {
 /// area) work as on [`Plot`](crate::Plot).
 #[derive(Clone, Debug)]
 pub struct Plot3D {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
     view: View3dSpec,
 }
@@ -143,36 +147,48 @@ impl Plot3D {
     /// A 3D plot with the id `id_salt` (unique among the app's plots).
     pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_salt),
             options: Options::default(),
             view: View3dSpec::new(),
         }
     }
 
-    /// The plot's id, for [`export_png`](crate::export_png) and
-    /// [`FiggyContext::forget`](crate::FiggyContext::forget).
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// The camera's turn around z, in degrees from +x toward +y (default
-    /// -60).
+    /// -60). A value that is not finite is ignored.
     pub fn azimuth(mut self, degrees: f64) -> Self {
-        self.view.azimuth = degrees;
+        if degrees.is_finite() {
+            self.view.azimuth = degrees;
+        }
         self
     }
 
-    /// The camera's height above the floor, in degrees (`-90..=90`,
-    /// default 30).
+    /// The camera's height above the floor, in degrees, held to
+    /// `-90..=90` as the orbit holds it (default 30; A10). A value that
+    /// is not finite is ignored.
     pub fn elevation(mut self, degrees: f64) -> Self {
-        self.view.elevation = degrees;
+        if degrees.is_finite() {
+            self.view.elevation = degrees.clamp(-90.0, 90.0);
+        }
         self
     }
 
-    /// The camera's distance in half-diagonals of the box (`1.2..=100`,
-    /// default 3).
+    /// The camera's distance in half-diagonals of the box, held to
+    /// `1.2..=100` as a zoom holds it (default 3; A10). A value that is
+    /// not finite is ignored.
     pub fn distance(mut self, distance: f64) -> Self {
-        self.view.distance = distance;
+        if distance.is_finite() {
+            self.view.distance = distance.clamp(DISTANCE.0, DISTANCE.1);
+        }
         self
     }
 
@@ -182,9 +198,18 @@ impl Plot3D {
         self
     }
 
-    /// The box's proportions along x, y and z (default `[1, 1, 0.75]`).
+    /// The box's proportions along x, y and z (default `[1, 1, 0.75]`),
+    /// each held to `0.05..=20` (A10). A value that is not finite keeps
+    /// the default's.
     pub fn box_aspect(mut self, aspect: [f64; 3]) -> Self {
-        self.view.box_aspect = Some(aspect);
+        const DEFAULT: [f64; 3] = [1.0, 1.0, 0.75];
+        let mut held = DEFAULT;
+        for (axis, value) in aspect.into_iter().enumerate() {
+            if value.is_finite() {
+                held[axis] = value.clamp(0.05, 20.0);
+            }
+        }
+        self.view.box_aspect = Some(held);
         self
     }
 
@@ -228,7 +253,7 @@ impl Plot3D {
         let mut options = self.options;
         options.three_d = true;
         let mut kind = General::new(plot.items, plot.marks, None).with_view_3d(self.view);
-        shell::show(ui, self.id, &options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
 
@@ -404,6 +429,11 @@ pub struct Line3D<'a> {
 }
 
 impl<'a> Line3D<'a> {
+    /// The host's `.color`, if any.
+    pub(crate) fn explicit_color(&self) -> Option<egui::Color32> {
+        self.color
+    }
+
     /// A line named `name` through the host's `x`, `y` and `z` columns.
     pub fn new<X, Y, Z>(name: impl Into<String>, x: &'a X, y: &'a Y, z: &'a Z) -> Self
     where
@@ -481,6 +511,11 @@ pub struct Points3D<'a> {
 }
 
 impl<'a> Points3D<'a> {
+    /// The host's `.color`, if any.
+    pub(crate) fn explicit_color(&self) -> Option<egui::Color32> {
+        self.color
+    }
+
     /// Markers named `name` at the host's `x`, `y` and `z` columns.
     pub fn new<X, Y, Z>(name: impl Into<String>, x: &'a X, y: &'a Y, z: &'a Z) -> Self
     where

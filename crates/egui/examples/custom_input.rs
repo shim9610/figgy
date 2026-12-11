@@ -213,7 +213,7 @@ impl App {
 
     fn ui(&mut self, ui: &mut egui::Ui) {
         self.frame += 1;
-        let plot_id = Plot::new(PLOT).id();
+        let plot_id = egui::Id::unique(PLOT);
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Left drag:");
@@ -293,6 +293,7 @@ impl App {
                 );
                 ui.add_space(12.0);
                 let mut plot = Plot::new(PLOT)
+                    .id(plot_id)
                     .height(320.0)
                     .x_axis_label("t")
                     .scroll_propagation(if self.page_scrolls {

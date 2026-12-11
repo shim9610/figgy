@@ -90,7 +90,23 @@ impl PolarSpec {
 
     /// The document's polar options, keeping what the user dragged in
     /// `current` (the radius label ray's angle).
-    pub(crate) fn options(&self, current: Option<&PolarOptions>) -> PolarOptions {
+    /// The radius label ray the builders ask for: the host's, or half a
+    /// spoke past the top, off the 90° spoke's label (a radar's first
+    /// category) and between two spokes.
+    pub(crate) fn host_ray(&self) -> f64 {
+        self.ray.unwrap_or(90.0 + self.spoke_degrees() / 2.0)
+    }
+
+    /// The document's polar options over `current`'s. The radius label
+    /// ray: the builders' when they ask for another than they did when the
+    /// document was last written (`written`, B8: the host's
+    /// `radius_label_angle` or a radar's category count changed); else the
+    /// document's own, where the user may have dragged it.
+    pub(crate) fn options(
+        &self,
+        current: Option<&PolarOptions>,
+        written: Option<f64>,
+    ) -> PolarOptions {
         let mut options = PolarOptions::new()
             .with_zero_angle_degrees(self.zero)
             .with_clockwise(self.clockwise)
@@ -100,13 +116,11 @@ impl PolarSpec {
             .with_grid_shape(self.grid)
             // The centre's label sits on the data drawn there.
             .with_hide_first_radius_label(true);
-        // The radius labels' ray: where the user dragged it, or half a spoke
-        // past the top, off the 90° spoke's label (a radar's first
-        // category) and between two spokes.
-        options.radial_label_angle_degrees = current
+        let host = self.host_ray();
+        let kept = current
             .and_then(|current| current.radial_label_angle_degrees)
-            .or(self.ray)
-            .or(Some(90.0 + self.spoke_degrees() / 2.0));
+            .filter(|_| written.is_some_and(|written| written.to_bits() == host.to_bits()));
+        options.radial_label_angle_degrees = Some(kept.unwrap_or(host));
         options.radius_labels_skipped = self.skipped;
         options
     }
@@ -173,7 +187,7 @@ impl PolarSpec {
 /// plot area) work as on [`Plot`](crate::Plot).
 #[derive(Clone, Debug)]
 pub struct PolarPlot {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
     polar: PolarSpec,
 }
@@ -184,16 +198,20 @@ impl PolarPlot {
     /// A polar plot with the id `id_salt` (unique among the app's plots).
     pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_salt),
             options: Options::default(),
             polar: PolarSpec::polar(),
         }
     }
 
-    /// The plot's id, for [`export_png`](crate::export_png) and
-    /// [`FiggyContext::forget`](crate::FiggyContext::forget).
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// Where angle 0 points, in degrees counterclockwise from the right
@@ -269,7 +287,7 @@ impl PolarPlot {
         let mut options = self.options;
         options.polar = true;
         let mut kind = General::new(plot_ui.items, plot_ui.marks, Some(self.polar));
-        shell::show(ui, self.id, &options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
 
@@ -342,7 +360,7 @@ impl<'a> PolarPlotUi<'a> {
 /// legend, the radius label ray and each category label) drag.
 #[derive(Clone, Debug)]
 pub struct RadarChart {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
     polar: PolarSpec,
 }
@@ -353,15 +371,20 @@ impl RadarChart {
     /// A radar chart with the id `id_salt` (unique among the app's plots).
     pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_salt),
             options: Options::default(),
             polar: PolarSpec::radar(Vec::new()),
         }
     }
 
-    /// The chart's id.
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// The category names around the turn, one per polygon value.
@@ -436,7 +459,7 @@ impl RadarChart {
         let mut options = self.options;
         options.polar = true;
         let mut kind = General::new(radar.items, radar.marks, Some(self.polar));
-        shell::show(ui, self.id, &options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
 

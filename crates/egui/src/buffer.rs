@@ -59,6 +59,10 @@ pub struct MonotonicBuffer<T> {
     revision: u64,
     /// The frames the last push added, while they are all still kept.
     fresh: usize,
+    /// `pushed` when the kept samples were last replaced (a chunk that
+    /// overwrote every kept sample, or a new cap): samples pushed after it
+    /// are an append of what a plot reduced at or after it.
+    replaced_at: u64,
 }
 
 /// Issues a buffer's number (the "issued number" pattern of
@@ -93,6 +97,7 @@ impl<T: Clone> Clone for MonotonicBuffer<T> {
             interval: self.interval,
             revision: self.revision,
             fresh: self.fresh,
+            replaced_at: self.replaced_at,
         }
     }
 }
@@ -116,19 +121,29 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
             interval,
             revision: 0,
             fresh: 0,
+            replaced_at: 0,
         }
     }
 
     /// Keeps at most `max_samples` samples per channel: a push past it
-    /// drops the oldest. The ring is reserved once, at the cap.
+    /// drops the oldest. Called after pushes, it keeps the newest
+    /// `max_samples` of the samples pushed so far (A8). The ring grows with
+    /// the pushes up to the cap; nothing is reserved up front.
     pub fn retain(mut self, max_samples: usize) -> Self {
         let cap = max_samples.max(1);
+        let keep = self.len.min(cap);
+        let channels = self.channels;
+        let mut kept = Vec::with_capacity(keep * channels);
+        for (_, frames, at) in self.runs(self.len - keep..self.len) {
+            kept.extend_from_slice(&self.values[at * channels..(at + frames) * channels]);
+        }
+        self.values = kept;
         self.cap = Some(cap);
-        self.values = Vec::with_capacity(cap.saturating_mul(self.channels));
         self.head = 0;
-        self.len = 0;
+        self.len = keep;
         self.fresh = 0;
         self.revision += 2;
+        self.replaced_at = self.pushed;
         self
     }
 
@@ -155,6 +170,11 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
         let channels = self.channels;
         // A chunk longer than the cap keeps only its newest frames.
         let skip = self.cap.map_or(0, |cap| n.saturating_sub(cap));
+        // The ring grows with the pushes to exactly the cap, never past it.
+        if let Some(cap) = self.cap {
+            let grow = (n - skip).min(cap - self.len) * channels;
+            self.values.reserve_exact(grow);
+        }
         for i in skip..n {
             let frame = (0..channels).map(|c| chunk[c][i]);
             match self.cap {
@@ -178,7 +198,21 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
         let appendable = n < self.len;
         self.fresh = if appendable { n } else { 0 };
         self.revision += if appendable { 1 } else { 2 };
+        if !appendable {
+            self.replaced_at = self.pushed;
+        }
         Ok(())
+    }
+
+    /// The samples pushed since a plot reduced the buffer at `pushed`
+    /// (its [`Self::pushed`] then), when they are an append of it: nothing
+    /// replaced the kept samples since, and fewer are new than are kept.
+    pub(crate) fn appended_since(&self, pushed: u64) -> Option<usize> {
+        if pushed < self.replaced_at || pushed >= self.pushed {
+            return None;
+        }
+        let new = usize::try_from(self.pushed - pushed).ok()?;
+        (new < self.len).then_some(new)
     }
 
     /// The x of the oldest kept sample.
@@ -342,26 +376,37 @@ impl<T: MonotonicElement> MonotonicSource for Tail<'_, T> {
 }
 
 /// A buffer whose element type is erased, as a group holds it: it appends
-/// the samples its last push added.
+/// the samples pushed since the plot last reduced it.
 pub(crate) trait ErasedTail: Sync {
-    fn append_fresh(
+    /// The samples pushed since `pushed`, when they append (see
+    /// [`MonotonicBuffer::appended_since`]).
+    fn since(&self, pushed: u64) -> Option<usize>;
+
+    /// Appends the samples pushed since `pushed` to the group's reduction.
+    fn append_since(
         &self,
         chart: &mut renderer::MonotonicChart<'_>,
         group: &str,
+        pushed: u64,
         options: renderer::monotonic::MonotonicAppend,
     ) -> renderer::Result<renderer::monotonic::MonotonicUpdate>;
 }
 
 impl<T: MonotonicElement + Sync> ErasedTail for MonotonicBuffer<T> {
-    fn append_fresh(
+    fn since(&self, pushed: u64) -> Option<usize> {
+        self.appended_since(pushed)
+    }
+
+    fn append_since(
         &self,
         chart: &mut renderer::MonotonicChart<'_>,
         group: &str,
+        pushed: u64,
         options: renderer::monotonic::MonotonicAppend,
     ) -> renderer::Result<renderer::monotonic::MonotonicUpdate> {
         let tail = Tail {
             buffer: self,
-            frames: self.fresh,
+            frames: self.appended_since(pushed).unwrap_or(0),
         };
         chart.append_monotonic(group, &tail, options)
     }
@@ -418,9 +463,11 @@ mod tests {
     #[test]
     fn a_push_past_the_cap_wraps_and_drops_the_oldest() {
         let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1.0).retain(5);
-        let reserved = buffer.bytes();
         buffer.push(&[&values(0, 4)]).expect("push");
-        buffer.push(&[&values(4, 3)]).expect("push");
+        buffer.push(&[&values(4, 1)]).expect("push");
+        // Full: the ring grew to the cap, and grows no further.
+        let reserved = buffer.bytes();
+        buffer.push(&[&values(5, 2)]).expect("push");
         assert_eq!(buffer.len(), 5);
         assert_eq!(kept(&buffer, 0), values(2, 5), "the oldest two dropped");
         assert_eq!(buffer.start(), 2.0);

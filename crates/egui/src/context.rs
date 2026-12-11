@@ -45,10 +45,86 @@ pub(crate) struct FiggyState {
     pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
     /// The pie charts, by id: each its radial chart and last frame.
     pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
+    /// Moves whenever plots' GPU memory is freed (a forget, an eviction):
+    /// a refused upload is tried again after it moved.
+    pub(crate) freed: u64,
+    /// The plots and pies evicted to make room (A1), by id, with the data
+    /// selection they had: shown again, each uploads from the host's data,
+    /// takes its selection back and reports `reloaded`.
+    pub(crate) evicted: HashMap<egui::Id, Kept>,
+    /// The plots and pies evicted so far (test support).
+    pub(crate) evictions: u64,
+    /// The latest egui pass a widget was shown in: "shown this frame".
+    pub(crate) pass: u64,
     /// The column uploads each plot asked of the renderer, refused ones
     /// included: test support (`test-internals`).
     #[cfg(feature = "test-internals")]
     pub(crate) upload_attempts: HashMap<egui::Id, u64>,
+}
+
+/// What an evicted widget keeps of its renderer-side state: its data
+/// selection.
+pub(crate) enum Kept {
+    Plot(Option<renderer::DataSelectionsConfig>),
+    Pie(Option<renderer::RadialTarget>),
+}
+
+impl FiggyState {
+    /// Evicts the widget, other than `except`, shown least recently before
+    /// the pass `pass` and not kept alive (A1). `false` when there is none.
+    pub(crate) fn evict_one(&mut self, except: egui::Id, pass: u64) -> Result<bool, Error> {
+        let plot = self
+            .widgets
+            .iter()
+            .filter(|(id, slot)| **id != except && slot.last_shown < pass && !slot.keep_alive)
+            .min_by_key(|(_, slot)| slot.last_shown)
+            .map(|(id, slot)| (*id, slot.last_shown));
+        let pie = self
+            .pies
+            .iter()
+            .filter(|(id, pie)| **id != except && pie.last_shown < pass && !pie.keep_alive)
+            .min_by_key(|(_, pie)| pie.last_shown)
+            .map(|(id, pie)| (*id, pie.last_shown));
+        let evict_pie = match (plot, pie) {
+            (Some((_, plot)), Some((_, pie))) => pie < plot,
+            (None, Some(_)) => true,
+            (_, None) => false,
+        };
+        let evicted = if evict_pie {
+            let Some((id, _)) = pie else { return Ok(false) };
+            self.evict(id, false)?
+        } else {
+            let Some((id, _)) = plot else {
+                return Ok(false);
+            };
+            self.evict(id, false)?
+        };
+        Ok(evicted)
+    }
+
+    /// Releases the widget `id`'s chart and columns, keeping its selection
+    /// for its next show.
+    fn evict(&mut self, id: egui::Id, _all: bool) -> Result<bool, Error> {
+        let kept = if let Some(slot) = self.widgets.remove(&id) {
+            let selection = slot
+                .target
+                .config(&self.renderer)
+                .ok()
+                .and_then(|config| config.picked_data.clone());
+            slot.release(&mut self.renderer)?;
+            Kept::Plot(selection)
+        } else if let Some(pie) = self.pies.remove(&id) {
+            let selection = pie.selected(&mut self.renderer);
+            pie.release(&mut self.renderer)?;
+            Kept::Pie(selection)
+        } else {
+            return Ok(false);
+        };
+        self.evicted.insert(id, kept);
+        self.freed += 1;
+        self.evictions += 1;
+        Ok(true)
+    }
 }
 
 /// What a plot has asked of the renderer since it was first shown: counts
@@ -181,6 +257,10 @@ impl FiggyContext {
                 renderer,
                 widgets: HashMap::new(),
                 pies: HashMap::new(),
+                freed: 0,
+                evicted: HashMap::new(),
+                evictions: 0,
+                pass: 0,
                 #[cfg(feature = "test-internals")]
                 upload_attempts: HashMap::new(),
             });
@@ -208,6 +288,46 @@ impl FiggyContext {
     pub fn capacity(&self) -> Result<crate::Capacity, Error> {
         let limits = self.render_state.device.limits();
         self.with_state(|state| crate::Capacity::of(&limits, state.renderer.pool().used_bytes()))
+    }
+
+    /// Frees the charts and columns of every plot and pie not shown in the
+    /// latest frame (`keep_alive` ones included) and returns how many it
+    /// freed (A1). Call it after the frame's plots were shown. Each keeps
+    /// its egui-side state and uploads again from the host's data when
+    /// shown, reporting [`PlotResponse::reloaded`](crate::PlotResponse::reloaded).
+    pub fn clear_unused(&self) -> Result<usize, Error> {
+        self.with_state(|state| {
+            let pass = state.pass;
+            let mut freed = 0;
+            loop {
+                let next = state
+                    .widgets
+                    .iter()
+                    .find(|(_, slot)| slot.last_shown < pass)
+                    .map(|(id, _)| *id)
+                    .or_else(|| {
+                        state
+                            .pies
+                            .iter()
+                            .find(|(_, pie)| pie.last_shown < pass)
+                            .map(|(id, _)| *id)
+                    });
+                let Some(id) = next else {
+                    break;
+                };
+                state.evict(id, true)?;
+                freed += 1;
+            }
+            Ok(freed)
+        })?
+    }
+
+    /// How many plots and pies were evicted to make room so far: test
+    /// support, not part of the API.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub fn evictions(&self) -> Result<u64, Error> {
+        self.with_state(|state| state.evictions)
     }
 
     /// The bytes of GPU memory the plots' charts, views and columns hold.
@@ -251,18 +371,25 @@ impl FiggyContext {
         self.with_state(|state| state.upload_attempts.get(&id).copied().unwrap_or(0))
     }
 
-    /// Removes the plot `id`'s chart, its columns and its registry entry.
-    /// A plot shown again is created afresh.
-    pub fn forget(&self, id: egui::Id) -> Result<(), Error> {
+    /// Removes the plot `id`'s chart, its columns and its registry entry,
+    /// and what `ctx`'s memory keeps for it (its bounds, hidden items,
+    /// tool, selection and refused upload). A plot shown again is created
+    /// afresh, and a plot whose upload was refused tries again (B13).
+    pub fn forget(&self, ctx: &egui::Context, id: egui::Id) -> Result<(), Error> {
+        crate::shell::forget_memory(ctx, id);
         self.with_state(|state| {
-            if let Some(pie) = state.pies.remove(&id) {
-                pie.release(&mut state.renderer)?;
-            }
-            if let Some(slot) = state.widgets.remove(&id) {
-                slot.release(&mut state.renderer)
-            } else {
-                Ok(())
-            }
+            // Both entries go even when releasing one fails.
+            let pie = state
+                .pies
+                .remove(&id)
+                .map(|pie| pie.release(&mut state.renderer));
+            let slot = state
+                .widgets
+                .remove(&id)
+                .map(|slot| slot.release(&mut state.renderer));
+            state.freed += 1;
+            state.evicted.remove(&id);
+            pie.unwrap_or(Ok(())).and(slot.unwrap_or(Ok(())))
         })?
     }
 

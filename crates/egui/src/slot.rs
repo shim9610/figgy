@@ -180,6 +180,14 @@ pub(crate) struct WidgetSlot {
     /// A fingerprint of the builders, items and hidden items the document
     /// was last written from.
     pub(crate) spec: Option<u64>,
+    /// A fingerprint of what the automatic bounds depend on besides the
+    /// data: the series set (items or lines, their emptiness and the
+    /// hidden ones) and the axes' kind. A title or a label is not part of
+    /// it, so a change to one asks no fit (B3).
+    pub(crate) shape: Option<u64>,
+    /// A polar plot's radius label ray its builders asked for when the
+    /// document was last written (`PolarSpec::host_ray`).
+    pub(crate) host_ray: Option<f64>,
     /// Moves whenever a column is re-uploaded or a monotonic group reduced.
     pub(crate) data_generation: u64,
     /// The data generation and spec the automatic bounds were last checked
@@ -192,6 +200,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) full_reductions: u64,
     /// The picks the plot asked the renderer for (hover and press).
     pub(crate) picks: u64,
+    /// The egui pass the plot was last shown in (A1).
+    pub(crate) last_shown: u64,
+    /// `.keep_alive(true)`: never evicted to make room.
+    pub(crate) keep_alive: bool,
+    /// The items' identities on the last frame, by index: a selection or
+    /// hover on an index another item took ends (B1).
+    pub(crate) item_keys: Vec<u64>,
     /// What decided the width of a live plot's tick labels when its layout
     /// was last checked against them (`monotonic::label_key`): the check
     /// lays the document out on the CPU, so it runs only when this moves.
@@ -205,7 +220,7 @@ pub(crate) struct WidgetSlot {
     /// Each monotonic group's last reduced data, by group name: the lent
     /// buffer's issued number (`None` for a host's source) and the
     /// revision.
-    pub(crate) groups: HashMap<String, (Option<u64>, u64)>,
+    pub(crate) groups: HashMap<String, (Option<u64>, u64, u64)>,
     /// A fingerprint of the annotations the layer was last written from.
     pub(crate) annotations: Option<u64>,
     /// A 3D plot's builder camera last written (the user orbits from it).
@@ -245,6 +260,9 @@ impl WidgetSlot {
             fits: 0,
             full_reductions: 0,
             picks: 0,
+            last_shown: 0,
+            keep_alive: false,
+            item_keys: Vec::new(),
             label_key: None,
             fit_extents: None,
             reshaped: false,
@@ -254,6 +272,8 @@ impl WidgetSlot {
             columns: HashMap::new(),
             summaries: HashMap::new(),
             spec: None,
+            shape: None,
+            host_ray: None,
             data_generation: 0,
             fitted: None,
             groups: HashMap::new(),

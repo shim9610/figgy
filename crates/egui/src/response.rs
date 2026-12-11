@@ -251,13 +251,19 @@ pub struct PlotResponse<R> {
     /// sample that slid out of the window keeps its index and loses its
     /// ring: a host may clear or keep it.
     pub selected_in_view: Option<bool>,
-    /// The error of a call this frame refused. The plot keeps drawing the
-    /// chart as it was.
     /// The primary drag action in effect: the builder's `.primary_drag`,
     /// or the tool chosen in the toolbox or with `set_primary_drag`.
     pub primary_drag: crate::DragAction,
     /// What the widget did with its input this frame.
     pub interaction: crate::Interaction,
+    /// The plot's GPU data was freed to make room for another plot's
+    /// (or by [`FiggyContext::clear_unused`](crate::FiggyContext::clear_unused))
+    /// and was uploaded again from the host's data this frame (A1). Its
+    /// bounds, hidden items, tool and selection were kept.
+    pub reloaded: bool,
+    /// The error of a call this frame refused. A refused upload or a plot
+    /// with no chart draws only the message (see `show_errors`); another
+    /// error leaves the chart as it was drawn.
     pub error: Option<Error>,
 }
 

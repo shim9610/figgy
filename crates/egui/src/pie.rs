@@ -157,7 +157,7 @@ impl Slice {
 /// drag, with snap guides.
 #[derive(Clone, Debug)]
 pub struct PieChart {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     title: Option<String>,
     kind: RadialKind,
     start: f32,
@@ -174,13 +174,14 @@ pub struct PieChart {
     hover: bool,
     select: bool,
     show_errors: bool,
+    keep_alive: bool,
 }
 
 impl PieChart {
     /// A pie chart with the id `id_salt` (unique among the app's plots).
     pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_salt),
             title: None,
             kind: RadialKind::Pie,
             start: -90.0,
@@ -197,13 +198,18 @@ impl PieChart {
             hover: true,
             select: true,
             show_errors: true,
+            keep_alive: false,
         }
     }
 
-    /// The chart's id, for [`export_png`](crate::export_png) and
-    /// [`FiggyContext::forget`].
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// A title above the chart.
@@ -291,6 +297,13 @@ impl PieChart {
         self
     }
 
+    /// Keep the chart's GPU data while it is not shown (default: off); see
+    /// [`Plot::keep_alive`](crate::Plot::keep_alive).
+    pub fn keep_alive(mut self, on: bool) -> Self {
+        self.keep_alive = on;
+        self
+    }
+
     /// Draw a frame's error in the chart's rectangle, in egui's error
     /// colour (default: on). It is reported in
     /// [`PlotResponse::error`] either way.
@@ -360,7 +373,7 @@ impl PieChart {
         }
         self.start.to_bits().hash(&mut hasher);
         self.labels.hash(&mut hasher);
-        format!("{:?}", self.format).hash(&mut hasher);
+        std::mem::discriminant(&self.format).hash(&mut hasher);
         self.decimals.hash(&mut hasher);
         self.suffix.hash(&mut hasher);
         format!("{style:?}").hash(&mut hasher);
@@ -408,17 +421,28 @@ impl PieChart {
     }
 }
 
-/// Whether `target` names a slice of `slices`.
+/// The slice `target` names in `slices`, if any: ring `group` holds the
+/// nodes at that depth, in document order. Walked in place, with no list.
 fn chart_slice(slices: &[RadialSlice], target: RadialTarget) -> Option<&RadialSlice> {
-    // Ring `group` holds the nodes at that depth, in document order.
-    let mut ring: Vec<&RadialSlice> = slices.iter().collect();
-    for _ in 0..target.group {
-        ring = ring
-            .iter()
-            .flat_map(|slice| slice.children.iter())
-            .collect();
+    fn nth_at_depth<'s>(
+        slices: &'s [RadialSlice],
+        depth: usize,
+        n: &mut usize,
+    ) -> Option<&'s RadialSlice> {
+        for slice in slices {
+            if depth == 0 {
+                if *n == 0 {
+                    return Some(slice);
+                }
+                *n -= 1;
+            } else if let Some(found) = nth_at_depth(&slice.children, depth - 1, n) {
+                return Some(found);
+            }
+        }
+        None
     }
-    ring.get(target.index).copied()
+    let mut n = target.index;
+    nth_at_depth(slices, target.group, &mut n)
 }
 
 /// The radial theme of `style`.
@@ -505,11 +529,32 @@ pub(crate) struct PieSlot {
     guides: SnapGuides,
     selected_annotation: Option<usize>,
     pixels_per_point: f32,
+    /// The logical size the chart was last asked to draw at, which an
+    /// export takes.
+    logical: (u32, u32),
     /// The picks the chart asked the renderer for (hover and click).
     pub(crate) picks: u64,
+    /// The egui pass the chart was last shown in (A1).
+    pub(crate) last_shown: u64,
+    /// `.keep_alive(true)`: never evicted to make room.
+    pub(crate) keep_alive: bool,
+    /// The last hover pick: where, on which document and size, and the
+    /// slice it found.
+    last_hover: Option<(([u32; 2], Option<u64>, (u32, u32)), Option<RadialTarget>)>,
 }
 
 impl PieSlot {
+    /// The selected slice, kept across an eviction.
+    pub(crate) fn selected(&self, renderer: &mut Renderer) -> Option<renderer::RadialTarget> {
+        renderer
+            .radial_chart(self.chart)
+            .ok()?
+            .chart()
+            .ok()?
+            .interaction
+            .selected
+    }
+
     /// Removes the chart from the renderer.
     pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
         renderer.radial_chart(self.chart)?.remove()?;
@@ -592,7 +637,9 @@ fn input(
     let delta = response.drag_delta();
     let drag = (response.dragged_by(egui::PointerButton::Primary) && delta != egui::Vec2::ZERO)
         .then_some([delta.x, delta.y]);
-    let release = response.drag_stopped();
+    // A drag the chart lost sight of (it was not shown when the button
+    // came up) ends as a release (B11).
+    let release = response.drag_stopped() || !ui.input(|input| input.pointer.primary_down());
     let click = response
         .clicked()
         .then(|| response.interact_pointer_pos())
@@ -652,6 +699,10 @@ struct Shown {
     tooltip: Option<String>,
     /// Whether the slot holds a frame to draw.
     drawn: bool,
+    /// The pie was evicted and registered again this frame (A1).
+    reloaded: bool,
+    /// The pie's area, in chart-local points.
+    plot_area: Option<egui::Rect>,
     repaint: bool,
     interaction: crate::Interaction,
 }
@@ -664,6 +715,7 @@ fn index(target: RadialTarget) -> DataIndex {
 }
 
 fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> PlotResponse<R> {
+    let id = pie.id.resolve(ui);
     let ppp = ui.ctx().pixels_per_point();
     let available = ui.available_size();
     let size = egui::vec2(
@@ -681,15 +733,19 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         (false, true) => egui::Sense::drag(),
         (false, false) => egui::Sense::hover(),
     };
-    let (rect, mut response) = ui.allocate_exact_size(size, sense);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let mut response = ui.interact(rect, id, sense);
     // A second pie with the same id in a frame shares its state: egui's
-    // id-clash warning marks both places.
-    ui.ctx()
-        .check_for_id_clash(pie.id, rect, "egui_figure pie chart");
+    // id-clash warning marks both places (egui checks an interactive
+    // widget itself).
+    if !(sense.interactive() || sense.is_focusable()) {
+        ui.ctx()
+            .check_for_id_clash(id, rect, "egui_figure pie chart");
+    }
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    if response.has_focus() && policy.keys.acts() {
+    if response.has_focus() && policy.keys.acts() && pie.select {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -705,8 +761,11 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     let respond = |response, shown: Shown, inner| PlotResponse {
         inner,
         response,
-        id: pie.id,
-        plot_rect: Some(rect),
+        id,
+        // The pie's area on screen, not the whole widget.
+        plot_rect: shown
+            .plot_area
+            .map(|area| area.translate(rect.min.to_vec2())),
         bounds: None,
         pointer: None,
         hovered: shown.hovered,
@@ -716,6 +775,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         selected_in_view: None,
         primary_drag: crate::DragAction::None,
         interaction: shown.interaction,
+        reloaded: shown.reloaded,
         error: shown.error,
     };
     let Some(figgy) = FiggyContext::get(ui.ctx()) else {
@@ -736,9 +796,12 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     // The chart is drawn at its size in whole points; the radial chart
     // takes logical sizes and the display scale.
     let logical = (rect.width().floor() as u32, rect.height().floor() as u32);
+    let pass = ui.ctx().cumulative_pass_nr();
     let shown = figgy.with_state(|state| {
         let mut shown = Shown::default();
-        if let Err(error) = update(state, pie, items, &style, &input, logical, ppp, &mut shown) {
+        if let Err(error) = update(
+            state, id, pass, pie, items, &style, &input, logical, ppp, &mut shown,
+        ) {
             shown.error = Some(error);
         }
         shown
@@ -748,7 +811,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         ..Shown::default()
     });
     // A changed selection is a pick, against the one reported last frame.
-    let last = pie.id.with("egui_figure::pie_selected");
+    let last = id.with("egui_figure::pie_selected");
     let before: Option<Option<DataIndex>> = ui.ctx().data(|data| data.get_temp(last));
     let picked = before.is_some_and(|before| before != shown.selected);
     ui.ctx()
@@ -764,7 +827,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     if shown.drawn {
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
-            PiePaint { key: pie.id },
+            PiePaint { key: id },
         ));
     }
     if pie.show_errors
@@ -785,6 +848,8 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
 #[allow(clippy::too_many_arguments)]
 fn update(
     state: &mut crate::context::FiggyState,
+    id: egui::Id,
+    pass: u64,
     pie: &PieChart,
     items: &PieUi<'_>,
     style: &FiggyStyle,
@@ -797,11 +862,17 @@ fn update(
     // The document: registered on the first show, rewritten when the
     // builders, slices or style changed.
     let spec = pie.spec(items, style);
-    let slot = match state.pies.entry(pie.id) {
+    let kept = state.evicted.remove(&id);
+    let slot = match state.pies.entry(id) {
         std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::hash_map::Entry::Vacant(entry) => {
             let mut chart = RadialChart::new();
             pie.write(&mut chart, items, style);
+            // An evicted pie shown again takes its selection back (A1).
+            if let Some(crate::context::Kept::Pie(selected)) = kept {
+                shown.reloaded = true;
+                chart.interaction.selected = selected;
+            }
             let id = renderer.register_radial_chart(chart)?;
             entry.insert(PieSlot {
                 chart: id,
@@ -815,9 +886,16 @@ fn update(
                 selected_annotation: None,
                 pixels_per_point: ppp,
                 picks: 0,
+                last_shown: 0,
+                keep_alive: false,
+                last_hover: None,
+                logical,
             })
         }
     };
+    state.pass = state.pass.max(pass);
+    slot.last_shown = pass;
+    slot.keep_alive = pie.keep_alive;
     slot.pixels_per_point = ppp;
     let restyled = slot.spec != Some(spec);
     if restyled {
@@ -854,10 +932,9 @@ fn update(
         }
         slot.marks = Some(marks);
     }
-    if logical.0 < 160 || logical.1 < 160 {
-        // Too small to lay out: nothing is drawn this frame.
-        return Ok(());
-    }
+    // The size the chart is drawn and exported at: the renderer decides
+    // whether it can lay one out there (B10).
+    slot.logical = logical;
 
     // The input, on the last frame's layout.
     let mut hovered = None;
@@ -876,13 +953,36 @@ fn update(
     // The frame the paint callback draws.
     let guides = slot.guides;
     let mut chart = renderer.radial_chart(slot.chart)?;
-    let frame = chart.prepare_with_guides(logical, ppp, guides)?;
+    let frame = match chart.prepare_with_guides(logical, ppp, guides) {
+        Ok(frame) => frame,
+        Err(error) => {
+            // The renderer cannot draw the chart at this size (too small,
+            // past the texture limit): nothing is drawn, nothing is under
+            // the pointer, and the error is reported (B10).
+            slot.frame = None;
+            slot.annotations = None;
+            slot.gesture = Gesture::Idle;
+            chart.edit_chart(|chart| chart.interaction.hovered = None)?;
+            return Err(error.into());
+        }
+    };
     let annotations = if items.marks.is_empty() {
         None
     } else {
         Some(chart.prepare_annotations_with_guides(logical, ppp, guides)?)
     };
-    let stored = chart.chart()?.clone();
+    // Read in place: the chart is not written again this frame.
+    let stored = chart.chart()?;
+    // The pie's own area, chart-local: the response's plot rect.
+    shown.plot_area = frame
+        .decoration(&DecorationId::DataArea)
+        .and_then(|hit| frame.decoration_bounds(stored, hit))
+        .map(|area| {
+            egui::Rect::from_min_size(
+                egui::pos2(area.x, area.y),
+                egui::vec2(area.width, area.height),
+            )
+        });
     slot.frame = Some(frame);
     slot.annotations = annotations;
 
@@ -1058,11 +1158,18 @@ fn pointer(
                     && frame.decoration_at(&current, at).is_some_and(|id| {
                         frame.decoration_id(&current, id) != Some(DecorationId::DataArea)
                     }));
+            // A still pointer over an unchanged chart has the slice it had:
+            // no pick is asked again (A5).
+            let key = (at.map(f32::to_bits), slot.spec, slot.logical);
             if over {
                 None
+            } else if slot.last_hover.is_some_and(|(last, _)| last == key) {
+                slot.last_hover.and_then(|(_, target)| target)
             } else {
                 slot.picks += 1;
-                pick(frame, at, current.interaction.hovered)
+                let target = pick(frame, at, current.interaction.hovered);
+                slot.last_hover = Some((key, target));
+                target
             }
         }
         _ => None,
@@ -1100,14 +1207,9 @@ pub(crate) fn export_png(
     let figgy = FiggyContext::get(ctx)?;
     let result = figgy.with_state(|state| {
         let slot = state.pies.get(&id)?;
-        let size = slot.frame.as_ref().map(|frame| {
-            let (w, h) = frame.size();
-            let ppp = slot.pixels_per_point.max(1e-3);
-            (
-                (w as f32 / ppp).round() as u32,
-                (h as f32 / ppp).round() as u32,
-            )
-        })?;
+        // The size it was last shown at: one the renderer cannot draw
+        // reports the renderer's error, as the widget did (B10).
+        let size = slot.logical;
         let factor = match scale {
             ExportScale::X1 => 1.0,
             _ => 2.0,

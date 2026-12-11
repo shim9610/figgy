@@ -40,9 +40,14 @@ pub(crate) struct Summary {
 /// The source rows and the level a cached summary was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SummaryKey {
+    /// The item's identity: another item at the same index is other data.
+    pub(crate) item: u64,
     pub(crate) revision: u64,
     pub(crate) len: usize,
     pub(crate) level: u32,
+    /// The candles' slot spacing, as bits: another spacing groups other
+    /// candles.
+    pub(crate) slot: u64,
 }
 
 /// The host's OHLC slices, in x order.
@@ -83,11 +88,15 @@ impl Ohlc<'_> {
             ..Summary::default()
         };
         let n = self.len();
-        let Some(&x0) = self.x.first() else {
+        // A row without a finite x has no place in time: left out.
+        let Some(&x0) = self.x.iter().find(|x| x.is_finite()) else {
             return Arc::new(summary);
         };
         let mut current: Option<i64> = None;
         for i in 0..n {
+            if !self.x[i].is_finite() {
+                continue;
+            }
             let bin = ((self.x[i] - x0) / period).floor() as i64;
             if current != Some(bin) {
                 current = Some(bin);

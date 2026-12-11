@@ -86,7 +86,8 @@ pub(crate) trait PlotKind {
         plot: Rect,
     ) -> Result<(), Error>;
 
-    /// The item names in legend order.
+    /// The names of the legend's rows, in order: the items that have an
+    /// entry (an empty item has none).
     fn item_names(&self) -> Vec<&str>;
 
     /// A key of the data the plot uploads (each column's revision and
@@ -98,6 +99,7 @@ pub(crate) trait PlotKind {
 
     /// The column uploads asked of the renderer since the last call, taken
     /// (test support).
+    #[cfg(feature = "test-internals")]
     fn upload_attempts(&self) -> u64 {
         0
     }
@@ -237,10 +239,12 @@ struct PlotMemory {
     refused: Option<Refusal>,
 }
 
-/// A refused upload: the key of the data refused, the item and the reason.
+/// A refused upload: the key of the data refused, the context's free count
+/// then, the item and the reason.
 #[derive(Clone, Debug)]
 struct Refusal {
     key: u64,
+    freed: u64,
     item: String,
     reason: String,
 }
@@ -261,6 +265,16 @@ struct DragRequest(Option<DragAction>);
 
 /// Asks the plot `id` to take `action` as its primary drag from its next
 /// frame (`None`: the builder's again).
+/// Removes what `ctx`'s memory keeps for the plot or pie `id`.
+pub(crate) fn forget_memory(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| {
+        data.remove::<PlotMemory>(id);
+        data.remove::<DragRequest>(id.with("egui_figure::primary_drag"));
+        data.remove::<bool>(follow_request_id(id));
+        data.remove::<Option<DataIndex>>(id.with("egui_figure::pie_selected"));
+    });
+}
+
 pub(crate) fn request_primary_drag(ctx: &egui::Context, id: egui::Id, action: Option<DragAction>) {
     ctx.data_mut(|data| {
         data.insert_temp(id.with("egui_figure::primary_drag"), DragRequest(action))
@@ -320,6 +334,10 @@ struct Shown {
     plot_rect: Option<egui::Rect>,
     following: Option<bool>,
     selected_in_view: Option<bool>,
+    /// The automatic bounds were fitted this frame (a reset, new data).
+    fitted: bool,
+    /// The plot was evicted and uploaded again this frame (A1).
+    reloaded: bool,
 }
 
 /// Whether a widget takes drags and clicks at all: egui senses per widget,
@@ -381,16 +399,22 @@ pub(crate) fn show<R, K: PlotKind>(
     } else {
         DragAction::Pan
     };
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(width, height), sense(options, primary));
+    // The space, then the response under the plot's own id (A2), as
+    // egui_plot does: the response's id is the plot's.
+    let sense = sense(options, primary);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let mut response = ui.interact(rect, id, sense);
     // Each plot's state lives under its id: a second plot with the same id
-    // in a frame shares it. egui's own id-clash warning marks both places
-    // (in builds where egui warns, by default debug builds).
-    ui.ctx().check_for_id_clash(id, rect, "egui_figure plot");
+    // in a frame shares it. egui's id-clash warning marks both places (in
+    // builds where egui warns, by default debug builds); egui checks an
+    // interactive widget itself.
+    if !(sense.interactive() || sense.is_focusable()) {
+        ui.ctx().check_for_id_clash(id, rect, "egui_figure plot");
+    }
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    if response.has_focus() && options.input.keys.acts() {
+    if response.has_focus() && options.input.keys.acts() && options.select {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -421,6 +445,7 @@ pub(crate) fn show<R, K: PlotKind>(
             selected_in_view: None,
             primary_drag: primary,
             interaction: Interaction::default(),
+            reloaded: false,
             error: Some(Error::NotInstalled),
         };
     };
@@ -474,7 +499,9 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut consumed = Consumed::default();
     // The keys the widget acted on are taken from egui's input, so a
     // parent does not act on them too.
-    if options.input.keys.acts() && response.has_focus() {
+    // `.select(false)` acts on no key, so it takes none (the parent
+    // keeps them).
+    if options.input.keys.acts() && options.select && response.has_focus() {
         ui.input_mut(|input| {
             for key in [
                 egui::Key::ArrowLeft,
@@ -498,10 +525,14 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut wrote_bounds = false;
     let mut moved = [false; 2];
 
-    let shown = figgy.with_state(|state| {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let mut body = |state: &mut crate::context::FiggyState| -> Shown {
+        state.pass = state.pass.max(pass);
         let crate::context::FiggyState {
             renderer,
             widgets,
+            evicted,
+            freed,
             #[cfg(feature = "test-internals")]
             upload_attempts,
             ..
@@ -524,8 +555,11 @@ pub(crate) fn show<R, K: PlotKind>(
         };
         #[cfg(not(feature = "test-internals"))]
         let count = |_: &K| {};
+        let freed = *freed;
         if let Some(refused) = &memory.refused {
-            if upload_key == Some(refused.key) {
+            // The same data, and no memory freed since: refused again
+            // without asking the renderer.
+            if upload_key == Some(refused.key) && refused.freed == freed {
                 return failed(refused.error());
             }
             memory.refused = None;
@@ -534,12 +568,14 @@ pub(crate) fn show<R, K: PlotKind>(
             if let (Some(key), Error::UploadRefused { item, reason }) = (upload_key, &error) {
                 memory.refused = Some(Refusal {
                     key,
+                    freed,
                     item: item.clone(),
                     reason: reason.clone(),
                 });
             }
             error
         };
+        let mut reloaded = false;
         let slot = match widgets.entry(id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -549,13 +585,29 @@ pub(crate) fn show<R, K: PlotKind>(
                     Ok(target) => target,
                     Err(error) => return failed(refuse(&mut memory, error)),
                 };
+                // An evicted plot shown again takes its selection back.
+                if let Some(crate::context::Kept::Plot(selection)) = evicted.remove(&id) {
+                    reloaded = true;
+                    if let Ok(config) = target.config(renderer)
+                        && config.picked_data != selection
+                    {
+                        let mut config = config.clone();
+                        config.picked_data = selection;
+                        if let Err(error) = target.write_config(renderer, config) {
+                            return failed(error);
+                        }
+                    }
+                }
                 entry.insert(WidgetSlot::new(target))
             }
         };
+        slot.last_shown = pass;
+        slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
         slot.offset_px = offset;
-        let error = slot.prepare_error.take().map(Error::Figgy);
+        let error = slot.prepare_error.take().map(Error::from);
+        let fits_before = slot.fits;
         let updated = update(
             renderer,
             slot,
@@ -650,6 +702,24 @@ pub(crate) fn show<R, K: PlotKind>(
             plot_rect,
             following: live.map(|_| following),
             selected_in_view,
+            fitted: slot.fits != fits_before || nav.reset,
+            reloaded,
+        }
+    };
+    let shown = figgy.with_state(|state| {
+        loop {
+            let shown = body(state);
+            // A refused upload: room is made from the plots not shown this
+            // frame, least recently shown first, and the frame tried again;
+            // the refusal stands only when none is left (A1).
+            if matches!(shown.error, Some(Error::UploadRefused { .. })) {
+                match state.evict_one(id, pass) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => break failed(error),
+                }
+            }
+            break shown;
         }
     });
     let shown = shown.unwrap_or_else(failed);
@@ -668,7 +738,16 @@ pub(crate) fn show<R, K: PlotKind>(
         }
         ui.ctx().request_repaint();
     }
-    if let (Some((group, _, shared)), true, Some(bounds)) = (link, wrote_bounds, memory.bounds) {
+    // The bounds the user set, and those a reset or a fit chose, reach the
+    // linked plots (B7).
+    let published = if wrote_bounds {
+        memory.bounds
+    } else if shown.fitted {
+        memory.bounds.or(shown.bounds)
+    } else {
+        None
+    };
+    if let (Some((group, _, shared)), Some(bounds)) = (link, published) {
         let generation = shared.map_or(0, |shared| shared.generation) + 1;
         memory.link_seen = generation;
         ui.ctx().data_mut(|data| {
@@ -812,6 +891,7 @@ pub(crate) fn show<R, K: PlotKind>(
         selected_in_view: shown.selected_in_view,
         primary_drag: primary,
         interaction,
+        reloaded: shown.reloaded,
         error: shown.error,
     }
 }
@@ -846,6 +926,8 @@ fn failed(error: Error) -> Shown {
         plot_rect: None,
         following: None,
         selected_in_view: None,
+        fitted: false,
+        reloaded: false,
     }
 }
 
@@ -898,12 +980,14 @@ fn update<K: PlotKind>(
     }
     match memory.bounds {
         None => {
-            // A data revision or a document change: the plot asks the
-            // renderer for a fit on the first data, when the document
+            // A data revision or a change of the series set: the plot asks
+            // the renderer for a fit on the first data, when the series set
             // changed, and after that only when its policy says the data
             // calls for one. Bounds the host fixed on both axes are written
             // and never fitted.
-            let key = (slot.data_generation, slot.spec.unwrap_or(0));
+            // The shape, not the whole document: a title or a label that
+            // changes asks no fit (B3).
+            let key = (slot.data_generation, slot.shape.unwrap_or(0));
             if slot.fitted != Some(key) {
                 let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
                 let extents = kind.data_extents(renderer, frame)?;
@@ -1033,9 +1117,10 @@ fn update<K: PlotKind>(
                 next,
                 newest,
                 area,
-                // A drag or scroll mostly along x, or a box, moves the
-                // window in x; one mostly along y is a y pan.
-                (nav.boxed.is_some() && nav.boxed_axes[0]) || pan[0].abs() > pan[1].abs(),
+                // A drag or scroll mostly along x moves the window in x;
+                // one mostly along y is a y pan. A box in x is its own move.
+                pan[0].abs() > pan[1].abs(),
+                nav.boxed.is_some() && nav.boxed_axes[0],
                 follow.following,
             );
             // x navigation stays inside what the host lent: a zoom out
@@ -1102,12 +1187,16 @@ struct Follow<'a> {
 /// - **Paused.** The window is where the user puts it. Panning its right
 ///   edge forward to within a pixel column of the newest sample resumes
 ///   the follow at the newest sample.
+/// - **A box in x** (`x_box`) zooms to its span. Its right edge within a
+///   pixel column of the newest sample keeps (or resumes) the follow at
+///   the box's span; a box that ends before it pauses on the box.
 fn followed(
     current: PlotBounds,
     mut next: PlotBounds,
     newest: f64,
     area: Rect,
     x_pan: bool,
+    x_box: bool,
     following: &mut bool,
 ) -> PlotBounds {
     // No x movement: nothing to keep or drop. (Recomputing the edges from
@@ -1116,6 +1205,23 @@ fn followed(
         return next;
     }
     let span = next.max[0] - next.min[0];
+    let column = span / f64::from(area.width.max(1));
+    if x_box {
+        // A box zooms to its span (B5). One whose right edge reaches the
+        // newest sample keeps a following window following, at the box's
+        // span; one that ends before it pauses there.
+        if *following && next.max[0] >= current.max[0].min(newest) - column {
+            next.max[0] = current.max[0];
+            next.min[0] = current.max[0] - span;
+        } else if next.max[0] >= newest - column {
+            *following = true;
+            next.max[0] = newest;
+            next.min[0] = newest - span;
+        } else {
+            *following = false;
+        }
+        return next;
+    }
     if *following {
         if x_pan && next.max[0] < current.max[0] {
             *following = false;
@@ -1130,7 +1236,6 @@ fn followed(
             next.min[0] = current.max[0] - span;
         }
     } else if next.max[0] > current.max[0] {
-        let column = span / f64::from(area.width.max(1));
         if next.max[0] >= newest - column {
             *following = true;
             next.max[0] = newest;
@@ -1160,7 +1265,7 @@ fn within_x(mut bounds: PlotBounds, oldest: f64, newest: f64) -> PlotBounds {
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
-/// per item (`count`, hidden items included).
+/// per entry (`count`: the items with an entry, hidden ones included).
 fn legend_entry_at(
     config: &Config,
     slot: &WidgetSlot,
@@ -1434,13 +1539,21 @@ fn navigation(
                 continue;
             };
             if response.drag_started_by(button) {
-                memory.box_start = response.interact_pointer_pos();
+                // Where the button went down, not where the drag was
+                // recognised a few points later.
+                memory.box_start = ui
+                    .input(|input| input.pointer.press_origin())
+                    .or_else(|| response.interact_pointer_pos());
                 memory.box_axes = axes;
             }
             if response.drag_stopped_by(button)
                 && let (Some(start), Some(end)) =
                     (memory.box_start.take(), response.interact_pointer_pos())
             {
+                // Held to the widget: a box over the tick labels zooms as
+                // the input table says. A box past the plot's right edge on
+                // a following live plot is a box, not a forward pan
+                // (`followed`, B5).
                 let a = start.clamp(rect.min, rect.max);
                 let b = end.clamp(rect.min, rect.max);
                 let wide = !axes[0] || (a.x - b.x).abs() > 4.0;
@@ -1813,6 +1926,7 @@ fn gather(
                 .primary_down()
                 .then_some([delta.x * pixels_per_point, delta.y * pixels_per_point]),
             release: pointer.primary_released(),
+            down: pointer.primary_down(),
             hover,
             step,
             escape: key(egui::Key::Escape),
@@ -1829,15 +1943,23 @@ fn gather(
 }
 
 /// Applies `style` to the document and series of `target`.
+/// `explicit` names the colour the host gave a series (by series id): a
+/// theme's palette does not replace it (A4).
 pub(crate) fn apply_style(
     renderer: &mut Renderer,
     target: Target,
     style: &FiggyStyle,
     pixels_per_point: f32,
+    explicit: &dyn Fn(&str) -> Option<egui::Color32>,
 ) -> Result<(), Error> {
     let mut config = target.config(renderer)?.clone();
     let mut series = target.series(renderer)?.to_vec();
     style.apply(&mut config, &mut series, pixels_per_point)?;
+    for item in &mut series {
+        if let Some(color) = explicit(&item.series_id) {
+            *item = item.clone().color(crate::items::color(color));
+        }
+    }
     match target {
         Target::Chart(id) => renderer.chart_mut(id)?.set_state(config, series)?,
         Target::Monotonic(_) => {

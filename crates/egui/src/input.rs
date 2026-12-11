@@ -24,6 +24,8 @@ pub(crate) struct Events {
     pub(crate) drag: Option<[f32; 2]>,
     /// The primary button was released.
     pub(crate) release: bool,
+    /// The primary button is down.
+    pub(crate) down: bool,
     /// The pointer over the widget, when it is.
     pub(crate) hover: Option<[f32; 2]>,
     /// Arrow keys while the widget has focus.
@@ -103,7 +105,9 @@ pub(crate) fn handle(
         let pan = drag(renderer, slot, target, dx, dy, events.plot_drag_pans)?;
         outcome.pan = [outcome.pan[0] + pan[0], outcome.pan[1] + pan[1]];
     }
-    if slot.pointer.pressed && events.release {
+    // A release the widget did not see (it was not shown that frame) ends
+    // the gesture as a release would (B11).
+    if slot.pointer.pressed && (events.release || !events.down) {
         slot.pointer.pressed = false;
         outcome.plot_resize = release(renderer, &mut slot.pointer, target, events.select)?;
     }
@@ -300,7 +304,7 @@ fn press(
         target
             .pick_data(renderer, GpuPickRequest::new(at, document, 1.0, reach_px))?
             .resolve_blocking()
-            .map_err(|error| Error::Figgy(error.into()))?
+            .map_err(|error| Error::from(renderer::FiggyError::from(error)))?
     } else {
         None
     };
@@ -474,7 +478,12 @@ fn drag(
 fn write_drag(renderer: &mut Renderer, target: Target, config: Config) -> Result<(), Error> {
     match (target.write_config(renderer, config), target) {
         (Ok(()), _) => Ok(()),
-        (Err(Error::Figgy(renderer::FiggyError::InvalidConfig { .. })), Target::Monotonic(_)) => {
+        (Err(Error::Renderer(error)), Target::Monotonic(_))
+            if matches!(
+                error.figgy(),
+                Some(renderer::FiggyError::InvalidConfig { .. })
+            ) =>
+        {
             Ok(())
         }
         (Err(error), _) => Err(error),
@@ -634,7 +643,7 @@ fn hover(
     if let Some(ticket) = pointer.hover_ticket.take() {
         match ticket
             .try_resolve()
-            .map_err(|error| Error::Figgy(error.into()))?
+            .map_err(|error| Error::from(renderer::FiggyError::from(error)))?
         {
             TryResolve::Ready(hit) => pointer.hovered = hit,
             TryResolve::Pending(ticket) => pointer.hover_ticket = Some(ticket),
