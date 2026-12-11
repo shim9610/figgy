@@ -752,11 +752,15 @@ fn a_name_carrying_a_live_value_uploads_and_fits_nothing_again() {
         |ui, s: &mut Named| {
             s.frame += 1;
             let r = Plot::new("named").show(ui, |plot| {
-                plot.line(Line::new(
-                    format!("signal ({} fps)", s.frame),
-                    s.x.as_slice(),
-                    s.y.as_slice(),
-                ));
+                // A label carrying a live value sets an id (F1).
+                plot.line(
+                    Line::new(
+                        format!("signal ({} fps)", s.frame),
+                        s.x.as_slice(),
+                        s.y.as_slice(),
+                    )
+                    .id(egui::Id::unique("signal")),
+                );
             });
             s.id = Some(r.id);
         },
@@ -982,4 +986,93 @@ fn a_live_box_into_the_right_margin_starts_where_it_was_pressed() {
         "the window starts where the box was pressed: {} vs {pressed_x}",
         after.min[0]
     );
+}
+
+// ---- Final pass: F1 and F3 ----
+
+struct Combo {
+    which: usize,
+    x: Vec<f64>,
+    sets: [Vec<f64>; 2],
+    seen: Seen,
+}
+
+#[test]
+fn switching_a_line_to_another_dataset_of_equal_length_draws_the_new_data() {
+    let rs = render_state();
+    let names = ["temperature", "pressure"];
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Combo| {
+            let r = Plot::new("combo").show(ui, |plot| {
+                plot.line(Line::new(
+                    names[s.which],
+                    s.x.as_slice(),
+                    s.sets[s.which].as_slice(),
+                ));
+            });
+            s.seen.record(&r);
+        },
+        Combo {
+            which: 0,
+            x: (0..100).map(f64::from).collect(),
+            sets: [vec![0.0; 100], vec![1000.0; 100]],
+            seen: Seen::default(),
+        },
+    );
+    h.run_steps(3);
+    h.state_mut().which = 1;
+    h.run_steps(3);
+    let b = h.state().seen.bounds.expect("bounds");
+    assert!(
+        b.min[1] >= 900.0,
+        "pressure (y = 1000) draws its own data: {b:?}"
+    );
+}
+
+#[test]
+fn a_one_axis_link_leaves_the_other_axis_fitting_its_own_data() {
+    let rs = render_state();
+    let group = egui::Id::unique("x only");
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Grow| {
+            let xs: Vec<f64> = (0..s.n).map(|i| i as f64).collect();
+            ui.horizontal(|ui| {
+                let r = Plot::new("xa")
+                    .width(230.0)
+                    .height(300.0)
+                    .link_axis(group, [true, false])
+                    .show(ui, |plot| {
+                        const X: [f64; 2] = [0.0, 9.0];
+                        plot.line(Line::new("a", &X[..], &X[..]));
+                    });
+                s.a.record(&r);
+                let r = Plot::new("xb")
+                    .width(230.0)
+                    .height(300.0)
+                    .link_axis(group, [true, false])
+                    .show(ui, |plot| {
+                        plot.line(
+                            Line::new("b", xs.as_slice(), xs.as_slice()).revision(s.revision),
+                        );
+                    });
+                s.b.record(&r);
+            });
+        },
+        Grow {
+            n: 10,
+            revision: 0,
+            a: Seen::default(),
+            b: Seen::default(),
+        },
+    );
+    h.run_steps(3);
+    for step in 1..=10 {
+        h.state_mut().n = 10 + step * 10;
+        h.state_mut().revision = step as u64;
+        h.run_steps(2);
+    }
+    let b = h.state().b.bounds.expect("bounds");
+    assert!(b.max[0] >= 109.0, "b keeps fitting its own data: {b:?}");
 }

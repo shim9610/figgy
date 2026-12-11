@@ -234,6 +234,9 @@ struct PlotMemory {
     box_axes: [bool; 2],
     /// The toolbox's Fit, applied on the next frame.
     fit: bool,
+    /// Which axes hold bounds the user set (here or in a linked plot), as
+    /// egui_plot's `bounds_modified`; the others are automatic.
+    user: [bool; 2],
     /// The data the renderer refused last ([`PlotKind::upload_key`]) and
     /// why: the same data is not uploaded again.
     refused: Option<Refusal>,
@@ -454,9 +457,16 @@ pub(crate) fn show<R, K: PlotKind>(
         && shared.generation > memory.link_seen
     {
         memory.link_seen = shared.generation;
-        if shared.auto && axes == [true, true] {
-            // Automatic bounds in the group: this plot returns to its own
-            // automatic bounds too (N4).
+        // Per axis, as egui_plot's `bounds_modified`: a linked axis takes
+        // the group's state (the user's bounds, or automatic ones); an
+        // unlinked axis keeps this plot's own (N4, F3).
+        for (axis, linked) in axes.into_iter().enumerate() {
+            if linked {
+                memory.user[axis] = !shared.auto;
+            }
+        }
+        if memory.user == [false, false] {
+            // Automatic on every axis: the plot fits its own data.
             if memory.bounds.take().is_some() {
                 memory.fit = true;
             }
@@ -928,6 +938,7 @@ fn update<K: PlotKind>(
     // the user's are applied when the chart drifted from them.
     if nav.reset {
         memory.bounds = None;
+        memory.user = [false, false];
         slot.fitted = None;
         // A double click on a live plot resumes the follow, autoscaled.
         *follow.following = follow.newest.is_some();
@@ -1135,6 +1146,7 @@ fn update<K: PlotKind>(
         if next != current && next.is_valid() {
             *moved = [next.x() != current.x(), next.y() != current.y()];
             memory.bounds = Some(next);
+            memory.user = [true, true];
             kind.set_bounds(renderer, slot, next)?;
             *wrote_bounds = true;
         }
