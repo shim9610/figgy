@@ -118,10 +118,13 @@ if let Some(hovered) = &response.hovered {
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
-  as egui's widgets do (`ui.make_persistent_id`), so one id source in two
-  windows or loop iterations is two plots; `PlotResponse::id` reads it
-  back. `.id(egui::Id)` sets it as given, for a host that needs it before
-  `show` (`set_primary_drag`, `export_png`, `FiggyContext::forget`).
+  as egui's widgets do (`ui.make_persistent_id`): one id source in two
+  windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
+  source is the same id, and egui reports the clash in debug builds. In a
+  loop, show each plot inside `ui.push_id(i, |ui| ..)` or give it
+  `.id(..)`. `PlotResponse::id` reads the id back. `.id(egui::Id)` sets it
+  as given, for a host that needs it before `show` (`set_primary_drag`,
+  `export_png`, `FiggyContext::forget`).
 - **Series ids**: `DataIndex` names a plot item's series `item{index}`
   (its place among the items) and a live line's `group/line`.
 - **Bounds and when they are fitted**: the renderer chooses automatic

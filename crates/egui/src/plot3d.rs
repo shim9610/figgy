@@ -147,7 +147,8 @@ pub struct Plot3D {
 plot_builders!(Plot3D);
 
 impl Plot3D {
-    /// A 3D plot with the id `id_source` (unique among the app's plots).
+    /// A 3D plot with the id `id_source` (unique within the
+    /// parent `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),

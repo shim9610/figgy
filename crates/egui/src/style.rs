@@ -68,13 +68,11 @@ pub enum FiggyStyle {
 /// The body text size egui uses by default, in points.
 const DEFAULT_FONT_SIZE: f32 = 12.5;
 
-impl FiggyStyle {
-    /// The style of `visuals`: the panel fill as the background, egui's
-    /// text colour for every text, its widget strokes for the axes and
-    /// grid, and egui's default body text size.
-    pub fn from_visuals(visuals: &egui::Visuals) -> Self {
+impl VisualsStyle {
+    /// The colours of `visuals` and egui's default body text size.
+    pub(crate) fn of(visuals: &egui::Visuals) -> Self {
         let widgets = &visuals.widgets.noninteractive;
-        Self::Visuals(VisualsStyle {
+        Self {
             background: visuals.panel_fill,
             plot_background: visuals.panel_fill,
             text: visuals.text_color(),
@@ -83,7 +81,58 @@ impl FiggyStyle {
             minor_grid: visuals.faint_bg_color,
             legend_fill: visuals.window_fill,
             font_size: DEFAULT_FONT_SIZE,
-        })
+        }
+    }
+
+    /// Writes these colours into the chrome of a plot the host gave no
+    /// style: texts, axis lines and ticks, grid and legend. Sizes, faces,
+    /// backgrounds, layout and every series stay as the document has them,
+    /// so only the chrome's ink follows egui's dark or light mode.
+    pub(crate) fn write_ink(&self, config: &mut Config) {
+        let text = color(self.text);
+        let axis = color(self.axis);
+        config.chart_title.text.color = text;
+        let overlays = config
+            .overlays
+            .iter_mut()
+            .flat_map(|overlay| [&mut overlay.x_axis, &mut overlay.y_axis]);
+        let colorbar = config.colorbar.as_mut().map(|bar| &mut bar.axis);
+        for axis_options in [
+            &mut config.top_x,
+            &mut config.bottom_x,
+            &mut config.left_y,
+            &mut config.right_y,
+        ]
+        .into_iter()
+        .chain(overlays)
+        .chain(colorbar)
+        {
+            axis_options.line_color = axis;
+            axis_options.label_style.color = text;
+            axis_options.title_option.text.color = text;
+        }
+        let grid = color(self.grid);
+        let minor = color(self.minor_grid);
+        config.grid.major_x_color = grid;
+        config.grid.major_y_color = grid;
+        config.grid.minor_x_color = minor;
+        config.grid.minor_y_color = minor;
+        let legends = std::iter::once(&mut config.legend)
+            .chain(config.overlays.iter_mut().filter_map(|o| o.legend.as_mut()));
+        for legend in legends {
+            legend.bg_color = color(self.legend_fill);
+            legend.border_color = axis;
+            legend.content.color = text;
+        }
+    }
+}
+
+impl FiggyStyle {
+    /// The style of `visuals`: the panel fill as the background, egui's
+    /// text colour for every text, its widget strokes for the axes and
+    /// grid, and egui's default body text size.
+    pub fn from_visuals(visuals: &egui::Visuals) -> Self {
+        Self::Visuals(VisualsStyle::of(visuals))
     }
 
     /// [`Self::from_visuals`] with the body text size of `style`.
