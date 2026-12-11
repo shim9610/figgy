@@ -16,15 +16,46 @@ from package_docs import audit_document_links, check_checkout
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("figgy-model", "figgy-renderer")
-# The package tests split across CI jobs that run at once. Each named shard
-# runs only its integration test binaries; `main` runs every other
+# The package tests split across CI jobs that run at once (#584). A named
+# shard runs only its integration test binaries; `main` runs every other
 # integration test, the doctests and the GPU numeric and missing-GPU checks;
 # `lib` and `lib-rest` split the library tests between them; `all` runs
-# everything in one job.
-SHARDS = {
-    "picks": ("pick_draw_agreement",),
-    "decorations": ("decoration_oracle", "vector_export"),
-    "scenes": ("theme_matrix", "shader_set_scenes"),
+# everything in one job. Each runner has its own layout (`LAYOUTS`), split
+# only where a job was long there.
+#
+# The five slowest integration test binaries. Every layout's named shards
+# own exactly these, and the repository job's `heavy` shard runs them.
+HEAVY = ("decoration_oracle", "pick_draw_agreement", "shader_set_scenes",
+         "theme_matrix", "vector_export")
+# The named shards of each layout and their binaries, keyed by the runner's
+# `runner.os`. A layout with `picks-rest` splits `pick_draw_agreement` by
+# test name between `picks` and `picks-rest` (`FILTER_SPLITS`); one with
+# `main-rest` splits the unowned binaries between `main` and `main-rest`
+# (`main_shard`). On lavapipe no job reached 26 minutes unsplit. On Metal
+# only `pick_draw_agreement` was long (57 minutes). On WARP
+# `decoration_oracle` took 39 minutes, `theme_matrix` 31, `vector_export`
+# 29, `pick_draw_agreement` 40 and the unowned binaries 47.
+LAYOUTS = {
+    "Linux": {
+        "picks": ("pick_draw_agreement",),
+        "decorations": ("decoration_oracle", "vector_export"),
+        "scenes": ("theme_matrix", "shader_set_scenes"),
+    },
+    "macOS": {
+        "picks": ("pick_draw_agreement",),
+        "picks-rest": ("pick_draw_agreement",),
+        "decorations": ("decoration_oracle", "vector_export"),
+        "scenes": ("theme_matrix", "shader_set_scenes"),
+    },
+    "Windows": {
+        "main-rest": (),
+        "picks": ("pick_draw_agreement",),
+        "picks-rest": ("pick_draw_agreement",),
+        "decorations": ("decoration_oracle",),
+        "vector-export": ("vector_export",),
+        "scenes": ("theme_matrix",),
+        "shader-scenes": ("shader_set_scenes",),
+    },
 }
 # The library test modules the `lib` shard runs (libtest name filters,
 # substrings of a test's path); `lib-rest` runs every other library test by
@@ -33,6 +64,47 @@ SHARDS = {
 # lavapipe), so it runs alone.
 LIB_MODULES = ("renderer::streaming_request_tests::",)
 LIB_SHARDS = ("lib", "lib-rest")
+# The `pick_draw_agreement` tests the `picks` shard runs where the layout
+# has `picks-rest`, which skips these strings, so a new or renamed test runs
+# there. The five are 27.5 of the binary's 57.4 minutes on Metal and 17.8 of
+# 39.5 on WARP.
+PICK_TESTS = (
+    "drawn_kinds_pick_where_they_paint_on_a_probability_axis",
+    "area_fills_pick_where_they_paint",
+    "stems_pick_where_they_paint",
+    "error_bars_pick_where_their_stems_and_caps_are_drawn",
+    "random_composite_markers_and_star_lines_pick_where_they_draw",
+)
+# A shard that runs only the tests matching its strings, and the shard that
+# runs the same binaries with the same strings skipped. A pair is in force
+# in the layouts that have both shards.
+FILTER_SPLITS = {
+    "lib": ("lib-rest", LIB_MODULES),
+    "picks": ("picks-rest", PICK_TESTS),
+}
+# The shards that share the integration tests no named shard owns, each
+# binary going to one of them by a hash of its name (`main_shard`), in the
+# layouts that have `main-rest`.
+MAIN_SHARDS = ("main", "main-rest")
+# The shards that also run the doctests, the GPU numeric tests, the
+# Dashboard Sans runs and the missing-GPU checks.
+WHOLE_SHARDS = ("all", "main")
+
+
+def layout_shards(layout):
+    """The shards CI runs in `layout`, without `static`."""
+    return ["main", *LIB_SHARDS, *LAYOUTS[layout]]
+
+
+PACKAGE_SHARDS = ("all", *dict.fromkeys(shard for layout in LAYOUTS
+                                        for shard in layout_shards(layout)))
+# The repository job's shards (`repository_runs`): `lib` the library tests
+# and every doctest, `heavy` the `HEAVY` binaries, `main`
+# every other target; `all` is the unsharded `cargo test --workspace`.
+REPOSITORY_SHARDS = ("all", "main", "lib", "heavy")
+# The cargo-semver-checks release the `semver` stage runs (#584). CI installs
+# this version (`SEMVER_CHECKS_VERSION` in the workflow).
+SEMVER_CHECKS_VERSION = "0.52.0"
 # The extracted workspace's profile: the root manifest's (see Cargo.toml),
 # which `cargo package` does not carry.
 TEST_PROFILE = (
@@ -357,33 +429,132 @@ def test_targets(extracted):
                    for target in package["targets"] if "test" in target["kind"]})
 
 
-def shard_targets(shard, targets):
-    """The cargo target arguments `shard` runs out of `targets`: a named
-    shard its own binaries, `main` every binary no named shard owns, a
-    library shard the library, `all` everything. A named binary missing
-    from `targets` is an error, so a renamed suite cannot drop out of CI."""
-    owned = {name for names in SHARDS.values() for name in names}
-    missing = sorted(owned - set(targets))
+def owned_targets(targets):
+    """The binaries the named shards own (`HEAVY`). One missing from
+    `targets` is an error, so a renamed suite cannot drop out of CI."""
+    missing = sorted(set(HEAVY) - set(targets))
     if missing:
         raise RuntimeError(f"shard test binaries not found: {missing}")
+    return set(HEAVY)
+
+
+def main_shard(name):
+    """The `MAIN_SHARDS` entry that runs the unowned binary `name` where the
+    layout splits them: a hash of the name alone, so a new test file gets a
+    shard without any list and no other binary moves when one is added,
+    removed or renamed."""
+    return MAIN_SHARDS[hashlib.sha256(name.encode()).digest()[0] % len(MAIN_SHARDS)]
+
+
+def test_arguments(names):
+    """`--test` arguments for `names`. An empty selection is an error: cargo
+    would read the missing target arguments as every target."""
+    if not names:
+        raise RuntimeError("a shard selects no test binary")
+    return [arg for name in names for arg in ("--test", name)]
+
+
+def shard_targets(shard, targets, layout):
+    """The cargo target arguments `shard` runs out of `targets` in `layout`:
+    a named shard its own binaries, `main` the binaries no named shard owns
+    (its share of them where the layout has `main-rest`), a library shard
+    the library, `all` everything."""
+    owned = owned_targets(targets)
     if shard == "all":
         return ["--lib", "--tests"]
+    if shard not in layout_shards(layout):
+        raise RuntimeError(f"the {layout} layout has no {shard} shard")
     if shard in LIB_SHARDS:
         return ["--lib"]
-    if shard == "main":
-        return [arg for name in targets if name not in owned
-                for arg in ("--test", name)]
-    return [arg for name in SHARDS[shard] for arg in ("--test", name)]
+    if shard in MAIN_SHARDS:
+        split = "main-rest" in LAYOUTS[layout]
+        return test_arguments([name for name in targets if name not in owned
+                               and (not split or main_shard(name) == shard)])
+    return test_arguments(LAYOUTS[layout][shard])
 
 
-def shard_filters(shard):
-    """The libtest arguments that pick a library shard's tests: `lib` the
-    `LIB_MODULES` filters, `lib-rest` the same strings skipped."""
-    if shard == "lib":
-        return list(LIB_MODULES)
-    if shard == "lib-rest":
-        return [arg for module in LIB_MODULES for arg in ("--skip", module)]
+def shard_filters(shard, layout):
+    """The libtest arguments that pick a filtered shard's tests
+    (`FILTER_SPLITS`) where `layout` has both shards of the pair: `lib` and
+    `picks` their strings as filters, `lib-rest` and `picks-rest` the same
+    strings skipped."""
+    if shard == "all":
+        return []
+    shards = layout_shards(layout)
+    for only, (rest, names) in FILTER_SPLITS.items():
+        if only in shards and rest in shards:
+            if shard == only:
+                return list(names)
+            if shard == rest:
+                return [arg for name in names for arg in ("--skip", name)]
     return []
+
+
+def repository_runs(shard, targets, bins=False):
+    """The cargo commands of a repository shard, out of the workspace's test
+    binaries `targets`. Every command names the whole workspace and the same
+    features, so Cargo resolves the features the unsharded run resolves; a
+    shard narrows the run by target arguments only. For that reason `lib`
+    runs all three members' unit tests: Cargo cannot select one member's
+    library without `-p`, which would change the feature resolution.
+    `main` also builds the examples, as the unsharded `cargo test` does
+    (`--examples` on `cargo test` would build them as test harnesses
+    instead), and tests the workspace's binaries when it has any (`bins`)."""
+    scope = ["--locked", "--workspace", "--features", f"{PACKAGES[1]}/serde"]
+    base = ["cargo", "test", *scope, "--no-fail-fast"]
+    threads = ["--", "--test-threads=1"]
+    owned = owned_targets(targets)
+    if shard == "all":
+        return [[*base, *threads]]
+    if shard == "lib":
+        return [[*base, "--lib", *threads], [*base, "--doc", *threads]]
+    if shard == "heavy":
+        return [[*base, *test_arguments(sorted(owned)), *threads]]
+    rest = test_arguments([name for name in targets if name not in owned])
+    return [[*base, *(["--bins"] if bins else []), *rest, *threads],
+            ["cargo", "build", *scope, "--profile", "test", "--examples"]]
+
+
+# The target kinds `repository_runs` places in a shard. Another kind in the
+# workspace (a bench, for one) fails the stage until a shard owns it.
+REPOSITORY_KINDS = {"lib", "rlib", "cdylib", "bin", "example", "test", "custom-build"}
+
+
+def repository(shard="all"):
+    """The repository job's workspace tests (`repository_runs`). A failed
+    command does not hide the next one; the stage still fails."""
+    metadata = json.loads(run(["cargo", "metadata", "--locked", "--no-deps",
+                               "--format-version", "1"], capture=True))
+    kinds = {(kind, target["name"]) for package in metadata["packages"]
+             for target in package["targets"] for kind in target["kind"]}
+    unknown = sorted(pair for pair in kinds if pair[0] not in REPOSITORY_KINDS)
+    if unknown:
+        raise RuntimeError(f"targets no repository shard runs: {unknown}")
+    targets = sorted(name for kind, name in kinds if kind == "test")
+    bins = any(kind == "bin" for kind, _ in kinds)
+    failures = []
+    for args in repository_runs(shard, targets, bins):
+        try:
+            run(args)
+        except subprocess.CalledProcessError as error:
+            failures.append(str(error))
+    if failures:
+        raise RuntimeError("Repository tests failed:\n" + "\n".join(failures))
+    report(f"PASS: workspace tests of the repository {shard} shard")
+
+
+def semver():
+    """The public API of the published packages against their latest
+    versions on crates.io (cargo-semver-checks' default baseline, from the
+    registry and not from git). The tool reads the release type from the
+    two versions: a breaking change fails under a patch bump or an
+    unchanged version, and passes under a 0.x minor bump."""
+    installed = run(["cargo", "semver-checks", "--version"], capture=True).split()[-1]
+    if installed != SEMVER_CHECKS_VERSION:
+        raise RuntimeError(f"cargo-semver-checks {installed} is installed; "
+                           f"this stage runs {SEMVER_CHECKS_VERSION}")
+    run(["cargo", "semver-checks", *(arg for name in PACKAGES for arg in ("--package", name))])
+    report("PASS: no breaking change the versions do not allow, against crates.io")
 
 
 def package_directory():
@@ -409,7 +580,7 @@ def package_directory():
     return Fixed()
 
 
-def packages(allow_dirty, shard="all"):
+def packages(allow_dirty, shard="all", layout=None):
     # Fetch the locked graph, including test dependencies, before offline extraction.
     run(["cargo", "fetch", "--locked"])
     metadata = json.loads(run(["cargo", "metadata", "--locked", "--no-deps",
@@ -467,8 +638,8 @@ def packages(allow_dirty, shard="all"):
         run(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
              "--features", "serde", "--test", "gpu_required", "--", "--nocapture",
              "--test-threads=1"], cwd=extracted)
-        targets = shard_targets(shard, test_targets(extracted))
-        whole = shard in ("all", "main")
+        targets = shard_targets(shard, test_targets(extracted), layout)
+        whole = shard in WHOLE_SHARDS
         # The GPU numeric tests come first and a red one raises at once; the
         # full run below repeats them with the same binaries.
         if whole:
@@ -478,7 +649,7 @@ def packages(allow_dirty, shard="all"):
         # Collect failures, but keep the final exit nonzero.
         failures = []
         runs = [[*base, "--no-fail-fast", *targets, "--", "--test-threads=1", "--nocapture",
-                 *shard_filters(shard)]]
+                 *shard_filters(shard, layout)]]
         if whole:
             runs.append([*base, "--no-fail-fast", "--doc"])
             # The optional Figgy Dashboard Sans (#527) is off in the runs
@@ -511,12 +682,20 @@ def packages(allow_dirty, shard="all"):
 def main():
     global LOG
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("static", "packages"))
+    parser.add_argument("stage", choices=("static", "packages", "repository", "semver"))
     parser.add_argument("--allow-dirty", action="store_true",
                         help="allow local uncommitted sources when creating archives")
-    parser.add_argument("--shard", choices=("all", "main", *LIB_SHARDS, *SHARDS), default="all",
-                        help="the package tests to run (packages stage only)")
+    parser.add_argument("--shard", choices=sorted({*PACKAGE_SHARDS, *REPOSITORY_SHARDS}),
+                        default="all",
+                        help="the tests to run (packages and repository stages)")
+    parser.add_argument("--layout", choices=sorted(LAYOUTS),
+                        default={"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
+                        help="the runner's set of package shards (default: this platform's)")
     args = parser.parse_args()
+    shards = {"packages": ("all", *layout_shards(args.layout)),
+              "repository": REPOSITORY_SHARDS}.get(args.stage, ("all",))
+    if args.shard not in shards:
+        parser.error(f"the {args.stage} stage has no {args.shard} shard")
     RESULTS.mkdir(parents=True, exist_ok=True)
     images = RESULTS / "images"
     images.mkdir(exist_ok=True)
@@ -531,8 +710,12 @@ def main():
         try:
             if args.stage == "static":
                 static()
+            elif args.stage == "repository":
+                repository(args.shard)
+            elif args.stage == "semver":
+                semver()
             else:
-                packages(args.allow_dirty, args.shard)
+                packages(args.allow_dirty, args.shard, args.layout)
         except Exception as error:
             report(f"FAIL: {error}")
             raise

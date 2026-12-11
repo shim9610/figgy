@@ -211,6 +211,29 @@ impl FitExtent {
         self.min.is_finite() && self.max.is_finite() && self.max > self.min
     }
 
+    /// The extent an axis fit takes: a finite extent with no span (one
+    /// value, or values that are all equal) is widened around its value by
+    /// a tenth of the value's magnitude on each side, or by 0.5 around
+    /// zero, so the fit can place the value in view; the fit then pads the
+    /// widened span as it pads any other. Every other extent is as it is.
+    fn spanned(&self) -> Self {
+        let value = self.min;
+        if !(value.is_finite() && self.max == value) {
+            return *self;
+        }
+        let half = if value == 0.0 { 0.5 } else { value.abs() * 0.1 };
+        let (min, max) = (value - half, value + half);
+        Self {
+            min,
+            max,
+            min_positive: if min > 0.0 {
+                Some(min)
+            } else {
+                self.min_positive
+            },
+        }
+    }
+
     /// The extent of the same values drawn `by` further along the axis: `by`
     /// data units on a linear axis, `by` decades (a factor of `10^by`) on a
     /// logarithmic one. A display shift of a line offset member
@@ -384,6 +407,8 @@ fn fitted_axis_range(
     ext: &FitExtent,
     padding_ratio: f64,
 ) -> Option<(f64, f64)> {
+    let spanned = ext.spanned();
+    let ext = &spanned;
     if !ext.is_fittable() {
         return None;
     }
@@ -1585,9 +1610,11 @@ impl Chart {
 
     /// Fit the X axis to a prepared [`FitExtent`] — the shared tail of every
     /// auto-fit path. Hosts with an already-prepared extent, including the
-    /// web exact-series reducer, call this directly. No-op on a degenerate
-    /// extent (non-finite or zero span) and on a log axis with no positive
-    /// bound to anchor to.
+    /// web exact-series reducer, call this directly. An extent with no span
+    /// (one value, or equal values) is widened around its value first: a
+    /// tenth of its magnitude on each side, 0.5 around zero, then padded.
+    /// No-op on an empty or non-finite extent and on a log axis with no
+    /// positive bound to anchor to.
     /// A successful fit calls [`Self::set_x_range`], so it also chooses ticks
     /// and label formatting for both X axes. For range-only edits, write the
     /// chosen bounds through [`Self::with_axis_range_change`] instead.
@@ -2814,19 +2841,46 @@ mod tests {
     }
 
     #[test]
-    fn auto_fit_extent_degenerate_is_noop() {
+    fn auto_fit_extent_empty_is_noop() {
         let mut c = Chart::new(dummy_config());
         let before = (c.config().bottom_x.min, c.config().bottom_x.max);
         c.auto_fit_x_extent(&FitExtent::EMPTY, 0.1);
         c.auto_fit_x_extent(
             &FitExtent {
-                min: 3.0,
+                min: f64::NAN,
                 max: 3.0,
-                min_positive: Some(3.0),
+                min_positive: None,
             },
             0.1,
         );
         assert_eq!((c.config().bottom_x.min, c.config().bottom_x.max), before);
+    }
+
+    /// One value, or equal values, has no span: before 0.19.5 the fit left
+    /// the axis where it was (0..1 on a new chart), with the data out of
+    /// view. It is widened around the value, then padded.
+    #[test]
+    fn auto_fit_extent_of_one_value_is_widened_around_it() {
+        let mut c = Chart::new(dummy_config());
+        let one = |v: f64| FitExtent {
+            min: v,
+            max: v,
+            min_positive: (v > 0.0).then_some(v),
+        };
+        c.auto_fit_x_extent(&one(3.0), 0.1);
+        let (min, max) = (c.config().bottom_x.min, c.config().bottom_x.max);
+        // 3 ± 0.3, padded by a tenth of that span on each side.
+        assert!(
+            (min - 2.64).abs() < 1e-12 && (max - 3.36).abs() < 1e-12,
+            "{min}..{max}"
+        );
+        c.auto_fit_y_extent(&one(0.0), 0.0);
+        assert_eq!((c.config().left_y.min, c.config().left_y.max), (-0.5, 0.5));
+        c.auto_fit_y_extent(&one(-200.0), 0.0);
+        assert_eq!(
+            (c.config().left_y.min, c.config().left_y.max),
+            (-220.0, -180.0)
+        );
     }
 
     #[test]

@@ -37,7 +37,8 @@ impl Renderer {
                 group: group.to_owned(),
             });
         }
-        // An autoscaled range of one sample has no width: the axis stays.
+        // An autoscaled range of one sample has no width: the fit widens it
+        // around the sample (`FitExtent::spanned`).
         let fixed = !autoscale;
         if fixed && !(x_min.is_finite() && x_max.is_finite() && x_min < x_max) {
             return Err(FiggyError::InvalidConfig {

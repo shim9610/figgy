@@ -1096,7 +1096,7 @@ ships in a new 0.x minor.
 
 The crates.io releases are figgy-renderer / figgy-model 0.16.1 / 0.10.0 (the
 first, 2026-10-13), 0.17.0 / 0.11.0 (2026-10-16), 0.18.0 / 0.12.0
-(2026-10-20), 0.18.1 / 0.12.1 (2026-10-21), 0.19.0 / 0.13.0 (2026-12-03), 0.19.1 / 0.13.1, 0.19.2 / 0.13.2 and 0.19.3 / 0.13.2.
+(2026-10-20), 0.18.1 / 0.12.1 (2026-10-21), 0.19.0 / 0.13.0 (2026-12-03), 0.19.1 / 0.13.1, 0.19.2 / 0.13.2, 0.19.3 / 0.13.2, 0.19.4 / 0.13.3 and 0.19.5 / 0.13.3.
 Published registry artifacts are immutable.
 
 Version 0.16.0 / model 0.10.0 added plot-area decoration state and targets:
