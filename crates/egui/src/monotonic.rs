@@ -266,7 +266,7 @@ impl<'a> MonotonicGroup<'a> {
 /// each frame, so a host can draw a "Live" toggle.
 #[derive(Clone, Debug)]
 pub struct MonotonicPlot {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
 }
 
@@ -276,14 +276,19 @@ impl MonotonicPlot {
     /// A live plot with the id `id_salt`.
     pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_salt),
             options: Options::default(),
         }
     }
 
-    /// The plot's id.
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// Whether the plot starts following its newest samples (default
@@ -314,7 +319,7 @@ impl MonotonicPlot {
             groups: plot_ui.groups,
             hidden: Vec::new(),
         };
-        shell::show(ui, self.id, &self.options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner)
     }
 
     /// The plot `plot` as a PNG at `scale`. `groups` lends the sources: an
@@ -534,11 +539,23 @@ impl PlotKind for Live<'_> {
                 .is_none_or(|(applied, ppp)| applied != *style || *ppp != frame.pixels_per_point)
         });
         if let Some(style) = restyle {
+            let ids = line_ids(&self.groups);
+            let colors = self
+                .groups
+                .iter()
+                .flat_map(|group| group.lines.iter().map(|line| line.color));
+            let explicit = |series: &str| {
+                ids.iter()
+                    .zip(colors.clone())
+                    .find(|(id, _)| *id == series)
+                    .and_then(|(_, color)| color)
+            };
             shell::apply_style(
                 renderer,
                 Target::Monotonic(id),
                 style,
                 frame.pixels_per_point,
+                &explicit,
             )?;
             slot.applied_style = Some((style.clone(), frame.pixels_per_point));
         }

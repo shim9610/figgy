@@ -164,7 +164,7 @@ impl Dashboard {
                     "Paused: click to follow"
                 };
                 if ui.selectable_label(self.following, label).clicked() {
-                    let plot = MonotonicPlot::new("sensors").id();
+                    let plot = egui::Id::unique("egui_figure sensors");
                     MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
                 }
                 for (label, scale) in [("PNG 1x", ExportScale::X1), ("PNG 2x", ExportScale::X2)] {
@@ -191,6 +191,7 @@ impl Dashboard {
             let (width, height) = (ui.available_width(), ui.available_height());
             ui.horizontal(|ui| {
                 let plot = MonotonicPlot::new("sensors")
+                    .id(egui::Id::unique("egui_figure sensors"))
                     .title("Live sensors")
                     .x_axis_label("t [s]")
                     .legend(Legend::default())

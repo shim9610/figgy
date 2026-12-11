@@ -145,7 +145,7 @@ impl FiggyStyle {
                 theme.apply(config, series, ThemeScope::All)
             }
         }
-        .map_err(Error::Theme)
+        .map_err(|error| Error::Style(crate::error::RendererError::new(error)))
     }
 }
 

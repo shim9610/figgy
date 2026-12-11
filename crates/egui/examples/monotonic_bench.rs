@@ -193,6 +193,7 @@ fn show_figure(ui: &mut egui::Ui, state: &Figure) -> Option<bool> {
     let new = [state.stream.fresh()];
     let appended = MonotonicSlices::new(0.0, 1.0, &new);
     MonotonicPlot::new("bench")
+        .id(egui::Id::unique("egui_figure bench"))
         .show(ui, |plot_ui| {
             plot_ui.group(
                 MonotonicGroup::new("signal", &source)
@@ -370,6 +371,7 @@ fn show_retained(ui: &mut egui::Ui, stream: &Retained<1>) -> Shown {
     let name = if ruler { "ruler" } else { "signal" };
     let group = stream.group(name).line(MonotonicLine::new(name));
     let response = MonotonicPlot::new("bench")
+        .id(egui::Id::unique("egui_figure bench"))
         .x_axis_label(if ruler { "sample index i" } else { "t [s]" })
         .show(ui, |plot_ui| plot_ui.group(group));
     Shown {
@@ -535,7 +537,7 @@ fn demo(args: &Args) {
                         "Paused: click to follow"
                     };
                     if ui.selectable_label(self.following, label).clicked() {
-                        let plot = MonotonicPlot::new("bench").id();
+                        let plot = egui::Id::unique("egui_figure bench");
                         MonotonicPlot::set_following(ui.ctx(), plot, !self.following);
                     }
                     // The status reads the span in seconds; the ruler's x

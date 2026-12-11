@@ -336,6 +336,8 @@ struct Shown {
     selected_in_view: Option<bool>,
     /// The automatic bounds were fitted this frame (a reset, new data).
     fitted: bool,
+    /// The plot was evicted and uploaded again this frame (A1).
+    reloaded: bool,
 }
 
 /// Whether a widget takes drags and clicks at all: egui senses per widget,
@@ -397,12 +399,18 @@ pub(crate) fn show<R, K: PlotKind>(
     } else {
         DragAction::Pan
     };
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(width, height), sense(options, primary));
+    // The space, then the response under the plot's own id (A2), as
+    // egui_plot does: the response's id is the plot's.
+    let sense = sense(options, primary);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let mut response = ui.interact(rect, id, sense);
     // Each plot's state lives under its id: a second plot with the same id
-    // in a frame shares it. egui's own id-clash warning marks both places
-    // (in builds where egui warns, by default debug builds).
-    ui.ctx().check_for_id_clash(id, rect, "egui_figure plot");
+    // in a frame shares it. egui's id-clash warning marks both places (in
+    // builds where egui warns, by default debug builds); egui checks an
+    // interactive widget itself.
+    if !(sense.interactive() || sense.is_focusable()) {
+        ui.ctx().check_for_id_clash(id, rect, "egui_figure plot");
+    }
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
@@ -437,6 +445,7 @@ pub(crate) fn show<R, K: PlotKind>(
             selected_in_view: None,
             primary_drag: primary,
             interaction: Interaction::default(),
+            reloaded: false,
             error: Some(Error::NotInstalled),
         };
     };
@@ -516,10 +525,13 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut wrote_bounds = false;
     let mut moved = [false; 2];
 
-    let shown = figgy.with_state(|state| {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let mut body = |state: &mut crate::context::FiggyState| -> Shown {
+        state.pass = state.pass.max(pass);
         let crate::context::FiggyState {
             renderer,
             widgets,
+            evicted,
             freed,
             #[cfg(feature = "test-internals")]
             upload_attempts,
@@ -563,6 +575,7 @@ pub(crate) fn show<R, K: PlotKind>(
             }
             error
         };
+        let mut reloaded = false;
         let slot = match widgets.entry(id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -572,13 +585,28 @@ pub(crate) fn show<R, K: PlotKind>(
                     Ok(target) => target,
                     Err(error) => return failed(refuse(&mut memory, error)),
                 };
+                // An evicted plot shown again takes its selection back.
+                if let Some(crate::context::Kept::Plot(selection)) = evicted.remove(&id) {
+                    reloaded = true;
+                    if let Ok(config) = target.config(renderer)
+                        && config.picked_data != selection
+                    {
+                        let mut config = config.clone();
+                        config.picked_data = selection;
+                        if let Err(error) = target.write_config(renderer, config) {
+                            return failed(error);
+                        }
+                    }
+                }
                 entry.insert(WidgetSlot::new(target))
             }
         };
+        slot.last_shown = pass;
+        slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
         slot.offset_px = offset;
-        let error = slot.prepare_error.take().map(Error::Figgy);
+        let error = slot.prepare_error.take().map(Error::from);
         let fits_before = slot.fits;
         let updated = update(
             renderer,
@@ -675,6 +703,23 @@ pub(crate) fn show<R, K: PlotKind>(
             following: live.map(|_| following),
             selected_in_view,
             fitted: slot.fits != fits_before || nav.reset,
+            reloaded,
+        }
+    };
+    let shown = figgy.with_state(|state| {
+        loop {
+            let shown = body(state);
+            // A refused upload: room is made from the plots not shown this
+            // frame, least recently shown first, and the frame tried again;
+            // the refusal stands only when none is left (A1).
+            if matches!(shown.error, Some(Error::UploadRefused { .. })) {
+                match state.evict_one(id, pass) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => break failed(error),
+                }
+            }
+            break shown;
         }
     });
     let shown = shown.unwrap_or_else(failed);
@@ -846,6 +891,7 @@ pub(crate) fn show<R, K: PlotKind>(
         selected_in_view: shown.selected_in_view,
         primary_drag: primary,
         interaction,
+        reloaded: shown.reloaded,
         error: shown.error,
     }
 }
@@ -881,6 +927,7 @@ fn failed(error: Error) -> Shown {
         following: None,
         selected_in_view: None,
         fitted: false,
+        reloaded: false,
     }
 }
 
@@ -1896,15 +1943,23 @@ fn gather(
 }
 
 /// Applies `style` to the document and series of `target`.
+/// `explicit` names the colour the host gave a series (by series id): a
+/// theme's palette does not replace it (A4).
 pub(crate) fn apply_style(
     renderer: &mut Renderer,
     target: Target,
     style: &FiggyStyle,
     pixels_per_point: f32,
+    explicit: &dyn Fn(&str) -> Option<egui::Color32>,
 ) -> Result<(), Error> {
     let mut config = target.config(renderer)?.clone();
     let mut series = target.series(renderer)?.to_vec();
     style.apply(&mut config, &mut series, pixels_per_point)?;
+    for item in &mut series {
+        if let Some(color) = explicit(&item.series_id) {
+            *item = item.clone().color(crate::items::color(color));
+        }
+    }
     match target {
         Target::Chart(id) => renderer.chart_mut(id)?.set_state(config, series)?,
         Target::Monotonic(_) => {

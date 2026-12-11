@@ -816,6 +816,24 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// The colour the host gave the item with `.color`, if any: a named
+    /// theme keeps it (A4).
+    pub(crate) fn explicit_color(&self) -> Option<egui::Color32> {
+        match self {
+            Self::Line(item) => item.color,
+            Self::Points(item) => item.color,
+            Self::Bars(item) => item.color,
+            Self::Histogram(item) => item.color,
+            Self::BoxPlot(item) => item.color,
+            Self::Band(item) => item.color,
+            Self::Radar(item) => item.color,
+            Self::Line3D(item) => item.explicit_color(),
+            Self::Points3D(item) => item.explicit_color(),
+            // Coloured by their colour map, or by up and down colours.
+            Self::Heatmap(_) | Self::Candles(_) | Self::Surface(_) => None,
+        }
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         match self {
             Self::Line(item) => item.revision,

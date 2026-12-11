@@ -117,6 +117,13 @@ if let Some(hovered) = &response.hovered {
 - **State**: bounds, selection and hidden items live in egui's memory
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
+- **Ids**: `Plot::new(salt)` takes its id in the parent `Ui`'s id scope,
+  as egui's widgets do (`ui.make_persistent_id`), so one salt in two
+  windows or loop iterations is two plots; `PlotResponse::id` reads it
+  back. `.id(egui::Id)` sets it as given, for a host that needs it before
+  `show` (`set_primary_drag`, `export_png`, `FiggyContext::forget`).
+- **Series ids**: `DataIndex` names a plot item's series `item{index}`
+  (its place among the items) and a live line's `group/line`.
 - **Bounds and when they are fitted**: the renderer chooses automatic
   bounds from the columns' statistics; the plot decides when to ask. A
   data revision that stays inside the bounds shown costs its column upload
@@ -696,6 +703,16 @@ drawing to the app). The plot does not try the same data again: it
 reports the refusal each frame until an item's revision or length
 changes. A `MonotonicPlot` is not bound by this: it uploads only its
 envelope, four values per pixel column and channel.
+
+Plots that are not shown keep their GPU data, so switching tabs costs
+nothing. When an upload would not fit, the context frees the plots and
+pies not shown this frame, least recently shown first, until it fits; it
+refuses only if it still does not. `.keep_alive(true)` exempts a plot.
+`FiggyContext::clear_unused()` frees every plot not shown this frame.
+A freed plot keeps its bounds, hidden items, tool and selection, uploads
+again from the host's data when shown, and reports
+`PlotResponse::reloaded` on that frame. An item that goes frees its
+columns at once.
 
 ## Input and interaction
 

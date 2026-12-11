@@ -256,6 +256,11 @@ pub struct PlotResponse<R> {
     pub primary_drag: crate::DragAction,
     /// What the widget did with its input this frame.
     pub interaction: crate::Interaction,
+    /// The plot's GPU data was freed to make room for another plot's
+    /// (or by [`FiggyContext::clear_unused`](crate::FiggyContext::clear_unused))
+    /// and was uploaded again from the host's data this frame (A1). Its
+    /// bounds, hidden items, tool and selection were kept.
+    pub reloaded: bool,
     /// The error of a call this frame refused. A refused upload or a plot
     /// with no chart draws only the message (see `show_errors`); another
     /// error leaves the chart as it was drawn.
