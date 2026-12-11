@@ -727,17 +727,15 @@ pub(crate) fn show<R, K: PlotKind>(
             // A refused upload: room is made from the plots not shown this
             // frame, least recently shown first, and the frame tried again;
             // the refusal stands only when none is left (A1).
-            if matches!(shown.error, Some(Error::UploadRefused { .. })) {
-                // Running the frame again is sound only because a refused
-                // upload fails in `sync`, before any input is applied: the
-                // refused frame took no click, drag or key.
-                debug_assert!(
-                    state
-                        .widgets
-                        .get(&id)
-                        .is_none_or(|slot| slot.input_pass != pass),
-                    "a refused frame applied input"
-                );
+            // Running the frame again is sound only because a refused upload
+            // fails in `sync`, before any input is applied: the refused frame
+            // took no click, drag or key. A frame that did apply input (it
+            // never should) is not run again, so no input is applied twice.
+            let input_applied = state
+                .widgets
+                .get(&id)
+                .is_some_and(|slot| slot.input_pass == pass);
+            if matches!(shown.error, Some(Error::UploadRefused { .. })) && !input_applied {
                 match state.evict_one(id, pass) {
                     Ok(true) => continue,
                     Ok(false) => {}
