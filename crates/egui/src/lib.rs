@@ -81,7 +81,7 @@ pub use buffer::MonotonicBuffer;
 #[doc(hidden)]
 pub use context::PlotStats;
 pub use context::{FiggyContext, FiggyOptions};
-pub use error::Error;
+pub use error::{Error, RendererError};
 pub use export::ExportScale;
 pub use interaction::{Consumed, DragAction, InputPolicy, Interaction, Propagation, ZoomModifiers};
 pub use items::{

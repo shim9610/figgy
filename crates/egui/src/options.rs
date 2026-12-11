@@ -116,6 +116,8 @@ pub(crate) struct Options {
     pub(crate) select: bool,
     /// A frame's error is drawn in the plot's rectangle.
     pub(crate) show_errors: bool,
+    /// Never evicted to make room for another plot's data (A1).
+    pub(crate) keep_alive: bool,
 }
 
 impl Default for Options {
@@ -156,6 +158,7 @@ impl Default for Options {
             hover: true,
             select: true,
             show_errors: true,
+            keep_alive: false,
         }
     }
 }
@@ -179,6 +182,38 @@ impl Options {
             Some([min, max]) => [min.min(value), max.max(value)],
             None => [value, value],
         })
+    }
+}
+
+/// A widget's id (A2): its id source, resolved at `show` in the parent `Ui`'s
+/// id scope as egui's own widgets are (`Ui::make_persistent_id`), or the
+/// id the host set with `.id(..)`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WidgetId {
+    id_source: egui::Id,
+    explicit: Option<egui::Id>,
+}
+
+impl WidgetId {
+    pub(crate) fn new(id_source: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        Self {
+            id_source: egui::Id::unique(id_source),
+            explicit: None,
+        }
+    }
+
+    pub(crate) fn with(self, id: egui::Id) -> Self {
+        Self {
+            explicit: Some(id),
+            ..self
+        }
+    }
+
+    /// The id in `ui`: two widgets with one id source in different windows,
+    /// loops or scopes get different ids.
+    pub(crate) fn resolve(&self, ui: &egui::Ui) -> egui::Id {
+        self.explicit
+            .unwrap_or_else(|| ui.make_persistent_id(self.id_source))
     }
 }
 
@@ -385,10 +420,14 @@ macro_rules! plot_builders {
             /// # fn ui(ui: &mut egui::Ui) {
             /// use egui_figure::{DragAction, Plot};
             ///
-            /// let id = Plot::new("chart").id();
+            /// // An id set on the plot, so the toolbar knows it before `show`.
+            /// let id = egui::Id::unique("chart");
             /// if ui.button("Zoom X").clicked() {
             ///     Plot::set_primary_drag(ui.ctx(), id, DragAction::ZoomX);
             /// }
+            /// Plot::new("chart").id(id).show(ui, |plot| {
+            ///     // items
+            /// });
             /// # }
             /// ```
             pub fn set_primary_drag(ctx: &egui::Context, id: egui::Id, action: $crate::DragAction) {
@@ -469,6 +508,18 @@ macro_rules! plot_builders {
             /// typesetting unlocked, value labels are not dragged.
             pub fn select(mut self, on: bool) -> Self {
                 self.options.select = on;
+                self
+            }
+
+            /// Keep the plot's GPU data while it is not shown (default:
+            /// off). A plot not shown stays resident either way, so a tab
+            /// switch is fast; when another plot's upload would not fit,
+            /// the context frees the plots not shown, least recently shown
+            /// first (A1). A plot kept alive is never freed that way;
+            /// [`FiggyContext::clear_unused`](crate::FiggyContext::clear_unused)
+            /// frees it all the same.
+            pub fn keep_alive(mut self, on: bool) -> Self {
+                self.options.keep_alive = on;
                 self
             }
 

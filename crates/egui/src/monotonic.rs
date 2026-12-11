@@ -130,6 +130,14 @@ impl MonotonicLine {
 /// samples (M4): the window slides while the plot follows the data, and
 /// stays where it is while the user has panned back (see
 /// [`MonotonicPlot`]'s "Following").
+///
+/// **One group per plot in this release.** A plot's groups share its x
+/// axis, which this release moves for one group at a time, so a plot given
+/// a second group draws the first and reports
+/// [`Error::SeveralLiveGroups`](crate::Error::SeveralLiveGroups). Show
+/// series sampled at other rates or starts in separate `MonotonicPlot`s;
+/// channels of one source are lines of one group and share a plot
+/// ([#618](https://github.com/shim9610/figgy/issues/618)).
 pub struct MonotonicGroup<'a> {
     name: String,
     source: &'a dyn ErasedSource,
@@ -213,6 +221,14 @@ impl<'a> MonotonicGroup<'a> {
 /// A live plot of monotonic-x lines: telemetry, oscilloscope and sensor
 /// views at display resolution, whatever the sample count.
 ///
+/// **One group per plot in this release.** A plot's groups share its x
+/// axis, which this release moves for one group at a time, so a plot given
+/// a second group draws the first and reports
+/// [`Error::SeveralLiveGroups`](crate::Error::SeveralLiveGroups). Show
+/// series sampled at other rates or starts in separate `MonotonicPlot`s;
+/// channels of one source are lines of one group and share a plot
+/// ([#618](https://github.com/shim9610/figgy/issues/618)).
+///
 /// Used as [`Plot`](crate::Plot) is, with groups in place of items:
 ///
 /// ```no_run
@@ -266,24 +282,29 @@ impl<'a> MonotonicGroup<'a> {
 /// each frame, so a host can draw a "Live" toggle.
 #[derive(Clone, Debug)]
 pub struct MonotonicPlot {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
 }
 
 plot_builders!(MonotonicPlot);
 
 impl MonotonicPlot {
-    /// A live plot with the id `id_salt`.
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+    /// A live plot with the id `id_source`.
+    pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_source),
             options: Options::default(),
         }
     }
 
-    /// The plot's id.
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// id source given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// Whether the plot starts following its newest samples (default
@@ -310,11 +331,30 @@ impl MonotonicPlot {
     ) -> PlotResponse<R> {
         let mut plot_ui = MonotonicPlotUi { groups: Vec::new() };
         let inner = build(&mut plot_ui);
+        let mut groups = plot_ui.groups;
+        // Groups share the plot's x axis, which the renderer moves for one
+        // group at a time: a second group fails every frame (#618). The
+        // plot draws the first and says so.
+        let several = (groups.len() > 1).then(|| {
+            groups
+                .iter()
+                .map(|group| group.name.clone())
+                .collect::<Vec<_>>()
+        });
+        groups.truncate(1);
         let mut kind = Live {
-            groups: plot_ui.groups,
+            groups,
             hidden: Vec::new(),
         };
-        shell::show(ui, self.id, &self.options, &mut kind, inner)
+        let mut response = shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner);
+        if let Some(groups) = several {
+            let error = Error::SeveralLiveGroups { groups };
+            if self.options.show_errors {
+                shell::paint_error(ui, response.response.rect, &error);
+            }
+            response.error.get_or_insert(error);
+        }
+        response
     }
 
     /// The plot `plot` as a PNG at `scale`. `groups` lends the sources: an
@@ -534,11 +574,23 @@ impl PlotKind for Live<'_> {
                 .is_none_or(|(applied, ppp)| applied != *style || *ppp != frame.pixels_per_point)
         });
         if let Some(style) = restyle {
+            let ids = line_ids(&self.groups);
+            let colors = self
+                .groups
+                .iter()
+                .flat_map(|group| group.lines.iter().map(|line| line.color));
+            let explicit = |series: &str| {
+                ids.iter()
+                    .zip(colors.clone())
+                    .find(|(id, _)| *id == series)
+                    .and_then(|(_, color)| color)
+            };
             shell::apply_style(
                 renderer,
                 Target::Monotonic(id),
                 style,
                 frame.pixels_per_point,
+                &explicit,
             )?;
             slot.applied_style = Some((style.clone(), frame.pixels_per_point));
         }

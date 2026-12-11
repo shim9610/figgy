@@ -187,7 +187,7 @@ impl PolarSpec {
 /// plot area) work as on [`Plot`](crate::Plot).
 #[derive(Clone, Debug)]
 pub struct PolarPlot {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
     polar: PolarSpec,
 }
@@ -195,19 +195,23 @@ pub struct PolarPlot {
 plot_builders!(PolarPlot);
 
 impl PolarPlot {
-    /// A polar plot with the id `id_salt` (unique among the app's plots).
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+    /// A polar plot with the id `id_source` (unique among the app's plots).
+    pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_source),
             options: Options::default(),
             polar: PolarSpec::polar(),
         }
     }
 
-    /// The plot's id, for [`export_png`](crate::export_png) and
-    /// [`FiggyContext::forget`](crate::FiggyContext::forget).
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// id source given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// Where angle 0 points, in degrees counterclockwise from the right
@@ -283,7 +287,7 @@ impl PolarPlot {
         let mut options = self.options;
         options.polar = true;
         let mut kind = General::new(plot_ui.items, plot_ui.marks, Some(self.polar));
-        shell::show(ui, self.id, &options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
 
@@ -356,7 +360,7 @@ impl<'a> PolarPlotUi<'a> {
 /// legend, the radius label ray and each category label) drag.
 #[derive(Clone, Debug)]
 pub struct RadarChart {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
     polar: PolarSpec,
 }
@@ -364,18 +368,23 @@ pub struct RadarChart {
 plot_builders!(RadarChart);
 
 impl RadarChart {
-    /// A radar chart with the id `id_salt` (unique among the app's plots).
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+    /// A radar chart with the id `id_source` (unique among the app's plots).
+    pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_source),
             options: Options::default(),
             polar: PolarSpec::radar(Vec::new()),
         }
     }
 
-    /// The chart's id.
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// id source given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// The category names around the turn, one per polygon value.
@@ -450,7 +459,7 @@ impl RadarChart {
         let mut options = self.options;
         options.polar = true;
         let mut kind = General::new(radar.items, radar.marks, Some(self.polar));
-        shell::show(ui, self.id, &options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
 

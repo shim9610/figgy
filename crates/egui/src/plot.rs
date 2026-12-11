@@ -49,25 +49,29 @@ use crate::{Error, ExportScale, FiggyContext};
 /// picked highlight, and dragging the title, legend, axes and labels.
 #[derive(Clone, Debug)]
 pub struct Plot {
-    id: egui::Id,
+    id: crate::options::WidgetId,
     pub(crate) options: Options,
 }
 
 plot_builders!(Plot);
 
 impl Plot {
-    /// A plot with the id `id_salt` (unique among the app's plots).
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+    /// A plot with the id `id_source` (unique among the app's plots).
+    pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: egui::Id::unique(id_salt),
+            id: crate::options::WidgetId::new(id_source),
             options: Options::default(),
         }
     }
 
-    /// The plot's id, for [`export_png`] and
-    /// [`FiggyContext::forget`].
-    pub fn id(&self) -> egui::Id {
-        self.id
+    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// id source given to `new` in the parent `Ui`'s id scope, read back from
+    /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
+    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = self.id.with(id);
+        self
     }
 
     /// Shows the plot with the items `build` adds.
@@ -82,7 +86,7 @@ impl Plot {
         };
         let inner = build(&mut plot_ui);
         let mut kind = General::new(plot_ui.items, plot_ui.marks, None);
-        shell::show(ui, self.id, &self.options, &mut kind, inner)
+        shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner)
     }
 }
 
@@ -797,6 +801,32 @@ impl PlotKind for General<'_> {
             }
             renderer.chart_mut(id)?.set_state(config, series)?;
             slot.host_ray = self.polar.as_ref().map(PolarSpec::host_ray);
+            // The items changed: the columns of an item that went (or
+            // emptied) are freed now, not when the plot is forgotten (A9).
+            let mut live = std::collections::HashSet::new();
+            for (index, item) in self.items.iter().enumerate() {
+                if !empty(item) {
+                    item.for_each_upload(|role, _| {
+                        live.insert(column_id(frame.id, self.keys[index], role));
+                    });
+                }
+            }
+            let mut freed = Ok(());
+            slot.columns.retain(|column, generation| {
+                if live.contains(column) {
+                    return true;
+                }
+                let removed = if generation.record {
+                    renderer.remove_record(column)
+                } else {
+                    renderer.remove_column(column)
+                };
+                if freed.is_ok() {
+                    freed = removed.map(drop);
+                }
+                false
+            });
+            freed?;
             if slot.spec != Some(spec) {
                 slot.applied_style = None;
             }
@@ -823,7 +853,19 @@ impl PlotKind for General<'_> {
                 .as_ref()
                 .is_none_or(|(applied, ppp)| applied != style || *ppp != frame.pixels_per_point)
         {
-            shell::apply_style(renderer, Target::Chart(id), style, frame.pixels_per_point)?;
+            // An item's own series is `item{index}`; the band's lower edge
+            // (`item{index}.lower`) takes the theme's colour.
+            let explicit = |series: &str| {
+                let index: usize = series.strip_prefix("item")?.parse().ok()?;
+                self.items.get(index)?.explicit_color()
+            };
+            shell::apply_style(
+                renderer,
+                Target::Chart(id),
+                style,
+                frame.pixels_per_point,
+                &explicit,
+            )?;
             slot.applied_style = Some((style.clone(), frame.pixels_per_point));
             restyled = true;
             // The style writes its theme's colour map; one the host named
@@ -914,7 +956,9 @@ impl PlotKind for General<'_> {
             });
             let padding = if field { 0.0 } else { 0.05 };
             let ticket = renderer.chart(id)?.begin_auto_fit_all(padding)?;
-            let resolved = ticket.resolve_blocking().map_err(Error::Extent)?;
+            let resolved = ticket
+                .resolve_blocking()
+                .map_err(|error| Error::Fit(crate::error::RendererError::new(error)))?;
             renderer.commit_auto_fit_all(resolved)?;
             // The renderer's fit leaves an axis alone when the data has no
             // span (one point, equal values) or a magnitude its GPU
@@ -1059,8 +1103,11 @@ impl PlotKind for General<'_> {
     }
 }
 
-/// The plot `plot` (a [`PlotResponse::id`]) as a PNG at `scale`, as it was
-/// last shown.
+/// The plot or pie `plot` (a [`PlotResponse::id`]) as a PNG at `scale`,
+/// as it was last shown. A [`MonotonicPlot`](crate::MonotonicPlot) exports
+/// with its sources through
+/// [`MonotonicPlot::export_png`](crate::MonotonicPlot::export_png); its id
+/// here is [`Error::ExportNeedsSources`].
 pub fn export_png(
     ctx: &egui::Context,
     plot: egui::Id,
@@ -1073,7 +1120,8 @@ pub fn export_png(
     figgy.with_state(|state| {
         let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
         let Target::Chart(id) = slot.target else {
-            return Err(Error::UnknownWidget);
+            // A live plot exports with its sources (M1, A7).
+            return Err(Error::ExportNeedsSources);
         };
         let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
         Ok(state

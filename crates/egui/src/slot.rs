@@ -200,6 +200,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) full_reductions: u64,
     /// The picks the plot asked the renderer for (hover and press).
     pub(crate) picks: u64,
+    /// The viewport and frame the plot was last shown in (A1).
+    pub(crate) shown: crate::context::ShownAt,
+    /// `.keep_alive(true)`: never evicted to make room.
+    pub(crate) keep_alive: bool,
+    /// The egui pass whose input the plot last applied: a frame run again
+    /// after an eviction must not have applied any (A1).
+    pub(crate) input_pass: u64,
     /// The items' column keys on the last frame, by index: a selection or
     /// hover on an index another item took ends (B1).
     pub(crate) item_keys: Vec<u64>,
@@ -265,6 +272,13 @@ impl WidgetSlot {
             fits: 0,
             full_reductions: 0,
             picks: 0,
+            shown: crate::context::ShownAt {
+                viewport: egui::ViewportId::ROOT,
+                frame: 0,
+                tick: 0,
+            },
+            keep_alive: false,
+            input_pass: 0,
             item_keys: Vec::new(),
             identities: Vec::new(),
             aliases: HashMap::new(),
