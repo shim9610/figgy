@@ -195,17 +195,17 @@ pub struct PolarPlot {
 plot_builders!(PolarPlot);
 
 impl PolarPlot {
-    /// A polar plot with the id `id_salt` (unique among the app's plots).
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+    /// A polar plot with the id `id_source` (unique among the app's plots).
+    pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: crate::options::WidgetId::new(id_salt),
+            id: crate::options::WidgetId::new(id_source),
             options: Options::default(),
             polar: PolarSpec::polar(),
         }
     }
 
     /// Sets the widget's id, used as given (A2). Without it, the id is the
-    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
     /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
@@ -368,17 +368,17 @@ pub struct RadarChart {
 plot_builders!(RadarChart);
 
 impl RadarChart {
-    /// A radar chart with the id `id_salt` (unique among the app's plots).
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
+    /// A radar chart with the id `id_source` (unique among the app's plots).
+    pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
-            id: crate::options::WidgetId::new(id_salt),
+            id: crate::options::WidgetId::new(id_source),
             options: Options::default(),
             polar: PolarSpec::radar(Vec::new()),
         }
     }
 
     /// Sets the widget's id, used as given (A2). Without it, the id is the
-    /// salt given to `new` in the parent `Ui`'s id scope, read back from
+    /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
     /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
