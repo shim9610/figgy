@@ -527,6 +527,9 @@ fn demo(args: &Args) {
             self.frame_ms = 0.9 * self.frame_ms + 0.1 * dt * 1e3;
             self.last = now;
             self.stream.step(dt);
+            // The ruler's "Shown" row is filled after the plot, from this
+            // frame's response: read before it, the row lagged a frame.
+            let mut shown_row = None;
             egui::Panel::top("status").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // Live while the plot follows the newest samples; a pan
@@ -550,22 +553,28 @@ fn demo(args: &Args) {
                     ui.label(self.stream.status(ui.ctx(), self.frame_ms, seconds));
                 });
                 if self.stream.pattern == retained::Pattern::Ruler {
-                    // The indices shown and how many samples each pixel
-                    // column of the plot covers.
-                    if let Some([min, max]) = self.shown.x {
-                        ui.label(format!(
-                            "Shown: samples {:.0} to {:.0}, {:.3} samples per pixel column",
-                            min.ceil(),
-                            max.floor(),
-                            (max - min) / self.shown.columns.max(1.0),
-                        ));
-                    }
+                    let height = ui.text_style_height(&egui::TextStyle::Body);
+                    let width = ui.available_width();
+                    let (row, _) =
+                        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                    shown_row = Some(row);
                     ui.label(RULER_HELP);
                 }
             });
             let shown = egui::CentralPanel::default()
                 .show(ui, |ui| show_retained(ui, &self.stream))
                 .inner;
+            // The indices shown and how many samples each pixel column of
+            // the plot covers, this frame.
+            if let (Some(row), Some([min, max])) = (shown_row, shown.x) {
+                ui.new_child(egui::UiBuilder::new().max_rect(row))
+                    .label(format!(
+                        "Shown: samples {:.0} to {:.0}, {:.3} samples per pixel column",
+                        min.ceil(),
+                        max.floor(),
+                        (max - min) / shown.columns.max(1.0),
+                    ));
+            }
             self.following = shown.following.unwrap_or(true);
             self.shown = shown;
             ui.ctx().request_repaint();

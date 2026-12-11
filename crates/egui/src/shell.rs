@@ -188,6 +188,10 @@ fn asks_for_colors(policy: crate::AutoFit, now: [f64; 2], last: [f64; 2]) -> Opt
 pub(crate) struct Frame<'a> {
     pub(crate) id: egui::Id,
     pub(crate) options: &'a Options,
+    /// The colours of the `Ui`'s visuals, which a plot without a host
+    /// style writes into its chrome, so its text and axes follow egui's
+    /// dark or light mode.
+    pub(crate) ink: &'a crate::style::VisualsStyle,
     pub(crate) panel: Rect,
     pub(crate) pixels_per_point: f32,
     pub(crate) hidden: &'a [String],
@@ -398,6 +402,8 @@ pub(crate) fn show<R, K: PlotKind>(
     // builder's. A polar or 3D plot keeps its own drag.
     let rectangular = !options.polar && !options.three_d;
     let mut memory: PlotMemory = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
+    // Without a host style, the chrome takes the `Ui`'s colours.
+    let visuals_ink = crate::style::VisualsStyle::of(ui.visuals());
     let request: Option<DragRequest> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(id.with("egui_figure::primary_drag")));
@@ -573,6 +579,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let frame = Frame {
             id,
             options,
+            ink: &visuals_ink,
             panel,
             pixels_per_point,
             hidden: &hidden,
@@ -1037,6 +1044,23 @@ fn update<K: PlotKind>(
             chosen.max[0] = shown.max[0];
         }
     }
+    // Automatic bounds resume too: the window paused while samples
+    // arrived returns to the newest sample at its span, on this frame.
+    if let (Some(newest), true, true, None) = (
+        follow.newest,
+        *follow.following,
+        follow.resume,
+        memory.bounds,
+    ) {
+        let shown = bounds_of(target.config(renderer)?);
+        let span = shown.max[0] - shown.min[0];
+        let mut at_newest = shown;
+        at_newest.min[0] = newest - span;
+        at_newest.max[0] = newest;
+        if at_newest != shown && at_newest.is_valid() {
+            kind.set_bounds(renderer, slot, at_newest)?;
+        }
+    }
     // Per axis, as egui_plot's `bounds_modified`: an axis the user set is
     // held at `memory.bounds`, any other is fitted to the data (G1).
     let automatic = match memory.bounds {
@@ -1144,7 +1168,14 @@ fn update<K: PlotKind>(
                 camera_moved |= view.orbit_view(orbit[0] / ppp, orbit[1] / ppp);
             }
             if let Some((factor, _)) = nav.zoom {
-                camera_moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
+                // The factor that moved, in or out: a scroll zooms on its
+                // vertical factor while the horizontal one stays at 1.
+                let factor = if factor[0].ln().abs() > factor[1].ln().abs() {
+                    factor[0]
+                } else {
+                    factor[1]
+                };
+                camera_moved |= view.zoom_view(f64::from(factor));
             }
             if camera_moved {
                 target.write_config(renderer, view)?;
@@ -1561,9 +1592,8 @@ fn navigation(
         if let Some((axis, at)) = memory.axis_drag
             && response.dragged_by(primary_button)
         {
-            let delta = response.drag_delta()[axis];
-            let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
-            if factor != 1.0 && factor > 0.0 {
+            let factor = drag_zoom(response.drag_delta()[axis]);
+            if factor != 1.0 {
                 let mut zoom = [1.0, 1.0];
                 zoom[axis] = factor;
                 // About the press on this axis, the plot's middle on the other.
@@ -1609,9 +1639,8 @@ fn navigation(
                     && response.dragged_by(button)
                     && options.allow_zoom[axis]
                 {
-                    let delta = response.drag_delta()[axis];
-                    let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
-                    if factor != 1.0 && factor > 0.0 {
+                    let factor = drag_zoom(response.drag_delta()[axis]);
+                    if factor != 1.0 {
                         let mut zoom = [1.0, 1.0];
                         zoom[axis] = factor;
                         let mut centre = memory.plot_rect.map_or(at, |plot| plot.center());
@@ -1820,6 +1849,13 @@ pub(crate) fn bounds_of(config: &Config) -> PlotBounds {
 }
 
 /// Fitted bounds with the builders' default bounds and included values.
+/// The zoom factor of a scale or tick-label drag moved `delta` points this
+/// frame: exponential, so a fast drag keeps zooming the way a slow one
+/// does (`1 + 0.02 delta` reached zero at 50 points and was dropped).
+fn drag_zoom(delta: f32) -> f32 {
+    (0.02 * delta).clamp(-8.0, 8.0).exp()
+}
+
 fn adjust(fitted: PlotBounds, options: &Options) -> PlotBounds {
     let mut x = options.default_x.unwrap_or(fitted.x());
     let mut y = options.default_y.unwrap_or(fitted.y());
@@ -2063,6 +2099,18 @@ pub(crate) fn apply_style(
         }
     }
     Ok(())
+}
+
+/// Writes the visuals' ink into the chrome of a plot without a host style
+/// (colours only: the margins and the x-to-pixel mapping stay).
+pub(crate) fn write_ink(
+    renderer: &mut Renderer,
+    target: Target,
+    ink: &crate::style::VisualsStyle,
+) -> Result<(), Error> {
+    let mut config = target.config(renderer)?.clone();
+    ink.write_ink(&mut config);
+    target.write_config(renderer, config)
 }
 
 /// `styled` with the x-to-pixel mapping of `current`: its chart area, its

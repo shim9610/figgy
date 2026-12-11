@@ -289,7 +289,8 @@ pub struct MonotonicPlot {
 plot_builders!(MonotonicPlot);
 
 impl MonotonicPlot {
-    /// A live plot with the id `id_source`.
+    /// A live plot with the id `id_source` (unique within the parent
+    /// `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),
@@ -567,6 +568,12 @@ impl PlotKind for Live<'_> {
                 })?;
             slot.spec = Some(spec);
             slot.applied_style = None;
+            slot.applied_ink = None;
+        }
+        // Without a host style, the chrome's ink follows egui's mode.
+        if frame.options.style.is_none() && slot.applied_ink.as_ref() != Some(frame.ink) {
+            shell::write_ink(renderer, Target::Monotonic(id), frame.ink)?;
+            slot.applied_ink = Some(frame.ink.clone());
         }
         let restyle = frame.options.style.as_ref().filter(|style| {
             slot.applied_style

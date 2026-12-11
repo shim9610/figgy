@@ -456,6 +456,9 @@ struct Angles {
 }
 
 fn show_angles(ui: &mut egui::Ui, a: &mut Angles) {
+    // Black labels, whatever egui's mode: the tests count their black ink,
+    // and a plot without a style takes its text colour from the `Ui`.
+    ui.visuals_mut().override_text_color = Some(egui::Color32::BLACK);
     let theta: Vec<f64> = (0..=360).map(f64::from).collect();
     let r: Vec<f64> = theta
         .iter()

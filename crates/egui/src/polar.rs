@@ -195,7 +195,8 @@ pub struct PolarPlot {
 plot_builders!(PolarPlot);
 
 impl PolarPlot {
-    /// A polar plot with the id `id_source` (unique among the app's plots).
+    /// A polar plot with the id `id_source` (unique within the
+    /// parent `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),
@@ -368,7 +369,8 @@ pub struct RadarChart {
 plot_builders!(RadarChart);
 
 impl RadarChart {
-    /// A radar chart with the id `id_source` (unique among the app's plots).
+    /// A radar chart with the id `id_source` (unique within the
+    /// parent `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),

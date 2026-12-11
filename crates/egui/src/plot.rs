@@ -56,7 +56,8 @@ pub struct Plot {
 plot_builders!(Plot);
 
 impl Plot {
-    /// A plot with the id `id_source` (unique among the app's plots).
+    /// A plot with the id `id_source` (unique within the
+    /// parent `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),
@@ -826,8 +827,14 @@ impl PlotKind for General<'_> {
             freed?;
             if slot.spec != Some(spec) {
                 slot.applied_style = None;
+                slot.applied_ink = None;
             }
             slot.spec = Some(spec);
+        }
+        // Without a host style, the chrome's ink follows egui's mode.
+        if frame.options.style.is_none() && slot.applied_ink.as_ref() != Some(frame.ink) {
+            shell::write_ink(renderer, Target::Chart(id), frame.ink)?;
+            slot.applied_ink = Some(frame.ink.clone());
         }
         // A 3D plot's camera: the builder's when it changed (the first
         // show, or the host moved it); the user's orbit otherwise.
