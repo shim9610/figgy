@@ -1076,3 +1076,121 @@ fn a_one_axis_link_leaves_the_other_axis_fitting_its_own_data() {
     let b = h.state().b.bounds.expect("bounds");
     assert!(b.max[0] >= 109.0, "b keeps fitting its own data: {b:?}");
 }
+
+// ---- G1: an x-only link leaves y automatic; a y-only move marks y ----
+
+#[test]
+fn a_zoom_in_an_x_linked_plot_leaves_the_others_y_fitting_its_own_data() {
+    let rs = render_state();
+    let group = egui::Id::unique("g1 x only");
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Grow| {
+            let xs: Vec<f64> = (0..10).map(f64::from).collect();
+            let ys: Vec<f64> = (0..10).map(|i| f64::from(i) * s.n as f64 / 9.0).collect();
+            ui.horizontal(|ui| {
+                let r = Plot::new("g1a")
+                    .width(230.0)
+                    .height(300.0)
+                    .link_axis(group, [true, false])
+                    .show(ui, |plot| {
+                        const X: [f64; 2] = [0.0, 9.0];
+                        const Y: [f64; 2] = [-0.25, 0.25];
+                        plot.line(Line::new("a", &X[..], &Y[..]));
+                    });
+                s.a.record(&r);
+                let r = Plot::new("g1b")
+                    .width(230.0)
+                    .height(300.0)
+                    .link_axis(group, [true, false])
+                    .show(ui, |plot| {
+                        plot.line(
+                            Line::new("b", xs.as_slice(), ys.as_slice()).revision(s.revision),
+                        );
+                    });
+                s.b.record(&r);
+            });
+        },
+        Grow {
+            n: 1,
+            revision: 0,
+            a: Seen::default(),
+            b: Seen::default(),
+        },
+    );
+    h.run_steps(3);
+    let own = h.state().b.bounds.expect("bounds");
+    let center = h.state().a.plot_rect.expect("plot").center();
+    h.hover_at(center);
+    h.step();
+    h.event(egui::Event::Zoom(2.0));
+    h.run_steps(3);
+    let a = h.state().a.bounds.expect("bounds");
+    let b = h.state().b.bounds.expect("bounds");
+    assert_eq!(a.x(), b.x(), "x is linked");
+    assert_eq!(b.y(), own.y(), "b's y is its own fit, not a's {:?}", a.y());
+    h.state_mut().n = 500;
+    h.state_mut().revision = 1;
+    h.run_steps(3);
+    let b = h.state().b.bounds.expect("bounds");
+    assert!(b.max[1] >= 500.0, "b's y keeps fitting its own data: {b:?}");
+    assert_eq!(
+        h.state().a.bounds.expect("bounds").x(),
+        b.x(),
+        "x stays linked"
+    );
+}
+
+#[test]
+fn a_scroll_in_y_leaves_x_fitting_the_data() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Grow| {
+            let xs: Vec<f64> = (0..s.n).map(|i| i as f64).collect();
+            let ys: Vec<f64> = xs.iter().map(|x| (x * 0.3).sin()).collect();
+            let r = Plot::new("ymove")
+                .allow_scroll([false, true])
+                .show(ui, |plot| {
+                    plot.line(Line::new("l", xs.as_slice(), ys.as_slice()).revision(s.revision));
+                });
+            s.a.record(&r);
+        },
+        Grow {
+            n: 10,
+            revision: 0,
+            a: Seen::default(),
+            b: Seen::default(),
+        },
+    );
+    h.run_steps(3);
+    let before = h.state().a.bounds.expect("bounds");
+    let center = h.state().a.plot_rect.expect("plot").center();
+    h.hover_at(center);
+    h.step();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 40.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    // egui smooths the wheel over frames: wait until the scroll settles.
+    let mut scrolled = h.state().a.bounds.expect("bounds");
+    for _ in 0..60 {
+        h.step();
+        let now = h.state().a.bounds.expect("bounds");
+        if now == scrolled {
+            break;
+        }
+        scrolled = now;
+    }
+    assert_ne!(scrolled.y(), before.y(), "the scroll moved y");
+    assert_eq!(scrolled.x(), before.x(), "and not x");
+    h.state_mut().n = 200;
+    h.state_mut().revision = 1;
+    h.run_steps(3);
+    let now = h.state().a.bounds.expect("bounds");
+    assert!(now.max[0] >= 199.0, "x still fits the data: {now:?}");
+    assert_eq!(now.y(), scrolled.y(), "the y the user scrolled to stays");
+}
