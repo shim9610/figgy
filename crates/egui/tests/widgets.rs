@@ -58,8 +58,8 @@ impl Seen {
         self.rect = Some(response.response.rect);
         self.plot_rect = response.plot_rect;
         self.bounds = response.bounds;
-        self.hovered = response.hovered.clone();
-        self.selected = response.selected.clone();
+        self.hovered = response.hovered_data.clone();
+        self.selected = response.selected_data.clone();
         self.pointer = response.pointer;
         self.following = response.following;
         self.selected_in_view = response.selected_in_view;

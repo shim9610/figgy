@@ -467,8 +467,8 @@ pub(crate) fn show<R, K: PlotKind>(
             plot_rect: None,
             bounds: None,
             pointer: None,
-            hovered: None,
-            selected: None,
+            hovered_data: None,
+            selected_data: None,
             selected_annotation: None,
             following: None,
             selected_in_view: None,
@@ -846,7 +846,7 @@ pub(crate) fn show<R, K: PlotKind>(
     }
     let cursor = options
         .link_cursor
-        .filter(|_| !options.polar)
+        .filter(|_| !options.polar && !options.three_d)
         .map(|(group, axes)| {
             let shared: Option<CursorMemory> = ui.ctx().data(|data| data.get_temp(group));
             if shown.pointer.is_some() || shared.is_some_and(|shared| shared.owner == id) {
@@ -980,8 +980,8 @@ pub(crate) fn show<R, K: PlotKind>(
         plot_rect: shown.plot_rect,
         bounds: shown.bounds,
         pointer: shown.pointer,
-        hovered: shown.hovered,
-        selected: shown.selected,
+        hovered_data: shown.hovered,
+        selected_data: shown.selected,
         selected_annotation: shown.selected_annotation,
         following: shown.following,
         selected_in_view: shown.selected_in_view,

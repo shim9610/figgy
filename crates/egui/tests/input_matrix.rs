@@ -540,8 +540,9 @@ fn expect_live(config: &Config, input: Input, region: Region) -> (Outcome, Optio
 }
 
 /// The polar, radar, 3D and pie widgets under a plain wheel: they zoom
-/// with it where the policy lets them and hold the page; otherwise the
-/// page scrolls unless the policy keeps the scroll.
+/// with it where the policy and `allow_scroll` let them take both the zoom
+/// and the scroll (a plain wheel is a scroll gesture) and hold the page;
+/// otherwise the page scrolls unless the policy keeps the scroll.
 fn expect_other(config: &Config, widget: Widget) -> Outcome {
     // A pie has no scroll or zoom (`PieChart::input_policy`): the wheel
     // is always the page's.
@@ -551,9 +552,13 @@ fn expect_other(config: &Config, widget: Widget) -> Outcome {
             page: true,
         };
     }
+    let zooms = acts(config.policy.zoom)
+        && acts(config.policy.scroll)
+        && config.scroll[1]
+        && config.zoom.iter().any(|on| *on);
     Outcome {
         axes: [Change::Still; 2],
-        page: !acts(config.policy.zoom) && config.policy.scroll != Propagation::AlwaysConsume,
+        page: !zooms && config.policy.scroll != Propagation::AlwaysConsume,
     }
 }
 

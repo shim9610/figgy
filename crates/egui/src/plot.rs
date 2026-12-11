@@ -9,7 +9,7 @@ use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
 use crate::items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Role, Upload,
 };
-use crate::options::{Options, plot_builders};
+use crate::options::{Options, plot_builders, rectangular_builders};
 use crate::plot3d::View3dSpec;
 use crate::polar::PolarSpec;
 use crate::response::{PlotBounds, PlotResponse};
@@ -35,7 +35,7 @@ use crate::{Error, ExportScale, FiggyContext};
 ///     .show(ui, |plot_ui| {
 ///         plot_ui.line(Line::new("signal", xs, ys).width(2.0).revision(revision));
 ///     });
-/// if let Some(hovered) = &response.hovered {
+/// if let Some(hovered) = &response.hovered_data {
 ///     ui.label(format!("{hovered:?}"));
 /// }
 /// # }
@@ -54,6 +54,7 @@ pub struct Plot {
 }
 
 plot_builders!(Plot);
+rectangular_builders!(Plot);
 
 impl Plot {
     /// A plot with the id `id_source` (unique within the

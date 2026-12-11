@@ -13,7 +13,7 @@ use renderer::{
 
 use crate::buffer::{ErasedTail, MonotonicBuffer};
 use crate::items::color;
-use crate::options::{Options, plot_builders};
+use crate::options::{Options, plot_builders, rectangular_builders};
 use crate::response::{PlotBounds, PlotResponse};
 use crate::shell::{self, Frame, PlotKind};
 use crate::slot::{Target, WidgetSlot};
@@ -287,6 +287,7 @@ pub struct MonotonicPlot {
 }
 
 plot_builders!(MonotonicPlot);
+rectangular_builders!(MonotonicPlot);
 
 impl MonotonicPlot {
     /// A live plot with the id `id_source` (unique within the parent

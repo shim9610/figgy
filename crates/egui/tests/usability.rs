@@ -912,7 +912,7 @@ fn show_keyed(ui: &mut egui::Ui, k: &mut Keyed) {
         })
     };
     k.keys.push(r.interaction.consumed.keys);
-    k.selected = r.selected.is_some();
+    k.selected = r.selected_data.is_some();
     k.rect = Some(r.response.rect);
     k.plot = r.plot_rect;
 }
@@ -1051,25 +1051,33 @@ fn a_bands_explicit_colour_holds_on_both_edges_under_a_named_theme() {
     h.run_steps(3);
     let image = h.render().expect("render");
     let plot = h.state().plot_rect.expect("plot");
-    // Each edge's ink, in the plot's lower and upper halves: the lower
-    // edge runs from y -1 to 1, the upper from 3 to 5, on -1..5.
-    let half = |top: bool| {
-        image
-            .enumerate_pixels()
-            .filter(|(x, y, p)| {
-                let (x, y) = (*x as f32, *y as f32);
-                plot.x_range().contains(x)
-                    && if top {
-                        y < plot.center().y && y > plot.top()
-                    } else {
-                        y > plot.center().y && y < plot.bottom()
-                    }
-                    && near(p, RED, 50)
-            })
-            .count()
+    let bounds = h.state().bounds.expect("bounds");
+    // Along each edge's own curve: the share of pixel columns with red
+    // within two pixels of it (the fill between them is translucent).
+    let along = |edge: &dyn Fn(f64) -> f64| {
+        let (mut hits, mut columns) = (0, 0);
+        for px in (plot.left() as u32 + 6)..(plot.right() as u32 - 6) {
+            let fx = (f64::from(px) - f64::from(plot.left())) / f64::from(plot.width());
+            let x = bounds.min[0] + fx * (bounds.max[0] - bounds.min[0]);
+            if !(0.0..=39.0).contains(&x) {
+                continue;
+            }
+            let fy = (edge(x) - bounds.min[1]) / (bounds.max[1] - bounds.min[1]);
+            let py = plot.bottom() - fy as f32 * plot.height();
+            columns += 1;
+            if (-2..=2).any(|dy| {
+                let y = (py as i32 + dy).clamp(0, image.height() as i32 - 1) as u32;
+                near(image.get_pixel(px, y), RED, 30)
+            }) {
+                hits += 1;
+            }
+        }
+        f64::from(hits) / f64::from(columns.max(1))
     };
-    let (upper_ink, lower_ink) = (half(true), half(false));
-    assert!(upper_ink > 100, "the upper edge is red: {upper_ink}");
-    assert!(lower_ink > 100, "the lower edge is red too: {lower_ink}");
+    let lower_edge = |x: f64| (x * 0.2).sin();
+    let upper_edge = |x: f64| (x * 0.2).sin() + 4.0;
+    let (upper_ink, lower_ink) = (along(&upper_edge), along(&lower_edge));
+    assert!(upper_ink > 0.8, "the upper edge is red: {upper_ink}");
+    assert!(lower_ink > 0.8, "the lower edge is red too: {lower_ink}");
     assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
 }

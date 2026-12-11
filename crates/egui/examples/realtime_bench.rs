@@ -1231,10 +1231,13 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
             .bounds
             .map(|bounds| [bounds.min[0], bounds.max[0], bounds.min[1], bounds.max[1]]),
     );
-    if response.hovered.is_some() {
+    if response.hovered_data.is_some() {
         seen.hovered.set(seen.hovered.get() + 1);
     }
-    let selected = response.selected.as_ref().map(|index| format!("{index:?}"));
+    let selected = response
+        .selected_data
+        .as_ref()
+        .map(|index| format!("{index:?}"));
     if selected.is_some() && selected != *seen.selected.borrow() {
         seen.selections.set(seen.selections.get() + 1);
     }

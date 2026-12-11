@@ -297,60 +297,6 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// A small row of tools in the plot's top right corner (default:
-            /// off): Pan, Box (a primary drag zooms to its box), X and Y (a
-            /// primary drag zooms that axis to its span), Sx and Sy (a
-            /// primary drag scales that axis while it moves) and Fit (back
-            /// to the automatic bounds). The chosen tool decides what a primary
-            /// drag does; the secondary drag's box zoom stays. Rectangular
-            /// plots only: a polar plot, a radar chart or a 3D plot shows
-            /// none.
-            pub fn toolbox(mut self, on: bool) -> Self {
-                self.options.toolbox = on;
-                self
-            }
-
-            /// A primary drag on an axis's tick labels zooms that axis
-            /// (default: on, as in egui_plot): right or down zooms in,
-            /// about the point the drag started at. `bool` or `[x, y]`.
-            /// The typesetting unlocked (`edit_decorations`), the drag
-            /// moves the labels instead. While it can act, the widget
-            /// senses drags even with `primary_drag(DragAction::None)`
-            /// (egui senses per widget); turn it off for every drag over
-            /// the plot to reach the parent.
-            pub fn allow_axis_zoom_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
-                self.options.allow_axis_zoom_drag = on.into();
-                self
-            }
-
-            /// Zoom to a box dragged with the secondary button (default: on):
-            /// an alias of `.secondary_drag(DragAction::BoxZoom)` when on and
-            /// `.secondary_drag(DragAction::None)` when off.
-            pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
-                self.options.secondary_drag = if on {
-                    $crate::DragAction::BoxZoom
-                } else {
-                    $crate::DragAction::None
-                };
-                self
-            }
-
-            /// What a drag with the primary button does on a rectangular
-            /// plot (default [`DragAction::Pan`](crate::DragAction::Pan)).
-            /// A tool chosen at run time (the toolbox or
-            /// `set_primary_drag`) takes its place until reset.
-            pub fn primary_drag(mut self, action: $crate::DragAction) -> Self {
-                self.options.primary_drag = action;
-                self
-            }
-
-            /// What a drag with the secondary button does on a rectangular
-            /// plot (default [`DragAction::BoxZoom`](crate::DragAction::BoxZoom)).
-            pub fn secondary_drag(mut self, action: $crate::DragAction) -> Self {
-                self.options.secondary_drag = action;
-                self
-            }
-
             /// The modifiers this widget zooms with, in place of egui's
             /// `InputOptions` ([`ZoomModifiers`](crate::ZoomModifiers)).
             pub fn zoom_modifiers(mut self, modifiers: $crate::ZoomModifiers) -> Self {
@@ -414,35 +360,6 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// Sets the primary drag action of the plot `id` from code: an
-            /// app's own toolbar, or the built-in toolbox, which shares this
-            /// state. It holds until set again or reset; read it back from
-            /// [`PlotResponse::primary_drag`](crate::PlotResponse::primary_drag).
-            ///
-            /// ```no_run
-            /// # fn ui(ui: &mut egui::Ui) {
-            /// use egui_figure::{DragAction, Plot};
-            ///
-            /// // An id set on the plot, so the toolbar knows it before `show`.
-            /// let id = egui::Id::unique("chart");
-            /// if ui.button("Zoom X").clicked() {
-            ///     Plot::set_primary_drag(ui.ctx(), id, DragAction::ZoomX);
-            /// }
-            /// Plot::new("chart").id(id).show(ui, |plot| {
-            ///     // items
-            /// });
-            /// # }
-            /// ```
-            pub fn set_primary_drag(ctx: &egui::Context, id: egui::Id, action: $crate::DragAction) {
-                $crate::shell::request_primary_drag(ctx, id, Some(action));
-            }
-
-            /// Returns the plot `id`'s primary drag to the builder's
-            /// `.primary_drag(..)`.
-            pub fn reset_primary_drag(ctx: &egui::Context, id: egui::Id) {
-                $crate::shell::request_primary_drag(ctx, id, None);
-            }
-
             /// Let the user select, move and resize the plot's typesetting
             /// with the pointer: the title, the legend, the axes with their
             /// tick labels and titles, the colour bar and the plot area
@@ -493,7 +410,7 @@ macro_rules! plot_builders {
             }
 
             /// Pick the datum under the pointer (default: on): the tooltip
-            /// and [`PlotResponse::hovered`](crate::PlotResponse::hovered).
+            /// and [`PlotResponse::hovered_data`](crate::PlotResponse::hovered_data).
             /// Off, the pointer asks the renderer for nothing.
             ///
             /// With [`Self::select`] off too the plot never asks a pick.
@@ -537,29 +454,6 @@ macro_rules! plot_builders {
                 self
             }
 
-            /// Links the bounds of the plots in group `group` on the axes
-            /// `axes` names (`[x, y]`): panning or zooming one moves the
-            /// others.
-            pub fn link_axis(
-                mut self,
-                group: impl std::hash::Hash + std::fmt::Debug,
-                axes: [bool; 2],
-            ) -> Self {
-                self.options.link_axis = Some((egui::Id::unique(group), axes));
-                self
-            }
-
-            /// Links the cursor of the plots in group `group` on the axes
-            /// `axes` names: the pointer over one draws a line in the others.
-            pub fn link_cursor(
-                mut self,
-                group: impl std::hash::Hash + std::fmt::Debug,
-                axes: [bool; 2],
-            ) -> Self {
-                self.options.link_cursor = Some((egui::Id::unique(group), axes));
-                self
-            }
-
             /// The plot's width, in points (default: the space left).
             pub fn width(mut self, width: f32) -> Self {
                 self.options.width = Some(width);
@@ -590,4 +484,121 @@ macro_rules! plot_builders {
     };
 }
 
+/// The builder methods of a rectangular plot ([`Plot`](crate::Plot) and
+/// [`MonotonicPlot`](crate::MonotonicPlot)): the drag tools, the toolbox,
+/// the tick-label drag and linked axes and cursors, which a polar plot, a
+/// radar chart and a 3D plot do not have.
+macro_rules! rectangular_builders {
+    ($plot:ty) => {
+        impl $plot {
+            /// A small row of tools in the plot's top right corner (default:
+            /// off): Pan, Box (a primary drag zooms to its box), X and Y (a
+            /// primary drag zooms that axis to its span), Sx and Sy (a
+            /// primary drag scales that axis while it moves) and Fit (back
+            /// to the automatic bounds). The chosen tool decides what a primary
+            /// drag does; the secondary drag's box zoom stays. Rectangular
+            /// plots only: a polar plot, a radar chart or a 3D plot shows
+            /// none.
+            pub fn toolbox(mut self, on: bool) -> Self {
+                self.options.toolbox = on;
+                self
+            }
+
+            /// A primary drag on an axis's tick labels zooms that axis
+            /// (default: on, as in egui_plot): right or down zooms in,
+            /// about the point the drag started at. `bool` or `[x, y]`.
+            /// The typesetting unlocked (`edit_decorations`), the drag
+            /// moves the labels instead. While it can act, the widget
+            /// senses drags even with `primary_drag(DragAction::None)`
+            /// (egui senses per widget); turn it off for every drag over
+            /// the plot to reach the parent.
+            pub fn allow_axis_zoom_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
+                self.options.allow_axis_zoom_drag = on.into();
+                self
+            }
+
+            /// Zoom to a box dragged with the secondary button (default: on):
+            /// an alias of `.secondary_drag(DragAction::BoxZoom)` when on and
+            /// `.secondary_drag(DragAction::None)` when off.
+            pub fn allow_boxed_zoom(mut self, on: bool) -> Self {
+                self.options.secondary_drag = if on {
+                    $crate::DragAction::BoxZoom
+                } else {
+                    $crate::DragAction::None
+                };
+                self
+            }
+
+            /// What a drag with the primary button does on a rectangular
+            /// plot (default [`DragAction::Pan`](crate::DragAction::Pan)).
+            /// A tool chosen at run time (the toolbox or
+            /// `set_primary_drag`) takes its place until reset.
+            pub fn primary_drag(mut self, action: $crate::DragAction) -> Self {
+                self.options.primary_drag = action;
+                self
+            }
+
+            /// What a drag with the secondary button does on a rectangular
+            /// plot (default [`DragAction::BoxZoom`](crate::DragAction::BoxZoom)).
+            pub fn secondary_drag(mut self, action: $crate::DragAction) -> Self {
+                self.options.secondary_drag = action;
+                self
+            }
+
+            /// Sets the primary drag action of the plot `id` from code: an
+            /// app's own toolbar, or the built-in toolbox, which shares this
+            /// state. It holds until set again or reset; read it back from
+            /// [`PlotResponse::primary_drag`](crate::PlotResponse::primary_drag).
+            ///
+            /// ```no_run
+            /// # fn ui(ui: &mut egui::Ui) {
+            /// use egui_figure::{DragAction, Plot};
+            ///
+            /// // An id set on the plot, so the toolbar knows it before `show`.
+            /// let id = egui::Id::unique("chart");
+            /// if ui.button("Zoom X").clicked() {
+            ///     Plot::set_primary_drag(ui.ctx(), id, DragAction::ZoomX);
+            /// }
+            /// Plot::new("chart").id(id).show(ui, |plot| {
+            ///     // items
+            /// });
+            /// # }
+            /// ```
+            pub fn set_primary_drag(ctx: &egui::Context, id: egui::Id, action: $crate::DragAction) {
+                $crate::shell::request_primary_drag(ctx, id, Some(action));
+            }
+
+            /// Returns the plot `id`'s primary drag to the builder's
+            /// `.primary_drag(..)`.
+            pub fn reset_primary_drag(ctx: &egui::Context, id: egui::Id) {
+                $crate::shell::request_primary_drag(ctx, id, None);
+            }
+
+            /// Links the bounds of the plots in group `group` on the axes
+            /// `axes` names (`[x, y]`): panning or zooming one moves the
+            /// others.
+            pub fn link_axis(
+                mut self,
+                group: impl std::hash::Hash + std::fmt::Debug,
+                axes: [bool; 2],
+            ) -> Self {
+                self.options.link_axis = Some((egui::Id::unique(group), axes));
+                self
+            }
+
+            /// Links the cursor of the plots in group `group` on the axes
+            /// `axes` names: the pointer over one draws a line in the others.
+            pub fn link_cursor(
+                mut self,
+                group: impl std::hash::Hash + std::fmt::Debug,
+                axes: [bool; 2],
+            ) -> Self {
+                self.options.link_cursor = Some((egui::Id::unique(group), axes));
+                self
+            }
+        }
+    };
+}
+
 pub(crate) use plot_builders;
+pub(crate) use rectangular_builders;

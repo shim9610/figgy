@@ -105,8 +105,8 @@ impl Seen {
         self.rect = Some(r.response.rect);
         self.plot_rect = r.plot_rect;
         self.bounds = r.bounds;
-        self.hovered = r.hovered.clone();
-        self.selected = r.selected.clone();
+        self.hovered = r.hovered_data.clone();
+        self.selected = r.selected_data.clone();
         self.keys |= r.interaction.consumed.keys;
         if let Some(e) = &r.error {
             self.errors.push(e.to_string());

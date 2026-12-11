@@ -226,7 +226,7 @@ impl Dashboard {
                                 .revision(sensors.levels_revision),
                         );
                     });
-                if let Some(hovered) = plot.hovered.as_ref().or(bars.hovered.as_ref()) {
+                if let Some(hovered) = plot.hovered_data.as_ref().or(bars.hovered_data.as_ref()) {
                     self.status = format!("hovering {hovered:?}");
                 }
                 if let Some(error) = plot.error.or(bars.error) {

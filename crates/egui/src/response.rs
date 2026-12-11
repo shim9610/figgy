@@ -234,9 +234,9 @@ pub struct PlotResponse<R> {
     /// The pointer over the plot, in data coordinates.
     pub pointer: Option<[f64; 2]>,
     /// The datum under the pointer, from the last resolved hover pick.
-    pub hovered: Option<DataIndex>,
+    pub hovered_data: Option<DataIndex>,
     /// The selected datum, set by a click or by the arrow keys.
-    pub selected: Option<DataIndex>,
+    pub selected_data: Option<DataIndex>,
     /// The name of the selected annotation (an arrow of an `Arrows` item
     /// is `"name#index"`). Not public while annotations are not (#603).
     #[allow(dead_code)]
