@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "figgy-renderer"
-version = "0.19.4"
+version = "0.19.5"
 dependencies = [
  "arc-swap",
  "bytemuck",

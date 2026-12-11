@@ -11,6 +11,10 @@ at the time. The first crates.io publication is recorded below.
 
 [Usage and gallery](README.md) · [Backend verification](ci/STATUS.md)
 
+## crates.io patch — renderer 0.19.5 / model 0.13.3 / figgy 0.16.1
+
+- **A fit puts one value, or equal values, in view.** An axis fit of an extent with no span (a single point, or values that are all equal) left the axis where it was, so a new chart of one point or of a constant series stayed at 0..1 with its data out of view; a monotonic chart's autoscale of constant samples kept its y range, and of one sample its x range. Every fit path (`Chart::auto_fit_*_extent`, the whole-chart fit, an overlay's or a subplot's axis, the colour bar and `MonotonicRange::Autoscale`) now widens such an extent around its value first, by a tenth of the value's magnitude on each side (0.5 on each side of zero), and then pads it as it pads any other extent: one point at 3 with a 5 % padding fits 2.67..3.33. An empty or non-finite extent is still not fitted. Origin: the zero-span gate of the fit, 35e06095 (first released in renderer 0.12.2), and the monotonic autoscale, f28aa77d (#271, first released in figgy-renderer 0.19.0). Found by `egui_figure`'s stress tests ([#608](https://github.com/shim9610/figgy/pull/608)). No public item or serialized field changes; `figgy-model` is unchanged.
+
 ## crates.io patch — renderer 0.19.4 / model 0.13.3 / figgy 0.16.1
 
 - **A whole-chart fit takes range bars** ([#591](https://github.com/shim9610/figgy/issues/591)). `ChartRef::commit_auto_fit_all` had no block for range-bar series (candles, range bars), so a chart of them fitted empty extents and kept whatever ranges it had: its first bounds, even after its columns grew. It now fits them as `Chart::auto_fit_layer_union` already did: the value axis to the bars' ends and whiskers, a numeric position axis to the slots, from the columns' statistics. Origin: d53602e1 added range bars to the CPU fit but not to `commit_auto_fit_all`; first released in figgy-renderer 0.19.0. No public item or serialized field changes.

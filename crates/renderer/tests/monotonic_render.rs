@@ -1533,6 +1533,46 @@ fn autoscale_fits_x_to_the_grid_and_y_to_the_reduction() {
     );
 }
 
+/// Autoscale of constant samples, and of one sample: an extent with no span
+/// is widened around its value (a tenth of its magnitude on each side, 0.5
+/// around zero), then padded as any other. Before 0.19.5 the axis stayed
+/// where it was, with the samples out of view.
+#[test]
+fn autoscale_of_constant_samples_and_of_one_sample_puts_them_in_view() {
+    let mut r = renderer();
+    let config = bare_config(600, 300, (10.0, 20.0), (-9.0, 9.0));
+    let id = r
+        .register_monotonic_chart(config, vec![monotonic_series(1.0)])
+        .expect("chart");
+    let constant = vec![5.0_f64; 1000];
+    let channels = [constant.as_slice()];
+    let source = MonotonicSlices::new(0.0, 1.0, &channels);
+    r.monotonic_chart(id)
+        .expect("monotonic chart")
+        .set_monotonic("g", &source, MonotonicRange::Autoscale)
+        .expect("autoscale");
+    let fitted = r.monotonic_chart_ref(id).expect("config").config().clone();
+    // 5 ± 0.5, padded by 5 % of that span on each side.
+    assert!(
+        (fitted.left_y.min - 4.45).abs() < 1e-12 && (fitted.left_y.max - 5.55).abs() < 1e-12,
+        "{}..{}",
+        fitted.left_y.min,
+        fitted.left_y.max
+    );
+
+    let one = vec![-2.0_f64];
+    let channels = [one.as_slice()];
+    let source = MonotonicSlices::new(3.0, 1.0, &channels);
+    r.monotonic_chart(id)
+        .expect("monotonic chart")
+        .set_monotonic("g", &source, MonotonicRange::Autoscale)
+        .expect("autoscale one sample");
+    let fitted = r.monotonic_chart_ref(id).expect("config").config();
+    assert_eq!((fitted.bottom_x.min, fitted.bottom_x.max), (2.7, 3.3));
+    assert!(fitted.left_y.min < -2.0 && -2.0 < fitted.left_y.max);
+    assert!(needs(&r, id).is_empty());
+}
+
 /// Autoscale with several channels fits each y axis once, to the union of
 /// the channels drawn on it: two channels on the base axis share one range
 /// that holds both, whichever comes last, and a channel on an overlay fits
