@@ -86,7 +86,8 @@ pub(crate) trait PlotKind {
         plot: Rect,
     ) -> Result<(), Error>;
 
-    /// The item names in legend order.
+    /// The names of the legend's rows, in order: the items that have an
+    /// entry (an empty item has none).
     fn item_names(&self) -> Vec<&str>;
 
     /// A key of the data the plot uploads (each column's revision and
@@ -98,6 +99,7 @@ pub(crate) trait PlotKind {
 
     /// The column uploads asked of the renderer since the last call, taken
     /// (test support).
+    #[cfg(feature = "test-internals")]
     fn upload_attempts(&self) -> u64 {
         0
     }
@@ -232,15 +234,23 @@ struct PlotMemory {
     box_axes: [bool; 2],
     /// The toolbox's Fit, applied on the next frame.
     fit: bool,
+    /// Which axes hold bounds the user set (here or in a linked plot), as
+    /// egui_plot's `bounds_modified`; the others are automatic.
+    user: [bool; 2],
+    /// The bounds the plot showed last frame: where an unlinked axis
+    /// starts when a link writes the other (G1).
+    shown: Option<PlotBounds>,
     /// The data the renderer refused last ([`PlotKind::upload_key`]) and
     /// why: the same data is not uploaded again.
     refused: Option<Refusal>,
 }
 
-/// A refused upload: the key of the data refused, the item and the reason.
+/// A refused upload: the key of the data refused, the context's free count
+/// then, the item and the reason.
 #[derive(Clone, Debug)]
 struct Refusal {
     key: u64,
+    freed: u64,
     item: String,
     reason: String,
 }
@@ -261,6 +271,16 @@ struct DragRequest(Option<DragAction>);
 
 /// Asks the plot `id` to take `action` as its primary drag from its next
 /// frame (`None`: the builder's again).
+/// Removes what `ctx`'s memory keeps for the plot or pie `id`.
+pub(crate) fn forget_memory(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| {
+        data.remove::<PlotMemory>(id);
+        data.remove::<DragRequest>(id.with("egui_figure::primary_drag"));
+        data.remove::<bool>(follow_request_id(id));
+        data.remove::<Option<DataIndex>>(id.with("egui_figure::pie_selected"));
+    });
+}
+
 pub(crate) fn request_primary_drag(ctx: &egui::Context, id: egui::Id, action: Option<DragAction>) {
     ctx.data_mut(|data| {
         data.insert_temp(id.with("egui_figure::primary_drag"), DragRequest(action))
@@ -278,6 +298,10 @@ pub(crate) fn follow_request_id(id: egui::Id) -> egui::Id {
 struct LinkMemory {
     bounds: PlotBounds,
     generation: u64,
+    /// The bounds came from a fit or a reset, not from the user (as
+    /// egui_plot's `bounds_modified`): a linked plot keeps fitting its own
+    /// data instead of holding them as the user's (N4).
+    auto: bool,
 }
 
 /// The pointer a cursor group shares, by the group's id.
@@ -320,6 +344,8 @@ struct Shown {
     plot_rect: Option<egui::Rect>,
     following: Option<bool>,
     selected_in_view: Option<bool>,
+    /// The automatic bounds were fitted this frame (a reset, new data).
+    fitted: bool,
 }
 
 /// Whether a widget takes drags and clicks at all: egui senses per widget,
@@ -390,7 +416,7 @@ pub(crate) fn show<R, K: PlotKind>(
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    if response.has_focus() && options.input.keys.acts() {
+    if response.has_focus() && options.input.keys.acts() && options.select {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -434,14 +460,32 @@ pub(crate) fn show<R, K: PlotKind>(
         && shared.generation > memory.link_seen
     {
         memory.link_seen = shared.generation;
-        let mut bounds = memory.bounds.unwrap_or(shared.bounds);
+        // Per axis, as egui_plot's `bounds_modified`: a linked axis takes
+        // the group's state (the user's bounds, or automatic ones); an
+        // unlinked axis keeps this plot's own (N4, F3).
         for (axis, linked) in axes.into_iter().enumerate() {
             if linked {
-                bounds.min[axis] = shared.bounds.min[axis];
-                bounds.max[axis] = shared.bounds.max[axis];
+                memory.user[axis] = !shared.auto;
             }
         }
-        memory.bounds = Some(bounds);
+        if memory.user == [false, false] {
+            // Automatic on every axis: the plot fits its own data.
+            if memory.bounds.take().is_some() {
+                memory.fit = true;
+            }
+        } else {
+            // Only the linked axes are written. An unlinked axis starts
+            // from this plot's own bounds and stays automatic unless the
+            // user set it: `update` fits it per axis (G1).
+            let mut bounds = memory.bounds.or(memory.shown).unwrap_or(shared.bounds);
+            for (axis, linked) in axes.into_iter().enumerate() {
+                if linked {
+                    bounds.min[axis] = shared.bounds.min[axis];
+                    bounds.max[axis] = shared.bounds.max[axis];
+                }
+            }
+            memory.bounds = Some(bounds);
+        }
     }
 
     // A live plot follows its newest samples until the user pans back, and
@@ -474,7 +518,9 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut consumed = Consumed::default();
     // The keys the widget acted on are taken from egui's input, so a
     // parent does not act on them too.
-    if options.input.keys.acts() && response.has_focus() {
+    // `.select(false)` acts on no key, so it takes none (the parent
+    // keeps them).
+    if options.input.keys.acts() && options.select && response.has_focus() {
         ui.input_mut(|input| {
             for key in [
                 egui::Key::ArrowLeft,
@@ -502,6 +548,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let crate::context::FiggyState {
             renderer,
             widgets,
+            freed,
             #[cfg(feature = "test-internals")]
             upload_attempts,
             ..
@@ -524,8 +571,11 @@ pub(crate) fn show<R, K: PlotKind>(
         };
         #[cfg(not(feature = "test-internals"))]
         let count = |_: &K| {};
+        let freed = *freed;
         if let Some(refused) = &memory.refused {
-            if upload_key == Some(refused.key) {
+            // The same data, and no memory freed since: refused again
+            // without asking the renderer.
+            if upload_key == Some(refused.key) && refused.freed == freed {
                 return failed(refused.error());
             }
             memory.refused = None;
@@ -534,6 +584,7 @@ pub(crate) fn show<R, K: PlotKind>(
             if let (Some(key), Error::UploadRefused { item, reason }) = (upload_key, &error) {
                 memory.refused = Some(Refusal {
                     key,
+                    freed,
                     item: item.clone(),
                     reason: reason.clone(),
                 });
@@ -556,6 +607,7 @@ pub(crate) fn show<R, K: PlotKind>(
         slot.panel_px = panel;
         slot.offset_px = offset;
         let error = slot.prepare_error.take().map(Error::Figgy);
+        let fits_before = slot.fits;
         let updated = update(
             renderer,
             slot,
@@ -650,6 +702,7 @@ pub(crate) fn show<R, K: PlotKind>(
             plot_rect,
             following: live.map(|_| following),
             selected_in_view,
+            fitted: slot.fits != fits_before || nav.reset,
         }
     });
     let shown = shown.unwrap_or_else(failed);
@@ -668,11 +721,35 @@ pub(crate) fn show<R, K: PlotKind>(
         }
         ui.ctx().request_repaint();
     }
-    if let (Some((group, _, shared)), true, Some(bounds)) = (link, wrote_bounds, memory.bounds) {
+    // The bounds the user set, and those a reset or a fit chose, reach the
+    // linked plots (B7). A fit is shared as automatic only when every linked axis is
+    // automatic: a fit of an unlinked axis leaves the group alone (G1).
+    let linked_automatic = link.is_some_and(|(_, axes, _)| {
+        (0..2).all(|axis| !axes[axis] || memory.bounds.is_none() || !memory.user[axis])
+    });
+    // A move reaches the group when it moved a linked axis.
+    let moved_linked =
+        link.is_some_and(|(_, axes, _)| (0..2).any(|axis| axes[axis] && moved[axis]));
+    let published = if wrote_bounds && moved_linked {
+        memory.bounds
+    } else if shown.fitted && linked_automatic {
+        memory.bounds.or(shown.bounds)
+    } else {
+        None
+    };
+    if let (Some((group, _, shared)), Some(bounds)) = (link, published) {
         let generation = shared.map_or(0, |shared| shared.generation) + 1;
         memory.link_seen = generation;
+        let auto = !(wrote_bounds && moved_linked);
         ui.ctx().data_mut(|data| {
-            data.insert_temp(group, LinkMemory { bounds, generation });
+            data.insert_temp(
+                group,
+                LinkMemory {
+                    bounds,
+                    generation,
+                    auto,
+                },
+            );
         });
     }
     let cursor = options
@@ -694,6 +771,7 @@ pub(crate) fn show<R, K: PlotKind>(
             (shared, axes)
         });
     memory.plot_rect = shown.plot_rect;
+    memory.shown = shown.bounds;
     ui.ctx()
         .data_mut(|data| data.insert_temp(id, memory.clone()));
 
@@ -846,6 +924,7 @@ fn failed(error: Error) -> Shown {
         plot_rect: None,
         following: None,
         selected_in_view: None,
+        fitted: false,
     }
 }
 
@@ -873,6 +952,7 @@ fn update<K: PlotKind>(
     // the user's are applied when the chart drifted from them.
     if nav.reset {
         memory.bounds = None;
+        memory.user = [false, false];
         slot.fitted = None;
         // A double click on a live plot resumes the follow, autoscaled.
         *follow.following = follow.newest.is_some();
@@ -896,56 +976,72 @@ fn update<K: PlotKind>(
             chosen.max[0] = shown.max[0];
         }
     }
-    match memory.bounds {
-        None => {
-            // A data revision or a document change: the plot asks the
-            // renderer for a fit on the first data, when the document
-            // changed, and after that only when its policy says the data
-            // calls for one. Bounds the host fixed on both axes are written
-            // and never fitted.
-            let key = (slot.data_generation, slot.spec.unwrap_or(0));
-            if slot.fitted != Some(key) {
-                let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
-                let extents = kind.data_extents(renderer, frame)?;
-                let first = slot.fitted.map(|(_, spec)| spec) != Some(key.1);
-                let shown = bounds_of(target.config(renderer)?);
-                let fit = first
-                    || match (extents, slot.fit_extents) {
-                        (Some(now), Some(last)) => {
-                            !fixed
-                                && (slot.reshaped
-                                    || asks_for_fit(frame.options.auto_fit, now, last, shown))
-                        }
-                        // The kind cannot read its data's extents: fit.
-                        _ => !fixed || slot.fit_extents.is_none(),
-                    };
-                if fit {
-                    kind.auto_fit(renderer, slot, !fixed)?;
-                    if !fixed {
-                        slot.fits += 1;
+    // Per axis, as egui_plot's `bounds_modified`: an axis the user set is
+    // held at `memory.bounds`, any other is fitted to the data (G1).
+    let automatic = match memory.bounds {
+        None => [true, true],
+        Some(_) => [!memory.user[0], !memory.user[1]],
+    };
+    if automatic != [false, false] {
+        // A data revision or a change of the series set: the plot asks
+        // the renderer for a fit on the first data, when the series set
+        // changed, and after that only when its policy says the data
+        // calls for one. Bounds the host fixed on both axes are written
+        // and never fitted.
+        // The shape, not the whole document: a title or a label that
+        // changes asks no fit (B3).
+        let key = (slot.data_generation, slot.shape.unwrap_or(0));
+        if slot.fitted != Some(key) {
+            let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
+            let extents = kind.data_extents(renderer, frame)?;
+            let first = slot.fitted.map(|(_, spec)| spec) != Some(key.1);
+            let shown = bounds_of(target.config(renderer)?);
+            let fit = first
+                || match (extents, slot.fit_extents) {
+                    (Some(now), Some(last)) => {
+                        !fixed
+                            && (slot.reshaped
+                                || asks_for_fit(frame.options.auto_fit, now, last, shown))
                     }
-                    let fitted = bounds_of(target.config(renderer)?);
-                    let adjusted = adjust(fitted, frame.options);
-                    if adjusted != fitted && adjusted.is_valid() {
-                        kind.set_bounds(renderer, slot, adjusted)?;
-                    }
-                    slot.fit_extents = extents.or(Some(DataExtents::EMPTY));
-                    slot.reshaped = false;
-                } else if let (Some(now), Some(mut last)) = (extents, slot.fit_extents)
-                    && let Some(color) =
-                        asks_for_colors(frame.options.auto_fit, now.color, last.color)
-                {
-                    kind.fit_colors(renderer, slot, color)?;
-                    last.color = color;
-                    slot.fit_extents = Some(last);
+                    // The kind cannot read its data's extents: fit.
+                    _ => !fixed || slot.fit_extents.is_none(),
+                };
+            if fit {
+                kind.auto_fit(renderer, slot, !fixed)?;
+                if !fixed {
+                    slot.fits += 1;
                 }
-                slot.fitted = Some(key);
+                let fitted = bounds_of(target.config(renderer)?);
+                let adjusted = adjust(fitted, frame.options);
+                if adjusted != fitted && adjusted.is_valid() {
+                    kind.set_bounds(renderer, slot, adjusted)?;
+                }
+                slot.fit_extents = extents.or(Some(DataExtents::EMPTY));
+                slot.reshaped = false;
+            } else if let (Some(now), Some(mut last)) = (extents, slot.fit_extents)
+                && let Some(color) = asks_for_colors(frame.options.auto_fit, now.color, last.color)
+            {
+                kind.fit_colors(renderer, slot, color)?;
+                last.color = color;
+                slot.fit_extents = Some(last);
+            }
+            slot.fitted = Some(key);
+        }
+    }
+    if let Some(chosen) = memory.bounds {
+        // The user's axes are applied when the chart drifted from them; an
+        // automatic axis keeps what the fit chose.
+        let shown = bounds_of(target.config(renderer)?);
+        let mut bounds = chosen;
+        for axis in 0..2 {
+            if automatic[axis] {
+                bounds.min[axis] = shown.min[axis];
+                bounds.max[axis] = shown.max[axis];
             }
         }
-        Some(bounds) => {
-            if bounds_of(target.config(renderer)?) != bounds && bounds.is_valid() {
-                kind.set_bounds(renderer, slot, bounds)?;
-            }
+        memory.bounds = Some(bounds);
+        if shown != bounds && bounds.is_valid() {
+            kind.set_bounds(renderer, slot, bounds)?;
         }
     }
 
@@ -1009,6 +1105,15 @@ fn update<K: PlotKind>(
             }
         }
         if let Some([x0, y0, x1, y1]) = nav.boxed {
+            // On a live plot the box's x is held to the plot area: one
+            // ending in the right margin keeps its span from where the user
+            // pressed to the plot's edge (B5).
+            let (x0, x1) = if follow.newest.is_some() {
+                let (left, right) = (area.x as f32, (area.x + area.width) as f32);
+                (x0.clamp(left, right), x1.clamp(left, right))
+            } else {
+                (x0, x1)
+            };
             let a = px_to_data([x0, y0], area, current);
             let b = px_to_data([x1, y1], area, current);
             // A box zooms the axes its tool names; the others keep theirs.
@@ -1033,9 +1138,10 @@ fn update<K: PlotKind>(
                 next,
                 newest,
                 area,
-                // A drag or scroll mostly along x, or a box, moves the
-                // window in x; one mostly along y is a y pan.
-                (nav.boxed.is_some() && nav.boxed_axes[0]) || pan[0].abs() > pan[1].abs(),
+                // A drag or scroll mostly along x moves the window in x;
+                // one mostly along y is a y pan. A box in x is its own move.
+                pan[0].abs() > pan[1].abs(),
+                nav.boxed.is_some() && nav.boxed_axes[0],
                 follow.following,
             );
             // x navigation stays inside what the host lent: a zoom out
@@ -1068,6 +1174,10 @@ fn update<K: PlotKind>(
         if next != current && next.is_valid() {
             *moved = [next.x() != current.x(), next.y() != current.y()];
             memory.bounds = Some(next);
+            // Only the axes the move changed are the user's (as egui_plot).
+            for axis in 0..2 {
+                memory.user[axis] |= moved[axis];
+            }
             kind.set_bounds(renderer, slot, next)?;
             *wrote_bounds = true;
         }
@@ -1102,12 +1212,16 @@ struct Follow<'a> {
 /// - **Paused.** The window is where the user puts it. Panning its right
 ///   edge forward to within a pixel column of the newest sample resumes
 ///   the follow at the newest sample.
+/// - **A box in x** (`x_box`) zooms to its span. Its right edge within a
+///   pixel column of the newest sample keeps (or resumes) the follow at
+///   the box's span; a box that ends before it pauses on the box.
 fn followed(
     current: PlotBounds,
     mut next: PlotBounds,
     newest: f64,
     area: Rect,
     x_pan: bool,
+    x_box: bool,
     following: &mut bool,
 ) -> PlotBounds {
     // No x movement: nothing to keep or drop. (Recomputing the edges from
@@ -1116,6 +1230,23 @@ fn followed(
         return next;
     }
     let span = next.max[0] - next.min[0];
+    let column = span / f64::from(area.width.max(1));
+    if x_box {
+        // A box zooms to its span (B5). One whose right edge reaches the
+        // newest sample keeps a following window following, at the box's
+        // span; one that ends before it pauses there.
+        if *following && next.max[0] >= current.max[0].min(newest) - column {
+            next.max[0] = current.max[0];
+            next.min[0] = current.max[0] - span;
+        } else if next.max[0] >= newest - column {
+            *following = true;
+            next.max[0] = newest;
+            next.min[0] = newest - span;
+        } else {
+            *following = false;
+        }
+        return next;
+    }
     if *following {
         if x_pan && next.max[0] < current.max[0] {
             *following = false;
@@ -1130,7 +1261,6 @@ fn followed(
             next.min[0] = current.max[0] - span;
         }
     } else if next.max[0] > current.max[0] {
-        let column = span / f64::from(area.width.max(1));
         if next.max[0] >= newest - column {
             *following = true;
             next.max[0] = newest;
@@ -1160,7 +1290,7 @@ fn within_x(mut bounds: PlotBounds, oldest: f64, newest: f64) -> PlotBounds {
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
-/// per item (`count`, hidden items included).
+/// per entry (`count`: the items with an entry, hidden ones included).
 fn legend_entry_at(
     config: &Config,
     slot: &WidgetSlot,
@@ -1434,13 +1564,21 @@ fn navigation(
                 continue;
             };
             if response.drag_started_by(button) {
-                memory.box_start = response.interact_pointer_pos();
+                // Where the button went down, not where the drag was
+                // recognised a few points later.
+                memory.box_start = ui
+                    .input(|input| input.pointer.press_origin())
+                    .or_else(|| response.interact_pointer_pos());
                 memory.box_axes = axes;
             }
             if response.drag_stopped_by(button)
                 && let (Some(start), Some(end)) =
                     (memory.box_start.take(), response.interact_pointer_pos())
             {
+                // Held to the widget: a box over the tick labels zooms as
+                // the input table says. A box past the plot's right edge on
+                // a following live plot is a box, not a forward pan
+                // (`followed`, B5).
                 let a = start.clamp(rect.min, rect.max);
                 let b = end.clamp(rect.min, rect.max);
                 let wide = !axes[0] || (a.x - b.x).abs() > 4.0;
@@ -1813,6 +1951,7 @@ fn gather(
                 .primary_down()
                 .then_some([delta.x * pixels_per_point, delta.y * pixels_per_point]),
             release: pointer.primary_released(),
+            down: pointer.primary_down(),
             hover,
             step,
             escape: key(egui::Key::Escape),

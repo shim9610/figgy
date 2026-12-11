@@ -289,6 +289,7 @@ impl<'a> Plot3DUi<'a> {
 /// surface's peak stays off the box's lid.
 pub struct Surface<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     y: Source<'a>,
     columns: Vec<Source<'a>>,
@@ -321,6 +322,7 @@ impl<'a> Surface<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             y: borrow(y),
             columns: columns.into_iter().map(|column| borrow(column)).collect(),
@@ -352,6 +354,18 @@ impl<'a> Surface<'a> {
     /// The data's revision ([`Line::revision`](crate::Line::revision)).
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = revision;
+        self
+    }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind, and a renamed item is a new one that uploads its data
+    /// again. Set an id for a label carrying a live value (`"signal (60
+    /// fps)"`), and when the host reorders same-named items.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
         self
     }
 
@@ -405,6 +419,7 @@ impl<'a> Surface<'a> {
 /// A line through the points `(x[i], y[i], z[i])`.
 pub struct Line3D<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     y: Source<'a>,
     z: Source<'a>,
@@ -423,6 +438,7 @@ impl<'a> Line3D<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             y: borrow(y),
             z: borrow(z),
@@ -447,6 +463,18 @@ impl<'a> Line3D<'a> {
     /// The data's revision ([`Line::revision`](crate::Line::revision)).
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = revision;
+        self
+    }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind, and a renamed item is a new one that uploads its data
+    /// again. Set an id for a label carrying a live value (`"signal (60
+    /// fps)"`), and when the host reorders same-named items.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
         self
     }
 
@@ -479,6 +507,7 @@ impl<'a> Line3D<'a> {
 /// Markers at the points `(x[i], y[i], z[i])`.
 pub struct Points3D<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     y: Source<'a>,
     z: Source<'a>,
@@ -500,6 +529,7 @@ impl<'a> Points3D<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             y: borrow(y),
             z: borrow(z),
@@ -546,6 +576,18 @@ impl<'a> Points3D<'a> {
     /// The data's revision ([`Line::revision`](crate::Line::revision)).
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = revision;
+        self
+    }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind, and a renamed item is a new one that uploads its data
+    /// again. Set an id for a label carrying a live value (`"signal (60
+    /// fps)"`), and when the host reorders same-named items.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
         self
     }
 

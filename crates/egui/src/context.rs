@@ -45,6 +45,9 @@ pub(crate) struct FiggyState {
     pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
     /// The pie charts, by id: each its radial chart and last frame.
     pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
+    /// Moves whenever plots' GPU memory is freed (a forget): a refused
+    /// upload is tried again after it moved.
+    pub(crate) freed: u64,
     /// The column uploads each plot asked of the renderer, refused ones
     /// included: test support (`test-internals`).
     #[cfg(feature = "test-internals")]
@@ -181,6 +184,7 @@ impl FiggyContext {
                 renderer,
                 widgets: HashMap::new(),
                 pies: HashMap::new(),
+                freed: 0,
                 #[cfg(feature = "test-internals")]
                 upload_attempts: HashMap::new(),
             });
@@ -251,18 +255,24 @@ impl FiggyContext {
         self.with_state(|state| state.upload_attempts.get(&id).copied().unwrap_or(0))
     }
 
-    /// Removes the plot `id`'s chart, its columns and its registry entry.
-    /// A plot shown again is created afresh.
-    pub fn forget(&self, id: egui::Id) -> Result<(), Error> {
+    /// Removes the plot `id`'s chart, its columns and its registry entry,
+    /// and what `ctx`'s memory keeps for it (its bounds, hidden items,
+    /// tool, selection and refused upload). A plot shown again is created
+    /// afresh, and a plot whose upload was refused tries again (B13).
+    pub fn forget(&self, ctx: &egui::Context, id: egui::Id) -> Result<(), Error> {
+        crate::shell::forget_memory(ctx, id);
         self.with_state(|state| {
-            if let Some(pie) = state.pies.remove(&id) {
-                pie.release(&mut state.renderer)?;
-            }
-            if let Some(slot) = state.widgets.remove(&id) {
-                slot.release(&mut state.renderer)
-            } else {
-                Ok(())
-            }
+            // Both entries go even when releasing one fails.
+            let pie = state
+                .pies
+                .remove(&id)
+                .map(|pie| pie.release(&mut state.renderer));
+            let slot = state
+                .widgets
+                .remove(&id)
+                .map(|slot| slot.release(&mut state.renderer));
+            state.freed += 1;
+            pie.unwrap_or(Ok(())).and(slot.unwrap_or(Ok(())))
         })?
     }
 

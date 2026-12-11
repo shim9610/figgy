@@ -24,6 +24,8 @@ pub(crate) struct Events {
     pub(crate) drag: Option<[f32; 2]>,
     /// The primary button was released.
     pub(crate) release: bool,
+    /// The primary button is down.
+    pub(crate) down: bool,
     /// The pointer over the widget, when it is.
     pub(crate) hover: Option<[f32; 2]>,
     /// Arrow keys while the widget has focus.
@@ -103,7 +105,9 @@ pub(crate) fn handle(
         let pan = drag(renderer, slot, target, dx, dy, events.plot_drag_pans)?;
         outcome.pan = [outcome.pan[0] + pan[0], outcome.pan[1] + pan[1]];
     }
-    if slot.pointer.pressed && events.release {
+    // A release the widget did not see (it was not shown that frame) ends
+    // the gesture as a release would (B11).
+    if slot.pointer.pressed && (events.release || !events.down) {
         slot.pointer.pressed = false;
         outcome.plot_resize = release(renderer, &mut slot.pointer, target, events.select)?;
     }

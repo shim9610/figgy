@@ -90,7 +90,23 @@ impl PolarSpec {
 
     /// The document's polar options, keeping what the user dragged in
     /// `current` (the radius label ray's angle).
-    pub(crate) fn options(&self, current: Option<&PolarOptions>) -> PolarOptions {
+    /// The radius label ray the builders ask for: the host's, or half a
+    /// spoke past the top, off the 90° spoke's label (a radar's first
+    /// category) and between two spokes.
+    pub(crate) fn host_ray(&self) -> f64 {
+        self.ray.unwrap_or(90.0 + self.spoke_degrees() / 2.0)
+    }
+
+    /// The document's polar options over `current`'s. The radius label
+    /// ray: the builders' when they ask for another than they did when the
+    /// document was last written (`written`, B8: the host's
+    /// `radius_label_angle` or a radar's category count changed); else the
+    /// document's own, where the user may have dragged it.
+    pub(crate) fn options(
+        &self,
+        current: Option<&PolarOptions>,
+        written: Option<f64>,
+    ) -> PolarOptions {
         let mut options = PolarOptions::new()
             .with_zero_angle_degrees(self.zero)
             .with_clockwise(self.clockwise)
@@ -100,13 +116,11 @@ impl PolarSpec {
             .with_grid_shape(self.grid)
             // The centre's label sits on the data drawn there.
             .with_hide_first_radius_label(true);
-        // The radius labels' ray: where the user dragged it, or half a spoke
-        // past the top, off the 90° spoke's label (a radar's first
-        // category) and between two spokes.
-        options.radial_label_angle_degrees = current
+        let host = self.host_ray();
+        let kept = current
             .and_then(|current| current.radial_label_angle_degrees)
-            .or(self.ray)
-            .or(Some(90.0 + self.spoke_degrees() / 2.0));
+            .filter(|_| written.is_some_and(|written| written.to_bits() == host.to_bits()));
+        options.radial_label_angle_degrees = Some(kept.unwrap_or(host));
         options.radius_labels_skipped = self.skipped;
         options
     }

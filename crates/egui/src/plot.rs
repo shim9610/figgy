@@ -189,6 +189,50 @@ pub(crate) struct General<'a> {
     hidden: Vec<String>,
     /// The column uploads asked of the renderer this frame.
     attempts: std::cell::Cell<u64>,
+    /// Each item's identity (`item_keys`), by index: its columns, summary
+    /// and selection follow it, not its place in the list.
+    keys: Vec<u64>,
+    /// The kind-and-name groups whose order shifted this frame (N3): a
+    /// pick on one of their items ends.
+    shifted: std::collections::HashSet<u64>,
+}
+
+/// Each item's identity: its kind, its name and, for items of one kind
+/// sharing a name, their order among them. An item removed or moved keeps
+/// its identity, so the next item never draws its columns (B1).
+fn item_keys(items: &[Item<'_>]) -> Vec<u64> {
+    let mut seen: std::collections::HashMap<(std::mem::Discriminant<Item<'_>>, &str), u64> =
+        std::collections::HashMap::new();
+    items
+        .iter()
+        .map(|item| {
+            let kind = std::mem::discriminant(item);
+            if let Some(id) = item.explicit_id() {
+                // The host's id: the item's identity whatever its name and
+                // place (N2).
+                return shell::fingerprint(|hasher| {
+                    kind.hash(hasher);
+                    id.hash(hasher);
+                });
+            }
+            let nth = seen.entry((kind, item.name())).or_insert(0);
+            let key = shell::fingerprint(|hasher| {
+                kind.hash(hasher);
+                item.name().hash(hasher);
+                nth.hash(hasher);
+            });
+            *nth += 1;
+            key
+        })
+        .collect()
+}
+
+/// The group an item without an id is told apart in: its kind and name.
+fn name_group(item: &Item<'_>) -> u64 {
+    shell::fingerprint(|hasher| {
+        std::mem::discriminant(item).hash(hasher);
+        item.name().hash(hasher);
+    })
 }
 
 impl<'a> General<'a> {
@@ -197,7 +241,10 @@ impl<'a> General<'a> {
         marks: Vec<Mark<'a>>,
         polar: Option<PolarSpec>,
     ) -> Self {
+        let keys = item_keys(&items);
         Self {
+            keys,
+            shifted: std::collections::HashSet::new(),
             items,
             marks,
             polar,
@@ -216,9 +263,10 @@ impl<'a> General<'a> {
     }
 }
 
-/// The internal id of an item's column: never shown to the host.
-fn column_id(plot: egui::Id, index: usize, role: crate::items::Role) -> String {
-    format!("egui_figure/{:016x}/{index}/{role}", plot.value())
+/// The internal id of an item's column, by the item's identity
+/// (`item_keys`): never shown to the host.
+fn column_id(plot: egui::Id, key: u64, role: crate::items::Role) -> String {
+    format!("egui_figure/{:016x}/{key:016x}/{role}", plot.value())
 }
 
 impl General<'_> {
@@ -242,9 +290,10 @@ impl General<'_> {
                     known = false;
                     return;
                 }
-                let Ok(column) =
-                    renderer::Chart::slot_extent(renderer, &column_id(plot, index, role))
-                else {
+                let Ok(column) = renderer::Chart::slot_extent(
+                    renderer,
+                    &column_id(plot, self.keys[index], role),
+                ) else {
                     known = false;
                     return;
                 };
@@ -321,10 +370,14 @@ impl General<'_> {
 
     /// The document and the visible series, written from the builders and
     /// items over `base`.
+    /// `host_ray` is the radius label ray the host's builders asked for
+    /// when the document was last written: a ray the user dragged is kept
+    /// until the host asks for another.
     fn document(
         &self,
         base: renderer::Config,
         frame: &Frame<'_>,
+        host_ray: Option<f64>,
     ) -> (renderer::Config, Vec<SeriesConfig>) {
         let mut config = base;
         // Every series, with whether its item is hidden, and the legend's
@@ -339,7 +392,7 @@ impl General<'_> {
             item.write_series(
                 index,
                 frame.pixels_per_point,
-                |role| column_id(frame.id, index, role),
+                |role| column_id(frame.id, self.keys[index], role),
                 &mut written,
             );
             let hidden = frame.hidden.iter().any(|name| name == item.name());
@@ -388,6 +441,10 @@ impl General<'_> {
                 colorbar.colormap = map.clone();
             }
             config.colorbar = Some(colorbar);
+        } else {
+            // Nothing reads a colour bar (points no longer coloured by
+            // height, a heatmap removed): it goes (B12).
+            config.colorbar = None;
         }
         // A 3D plot's box and camera (the one the user orbited to).
         if let Some(view) = &self.view_3d {
@@ -404,7 +461,7 @@ impl General<'_> {
                 config.bottom_x.categories = Some(names.into());
             }
             let current = config.polar().cloned();
-            config.set_polar(Some(polar.options(current.as_ref())));
+            config.set_polar(Some(polar.options(current.as_ref(), host_ray)));
             write_angle_labels(&mut config, polar.angle_labels);
         }
         shell::write_chrome(&mut config, frame.options, &legend);
@@ -439,8 +496,17 @@ impl General<'_> {
             .ok()
             .map_or(0.0, |area| f64::from(area.0.width));
         // A data selection on a series whose summary changed names a row
-        // of the old summary: it ends.
-        let mut stale: Option<String> = None;
+        // of the old summary: it ends, whichever candle series it is on
+        // (R1: every changed series counts, not only the last).
+        let selected = |series: &str| {
+            config.picked_data.as_ref().is_some_and(|selection| {
+                selection
+                    .refs
+                    .iter()
+                    .any(|picked| picked.series_id() == series)
+            })
+        };
+        let mut drop_selection = false;
         for (index, item) in self.items.iter_mut().enumerate() {
             let Item::Candles(candles) = item else {
                 continue;
@@ -463,19 +529,17 @@ impl General<'_> {
             if level == 0 {
                 slot.summaries.remove(&series);
                 candles.summary = None;
-                if was.is_some() {
-                    stale = Some(series);
-                }
+                drop_selection |= was.is_some() && selected(&series);
                 continue;
             }
-            if was != Some(level) {
-                stale = Some(series.clone());
-            }
+            drop_selection |= was != Some(level) && selected(&series);
             let ohlc = candles.ohlc();
             let key = crate::summary::SummaryKey {
+                item: self.keys[index],
                 revision: candles.revision,
                 len: ohlc.len(),
                 level,
+                slot: candles.slot.to_bits(),
             };
             let summary = match slot.summaries.get(&series) {
                 Some((made, summary)) if *made == key => summary.clone(),
@@ -487,19 +551,64 @@ impl General<'_> {
             };
             candles.summary = Some(summary);
         }
-        if let Some(series) = stale {
+        if drop_selection {
             let mut config = renderer.chart(id)?.config().clone();
-            if config.picked_data.as_ref().is_some_and(|selection| {
-                selection
-                    .refs
-                    .iter()
-                    .any(|picked| picked.series_id() == series)
-            }) {
-                config.picked_data = None;
-                renderer.chart_mut(id)?.set_config(config)?;
-            }
+            config.picked_data = None;
+            renderer.chart_mut(id)?.set_config(config)?;
         }
         Ok(())
+    }
+
+    /// The items' column keys, from their identities (`item_keys`, held in
+    /// `self.keys` until now). An identity seen before keeps its key; an
+    /// item with an `.id` keeps its identity whatever its name (N2). Items
+    /// without an id whose kind-and-name group grew or shrank are told
+    /// apart by their order only, which shifted: they upload again (N3).
+    fn resolve_keys(&mut self, slot: &mut WidgetSlot, plot: egui::Id) {
+        use std::collections::{HashMap, HashSet};
+        let identities = std::mem::take(&mut self.keys);
+        let mut used: HashSet<u64> = HashSet::new();
+        let mut keys = Vec::with_capacity(identities.len());
+        for identity in &identities {
+            // An identity keeps its key. A new identity is a new item and
+            // uploads: without an `.id`, a name change is not told from
+            // another dataset of the same length and revision (F1).
+            let mut key = slot.aliases.get(identity).copied().unwrap_or(*identity);
+            // Two items never share columns: a key taken (an old name
+            // another item now carries) gives way to a fresh one.
+            while !used.insert(key) {
+                key = shell::fingerprint(|hasher| (key, 1_u8).hash(hasher));
+            }
+            keys.push(key);
+        }
+        let mut counts: HashMap<u64, u32> = HashMap::new();
+        for item in self
+            .items
+            .iter()
+            .filter(|item| item.explicit_id().is_none())
+        {
+            *counts.entry(name_group(item)).or_default() += 1;
+        }
+        for (item, key) in self.items.iter().zip(&keys) {
+            if item.explicit_id().is_some() {
+                continue;
+            }
+            let group = name_group(item);
+            if slot.group_counts.contains_key(&group)
+                && slot.group_counts.get(&group) != counts.get(&group)
+            {
+                item.for_each_upload(|role, _| {
+                    slot.columns.remove(&column_id(plot, *key, role));
+                });
+                self.shifted.insert(group);
+            }
+        }
+        slot.group_counts = counts;
+        slot.aliases.clear();
+        slot.aliases
+            .extend(identities.iter().copied().zip(keys.iter().copied()));
+        slot.identities = identities;
+        self.keys = keys;
     }
 
     fn upload(
@@ -526,7 +635,7 @@ impl General<'_> {
                 if error.is_some() {
                     return;
                 }
-                let id = column_id(plot, index, role);
+                let id = column_id(plot, self.keys[index], role);
                 let generation = ColumnGeneration {
                     revision,
                     len: upload.len(),
@@ -595,7 +704,7 @@ impl PlotKind for General<'_> {
         let mut base = renderer::default::default_config();
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
-        let (config, series) = self.document(base, frame);
+        let (config, series) = self.document(base, frame, None);
         let id = renderer.register_chart(config, series)?;
         self.created = true;
         Ok(Target::Chart(id))
@@ -612,6 +721,7 @@ impl PlotKind for General<'_> {
         };
         self.plot = Some(frame.id);
         frame.hidden.clone_into(&mut self.hidden);
+        self.resolve_keys(slot, frame.id);
         if !self.created {
             self.summarize_candles(renderer, slot, id)?;
         }
@@ -624,7 +734,7 @@ impl PlotKind for General<'_> {
                 let revision = item.revision();
                 item.for_each_upload(|role, upload| {
                     slot.columns.insert(
-                        column_id(frame.id, index, role),
+                        column_id(frame.id, self.keys[index], role),
                         ColumnGeneration {
                             revision,
                             len: upload.len(),
@@ -636,8 +746,12 @@ impl PlotKind for General<'_> {
             slot.data_generation += 1;
         } else if self.upload(renderer, Some(slot), frame.id)? {
             slot.data_generation += 1;
+            // Other data is under a still pointer: ask the hover again,
+            // and drop a pick asked of the old data (B4).
+            slot.pointer.hover_stale = true;
+            slot.pointer.hover_ticket = None;
         }
-        drop_stale_selection(&self.items, renderer, id)?;
+        drop_stale_picks(&self.items, &self.keys, &self.shifted, renderer, slot, id)?;
         let spec = shell::fingerprint(|hasher| {
             shell::hash_frame(frame, hasher);
             self.items.len().hash(hasher);
@@ -653,13 +767,36 @@ impl PlotKind for General<'_> {
                 view.hash(hasher);
             }
         });
+        slot.shape = Some(shell::fingerprint(|hasher| {
+            self.keys.hash(hasher);
+            for item in &self.items {
+                empty(item).hash(hasher);
+                // Candles summarised at another level are other candles.
+                if let Item::Candles(candles) = item {
+                    candles.drawn_slot().to_bits().hash(hasher);
+                }
+            }
+            frame.hidden.hash(hasher);
+            if let Some(polar) = &self.polar {
+                polar.hash(hasher);
+            }
+            self.view_3d.is_some().hash(hasher);
+        }));
         let placed = renderer.chart(id)?.config().chart_area.0 == frame.panel;
         let rewritten = slot.spec != Some(spec) || !placed;
         if rewritten {
             let mut base = renderer.chart(id)?.config().clone();
             shell::place(&mut base, frame.panel);
-            let (config, series) = self.document(base, frame);
+            let (config, series) = self.document(base, frame, slot.host_ray);
+            if config.colorbar.is_none() {
+                // A bar shown again is placed afresh, not where a drag of
+                // the old one left it.
+                slot.bar_offset = None;
+                slot.box_inset = 0.0;
+                slot.box_camera = None;
+            }
             renderer.chart_mut(id)?.set_state(config, series)?;
+            slot.host_ray = self.polar.as_ref().map(PolarSpec::host_ray);
             if slot.spec != Some(spec) {
                 slot.applied_style = None;
             }
@@ -895,7 +1032,12 @@ impl PlotKind for General<'_> {
     }
 
     fn item_names(&self) -> Vec<&str> {
-        self.items.iter().map(Item::name).collect()
+        // The legend's rows: an empty item has no series and no entry (B2).
+        self.items
+            .iter()
+            .filter(|item| !empty(item))
+            .map(Item::name)
+            .collect()
     }
 
     fn upload_key(&self) -> Option<u64> {
@@ -910,6 +1052,7 @@ impl PlotKind for General<'_> {
         }))
     }
 
+    #[cfg(feature = "test-internals")]
     fn upload_attempts(&self) -> u64 {
         // Taken: each upload is counted once.
         self.attempts.replace(0)
@@ -1045,55 +1188,99 @@ fn empty(item: &Item<'_>) -> bool {
     empty
 }
 
-/// Ends a data selection the data no longer has: its item is gone or
-/// empty, its point index is past the rows, or its cell is past the grid.
-/// Left in place, it would report an index the host cannot look up and
-/// draw its highlight on nothing.
-fn drop_stale_selection(
+/// Whether a picked or selected datum names something the data no longer
+/// has: its item is gone, empty or another item now (`keys` against
+/// `before`, the identities of the frame it was picked on), its point
+/// index is past the rows, or its cell is past the grid.
+fn names_stale_data(
+    reference: &renderer::config::PickedDataRef,
     items: &[Item<'_>],
+    keys: &[u64],
+    before: &[u64],
+    shifted: &std::collections::HashSet<u64>,
+) -> bool {
+    use renderer::config::PickedDataRef;
+    // Series ids are `item{index}`, with a suffix for an item's other
+    // series (`item0.lower`).
+    let Some(index) = reference
+        .series_id()
+        .strip_prefix("item")
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|digits| digits.parse::<usize>().ok())
+    else {
+        return false;
+    };
+    let Some(item) = items.get(index) else {
+        return true;
+    };
+    // The index changed owner: another item took the place (B1).
+    if before
+        .get(index)
+        .is_some_and(|key| Some(key) != keys.get(index))
+    {
+        return true;
+    }
+    if empty(item) {
+        return true;
+    }
+    // Told apart by an order that shifted: this may be another item (N3).
+    if item.explicit_id().is_none() && shifted.contains(&name_group(item)) {
+        return true;
+    }
+    match reference {
+        PickedDataRef::Point { point_index, .. } => {
+            let mut rows = 0;
+            item.for_each_upload(|_, upload| rows = rows.max(upload.len()));
+            *point_index >= rows
+        }
+        PickedDataRef::MatrixCell {
+            x_index, y_index, ..
+        } => item
+            .grid()
+            .is_some_and(|[columns, rows]| *x_index >= columns || *y_index >= rows),
+        _ => false,
+    }
+}
+
+/// Ends a data selection, and drops a hover pick, that names data the
+/// plot no longer has (`names_stale_data`). Left in place, either would
+/// report an index the host cannot look up, and the selection would draw
+/// its highlight on nothing (B1, B4).
+fn drop_stale_picks(
+    items: &[Item<'_>],
+    keys: &[u64],
+    shifted: &std::collections::HashSet<u64>,
     renderer: &mut Renderer,
+    slot: &mut WidgetSlot,
     id: renderer::ChartId,
 ) -> Result<(), Error> {
-    use renderer::config::PickedDataRef;
-    let Some(selection) = renderer.chart(id)?.config().picked_data.as_ref() else {
-        return Ok(());
-    };
-    let stale = selection.refs.iter().any(|reference| {
-        // Series ids are `item{index}`, with a suffix for an item's other
-        // series (`item0.lower`).
-        let Some(index) = reference
-            .series_id()
-            .strip_prefix("item")
-            .and_then(|rest| rest.split('.').next())
-            .and_then(|digits| digits.parse::<usize>().ok())
-        else {
-            return false;
-        };
-        let Some(item) = items.get(index) else {
-            return true;
-        };
-        if empty(item) {
-            return true;
-        }
-        match reference {
-            PickedDataRef::Point { point_index, .. } => {
-                let mut rows = 0;
-                item.for_each_upload(|_, upload| rows = rows.max(upload.len()));
-                *point_index >= rows
-            }
-            PickedDataRef::MatrixCell {
-                x_index, y_index, ..
-            } => item
-                .grid()
-                .is_some_and(|[columns, rows]| *x_index >= columns || *y_index >= rows),
-            _ => false,
-        }
-    });
+    let before = &slot.item_keys;
+    if slot
+        .pointer
+        .hovered
+        .as_ref()
+        .is_some_and(|hovered| names_stale_data(&hovered.to_ref(), items, keys, before, shifted))
+    {
+        slot.pointer.hovered = None;
+    }
+    let stale = renderer
+        .chart(id)?
+        .config()
+        .picked_data
+        .as_ref()
+        .is_some_and(|selection| {
+            selection
+                .refs
+                .iter()
+                .any(|reference| names_stale_data(reference, items, keys, before, shifted))
+        });
     if stale {
         let mut config = renderer.chart(id)?.config().clone();
         config.picked_data = None;
         renderer.chart_mut(id)?.set_config(config)?;
     }
+    slot.item_keys.clear();
+    slot.item_keys.extend_from_slice(keys);
     Ok(())
 }
 
