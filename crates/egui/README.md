@@ -1,8 +1,9 @@
 # egui_figure
 
 GPU plots for [egui](https://github.com/emilk/egui) with the egui_plot API,
-drawn by the [figgy renderer](../renderer/README.md) inside egui-wgpu paint
-callbacks. The crate's name is provisional.
+drawn by the
+[figgy renderer](https://github.com/shim9610/figgy/blob/master/crates/renderer/README.md)
+inside egui-wgpu paint callbacks. The crate's name is provisional.
 
 **Live signals at any length.** `MonotonicPlot` draws an evenly spaced
 signal at display resolution: the frame costs the same at a million samples
@@ -11,7 +12,7 @@ as at a hundred million, and the plot keeps no copy of them (see
 
 | Dark | Light |
 |---|---|
-| ![Gallery, dark](assets/egui-gallery-dark.png) | ![Gallery, light](assets/egui-gallery-light.png) |
+| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/c0bbfc4cd417ba96c404a2478cb5be110e0f33ce/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/c0bbfc4cd417ba96c404a2478cb5be110e0f33ce/crates/egui/assets/egui-gallery-light.png) |
 
 *The `gallery` example in an eframe window: lines with a filled area,
 points
@@ -24,6 +25,44 @@ candles), a band, a `PolarPlot` of an antenna pattern, a
 floor contours and a trail over it, points
 coloured by height, and a perspective wireframe, following egui's
 visuals.*
+
+## Install
+
+egui_figure draws through egui-wgpu, so the app's eframe needs its
+`wgpu` renderer. The crate is native only (on wasm32 the library is
+empty; the browser product is the `figgy` crate).
+
+```sh
+cargo add egui_figure
+cargo add eframe --no-default-features --features wgpu,default_fonts,x11,wayland
+```
+
+or, in `Cargo.toml`:
+
+```toml
+[dependencies]
+egui_figure = "0.1"
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+```
+
+Choose the wgpu renderer in the native options, and install the renderer
+once in the app's creation closure, where eframe's wgpu render state is
+ready:
+
+```rust,ignore
+let options = eframe::NativeOptions {
+    renderer: eframe::Renderer::Wgpu,
+    ..Default::default()
+};
+eframe::run_native("app", options, Box::new(|cc| {
+    let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
+    egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+    Ok(Box::new(MyApp::default()))
+}))
+```
+
+A plot shown before the install, or in an app on another renderer, draws
+nothing and reports it in `PlotResponse::error`.
 
 ## Usage
 
@@ -264,7 +303,9 @@ Plot3D::new("terrain")
   (orthographic by default) and `box_aspect`.
 - The colour bar fits the values it colours and sits next to the box,
   following an orbit, until the user drags it (the widget places it until
-  #578); x, y and z fit the data.
+  #578); x, y and z fit the data with a 5 % margin on each, so a
+  surface's peak stays off the box's lid (a 2D `Heatmap`, by contrast, is
+  fitted tight to its cells).
 - `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
   between ticks, where the host wants its own. The renderer thins the
   labels of a box axis that is short on screen (#576), so a small plot
@@ -567,19 +608,10 @@ windowed modes measure a machine's own GPU instead, with vsync off, on any
 platform. A windowed frame time is the time from one frame's start to the
 next, less the host's own update of its data.
 
-A plot's data has a ceiling the host sets
-([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
-column of a context in one GPU buffer bound as one storage binding, 8
-bytes per value, so the context holds what the device's
-`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
-limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
-it the upload fails, `PlotResponse::error` says so and the plot draws
-nothing; a 10M-point line does that on any eframe app with default
-limits. A host that needs more raises `max_storage_buffer_binding_size`
-and `max_buffer_size` to the adapter's in its device descriptor
-(`WgpuSetupCreateNew::device_descriptor`), as the windowed modes here do;
-`--default-limits` keeps eframe's. Every mode prints the plot's error,
-and the windows show it in red and name the pool's ceiling in the top bar.
+The windowed modes raise the device's limits for the large rows (see
+[Large data](#large-data)); `--default-limits` keeps eframe's. Every mode
+prints the plot's error, and the windows show it in red and name the
+pool's ceiling in the top bar.
 
 Host RAM: the 80M rows build the data in host memory first, a 640 MB
 `f64` x column alone, so allow about 4 GB free for them.
@@ -620,6 +652,22 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario polar --mode rose --n 64
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario heatmap --n 1024 --drive rewrite
 ```
+
+### Large data
+
+A plot's data has a ceiling the host sets
+([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
+column of a context in one GPU buffer bound as one storage binding, 8
+bytes per value, so the context holds what the device's
+`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
+limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
+it the upload fails, `PlotResponse::error` says so and the plot draws
+nothing; a 10M-point line does that on any eframe app with default
+limits. A host that needs more raises `max_storage_buffer_binding_size`
+and `max_buffer_size` to the adapter's in its device descriptor
+(`WgpuSetupCreateNew::device_descriptor`), as `realtime_bench`'s windowed
+modes do. A `MonotonicPlot` is not bound by this: it uploads only its
+envelope, four values per pixel column and channel.
 
 ## Input and interaction
 
@@ -731,10 +779,15 @@ widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
 ```sh
 cargo run -p egui_figure --example gallery
 cargo run -p egui_figure --example live_dashboard
+cargo run -p egui_figure --example custom_input
 cargo run --release -p egui_figure --example monotonic_bench -- --demo
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --drive pan
 cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 ```
+
+`custom_input` configures input from the app: a toolbar choosing what a
+left drag does, a help panel listing the plot's bindings as configured,
+and a status line naming the input the plot took or left to the page.
 
 `gallery -- --capture <dir>` takes the window's own screenshots in dark
 and light (the images above; under a virtual display, run it with

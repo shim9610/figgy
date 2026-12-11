@@ -275,7 +275,8 @@ impl<'a> Plot3DUi<'a> {
 
 /// A surface over a grid: the height at `(x[i], y[j])` is `columns[i][j]`,
 /// one host column per x position, coloured by height through a colour
-/// map.
+/// map. The plot fits x, y and z with a 5 % margin on each, so the
+/// surface's peak stays off the box's lid.
 pub struct Surface<'a> {
     pub(crate) name: String,
     x: Source<'a>,
