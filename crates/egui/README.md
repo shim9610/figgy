@@ -268,6 +268,12 @@ PieChart::new("share").donut(0.4).show(ui, |pie| {
 - **`PolarPlot`** takes `Line`, `Points`, a rose `BarChart` and a
   `Heatmap` with the angle as x and the radius as y (`zero_angle`,
   `clockwise`, `angle_unit`, `sector`, `inner_radius`, `grid_shape`).
+- **Angle labels** on both: `.angle_labels(AngleLabels::Auto)` (the
+  default) keeps every label that fits and thins crowded ones;
+  `AngleLabels::Hidden` draws none; `AngleLabels::Every(k)` keeps every
+  k-th. On a numeric angle axis the spokes are the labelled angles, so
+  they follow (`Every(2)`: a spoke every 60°); on a radar chart or a rose
+  every category keeps its spoke and readouts still name it.
 - **`RadarChart`** takes `RadarPolygon`s over its `categories`, on one
   radius (`range` fixes it), with value labels carrying the host's text.
 - **`PieChart`** takes `Slice`s (children make a sunburst), as a pie or a
@@ -668,7 +674,27 @@ nothing; a 10M-point line does that on any eframe app with default
 limits. A host that needs more raises `max_storage_buffer_binding_size`
 and `max_buffer_size` to the adapter's in its device descriptor
 (`WgpuSetupCreateNew::device_descriptor`), as `realtime_bench`'s windowed
-modes do. A `MonotonicPlot` is not bound by this: it uploads only its
+modes do, with `egui_figure::raise_data_limits`:
+
+```rust,ignore
+if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+    let base = setup.device_descriptor.clone();
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+        let mut descriptor = base(adapter);
+        descriptor.required_limits =
+            egui_figure::raise_data_limits(descriptor.required_limits, adapter);
+        descriptor
+    });
+}
+```
+
+`FiggyContext::capacity()` says how many values the device lets the
+context hold and how many it holds now. A refused upload reports
+`Error::UploadRefused` (the item and the renderer's reason), drawn in the
+plot's rectangle in egui's error colour (`.show_errors(false)` leaves the
+drawing to the app). The plot does not try the same data again: it
+reports the refusal each frame until an item's revision or length
+changes. A `MonotonicPlot` is not bound by this: it uploads only its
 envelope, four values per pixel column and channel.
 
 ## Input and interaction
@@ -688,12 +714,17 @@ it. Nothing changes for a host that sets nothing.
 | Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zoom only x, only y (egui's horizontal and vertical scroll modifiers) | `ZoomModifiers::x_only`, `y_only` |
 | Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
 | Click a legend entry | Hides or shows its item | — |
-| Click on data | Selects it: `PlotResponse::selected` | `click_propagation(Propagation::PassThrough)` turns clicks off |
-| Hover | A GPU pick: `PlotResponse::hovered` and a tooltip | `show_tooltip(false)` |
-| Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)` |
+| Click on data | Selects it: `PlotResponse::selected` | `.select(false)` turns the data selection off (no click, key or press pick); `click_propagation(Propagation::PassThrough)` leaves clicks to the parent |
+| Hover | A GPU pick: `PlotResponse::hovered` and a tooltip | `.hover(false)` asks no pick; `show_tooltip(false)` keeps the pick and drops the tooltip |
+| Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)`; off with `.select(false)` |
 | Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
 | Drag the title, legend, axes, labels, colour bar, plot area | Locked | `.edit_decorations(true)` (see below) |
+
+With `.hover(false)` and `.select(false)` together a plot never asks the
+renderer for a pick, for a display-only chart. On figgy-renderer 0.19 the
+chart's prepare still draws its pick ink; renderers that draw it on
+demand (#569) then draw none.
 
 The drag actions: `Pan`; `BoxZoom` zooms to the dragged box; `ZoomX` and
 `ZoomY` zoom that axis to the dragged span (a box on one axis); `ScaleX`

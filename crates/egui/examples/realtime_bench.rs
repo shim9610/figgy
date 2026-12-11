@@ -1650,10 +1650,8 @@ fn window(title: String, default_limits: bool) -> eframe::NativeOptions {
         let base = setup.device_descriptor.clone();
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut descriptor = base(adapter);
-            let adapter = adapter.limits();
-            let limits = &mut descriptor.required_limits;
-            limits.max_storage_buffer_binding_size = adapter.max_storage_buffer_binding_size;
-            limits.max_buffer_size = adapter.max_buffer_size;
+            descriptor.required_limits =
+                egui_figure::raise_data_limits(descriptor.required_limits, adapter);
             descriptor
         });
     }
