@@ -491,3 +491,71 @@ fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
     );
     assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
 }
+
+// ---- A live plot of several groups (#618) ----
+
+#[test]
+fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
+    #[derive(Default)]
+    struct Two {
+        errors: Vec<String>,
+        several: Option<Vec<String>>,
+    }
+    const RED: egui::Color32 = egui::Color32::from_rgb(230, 40, 40);
+    const BLUE: egui::Color32 = egui::Color32::from_rgb(20, 90, 250);
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Two| {
+            let a = [vec![0.2_f32; 300]];
+            let b = [vec![0.8_f32; 150]];
+            let ca = [a[0].as_slice()];
+            let cb = [b[0].as_slice()];
+            let sa = MonotonicSlices::new(0.0, 1.0, &ca);
+            let sb = MonotonicSlices::new(0.0, 2.0, &cb);
+            let r = MonotonicPlot::new("two").show(ui, |plot| {
+                plot.group(
+                    MonotonicGroup::new("fast", &sa)
+                        .line(MonotonicLine::new("a").color(RED).width(3.0)),
+                );
+                plot.group(
+                    MonotonicGroup::new("slow", &sb)
+                        .line(MonotonicLine::new("b").color(BLUE).width(3.0)),
+                );
+            });
+            match r.error {
+                Some(Error::SeveralLiveGroups { groups }) => s.several = Some(groups),
+                Some(other) => s.errors.push(other.to_string()),
+                None => s.several = None,
+            }
+        },
+        Two::default(),
+    );
+    h.run_steps(4);
+    assert!(
+        h.state().errors.is_empty(),
+        "no renderer error: {:?}",
+        h.state().errors
+    );
+    assert_eq!(
+        h.state().several,
+        Some(vec!["fast".to_owned(), "slow".to_owned()]),
+        "the plot names the groups it was given"
+    );
+    let image = h.render().expect("render");
+    let near = |color: egui::Color32| {
+        image
+            .pixels()
+            .filter(|p| {
+                let [r, g, b, _] = p.0;
+                r.abs_diff(color.r()) < 40
+                    && g.abs_diff(color.g()) < 40
+                    && b.abs_diff(color.b()) < 40
+            })
+            .count()
+    };
+    assert!(near(RED) > 100, "the first group draws");
+    assert!(near(BLUE) < 10, "the second does not");
+    let warn = h.ctx.global_style().visuals.error_fg_color;
+    assert!(near(warn) > 50, "the reason is drawn in the plot");
+}

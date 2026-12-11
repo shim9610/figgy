@@ -153,6 +153,13 @@ and sensor views) at display resolution, whatever the sample count. A
 keeps no samples. Move the group's revision on by one and give the new
 samples with `appended`: only they are reduced, and the window slides.
 
+One group per plot in this release: a plot's groups share its x axis,
+which is moved for one group at a time, so a second group is not drawn
+and the plot reports `Error::SeveralLiveGroups`. Show series sampled at
+other rates or starts in separate `MonotonicPlot`s; the channels of one
+source are lines of one group and share a plot
+([#618](https://github.com/shim9610/figgy/issues/618)).
+
 ```rust,ignore
 use egui_figure::{MonotonicGroup, MonotonicLine, MonotonicPlot};
 use egui_figure::MonotonicSlices;

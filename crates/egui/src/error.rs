@@ -66,6 +66,16 @@ pub enum Error {
         /// The renderer's reason.
         reason: String,
     },
+    /// A [`MonotonicPlot`](crate::MonotonicPlot) was given more than one
+    /// [`MonotonicGroup`](crate::MonotonicGroup). The groups share the
+    /// plot's x axis, which this release moves for one group at a time:
+    /// the plot draws the first group only. Show series sampled at other
+    /// rates or starts in separate `MonotonicPlot`s; lines of one group
+    /// (channels of one source) share a plot as they are (#618).
+    SeveralLiveGroups {
+        /// The groups given, in order; the first is drawn.
+        groups: Vec<String>,
+    },
     /// A [`MonotonicPlot`](crate::MonotonicPlot) exports with its groups'
     /// sources (rule M1): call
     /// [`MonotonicPlot::export_png`](crate::MonotonicPlot::export_png).
@@ -89,6 +99,11 @@ impl std::fmt::Display for Error {
             Self::UploadRefused { item, reason } => {
                 write!(f, "the data of {item:?} could not be uploaded: {reason}")
             }
+            Self::SeveralLiveGroups { groups } => write!(
+                f,
+                "a MonotonicPlot draws one group in this release; {groups:?} were given and \
+                 only the first is drawn: show the others in their own MonotonicPlot (#618)"
+            ),
             Self::ExportNeedsSources => f.write_str(
                 "a MonotonicPlot exports with its groups' sources: call MonotonicPlot::export_png",
             ),
