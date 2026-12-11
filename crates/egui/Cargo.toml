@@ -14,6 +14,11 @@ include = ["/Cargo.toml", "/README.md", "/LICENSE-*", "/src/**", "/tests/**", "/
 keywords = ["egui", "plot", "chart", "gpu", "figgy"]
 categories = ["gui", "visualization"]
 
+# docs.rs builds one target: the library is native only (empty on wasm32)
+# and its documentation is the same on every native target.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [lib]
 name = "egui_figure"
 
