@@ -441,3 +441,53 @@ fn camera_builders_past_their_ranges_draw_without_an_error() {
     h.run_steps(3);
     assert!(h.state().is_empty(), "{:?}", h.state());
 }
+
+// ---- N1. a plot shown later in the frame is not evicted ----
+
+struct Stack {
+    with_a: bool,
+    a: (Vec<f64>, Vec<f64>),
+    b: (Vec<f64>, Vec<f64>),
+    a_error: Option<String>,
+    b_error: Option<String>,
+}
+
+#[test]
+fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
+    // 3 MiB: 393,216 values. Each plot holds 40% of them; the pool grows by
+    // doubling, so the second plot's growth to 4 MiB is refused.
+    let rs = small_render_state(3 << 20);
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Stack| {
+            if s.with_a {
+                let r = Plot::new("a").height(140.0).show(ui, |plot| {
+                    plot.line(Line::new("a", s.a.0.as_slice(), s.a.1.as_slice()));
+                });
+                s.a_error = r.error.as_ref().map(ToString::to_string);
+            }
+            let r = Plot::new("b").height(140.0).show(ui, |plot| {
+                plot.line(Line::new("b", s.b.0.as_slice(), s.b.1.as_slice()));
+            });
+            s.b_error = r.error.as_ref().map(ToString::to_string);
+        },
+        Stack {
+            with_a: false,
+            a: column(78_000, 1.0),
+            b: column(78_000, 2.0),
+            a_error: None,
+            b_error: None,
+        },
+    );
+    h.run_steps(3);
+    assert_eq!(h.state().b_error, None, "b alone draws");
+    h.state_mut().with_a = true;
+    h.run_steps(4);
+    assert_eq!(
+        h.state().b_error,
+        None,
+        "b, shown after a in the frame, keeps its data (a's error: {:?})",
+        h.state().a_error
+    );
+    assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
+}

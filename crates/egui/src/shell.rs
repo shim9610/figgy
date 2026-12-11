@@ -195,6 +195,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) manual: Option<PlotBounds>,
     /// A live plot follows its newest samples: appends slide the window.
     pub(crate) following: bool,
+    /// The egui pass being shown.
+    pub(crate) pass: u64,
 }
 
 /// Per-plot state in egui's memory, by the plot's id: the bounds the user
@@ -545,6 +547,7 @@ pub(crate) fn show<R, K: PlotKind>(
             hidden: &hidden,
             manual: memory.bounds,
             following,
+            pass,
         };
         // Data the renderer refused is not uploaded again: the plot reports
         // the refusal until an item's revision or length changes.
@@ -713,6 +716,16 @@ pub(crate) fn show<R, K: PlotKind>(
             // frame, least recently shown first, and the frame tried again;
             // the refusal stands only when none is left (A1).
             if matches!(shown.error, Some(Error::UploadRefused { .. })) {
+                // Running the frame again is sound only because a refused
+                // upload fails in `sync`, before any input is applied: the
+                // refused frame took no click, drag or key.
+                debug_assert!(
+                    state
+                        .widgets
+                        .get(&id)
+                        .is_none_or(|slot| slot.input_pass != pass),
+                    "a refused frame applied input"
+                );
                 match state.evict_one(id, pass) {
                     Ok(true) => continue,
                     Ok(false) => {}
@@ -1034,7 +1047,10 @@ fn update<K: PlotKind>(
     }
 
     // figgy's interactions, then egui_plot's navigation on what they left.
+    // An upload is refused in `sync` above, before this: the shell's
+    // eviction retry (A1) relies on it.
     let outcome = input::handle(renderer, slot, events)?;
+    slot.input_pass = frame.pass;
     if let Some(plot) = outcome.plot_resize {
         kind.resize_plot(renderer, target, frame.panel, plot)?;
     }

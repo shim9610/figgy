@@ -70,19 +70,23 @@ pub(crate) enum Kept {
 }
 
 impl FiggyState {
-    /// Evicts the widget, other than `except`, shown least recently before
-    /// the pass `pass` and not kept alive (A1). `false` when there is none.
+    /// Evicts the widget, other than `except`, shown least recently and
+    /// not kept alive (A1), `false` when there is none. Only a widget shown
+    /// neither in the pass `pass` nor in the one before qualifies: one
+    /// shown last frame may yet be shown later in this one, after the plot
+    /// asking for room (N1).
     pub(crate) fn evict_one(&mut self, except: egui::Id, pass: u64) -> Result<bool, Error> {
+        let unused = |last_shown: u64| last_shown.saturating_add(1) < pass;
         let plot = self
             .widgets
             .iter()
-            .filter(|(id, slot)| **id != except && slot.last_shown < pass && !slot.keep_alive)
+            .filter(|(id, slot)| **id != except && unused(slot.last_shown) && !slot.keep_alive)
             .min_by_key(|(_, slot)| slot.last_shown)
             .map(|(id, slot)| (*id, slot.last_shown));
         let pie = self
             .pies
             .iter()
-            .filter(|(id, pie)| **id != except && pie.last_shown < pass && !pie.keep_alive)
+            .filter(|(id, pie)| **id != except && unused(pie.last_shown) && !pie.keep_alive)
             .min_by_key(|(_, pie)| pie.last_shown)
             .map(|(id, pie)| (*id, pie.last_shown));
         let evict_pie = match (plot, pie) {

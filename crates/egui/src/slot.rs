@@ -204,6 +204,9 @@ pub(crate) struct WidgetSlot {
     pub(crate) last_shown: u64,
     /// `.keep_alive(true)`: never evicted to make room.
     pub(crate) keep_alive: bool,
+    /// The egui pass whose input the plot last applied: a frame run again
+    /// after an eviction must not have applied any (A1).
+    pub(crate) input_pass: u64,
     /// The items' identities on the last frame, by index: a selection or
     /// hover on an index another item took ends (B1).
     pub(crate) item_keys: Vec<u64>,
@@ -262,6 +265,7 @@ impl WidgetSlot {
             picks: 0,
             last_shown: 0,
             keep_alive: false,
+            input_pass: 0,
             item_keys: Vec::new(),
             label_key: None,
             fit_extents: None,
