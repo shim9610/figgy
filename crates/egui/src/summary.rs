@@ -88,11 +88,15 @@ impl Ohlc<'_> {
             ..Summary::default()
         };
         let n = self.len();
-        let Some(&x0) = self.x.first() else {
+        // A row without a finite x has no place in time: left out.
+        let Some(&x0) = self.x.iter().find(|x| x.is_finite()) else {
             return Arc::new(summary);
         };
         let mut current: Option<i64> = None;
         for i in 0..n {
+            if !self.x[i].is_finite() {
+                continue;
+            }
             let bin = ((self.x[i] - x0) / period).floor() as i64;
             if current != Some(bin) {
                 current = Some(bin);

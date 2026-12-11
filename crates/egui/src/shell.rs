@@ -239,10 +239,12 @@ struct PlotMemory {
     refused: Option<Refusal>,
 }
 
-/// A refused upload: the key of the data refused, the item and the reason.
+/// A refused upload: the key of the data refused, the context's free count
+/// then, the item and the reason.
 #[derive(Clone, Debug)]
 struct Refusal {
     key: u64,
+    freed: u64,
     item: String,
     reason: String,
 }
@@ -263,6 +265,16 @@ struct DragRequest(Option<DragAction>);
 
 /// Asks the plot `id` to take `action` as its primary drag from its next
 /// frame (`None`: the builder's again).
+/// Removes what `ctx`'s memory keeps for the plot or pie `id`.
+pub(crate) fn forget_memory(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| {
+        data.remove::<PlotMemory>(id);
+        data.remove::<DragRequest>(id.with("egui_figure::primary_drag"));
+        data.remove::<bool>(follow_request_id(id));
+        data.remove::<Option<DataIndex>>(id.with("egui_figure::pie_selected"));
+    });
+}
+
 pub(crate) fn request_primary_drag(ctx: &egui::Context, id: egui::Id, action: Option<DragAction>) {
     ctx.data_mut(|data| {
         data.insert_temp(id.with("egui_figure::primary_drag"), DragRequest(action))
@@ -394,7 +406,7 @@ pub(crate) fn show<R, K: PlotKind>(
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    if response.has_focus() && options.input.keys.acts() {
+    if response.has_focus() && options.input.keys.acts() && options.select {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -478,7 +490,9 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut consumed = Consumed::default();
     // The keys the widget acted on are taken from egui's input, so a
     // parent does not act on them too.
-    if options.input.keys.acts() && response.has_focus() {
+    // `.select(false)` acts on no key, so it takes none (the parent
+    // keeps them).
+    if options.input.keys.acts() && options.select && response.has_focus() {
         ui.input_mut(|input| {
             for key in [
                 egui::Key::ArrowLeft,
@@ -506,6 +520,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let crate::context::FiggyState {
             renderer,
             widgets,
+            freed,
             #[cfg(feature = "test-internals")]
             upload_attempts,
             ..
@@ -528,8 +543,11 @@ pub(crate) fn show<R, K: PlotKind>(
         };
         #[cfg(not(feature = "test-internals"))]
         let count = |_: &K| {};
+        let freed = *freed;
         if let Some(refused) = &memory.refused {
-            if upload_key == Some(refused.key) {
+            // The same data, and no memory freed since: refused again
+            // without asking the renderer.
+            if upload_key == Some(refused.key) && refused.freed == freed {
                 return failed(refused.error());
             }
             memory.refused = None;
@@ -538,6 +556,7 @@ pub(crate) fn show<R, K: PlotKind>(
             if let (Some(key), Error::UploadRefused { item, reason }) = (upload_key, &error) {
                 memory.refused = Some(Refusal {
                     key,
+                    freed,
                     item: item.clone(),
                     reason: reason.clone(),
                 });
@@ -1484,11 +1503,12 @@ fn navigation(
                 && let (Some(start), Some(end)) =
                     (memory.box_start.take(), response.interact_pointer_pos())
             {
-                // The box is held to the plot area: one dragged past the
-                // plot's edge ends at that edge, not at the widget's (B5).
-                let area = memory.plot_rect.unwrap_or(rect);
-                let a = start.clamp(area.min, area.max);
-                let b = end.clamp(area.min, area.max);
+                // Held to the widget: a box over the tick labels zooms as
+                // the input table says. A box past the plot's right edge on
+                // a following live plot is a box, not a forward pan
+                // (`followed`, B5).
+                let a = start.clamp(rect.min, rect.max);
+                let b = end.clamp(rect.min, rect.max);
                 let wide = !axes[0] || (a.x - b.x).abs() > 4.0;
                 let tall = !axes[1] || (a.y - b.y).abs() > 4.0;
                 if wide && tall {
@@ -1859,6 +1879,7 @@ fn gather(
                 .primary_down()
                 .then_some([delta.x * pixels_per_point, delta.y * pixels_per_point]),
             release: pointer.primary_released(),
+            down: pointer.primary_down(),
             hover,
             step,
             escape: key(egui::Key::Escape),

@@ -170,6 +170,11 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
         let channels = self.channels;
         // A chunk longer than the cap keeps only its newest frames.
         let skip = self.cap.map_or(0, |cap| n.saturating_sub(cap));
+        // The ring grows with the pushes to exactly the cap, never past it.
+        if let Some(cap) = self.cap {
+            let grow = (n - skip).min(cap - self.len) * channels;
+            self.values.reserve_exact(grow);
+        }
         for i in skip..n {
             let frame = (0..channels).map(|c| chunk[c][i]);
             match self.cap {
@@ -458,9 +463,11 @@ mod tests {
     #[test]
     fn a_push_past_the_cap_wraps_and_drops_the_oldest() {
         let mut buffer = MonotonicBuffer::<f32>::new(1, 0.0, 1.0).retain(5);
-        let reserved = buffer.bytes();
         buffer.push(&[&values(0, 4)]).expect("push");
-        buffer.push(&[&values(4, 3)]).expect("push");
+        buffer.push(&[&values(4, 1)]).expect("push");
+        // Full: the ring grew to the cap, and grows no further.
+        let reserved = buffer.bytes();
+        buffer.push(&[&values(5, 2)]).expect("push");
         assert_eq!(buffer.len(), 5);
         assert_eq!(kept(&buffer, 0), values(2, 5), "the oldest two dropped");
         assert_eq!(buffer.start(), 2.0);

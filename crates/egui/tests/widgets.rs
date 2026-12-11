@@ -2386,7 +2386,8 @@ fn a_pie_chart_draws_in_its_rectangle_of_the_egui_pass() {
         harness.state().errors
     );
     assert_eq!((image.width(), image.height()), (1280, 960));
-    let rect = harness.state().plot_rect.expect("rect");
+    // The widget's rectangle (`plot_rect` is the pie's own area in it).
+    let rect = harness.state().rect.expect("rect");
     let (x0, y0) = (
         (rect.min.x * 2.0).round() as u32,
         (rect.min.y * 2.0).round() as u32,

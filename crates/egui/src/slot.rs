@@ -185,6 +185,9 @@ pub(crate) struct WidgetSlot {
     /// hidden ones) and the axes' kind. A title or a label is not part of
     /// it, so a change to one asks no fit (B3).
     pub(crate) shape: Option<u64>,
+    /// A polar plot's radius label ray its builders asked for when the
+    /// document was last written (`PolarSpec::host_ray`).
+    pub(crate) host_ray: Option<f64>,
     /// Moves whenever a column is re-uploaded or a monotonic group reduced.
     pub(crate) data_generation: u64,
     /// The data generation and spec the automatic bounds were last checked
@@ -264,6 +267,7 @@ impl WidgetSlot {
             summaries: HashMap::new(),
             spec: None,
             shape: None,
+            host_ray: None,
             data_generation: 0,
             fitted: None,
             groups: HashMap::new(),

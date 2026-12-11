@@ -609,7 +609,7 @@ impl<'a> Candles<'a> {
     }
 
     /// The x spacing of a drawn candle: the period while summarised.
-    fn drawn_slot(&self) -> f64 {
+    pub(crate) fn drawn_slot(&self) -> f64 {
         self.summary
             .as_ref()
             .map_or(self.slot, |summary| summary.period)
@@ -825,11 +825,15 @@ impl<'a> Item<'a> {
             Self::Heatmap(item) => item.revision,
             Self::BoxPlot(item) => item.revision,
             // A summary at another level is other data.
-            Self::Candles(item) => item.revision.wrapping_add(
-                item.summary
-                    .as_ref()
-                    .map_or(0, |summary| u64::from(summary.level + 1) << 56),
-            ),
+            Self::Candles(item) => match &item.summary {
+                None => item.revision,
+                // Hashed with the level, not packed into its top bits: a
+                // large host revision cannot meet another level's.
+                Some(summary) => crate::shell::fingerprint(|hasher| {
+                    item.revision.hash(hasher);
+                    summary.level.hash(hasher);
+                }),
+            },
             Self::Band(item) => item.revision,
             Self::Radar(item) => item.revision,
             Self::Surface(item) => item.revision,

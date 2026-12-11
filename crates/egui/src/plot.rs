@@ -350,10 +350,14 @@ impl General<'_> {
 
     /// The document and the visible series, written from the builders and
     /// items over `base`.
+    /// `host_ray` is the radius label ray the host's builders asked for
+    /// when the document was last written: a ray the user dragged is kept
+    /// until the host asks for another.
     fn document(
         &self,
         base: renderer::Config,
         frame: &Frame<'_>,
+        host_ray: Option<f64>,
     ) -> (renderer::Config, Vec<SeriesConfig>) {
         let mut config = base;
         // Every series, with whether its item is hidden, and the legend's
@@ -417,6 +421,10 @@ impl General<'_> {
                 colorbar.colormap = map.clone();
             }
             config.colorbar = Some(colorbar);
+        } else {
+            // Nothing reads a colour bar (points no longer coloured by
+            // height, a heatmap removed): it goes (B12).
+            config.colorbar = None;
         }
         // A 3D plot's box and camera (the one the user orbited to).
         if let Some(view) = &self.view_3d {
@@ -433,7 +441,7 @@ impl General<'_> {
                 config.bottom_x.categories = Some(names.into());
             }
             let current = config.polar().cloned();
-            config.set_polar(Some(polar.options(current.as_ref())));
+            config.set_polar(Some(polar.options(current.as_ref(), host_ray)));
             write_angle_labels(&mut config, polar.angle_labels);
         }
         shell::write_chrome(&mut config, frame.options, &legend);
@@ -624,7 +632,7 @@ impl PlotKind for General<'_> {
         let mut base = renderer::default::default_config();
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
-        let (config, series) = self.document(base, frame);
+        let (config, series) = self.document(base, frame, None);
         let id = renderer.register_chart(config, series)?;
         self.created = true;
         Ok(Target::Chart(id))
@@ -690,6 +698,10 @@ impl PlotKind for General<'_> {
             self.keys.hash(hasher);
             for item in &self.items {
                 empty(item).hash(hasher);
+                // Candles summarised at another level are other candles.
+                if let Item::Candles(candles) = item {
+                    candles.drawn_slot().to_bits().hash(hasher);
+                }
             }
             frame.hidden.hash(hasher);
             if let Some(polar) = &self.polar {
@@ -702,8 +714,16 @@ impl PlotKind for General<'_> {
         if rewritten {
             let mut base = renderer.chart(id)?.config().clone();
             shell::place(&mut base, frame.panel);
-            let (config, series) = self.document(base, frame);
+            let (config, series) = self.document(base, frame, slot.host_ray);
+            if config.colorbar.is_none() {
+                // A bar shown again is placed afresh, not where a drag of
+                // the old one left it.
+                slot.bar_offset = None;
+                slot.box_inset = 0.0;
+                slot.box_camera = None;
+            }
             renderer.chart_mut(id)?.set_state(config, series)?;
+            slot.host_ray = self.polar.as_ref().map(PolarSpec::host_ray);
             if slot.spec != Some(spec) {
                 slot.applied_style = None;
             }

@@ -188,6 +188,19 @@ fn scale_chrome(chrome: &mut ChromeTheme, scale: f32) {
     chrome.axis_width *= scale;
     chrome.major_tick_length *= scale;
     chrome.minor_tick_length *= scale;
+    // Every length the chrome draws in logical pixels, and the highlight's
+    // pixel widths: the document is drawn in physical pixels (B9).
+    chrome.legend_padding *= scale;
+    let bar = &mut chrome.colorbar;
+    bar.border_width *= scale;
+    bar.thickness *= scale;
+    bar.gap *= scale;
+    bar.label_size *= scale;
+    bar.title_size *= scale;
+    let highlight = &mut chrome.highlight;
+    highlight.outline_width_px *= scale;
+    highlight.point_radius_extra_px *= scale;
+    highlight.contour_width_extra_px *= scale;
     for line in [
         &mut chrome.grid.major_x,
         &mut chrome.grid.major_y,
