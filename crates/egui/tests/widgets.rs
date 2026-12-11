@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use egui_figure::MonotonicSlices;
 use egui_figure::{
     AutoFit, BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap,
-    Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points,
+    Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points, Source,
 };
 use egui_figure::{
     Band, BoxPlot, Candles, Line3D, PieChart, Plot3D, Points3D, PolarPlot, RadarChart,
@@ -58,8 +58,8 @@ impl Seen {
         self.rect = Some(response.response.rect);
         self.plot_rect = response.plot_rect;
         self.bounds = response.bounds;
-        self.hovered = response.hovered.clone();
-        self.selected = response.selected.clone();
+        self.hovered = response.hovered_data.clone();
+        self.selected = response.selected_data.clone();
         self.pointer = response.pointer;
         self.following = response.following;
         self.selected_in_view = response.selected_in_view;
@@ -325,7 +325,9 @@ fn columns_upload_only_when_the_revision_or_length_changes() {
         1.0,
         |ui, state: &mut State| {
             let response = Plot::new("counted").show(ui, |plot_ui| {
-                plot_ui.line(Line::new("c", &state.xs, &state.ys).revision(state.revision));
+                plot_ui.line(
+                    Line::new("c", Source(&state.xs), Source(&state.ys)).revision(state.revision),
+                );
             });
             if let Some(error) = response.error {
                 state.errors.push(error.to_string());
@@ -3529,6 +3531,9 @@ fn a_3d_plot_keeps_its_colour_bar_next_to_the_box_through_an_orbit() {
         (760.0, 360.0),
         1.0,
         |ui, s: &mut Scene| {
+            // Black text, as `colour_bar_gap` measures the box's lines
+            // against the frame's black: the tick labels stay out of it.
+            ui.visuals_mut().override_text_color = Some(egui::Color32::BLACK);
             let response = Plot3D::new("wide cloud")
                 .x_tick_spacing(1.0)
                 .y_tick_spacing(1.0)
@@ -3632,9 +3637,12 @@ fn ink_near(image: &image::RgbaImage, center: egui::Pos2, half: egui::Vec2) -> e
     let (y0, y1) = ((center.y - half.y) as u32, (center.y + half.y) as u32);
     (y0..=y1.min(image.height() - 1))
         .flat_map(|y| (x0..=x1.min(image.width() - 1)).map(move |x| (x, y)))
-        .min_by_key(|&(x, y)| {
+        // The pixel farthest from the region's corner: ink on a light or a
+        // dark page.
+        .max_by_key(|&(x, y)| {
             let p = image.get_pixel(x, y).0;
-            u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+            let q = image.get_pixel(x0, y0).0;
+            (0..3).map(|i| u32::from(p[i].abs_diff(q[i]))).sum::<u32>()
         })
         .map(|(x, y)| egui::pos2(x as f32, y as f32))
         .expect("ink")

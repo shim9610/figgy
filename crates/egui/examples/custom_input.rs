@@ -138,6 +138,7 @@ impl App {
         wheel: egui::Vec2,
         zoom: f32,
         page_scrolls: bool,
+        alt_zoom: bool,
     ) -> Option<String> {
         let done = response.interaction;
         let took = done.consumed;
@@ -187,7 +188,7 @@ impl App {
             return Some("wheel: the plot panned and kept the wheel from the page".to_owned());
         }
         if done.picked {
-            return Some(match &response.selected {
+            return Some(match &response.selected_data {
                 Some(index) => format!("click: selected {index:?}"),
                 None => "click: selection cleared".to_owned(),
             });
@@ -206,7 +207,13 @@ impl App {
             });
         }
         if r.hovered() && zoom != 1.0 {
-            return Some("Ctrl + wheel: not this plot's zoom (Alt zooms here)".to_owned());
+            // egui's Ctrl + wheel zoom that the plot did not take: with the
+            // Alt binding it is not this plot's; otherwise a limit stopped it.
+            return Some(if alt_zoom {
+                "Ctrl + wheel: not this plot's zoom (Alt + wheel zooms here)".to_owned()
+            } else {
+                "Ctrl + wheel: the plot could not zoom further (a limit stopped it)".to_owned()
+            });
         }
         None
     }
@@ -259,13 +266,17 @@ impl App {
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.label(format!(
-                "Last input, {} frames ago: {}",
-                self.frame - self.last_frame,
-                self.last
-            ));
+            // Wrapped, so a long status is never cut at the window's edge.
+            ui.add(
+                egui::Label::new(format!(
+                    "Last input, {} frames ago: {}",
+                    self.frame - self.last_frame,
+                    self.last
+                ))
+                .wrap(),
+            );
             if !self.status.is_empty() {
-                ui.label(&self.status);
+                ui.add(egui::Label::new(&self.status).wrap());
             }
         });
         egui::Panel::right("help").show(ui, |ui| {
@@ -310,7 +321,9 @@ impl App {
                 self.tool = response.primary_drag;
                 self.bounds = response.bounds;
                 self.plot_rect = response.plot_rect;
-                if let Some(text) = Self::describe(&response, wheel, zoom, self.page_scrolls) {
+                if let Some(text) =
+                    Self::describe(&response, wheel, zoom, self.page_scrolls, self.alt_zoom)
+                {
                     self.last = text;
                     self.last_frame = self.frame;
                 }

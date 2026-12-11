@@ -134,7 +134,7 @@ impl Seen {
         self.plot_rect = r.plot_rect;
         self.bounds = r.bounds;
         self.following = r.following;
-        self.selected = r.selected.clone();
+        self.selected = r.selected_data.clone();
         self.primary_drag = Some(r.primary_drag);
         self.view_changed |= r.interaction.view_changed;
         self.double_clicked |= r.response.double_clicked();
@@ -244,9 +244,15 @@ impl Page {
 
 macro_rules! sized {
     ($plot:expr, $page:expr) => {
-        $plot
-            .width($page.size.x)
-            .height($page.size.y)
+        $plot.width($page.size.x).height($page.size.y)
+    };
+}
+
+/// [`sized!`] with the rectangular plots' tools: a polar or 3D plot has no
+/// toolbox or drag actions to set.
+macro_rules! tooled {
+    ($plot:expr, $page:expr) => {
+        sized!($plot, $page)
             .toolbox($page.toolbox)
             .secondary_drag($page.secondary)
     };
@@ -262,7 +268,7 @@ fn show(ui: &mut egui::Ui, page: &mut Page) {
     let mut seen = std::mem::take(&mut page.seen);
     match page.kind {
         Kind::Line => {
-            let r = sized!(Plot::new("stress"), page)
+            let r = tooled!(Plot::new("stress"), page)
                 .legend(Legend::default())
                 .auto_fit(page.auto_fit)
                 .show(ui, |p| {
@@ -275,7 +281,7 @@ fn show(ui: &mut egui::Ui, page: &mut Page) {
             // No legend: a click that hid every line would hold the window
             // still (documented), which this sequence cannot observe;
             // `a_live_plot_with_every_line_hidden_holds_and_resumes` covers it.
-            let r = sized!(MonotonicPlot::new("stress"), page).show(ui, |p| {
+            let r = tooled!(MonotonicPlot::new("stress"), page).show(ui, |p| {
                 p.group(
                     MonotonicGroup::from_buffer("daq", &page.live)
                         .line(MonotonicLine::new("ch0"))
@@ -286,7 +292,7 @@ fn show(ui: &mut egui::Ui, page: &mut Page) {
         }
         Kind::Candles => {
             let [open, high, low, close] = page.ohlc();
-            let r = sized!(Plot::new("stress"), page)
+            let r = tooled!(Plot::new("stress"), page)
                 .legend(Legend::default())
                 .auto_fit(page.auto_fit)
                 .show(ui, |p| {
@@ -302,7 +308,7 @@ fn show(ui: &mut egui::Ui, page: &mut Page) {
             let field: Vec<f64> = (0..side * side)
                 .map(|k| ((k % side) as f64 * 0.3).sin() + ((k / side) as f64 * 0.2).cos())
                 .collect();
-            let r = sized!(Plot::new("stress"), page)
+            let r = tooled!(Plot::new("stress"), page)
                 .auto_fit(page.auto_fit)
                 .show(ui, |p| {
                     p.heatmap(
@@ -499,8 +505,8 @@ fn apply(h: &mut Harness<'_, Page>, op: Op, rng: &mut Rng) {
                 let ctx = h.ctx.clone();
                 match h.state().kind {
                     Kind::Live => MonotonicPlot::set_primary_drag(&ctx, id, action),
-                    Kind::Polar => PolarPlot::set_primary_drag(&ctx, id, action),
-                    Kind::Surface => Plot3D::set_primary_drag(&ctx, id, action),
+                    // A polar or 3D plot has no primary drag to set.
+                    Kind::Polar | Kind::Surface => {}
                     _ => Plot::set_primary_drag(&ctx, id, action),
                 }
             }

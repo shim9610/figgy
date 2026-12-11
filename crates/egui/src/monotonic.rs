@@ -13,7 +13,7 @@ use renderer::{
 
 use crate::buffer::{ErasedTail, MonotonicBuffer};
 use crate::items::color;
-use crate::options::{Options, plot_builders};
+use crate::options::{Options, plot_builders, rectangular_builders};
 use crate::response::{PlotBounds, PlotResponse};
 use crate::shell::{self, Frame, PlotKind};
 use crate::slot::{Target, WidgetSlot};
@@ -287,9 +287,11 @@ pub struct MonotonicPlot {
 }
 
 plot_builders!(MonotonicPlot);
+rectangular_builders!(MonotonicPlot);
 
 impl MonotonicPlot {
-    /// A live plot with the id `id_source`.
+    /// A live plot with the id `id_source` (unique within the parent
+    /// `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),
@@ -342,8 +344,13 @@ impl MonotonicPlot {
                 .collect::<Vec<_>>()
         });
         groups.truncate(1);
+        let identities = line_ids(&groups)
+            .iter()
+            .map(|id| shell::fingerprint(|hasher| id.hash(hasher)))
+            .collect();
         let mut kind = Live {
             groups,
+            identities,
             hidden: Vec::new(),
         };
         let mut response = shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner);
@@ -401,8 +408,11 @@ impl<'a> MonotonicPlotUi<'a> {
 /// A live plot's frame.
 struct Live<'a> {
     groups: Vec<MonotonicGroup<'a>>,
-    /// The names of the lines the legend hid, from this frame's sync.
-    hidden: Vec<String>,
+    /// Each line's identity, in legend order: its series id
+    /// (`line_ids`), so the legend hides a line, not a name.
+    identities: Vec<u64>,
+    /// The identities of the lines the legend hid, from this frame's sync.
+    hidden: Vec<u64>,
 }
 
 /// Each line's series id, in legend order: `group/line`, with `#n` after
@@ -468,11 +478,13 @@ impl Live<'_> {
     /// refuses a group no series names); it is reduced again when a line
     /// returns.
     fn shown(&self) -> impl Iterator<Item = &MonotonicGroup<'_>> {
-        self.groups.iter().filter(|group| {
-            group
-                .lines
-                .iter()
-                .any(|line| !self.hidden.iter().any(|name| *name == line.name))
+        let mut first = 0;
+        self.groups.iter().filter(move |group| {
+            let lines = first..first + group.lines.len();
+            first = lines.end;
+            self.identities
+                .get(lines)
+                .is_some_and(|lines| lines.iter().any(|line| !self.hidden.contains(line)))
         })
     }
 
@@ -490,10 +502,8 @@ impl Live<'_> {
         let all: Vec<(SeriesConfig, bool)> = self
             .series(frame.id, frame.pixels_per_point)
             .into_iter()
-            .map(|(series, name)| {
-                let hidden = frame.hidden.iter().any(|hidden| hidden == name);
-                (series, hidden)
-            })
+            .zip(&self.identities)
+            .map(|((series, _), identity)| (series, frame.hidden.contains(identity)))
             .collect();
         shell::write_chrome(&mut config, frame.options, &all);
         let visible = all
@@ -567,6 +577,12 @@ impl PlotKind for Live<'_> {
                 })?;
             slot.spec = Some(spec);
             slot.applied_style = None;
+            slot.applied_ink = None;
+        }
+        // Without a host style, the chrome's ink follows egui's mode.
+        if frame.options.style.is_none() && slot.applied_ink.as_ref() != Some(frame.ink) {
+            shell::write_ink(renderer, Target::Monotonic(id), frame.ink)?;
+            slot.applied_ink = Some(frame.ink.clone());
         }
         let restyle = frame.options.style.as_ref().filter(|style| {
             slot.applied_style
@@ -861,11 +877,8 @@ impl PlotKind for Live<'_> {
         Ok(())
     }
 
-    fn item_names(&self) -> Vec<&str> {
-        self.groups
-            .iter()
-            .flat_map(|group| group.lines.iter().map(|line| line.name.as_str()))
-            .collect()
+    fn legend_identities(&self) -> Vec<u64> {
+        self.identities.clone()
     }
 
     fn newest_x(&self) -> Option<f64> {

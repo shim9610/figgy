@@ -159,6 +159,8 @@ pub(crate) struct WidgetSlot {
     pub(crate) pointer: Pointer,
     /// The style last applied, with the pixels per point it was applied at.
     pub(crate) applied_style: Option<(FiggyStyle, f32)>,
+    /// The visuals' ink last written into a plot without a host style.
+    pub(crate) applied_ink: Option<crate::style::VisualsStyle>,
     /// The error of the last prepare, reported by the next `show`.
     pub(crate) prepare_error: Option<renderer::FiggyError>,
     /// The display's physical pixels per egui point at the last `show`.
@@ -287,6 +289,7 @@ impl WidgetSlot {
             fit_extents: None,
             reshaped: false,
             applied_style: None,
+            applied_ink: None,
             prepare_error: None,
             pixels_per_point: 1.0,
             columns: HashMap::new(),

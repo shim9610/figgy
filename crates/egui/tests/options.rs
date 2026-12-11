@@ -111,8 +111,8 @@ fn show_bars(ui: &mut egui::Ui, s: &mut Switches) {
         .show(ui, |plot| {
             plot.bar_chart(BarChart::new("bars", &values[..]).color(RED));
         });
-    s.hovered = response.hovered.clone();
-    s.selected = response.selected.clone();
+    s.hovered = response.hovered_data.clone();
+    s.selected = response.selected_data.clone();
     s.rect = Some(response.response.rect);
     s.id = Some(response.id);
     if let Some(error) = &response.error {
@@ -240,8 +240,8 @@ fn a_pie_with_hover_and_select_off_asks_no_pick() {
                     pie.slice(Slice::new("a", 1.0));
                     pie.slice(Slice::new("b", 1.0));
                 });
-            s.hovered = response.hovered.clone();
-            s.selected = response.selected.clone();
+            s.hovered = response.hovered_data.clone();
+            s.selected = response.selected_data.clone();
             s.rect = Some(response.response.rect);
             s.id = Some(response.id);
         },
@@ -456,6 +456,9 @@ struct Angles {
 }
 
 fn show_angles(ui: &mut egui::Ui, a: &mut Angles) {
+    // Black labels, whatever egui's mode: the tests count their black ink,
+    // and a plot without a style takes its text colour from the `Ui`.
+    ui.visuals_mut().override_text_color = Some(egui::Color32::BLACK);
     let theta: Vec<f64> = (0..=360).map(f64::from).collect();
     let r: Vec<f64> = theta
         .iter()
@@ -483,7 +486,7 @@ fn show_angles(ui: &mut egui::Ui, a: &mut Angles) {
                 plot.line(Line::new("r", theta.as_slice(), r.as_slice()).color(RED));
             })
     };
-    a.hovered = response.hovered.clone();
+    a.hovered = response.hovered_data.clone();
     if let Some(error) = &response.error {
         a.errors.push(error.to_string());
     }

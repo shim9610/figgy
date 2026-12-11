@@ -47,18 +47,44 @@ eframe = { version = "0.38", default-features = false, features = ["wgpu", "defa
 
 Choose the wgpu renderer in the native options, and install the renderer
 once in the app's creation closure, where eframe's wgpu render state is
-ready:
+ready. A whole app (`egui` comes through eframe, so the app needs no egui
+dependency of its own):
 
 ```rust,ignore
-let options = eframe::NativeOptions {
-    renderer: eframe::Renderer::Wgpu,
-    ..Default::default()
-};
-eframe::run_native("app", options, Box::new(|cc| {
-    let render_state = cc.wgpu_render_state.as_ref().expect("eframe's wgpu renderer");
-    egui_figure::FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
-    Ok(Box::new(MyApp::default()))
-}))
+use eframe::egui;
+use egui_figure::{FiggyContext, Line, Plot};
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "app",
+        options,
+        Box::new(|cc| {
+            let render_state = cc
+                .wgpu_render_state
+                .as_ref()
+                .expect("eframe's wgpu renderer");
+            FiggyContext::install(&cc.egui_ctx, render_state, Default::default())?;
+            Ok(Box::new(App::default()))
+        }),
+    )
+}
+
+#[derive(Default)]
+struct App;
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let xs = [0.0, 1.0, 2.0, 3.0];
+            let ys = [0.0, 1.0, 4.0, 9.0];
+            Plot::new("squares").show(ui, |plot| plot.line(Line::new("y = x²", &xs[..], &ys[..])));
+        });
+    }
+}
 ```
 
 A plot shown before the install, or in an app on another renderer, draws
@@ -85,7 +111,7 @@ let response = Plot::new("signal")
         plot_ui.line(Line::new("signal", &xs[..], &ys[..]).width(2.0).revision(revision));
         plot_ui.points(Points::new("peaks", &px[..], &py[..]).radius(4.0));
     });
-if let Some(hovered) = &response.hovered {
+if let Some(hovered) = &response.hovered_data {
     ui.label(format!("{hovered:?}"));
 }
 ```
@@ -110,18 +136,26 @@ if let Some(hovered) = &response.hovered {
   plot's full size on every pan or zoom, which stutters at large sizes; it
   is being reworked ([#603](https://github.com/shim9610/figgy/issues/603)),
   and annotations return with it.
-- **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
-  of yours. The plot uploads it to the GPU on first use and again only
-  when the item's `revision` or length changes; the GPU pool holds the only
-  copy. A streamed source is not a `ColumnSource`, so it cannot be given.
+- **Data**: an item takes the host's columns by reference: `&xs` for a
+  `Vec<f64>`, `&xs[..]`, `xs.as_slice()` or an array, of `f64`, `f32`,
+  `u32` or `Option<f64>` (`PlotData`). A host's own `ColumnSource` goes in
+  `Source`: `Line::new("signal", Source(&my_x), Source(&my_y))`. The plot
+  uploads the column to the GPU pool on first use and again only when the
+  item's `revision` or length changes, and keeps no copy; the hover
+  tooltip reads the hovered datum's values from the slices lent that
+  frame (a `Source` shows the datum without values). A streamed source is
+  not a `ColumnSource`, so it cannot be given.
 - **State**: bounds, selection and hidden items live in egui's memory
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
-  as egui's widgets do (`ui.make_persistent_id`), so one id source in two
-  windows or loop iterations is two plots; `PlotResponse::id` reads it
-  back. `.id(egui::Id)` sets it as given, for a host that needs it before
-  `show` (`set_primary_drag`, `export_png`, `FiggyContext::forget`).
+  as egui's widgets do (`ui.make_persistent_id`): one id source in two
+  windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
+  source is the same id, and egui reports the clash in debug builds. In a
+  loop, show each plot inside `ui.push_id(i, |ui| ..)` or give it
+  `.id(..)`. `PlotResponse::id` reads the id back. `.id(egui::Id)` sets it
+  as given, for a host that needs it before `show` (`set_primary_drag`,
+  `export_png`, `FiggyContext::forget`).
 - **Series ids**: `DataIndex` names a plot item's series `item{index}`
   (its place among the items) and a live line's `group/line`.
 - **Bounds and when they are fitted**: the renderer chooses automatic
@@ -557,19 +591,20 @@ What the numbers say:
   the pick ink mask
   ([#569](https://github.com/shim9610/figgy/issues/569) found the same on
   a monotonic slide). Skipping the mask takes 5–19 ms off these frames.
-- **The automatic bounds are fitted on every data change.** With
-  automatic bounds `Plot` asks the renderer for a fit after every
-  revision; once the user pans or zooms it does not. The fit itself is
-  0.3–2.1 ms. When it moves the bounds the axis layer is rasterized again
-  on the CPU (2.6–6.5 ms), and the frame as a whole is 6–21 ms longer than
-  with the fit skipped. `default_x_bounds` with `default_y_bounds` does
-  not skip the fit: the plot fits, then writes the host's bounds over it
-  (read in the code, not measured).
-- **Appended candles leave the view**
-  ([#591](https://github.com/shim9610/figgy/issues/591)). The renderer's
-  fit keeps the first bounds of a range-bar series after its columns are
-  replaced by longer ones, so the candle rows above are frames whose new
-  candles are drawn outside the plot.
+- **A fit costs a few milliseconds when it moves the bounds.** These
+  rows were measured before `AutoFit`, when automatic bounds were fitted
+  after every revision. Now a plot asks for a fit only when its `AutoFit`
+  policy says the data calls for one (`Grow` by default: the data left
+  the bounds shown); bounds the host fixes with both `default_x_bounds`
+  and `default_y_bounds`, and bounds the user chose, are never fitted.
+  The fit itself is 0.3–2.1 ms; when it moves the bounds the axis layer
+  is rasterized again on the CPU (2.6–6.5 ms), and the frame as a whole
+  was 6–21 ms longer than with the fit skipped.
+- **Appended candles left the view in these rows**
+  ([#591](https://github.com/shim9610/figgy/issues/591), fixed in
+  figgy-renderer 0.19.4). The renderer's whole-chart fit took no range
+  bars, so the candle rows above are frames whose new candles were drawn
+  outside the plot; the fit now takes them.
 - **The upload is not the cost for items of a few columns.** Two columns
   of 1M values upload in 15–17 ms, about 8 ns per value, of a 1.5–2.2 s
   frame. At 1M, `Plot::show` as a whole takes 64–67 ms of the frame; the
@@ -649,8 +684,6 @@ over its time is written into the row, and the run goes on. In
 PowerShell:
 
 ```powershell
-git fetch origin bench/egui-realtime-566
-git checkout bench/egui-realtime-566
 cargo run --release -p egui_figure --example realtime_bench -- --report
 ```
 
@@ -738,8 +771,8 @@ it. Nothing changes for a host that sets nothing.
 | Ctrl + Shift + scroll, Ctrl + Alt + scroll | Zoom only x, only y (egui's horizontal and vertical scroll modifiers) | `ZoomModifiers::x_only`, `y_only` |
 | Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
 | Click a legend entry | Hides or shows its item | — |
-| Click on data | Selects it: `PlotResponse::selected` | `.select(false)` turns the data selection off (no click, key or press pick); `click_propagation(Propagation::PassThrough)` leaves clicks to the parent |
-| Hover | A GPU pick: `PlotResponse::hovered` and a tooltip | `.hover(false)` asks no pick; `show_tooltip(false)` keeps the pick and drops the tooltip |
+| Click on data | Selects it: `PlotResponse::selected_data` | `.select(false)` turns the data selection off (no click, key or press pick); `click_propagation(Propagation::PassThrough)` leaves clicks to the parent |
+| Hover | A GPU pick: `PlotResponse::hovered_data` and a tooltip. The tooltip names the item and the datum (`name #index`, `name [x, y]` for a heatmap cell) and its values, read from the columns the host lent this frame: `x` and `y` of a line or point (a live plot's kept sample), a bar's category and value, a histogram bin's edges and count, a heatmap cell's `x`, `y` and value, a box's five values, a candle's `x` and OHLC, a band's `x`, lower and upper. A summary candle (`name #first..=last`) and a host's own source given as `Source(..)` show the name only. With nothing under the pointer it shows the pointer's `x` and `y` | `.hover(false)` asks no pick; `show_tooltip(false)` keeps the pick and drops the tooltip |
 | Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)`; off with `.select(false)` |
 | Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
@@ -812,8 +845,10 @@ farther, and a double click returns to the builder's camera and the fitted
 ranges. A hover or click picks what the pixel shows: a surface cell
 (`DataIndex::Cell`), a point or a line vertex (`DataIndex::Point`) or a
 floor contour; the arrow keys step the selection, and, unlocked, the
-title, legend, colour bar, axes and labels drag. Linked axes and cursors do not apply to
-3D plots.
+title, legend, colour bar, axes and labels drag. A polar plot, a radar
+chart and a 3D plot have no toolbox, drag actions, tick-label drag or
+linked axes and cursors: those builders are on `Plot` and `MonotonicPlot`
+only.
 
 ## Styles, DPI and export
 

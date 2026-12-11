@@ -26,7 +26,7 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 
 use egui_figure::{ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Legend, Line, LineStyle, Plot};
-use renderer::{RendererDevice, demo};
+use renderer::demo;
 
 const N: usize = 1024;
 
@@ -66,7 +66,7 @@ impl DemoApp {
             .as_ref()
             .ok_or("eframe's wgpu renderer is required")?;
         // Load the pipeline cache an earlier run saved for this adapter.
-        let pipeline_cache_file = pipeline_cache_file(&render_state.adapter.get_info());
+        let pipeline_cache_file = pipeline_cache_file(render_state);
         let saved = pipeline_cache_file
             .as_ref()
             .and_then(|path| std::fs::read(path).ok());
@@ -156,7 +156,7 @@ impl eframe::App for DemoApp {
                     plots[k] = Some(response.id);
                     if let Some(error) = &response.error {
                         status = Some(error.to_string());
-                    } else if let Some(selected) = &response.selected {
+                    } else if let Some(selected) = &response.selected_data {
                         status = Some(format!("selected {selected:?}"));
                     }
                 }
@@ -195,10 +195,10 @@ fn save_pngs(ctx: &egui::Context, plots: &[Option<egui::Id>; 3], scale: ExportSc
     format!("saved {}", saved.join(", "))
 }
 
-/// The file this example keeps `info`'s pipeline cache in, or `None` where
-/// the backend has no pipeline cache (wgpu: Vulkan only).
-fn pipeline_cache_file(info: &wgpu::AdapterInfo) -> Option<std::path::PathBuf> {
-    let key = RendererDevice::pipeline_cache_key(info)?;
+/// The file this example keeps the adapter's pipeline cache in, or `None`
+/// where the backend has no pipeline cache (wgpu: Vulkan only).
+fn pipeline_cache_file(render_state: &egui_wgpu::RenderState) -> Option<std::path::PathBuf> {
+    let key = FiggyContext::pipeline_cache_key(render_state)?;
     Some(std::env::temp_dir().join("figgy-egui-example").join(key))
 }
 

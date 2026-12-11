@@ -9,7 +9,7 @@ use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
 use crate::items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Item, Line, Points, Role, Upload,
 };
-use crate::options::{Options, plot_builders};
+use crate::options::{Options, plot_builders, rectangular_builders};
 use crate::plot3d::View3dSpec;
 use crate::polar::PolarSpec;
 use crate::response::{PlotBounds, PlotResponse};
@@ -35,7 +35,7 @@ use crate::{Error, ExportScale, FiggyContext};
 ///     .show(ui, |plot_ui| {
 ///         plot_ui.line(Line::new("signal", xs, ys).width(2.0).revision(revision));
 ///     });
-/// if let Some(hovered) = &response.hovered {
+/// if let Some(hovered) = &response.hovered_data {
 ///     ui.label(format!("{hovered:?}"));
 /// }
 /// # }
@@ -54,9 +54,11 @@ pub struct Plot {
 }
 
 plot_builders!(Plot);
+rectangular_builders!(Plot);
 
 impl Plot {
-    /// A plot with the id `id_source` (unique among the app's plots).
+    /// A plot with the id `id_source` (unique within the
+    /// parent `Ui`'s id scope: in a loop, use `ui.push_id` or `.id`).
     pub fn new(id_source: impl Hash + std::fmt::Debug) -> Self {
         Self {
             id: crate::options::WidgetId::new(id_source),
@@ -188,13 +190,17 @@ pub(crate) struct General<'a> {
     created: bool,
     /// The plot's id, from this frame's sync.
     plot: Option<egui::Id>,
-    /// The names of the hidden items, from this frame's sync: their data
-    /// takes no part in a fit.
-    hidden: Vec<String>,
+    /// The identities of the hidden items, from this frame's sync: their
+    /// data takes no part in a fit.
+    hidden: Vec<u64>,
     /// The column uploads asked of the renderer this frame.
     attempts: std::cell::Cell<u64>,
-    /// Each item's identity (`item_keys`), by index: its columns, summary
-    /// and selection follow it, not its place in the list.
+    /// Each item's identity (`item_keys`), by index: its columns, summary,
+    /// selection and legend-hidden state follow it, not its place in the
+    /// list or its label.
+    identities: Vec<u64>,
+    /// Each item's column key, by index, from its identity
+    /// (`resolve_keys`, at the frame's sync).
     keys: Vec<u64>,
     /// The kind-and-name groups whose order shifted this frame (N3): a
     /// pick on one of their items ends.
@@ -245,9 +251,10 @@ impl<'a> General<'a> {
         marks: Vec<Mark<'a>>,
         polar: Option<PolarSpec>,
     ) -> Self {
-        let keys = item_keys(&items);
+        let identities = item_keys(&items);
         Self {
-            keys,
+            identities,
+            keys: Vec::new(),
             shifted: std::collections::HashSet::new(),
             items,
             marks,
@@ -278,12 +285,12 @@ impl General<'_> {
     /// colour scale, from the pool's statistics of their columns: scalars
     /// the upload computed, no data read. `None` when a column has none
     /// (a record's fields), so the caller fits.
-    fn extents(&self, renderer: &Renderer, hidden: &[String]) -> Option<DataExtents> {
+    fn extents(&self, renderer: &Renderer, hidden: &[u64]) -> Option<DataExtents> {
         let plot = self.plot?;
         let mut all = DataExtents::EMPTY;
         let mut known = true;
         for (index, item) in self.items.iter().enumerate() {
-            if hidden.iter().any(|name| name == item.name()) || empty(item) {
+            if hidden.contains(&self.identities[index]) || empty(item) {
                 continue;
             }
             // An error column widens its axis by its largest error.
@@ -399,7 +406,7 @@ impl General<'_> {
                 |role| column_id(frame.id, self.keys[index], role),
                 &mut written,
             );
-            let hidden = frame.hidden.iter().any(|name| name == item.name());
+            let hidden = frame.hidden.contains(&self.identities[index]);
             if let Some(own) = written.first() {
                 legend.push((own.clone(), hidden));
             }
@@ -570,10 +577,10 @@ impl General<'_> {
     /// apart by their order only, which shifted: they upload again (N3).
     fn resolve_keys(&mut self, slot: &mut WidgetSlot, plot: egui::Id) {
         use std::collections::{HashMap, HashSet};
-        let identities = std::mem::take(&mut self.keys);
+        let identities = &self.identities;
         let mut used: HashSet<u64> = HashSet::new();
         let mut keys = Vec::with_capacity(identities.len());
-        for identity in &identities {
+        for identity in identities {
             // An identity keeps its key. A new identity is a new item and
             // uploads: without an `.id`, a name change is not told from
             // another dataset of the same length and revision (F1).
@@ -611,7 +618,7 @@ impl General<'_> {
         slot.aliases.clear();
         slot.aliases
             .extend(identities.iter().copied().zip(keys.iter().copied()));
-        slot.identities = identities;
+        slot.identities.clone_from(identities);
         self.keys = keys;
     }
 
@@ -701,6 +708,25 @@ impl General<'_> {
 
 impl PlotKind for General<'_> {
     fn create(&mut self, renderer: &mut Renderer, frame: &Frame<'_>) -> Result<Target, Error> {
+        // A new chart's keys are its identities (`resolve_keys` keeps them
+        // at the first sync: nothing was keyed before).
+        self.keys.clone_from(&self.identities);
+        // Candles too narrow to draw are summarised before the first
+        // upload, at the panel's width and the data's span: the raw series
+        // is never uploaded for a summary (#5).
+        let width = f64::from(frame.panel.width);
+        for item in &mut self.items {
+            if let Item::Candles(candles) = item
+                && candles.summarize
+                && let Some(span) = candles.ohlc().x_span(candles.slot)
+            {
+                let level =
+                    crate::summary::level(candles.slot, f64::from(candles.width), span, width);
+                if level > 0 {
+                    candles.summary = Some(candles.ohlc().summarize(candles.slot, level));
+                }
+            }
+        }
         // The first upload is recorded by the first `sync`, which finds the
         // columns unchanged only if their generations were kept: keep them
         // by uploading here and again in `sync` only when they differ.
@@ -829,8 +855,14 @@ impl PlotKind for General<'_> {
             freed?;
             if slot.spec != Some(spec) {
                 slot.applied_style = None;
+                slot.applied_ink = None;
             }
             slot.spec = Some(spec);
+        }
+        // Without a host style, the chrome's ink follows egui's mode.
+        if frame.options.style.is_none() && slot.applied_ink.as_ref() != Some(frame.ink) {
+            shell::write_ink(renderer, Target::Chart(id), frame.ink)?;
+            slot.applied_ink = Some(frame.ink.clone());
         }
         // A 3D plot's camera: the builder's when it changed (the first
         // show, or the host moved it); the user's orbit otherwise.
@@ -853,10 +885,16 @@ impl PlotKind for General<'_> {
                 .as_ref()
                 .is_none_or(|(applied, ppp)| applied != style || *ppp != frame.pixels_per_point)
         {
-            // An item's own series is `item{index}`; the band's lower edge
-            // (`item{index}.lower`) takes the theme's colour.
+            // An item's series are `item{index}` and, for its other
+            // series, `item{index}.{part}` (a band's lower edge): all take
+            // the item's explicit colour.
             let explicit = |series: &str| {
-                let index: usize = series.strip_prefix("item")?.parse().ok()?;
+                let index: usize = series
+                    .strip_prefix("item")?
+                    .split('.')
+                    .next()?
+                    .parse()
+                    .ok()?;
                 self.items.get(index)?.explicit_color()
             };
             shell::apply_style(
@@ -950,9 +988,8 @@ impl PlotKind for General<'_> {
             // extent is the outer edges of its cells, which the renderer's
             // fit already takes: a margin would show area that holds no
             // data, so a plot with a heatmap is fitted tight.
-            let field = self.items.iter().any(|item| {
-                matches!(item, Item::Heatmap(_))
-                    && !self.hidden.iter().any(|name| name == item.name())
+            let field = self.items.iter().enumerate().any(|(index, item)| {
+                matches!(item, Item::Heatmap(_)) && !self.hidden.contains(&self.identities[index])
             });
             let padding = if field { 0.0 } else { 0.05 };
             let ticket = renderer.chart(id)?.begin_auto_fit_all(padding)?;
@@ -1075,12 +1112,26 @@ impl PlotKind for General<'_> {
         Ok(())
     }
 
-    fn item_names(&self) -> Vec<&str> {
+    fn readout(&self, hovered: &crate::DataIndex) -> Option<String> {
+        // Series ids are `item{index}`, with a suffix for an item's other
+        // series (`item0.lower`).
+        let index: usize = hovered
+            .series_id()
+            .strip_prefix("item")?
+            .split('.')
+            .next()?
+            .parse()
+            .ok()?;
+        self.items.get(index)?.readout(hovered)
+    }
+
+    fn legend_identities(&self) -> Vec<u64> {
         // The legend's rows: an empty item has no series and no entry (B2).
         self.items
             .iter()
-            .filter(|item| !empty(item))
-            .map(Item::name)
+            .zip(&self.identities)
+            .filter(|(item, _)| !empty(item))
+            .map(|(_, identity)| *identity)
             .collect()
     }
 

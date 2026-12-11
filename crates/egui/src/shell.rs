@@ -86,9 +86,17 @@ pub(crate) trait PlotKind {
         plot: Rect,
     ) -> Result<(), Error>;
 
-    /// The names of the legend's rows, in order: the items that have an
-    /// entry (an empty item has none).
-    fn item_names(&self) -> Vec<&str>;
+    /// The identities of the legend's rows, in order: the items that have
+    /// an entry (an empty item has none). The legend hides by identity, so
+    /// an item whose label changes stays hidden, and two items of one name
+    /// hide apart.
+    fn legend_identities(&self) -> Vec<u64>;
+
+    /// The hovered datum's values for the tooltip, read from the sources
+    /// lent this frame; `None` where the kind has none to read.
+    fn readout(&self, _hovered: &DataIndex) -> Option<String> {
+        None
+    }
 
     /// A key of the data the plot uploads (each column's revision and
     /// length): a refused upload is not tried again while it holds. `None`
@@ -188,9 +196,14 @@ fn asks_for_colors(policy: crate::AutoFit, now: [f64; 2], last: [f64; 2]) -> Opt
 pub(crate) struct Frame<'a> {
     pub(crate) id: egui::Id,
     pub(crate) options: &'a Options,
+    /// The colours of the `Ui`'s visuals, which a plot without a host
+    /// style writes into its chrome, so its text and axes follow egui's
+    /// dark or light mode.
+    pub(crate) ink: &'a crate::style::VisualsStyle,
     pub(crate) panel: Rect,
     pub(crate) pixels_per_point: f32,
-    pub(crate) hidden: &'a [String],
+    /// The identities of the items the legend hid.
+    pub(crate) hidden: &'a [u64],
     /// The bounds the user chose (`None`: automatic).
     pub(crate) manual: Option<PlotBounds>,
     /// A live plot follows its newest samples: appends slide the window.
@@ -204,8 +217,8 @@ pub(crate) struct Frame<'a> {
 #[derive(Clone, Debug, Default)]
 struct PlotMemory {
     bounds: Option<PlotBounds>,
-    /// The names of the hidden items: the plot's hidden-item list.
-    hidden: Vec<String>,
+    /// The identities of the hidden items: the plot's hidden-item list.
+    hidden: Vec<u64>,
     box_start: Option<egui::Pos2>,
     /// The axis a primary drag on its tick labels is zooming, and where
     /// the drag started.
@@ -365,6 +378,14 @@ fn sense(options: &Options, primary: DragAction) -> egui::Sense {
         true
     };
     let secondary = rectangular && options.secondary_drag != DragAction::None;
+    // A drag on the tick labels zooms its axis whatever the drag actions
+    // are (as in egui_plot): the widget senses drags while it can act. A
+    // host that wants every drag to reach the parent turns it off
+    // (`allow_axis_zoom_drag(false)`).
+    let axis_drag = rectangular
+        && !options.edit_decorations
+        && (0..2).any(|axis| options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis]);
+    let primary = primary || axis_drag;
     let drag = (primary && input.primary_drag.acts())
         || (secondary && input.secondary_drag.acts())
         || options.edit_decorations
@@ -398,6 +419,8 @@ pub(crate) fn show<R, K: PlotKind>(
     // builder's. A polar or 3D plot keeps its own drag.
     let rectangular = !options.polar && !options.three_d;
     let mut memory: PlotMemory = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
+    // Without a host style, the chrome takes the `Ui`'s colours.
+    let visuals_ink = crate::style::VisualsStyle::of(ui.visuals());
     let request: Option<DragRequest> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(id.with("egui_figure::primary_drag")));
@@ -450,8 +473,8 @@ pub(crate) fn show<R, K: PlotKind>(
             plot_rect: None,
             bounds: None,
             pointer: None,
-            hovered: None,
-            selected: None,
+            hovered_data: None,
+            selected_data: None,
             selected_annotation: None,
             following: None,
             selected_in_view: None,
@@ -513,7 +536,14 @@ pub(crate) fn show<R, K: PlotKind>(
     // Where the chart is prepared and how far the paint moves it: a widget
     // scrolled out through the top or left of the window has a corner the
     // unsigned chart area cannot name (`place_px`).
-    let (panel, offset) = place_px(rect, pixels_per_point);
+    // The toolbox has its own band above the chart, so a legend in a top
+    // corner never sits under it.
+    let chart_rect = if options.toolbox && rectangular {
+        rect.with_min_y((rect.top() + TOOLBOX_BAND).min(rect.bottom()))
+    } else {
+        rect
+    };
+    let (panel, offset) = place_px(chart_rect, pixels_per_point);
     let space = Space {
         pixels_per_point,
         offset,
@@ -531,7 +561,15 @@ pub(crate) fn show<R, K: PlotKind>(
     // parent does not act on them too.
     // `.select(false)` acts on no key, so it takes none (the parent
     // keeps them).
-    if options.input.keys.acts() && options.select && response.has_focus() {
+    // Under `ConsumeWhenUsed` the keys act only while there is something
+    // to step or clear: a data selection, or a decoration while editing.
+    let keys_act = memory.last_selected.is_some() || options.edit_decorations;
+    let take_keys = match options.input.keys {
+        Propagation::AlwaysConsume => true,
+        Propagation::ConsumeWhenUsed => keys_act,
+        Propagation::PassThrough => false,
+    };
+    if take_keys && options.select && response.has_focus() {
         ui.input_mut(|input| {
             for key in [
                 egui::Key::ArrowLeft,
@@ -551,7 +589,7 @@ pub(crate) fn show<R, K: PlotKind>(
         .filter(|_| options.input.click.acts())
         .map(|pos| space.px(pos));
     let hidden = std::mem::take(&mut memory.hidden);
-    let mut toggled: Option<String> = None;
+    let mut toggled: Option<u64> = None;
     let mut wrote_bounds = false;
     let mut moved = [false; 2];
 
@@ -573,6 +611,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let frame = Frame {
             id,
             options,
+            ink: &visuals_ink,
             panel,
             pixels_per_point,
             hidden: &hidden,
@@ -696,7 +735,10 @@ pub(crate) fn show<R, K: PlotKind>(
             .map(|picked| DataIndex::from_picked(picked).summarized(&slot.summaries));
         let tooltip = options
             .show_tooltip
-            .then(|| tooltip_text(renderer, target, hovered.as_ref(), pointer))
+            .then(|| {
+                let values = hovered.as_ref().and_then(|hovered| kind.readout(hovered));
+                tooltip_text(renderer, target, hovered.as_ref(), pointer, values)
+            })
             .flatten();
         let (selected, selected_error) = match selected(renderer, target) {
             Ok(selected) => (
@@ -771,12 +813,12 @@ pub(crate) fn show<R, K: PlotKind>(
     if live.is_some() {
         memory.following = Some(following);
     }
-    if let Some(name) = toggled {
-        match memory.hidden.iter().position(|hidden| *hidden == name) {
+    if let Some(identity) = toggled {
+        match memory.hidden.iter().position(|hidden| *hidden == identity) {
             Some(index) => {
                 memory.hidden.remove(index);
             }
-            None => memory.hidden.push(name),
+            None => memory.hidden.push(identity),
         }
         ui.ctx().request_repaint();
     }
@@ -813,7 +855,7 @@ pub(crate) fn show<R, K: PlotKind>(
     }
     let cursor = options
         .link_cursor
-        .filter(|_| !options.polar)
+        .filter(|_| !options.polar && !options.three_d)
         .map(|(group, axes)| {
             let shared: Option<CursorMemory> = ui.ctx().data(|data| data.get_temp(group));
             if shown.pointer.is_some() || shared.is_some_and(|shared| shared.owner == id) {
@@ -843,7 +885,7 @@ pub(crate) fn show<R, K: PlotKind>(
     let blank = shown.error.is_some() && shown.plot_rect.is_none();
     if !blank {
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-            rect,
+            chart_rect,
             FiggyPaint { key: id },
         ));
     }
@@ -865,8 +907,13 @@ pub(crate) fn show<R, K: PlotKind>(
     );
     // The toolbox's tools are rectangular: a polar or 3D plot has none.
     let tools = options.toolbox && rectangular;
-    if tools && toolbox(ui, rect, id, &mut memory, primary) {
-        tool_changed = true;
+    let mut primary = primary;
+    if tools && let Some(clicked) = toolbox(ui, rect, id, &mut memory, primary) {
+        // A tool chosen this frame is reported this frame; Fit is no tool.
+        if let Some(tool) = clicked {
+            tool_changed |= tool != primary;
+            primary = tool;
+        }
         ui.ctx()
             .data_mut(|data| data.insert_temp(id, memory.clone()));
         ui.ctx().request_repaint();
@@ -942,8 +989,8 @@ pub(crate) fn show<R, K: PlotKind>(
         plot_rect: shown.plot_rect,
         bounds: shown.bounds,
         pointer: shown.pointer,
-        hovered: shown.hovered,
-        selected: shown.selected,
+        hovered_data: shown.hovered,
+        selected_data: shown.selected,
         selected_annotation: shown.selected_annotation,
         following: shown.following,
         selected_in_view: shown.selected_in_view,
@@ -1001,7 +1048,7 @@ fn update<K: PlotKind>(
     nav: &Nav,
     events: &Events,
     clicked_at: Option<[f32; 2]>,
-    toggled: &mut Option<String>,
+    toggled: &mut Option<u64>,
     wrote_bounds: &mut bool,
     moved: &mut [bool; 2],
     follow: Follow<'_>,
@@ -1035,6 +1082,23 @@ fn update<K: PlotKind>(
         } else {
             chosen.min[0] = shown.min[0];
             chosen.max[0] = shown.max[0];
+        }
+    }
+    // Automatic bounds resume too: the window paused while samples
+    // arrived returns to the newest sample at its span, on this frame.
+    if let (Some(newest), true, true, None) = (
+        follow.newest,
+        *follow.following,
+        follow.resume,
+        memory.bounds,
+    ) {
+        let shown = bounds_of(target.config(renderer)?);
+        let span = shown.max[0] - shown.min[0];
+        let mut at_newest = shown;
+        at_newest.min[0] = newest - span;
+        at_newest.max[0] = newest;
+        if at_newest != shown && at_newest.is_valid() {
+            kind.set_bounds(renderer, slot, at_newest)?;
         }
     }
     // Per axis, as egui_plot's `bounds_modified`: an axis the user set is
@@ -1144,7 +1208,14 @@ fn update<K: PlotKind>(
                 camera_moved |= view.orbit_view(orbit[0] / ppp, orbit[1] / ppp);
             }
             if let Some((factor, _)) = nav.zoom {
-                camera_moved |= view.zoom_view(f64::from(factor[0].max(factor[1])));
+                // The factor that moved, in or out: a scroll zooms on its
+                // vertical factor while the horizontal one stays at 1.
+                let factor = if factor[0].ln().abs() > factor[1].ln().abs() {
+                    factor[0]
+                } else {
+                    factor[1]
+                };
+                camera_moved |= view.zoom_view(f64::from(factor));
             }
             if camera_moved {
                 target.write_config(renderer, view)?;
@@ -1248,9 +1319,9 @@ fn update<K: PlotKind>(
     }
     // A click on a legend entry hides or shows its item.
     if let (Some(at), Some(_)) = (clicked_at, frame.options.legend) {
-        let names = kind.item_names();
-        *toggled = legend_entry_at(target.config(renderer)?, slot, at, names.len())
-            .and_then(|entry| names.get(entry).map(|name| (*name).to_owned()));
+        let rows = kind.legend_identities();
+        *toggled = legend_entry_at(target.config(renderer)?, slot, at, rows.len())
+            .and_then(|entry| rows.get(entry).copied());
     }
     Ok(outcome.repaint)
 }
@@ -1510,10 +1581,15 @@ fn navigation(
         } else if (options.polar || options.three_d)
             && options.allow_zoom.any()
             && input.zoom.acts()
+            && input.scroll.acts()
+            && options.allow_scroll.y
             && scroll.y != 0.0
         {
             // On polar axes a scroll zooms the radius: there is nothing
-            // linear to pan.
+            // linear to pan. A plain wheel is a scroll gesture, so it
+            // zooms only where the plot takes the scroll: with
+            // `allow_scroll(false)` or a `PassThrough` scroll it is the
+            // page's.
             nav.zoom = Some(([1.0, (scroll.y / 200.0).exp()], at));
             nav.wheel_zoom = true;
         } else if input.scroll.acts() {
@@ -1561,9 +1637,8 @@ fn navigation(
         if let Some((axis, at)) = memory.axis_drag
             && response.dragged_by(primary_button)
         {
-            let delta = response.drag_delta()[axis];
-            let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
-            if factor != 1.0 && factor > 0.0 {
+            let factor = drag_zoom(response.drag_delta()[axis]);
+            if factor != 1.0 {
                 let mut zoom = [1.0, 1.0];
                 zoom[axis] = factor;
                 // About the press on this axis, the plot's middle on the other.
@@ -1609,9 +1684,8 @@ fn navigation(
                     && response.dragged_by(button)
                     && options.allow_zoom[axis]
                 {
-                    let delta = response.drag_delta()[axis];
-                    let factor = 1.0 + (0.02 * delta).clamp(-1.0, 1.0);
-                    if factor != 1.0 && factor > 0.0 {
+                    let factor = drag_zoom(response.drag_delta()[axis]);
+                    if factor != 1.0 {
                         let mut zoom = [1.0, 1.0];
                         zoom[axis] = factor;
                         let mut centre = memory.plot_rect.map_or(at, |plot| plot.center());
@@ -1662,13 +1736,18 @@ fn navigation(
 /// choose
 /// what a primary drag does, Fit returns to the automatic bounds on the next
 /// frame. Returns whether a click changed `memory`.
+/// The height of the toolbox's band at the top of the widget, in points.
+const TOOLBOX_BAND: f32 = 22.0;
+
+/// The toolbox: `Some(Some(tool))` when a tool was clicked, `Some(None)`
+/// when Fit was, `None` when nothing was.
 fn toolbox(
     ui: &egui::Ui,
     rect: egui::Rect,
     id: egui::Id,
     memory: &mut PlotMemory,
     primary: DragAction,
-) -> bool {
+) -> Option<Option<DragAction>> {
     const TOOLS: [(&str, Option<DragAction>, &str); 7] = [
         ("Pan", Some(DragAction::Pan), "Left drag pans the plot."),
         (
@@ -1703,7 +1782,7 @@ fn toolbox(
     let font = egui::FontId::proportional(11.0);
     let mut right = rect.right() - 4.0;
     let top = rect.top() + 4.0;
-    let mut changed = false;
+    let mut clicked = None;
     for (index, (label, tool, tip)) in TOOLS.iter().enumerate().rev() {
         let galley =
             painter.layout_no_wrap((*label).to_owned(), font.clone(), visuals.text_color());
@@ -1727,7 +1806,7 @@ fn toolbox(
                 Some(tool) => memory.tool = Some(*tool),
                 None => memory.fit = true,
             }
-            changed = true;
+            clicked = Some(*tool);
         }
         let chosen = tool.is_some_and(|tool| tool == primary);
         let fill = if chosen {
@@ -1749,7 +1828,7 @@ fn toolbox(
             text,
         );
     }
-    changed
+    clicked
 }
 
 /// The box zoom in progress and the linked cursor.
@@ -1820,6 +1899,13 @@ pub(crate) fn bounds_of(config: &Config) -> PlotBounds {
 }
 
 /// Fitted bounds with the builders' default bounds and included values.
+/// The zoom factor of a scale or tick-label drag moved `delta` points this
+/// frame: exponential, so a fast drag keeps zooming the way a slow one
+/// does (`1 + 0.02 delta` reached zero at 50 points and was dropped).
+fn drag_zoom(delta: f32) -> f32 {
+    (0.02 * delta).clamp(-8.0, 8.0).exp()
+}
+
 fn adjust(fitted: PlotBounds, options: &Options) -> PlotBounds {
     let mut x = options.default_x.unwrap_or(fitted.x());
     let mut y = options.default_y.unwrap_or(fitted.y());
@@ -2065,6 +2151,18 @@ pub(crate) fn apply_style(
     Ok(())
 }
 
+/// Writes the visuals' ink into the chrome of a plot without a host style
+/// (colours only: the margins and the x-to-pixel mapping stay).
+pub(crate) fn write_ink(
+    renderer: &mut Renderer,
+    target: Target,
+    ink: &crate::style::VisualsStyle,
+) -> Result<(), Error> {
+    let mut config = target.config(renderer)?.clone();
+    ink.write_ink(&mut config);
+    target.write_config(renderer, config)
+}
+
 /// `styled` with the x-to-pixel mapping of `current`: its chart area, its
 /// x axes' ranges and scales, and margins that leave the plot where it is.
 pub(crate) fn keep_mapping(current: &Config, styled: &mut Config) {
@@ -2106,6 +2204,7 @@ fn tooltip_text(
     target: Target,
     hovered: Option<&DataIndex>,
     pointer: Option<[f64; 2]>,
+    values: Option<String>,
 ) -> Option<String> {
     let datum = hovered.map(|hovered| {
         let series_id = hovered.series_id();
@@ -2133,6 +2232,18 @@ fn tooltip_text(
         match (hovered, kept) {
             (DataIndex::Point { index, .. }, Some((x, y))) => {
                 format!("{name} #{index}\nx = {x:.6}\ny = {y:.6}")
+            }
+            // A plot item's values, from the host's sources this frame.
+            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
+                if values.is_some() =>
+            {
+                format!("{name} #{index}\n{}", values.as_deref().unwrap_or_default())
+            }
+            (DataIndex::Cell { x, y, .. }, _) if values.is_some() => {
+                format!(
+                    "{name} [{x}, {y}]\n{}",
+                    values.as_deref().unwrap_or_default()
+                )
             }
             (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
             | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),

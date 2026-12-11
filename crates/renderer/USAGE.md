@@ -64,7 +64,7 @@ winit = "0.30"
 
 # egui embedded: the egui_figure widgets (crates/egui), or the raw pattern below
 egui_figure = "0.1"
-eframe     = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland"] }
+eframe     = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
 egui       = "0.38"
 egui-wgpu  = "0.38"
 ```
@@ -1559,7 +1559,7 @@ winit = "0.30"
 
 # egui 임베드: egui_figure 위젯(crates/egui) 또는 아래의 직접 통합 패턴
 egui_figure = "0.1"
-eframe     = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland"] }
+eframe     = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
 egui       = "0.38"
 egui-wgpu  = "0.38"
 ```
