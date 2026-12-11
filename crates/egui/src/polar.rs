@@ -208,7 +208,7 @@ impl PolarPlot {
     /// Sets the widget's id, used as given (A2). Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
-    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// before `show`: for [`export_png`](crate::export_png)
     /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
     pub fn id(mut self, id: egui::Id) -> Self {
         self.id = self.id.with(id);
@@ -382,7 +382,7 @@ impl RadarChart {
     /// Sets the widget's id, used as given (A2). Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
-    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// before `show`: for [`export_png`](crate::export_png)
     /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
     pub fn id(mut self, id: egui::Id) -> Self {
         self.id = self.id.with(id);

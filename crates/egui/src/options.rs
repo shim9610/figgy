@@ -496,7 +496,9 @@ macro_rules! rectangular_builders {
             /// primary drag zooms that axis to its span), Sx and Sy (a
             /// primary drag scales that axis while it moves) and Fit (back
             /// to the automatic bounds). The chosen tool decides what a primary
-            /// drag does; the secondary drag's box zoom stays. Rectangular
+            /// drag does; the secondary drag's box zoom stays. The tools sit
+            /// in a 22 pt band above the chart; a plot under 102 pt tall
+            /// shows none, so its data area is never squeezed out. Rectangular
             /// plots only: a polar plot, a radar chart or a 3D plot shows
             /// none.
             pub fn toolbox(mut self, on: bool) -> Self {
@@ -508,10 +510,10 @@ macro_rules! rectangular_builders {
             /// (default: on, as in egui_plot): right or down zooms in,
             /// about the point the drag started at. `bool` or `[x, y]`.
             /// The typesetting unlocked (`edit_decorations`), the drag
-            /// moves the labels instead. While it can act, the widget
-            /// senses drags even with `primary_drag(DragAction::None)`
-            /// (egui senses per widget); turn it off for every drag over
-            /// the plot to reach the parent.
+            /// moves the labels instead. With no drag action of its own
+            /// (`primary_drag(DragAction::None)`), the plot senses this
+            /// drag over the tick labels only: a drag in the data area
+            /// still reaches the parent.
             pub fn allow_axis_zoom_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
                 self.options.allow_axis_zoom_drag = on.into();
                 self

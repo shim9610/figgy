@@ -157,7 +157,7 @@ impl Plot3D {
     /// Sets the widget's id, used as given (A2). Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
-    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// before `show`: for [`export_png`](crate::export_png)
     /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
     pub fn id(mut self, id: egui::Id) -> Self {
         self.id = self.id.with(id);
@@ -381,10 +381,10 @@ impl<'a> Surface<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`](crate::IdSource) says.
+    pub fn id(mut self, id: impl Into<crate::items::IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 
@@ -498,10 +498,10 @@ impl<'a> Line3D<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`](crate::IdSource) says.
+    pub fn id(mut self, id: impl Into<crate::items::IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 
@@ -619,10 +619,10 @@ impl<'a> Points3D<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`](crate::IdSource) says.
+    pub fn id(mut self, id: impl Into<crate::items::IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 
