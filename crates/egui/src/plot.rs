@@ -192,6 +192,9 @@ pub(crate) struct General<'a> {
     /// Each item's identity (`item_keys`), by index: its columns, summary
     /// and selection follow it, not its place in the list.
     keys: Vec<u64>,
+    /// The kind-and-name groups whose order shifted this frame (N3): a
+    /// pick on one of their items ends.
+    shifted: std::collections::HashSet<u64>,
 }
 
 /// Each item's identity: its kind, its name and, for items of one kind
@@ -204,6 +207,14 @@ fn item_keys(items: &[Item<'_>]) -> Vec<u64> {
         .iter()
         .map(|item| {
             let kind = std::mem::discriminant(item);
+            if let Some(id) = item.explicit_id() {
+                // The host's id: the item's identity whatever its name and
+                // place (N2).
+                return shell::fingerprint(|hasher| {
+                    kind.hash(hasher);
+                    id.hash(hasher);
+                });
+            }
             let nth = seen.entry((kind, item.name())).or_insert(0);
             let key = shell::fingerprint(|hasher| {
                 kind.hash(hasher);
@@ -216,6 +227,14 @@ fn item_keys(items: &[Item<'_>]) -> Vec<u64> {
         .collect()
 }
 
+/// The group an item without an id is told apart in: its kind and name.
+fn name_group(item: &Item<'_>) -> u64 {
+    shell::fingerprint(|hasher| {
+        std::mem::discriminant(item).hash(hasher);
+        item.name().hash(hasher);
+    })
+}
+
 impl<'a> General<'a> {
     pub(crate) fn new(
         items: Vec<Item<'a>>,
@@ -225,6 +244,7 @@ impl<'a> General<'a> {
         let keys = item_keys(&items);
         Self {
             keys,
+            shifted: std::collections::HashSet::new(),
             items,
             marks,
             polar,
@@ -539,6 +559,82 @@ impl General<'_> {
         Ok(())
     }
 
+    /// The items' column keys, from their identities (`item_keys`, held in
+    /// `self.keys` until now). An identity seen before keeps its key. A
+    /// new identity at an index whose old identity is gone, with the old
+    /// columns at this item's revision and lengths, is a rename: it keeps
+    /// the old key, so a name carrying a live value uploads nothing again
+    /// and asks no fit (N2). Items without an id whose kind-and-name group
+    /// grew or shrank are told apart by their order only, which shifted:
+    /// they upload again (N3).
+    fn resolve_keys(&mut self, slot: &mut WidgetSlot, plot: egui::Id) {
+        use std::collections::{HashMap, HashSet};
+        let identities = std::mem::take(&mut self.keys);
+        let current: HashSet<u64> = identities.iter().copied().collect();
+        let mut used: HashSet<u64> = HashSet::new();
+        let mut keys = Vec::with_capacity(identities.len());
+        for (index, (item, identity)) in self.items.iter().zip(&identities).enumerate() {
+            let renamed = || {
+                let previous = slot.identities.get(index).copied()?;
+                if current.contains(&previous) {
+                    return None;
+                }
+                let old = slot.aliases.get(&previous).copied()?;
+                let revision = item.revision();
+                let mut same = true;
+                item.for_each_upload(|role, upload| {
+                    let generation = ColumnGeneration {
+                        revision,
+                        len: upload.len(),
+                        record: matches!(upload, Upload::Record(_)),
+                    };
+                    same &= slot.columns.get(&column_id(plot, old, role)) == Some(&generation);
+                });
+                same.then_some(old)
+            };
+            let mut key = slot
+                .aliases
+                .get(identity)
+                .copied()
+                .or_else(renamed)
+                .unwrap_or(*identity);
+            // Two items never share columns: a key taken (an old name
+            // another item now carries) gives way to a fresh one.
+            while !used.insert(key) {
+                key = shell::fingerprint(|hasher| (key, 1_u8).hash(hasher));
+            }
+            keys.push(key);
+        }
+        let mut counts: HashMap<u64, u32> = HashMap::new();
+        for item in self
+            .items
+            .iter()
+            .filter(|item| item.explicit_id().is_none())
+        {
+            *counts.entry(name_group(item)).or_default() += 1;
+        }
+        for (item, key) in self.items.iter().zip(&keys) {
+            if item.explicit_id().is_some() {
+                continue;
+            }
+            let group = name_group(item);
+            if slot.group_counts.contains_key(&group)
+                && slot.group_counts.get(&group) != counts.get(&group)
+            {
+                item.for_each_upload(|role, _| {
+                    slot.columns.remove(&column_id(plot, *key, role));
+                });
+                self.shifted.insert(group);
+            }
+        }
+        slot.group_counts = counts;
+        slot.aliases.clear();
+        slot.aliases
+            .extend(identities.iter().copied().zip(keys.iter().copied()));
+        slot.identities = identities;
+        self.keys = keys;
+    }
+
     fn upload(
         &self,
         renderer: &mut Renderer,
@@ -649,6 +745,7 @@ impl PlotKind for General<'_> {
         };
         self.plot = Some(frame.id);
         frame.hidden.clone_into(&mut self.hidden);
+        self.resolve_keys(slot, frame.id);
         if !self.created {
             self.summarize_candles(renderer, slot, id)?;
         }
@@ -678,7 +775,7 @@ impl PlotKind for General<'_> {
             slot.pointer.hover_stale = true;
             slot.pointer.hover_ticket = None;
         }
-        drop_stale_picks(&self.items, &self.keys, renderer, slot, id)?;
+        drop_stale_picks(&self.items, &self.keys, &self.shifted, renderer, slot, id)?;
         let spec = shell::fingerprint(|hasher| {
             shell::hash_frame(frame, hasher);
             self.items.len().hash(hasher);
@@ -1124,6 +1221,7 @@ fn names_stale_data(
     items: &[Item<'_>],
     keys: &[u64],
     before: &[u64],
+    shifted: &std::collections::HashSet<u64>,
 ) -> bool {
     use renderer::config::PickedDataRef;
     // Series ids are `item{index}`, with a suffix for an item's other
@@ -1149,6 +1247,10 @@ fn names_stale_data(
     if empty(item) {
         return true;
     }
+    // Told apart by an order that shifted: this may be another item (N3).
+    if item.explicit_id().is_none() && shifted.contains(&name_group(item)) {
+        return true;
+    }
     match reference {
         PickedDataRef::Point { point_index, .. } => {
             let mut rows = 0;
@@ -1171,6 +1273,7 @@ fn names_stale_data(
 fn drop_stale_picks(
     items: &[Item<'_>],
     keys: &[u64],
+    shifted: &std::collections::HashSet<u64>,
     renderer: &mut Renderer,
     slot: &mut WidgetSlot,
     id: renderer::ChartId,
@@ -1180,7 +1283,7 @@ fn drop_stale_picks(
         .pointer
         .hovered
         .as_ref()
-        .is_some_and(|hovered| names_stale_data(&hovered.to_ref(), items, keys, before))
+        .is_some_and(|hovered| names_stale_data(&hovered.to_ref(), items, keys, before, shifted))
     {
         slot.pointer.hovered = None;
     }
@@ -1193,7 +1296,7 @@ fn drop_stale_picks(
             selection
                 .refs
                 .iter()
-                .any(|reference| names_stale_data(reference, items, keys, before))
+                .any(|reference| names_stale_data(reference, items, keys, before, shifted))
         });
     if stale {
         let mut config = renderer.chart(id)?.config().clone();

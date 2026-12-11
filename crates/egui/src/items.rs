@@ -143,6 +143,7 @@ fn palette(index: usize) -> Color {
 /// A line through `(x[i], y[i])`.
 pub struct Line<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     y: Source<'a>,
     color: Option<egui::Color32>,
@@ -163,6 +164,7 @@ impl<'a> Line<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             y: borrow(y),
             color: None,
@@ -204,11 +206,22 @@ impl<'a> Line<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// Markers at `(x[i], y[i])`.
 pub struct Points<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     y: Source<'a>,
     x_errors: Option<Source<'a>>,
@@ -229,6 +242,7 @@ impl<'a> Points<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             y: borrow(y),
             x_errors: None,
@@ -283,11 +297,22 @@ impl<'a> Points<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// One bar per category, `values[i]` high.
 pub struct BarChart<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     pub(crate) values: Source<'a>,
     pub(crate) categories: Option<Vec<String>>,
     color: Option<egui::Color32>,
@@ -300,6 +325,7 @@ impl<'a> BarChart<'a> {
     pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
         Self {
             name: name.into(),
+            id: None,
             values: borrow(values),
             categories: None,
             color: None,
@@ -337,6 +363,16 @@ impl<'a> BarChart<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// A histogram of host-binned data: bin `i` spans `edges[i]..edges[i + 1]`
@@ -344,6 +380,7 @@ impl<'a> BarChart<'a> {
 /// the bins.
 pub struct Histogram<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     edges: Source<'a>,
     counts: Source<'a>,
     color: Option<egui::Color32>,
@@ -360,6 +397,7 @@ impl<'a> Histogram<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             edges: borrow(edges),
             counts: borrow(counts),
             color: None,
@@ -378,12 +416,23 @@ impl<'a> Histogram<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// A heatmap: cell `(i, j)` at `(x[i], y[j])`, coloured by `columns[i][j]`
 /// through a colour map.
 pub struct Heatmap<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     y: Source<'a>,
     columns: Vec<Source<'a>>,
@@ -414,6 +463,7 @@ impl<'a> Heatmap<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             y: borrow(y),
             columns: columns.into_iter().map(|column| borrow(column)).collect(),
@@ -433,6 +483,16 @@ impl<'a> Heatmap<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// Box plots of the host's five-number summaries, one box per category,
@@ -440,6 +500,7 @@ impl<'a> Heatmap<'a> {
 /// (rule 1); the plot draws them.
 pub struct BoxPlot<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     lower_whisker: Source<'a>,
     q1: Source<'a>,
     median: Source<'a>,
@@ -472,6 +533,7 @@ impl<'a> BoxPlot<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             lower_whisker: borrow(lower_whisker),
             q1: borrow(q1),
             median: borrow(median),
@@ -513,6 +575,16 @@ impl<'a> BoxPlot<'a> {
         self
     }
 
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.median.len()
     }
@@ -533,6 +605,7 @@ impl<'a> BoxPlot<'a> {
 /// [`DataIndex::Range`]: crate::DataIndex::Range
 pub struct Candles<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     pub(crate) x: &'a [f64],
     pub(crate) open: &'a [f64],
     pub(crate) high: &'a [f64],
@@ -562,6 +635,7 @@ impl<'a> Candles<'a> {
     ) -> Self {
         Self {
             name: name.into(),
+            id: None,
             x,
             open,
             high,
@@ -632,12 +706,23 @@ impl<'a> Candles<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// The area between two lines over the same `x`: egui_plot's
 /// `FilledArea`, as a band.
 pub struct Band<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     x: Source<'a>,
     lower: Source<'a>,
     upper: Source<'a>,
@@ -656,6 +741,7 @@ impl<'a> Band<'a> {
     {
         Self {
             name: name.into(),
+            id: None,
             x: borrow(x),
             lower: borrow(lower),
             upper: borrow(upper),
@@ -683,12 +769,23 @@ impl<'a> Band<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// A radar polygon: `values[i]` on the radius at category `i` of its
 /// [`RadarChart`](crate::RadarChart).
 pub struct RadarPolygon<'a> {
     pub(crate) name: String,
+    pub(crate) id: Option<egui::Id>,
     pub(crate) values: Source<'a>,
     color: Option<egui::Color32>,
     width: f32,
@@ -704,6 +801,7 @@ impl<'a> RadarPolygon<'a> {
     pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
         Self {
             name: name.into(),
+            id: None,
             values: borrow(values),
             color: None,
             width: 2.0,
@@ -763,6 +861,16 @@ impl<'a> RadarPolygon<'a> {
         self.revision = revision;
         self
     }
+
+    /// The item's identity in the plot, as egui_plot's `Line::id`: its
+    /// columns, candle summary and selection follow it wherever the item
+    /// is in the list and whatever its name. Without one, an item is told
+    /// apart by its kind, its name and its order among same-named items of
+    /// its kind; give items an id when the host reorders same-named ones.
+    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
 }
 
 /// What an item uploads under one id: a column, or a record of named
@@ -813,6 +921,24 @@ impl<'a> Item<'a> {
             Self::Surface(item) => &item.name,
             Self::Line3D(item) => &item.name,
             Self::Points3D(item) => &item.name,
+        }
+    }
+
+    /// The id the host gave the item with `.id`, if any.
+    pub(crate) fn explicit_id(&self) -> Option<egui::Id> {
+        match self {
+            Self::Line(item) => item.id,
+            Self::Points(item) => item.id,
+            Self::Bars(item) => item.id,
+            Self::Histogram(item) => item.id,
+            Self::Heatmap(item) => item.id,
+            Self::BoxPlot(item) => item.id,
+            Self::Candles(item) => item.id,
+            Self::Band(item) => item.id,
+            Self::Radar(item) => item.id,
+            Self::Surface(item) => item.id,
+            Self::Line3D(item) => item.id,
+            Self::Points3D(item) => item.id,
         }
     }
 
