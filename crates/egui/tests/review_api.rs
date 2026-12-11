@@ -454,8 +454,9 @@ struct Stack {
 
 #[test]
 fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
-    // 3 MiB: 393,216 values. Each plot holds 40% of them; the pool grows by
-    // doubling, so the second plot's growth to 4 MiB is refused.
+    // 3 MiB: 393,216 values. Each plot holds 60% of them, so the two never
+    // fit together: a's upload is refused, and b, shown in the frame
+    // before, is not evicted for it.
     let rs = small_render_state(3 << 20);
     let mut h = harness(
         &rs,
@@ -473,8 +474,8 @@ fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
         },
         Stack {
             with_a: false,
-            a: column(78_000, 1.0),
-            b: column(78_000, 2.0),
+            a: column(118_000, 1.0),
+            b: column(118_000, 2.0),
             a_error: None,
             b_error: None,
         },
@@ -489,6 +490,7 @@ fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
         "b, shown after a in the frame, keeps its data (a's error: {:?})",
         h.state().a_error
     );
+    assert!(h.state().a_error.is_some(), "a's upload was refused");
     assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
 }
 
@@ -574,8 +576,9 @@ fn a_discarded_pass_does_not_age_a_plot_out_of_its_frame() {
     let mut h = harness(
         &rs,
         |ui, d: &mut Discard| {
-            // The frame that adds A discards its first pass, as a host's
-            // layout pass does, and shows the plots in the second.
+            // The frame that adds a discards its first pass, as a host's
+            // layout pass does, and shows the plots in the second. Each
+            // plot holds 60% of the device, as in the test above.
             if ui.ctx().current_pass_index() == 0 {
                 d.frame += 1;
                 if d.frame == d.discard_at {
@@ -601,8 +604,8 @@ fn a_discarded_pass_does_not_age_a_plot_out_of_its_frame() {
             discard_at: u64::MAX,
             stack: Stack {
                 with_a: false,
-                a: column(78_000, 1.0),
-                b: column(78_000, 2.0),
+                a: column(118_000, 1.0),
+                b: column(118_000, 2.0),
                 a_error: None,
                 b_error: None,
             },
@@ -619,5 +622,6 @@ fn a_discarded_pass_does_not_age_a_plot_out_of_its_frame() {
         None,
         "b, shown in the frame before, is not evicted by a's second-pass upload"
     );
+    assert!(h.state().stack.a_error.is_some(), "a's upload was refused");
     assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
 }
